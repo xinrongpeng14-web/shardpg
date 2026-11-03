@@ -29,11 +29,14 @@
 #include "fmgr.h"
 #include "libpq-fe.h"
 #include "miscadmin.h"
+#include "nodes/parsenodes.h"
+#include "parser/parser.h"
 #include "postmaster/postmaster.h"
 #include "postmaster/bgworker.h"
 #include "postmaster/interrupt.h"
 #include "storage/ipc.h"
 #include "storage/latch.h"
+#include "tcop/tcopprot.h"
 #include "utils/builtins.h"
 #include "utils/guc.h"
 #include "utils/lsyscache.h"
@@ -105,9 +108,15 @@ rpc(const char *host, int port, const char *base, const char *sql)
     conn = PQconnectdbParams(keys, values, base != NULL);
     if (PQstatus(conn) != CONNECTION_OK)
     {
+        /* A malformed TSO conninfo can contain credentials in libpq's parse
+         * error. Never expose that string; the node-address form has no
+         * caller-supplied conninfo and can retain its useful error detail. */
+        char *detail = base ? pstrdup("Check the configured TSO endpoint, authentication, and server logs.")
+                            : pstrdup(PQerrorMessage(conn));
         PQfinish(conn);
         ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
-                        errmsg("DTX control connection failed")));
+                        errmsg("DTX control connection failed"),
+                        errdetail_internal("%s", detail)));
     }
     res = PQexec(conn, sql);
     if (res == NULL ||
@@ -391,6 +400,111 @@ DtxRequireRouterHooks(void)
         ereport(ERROR, (errmsg("first-shard coordination requires Citus patch citus-0004")));
 }
 
+/* A running server can expose the result of hook discovery to cluster
+ * preflight. Version numbers alone cannot show whether Citus exports the
+ * required branch and delegation hooks. This is read-only and does not
+ * reveal connection settings or credentials. */
+PG_FUNCTION_INFO_V1(partdist_dtx_router_hooks_ready);
+Datum
+partdist_dtx_router_hooks_ready(PG_FUNCTION_ARGS)
+{
+    PG_RETURN_BOOL(hooks_installed);
+}
+
+/*
+ * Node addition has autonomous, independently committed administrative
+ * effects.  The one management statement is deliberately a narrow API:
+ *     SELECT * FROM shardpg.add_node(<literal or parameter>, <literal or parameter>)
+ *
+ * Parsing the original SQL prevents a caller from hiding it in a writable
+ * CTE, wrapper function, COPY, join, multiple statements, or an expression
+ * which executes user code after the autonomous transaction commits. Bound
+ * parameters are values, not expressions. This is not a security boundary
+ * against a malicious superuser or an untrusted native extension.
+ */
+static bool
+standalone_add_node_query(const char *query)
+{
+    List       *stmts;
+    RawStmt    *raw;
+    SelectStmt *sel;
+    ResTarget  *target;
+    ColumnRef  *column;
+    RangeFunction *range;
+    List       *pair;
+    FuncCall   *call;
+    ListCell   *lc;
+
+    if (query == NULL || query[0] == '\0')
+        return false;
+    stmts = raw_parser(query, RAW_PARSE_DEFAULT);
+    if (list_length(stmts) != 1 || !IsA(linitial(stmts), RawStmt))
+        return false;
+    raw = linitial_node(RawStmt, stmts);
+    if (!IsA(raw->stmt, SelectStmt))
+        return false;
+    sel = castNode(SelectStmt, raw->stmt);
+    if (sel->op != SETOP_NONE || sel->all || sel->distinctClause ||
+        sel->intoClause || sel->whereClause || sel->groupClause ||
+        sel->groupDistinct || sel->havingClause || sel->windowClause ||
+        sel->valuesLists || sel->sortClause || sel->limitOffset ||
+        sel->limitCount || sel->lockingClause || sel->withClause ||
+        sel->larg || sel->rarg || list_length(sel->targetList) != 1 ||
+        list_length(sel->fromClause) != 1)
+        return false;
+    target = linitial_node(ResTarget, sel->targetList);
+    if (target->name || target->indirection || !IsA(target->val, ColumnRef))
+        return false;
+    column = castNode(ColumnRef, target->val);
+    if (list_length(column->fields) != 1 || !IsA(linitial(column->fields), A_Star))
+        return false;
+    if (!IsA(linitial(sel->fromClause), RangeFunction))
+        return false;
+    range = linitial_node(RangeFunction, sel->fromClause);
+    if (range->lateral || range->ordinality || range->is_rowsfrom ||
+        range->alias || range->coldeflist || list_length(range->functions) != 1)
+        return false;
+    pair = (List *) linitial(range->functions);
+    if (list_length(pair) != 2 || lsecond(pair) != NULL ||
+        !IsA(linitial(pair), FuncCall))
+        return false;
+    call = linitial_node(FuncCall, pair);
+    if (list_length(call->funcname) != 2 ||
+        !IsA(linitial(call->funcname), String) ||
+        !IsA(lsecond(call->funcname), String) ||
+        strcmp(strVal(linitial(call->funcname)), "shardpg") != 0 ||
+        strcmp(strVal(lsecond(call->funcname)), "add_node") != 0 ||
+        list_length(call->args) != 2 || call->agg_order || call->agg_filter ||
+        call->over || call->agg_within_group || call->agg_star ||
+        call->agg_distinct || call->func_variadic)
+        return false;
+    foreach(lc, call->args)
+    {
+        Node *arg = (Node *) lfirst(lc);
+        if (!IsA(arg, A_Const) && !IsA(arg, ParamRef))
+            return false;
+    }
+    return true;
+}
+
+PG_FUNCTION_INFO_V1(partdist_dtx_assert_standalone_add);
+Datum
+partdist_dtx_assert_standalone_add(PG_FUNCTION_ARGS)
+{
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                        errmsg("adding a ShardPG node requires a superuser")));
+    if (IsTransactionBlock() || IsSubTransaction() ||
+        TransactionIdIsValid(GetTopTransactionIdIfAny()) || router_started ||
+        branch_gid[0] || PartWALTouchedCount() > 0 ||
+        !standalone_add_node_query(debug_query_string))
+        ereport(ERROR,
+                (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                 errmsg("node addition requires a standalone top-level management statement"),
+                 errhint("Use a single SELECT * FROM shardpg.add_node(host, port) with literal or bound values, outside any transaction block; do not combine it with other statements or data operations.")));
+    PG_RETURN_VOID();
+}
+
 static void
 router_begin(MultiConnection *connection, StringInfo command)
 {
@@ -426,8 +540,19 @@ router_commit(void)
         r = PQexec(c->pgConn, "SELECT partdist.dtx_branch_ready()");
         if (!r || PQresultStatus(r) != PGRES_TUPLES_OK)
         {
+            char *detail = pstrdup(r ? PQresultErrorMessage(r) : PQerrorMessage(c->pgConn));
             if (r) PQclear(r);
-            elog(ERROR, "a distributed branch could not register with its coordinator");
+            ereport(ERROR,
+                    (errmsg("a distributed branch could not register with its coordinator"),
+                     errdetail_internal("node %s:%d: %s", c->hostname, c->port, detail)));
+        }
+        if (PQntuples(r) != 1 || PQnfields(r) != 1 || PQgetisnull(r, 0, 0) ||
+            strcmp(PQgetvalue(r, 0, 0), "t") != 0)
+        {
+            PQclear(r);
+            ereport(ERROR,
+                    (errmsg("a distributed branch returned an invalid registration result"),
+                     errdetail("Node %s:%d did not confirm shard registration.", c->hostname, c->port)));
         }
         PQclear(r);
     }

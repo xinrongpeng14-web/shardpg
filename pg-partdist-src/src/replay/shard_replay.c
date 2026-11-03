@@ -28,6 +28,7 @@
 #include "partition_wal.h"
 #include "partition_wal_header.h"
 #include "partition_wal_writer.h"
+#include "partwal_conflict.h"
 #include "enhanced_clog.h"
 #include "shard_clog.h"
 #include "shard_twophase.h"	/* U-P5-1：分片 clog 由流重建 */
@@ -156,12 +157,15 @@ ShardReplayWriteLocMap(const ReplayLocMapFile *lm)
                 (errcode_for_file_access(),
                  errmsg("pg_partdist: locmap 写入 \"%s\" 失败: %m", tmp)));
     }
-    CloseTransientFile(fd);
-
-    if (rename(tmp, path) != 0)
+    if (CloseTransientFile(fd) != 0)
         ereport(ERROR,
                 (errcode_for_file_access(),
-                 errmsg("pg_partdist: 无法就位 locmap \"%s\": %m", path)));
+                 errmsg("pg_partdist: 关闭 locmap 临时文件 \"%s\" 失败: %m", tmp)));
+
+    /* A successful baseline checkpoint may later rely on this pairing.
+     * Persist the directory entry before either END or COMPLETE can be
+     * accepted, including on filesystems where rename is not crash durable. */
+    durable_rename(tmp, path, ERROR);
 }
 
 /*
@@ -1563,6 +1567,57 @@ ApplyMarkerRecord(ShardReplayCtx *ctx, const PartWALRecord *hdr, char *body)
 #define REPLAY_PENDING_FILESET_FILENAME "pending_fileset"
 #define REPLAY_PENDING_BASE_FILENAME    "pending_base"
 
+static uint32
+ReplayBaselineProofCrc(const ShardBaselineProof *proof)
+{
+    ShardBaselineProof copy = *proof;
+    pg_crc32c crc;
+
+    copy.crc = 0;
+    INIT_CRC32C(crc);
+    COMP_CRC32C(crc, (const char *) &copy, sizeof(copy));
+    FIN_CRC32C(crc);
+    return (uint32) crc;
+}
+
+ShardBaselineProofState
+ShardReplayReadBaselineProof(Oid shard_oid, ShardBaselineProof *out)
+{
+    char path[MAXPGPATH];
+    ShardBaselineProof proof;
+    char extra;
+    int fd;
+    ssize_t n;
+    ssize_t extra_n;
+    int close_rc;
+
+    if (!OidIsValid(shard_oid))
+        return SHARD_BASELINE_CORRUPT;
+    snprintf(path, MAXPGPATH, "%s/%s/%u/%s", DataDir, PARTITION_WAL_DIR,
+             shard_oid, SHARD_BASELINE_PROOF_FILENAME);
+    fd = OpenTransientFile(path, O_RDONLY | PG_BINARY);
+    if (fd < 0)
+        return errno == ENOENT ? SHARD_BASELINE_MISSING : SHARD_BASELINE_CORRUPT;
+    n = read(fd, &proof, sizeof(proof));
+    extra_n = n == (ssize_t) sizeof(proof) ? read(fd, &extra, 1) : -1;
+    close_rc = CloseTransientFile(fd);
+    if (n != (ssize_t) sizeof(proof) || extra_n != 0 || close_rc != 0)
+        return SHARD_BASELINE_CORRUPT;
+    if (proof.magic != SHARD_BASELINE_PROOF_MAGIC ||
+        proof.version != SHARD_BASELINE_PROOF_VERSION ||
+        proof.shard_oid != shard_oid || proof.reserved != 0 ||
+        proof.crc != ReplayBaselineProofCrc(&proof) ||
+        proof.base_plsn == 0 ||
+        !((proof.state == SHARD_BASELINE_OPEN && proof.end_plsn == 0 && proof.durable_plsn == 0) ||
+          (proof.state == SHARD_BASELINE_END_SEEN && proof.end_plsn >= proof.base_plsn && proof.durable_plsn == 0) ||
+          (proof.state == SHARD_BASELINE_COMPLETE && proof.end_plsn >= proof.base_plsn &&
+           proof.durable_plsn >= proof.end_plsn)))
+        return SHARD_BASELINE_CORRUPT;
+    if (out != NULL)
+        *out = proof;
+    return (ShardBaselineProofState) proof.state;
+}
+
 static void
 ReplayWriteSideFile(Oid shard_oid, const char *name, const char *buf, uint32 len)
 {
@@ -1592,8 +1647,30 @@ ReplayWriteSideFile(Oid shard_oid, const char *name, const char *buf, uint32 len
                 (errcode_for_file_access(),
                  errmsg("shard replay: fsync \"%s\" 失败: %m", tmp)));
     }
-    CloseTransientFile(fd);
+    if (CloseTransientFile(fd) != 0)
+        ereport(ERROR,
+                (errcode_for_file_access(),
+                 errmsg("shard replay: close \"%s\" failed: %m", tmp)));
     durable_rename(tmp, path, ERROR);
+}
+
+static void
+ReplayWriteBaselineProof(Oid shard_oid, uint32 state, uint64 base,
+                         uint64 end, uint64 durable)
+{
+    ShardBaselineProof proof;
+
+    memset(&proof, 0, sizeof(proof));
+    proof.magic = SHARD_BASELINE_PROOF_MAGIC;
+    proof.version = SHARD_BASELINE_PROOF_VERSION;
+    proof.shard_oid = shard_oid;
+    proof.state = state;
+    proof.base_plsn = base;
+    proof.end_plsn = end;
+    proof.durable_plsn = durable;
+    proof.crc = ReplayBaselineProofCrc(&proof);
+    ReplayWriteSideFile(shard_oid, SHARD_BASELINE_PROOF_FILENAME,
+                        (const char *) &proof, sizeof(proof));
 }
 
 /*
@@ -1873,6 +1950,53 @@ ReplaySlotClearBaselineIf(Oid shard_oid, uint64 base_plsn)
     LWLockRelease(ReplayCtl->lock);
 }
 
+/* END is only a promise to finish; pages, CLOG and the apply cursor must be
+ * fsynced before COMPLETE can be durable.  Non-target followers may receive
+ * the same END record without ever opening this targeted baseline. */
+static void
+ReplayBaselineEndSeen(Oid shard_oid, uint64 base_plsn, uint64 end_plsn)
+{
+    ShardBaselineProof proof;
+    ShardBaselineProofState state = ShardReplayReadBaselineProof(shard_oid, &proof);
+
+    if (state == SHARD_BASELINE_CORRUPT)
+        ereport(ERROR,
+                (errmsg("shard replay: shard %u baseline proof is damaged; refusing to finish baseline", shard_oid)));
+    if (state == SHARD_BASELINE_OPEN && proof.base_plsn == base_plsn)
+    {
+        if (end_plsn < base_plsn)
+            ereport(ERROR,
+                    (errmsg("shard replay: shard %u baseline END precedes its FULL record", shard_oid)));
+        ReplayWriteBaselineProof(shard_oid, SHARD_BASELINE_END_SEEN,
+                                 base_plsn, end_plsn, 0);
+    }
+    else if ((state == SHARD_BASELINE_END_SEEN || state == SHARD_BASELINE_COMPLETE) &&
+             proof.base_plsn == base_plsn && proof.end_plsn != end_plsn)
+        ereport(ERROR,
+                (errmsg("shard replay: shard %u has conflicting baseline END records", shard_oid)));
+    /* MISSING or a different base belongs to a non-targeted/older stream.
+     * Leave an OPEN marker untouched; promotion still fails closed. */
+}
+
+static void
+ReplayBaselineFinalizeIfDurable(Oid shard_oid, uint64 durable_plsn)
+{
+    ShardBaselineProof proof;
+    ShardBaselineProofState state = ShardReplayReadBaselineProof(shard_oid, &proof);
+
+    if (state == SHARD_BASELINE_CORRUPT)
+        ereport(ERROR,
+                (errmsg("shard replay: shard %u baseline proof is damaged; refusing checkpoint completion", shard_oid)));
+    if (state == SHARD_BASELINE_END_SEEN && durable_plsn >= proof.end_plsn)
+    {
+        ReplayWriteBaselineProof(shard_oid, SHARD_BASELINE_COMPLETE,
+                                 proof.base_plsn, proof.end_plsn, durable_plsn);
+        ReplaySlotClearBaselineIf(shard_oid, proof.base_plsn);
+    }
+    else if (state == SHARD_BASELINE_COMPLETE && durable_plsn >= proof.end_plsn)
+        ReplaySlotClearBaselineIf(shard_oid, proof.base_plsn);
+}
+
 /*
  * ★ P7-N69：这条全量基线是不是冲着本节点来的。reserved = 0 ⇒ 全体（旧记录 / 修分叉）；
  * 否则只有 raft 节点号等于它的副本才截断重建。
@@ -2053,10 +2177,11 @@ ApplyCtrlRecord(ShardReplayCtx *ctx, const PartWALRecord *hdr,
                             (unsigned long long) hdr->partition_lsn,
                             hdr->data_len)));
         be = (const PartWALCtrlBaselineEnd *) body;
-        ReplaySlotClearBaselineIf(ctx->shard_oid, be->base_plsn);
+        ReplayBaselineEndSeen(ctx->shard_oid, be->base_plsn,
+                              (uint64) hdr->partition_lsn);
         ereport(LOG,
                 (errmsg("pg_partdist replay: shard %u @plsn %llu 基线收尾"
-                        "（base_plsn=%llu），解除 baseline_pending，本副本可参与升主",
+                        "（base_plsn=%llu），待 pages/CLOG/checkpoint 同步后解除半程标记",
                         ctx->shard_oid,
                         (unsigned long long) hdr->partition_lsn,
                         (unsigned long long) be->base_plsn)));
@@ -2223,6 +2348,20 @@ ApplyCtrlRecord(ShardReplayCtx *ctx, const PartWALRecord *hdr,
                             (unsigned long long) hdr->partition_lsn,
                             (unsigned) upd->reserved)));
 
+        if (full_baseline)
+        {
+            if (hdr->partition_lsn == 0)
+                ereport(ERROR,
+                        (errmsg("shard replay: FULL_BASELINE has zero partition LSN")));
+            /* The OPEN marker must be durable before any local file is
+             * truncated.  A restart after this point stays fenced until
+             * the matching END and replay checkpoint are both durable. */
+            ReplayWriteBaselineProof(ctx->shard_oid, SHARD_BASELINE_OPEN,
+                                     (uint64) hdr->partition_lsn, 0, 0);
+            ReplaySlotSetBaselinePending(ctx->shard_oid,
+                                         (uint64) hdr->partition_lsn);
+        }
+
         for (i = 0; !handover && i < upd->nrels; i++)
         {
             bool found;
@@ -2245,14 +2384,24 @@ ApplyCtrlRecord(ShardReplayCtx *ctx, const PartWALRecord *hdr,
 
         if (full_baseline)
         {
-            /*
-             * ★ P7-N72：本地分叉标记随基线作废 —— 截断重建之后本地堆以新主为准，
-             * 旧主时代"本地有没进流的物理改动"这件事已不存在。
-             */
-            ShardClearDiverged(ctx->shard_oid);
-            /* ★ P7-N16：置半程标记；BASELINE_END 到达才解除，其间不许升主。 */
-            ReplaySlotSetBaselinePending(ctx->shard_oid,
-                                         (uint64) hdr->partition_lsn);
+            /* The locmap will record this FULL record as the restart base.
+             * A restart from that base skips the truncate instruction, so
+             * every truncated fork must be synced before locmap is renamed.
+             * The marker remains OPEN until the later END checkpoint. */
+            for (i = 0; i < lm.npairs; i++)
+            {
+                SMgrRelation reln = smgropen(lm.pairs[i].local_loc, InvalidBackendId);
+                ForkNumber fork;
+
+                FlushRelationsAllBuffers(&reln, 1);
+                for (fork = MAIN_FORKNUM; fork <= MAX_FORKNUM; fork++)
+                    if (smgrexists(reln, fork))
+                        smgrimmedsync(reln, fork);
+            }
+            /* FULL only made the local copy pending and truncated it.  Do
+             * not clear any local divergence marker here: the rest of the
+             * stream, durable checkpoint and restart recovery have not yet
+             * been proven.  A later proof-bearing finalize must retire it. */
             ereport(LOG,
                     (errmsg("pg_partdist replay: shard %u @plsn %llu 收到全量"
                             "物理基线，已截断全部 %u 个本地文件，等待 FPI 重建",
@@ -2487,7 +2636,13 @@ ShardReplayDoCheckpoint(ShardReplayCtx *ctx)
     int                  i;
 
     if (ctx->applied_part_lsn == ctx->durable_part_lsn)
-        return;                 /* 没有新进展 */
+    {
+        /* A crash may have occurred after the checkpoint rename but before
+         * COMPLETE was published.  Finishing is safe only from the durable
+         * cursor, and must also work when no new record is replayed. */
+        ReplayBaselineFinalizeIfDurable(ctx->shard_oid, ctx->durable_part_lsn);
+        return;
+    }
 
     /*
      * 推进协议（§8.4）：
@@ -2605,6 +2760,10 @@ ShardReplayDoCheckpoint(ShardReplayCtx *ctx)
 
     WriteApplyCheckpoint(&chk, ents);
 
+    /* Checkpoint rename is durable now: pages and CLOG precede its cursor.
+     * Only then may a matching baseline END become a completed proof. */
+    ReplayBaselineFinalizeIfDurable(ctx->shard_oid, chk.durable_part_lsn);
+
     if (ents != NULL)
         pfree(ents);
 
@@ -2622,8 +2781,8 @@ ShardReplayDoCheckpoint(ShardReplayCtx *ctx)
 /* 回放主循环（阶段二~四）                                             */
 /* ================================================================== */
 
-void
-ShardReplayRun(ShardReplayCtx *ctx, uint64 bound)
+static void
+ShardReplayRunUnfenced(ShardReplayCtx *ctx, uint64 bound)
 {
     ParwalIndex idx;
     int         pos = 0;
@@ -2868,4 +3027,46 @@ ShardReplayRun(ShardReplayCtx *ctx, uint64 bound)
         ereport(ERROR,
                 (errmsg("shard replay: shard %u 追平后仍有 invalid pages，"
                         "流不完整或 fileset 漏登记", ctx->shard_oid)));
+}
+
+/* Hold the same per-partition heavyweight lock as conflict stage from before
+ * the ParWAL index scan through redo, durable checkpoint, and final checks.
+ * Stage waits for an in-flight replay to finish before it changes physical
+ * segment names, then the durable intent rejects any newly starting replay.
+ * Use ExclusiveLock for replay as well: one in-flight marker must never be
+ * cleared while a second worker still applies this same partition.
+ * The worker catches ERROR and keeps running, so this session lock must be
+ * released here; a transaction-scoped lock is not sufficient for that worker. */
+void
+ShardReplayRun(ShardReplayCtx *ctx, uint64 bound)
+{
+    PartWALConflictIntent intent;
+
+    if (bound <= ctx->applied_part_lsn)
+        return;
+    PartWALConflictReplayLock(ctx->shard_oid, true);
+    PG_TRY();
+    {
+        if (PartWALConflictRead(ctx->shard_oid, &intent) &&
+            intent.state == PARTWAL_CONFLICT_PENDING)
+            ereport(ERROR,
+                    (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                     errmsg("shard replay: partition %u has a pending durable conflict truncation",
+                            ctx->shard_oid)));
+        /* A process can die after redo pages reach the buffer pool but before
+         * its apply checkpoint becomes durable.  Keep a separate durable
+         * attempt marker until checkpoint covers the entire attempted range;
+         * conflict truncation must not treat a lower checkpoint as proof that
+         * the heap was never changed. */
+        PartWALReplayAttemptBegin(ctx->shard_oid, ctx->applied_part_lsn,
+                                  bound);
+        ShardReplayRunUnfenced(ctx, bound);
+        PartWALReplayAttemptComplete(ctx->shard_oid,
+                                     ctx->applied_part_lsn);
+    }
+    PG_FINALLY();
+    {
+        PartWALConflictReplayUnlock(ctx->shard_oid, true);
+    }
+    PG_END_TRY();
 }

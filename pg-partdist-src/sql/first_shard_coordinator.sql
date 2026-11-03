@@ -88,6 +88,11 @@ CREATE OR REPLACE FUNCTION partdist.dtx_branch_begin(text) RETURNS void
 AS '$libdir/pg_partdist', 'partdist_dtx_branch_begin' LANGUAGE c STRICT VOLATILE;
 CREATE OR REPLACE FUNCTION partdist.dtx_branch_ready() RETURNS boolean
 AS '$libdir/pg_partdist', 'partdist_dtx_branch_ready' LANGUAGE c VOLATILE;
+CREATE OR REPLACE FUNCTION partdist.dtx_router_hooks_ready() RETURNS boolean
+AS '$libdir/pg_partdist', 'partdist_dtx_router_hooks_ready' LANGUAGE c STABLE;
+CREATE OR REPLACE FUNCTION partdist.dtx_assert_standalone_add() RETURNS void
+AS '$libdir/pg_partdist', 'partdist_dtx_assert_standalone_add' LANGUAGE c VOLATILE;
+REVOKE ALL ON FUNCTION partdist.dtx_assert_standalone_add() FROM PUBLIC;
 CREATE OR REPLACE PROCEDURE partdist.dtx_handoff() LANGUAGE plpgsql AS $$
 BEGIN
     RAISE EXCEPTION 'dtx_handoff requires the pg_partdist utility hook';

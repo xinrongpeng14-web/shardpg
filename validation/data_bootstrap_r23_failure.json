@@ -1,0 +1,54 @@
+{
+  "operation": "d41029e3-7c55-471e-9e2c-fdc6e418ec9d",
+  "attempts": [
+    {
+      "hint": "Reconcile the target control journal/projection and retry the same UUID.",
+      "state": "allocation_unknown",
+      "reason": "committed_projection_pending",
+      "shard_id": 102010,
+      "operation_id": "d41029e3-7c55-471e-9e2c-fdc6e418ec9d"
+    },
+    {
+      "hint": "Wait for control RDL commit/projection reconciliation, then retry unchanged.",
+      "state": "committed_projection_pending",
+      "shard_id": 102010,
+      "operation_id": "d41029e3-7c55-471e-9e2c-fdc6e418ec9d"
+    },
+    {
+      "hint": "Check local RLI, initial baseline, RDL and hardstate; retry this same operation without deleting files.",
+      "state": "bootstrap_unknown",
+      "reason": "P0001: 127.0.0.1:18733 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: bootstrap preflight cannot establish committed identity",
+      "shard_id": 102010,
+      "operation_id": "d41029e3-7c55-471e-9e2c-fdc6e418ec9d"
+    },
+    {
+      "hint": "Check local RLI, initial baseline, RDL and hardstate; retry this same operation without deleting files.",
+      "state": "bootstrap_unknown",
+      "reason": "P0001: 127.0.0.1:18733 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: bootstrap preflight cannot establish committed identity",
+      "shard_id": 102010,
+      "operation_id": "d41029e3-7c55-471e-9e2c-fdc6e418ec9d"
+    },
+    {
+      "hint": "Check local RLI, initial baseline, RDL and hardstate; retry this same operation without deleting files.",
+      "state": "bootstrap_unknown",
+      "reason": "P0001: 127.0.0.1:18733 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: bootstrap preflight cannot establish committed identity",
+      "shard_id": 102010,
+      "operation_id": "d41029e3-7c55-471e-9e2c-fdc6e418ec9d"
+    },
+    {
+      "hint": "Check local RLI, initial baseline, RDL and hardstate; retry this same operation without deleting files.",
+      "state": "bootstrap_unknown",
+      "reason": "P0001: 127.0.0.1:18733 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: bootstrap preflight cannot establish committed identity",
+      "shard_id": 102010,
+      "operation_id": "d41029e3-7c55-471e-9e2c-fdc6e418ec9d"
+    },
+    {
+      "hint": "Check local RLI, initial baseline, RDL and hardstate; retry this same operation without deleting files.",
+      "state": "bootstrap_unknown",
+      "reason": "P0001: 127.0.0.1:18733 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: bootstrap preflight cannot establish committed identity",
+      "shard_id": 102010,
+      "operation_id": "d41029e3-7c55-471e-9e2c-fdc6e418ec9d"
+    }
+  ],
+  "error": "KeyboardInterrupt()"
+}

@@ -1,0 +1,65 @@
+{
+  "mode": "after",
+  "scope": "control NOOP current-term barrier; no membership changes or business writes",
+  "steps": [
+    {
+      "node": 1,
+      "action": "stop",
+      "code": 0
+    },
+    {
+      "node": 1,
+      "action": "start",
+      "code": 0
+    }
+  ],
+  "before": {
+    "1": [
+      "leader",
+      103,
+      103,
+      103,
+      103
+    ],
+    "2": [
+      "follower",
+      103,
+      103,
+      103,
+      103
+    ],
+    "3": [
+      "follower",
+      103,
+      103,
+      103,
+      103
+    ]
+  },
+  "old_leader": 1,
+  "new_leader": 3,
+  "elected": {
+    "2": [
+      "follower",
+      103,
+      103,
+      103,
+      103
+    ],
+    "3": [
+      "leader",
+      104,
+      103,
+      103,
+      103
+    ]
+  },
+  "latest": [
+    "leader",
+    104,
+    104,
+    103,
+    104
+  ],
+  "error": "IndexError('list index out of range')"
+}

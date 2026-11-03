@@ -1,0 +1,4 @@
+{
+  "scope": "real PG WAL page-boundary primitive; not alone proof of Raft apply or VACU",
+  "error": "AssertionError('/source/validation/wal_boundary_probe_r32.c: In function \u2018shardpg_test_wal_boundary\u2019:\\n/source/validation/wal_boundary_probe_r32.c:32:27: error: \u2018SizeOfXLogRecord\u2019 undeclared (first use in this function)\\n   32 |         uint32 n = room > SizeOfXLogRecord + 5 + 255 ? room - SizeOfXLogRecord - 5 : 512;\\n      |                           ^~~~~~~~~~~~~~~~\\n/source/validation/wal_boundary_probe_r32.c:32:27: note: each undeclared identifier is reported only once for each function it appears in\\n')"
+}

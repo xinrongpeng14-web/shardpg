@@ -1,0 +1,25 @@
+{
+  "expected": "nonblocking_after_fix",
+  "before": {
+    "state": "active",
+    "status": "present",
+    "node_id": 2,
+    "group_id": 102010,
+    "sequence": 2,
+    "request_id": "8824dd16-4d54-2e0a-050b-633172610976",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "group_generation": 102011,
+    "local_incarnation": 1,
+    "system_identifier": "7703647070037064057",
+    "authorization_term": 90,
+    "authorization_index": 93,
+    "authorization_group_id": 0
+  },
+  "sqlstate": "55P03",
+  "message": "local replica incarnation history is being updated",
+  "elapsed": 0.0008694492280483246,
+  "bootstrap_sqlstate": "55P03",
+  "bootstrap_elapsed": 0.0007117278873920441,
+  "still_waiting_after_one_second": false,
+  "passed": true
+}

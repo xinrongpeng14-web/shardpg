@@ -9,6 +9,10 @@
 #include "utils/resowner.h"
 #include "utils/snapmgr.h"
 
+/* Identity rows are a projection only; proposal and follower admission stay
+ * fenced until committed-RDL identity authorization is wired. */
+#define PG_RAFT_OP_NODE_IDENTITY "OP_NODE_IDENTITY"
+
 static bool
 raft_spi_begin(bool *spi_owned)
 {
@@ -467,7 +471,8 @@ pg_raft_apply_partition_primary(Oid partition_id, int primary_node,
 }
 
 bool
-pg_raft_apply_payload_sql(const char *op_type, const char *payload_json)
+pg_raft_apply_payload_sql_at(const char *op_type, const char *payload_json,
+                             int64 log_index, int64 log_term)
 {
     StringInfoData sql;
     int            ret;
@@ -486,22 +491,68 @@ pg_raft_apply_payload_sql(const char *op_type, const char *payload_json)
         return true;
     }
 
-    if (strcmp(op_type, PG_RAFT_OP_NODE_STATUS) == 0)
+    if (strcmp(op_type, PG_RAFT_OP_GROUP_ALLOCATE) == 0 ||
+        strcmp(op_type, PG_RAFT_OP_NODE_IDENTITY) == 0)
+    {
+        bool isnull;
+        Datum value;
+
+        /* A direct SQL call cannot forge the committed control log position.
+         * The consensus apply path supplies the exact descriptor index/term. */
+        if (log_index <= 0 || log_term <= 0)
+        {
+            raft_spi_end(spi_owned);
+            return false;
+        }
+        if (strcmp(op_type, PG_RAFT_OP_NODE_IDENTITY) == 0)
+        {
+            /* Deterministic rebuild from verified immutable certificate.
+             * This SQL projection may roll back independently of RDL. */
+            ret = SPI_execute("SELECT partdist.raft_seed_node_identity_projection("
+                              "partdist.pg_raft_cluster_uuid()::uuid, "
+                              "partdist.pg_raft_node_identity_status()->'genesis')", false, 1);
+            if (ret != SPI_OK_SELECT || SPI_processed != 1)
+            {
+                raft_spi_end(spi_owned);
+                return false;
+            }
+        }
+        initStringInfo(&sql);
+        appendStringInfo(&sql,
+                         "SELECT partdist.%s(%s::jsonb, %lld::bigint, %lld::bigint)",
+                         strcmp(op_type, PG_RAFT_OP_GROUP_ALLOCATE) == 0 ?
+                         "raft_apply_group_allocate" : "raft_apply_node_identity",
+                         quote_literal_cstr(payload_json),
+                         (long long) log_index, (long long) log_term);
+        ret=SPI_execute(sql.data,false,1);
+        pfree(sql.data);
+        if (ret == SPI_OK_SELECT && SPI_processed == 1)
+        {
+            value=SPI_getbinval(SPI_tuptable->vals[0],
+                                SPI_tuptable->tupdesc,1,&isnull);
+            ok=!isnull && DatumGetBool(value);
+        }
+    }
+    else if (strcmp(op_type, PG_RAFT_OP_NODE_STATUS) == 0)
     {
         initStringInfo(&sql);
         /*
          * ★ P7-N102：条目可以带 hostname/port（加节点时 shardpg.add_node 登记真实地址，各节点
-         * 按日志序同一时刻学到）；不带的（探测器的状态更新）照旧只改 status，新行用占位地址。
+         * 按日志序同一时刻学到）；display_name 是独立于 Raft 节点号的操作员名称。
+         * 不带的（探测器的状态更新）照旧只改 status，新行用占位地址。
          */
         appendStringInfo(&sql,
-                         "INSERT INTO partdist.node_map (node_id, hostname, port, status, last_heartbeat) "
+                         "INSERT INTO partdist.node_map (node_id, hostname, port, status, last_heartbeat, display_name) "
                          "SELECT (j->>'node_id')::int, COALESCE(j->>'hostname', 'node' || (j->>'node_id')), "
-                         "       COALESCE((j->>'port')::int, 5432), j->>'status', now() "
+                         "       COALESCE((j->>'port')::int, 5432), j->>'status', now(), j->>'display_name' "
                          "FROM (SELECT %s::jsonb AS j) s "
                          "ON CONFLICT (node_id) DO UPDATE SET "
                          "status = EXCLUDED.status, last_heartbeat = now(), "
                          "hostname = CASE WHEN %s::jsonb ? 'hostname' THEN EXCLUDED.hostname ELSE node_map.hostname END, "
-                         "port = CASE WHEN %s::jsonb ? 'port' THEN EXCLUDED.port ELSE node_map.port END",
+                         "port = CASE WHEN %s::jsonb ? 'port' THEN EXCLUDED.port ELSE node_map.port END, "
+                         "display_name = CASE WHEN %s::jsonb ? 'display_name' "
+                         "THEN EXCLUDED.display_name ELSE node_map.display_name END",
+                         quote_literal_cstr(payload_json),
                          quote_literal_cstr(payload_json),
                          quote_literal_cstr(payload_json),
                          quote_literal_cstr(payload_json));
@@ -550,7 +601,7 @@ pg_raft_apply_payload_sql(const char *op_type, const char *payload_json)
     {
         /*
          * ★ P7-N58：批量登记 —— 逐项走与单条完全相同的 apply（任期栅栏 / 主权交接 / 拨路由）。
-         * 任一项失败整条按失败处理（与单条同语义：由控制面 apply 重试 / 放弃逻辑兜着），
+         * 任一项失败整条回滚并重试（控制面 apply 不因超时跳过条目），
          * 已成功的项重做是幂等的（栅栏是 <=）。
          */
         int      n = 0;
@@ -683,11 +734,21 @@ pg_raft_apply_payload_sql(const char *op_type, const char *payload_json)
         }
     }
 
-    if (ok && !handled_partition_primary)
+    if (ok && !handled_partition_primary &&
+        strcmp(op_type, PG_RAFT_OP_GROUP_ALLOCATE) != 0 &&
+        strcmp(op_type, PG_RAFT_OP_NODE_IDENTITY) != 0)
     {
         raft_invalidate_cache();
         raft_save_metadata_snapshot();
     }
     raft_spi_end(spi_owned);
     return ok;
+}
+
+/* Legacy/public entrypoints have no durable control-log position and cannot
+ * apply an allocation. Other metadata operations keep their old API. */
+bool
+pg_raft_apply_payload_sql(const char *op_type, const char *payload_json)
+{
+    return pg_raft_apply_payload_sql_at(op_type,payload_json,0,0);
 }

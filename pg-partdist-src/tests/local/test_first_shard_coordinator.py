@@ -17,6 +17,7 @@ SQL = ROOT / "pg-partdist-src/sql/first_shard_coordinator.sql"
 
 STUBS = r"""
 CREATE SCHEMA partdist;
+CREATE FUNCTION partdist.dtx_assert_standalone_add() RETURNS void LANGUAGE plpgsql AS $$ BEGIN RETURN; END $$;
 CREATE FUNCTION partdist.shard_clog_status(oid,bigint) RETURNS integer LANGUAGE sql AS $$ SELECT 0 $$;
 CREATE TABLE partdist.events(seq bigserial, event text);
 CREATE TABLE partdist.rpc_gate(fail boolean);

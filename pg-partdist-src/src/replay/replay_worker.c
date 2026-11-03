@@ -53,11 +53,13 @@
 #include "utils/ruleutils.h"		/* T7.25：pg_get_indexdef_string */
 #include "utils/array.h"
 #include "utils/builtins.h"
+#include "utils/jsonb.h"
 #include "utils/lsyscache.h"
 #include "postmaster/interrupt.h"
 #include "storage/fd.h"
 #include "storage/ipc.h"
 #include "storage/latch.h"
+#include "storage/lmgr.h"
 #include "storage/proc.h"
 #include "storage/shmem.h"
 #include "utils/array.h"
@@ -360,20 +362,50 @@ bool
 ShardReplayBaselinePending(Oid relid)
 {
     bool pending = false;
+    bool armed = false;
     int  i;
+    ShardBaselineProof proof;
+    ShardBaselineProofState state;
+    ShardApplyCheckpoint checkpoint;
+    ReplayLocMapFile locmap;
+    XidMapEntry *entries = NULL;
+    bool checkpoint_ok;
 
-    if (!OidIsValid(relid) || ReplayCtl == NULL)
-        return false;
+    if (!OidIsValid(relid))
+        return true;
 
-    LWLockAcquire(ReplayCtl->lock, LW_SHARED);
-    for (i = 0; i < REPLAY_MAX_SHARDS; i++)
-        if (ReplayCtl->slots[i].shard_oid == relid)
-        {
-            pending = ReplayCtl->slots[i].baseline_pending;
-            break;
-        }
-    LWLockRelease(ReplayCtl->lock);
-    return pending;
+    if (ReplayCtl != NULL)
+    {
+        LWLockAcquire(ReplayCtl->lock, LW_SHARED);
+        for (i = 0; i < REPLAY_MAX_SHARDS; i++)
+            if (ReplayCtl->slots[i].shard_oid == relid)
+            {
+                pending = ReplayCtl->slots[i].baseline_pending;
+                armed = ReplayCtl->slots[i].armed;
+                break;
+            }
+        LWLockRelease(ReplayCtl->lock);
+    }
+    if (pending)
+        return true;
+    state = ShardReplayReadBaselineProof(relid, &proof);
+    if (state == SHARD_BASELINE_MISSING)
+    {
+        /* A locmap that starts at an emitted baseline must have its own
+         * durable proof.  On restart the shmem half-baseline bit is gone. */
+        if (ShardReplayReadLocMap(relid, &locmap, NULL))
+            return locmap.base_part_lsn > 0;
+        return armed;            /* armed with unreadable locmap is unsafe */
+    }
+    if (state != SHARD_BASELINE_COMPLETE)
+        return true;            /* OPEN, END_SEEN, or damaged marker */
+    if (!ShardReplayReadLocMap(relid, &locmap, NULL) ||
+        locmap.base_part_lsn != proof.base_plsn)
+        return true;            /* completed marker belongs to another copy */
+    checkpoint_ok = ReadApplyCheckpoint(relid, &checkpoint, &entries);
+    if (entries != NULL)
+        pfree(entries);
+    return !checkpoint_ok || checkpoint.durable_part_lsn < proof.end_plsn;
 }
 
 PG_FUNCTION_INFO_V1(pg_partdist_shard_baseline_pending);
@@ -381,6 +413,45 @@ Datum
 pg_partdist_shard_baseline_pending(PG_FUNCTION_ARGS)
 {
     PG_RETURN_BOOL(ShardReplayBaselinePending(PG_GETARG_OID(0)));
+}
+
+PG_FUNCTION_INFO_V1(pg_partdist_shard_baseline_status);
+Datum
+pg_partdist_shard_baseline_status(PG_FUNCTION_ARGS)
+{
+    Oid relid = PG_GETARG_OID(0);
+    ShardBaselineProof proof;
+    ShardBaselineProofState state = ShardReplayReadBaselineProof(relid, &proof);
+    ShardApplyCheckpoint checkpoint;
+    XidMapEntry *entries = NULL;
+    bool checkpoint_ok = ReadApplyCheckpoint(relid, &checkpoint, &entries);
+    const char *name;
+    char *json;
+
+    if (entries != NULL)
+        pfree(entries);
+    switch (state)
+    {
+        case SHARD_BASELINE_MISSING: name = "missing"; break;
+        case SHARD_BASELINE_OPEN: name = "open"; break;
+        case SHARD_BASELINE_END_SEEN: name = "end_seen"; break;
+        case SHARD_BASELINE_COMPLETE: name = "complete"; break;
+        default: name = "corrupt"; break;
+    }
+    if (state == SHARD_BASELINE_MISSING || state == SHARD_BASELINE_CORRUPT)
+        json = psprintf("{\"state\":\"%s\",\"baseline_durable\":false,\"checkpoint_durable\":%s}",
+                        name, checkpoint_ok ? psprintf("%llu", (unsigned long long) checkpoint.durable_part_lsn) : "null");
+    else
+        json = psprintf("{\"state\":\"%s\",\"base_plsn\":%llu,\"end_plsn\":%llu,"
+                        "\"completed_durable_plsn\":%llu,\"checkpoint_durable\":%s,\"baseline_durable\":%s}",
+                        name, (unsigned long long) proof.base_plsn,
+                        (unsigned long long) proof.end_plsn,
+                        (unsigned long long) proof.durable_plsn,
+                        checkpoint_ok ? psprintf("%llu", (unsigned long long) checkpoint.durable_part_lsn) : "null",
+                        (state == SHARD_BASELINE_COMPLETE && checkpoint_ok &&
+                         checkpoint.durable_part_lsn >= proof.end_plsn &&
+                         !ShardReplayBaselinePending(relid)) ? "true" : "false");
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(json)));
 }
 
 /*
@@ -1578,26 +1649,32 @@ ReplayWorkerMain(Datum arg)
                 ShardReplayInitXidMap(ctx);
 
                 /*
-                 * ★ T6.2：无 apply_checkpoint 时，游标取 **locmap 的起效游标**
-                 * 而不再是 0。
+                 * base_part_lsn is the FIRST record of an emitted physical
+                 * baseline, not a record already applied on this shell.  The
+                 * replay loop consumes applied+1.  Starting at base silently
+                 * skipped the FULL control record, so no durable OPEN marker
+                 * or truncate ever happened.  A newly provisioned replica
+                 * could then replay FPI onto its unrelated shell contents.
                  *
-                 * ShardReplayLoadLocMap 刚把它读进 ctx->base_part_lsn；配对时
-                 * 若声明 base=0，那句"从流起点开始"已在 replay_set_locmap 里
-                 * 核对过本地关系为空。旧格式 locmap（v1/v2 无此字段）在读取阶段
-                 * 就被拒了，压根到不了这里 —— 那正是"无基线不再默认从 0，而是
-                 * 拒绝认领"的落点。
+                 * With no valid checkpoint, begin immediately BEFORE base.
+                 * base=0 remains the explicit birth-stream case and also
+                 * starts with applied=0.  A checkpoint at/after base resumes
+                 * from its durable position; the separate baseline marker
+                 * still fences legacy or incomplete copies whose checkpoint
+                 * advanced without a provable FULL/END pair.
                  */
-                ctx->durable_part_lsn = ctx->base_part_lsn;
-                ctx->applied_part_lsn = ctx->base_part_lsn;
+                ctx->durable_part_lsn = ctx->base_part_lsn > 0
+                    ? ctx->base_part_lsn - 1 : 0;
+                ctx->applied_part_lsn = ctx->durable_part_lsn;
 
                 if (ReadApplyCheckpoint(ctx->shard_oid, &chk, &xments))
                 {
                     /*
-                     * checkpoint 比基线新才用它。反过来（游标落在基线之前）
+                     * checkpoint 已应用基线记录才用它。反过来（游标落在基线之前）
                      * 说明这份 checkpoint 属于**上一代**配对 —— 基线之后
                      * 那批 FPI 会把文件整体重建，从旧游标起跑等于拿新文件
-                     * 去对旧记录，正是 R-P4-20 的形状。取二者较大值即可，
-                     * 无需额外的代际标识。
+                     * 去对旧记录，正是 R-P4-20 的形状。此时重新应用基线
+                     * 控制记录；OPEN 标记会先持久化再截断。
                      */
                     if (chk.durable_part_lsn >= ctx->base_part_lsn)
                     {
@@ -1608,7 +1685,7 @@ ReplayWorkerMain(Datum arg)
                         ereport(LOG,
                                 (errmsg("pg_partdist replay: shard %u 的 "
                                         "apply_checkpoint 游标 %llu 早于配对"
-                                        "起效游标 %llu —— 按起效游标起跑",
+                                        "起效游标 %llu —— 从该记录重新起跑",
                                         ctx->shard_oid,
                                         (unsigned long long) chk.durable_part_lsn,
                                         (unsigned long long) ctx->base_part_lsn)));
@@ -2487,9 +2564,14 @@ pg_partdist_replay_enable(PG_FUNCTION_ARGS)
 {
     Oid  relid = PG_GETARG_OID(0);
     char path[MAXPGPATH];
+    char tmp[MAXPGPATH];
     int  fd;
     ReplayShardSlot *s;
 
+    /* Serialize enable/disable and local relation retirement.  The marker
+     * is a recovery instruction, so it must reach stable storage before the
+     * shared-memory slot advertises armed=true or this call returns true. */
+    LockRelationOid(relid, ShareUpdateExclusiveLock);
     LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
     s = ReplaySlotFindLocked(relid, false);
     if (s == NULL || s->nlocs == 0)
@@ -2499,21 +2581,46 @@ pg_partdist_replay_enable(PG_FUNCTION_ARGS)
                 (errmsg("replay_enable: shard %u 尚未 replay_set_locmap",
                         relid)));
     }
-    /*
-     * armed 只表示"允许被触发"，**不会**自己开始回放（惰性语义）。
-     * 真正的回放由 replay_catchup 触发。
-     */
+    LWLockRelease(ReplayCtl->lock);
+
+    /* Persist the empty compatibility marker with the same temp/fsync/
+     * durable-rename ordering as locmap and apply_checkpoint.  A prior
+     * attempt may have left a temp file; overwriting it is idempotent. */
+    snprintf(path, MAXPGPATH, "%s/%s/%u/%s",
+             DataDir, PARTITION_WAL_DIR, relid, REPLAY_ENABLED_FILENAME);
+    snprintf(tmp, MAXPGPATH, "%s.tmp", path);
+    fd = OpenTransientFile(tmp, O_WRONLY | O_CREAT | O_TRUNC | PG_BINARY);
+    if (fd < 0)
+        ereport(ERROR,
+                (errcode_for_file_access(),
+                 errmsg("replay_enable: cannot create durable marker \"%s\": %m", tmp)));
+    if (pg_fsync(fd) != 0)
+    {
+        CloseTransientFile(fd);
+        ereport(ERROR,
+                (errcode_for_file_access(),
+                 errmsg("replay_enable: cannot fsync marker \"%s\": %m", tmp)));
+    }
+    if (CloseTransientFile(fd) != 0)
+        ereport(ERROR,
+                (errcode_for_file_access(),
+                 errmsg("replay_enable: cannot close marker \"%s\": %m", tmp)));
+    durable_rename(tmp, path, ERROR);
+
+    LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
+    s = ReplaySlotFindLocked(relid, false);
+    if (s == NULL || s->nlocs == 0)
+    {
+        LWLockRelease(ReplayCtl->lock);
+        durable_unlink(path, ERROR);
+        ereport(ERROR,
+                (errmsg("replay_enable: shard %u lost its replay slot while enabling", relid)));
+    }
+    /* Armed permits a later explicit replay_catchup; it does not start one. */
     s->armed = true;
     s->state = REPLAY_IDLE;
     s->errmsg[0] = '\0';
     LWLockRelease(ReplayCtl->lock);
-
-    /* 持久化启用标记（节点重启后 launcher 自动恢复） */
-    snprintf(path, MAXPGPATH, "%s/%s/%u/%s",
-             DataDir, PARTITION_WAL_DIR, relid, REPLAY_ENABLED_FILENAME);
-    fd = OpenTransientFile(path, O_WRONLY | O_CREAT | O_TRUNC | PG_BINARY);
-    if (fd >= 0)
-        CloseTransientFile(fd);
 
     PG_RETURN_BOOL(true);
 }
@@ -2524,18 +2631,29 @@ pg_partdist_replay_disable(PG_FUNCTION_ARGS)
     Oid  relid = PG_GETARG_OID(0);
     char path[MAXPGPATH];
     ReplayShardSlot *s;
+    bool existed;
 
+    LockRelationOid(relid, ShareUpdateExclusiveLock);
+    snprintf(path, MAXPGPATH, "%s/%s/%u/%s",
+             DataDir, PARTITION_WAL_DIR, relid, REPLAY_ENABLED_FILENAME);
+    if (access(path, F_OK) == 0)
+    {
+        if (durable_unlink(path, ERROR) != 0)
+            ereport(ERROR,
+                    (errcode_for_file_access(),
+                     errmsg("replay_disable: cannot durably remove marker \"%s\"", path)));
+    }
+    else if (errno != ENOENT)
+        ereport(ERROR,
+                (errcode_for_file_access(),
+                 errmsg("replay_disable: cannot inspect marker \"%s\": %m", path)));
     LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
     s = ReplaySlotFindLocked(relid, false);
+    existed = s != NULL;
     if (s != NULL)
         s->armed = false;
     LWLockRelease(ReplayCtl->lock);
-
-    snprintf(path, MAXPGPATH, "%s/%s/%u/%s",
-             DataDir, PARTITION_WAL_DIR, relid, REPLAY_ENABLED_FILENAME);
-    (void) unlink(path);
-
-    PG_RETURN_BOOL(s != NULL);
+    PG_RETURN_BOOL(existed);
 }
 
 /*

@@ -96,6 +96,7 @@ typedef struct PartWALCtlData
      */
     int            nvalid;
     uint64         ring_overwrites;
+    uint64         capture_loss_epoch; /* ring overwrite or WAL reread loss; baseline END fence */
     uint64         backpressure_flushes;
     int            nlost;
     bool           lost_overflow;
@@ -135,6 +136,14 @@ extern void PartWALReprovEnd(void);                  /* active-- */
 extern void  RequestPartWALSyncShmem(void);
 extern Size  PartWALSyncShmemSize(void);
 extern void  PartWALSyncShmemInit(void);
+
+/* Monotone per-postmaster loss generation. A physical baseline compares it
+ * before/after emitting all pages and refuses END if capture lost any record. */
+extern uint64 PartWALCaptureLossEpoch(void);
+#ifdef SHARDPG_FAULT_TESTING
+/* Disposable-container fault build only: advance the same loss generation. */
+extern void PartWALInjectCaptureLossForTest(void);
+#endif
 
 /* ------------------------------------------------------------------ */
 /* Partition registration                                               */

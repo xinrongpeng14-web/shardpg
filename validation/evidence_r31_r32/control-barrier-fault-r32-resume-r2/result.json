@@ -1,0 +1,94 @@
+{
+  "resumes": "/work/scale-e2e-v8/evidence/control-barrier-fault-r32",
+  "scope": "PID-specific RDL read synchronization failure; existing file intact; historical barrier retry and real discarded reply; not whole-node storage failure",
+  "prior_reply_loss": {
+    "backend_pid": 297212,
+    "observed": [
+      [
+        "PgSleep",
+        "active"
+      ]
+    ],
+    "client_result_received": false,
+    "retry_index": 109
+  },
+  "prior_io_result": 0,
+  "prior_io_hit": "fsync pid=297501\n",
+  "prior_assertion_issue": "expected a shared hardstate fence although failure occurred in this reader identity validation; the failing request returned 0 and did not append",
+  "steps": [],
+  "original_barrier_term": 110,
+  "offline_inspection_already_completed": "/work/scale-e2e-v8/evidence/control-barrier-fault-r32-resume/durable-prefix-after-recovery.log",
+  "states": {
+    "1": [
+      "leader",
+      113,
+      113,
+      113,
+      113
+    ],
+    "2": [
+      "follower",
+      113,
+      113,
+      113,
+      113
+    ],
+    "3": [
+      "follower",
+      113,
+      113,
+      113,
+      113
+    ],
+    "49": [
+      "follower",
+      113,
+      113,
+      113,
+      113
+    ],
+    "51": [
+      "follower",
+      113,
+      113,
+      113,
+      113
+    ],
+    "57": [
+      "follower",
+      113,
+      113,
+      113,
+      113
+    ]
+  },
+  "retry_index": 113,
+  "same_term_repeat": 113,
+  "vacu_and_prepared": {
+    "1": [
+      "on",
+      0
+    ],
+    "2": [
+      "on",
+      0
+    ],
+    "3": [
+      "on",
+      0
+    ],
+    "49": [
+      "on",
+      0
+    ],
+    "51": [
+      "on",
+      0
+    ],
+    "57": [
+      "on",
+      0
+    ]
+  },
+  "passed": true
+}

@@ -2,6 +2,8 @@
 *.tmp
 *.swp
 .DS_Store
+__pycache__/
+*.py[cod]
 
 # 编译产物
 pg-partdist-src/*.so

@@ -1,0 +1,5 @@
+#!/usr/bin/env python3
+"""Installed alongside shardpgctl.py by PGXS."""
+from shardpgctl import main
+
+raise SystemExit(main())

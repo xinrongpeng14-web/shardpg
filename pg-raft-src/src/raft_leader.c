@@ -30,6 +30,9 @@ pg_raft_shmem_request(void)
 {
     RequestAddinShmemSpace(pg_raft_shmem_size());
     RequestNamedLWLockTranche("pg_raft", 1);
+    RequestNamedLWLockTranche("pg_raft_hardstate", PG_RAFT_HARDSTATE_LOCK_PARTITIONS);
+    RequestNamedLWLockTranche("pg_raft_history", 1);
+    RequestNamedLWLockTranche("pg_raft_durable_log", PG_RAFT_DURABLE_LOG_LOCK_PARTITIONS);
 }
 
 void

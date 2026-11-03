@@ -1,0 +1,100 @@
+{
+  "scope": "real control barrier; no business writes, membership transitions, or power-loss validation",
+  "steps": [
+    {
+      "step": "build-fault",
+      "code": 0
+    },
+    {
+      "step": "01-stop-1",
+      "code": 0
+    },
+    {
+      "step": "02-stop-2",
+      "code": 0
+    },
+    {
+      "step": "03-stop-3",
+      "code": 0
+    },
+    {
+      "step": "04-start-1",
+      "code": 0
+    },
+    {
+      "step": "05-start-2",
+      "code": 0
+    },
+    {
+      "step": "06-start-3",
+      "code": 0
+    },
+    {
+      "step": "07-stop-1",
+      "code": 0
+    },
+    {
+      "step": "08-start-1",
+      "code": 0
+    },
+    {
+      "step": "09-stop-2",
+      "code": 0
+    },
+    {
+      "step": "10-start-2",
+      "code": 0
+    },
+    {
+      "step": "11-stop-3",
+      "code": 0
+    },
+    {
+      "step": "12-start-3",
+      "code": 0
+    }
+  ],
+  "before_reply_loss": {
+    "leader": 3,
+    "state": [
+      "leader",
+      109,
+      109,
+      109,
+      109
+    ]
+  },
+  "reply_loss": {
+    "backend_pid": 297212,
+    "observed": [
+      [
+        "PgSleep",
+        "active"
+      ]
+    ],
+    "client_result_received": false,
+    "retry_index": 109
+  },
+  "explicit_transaction_sqlstate": "25001",
+  "before_io": {
+    "leader": 1,
+    "state": [
+      "leader",
+      110,
+      110,
+      110,
+      110
+    ]
+  },
+  "io_backend_pid": 297501,
+  "io_result": 0,
+  "hits": "fsync pid=297501\n",
+  "fenced": [
+    "leader",
+    110,
+    110,
+    110,
+    110
+  ],
+  "error": "AssertionError()"
+}

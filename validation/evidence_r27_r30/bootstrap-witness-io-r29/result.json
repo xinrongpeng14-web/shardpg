@@ -1,0 +1,64 @@
+{
+  "scope": "simulated fsync error in an actual nonvoting initial physical placement; no business migration/power-loss claim",
+  "commands": [
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "state": "active",
+            "status": "present",
+            "node_id": 2,
+            "group_id": 102010,
+            "sequence": 2,
+            "request_id": "8824dd16-4d54-2e0a-050b-633172610976",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102011,
+            "local_incarnation": 1,
+            "system_identifier": "7703647070037064057",
+            "authorization_term": 90,
+            "authorization_index": 93,
+            "authorization_group_id": 0
+          }
+        ]
+      ]
+    },
+    {
+      "node": 1,
+      "sql": "SELECT to_regclass(%s)",
+      "args": [
+        "public.r29_witness_probe"
+      ],
+      "result": [
+        [
+          null
+        ]
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "step": "build-injector",
+      "code": 0
+    }
+  ],
+  "attempts": [],
+  "original_identity": {
+    "state": "active",
+    "status": "present",
+    "node_id": 2,
+    "group_id": 102010,
+    "sequence": 2,
+    "request_id": "8824dd16-4d54-2e0a-050b-633172610976",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "group_generation": 102011,
+    "local_incarnation": 1,
+    "system_identifier": "7703647070037064057",
+    "authorization_term": 90,
+    "authorization_index": 93,
+    "authorization_group_id": 0
+  },
+  "error": "InvalidTextRepresentation('invalid input syntax for type oid: \"public.r29_witness_probe\"\\nLINE 4:  SELECT partdist.shardpg_install_onboarding_fence(\\'public.r2...\\n                                                          ^\\n')"
+}

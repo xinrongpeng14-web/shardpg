@@ -10,7 +10,7 @@
 #   shardpg_ctl add-node <节点> <机器IP> <端口>     加一台 worker：起容器、初始化、建扩展，再入簇（不重启任何节点）
 #   shardpg_ctl move-replica <分片> <源节点> <目标节点>   把一份副本从源节点迁到目标节点（共置分片一起）
 #   shardpg_ctl move-primary <分片> <目标节点>      计划内切主（共置分片一起）
-#   shardpg_ctl remove-node <节点>                  去掉 add-node 加的节点（整簇重启一次；演示收尾用）
+#   shardpg_ctl remove-node <节点>                  已禁用旧演示缩容；用 shardpgctl remove-node --check 检查
 #
 # 节点名就是 nodes.conf 第一列（master、worker1 …）。在 145 上执行：147、148 上的节点经 ssh 操作
 # （只有 145 能免密 ssh 到另外两台）。连 master 用本机任意一个节点容器里的 psql，口令走容器里的口令文件。
@@ -273,6 +273,9 @@ case "${1:-}" in
     add-node)      shift; cmd_add_node "$@" ;;
     move-replica)  shift; cmd_move_replica "$@" ;;
     move-primary)  shift; cmd_move_primary "$@" ;;
-    remove-node)   shift; cmd_remove_node "$@" ;;
+    remove-node)
+        echo '拒绝旧演示缩容：直接删除 Citus/节点登记并重启不能安全证明控制组成员已移除。' >&2
+        echo '请使用 shardpgctl remove-node --check 检查副本、未决事务及控制组限制；当前不支持安全自动移除。' >&2
+        exit 1 ;;
     *) sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

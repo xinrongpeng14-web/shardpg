@@ -311,6 +311,7 @@ PartWALSyncShmemInit(void)
         PartWALCtl->freeze_last_check = 0;
         PartWALCtl->nvalid            = 0;
         PartWALCtl->ring_overwrites   = 0;
+        PartWALCtl->capture_loss_epoch = 0;
         PartWALCtl->backpressure_flushes = 0;
         PartWALCtl->nlost             = 0;
         PartWALCtl->reprov_n          = 0;    /* 2026-10-03：自动归队等待队列 */
@@ -331,6 +332,35 @@ PartWALSyncShmemInit(void)
                                     &ctl,
                                     HASH_ELEM | HASH_BLOBS | HASH_SHARED_MEM);
 }
+
+uint64
+PartWALCaptureLossEpoch(void)
+{
+    uint64 epoch;
+
+    if (PartWALCtl == NULL)
+        ereport(ERROR,
+                (errmsg("pg_partdist: ParWAL capture state is unavailable for baseline certification")));
+    LWLockAcquire(PartWALCtl->lock, LW_SHARED);
+    epoch = PartWALCtl->capture_loss_epoch;
+    LWLockRelease(PartWALCtl->lock);
+    return epoch;
+}
+
+#ifdef SHARDPG_FAULT_TESTING
+void
+PartWALInjectCaptureLossForTest(void)
+{
+    if (PartWALCtl == NULL)
+        ereport(ERROR,
+                (errmsg("pg_partdist: ParWAL capture state is unavailable for fault injection")));
+    LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+    PartWALCtl->capture_loss_epoch++;
+    LWLockRelease(PartWALCtl->lock);
+    ereport(LOG,
+            (errmsg("pg_partdist: test-only simulated ParWAL capture loss before baseline END")));
+}
+#endif
 
 /* ================================================================== */
 /* Registration                                                        */
@@ -467,6 +497,7 @@ PartWALInsert(XLogRecPtr end_lsn,
             int k;
 
             PartWALCtl->ring_overwrites++;
+            PartWALCtl->capture_loss_epoch++;
             for (k = 0; k < PartWALCtl->nlost; k++)
                 if (PartWALCtl->lost_parts[k] == slot->partition_id)
                     break;
@@ -1804,6 +1835,12 @@ PartWALFlushImpl(XLogRecPtr upto_lsn, bool write_marker, bool replicate)
     if (PartWALCtl->flushed_upto == InvalidXLogRecPtr ||
         PartWALCtl->flushed_upto < upto_lsn)
         PartWALCtl->flushed_upto = upto_lsn;
+
+    /* Publish the loss before releasing the ring lock.  A concurrent
+     * baseline must not observe the old generation and append END during
+     * the gap between a missing peer record and its divergence warning. */
+    if (nreadfail_slots > 0)
+        PartWALCtl->capture_loss_epoch++;
 
     LWLockRelease(PartWALCtl->lock);
 

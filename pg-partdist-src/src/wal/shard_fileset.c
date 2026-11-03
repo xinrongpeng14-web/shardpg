@@ -33,12 +33,16 @@
 #include "catalog/storage_xlog.h"
 #include "miscadmin.h"
 #include "storage/fd.h"
+#include "storage/lmgr.h"
 #include "utils/resowner.h"
 #include "storage/smgr.h"
 #include "utils/elog.h"
 #include "utils/guc.h"          /* application_name */
+#include "utils/jsonb.h"
 #include "utils/syscache.h"
 #include "utils/rel.h"
+#include "utils/builtins.h"      /* quote_literal_cstr */
+#include "utils/timestamp.h"
 
 #define SHARD_FILESET_FILENAME  "fileset"
 
@@ -83,7 +87,11 @@ BuildShardFileSetEx(Oid shard_oid, ShardFileSet *fs, Oid *relids)
      * 容易写错），不如在这里顺手带出来 —— 反正这些关系本来就打开着。
      */
 #define FILESET_NOTE_RELID(oid) \
-    do { if (relids != NULL) relids[fs->nrels] = (oid); } while (0)
+    do { \
+        /* FileSetAdd checks the same limit immediately after this macro. */ \
+        if (relids != NULL && fs->nrels < SHARD_FILESET_MAX_RELS) \
+            relids[fs->nrels] = (oid); \
+    } while (0)
 
     memset(fs, 0, sizeof(*fs));
     fs->magic     = SHARD_FILESET_MAGIC;
@@ -165,6 +173,14 @@ int fileset_inline_max_blocks = 131072;     /* 1 GB */
  * 并复制出去，再灌下一块。0 = 不分块（回到一次灌完的旧行为）。
  */
 int fileset_baseline_chunk_blocks = 16384;  /* 128 MB */
+int fileset_exclusive_baseline_max_blocks = 131072; /* 1 GiB at 8 KiB blocks */
+/* Only repair_diverged_shards() may enter its own internal subtransaction,
+ * after checking that its caller is a standalone no-write statement. */
+static bool baseline_allow_repair_subxact = false;
+#ifdef SHARDPG_FAULT_TESTING
+bool shardpg_test_baseline_capture_loss = false;
+int  shardpg_test_baseline_pause_before_end_ms = 0;
+#endif
 
 void
 ShardFilesetNoteMaybeChanged(void)
@@ -300,13 +316,15 @@ FileSetLogRelationPagesChunked(Oid relid, uint64 *pending)
         for (start = 0; start < nblocks;)
         {
             BlockNumber end = start + (BlockNumber) fileset_baseline_chunk_blocks;
+            BlockNumber chunk_blocks;
 
             if (end > nblocks || end < start)
                 end = nblocks;
+            chunk_blocks = end - start;
 
             CHECK_FOR_INTERRUPTS();
             log_newpage_range(rel, fork, start, end, false /* page_std */);
-            total += (uint64) (end - start);
+            total += (uint64) chunk_blocks;
             start = end;
 
             nchunks++;
@@ -317,7 +335,7 @@ FileSetLogRelationPagesChunked(Oid relid, uint64 *pending)
              * 一次 TRUNCATE 小表也要多做几次 XLogFlush（每次都是一次 fsync）。
              * 计数跨调用累计（由调用方持有），环里未排空的 FPI 因此恒 < 一块。
              */
-            *pending += (uint64) (end - start);
+            *pending += (uint64) chunk_blocks;
             if (*pending >= (uint64) fileset_baseline_chunk_blocks)
             {
                 PartWALFlush(InvalidXLogRecPtr, false);
@@ -723,9 +741,11 @@ EmitFilesetUpdate(Oid shard_oid, const ShardFileSet *old_fs,
     {
         uint64 pending = 0;
 
-        /* 尾巴（不足一块）留给提交时的那次排空，与此前的时序一致 */
+        /* Finish the tail before any later control record can overtake its
+         * FPI records in partition-LSN order. */
         for (i = 0; i < nchanged; i++)
             (void) FileSetLogRelationPagesChunked(new_relids[changed[i]], &pending);
+        PartWALFlush(InvalidXLogRecPtr, false);
     }
 
     ereport(LOG,
@@ -752,20 +772,16 @@ EmitFilesetUpdate(Oid shard_oid, const ShardFileSet *old_fs,
  *   于是缺省游标 0 等于沉默地断言"本地文件 == leader 在流起点时的文件" ——
  *   这个断言从来没人建立过，也从来没人校验过（R-P4-20 的第一半）。
  *
- * ★ 为什么不做"文件拷贝 + 带外传输"，而是走流：
- *   项目里已经有一条把文件字节送到 follower 的成熟通路 —— §12 的 DDL 变更
- *   用 log_newpage_range() 把新文件整页灌成 FPI，捕获钩子收进分区流，
- *   follower 当普通 DATA 记录重放。**全量基线与它逐字一致，差别只在
- *   "截断哪些成员"**（DDL 只截换了文件号的，基线截全部）。走同一条路的好处：
- *     - 没有传输问题（跨机、权限、断点续传统统不存在）；
- *     - follower 侧**一行新的导入逻辑都不需要**，FPI 重放本来就会；
- *     - 与 Raft 复制、崩溃恢复、幂等去重全部天然兼容。
+ * ★ 基线沿用 §12 的 FPI 流：FULL 先让目标建立新基线，后续整页记录重放，
+ *   END 最后标记页面流的边界。跨节点的物理文件标识仍须由 locmap 配对，
+ *   目标还须分别证明 ParWAL、Raft 描述符、应用位点及重启恢复；发出 END
+ *   本身不能证明这些条件成立。
  *
- * ★ 为什么不需要独占锁（与 pg_basebackup 同理）：
- *   设某页在扫描中途被改。若改动发生在该页 FPI **之前**，FPI 里已经含它；
- *   若发生在**之后**，那条增量记录的 partition_lsn 大于 FPI 的，重放时
- *   "先 FPI 后增量"，结果一样正确。扫描期间新扩的块也一样 —— 它们的创建
- *   记录排在基线之后。故 AccessShareLock（FileSetLogRelationPages 已取）足够。
+ * ★ 旧版把这视作 pg_basebackup 式模糊复制，只持 AccessShareLock。
+ *   但 ParWAL 的 CTRL 是直接写入，环中的并发 DATA 可以在 END 之后才取得
+ *   partition_lsn；普通 SELECT 也可能剪枝/设置 hint 写物理 WAL。
+ *   因此当前实现对主堆持 AccessExclusiveLock 到发射事务结束，先排空旧环，
+ *   再发 FULL/FPI/END。允许业务持续访问的在线算法仍需独立 WAL 栅栏。
  *
  * ★ 顺序铁律：CTRL 必须**先于**那批 FPI 进流。follower 要先按 CTRL 换完表、
  *   截完文件，后面的 FPI 才有地方落。这一条与 §12 的 EmitFilesetUpdate 相同，
@@ -801,8 +817,66 @@ ShardBaselineEmitEx(Oid shard_oid, int32 target_node)
     uint32          payload_len;
     uint64          total_blocks = 0;
     uint64          base_plsn;
+    uint64          capture_loss_epoch;
+    TimestampTz     lock_started;
     int             nrels;
     int             i;
+
+    /* 0 means all replicas; silently truncating an invalid ID to 0 would
+     * turn a targeted rebuild into a destructive cluster-wide rebuild. */
+    if (target_node < 0 || target_node >= PG_UINT16_MAX)
+        ereport(ERROR,
+                (errmsg("pg_partdist: invalid baseline target node %d", target_node),
+                 errhint("Use 0 for all replicas, or a node ID in the range 1 to 65534.")));
+
+    /* FULL/FPI/END are written outside the SQL transaction.  If this call
+     * shares a transaction with user writes or can later be PREPARED or
+     * ROLLED BACK, END may describe pages that never become committed data.
+     * A standalone statement with no assigned top XID snapshots only prior
+     * committed heap state.  This is an admission fence, not a substitute
+     * for the later target/decision proof required by migration. */
+    if ((IsTransactionBlock() && !baseline_allow_repair_subxact) ||
+        TransactionIdIsValid(GetTopTransactionIdIfAny()))
+        ereport(ERROR,
+                (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                 errmsg("pg_partdist: physical baseline must run as an independent statement without prior writes"),
+                 errhint("Commit or roll back the current transaction, then invoke shard_baseline_emit alone; do not PREPARE a transaction that emits a baseline.")));
+
+    /* A fuzzy page scan with only AccessShareLock allows concurrent WAL to
+     * cross the directly appended END control record.  ShareLock still lets
+     * SELECT FOR UPDATE write HEAP_LOCK WAL, and ordinary AccessShare readers
+     * may prune pages or set hints.  AccessExclusiveLock closes all those
+     * paths and stabilizes the index/TOAST fileset.  PostgreSQL holds it until
+     * the caller transaction ends, covering END fsync.  This pauses reads and
+     * writes during a maintenance-style baseline; online migration needs a
+     * real snapshot plus WAL fence protocol. */
+    lock_started = GetCurrentTimestamp();
+    while (!ConditionalLockRelationOid(shard_oid, AccessExclusiveLock))
+    {
+        if (TimestampDifferenceExceeds(lock_started, GetCurrentTimestamp(), 30000))
+            ereport(ERROR,
+                    (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                     errmsg("pg_partdist: timed out waiting for a quiet shard %u before physical baseline", shard_oid),
+                     errdetail("A reader, writer or maintenance operation held a conflicting lock for 30 seconds."),
+                     errhint("Retry in a maintenance window without long-running shard activity; the baseline holds AccessExclusiveLock until its transaction ends.")));
+        CHECK_FOR_INTERRUPTS();
+        pg_usleep(50000L);
+    }
+
+    {
+        Relation locked_rel = try_relation_open(shard_oid, NoLock);
+        bool valid_heap = locked_rel != NULL &&
+                          locked_rel->rd_rel->relkind == RELKIND_RELATION &&
+                          locked_rel->rd_rel->relpersistence == RELPERSISTENCE_PERMANENT;
+
+        if (locked_rel != NULL)
+            relation_close(locked_rel, NoLock);
+        if (!valid_heap)
+            ereport(ERROR,
+                    (errcode(ERRCODE_WRONG_OBJECT_TYPE),
+                     errmsg("pg_partdist: physical baseline source %u must be a permanent heap table", shard_oid),
+                     errhint("Use the local physical shard table OID; indexes, views, temporary and unlogged relations cannot be a baseline source.")));
+    }
 
     nrels = BuildShardFileSetEx(shard_oid, &fs, relids);
     if (nrels < 0)
@@ -818,12 +892,19 @@ ShardBaselineEmitEx(Oid shard_oid, int32 target_node)
     for (i = 0; i < nrels; i++)
         total_blocks += FileSetLogRelationPages(relids[i], false);
 
-    /*
-     * T7.21（P7-R3）：流式发射之后，基线**不再按总块数设硬上限**。
-     * 原上限的真实作用是"别让一次灌的 FPI 描述符撑满共享捕获环"（见
-     * FileSetLogRelationPagesChunked 的注释），分块排空之后环占用与总大小无关。
-     * 只有显式把分块关掉（fileset_baseline_chunk_blocks = 0）时才保留旧门禁。
-     */
+    if (total_blocks > (uint64) fileset_exclusive_baseline_max_blocks)
+        ereport(ERROR,
+                (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                 errmsg("pg_partdist: shard %u physical baseline exceeds the exclusive-lock size limit", shard_oid),
+                 errdetail("fileset has %llu blocks; pg_partdist.fileset_exclusive_baseline_max_blocks is %d",
+                           (unsigned long long) total_blocks,
+                           fileset_exclusive_baseline_max_blocks),
+                 errhint("Plan a maintenance window and raise the limit explicitly only after measuring the shard and expected pause; an online WAL-fenced baseline is not implemented.")));
+
+    /* Chunking removes the old ring-capacity size limit; the separate
+     * exclusive-lock size limit above now bounds maintenance impact.  If
+     * chunking is explicitly disabled, retain the original safety cap so
+     * one FPI batch cannot silently overwrite the capture ring. */
     if (fileset_baseline_chunk_blocks <= 0 &&
         total_blocks > (uint64) fileset_inline_max_blocks)
         ereport(ERROR,
@@ -842,12 +923,35 @@ ShardBaselineEmitEx(Oid shard_oid, int32 target_node)
      */
     RegisterShardFileSet(&fs);
 
+    /* The capture ring and peer-WAL reread path may report a missing DATA
+     * record as a durable divergence warning rather than throw.  If any
+     * record is lost while this baseline is being emitted, its END must not
+     * certify a complete copy.  A node-wide generation is conservative:
+     * unrelated concurrent loss also requires retrying this baseline. */
+    capture_loss_epoch = PartWALCaptureLossEpoch();
+
+    /* A prior writer may have left its captured DATA in the shared ring.
+     * InvalidXLogRecPtr would use only this backend's max LSN and return
+     * early when it has emitted no WAL, letting those older records acquire
+     * ParWAL positions after our directly appended FULL.  The exclusive lock
+     * above ensures no old writer can add another record for this shard. */
+    PartWALFlush(GetXLogInsertRecPtr(), false);
+    if (PartWALCaptureLossEpoch() != capture_loss_epoch)
+    {
+        ShardMarkDiverged(shard_oid,
+                          "physical baseline pre-FULL drain lost a WAL record");
+        ereport(ERROR,
+                (errmsg("pg_partdist: shard %u baseline cannot start after a ParWAL capture loss",
+                        shard_oid),
+                 errhint("Resolve the capture-ring or WAL reread error, then retry the physical baseline.")));
+    }
+
     payload_len = (uint32) PartWALCtrlFilesetUpdateSize(nrels);
     payload = palloc0(payload_len);
     payload->nrels    = (uint32) nrels;
     payload->flags    = PARTWAL_FSUPD_FULL_BASELINE;
     /* P7-N69：保留字段承载目标节点（0 = 全体，旧记录恒为 0，语义不变） */
-    payload->reserved = (uint16) ((target_node > 0 && target_node <= PG_UINT16_MAX) ? target_node : 0);
+    payload->reserved = (uint16) target_node;
     memcpy(PartWALCtrlFilesetRels(payload), fs.rels,
            (size_t) nrels * sizeof(ShardFileSetRel));
 
@@ -866,9 +970,12 @@ ShardBaselineEmitEx(Oid shard_oid, int32 target_node)
 
         for (i = 0; i < nrels; i++)
             (void) FileSetLogRelationPagesChunked(relids[i], &pending);
-        if (pending > 0)
-            PartWALFlush(InvalidXLogRecPtr, false);
     }
+    /* END is a completion fence.  Drain even a sub-chunk tail (and the
+     * unchunked mode) before appending it.  Previously pending stayed zero
+     * because it was computed after start=end, so END could take plsn 2
+     * while its FPI pages arrived at plsn 3..6 during PRE_COMMIT. */
+    PartWALFlush(InvalidXLogRecPtr, false);
 
     /*
      * ★ T7.2（R-P6-17）：页面之外，**分片 clog 也要搬**。
@@ -902,6 +1009,24 @@ ShardBaselineEmitEx(Oid shard_oid, int32 target_node)
     if (ShardRelIsMvcc(shard_oid))
         PartWALAppendCtrl(shard_oid, PARTWAL_CTRL_SHARD_MVCC, NULL, 0);
 
+#ifdef SHARDPG_FAULT_TESTING
+    /* These variables exist only in the disposable-container fault build. */
+    if (shardpg_test_baseline_capture_loss)
+        PartWALInjectCaptureLossForTest();
+    if (shardpg_test_baseline_pause_before_end_ms > 0)
+        pg_usleep((long) shardpg_test_baseline_pause_before_end_ms * 1000L);
+#endif
+
+    if (PartWALCaptureLossEpoch() != capture_loss_epoch)
+    {
+        ShardMarkDiverged(shard_oid,
+                          "physical baseline capture lost a WAL record before END");
+        ereport(ERROR,
+                (errmsg("pg_partdist: shard %u baseline cannot emit END after a ParWAL capture loss",
+                        shard_oid),
+                 errhint("Preserve the incomplete stream and retry a new physical baseline after resolving capture-ring or WAL reread errors.")));
+    }
+
     /*
      * ★ P7-N16（2026-09-18）：基线收尾。全部 FPI（及 clog/MVCC）都在流里之后，
      * 追加一条 BASELINE_END，携带本条基线的 base_plsn。副本回放到它才把
@@ -922,16 +1047,14 @@ ShardBaselineEmitEx(Oid shard_oid, int32 target_node)
                     (unsigned long long) base_plsn,
                     target_node > 0 ? psprintf("节点 %d", target_node) : "全体")));
 
-    /*
-     * ★ 批次 #8：基线发完就把分叉标记清掉 —— 重做物理基线**就是**§13 约束 13
-     * 的修复动作（FULL_BASELINE 会让 follower 先截断全部成员再重灌），
-     * 没有必要再让运维手工去清一次。清标只发生在这里和 provision（它也发基线），
-     * 手工入口 shard_clear_divergence() 是给"确认过没事"的取证场景留的。
-     *
-     * P7-N69：定向基线只修了目标成员，别的副本是否缺记录不得而知 —— 不清标。
-     */
-    if (target_node <= 0)
-        ShardClearDiverged(shard_oid);
+    /* END only proves that the source emitted a stream.  Even target=0 is
+     * not evidence that every intended follower durably replayed it and
+     * survived restart.  Keep any source divergence marker until a later
+     * proof-bearing finalize checks each target, Raft and routing state. */
+    if (target_node <= 0 && ShardDivergedReason(shard_oid) != NULL)
+        ereport(NOTICE,
+                (errmsg("pg_partdist: shard %u baseline emitted; divergence remains pending target validation", shard_oid),
+                 errhint("Verify every target's durable baseline, ParWAL and Raft progress after restart before finalizing repair.")));
 
     return base_plsn;
 }
@@ -1661,6 +1784,120 @@ LoadShardFileSet(Oid shard_oid, ShardFileSet *fs)
     return true;
 }
 
+/* A recovery probe must not infer durability from a readable file alone.
+ * Re-sync the exact inode read here and its directory before reporting a
+ * matching map.  Keep the descriptor open until the path is checked again,
+ * so a concurrent rename cannot make an older inode look current. */
+static bool
+LoadShardFileSetForRecovery(Oid shard_oid, ShardFileSet *fs,
+                            bool *regular_exact, bool *durable)
+{
+    char path[MAXPGPATH];
+    char dir[MAXPGPATH];
+    struct stat before;
+    struct stat after;
+    struct stat named;
+    int flags = O_RDONLY | PG_BINARY;
+    int fd;
+    bool loaded = false;
+
+    *regular_exact = false;
+    *durable = false;
+    FileSetPath(shard_oid, path, NULL);
+#ifdef O_NOFOLLOW
+    flags |= O_NOFOLLOW;
+#endif
+    fd = OpenTransientFile(path, flags);
+    if (fd < 0)
+        return false;
+    if (fstat(fd, &before) != 0 || !S_ISREG(before.st_mode) ||
+        before.st_size != (off_t) sizeof(*fs))
+        goto done;
+    *regular_exact = true;
+    if (read(fd, fs, sizeof(*fs)) != (ssize_t) sizeof(*fs) ||
+        fs->magic != SHARD_FILESET_MAGIC || fs->shard_oid != shard_oid ||
+        fs->nrels < 1 || fs->nrels > SHARD_FILESET_MAX_RELS)
+        goto done;
+    loaded = true;
+    if (!enableFsync || pg_fsync(fd) != 0)
+        goto done;
+    snprintf(dir, sizeof(dir), "%s/%s/%u", DataDir,
+             PARTITION_WAL_DIR, shard_oid);
+    fsync_fname(dir, true);
+    if (fstat(fd, &after) != 0 || lstat(path, &named) != 0 ||
+        !S_ISREG(named.st_mode) ||
+        before.st_dev != after.st_dev || before.st_ino != after.st_ino ||
+        before.st_size != after.st_size ||
+        before.st_dev != named.st_dev || before.st_ino != named.st_ino ||
+        before.st_size != named.st_size)
+        goto done;
+    *durable = true;
+
+done:
+    if (CloseTransientFile(fd) != 0)
+        *durable = false;
+    return loaded;
+}
+
+/* The on-disk fileset is the recovery source for capture after restart.
+ * Compare its complete role/ordinal/locator map with the current catalog,
+ * rather than accepting only an existing file or a live shmem registration.
+ * This is local physical evidence, not a Raft membership or cleanup proof. */
+PG_FUNCTION_INFO_V1(pg_partdist_shard_fileset_status);
+Datum
+pg_partdist_shard_fileset_status(PG_FUNCTION_ARGS)
+{
+    Oid shard_oid = PG_GETARG_OID(0);
+    ShardFileSet current;
+    ShardFileSet persisted;
+    StringInfoData json;
+    int nrels;
+    bool have_persisted;
+    bool regular_exact;
+    bool durable;
+    bool match;
+
+    if (!superuser())
+        ereport(ERROR,
+                (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                 errmsg("shard fileset recovery status requires superuser")));
+    if (!OidIsValid(shard_oid))
+        ereport(ERROR,
+                (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                 errmsg("shard fileset recovery status requires a valid local relation OID")));
+
+    /* Keep DDL from changing the live catalog map while the on-disk map is
+     * read and re-synced.  BuildShardFileSet releases its own lock. */
+    LockRelationOid(shard_oid, AccessShareLock);
+    nrels = BuildShardFileSet(shard_oid, &current);
+    have_persisted = LoadShardFileSetForRecovery(shard_oid, &persisted,
+                                                &regular_exact, &durable);
+    match = nrels > 0 && regular_exact && durable && have_persisted &&
+            FileSetEquals(&current, &persisted);
+    initStringInfo(&json);
+    appendStringInfo(&json,
+                     "{\"local_oid\":%u,\"database_oid\":%u,"
+                     "\"relation_exists\":%s,\"main_relfilenode\":",
+                     shard_oid, MyDatabaseId, nrels > 0 ? "true" : "false");
+    if (nrels > 0)
+        appendStringInfo(&json, "%u", current.rels[0].loc.relNumber);
+    else
+        appendStringInfoString(&json, "null");
+    appendStringInfo(&json,
+                     ",\"live_relations\":%d,\"persisted_relations\":",
+                     nrels > 0 ? nrels : 0);
+    if (have_persisted)
+        appendStringInfo(&json, "%d", persisted.nrels);
+    else
+        appendStringInfoString(&json, "null");
+    appendStringInfo(&json,
+                     ",\"persisted_regular_exact_size\":%s,"
+                     "\"persisted_fsync_verified\":%s,\"persisted_match\":%s}",
+                     regular_exact ? "true" : "false",
+                     durable ? "true" : "false", match ? "true" : "false");
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(json.data)));
+}
+
 void
 LoadAllShardFileSets(void)
 {
@@ -1806,6 +2043,102 @@ prov_query_text(const char *sql)
     return out;
 }
 
+/*
+ * A zero source watermark means that no shard XID has been issued.  In
+ * particular this is also the representation used by legacy (native-XID)
+ * shards, not a synonym for an empty table.  Never turn it into XID 3 just to
+ * satisfy shard_xid_raise_watermark(): doing so changes how replica tuples and
+ * replay are interpreted.
+ *
+ * A reused target may still carry state from an earlier incarnation.  The
+ * baseline stream clears/replaces xid state for a marked source, but a legacy
+ * source does not emit that state.  Fail closed if the target's state cannot
+ * represent this zero-watermark baseline; do this before emitting the baseline
+ * and again before arming replay, since target state can change concurrently.
+ * This helper closes conn before reporting an error.
+ */
+static void
+prov_check_zero_watermark_target(PGconn *conn, const char *shard_tbl,
+                                 bool source_marked)
+{
+    StringInfoData q;
+    char       *literal;
+    PGresult   *result;
+    char        detail[512];
+    bool        incompatible;
+    const char *status;
+
+    literal = PQescapeLiteral(conn, shard_tbl, strlen(shard_tbl));
+    if (literal == NULL)
+    {
+        strlcpy(detail, PQerrorMessage(conn), sizeof(detail));
+        PQfinish(conn);
+        ereport(ERROR,
+                (errcode(ERRCODE_CONNECTION_FAILURE),
+                 errmsg("provision_shard_replica: cannot inspect target xid state"),
+                 errdetail("%s", detail)));
+    }
+    initStringInfo(&q);
+    appendStringInfo(&q,
+                     "SET citus.override_table_visibility=false; "
+                     "SELECT partdist.shard_xid_next(%s::regclass::oid)::text, "
+                     "partdist.shard_mvcc_status(%s::regclass::oid)",
+                     literal, literal);
+    PQfreemem(literal);
+    result = PQexec(conn, q.data);
+    pfree(q.data);
+    if (PQresultStatus(result) != PGRES_TUPLES_OK || PQntuples(result) != 1 ||
+        PQnfields(result) != 2 || PQgetisnull(result, 0, 0) ||
+        PQgetisnull(result, 0, 1))
+    {
+        strlcpy(detail, PQerrorMessage(conn), sizeof(detail));
+        PQclear(result);
+        PQfinish(conn);
+        ereport(ERROR,
+                (errcode(ERRCODE_CONNECTION_FAILURE),
+                 errmsg("provision_shard_replica: cannot inspect target xid state"),
+                 errdetail("%s", detail[0] ? detail : "target returned no state")));
+    }
+    snprintf(detail, sizeof(detail), "target watermark=%s; %s",
+             PQgetvalue(result, 0, 0), PQgetvalue(result, 0, 1));
+    status = PQgetvalue(result, 0, 1);
+    incompatible = strcmp(PQgetvalue(result, 0, 0), "0") != 0 ||
+        (strstr(status, "registered=yes") == NULL &&
+         strstr(status, "registered=no") == NULL) ||
+        (strstr(status, "evidence=yes") == NULL &&
+         strstr(status, "evidence=no") == NULL) ||
+        (!source_marked &&
+         (strstr(status, "registered=yes") != NULL ||
+          strstr(status, "evidence=yes") != NULL));
+    PQclear(result);
+    if (incompatible)
+    {
+        PQfinish(conn);
+        ereport(ERROR,
+                (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                 errmsg("provision_shard_replica: target has incompatible xid state for a zero-watermark baseline"),
+                 errdetail("%s; source marked=%s", detail, source_marked ? "yes" : "no"),
+                 errhint("Inspect the target's previous shard data and metadata; do not reset its watermark manually.")));
+    }
+}
+
+/* Keep 0 as the absence sentinel, and reject corrupt nonzero watermarks. */
+static TransactionId
+prov_source_xid_watermark(PGconn *conn, Oid shard_oid)
+{
+    TransactionId wm = ShardXidNextToIssue(shard_oid);
+
+    if (TransactionIdIsValid(wm) &&
+        (!TransactionIdIsNormal(wm) || wm > SHARD_XID_MASK))
+    {
+        PQfinish(conn);
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_CORRUPTED),
+                 errmsg("provision_shard_replica: invalid source shard xid watermark %u", wm)));
+    }
+    return wm;
+}
+
 PG_FUNCTION_INFO_V1(partdist_provision_shard_replica);
 
 /*
@@ -1860,6 +2193,16 @@ partdist_provision_shard_replica(PG_FUNCTION_ARGS)
         ereport(ERROR,
                 (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
                  errmsg("provision_shard_replica() 限超级用户")));
+
+    /* The legacy helper creates a target shell and emits FULL before it can
+     * prove target replay, restart recovery or membership.  It also calls
+     * the now-fenced public shard_clear_divergence() at the end.  Refuse
+     * before any remote or nontransactional side effect; a proof-bearing
+     * staged learner provision must replace this entry point. */
+    ereport(ERROR,
+            (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+             errmsg("provision_shard_replica is disabled until staged learner recovery is implemented"),
+             errhint("Preserve source and target data. A replacement must prove target baseline, ParWAL, Raft, applied position and restart recovery before membership or divergence finalization.")));
 
     if (SPI_connect() != SPI_OK_CONNECT)
         ereport(ERROR, (errmsg("provision_shard_replica: SPI_connect 失败")));
@@ -2003,14 +2346,22 @@ partdist_provision_shard_replica(PG_FUNCTION_ARGS)
      * 各验收脚本的手工配方里，壳表也一直是在建组之前建的 —— 那条隐含前提
      * 从没写下来过，本函数把它变成显式的两段。
      */
-    /* 阶段①的远程语句：只建壳表 + 重建身份，让目标先能收字节 */
+    /*
+     * 阶段①只登记这一个 shard 的身份。全表 rebuild_shard_identity()
+     * 会扫描并清理目标上其他分片的身份；迁移目标可以已经承载别的分片，
+     * 因而不能把它作为本次供给的附带操作。
+     */
     initStringInfo(&remote);
     appendStringInfo(&remote,
                      "SET citus.enable_ddl_propagation=off; "
                      "CREATE TABLE IF NOT EXISTS %s (LIKE %s INCLUDING ALL); "
                      "ALTER TABLE %s SET (autovacuum_enabled=off, toast.autovacuum_enabled=off); "
-                     "SELECT partdist.rebuild_shard_identity();",
-                     shard_tbl, logical, shard_tbl);
+                     "DO $shardpg_identity$ BEGIN "
+                     "IF partdist.register_shard_identity(%s::regclass::oid) IS DISTINCT FROM %lld THEN "
+                     "RAISE EXCEPTION 'provision_shard_replica: target shard identity mismatch'; "
+                     "END IF; END $shardpg_identity$;",
+                     shard_tbl, logical, shard_tbl, quote_literal_cstr(shard_tbl),
+                     (long long) gsid);
     snprintf(conninfo, sizeof(conninfo),
              "host=%s port=%s dbname=postgres user=postgres "
              "connect_timeout=5 options='-c statement_timeout=60000'",
@@ -2052,6 +2403,10 @@ partdist_provision_shard_replica(PG_FUNCTION_ARGS)
                         target, errbuf)));
     }
     PQclear(res);
+
+    /* Check before the baseline can overwrite an existing target replica. */
+    if (!TransactionIdIsValid(prov_source_xid_watermark(conn, loid)))
+        prov_check_zero_watermark_target(conn, shard_tbl, ShardRelIsMvcc(loid));
 
     /* ── 阶段②：目标已能收字节，这才发基线；base 取基线那一刻的 plsn ── */
     if (SPI_connect() != SPI_OK_CONNECT)
@@ -2105,10 +2460,9 @@ partdist_provision_shard_replica(PG_FUNCTION_ARGS)
      *     一条无主 RUNNING 都认领不到。
      * 实测就是前者：供给完之后读副本壳表**没有被拦**。
      */
-    resetStringInfo(&q);
-    appendStringInfo(&q,
-                     "SELECT partdist.shard_xid_next(%u::oid)::text", loid);
-    { char *t = prov_query_text(q.data); lead_wm = t ? strtoull(t, NULL, 10) : 0; }
+    lead_wm = (uint64) prov_source_xid_watermark(conn, loid);
+    if (!TransactionIdIsValid((TransactionId) lead_wm))
+        prov_check_zero_watermark_target(conn, shard_tbl, ShardRelIsMvcc(loid));
 
     /*
      * ★ 必须 initStringInfo 而不是 resetStringInfo：`remote` 是在**阶段①的
@@ -2124,17 +2478,17 @@ partdist_provision_shard_replica(PG_FUNCTION_ARGS)
                      "SET citus.enable_ddl_propagation=off; "
                      "SELECT partdist.replay_set_locmap('%s', ARRAY[%s], ARRAY[%s], "
                      "ARRAY[%s]::oid[], ARRAY[%s]::oid[], ARRAY[%s]::oid[], %llu::bigint); "
-                     "SELECT partdist.replay_enable('%s'); "
-                     "SELECT partdist.shard_xid_raise_watermark('%s'::regclass::oid, %llu); "
-                     /*
-                      * ★ P7-N72：起效游标已指向这条定向基线，旧堆注定被截断重建 ——
-                      * 本地分叉标记在此刻作废（不等惰性回放真跑到那条基线；否则修复日志
-                      * 每轮都列它、以后每次换主自动归队还会再重供一遍）。
-                      */
-                     "SELECT partdist.shard_clear_divergence('%s'::regclass::oid);",
+                     "SELECT partdist.replay_enable('%s'); ",
                      shard_tbl, roles, ords, spcs, dbs, rels,
-                     (unsigned long long) base, shard_tbl,
-                     shard_tbl, (unsigned long long) lead_wm, shard_tbl);
+                     (unsigned long long) base, shard_tbl);
+    if (TransactionIdIsValid((TransactionId) lead_wm))
+        appendStringInfo(&remote,
+                         "SELECT partdist.shard_xid_raise_watermark('%s'::regclass::oid, %llu); ",
+                         shard_tbl, (unsigned long long) lead_wm);
+    /* P7-N72: the targeted baseline replaces the old divergent pages. */
+    appendStringInfo(&remote,
+                     "SELECT partdist.shard_clear_divergence('%s'::regclass::oid);",
+                     shard_tbl);
     resetStringInfo(&q);
     appendStringInfo(&q,
                      "shard=%lld target_node=%d table=%s base=%llu xid_wm=%llu members=%s",
@@ -2968,10 +3322,12 @@ partdist_shard_clear_divergence(PG_FUNCTION_ARGS)
         ereport(ERROR,
                 (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
                  errmsg("shard_clear_divergence() 限超级用户"),
-                 errdetail("清标记不等于修好了分叉：真正的修复是重做物理基线"
-                           "（shard_baseline_emit / provision_shard_replica），"
-                           "它们成功后会自己清。")));
-    ShardClearDiverged(shard);
+                 errdetail("发射物理基线不能证明所有目标已持久回放并恢复；"
+                           "无证明参数的旧清标接口已禁止。")));
+    ereport(ERROR,
+            (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+             errmsg("shard %u divergence cannot be cleared without target recovery proof", shard),
+             errhint("Preserve the source marker. A future finalize operation must verify every intended target's durable baseline, ParWAL, Raft progress, restart recovery, membership and route before clearing it.")));
     PG_RETURN_VOID();
 }
 
@@ -3175,7 +3531,7 @@ partdist_repair_diverged_shards(PG_FUNCTION_ARGS)
     DIR            *d;
     struct dirent  *de;
     StringInfoData  out;
-    int             nrepaired = 0, nskipped = 0, nstale = 0;
+    int             nemitted_pending = 0, nskipped = 0, nstale = 0;
     /*
      * ★ P7-N66（2026-10-05）：可选参数 = 只修这一个分片。升主前置原先调无参版本，
      * 替本节点**所有**带分叉标记的分片发基线 —— 每发一次都要抢那个组的复制认领位、
@@ -3189,6 +3545,11 @@ partdist_repair_diverged_shards(PG_FUNCTION_ARGS)
         ereport(ERROR,
                 (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
                  errmsg("repair_diverged_shards() 限超级用户")));
+    if (IsTransactionBlock() || TransactionIdIsValid(GetTopTransactionIdIfAny()))
+        ereport(ERROR,
+                (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                 errmsg("repair_diverged_shards must run as an independent statement without prior writes"),
+                 errhint("Commit or roll back the current transaction and retry the repair command alone; emitted baselines remain pending target validation.")));
 
     initStringInfo(&out);
     snprintf(dirpath, MAXPGPATH, "%s/%s", DataDir, PARTITION_WAL_DIR);
@@ -3265,20 +3626,24 @@ partdist_repair_diverged_shards(PG_FUNCTION_ARGS)
         {
             MemoryContext   oldctx = CurrentMemoryContext;
             ResourceOwner   oldowner = CurrentResourceOwner;
+            bool            saved_allow = baseline_allow_repair_subxact;
 
             BeginInternalSubTransaction(NULL);
             MemoryContextSwitchTo(oldctx);
             PG_TRY();
             {
-                (void) ShardBaselineEmit(shard);   /* 成功即清标 */
+                baseline_allow_repair_subxact = true;
+                (void) ShardBaselineEmit(shard);   /* Stream emission is not target proof. */
+                baseline_allow_repair_subxact = saved_allow;
                 ReleaseCurrentSubTransaction();
                 MemoryContextSwitchTo(oldctx);
                 CurrentResourceOwner = oldowner;
-                nrepaired++;
-                appendStringInfo(&out, " repaired:%u", shard);
+                nemitted_pending++;
+                appendStringInfo(&out, " pending_validation:%u", shard);
             }
             PG_CATCH();
             {
+                baseline_allow_repair_subxact = saved_allow;
                 /* 发不出去（多半不是 leader / 多数派没恢复）：留标记，报出来 */
                 MemoryContextSwitchTo(oldctx);
                 FlushErrorState();
@@ -3301,8 +3666,9 @@ partdist_repair_diverged_shards(PG_FUNCTION_ARGS)
             PartWALNoteDivergedPending();
 
         initStringInfo(&s2);
-        appendStringInfo(&s2, "repaired=%d skipped=%d stale_cleaned=%d%s",
-                         nrepaired, nskipped, nstale, out.data);
+        appendStringInfo(&s2,
+                         "repaired=0 emitted_pending_validation=%d skipped=%d stale_cleaned=%d%s",
+                         nemitted_pending, nskipped, nstale, out.data);
         PG_RETURN_TEXT_P(cstring_to_text(s2.data));
     }
 }

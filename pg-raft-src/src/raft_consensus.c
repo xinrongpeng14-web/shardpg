@@ -23,34 +23,52 @@
  * partdist 元数据表，使任意 Leader 节点都能接管控制面。
  */
 #include "pg_raft.h"
+#include "raft_durable_log.h"
+#include "raft_cluster_identity.h"
+#include "raft_membership.h"
+#include "raft_control_membership.h"
+#include "raft_membership_replay.h"
+#include "raft_local_incarnation.h"
+#include "raft_node_identity_rdl.h"
 
 #include "access/xact.h"             /* 内核补丁 0004：pre_record_commit_hook */
 #include "access/transam.h"          /* P7-N115：prepared 事务的结局（TransactionIdDidCommit） */
+#include "access/xlog.h"            /* GetSystemIdentifier for local seen marker */
 #include "fmgr.h"
+#include "utils/uuid.h"
 #include "funcapi.h"
 #include "libpq-fe.h"
 #include "miscadmin.h"
 #include "executor/spi.h"
 #include "storage/ipc.h"
 #include "storage/fd.h"
+#include "storage/lwlock.h"
+#include "storage/lock.h"
+#include "storage/lmgr.h"
 #include "postmaster/postmaster.h"   /* PostPortNumber：dtx 恢复连回本节点 */
 #include "storage/procarray.h"
+#include "storage/proc.h"
 #include "storage/shmem.h"
 #include "storage/spin.h"
 #include "lib/stringinfo.h"
 #include "catalog/pg_type.h"
 #include "utils/array.h"
 #include "utils/builtins.h"
+#include "utils/jsonb.h"
 #include "access/xact.h"
 #include "utils/snapmgr.h"
 #include "utils/timestamp.h"
 #include "utils/memutils.h"           /* P7-N41：TopMemoryContext */
 #include "utils/resowner.h"           /* P7-N41：合并心跳逐组子事务 */
 #include "utils/guc.h"               /* application_name：MX 闸门（T4.4） */
+#include "port/atomics.h"            /* publish initialized group slots */
+#include "port/pg_crc32c.h"
+#include "port.h"                    /* pg_strong_random */
 
 #include <sys/select.h>              /* R-P4-7：有界 RPC 的 select 轮询 */
 
 #include <errno.h>
+#include <ctype.h>
 #include <signal.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -119,6 +137,9 @@ static bool in_txn_replication = false;
  */
 #define RAFT_HARDSTATE_VERSION 3
 #define RAFT_HARDSTATE_VERSION_MIN 1
+#define RAFT_HARDSTATE_RAW_MAX 64
+#define RAFT_SEEN_MAGIC UINT32_C(0x5253454e)
+#define RAFT_SEEN_VERSION 1
 /* v1 布局 = v2 去掉末尾的 last_applied，用 offsetof 取以免手算漏掉结构体填充 */
 #define RAFT_HARDSTATE_V1_SIZE  offsetof(RaftHardStateFile, last_applied)
 #define RAFT_HARDSTATE_V2_SIZE  offsetof(RaftHardStateFile, base_index)
@@ -172,9 +193,6 @@ typedef struct RaftLogEntry
     char   payload[RAFT_PAYLOAD_MAX];
 } RaftLogEntry;
 
-/* ★ P7-N37：控制面条目 apply 连续失败多久之后才放弃（按老语义跳过） */
-#define RAFT_CTRL_APPLY_RETRY_MS 60000
-
 /* ★ P7-N39：控制面补提本任期空条目的重试间隔 */
 #define RAFT_CTRL_NOOP_RETRY_MS  5000
 
@@ -191,6 +209,7 @@ typedef struct RaftLogEntry
 typedef struct RaftLogShmem
 {
     slock_t      mutex;
+    uint64       mutation_epoch; /* local log content/base changes, under mutex */
     int64        last_log_index;
     int64        commit_index;
     int64        last_applied;
@@ -204,6 +223,8 @@ typedef struct RaftLogShmem
     int64        base_term;
     int64        peer_next_index[RAFT_MAX_PEERS];
     int64        peer_match_index[RAFT_MAX_PEERS];
+    TimestampTz  peer_durable_ack_at[RAFT_MAX_PEERS]; /* positive, term-fenced ACK only */
+    int64        peer_durable_ack_term[RAFT_MAX_PEERS];
     TimestampTz  peer_last_ack[RAFT_MAX_PEERS];  /* 对端最近一次应答 AppendEntries RPC 的时刻
                                                  * （接受或拒绝都算"活着"；P7-W6 多数派存活
                                                  * 探测，见 pg_raft_group_quorum_alive）。0 = 从未 */
@@ -231,13 +252,9 @@ typedef struct RaftLogShmem
                                      * 抢占一个还活着的持有者会破坏单写者不变式
                                      * （上一次尝试因此回退）。*/
 
-    /*
-     * 背压与丢弃计数（§13 约束 13）。**这几个数字是"副本是否还可信"的唯一
-     * 线索**：数据面的提案一旦被丢弃，discard_uncommitted_entry 会把 leader
-     * 自己段里那条也截掉，于是 leader 的 flush_lsn 退回、follower 显示"已追平"
-     * ——而那条记录代表的物理变更（典型是 VACUUM 的尾部截断）**在 leader 上
-     * 已经durable 且不随事务回滚**。分叉就此无痕。有了计数，至少能查出来。
-     */
+    /* Historical SQL counter names are retained for compatibility. A quorum
+     * timeout now retains the appended suffix; these counters do not prove
+     * that an entry was removed, nor that a replica is recoverable. */
     int64        ring_full_waits;   /* 因环满而阻塞等 apply 的次数 */
     int64        ring_full_drops;   /* 等到超时仍无空位、提案被丢弃的次数 */
     int64        quorum_drops;      /* 多数派不足导致条目被丢弃的次数 */
@@ -256,9 +273,8 @@ typedef struct RaftLogShmem
      * 这条"谁是主"就此丢失，它的路由从此指着旧主，直到该分片下一次切主。
      * （P7-N34 那条"回滚后由下一次 AE 重做"的注释，在老语义下其实并不成立。）
      *
-     * 现在：同一条目连续失败先保留游标重试，只有连续失败超过
-     * RAFT_CTRL_APPLY_RETRY_MS 才按老语义跳过 —— 真·毒条目仍然堵不死控制面，
-     * 瞬时故障不再静默丢登记。计数必须放共享内存：每次 AE RPC 是**不同的
+     * 现在：同一条目失败始终保留游标重试，不以超时为跳过历史的依据。
+     * 永久错误需要修复状态机或经过验证的恢复操作。计数放共享内存：每次 AE RPC 是**不同的
      * backend**，进程内静态变量每轮都归零，等于永不放弃。
      */
     int64        ctrl_fail_index;   /* 正在重试的控制面条目 index（0 = 无） */
@@ -275,10 +291,24 @@ typedef struct RaftLogShmem
  */
 typedef struct RaftGroupState
 {
-    bool                in_use;
+    volatile bool       in_use;        /* publish only after all slot locks/state are initialized */
     int64               group_id;
+    uint64              slot_generation; /* local shared-memory lifetime, not Raft group generation */
+    uint32              lifetime_pins;   /* backend holders; RaftGroups->mutex */
+    bool                closing;         /* prevents new holders; existing holders may finish */
     bool                hs_loaded;      /* HardState 是否已从文件恢复进 shmem */
+    bool                bootstrap_allowed; /* explicit create, never unknown RPC */
+    bool                hs_failed;      /* sticky I/O/validation failure, protected by cons.mutex */
+    bool                physical_conflict_pending; /* cons.mutex; transition lock serializes changes */
+    bool                hs_disk_expected; /* following raw snapshot under group hardstate lock */
+    size_t              hs_disk_len;
+    unsigned char       hs_disk_raw[RAFT_HARDSTATE_RAW_MAX];
     bool                log_restored;   /* SQL 日志是否已灌回环（不能用 last_log_index>0 判） */
+    /* Recovery evidence only. Neither field grants a vote: the live learner,
+     * joint-quorum and local baseline/incarnation protocols remain fenced. */
+    bool                membership_replayed;
+    uint64              membership_replayed_epoch;
+    RaftMembershipMachine recovered_membership;
     bool                report_pending; /* 数据组新任 leader 尚未向控制面登记（tick 里重试投递） */
     int64               last_data_plsn; /* 本组已成功 propose 的最大 partition_lsn（prepare 接线的增量下界；重启后从环回推，幂等兜底） */
     bool                replicate_in_progress; /* 本组的 prepare 复制正在进行（串行化，见 replicate_claim） */
@@ -287,43 +317,22 @@ typedef struct RaftGroupState
     int                 n_members;
     int                 members[RAFT_MAX_PEERS];
 
-    /*
-     * T7.20（P7-R1）：成员变更。
-     *
-     * 走 Raft 论文 §4.1 的**一次只加/减一个节点**，不做 joint consensus ——
-     * 后者只有在需要"原子地换掉多个成员"时才必要，而单节点变更已经能证明
-     * 安全：任意一步里新旧两个成员集的多数派**必然相交**（只差一个成员，
-     * 两个多数派不可能不相交），所以不会出现两个互不相交的多数派各自选出
-     * leader。代价是"三换三"要做三次，而收益是实现面小一个数量级 ——
-     * 在一个全簇共识层上，这个取舍偏向能审查得过来的那一边。
-     *
-     * 生效时机是 **append 而不是 commit**（Raft 的原始规则）：条目一进日志
-     * 就按新成员集算多数派。反过来（等提交再生效）会让提交这条 CONFIG 本身
-     * 所需的多数派仍按旧集算，而旧集可能已经不再是权威 —— 那正是论文里
-     * 反复强调的不安全点。
-     *
-     * 因为"同时只允许一个未提交的变更"，未决状态只需记一条：
-     *   pending_cfg_index > 0 ⇒ 有一条已 append、未提交的 CONFIG；
-     *   committed_members[]  ⇒ 回滚目标（日志被截断时退回这里）。
-     */
+    /* Legacy single-set CONFIG bookkeeping, retained only for migration and
+     * diagnosis. It is not joint consensus or sufficient voting evidence;
+     * the membership-change capability remains disabled. */
     bool                config_from_log;    /* 成员集已由日志接管，partition_map 不再覆盖 */
     int64               pending_cfg_index;  /* 未提交的 CONFIG 条目 index；0 = 无 */
     int                 n_committed_members;
     int                 committed_members[RAFT_MAX_PEERS];
-    /*
-     * P7-N41：hardstate 落盘去重。合并心跳之后每台 worker 每秒要处理 ~100 个组的心跳，
-     * 原来每条心跳都 open/write/fsync/rename 一次 hardstate —— 而绝大多数心跳里
-     * term/vote/commit/applied 一个都没变。这里记下"文件里现在是什么"，没变就不写。
-     * 受 cons.mutex 保护。只有在**唯一写者**完成时才记账：并发写者的 rename 先后
-     * 不可知，有过重叠就把记账作废（下一次必写），保证 hs_saved_valid ⇒ 文件内容 == hs_saved_*。
-     */
-    int                 hs_writers;
-    bool                hs_overlap;
+    /* Cache describes only a completely written and directory-synced file.
+     * Access is serialized by the group-id hardstate LWLock. */
     bool                hs_saved_valid;
     int64               hs_saved_term;
     int                 hs_saved_vote;
     int64               hs_saved_commit;
     int64               hs_saved_applied;
+    int64               hs_saved_base_index;
+    int64               hs_saved_base_term;
     /*
      * P7-N41：raft_log.committed 已标到哪。原来每条心跳都跑一次
      * UPDATE ... WHERE committed=false（百组 × 每秒），绝大多数一行都不改。
@@ -331,6 +340,7 @@ typedef struct RaftGroupState
      * 截断 / 删行时水位退回。
      */
     int64               sql_marked_upto;
+    int64               projection_next; /* bounded cyclic journal -> SQL diagnostic reconciliation */
     /*
      * P7-N57（2026-10-04）：本节点**已知**没有该组的分片副本（拒收过数据条目，或当选后
      * 升主前置判了不可升主）。这种成员不主动竞选 —— 否则两个都没数据的成员之间互相投票、
@@ -369,11 +379,24 @@ typedef struct RaftGroupState
     RaftLogShmem        log;
 } RaftGroupState;
 
+typedef struct RaftPeer
+{
+    int   node_id;
+    char  host[256];
+    int   port;
+} RaftPeer;
+
 typedef struct RaftGroupTable
 {
     slock_t         mutex;              /* 仅保护注册表本身（in_use/group_id/members） */
     int             n_groups;
     int             max_groups;         /* T7.23：建表时的 pg_raft.max_groups，此后恒定 */
+    /* All backends share the slot binding used by per-group ACK/progress
+     * arrays. Slots are append-only for the lifetime of shared memory, even
+     * when backends observe different committed address prefixes. This is
+     * routing/cache state only and conveys no identity or voting authority. */
+    int             address_count;
+    RaftPeer        addresses[RAFT_MAX_PEERS];
     /*
      * ★ P7-N21（2026-09-19）：显式拆过的组的墓碑。hearsay（收到对端 RV/AE 时按对端通告
      * 自动建组）不许把墓碑里的组再建出来；显式 pg_raft_group_create 清墓碑。受 mutex 保护。
@@ -388,17 +411,11 @@ typedef struct RaftGroupTable
 typedef struct RaftGroupCtx
 {
     int64               group_id;
+    uint64              slot_generation;
     RaftGroupState     *g;
     RaftConsensusShmem *cons;
     RaftLogShmem       *log;
 } RaftGroupCtx;
-
-typedef struct RaftPeer
-{
-    int   node_id;
-    char  host[256];
-    int   port;
-} RaftPeer;
 
 typedef struct RaftHardStateFile
 {
@@ -411,6 +428,44 @@ typedef struct RaftHardStateFile
     int64  base_index;      /* v3：日志压缩基点 = 快照 last_included_index */
     int64  base_term;       /* v3：该条目的 term = 快照 last_included_term */
 } RaftHardStateFile;
+
+/* Local historical participation hint, not a cluster identity certificate. */
+typedef struct RaftSeenFile
+{
+    uint32 magic;
+    uint32 version;
+    uint64 system_identifier;
+    int64  group_id;
+    pg_crc32c checksum;
+} RaftSeenFile;
+
+/* Immutable provenance of the initial empty physical placement. RLI ACTIVE
+ * is written only after this independently durable file and the empty
+ * descriptor/hardstate are verified. This is not a later learner baseline
+ * or a substitute for validating live ParWAL/RDL/apply progress. */
+typedef struct RaftInitialBaselineFile
+{
+    uint32 magic;
+    uint32 version;
+    uint64 system_identifier;
+    uint64 group_id;
+    uint64 group_generation;
+    uint64 local_incarnation;
+    uint64 allocation_index;
+    uint64 allocation_term;
+    uint32 node_id;
+    Oid local_oid;
+    Oid relfilenode;
+    unsigned char cluster_uuid[16];
+    unsigned char allocation_request[16];
+    unsigned char activation_request[16];
+    pg_crc32c checksum;
+} RaftInitialBaselineFile;
+
+#define RAFT_INITIAL_BASELINE_MAGIC 0x52424931U
+
+StaticAssertDecl(sizeof(RaftHardStateFile) <= RAFT_HARDSTATE_RAW_MAX,
+                 "hardstate raw buffer must cover current file format");
 
 bool  pg_raft_raft_enabled = false;
 bool  pg_raft_dtx_2pc_enabled = true;
@@ -433,40 +488,99 @@ static int      n_peers = 0;
 static bool     peers_parsed = false;
 static char    *peers_parsed_src = NULL;   /* P7-N102：上次解析的 pg_raft.peers 原文（变了才重解析） */
 static bool     groups_restored = false;
+/* Backend-local immutable bootstrap view. peers is an address book, never
+ * the control group's voting configuration. A changed/invalid certificate
+ * fences this backend until restart; no caller guesses voters from peers. */
+static int      control_genesis[RAFT_MAX_PEERS];
+static int      control_genesis_count = 0;
+static unsigned char control_cluster_uuid[16];
+static bool     control_genesis_loaded = false;
+static bool     control_genesis_failed = false;
+static bool     control_rli_ready = false;
+/* Backend-local permit for the narrow hardstate bootstrap window.  It is
+ * set only after validating the common certificate and checking that a
+ * reused genesis voter ID already has its original durable files. */
+static bool     control_certificate_prechecked = false;
+static RniGenesis control_node_genesis;
+static RniNodeLedger *control_node_ledger = NULL; /* backend-local verified snapshot */
+static unsigned char control_node_cert[RNI_CERT_MAX_BYTES];
+static size_t control_node_cert_len = 0;
+static RniNodeIdentity control_local_identity;
+static int control_local_identity_state = 0;
+/* Only the dedicated standalone API may submit a new control allocation. */
+static bool     allocation_request_api_active = false;
+static bool     node_identity_api_active = false;
 
 PG_FUNCTION_INFO_V1(pg_raft_rpc);
+PG_FUNCTION_INFO_V1(pg_raft_peer_hello);
+PG_FUNCTION_INFO_V1(pg_raft_peer_hello_v2);
+PG_FUNCTION_INFO_V1(pg_raft_node_identity_status);
+PG_FUNCTION_INFO_V1(pg_raft_stage_node_identity);
+PG_FUNCTION_INFO_V1(pg_raft_register_node_address);
+PG_FUNCTION_INFO_V1(pg_raft_activate_node_identity);
+
+static bool control_nonvoter_caught_up(RaftGroupCtx *ctx,
+                                              const RniNodeEvent *event,
+                                              int64 term, int identity_state, const char **why);
+PG_FUNCTION_INFO_V1(pg_raft_verify_group_allocation);
+PG_FUNCTION_INFO_V1(pg_raft_request_group_allocation);
+PG_FUNCTION_INFO_V1(pg_raft_group_allocation_status);
+PG_FUNCTION_INFO_V1(pg_raft_reconcile_group_allocations);
+PG_FUNCTION_INFO_V1(pg_raft_restore_local_replicas);
 PG_FUNCTION_INFO_V1(pg_raft_append_entries);
 PG_FUNCTION_INFO_V1(pg_raft_apply_committed);
 PG_FUNCTION_INFO_V1(pg_raft_group_create);
+PG_FUNCTION_INFO_V1(pg_raft_group_bootstrap_allocated);
 PG_FUNCTION_INFO_V1(pg_raft_group_drop);
 PG_FUNCTION_INFO_V1(pg_raft_hardstate_purge);     /* P7-N110 */
 PG_FUNCTION_INFO_V1(pg_raft_group_campaign);
 PG_FUNCTION_INFO_V1(pg_raft_group_reset);
 PG_FUNCTION_INFO_V1(pg_raft_group_status);
+PG_FUNCTION_INFO_V1(pg_raft_membership_status);
+PG_FUNCTION_INFO_V1(pg_raft_control_add_learner);
+PG_FUNCTION_INFO_V1(pg_raft_control_promote_learner);
+PG_FUNCTION_INFO_V1(pg_raft_control_remove_voter);
+PG_FUNCTION_INFO_V1(pg_raft_control_finalize);
+PG_FUNCTION_INFO_V1(pg_raft_control_term_barrier);
+PG_FUNCTION_INFO_V1(pg_raft_control_membership_request_status);
 PG_FUNCTION_INFO_V1(pg_raft_group_propose);
 PG_FUNCTION_INFO_V1(pg_raft_data_propose);
 PG_FUNCTION_INFO_V1(pg_raft_group_change_member);
+PG_FUNCTION_INFO_V1(pg_raft_group_membership_change_supported);
 
 static void restore_hard_state_if_needed(RaftGroupCtx *ctx);
+static void restore_hard_state_under_lock(RaftGroupCtx *ctx);
+static bool raft_journal_create_initial(RaftGroupCtx *ctx);
+static bool raft_journal_prepare_staged_initial(RaftGroupCtx *ctx);
 static void raft_hardstate_tmp_cleanup(void);       /* P7-N110 */
-static void persist_hard_state_unlocked(RaftGroupCtx *ctx);
+static bool persist_hard_state_unlocked(RaftGroupCtx *ctx);
 static void current_last_log_info_locked(RaftGroupCtx *ctx, int64 *last_idx,
                                          int64 *last_term);
 static bool candidate_log_is_up_to_date_locked(RaftGroupCtx *ctx,
                                                int64 cand_last_idx,
                                                int64 cand_last_term);
 static void parse_peers(void);
+static bool refresh_control_genesis(void);
+static bool raft_peer_allowed(int claimed_sender);
 static bool raft_group_ctx(int64 group_id, RaftGroupCtx *ctx);
 static bool raft_group_ensure(int64 group_id, const int *members, int n_members,
                               RaftGroupCtx *ctx, bool hearsay);
+static bool raft_group_ensure_under_hs_lock(int64 group_id, const int *members,
+                                           int n_members, RaftGroupCtx *ctx,
+                                           bool hearsay);
+static bool data_group_local_active_files(int64 group_id);
 static bool group_membership_known(RaftGroupCtx *ctx);
 static bool group_resolve_membership(RaftGroupCtx *ctx);
+static bool group_membership_machine_locked(RaftGroupCtx *ctx, RaftMembershipMachine *machine);
+static bool raft_membership_protocol_active(int64 group_id);
+static bool raft_membership_change_supported(int64 group_id);
+static int64 compute_new_commit_index(RaftGroupCtx *ctx, int64 current_term);
 static void replicate_group_upto(RaftGroupCtx *ctx, int64 cur_plsn, Oid partition_id);
 static void restore_groups_if_needed(void);
+static Oid data_bootstrap_preflight(int64 gid, uint64 generation, bool initial,
+                                    int64 *allocation_index, int64 *allocation_term,
+                                    unsigned char request_id[16], Oid *relfilenode);
 static char *data_entry_fetch_hex(RaftGroupCtx *ctx, int64 partition_lsn);
-static bool data_entry_present_locally(RaftGroupCtx *ctx, const char *payload);
-static bool data_entry_store(RaftGroupCtx *ctx, const char *payload,
-                             const char *data_hex, bool fresh_append);
 static int64 group_local_partition(RaftGroupCtx *ctx);
 
 /*
@@ -505,12 +619,17 @@ static int entry_record_flags(const char *payload);
 static int entry_record_info(const char *payload);
 static void data_group_try_report(RaftGroupCtx *ctx);
 static void replicate_claim(RaftGroupCtx *ctx);
+static bool control_term_progress_locked(RaftGroupCtx *ctx, int64 term,
+                                         int64 *committed, int64 *pending);
+static int64 control_term_barrier(RaftGroupCtx *ctx, int64 term);
 static bool replicate_try_claim(RaftGroupCtx *ctx);
 static void replicate_release(RaftGroupCtx *ctx);
 static bool replicate_has_waiter(RaftGroupCtx *ctx);
 static bool catchup_batch_to_peer(RaftGroupCtx *ctx, int slot);
 static void step_down_if_higher(RaftGroupCtx *ctx, int64 their_term);
 static void control_maybe_compact(RaftGroupCtx *ctx);
+static bool raft_journal_read(RaftGroupCtx *ctx, int64 index,
+                              RaftLogEntry *out, char **hex_out);
 
 /* ---- 共享内存 ---- */
 
@@ -523,14 +642,18 @@ pg_raft_consensus_shmem_size(void)
 
 static void
 raft_group_init_slot(RaftGroupState *g, int64 group_id,
-                     const int *members, int n_members)
+                     const int *members, int n_members,
+                     bool bootstrap_allowed)
 {
     int i;
+    uint64 next_generation = g->slot_generation + 1;
 
+    Assert(!g->in_use && g->lifetime_pins == 0 && next_generation != 0);
     memset(g, 0, sizeof(*g));
-    g->in_use = true;
     g->group_id = group_id;
+    g->slot_generation = next_generation;
     g->hs_loaded = false;
+    g->bootstrap_allowed = bootstrap_allowed;
 
     g->n_members = 0;
     if (members != NULL)
@@ -566,6 +689,12 @@ raft_group_init_slot(RaftGroupState *g, int64 group_id,
     g->last_data_plsn = 0;
     g->replicate_in_progress = false;
     g->replicate_pid = 0;
+
+    /* Publish only a fully initialized slot. Runtime readers acquire lifetime
+     * pins under the table lock; retirement still requires the durable
+     * authorization and closing/drain protocol before reuse is allowed. */
+    pg_write_barrier();
+    g->in_use = true;
 }
 
 void
@@ -583,35 +712,244 @@ pg_raft_consensus_shmem_init(void)
         RaftGroups->max_groups = pg_raft_max_groups;
         RaftGroups->n_groups = 0;
         /* 控制面组恒存在，且成员为全体 peers（members 留空表示全体） */
-        raft_group_init_slot(&RaftGroups->groups[0], RAFT_CONTROL_GROUP, NULL, 0);
+        raft_group_init_slot(&RaftGroups->groups[0], RAFT_CONTROL_GROUP,
+                             NULL, 0, true);
         RaftGroups->n_groups = 1;
         raft_hardstate_tmp_cleanup();       /* P7-N110 */
     }
 }
 
-/* 填充 ctx；组不存在返回 false */
+/* Only callback scans holding RaftGroups->mutex use this visibility test.
+ * Runtime contexts must acquire a transaction/scope lifetime pin instead. */
+static inline bool
+raft_group_slot_visible(const RaftGroupState *g)
+{
+    bool visible = g->in_use;
+
+    if (visible)
+        pg_read_barrier();
+    return visible;
+}
+
+/* Data contexts retain a backend pin through the entire top transaction.
+ * This deliberately includes subtransaction abort: an outer operation can
+ * still hold a context obtained before an inner SPI failure. COMMIT, ABORT
+ * and PREPARE release pins after transaction callbacks/locks; prepared
+ * business state has separate retirement checks and is not a live pointer.
+ * Background consensus scopes have no SQL transaction and release their
+ * pins in PG_FINALLY. No memory allocation, I/O or waiting occurs under the
+ * table spinlock. Control slot 0 is permanent and cannot be retired. */
+#define RAFT_PIN_TRANSACTION 1U
+#define RAFT_PIN_SCOPE       2U
+typedef struct RaftLocalPin
+{
+    uint64 generation;
+    unsigned flags;
+} RaftLocalPin;
+static RaftLocalPin *raft_local_pins;
+static unsigned raft_pin_scope_depth;
+
+static void
+raft_pins_release(unsigned flags)
+{
+    int i;
+
+    if (raft_local_pins == NULL || RaftGroups == NULL)
+        return;
+    HOLD_INTERRUPTS();
+    SpinLockAcquire(&RaftGroups->mutex);
+    for (i = 0; i < RAFT_MAX_GROUPS; i++)
+    {
+        RaftLocalPin *pin = &raft_local_pins[i];
+        RaftGroupState *g = &RaftGroups->groups[i];
+        if (!(pin->flags & flags))
+            continue;
+        pin->flags &= ~flags;
+        if (pin->flags == 0)
+        {
+            /* Never decrement a newer incarnation even after a programming
+             * error. Production reuse must wait for all holders to drain. */
+            Assert(g->in_use && g->slot_generation == pin->generation &&
+                   g->lifetime_pins > 0);
+            if (g->in_use && g->slot_generation == pin->generation &&
+                g->lifetime_pins > 0)
+                g->lifetime_pins--;
+            pin->generation = 0;
+        }
+    }
+    SpinLockRelease(&RaftGroups->mutex);
+    RESUME_INTERRUPTS();
+}
+
+static void
+raft_pins_resource_release(ResourceReleasePhase phase, bool isCommit,
+                            bool isTopLevel, void *arg)
+{
+    if (phase == RESOURCE_RELEASE_AFTER_LOCKS && isTopLevel)
+        raft_pins_release(RAFT_PIN_TRANSACTION);
+}
+
+static void
+raft_pins_backend_exit(int code, Datum arg)
+{
+    raft_pins_release(RAFT_PIN_TRANSACTION | RAFT_PIN_SCOPE);
+}
+
+static void
+raft_pins_prepare(void)
+{
+    if (raft_local_pins == NULL)
+    {
+        RaftLocalPin *pins = MemoryContextAllocZero(TopMemoryContext,
+                                sizeof(RaftLocalPin) * RAFT_MAX_GROUPS);
+        /* Register before any pin can exist. ERROR here cannot leak shared
+         * holders; duplicate empty cleanup registrations are harmless. */
+        before_shmem_exit(raft_pins_backend_exit, (Datum) 0);
+        RegisterResourceReleaseCallback(raft_pins_resource_release, NULL);
+        raft_local_pins = pins;
+    }
+}
+
+static void
+raft_pins_scope_begin(void)
+{
+    raft_pins_prepare();
+    if (raft_pin_scope_depth == UINT_MAX)
+        elog(ERROR, "pg_raft: group lifetime scope nesting exhausted");
+    raft_pin_scope_depth++;
+}
+
+static void
+raft_pins_scope_end(void)
+{
+    Assert(raft_pin_scope_depth > 0);
+    if (--raft_pin_scope_depth == 0)
+        raft_pins_release(RAFT_PIN_SCOPE);
+}
+
+/* Called with the table lock and interrupts held, after pins_prepare. */
+static bool
+raft_group_ctx_locked(int slot, RaftGroupCtx *ctx)
+{
+    RaftGroupState *g = &RaftGroups->groups[slot];
+    RaftLocalPin *pin = &raft_local_pins[slot];
+    unsigned flag;
+
+    if (!g->in_use)
+        return false;
+    if (g->group_id != RAFT_CONTROL_GROUP)
+    {
+        flag = TopTransactionResourceOwner != NULL ? RAFT_PIN_TRANSACTION :
+               raft_pin_scope_depth != 0 ? RAFT_PIN_SCOPE : 0;
+        if (flag == 0 || (g->closing && pin->flags == 0) ||
+            (pin->flags && pin->generation != g->slot_generation))
+            return false;
+        if (pin->flags == 0)
+        {
+            if (g->lifetime_pins == UINT32_MAX)
+                return false;
+            g->lifetime_pins++;
+            pin->generation = g->slot_generation;
+        }
+        pin->flags |= flag;
+    }
+    ctx->group_id = g->group_id;
+    ctx->slot_generation = g->slot_generation;
+    ctx->g = g;
+    ctx->cons = &g->cons;
+    ctx->log = &g->log;
+    return true;
+}
+
+static bool
+raft_group_ctx_slot(int slot, RaftGroupCtx *ctx)
+{
+    bool found;
+    if (RaftGroups == NULL || slot < 0 || slot >= RAFT_MAX_GROUPS)
+        return false;
+    raft_pins_prepare();
+    HOLD_INTERRUPTS();
+    SpinLockAcquire(&RaftGroups->mutex);
+    found = raft_group_ctx_locked(slot, ctx);
+    SpinLockRelease(&RaftGroups->mutex);
+    RESUME_INTERRUPTS();
+    return found;
+}
+
+/* Read-only diagnostics do not themselves take a lifetime pin. They cannot
+ * authorize retirement or prove a replica's durable recovery state. */
+PG_FUNCTION_INFO_V1(pg_raft_group_lifetime_status);
+Datum
+pg_raft_group_lifetime_status(PG_FUNCTION_ARGS)
+{
+    int64 gid = PG_GETARG_INT64(0);
+    uint64 generation = 0;
+    uint32 holders = 0;
+    unsigned local_flags = 0;
+    bool closing = false, found = false;
+    int i;
+    char *result;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                        errmsg("pg_raft: superuser required")));
+    if (RaftGroups != NULL)
+    {
+        SpinLockAcquire(&RaftGroups->mutex);
+        for (i = 0; i < RAFT_MAX_GROUPS; i++)
+        {
+            RaftGroupState *g = &RaftGroups->groups[i];
+            if (g->in_use && g->group_id == gid)
+            {
+                generation = g->slot_generation;
+                holders = g->lifetime_pins;
+                closing = g->closing;
+                found = true;
+                if (raft_local_pins != NULL &&
+                    raft_local_pins[i].generation == generation)
+                    local_flags = raft_local_pins[i].flags;
+                break;
+            }
+        }
+        SpinLockRelease(&RaftGroups->mutex);
+    }
+    result = psprintf("{\"group_id\":%lld,\"present\":%s,\"slot_generation\":%llu,"
+                      "\"holders\":%u,\"closing\":%s,\"local_transaction_pin\":%s,"
+                      "\"local_scope_pin\":%s,\"retirement_supported\":false}",
+                      (long long) gid, found ? "true" : "false",
+                      (unsigned long long) generation, holders,
+                      closing ? "true" : "false",
+                      (local_flags & RAFT_PIN_TRANSACTION) ? "true" : "false",
+                      (local_flags & RAFT_PIN_SCOPE) ? "true" : "false");
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(result)));
+}
+
+/* Lookup and pin are one indivisible table operation. */
 static bool
 raft_group_ctx(int64 group_id, RaftGroupCtx *ctx)
 {
     int i;
+    bool found = false;
 
     if (RaftGroups == NULL)
         return false;
 
+    raft_pins_prepare();
+    HOLD_INTERRUPTS();
+    SpinLockAcquire(&RaftGroups->mutex);
     for (i = 0; i < RAFT_MAX_GROUPS; i++)
     {
         RaftGroupState *g = &RaftGroups->groups[i];
 
         if (g->in_use && g->group_id == group_id)
         {
-            ctx->group_id = group_id;
-            ctx->g = g;
-            ctx->cons = &g->cons;
-            ctx->log = &g->log;
-            return true;
+            found = raft_group_ctx_locked(i, ctx);
+            break;
         }
     }
-    return false;
+    SpinLockRelease(&RaftGroups->mutex);
+    RESUME_INTERRUPTS();
+    return found;
 }
 
 /*
@@ -645,9 +983,129 @@ raft_tombstone_clear(int64 group_id)
     SpinLockRelease(&RaftGroups->mutex);
 }
 
+/* The mapping follows the persistent file's group id, never the recyclable
+ * shared-memory slot.  Obtain it before RaftGroups->mutex, cons.mutex or
+ * log.mutex; never wait for an LWLock while holding any of those spinlocks. */
+static LWLock *
+raft_hardstate_lock(int64 group_id)
+{
+    uint64 slot = (uint64) group_id % PG_RAFT_HARDSTATE_LOCK_PARTITIONS;
+
+    return &GetNamedLWLockTranche("pg_raft_hardstate")[slot].lock;
+}
+
+static bool
+raft_hardstate_healthy(RaftGroupCtx *ctx)
+{
+    bool healthy;
+
+    SpinLockAcquire(&ctx->cons->mutex);
+    healthy = !ctx->g->hs_failed;
+    SpinLockRelease(&ctx->cons->mutex);
+    return healthy;
+}
+
+/* The caller must hold the group's transition lock. Set before creating a
+ * staged physical-conflict intent; clear only after verified durable resolve.
+ * Unlike hs_failed, this deliberately allows AppendEntries reconciliation. */
+static void
+raft_physical_conflict_set(RaftGroupCtx *ctx, bool pending)
+{
+    SpinLockAcquire(&ctx->cons->mutex);
+    ctx->g->physical_conflict_pending = pending;
+    if (pending)
+    {
+        ctx->cons->state = RAFT_FOLLOWER;
+        ctx->cons->leader_id = 0;
+        ctx->cons->campaign_pending = false;
+    }
+    SpinLockRelease(&ctx->cons->mutex);
+}
+
+static bool
+raft_admission_healthy(RaftGroupCtx *ctx)
+{
+    bool healthy;
+
+    SpinLockAcquire(&ctx->cons->mutex);
+    healthy = !ctx->g->hs_failed && !ctx->g->physical_conflict_pending;
+    SpinLockRelease(&ctx->cons->mutex);
+    return healthy;
+}
+
+/* Cannot ERROR here: callers include commit/abort callbacks.  Keep the error
+ * sticky for this slot and prevent subsequent use of its leader identity. */
+static void
+raft_hardstate_fail(RaftGroupCtx *ctx)
+{
+    SpinLockAcquire(&ctx->cons->mutex);
+    ctx->g->hs_failed = true;
+    ctx->g->hs_saved_valid = false;
+    ctx->cons->state = RAFT_FOLLOWER;
+    ctx->cons->leader_id = 0;
+    ctx->cons->campaign_pending = false;
+    SpinLockRelease(&ctx->cons->mutex);
+}
+
+/* Caller holds RaftGroups->mutex. Existing voters may be repeated in another
+ * order, but a different or unknown set must not be filled from an explicit
+ * registration. A genuinely new slot is initialized separately. */
+static bool
+raft_group_accept_members_locked(RaftGroupState *g, const int *members, int n_members)
+{
+    int i, j;
+
+    if (members == NULL || n_members <= 0)
+        return true;
+    if (n_members > RAFT_MAX_PEERS || g->n_members < 0 || g->n_members > RAFT_MAX_PEERS)
+        return false;
+    for (i = 0; i < n_members; i++)
+        for (j = 0; j < i; j++)
+            if (members[i] == members[j])
+                return false;
+    /* An existing slot with unknown members may already have accepted votes
+     * or log entries. Even a currently empty slot has not been proved new or
+     * free of older durable state; do not infer voters from this argument. */
+    if (g->n_members == 0)
+        return false;
+    if (g->n_members != n_members)
+        return false;
+    for (i = 0; i < n_members; i++)
+    {
+        bool found = false;
+        for (j = 0; j < g->n_members; j++)
+            if (members[i] == g->members[j])
+                found = true;
+        if (!found)
+            return false;
+    }
+    return true;
+}
+
 static bool
 raft_group_ensure(int64 group_id, const int *members, int n_members,
                   RaftGroupCtx *ctx, bool hearsay)
+{
+    LWLock *lock = raft_hardstate_lock(group_id);
+    bool result = false;
+
+    LWLockAcquire(lock, LW_EXCLUSIVE);
+    PG_TRY();
+    {
+        result = raft_group_ensure_under_hs_lock(group_id, members, n_members,
+                                                 ctx, hearsay);
+    }
+    PG_FINALLY();
+    {
+        LWLockRelease(lock);
+    }
+    PG_END_TRY();
+    return result;
+}
+
+static bool
+raft_group_ensure_under_hs_lock(int64 group_id, const int *members,
+                                int n_members, RaftGroupCtx *ctx, bool hearsay)
 {
     int i;
 
@@ -656,30 +1114,20 @@ raft_group_ensure(int64 group_id, const int *members, int n_members,
 
     if (raft_group_ctx(group_id, ctx))
     {
-        /* 已存在：允许更新成员集（控制面下发配置） */
+        /* Already known: do not replace an established voter set. */
         if (members != NULL && n_members > 0)
         {
-            /*
-             * ★★ T7.20：成员集一旦由日志接管，这里**不许再覆盖**。
-             *
-             * 实测踩到（2026-09-12）：`restore_groups_if_needed()` 的
-             * `groups_restored` 是**每后端**静态量 —— 于是每开一个新 backend
-             * 就会拿 `partdist.raft_group` 里那一行去重置 shmem 成员集。
-             * 成员变更刚把成员集改成 {2,3,4,5} 并提交，紧接着一条普通查询
-             * （新 backend）就把它打回 {2,3,4}，而且**一声不响**。
-             * 症状是"加成员报成功、隔一会儿又变回去"，看起来像共识没生效。
-             *
-             * 注册表是**重启**恢复成员集的来源，不是运行期的权威；运行期的
-             * 权威是日志。两者只在 apply 那一刻由 raft_config_persist 对齐。
-             */
+            bool accepted;
+
             SpinLockAcquire(&RaftGroups->mutex);
-            if (!ctx->g->config_from_log)
-            {
-                ctx->g->n_members = 0;
-                for (i = 0; i < n_members && ctx->g->n_members < RAFT_MAX_PEERS; i++)
-                    ctx->g->members[ctx->g->n_members++] = members[i];
-            }
+            accepted = ctx->g->in_use && ctx->g->group_id == group_id &&
+                       raft_group_accept_members_locked(ctx->g, members, n_members);
             SpinLockRelease(&RaftGroups->mutex);
+            if (!accepted)
+                ereport(ERROR,
+                        (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                         errmsg("pg_raft: cannot replace members of existing group %lld", (long long) group_id),
+                         errhint("Only an identical voter set can be re-registered; membership changes are currently disabled.")));
         }
         return true;
     }
@@ -698,6 +1146,20 @@ raft_group_ensure(int64 group_id, const int *members, int n_members,
     if (hearsay)
     {
         bool tomb = false;
+
+        /* An RPC arriving between durable STAGING and final activation must
+         * not publish a half-created slot or turn an interrupted bootstrap
+         * into a generic hardstate recreation. Network traffic never creates
+         * a local data replica. */
+        if (group_id > RAFT_CONTROL_GROUP &&
+            !data_group_local_active_files(group_id))
+            return false;
+
+        /* Network traffic cannot establish a never-seen local group. Check
+         * history before allocating a slot, so early RPCs cannot poison a
+         * future explicit bootstrap with a half-created unknown shell. */
+        if (!pg_raft_history_check(group_id, false, true))
+            return false;
 
         SpinLockAcquire(&RaftGroups->mutex);
         for (i = 0; i < lengthof(RaftGroups->tomb_gid); i++)
@@ -735,17 +1197,26 @@ raft_group_ensure(int64 group_id, const int *members, int n_members,
         if (RaftGroups->groups[i].in_use &&
             RaftGroups->groups[i].group_id == group_id)
         {
+            bool accepted = raft_group_accept_members_locked(&RaftGroups->groups[i], members, n_members);
+
             SpinLockRelease(&RaftGroups->mutex);
+            if (!accepted)
+                ereport(ERROR,
+                        (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                         errmsg("pg_raft: cannot replace members of existing group %lld", (long long) group_id),
+                         errhint("Only an identical voter set can be re-registered; membership changes are currently disabled.")));
             return raft_group_ctx(group_id, ctx);    /* 别人刚建好，用它那个 */
         }
     }
 
     for (i = 0; i < RAFT_MAX_GROUPS; i++)
     {
-        if (!RaftGroups->groups[i].in_use)
+        if (!RaftGroups->groups[i].in_use &&
+            RaftGroups->groups[i].lifetime_pins == 0 &&
+            RaftGroups->groups[i].slot_generation != UINT64_MAX)
         {
             raft_group_init_slot(&RaftGroups->groups[i], group_id,
-                                 members, n_members);
+                                 members, n_members, !hearsay);
             RaftGroups->n_groups++;
             SpinLockRelease(&RaftGroups->mutex);
             elog(LOG, "pg_raft: 创建 Raft 组 %lld（槽位 %d）",
@@ -842,44 +1313,15 @@ group_members_from_partition_map(int64 group_id, int *members)
     return n;
 }
 
-/*
- * 成员集未知时尝试从 partition_map 补齐。返回补齐后是否已知。
- * 仅可在 SPI 可用的路径调用。
- */
+/* Until durable data-group configuration recovery exists, only the
+ * control group's immutable bootstrap voter set can be resolved. */
 static bool
 group_resolve_membership(RaftGroupCtx *ctx)
 {
-    int members[RAFT_MAX_PEERS];
-    int n;
-
-    if (group_membership_known(ctx))
-        return true;
-
-    /*
-     * T7.20：成员集一旦由日志接管，**partition_map 不再是权威**。
-     * 走到这里说明当前成员集为空，而 config_from_log 为真意味着日志里那条
-     * CONFIG 把成员减到了 0 —— 那是不该发生的（变更接口拦了空集），
-     * 此时从 partition_map 补一份回去只会制造两套不一致的多数派定义。
-     */
-    if (ctx->g->config_from_log)
-        return false;
-
-    n = group_members_from_partition_map(ctx->group_id, members);
-    if (n <= 0)
-        return false;
-
-    SpinLockAcquire(&RaftGroups->mutex);
-    ctx->g->n_members = 0;
-    while (ctx->g->n_members < n)
-    {
-        ctx->g->members[ctx->g->n_members] = members[ctx->g->n_members];
-        ctx->g->n_members++;
-    }
-    SpinLockRelease(&RaftGroups->mutex);
-
-    elog(LOG, "pg_raft: 组 %lld 的成员集从 partition_map 导出，共 %d 个成员",
-         (long long) ctx->group_id, n);
-    return true;
+    /* partition_map is a transactional projection, not durable evidence of a
+     * data-group voter set. Only the immutable control genesis is known until
+     * committed configuration recovery is implemented. */
+    return ctx->group_id == RAFT_CONTROL_GROUP && group_membership_known(ctx);
 }
 
 /*
@@ -896,41 +1338,188 @@ group_resolve_membership(RaftGroupCtx *ctx)
  *   · 更本质的危险：同一个组在不同节点上有两套不相交的多数派定义
  *     （3 副本算 2/3，hearsay 节点算 5/9），Leader Completeness 失去交集保证。
  *
- * 新语义：数据组的 `n_members == 0` 表示**成员集未知**，而不是"全体"。未知即
- * **不参与**：不竞选、不发心跳、不投票、不提案——fail-stop 而不是 fail-open。
- * 成员集的权威来源是控制面下发到每个节点的 `partdist.partition_map`
- * （见计划文档 §13），由 group_members_from_partition_map() 在 SPI 可用的
- * 路径上自动导出；导不出来时必须由运维显式 pg_raft_group_create(gid, members)。
+ * 当前语义：数据组的 `n_members == 0` 表示**成员集未知**，而不是"全体"；
+ * 未知组不能选举、投票或确认复制。控制组仅从受信任的 genesis manifest 加载
+ * 初始投票集合，不能把本地 peers 地址簿当作 voters。
+ * partition_map 与 raft_group 是事务性投影，尚未证明与配置日志、快照和投票
+ * 历史原子一致，当前一律不能授予数据组投票权限。数据组恢复和创建保持禁用，
+ * 等待持久配置及本地 incarnation 的完整恢复协议。
  */
 static bool
 group_membership_known(RaftGroupCtx *ctx)
 {
-    return ctx->group_id == RAFT_CONTROL_GROUP || ctx->g->n_members > 0;
+    if (ctx->group_id == RAFT_CONTROL_GROUP)
+        return control_genesis_loaded && !control_genesis_failed &&
+               control_rli_ready && control_genesis_count > 0 && !ctx->g->config_from_log;
+    /* Legacy SQL membership is only a projection; durable configuration
+     * provenance and local-incarnation fencing have not been integrated. */
+    return false;
 }
 
-/* 该节点是否为本组成员（控制面组的空成员集仍表示全体节点） */
+/* 该节点是否为已证明配置中的投票成员。 */
 static bool
 group_has_member(RaftGroupCtx *ctx, int node_id)
 {
     int i;
+    RniNodeIdentity identity;
 
-    if (ctx->g->n_members <= 0)
-        return ctx->group_id == RAFT_CONTROL_GROUP;
+    if (!control_rli_ready || control_node_ledger == NULL || node_id <= 0 ||
+        node_id >= PG_UINT16_MAX ||
+        rni_ledger_lookup(control_node_ledger, (uint32) node_id, &identity) != RNI_ACTIVE ||
+        (node_id == pg_raft_node_id && control_local_identity_state != RNI_ACTIVE))
+        return false;
+
+    if (raft_membership_protocol_active(ctx->group_id))
+    {
+        RaftMembershipMachine machine;
+        bool known, voter;
+
+        SpinLockAcquire(&ctx->log->mutex);
+        known = group_membership_machine_locked(ctx, &machine);
+        voter = known && raft_membership_is_voter(&machine.effective, (uint32) node_id) == 1;
+        SpinLockRelease(&ctx->log->mutex);
+        return voter;
+    }
+    if (ctx->group_id == RAFT_CONTROL_GROUP)
+    {
+        if (!group_membership_known(ctx))
+            return false;
+        for (i = 0; i < control_genesis_count; i++)
+            if (control_genesis[i] == node_id)
+                return true;
+        return false;
+    }
+    if (!group_membership_known(ctx) || ctx->g->n_members <= 0)
+        return false;
     for (i = 0; i < ctx->g->n_members; i++)
         if (ctx->g->members[i] == node_id)
             return true;
     return false;
 }
 
+/* Reject votes if either voter or candidate is not in the known set. An
+ * unknown configuration can never prove eligibility. A nonempty set loaded
+ * from legacy partition_map still lacks durable configuration provenance and
+ * is NOT proof of safe membership reconfiguration. */
+static bool
+known_voters_allow_request(RaftGroupCtx *ctx, int candidate_id)
+{
+    bool live;
+
+    SpinLockAcquire(&RaftGroups->mutex);
+    live = ctx->g->in_use && ctx->g->group_id == ctx->group_id;
+    SpinLockRelease(&RaftGroups->mutex);
+    if (live && raft_membership_protocol_active(ctx->group_id))
+    {
+        RniNodeIdentity identity;
+        RaftMembershipMachine machine;
+        bool allowed;
+
+        if (control_node_ledger == NULL || control_local_identity_state != RNI_ACTIVE ||
+            rni_ledger_lookup(control_node_ledger, candidate_id, &identity) != RNI_ACTIVE)
+            return false;
+        SpinLockAcquire(&ctx->log->mutex);
+        allowed = group_membership_machine_locked(ctx, &machine) &&
+                  raft_membership_is_voter(&machine.effective, (uint32) pg_raft_node_id) == 1 &&
+                  raft_membership_is_voter(&machine.effective, (uint32) candidate_id) == 1;
+        SpinLockRelease(&ctx->log->mutex);
+        return allowed;
+    }
+    return live && group_membership_known(ctx) &&
+           group_has_member(ctx, pg_raft_node_id) && group_has_member(ctx, candidate_id);
+}
+
+/* A known learner may receive replication without voting, but only a leader
+ * in the receiver's known voters may advance term or append. Unknown group
+ * membership cannot authorize an ACK. Legacy partition_map derivation is not
+ * a proof of durable membership, and dynamic changes remain disabled. */
+static bool
+known_voters_allow_leader(RaftGroupCtx *ctx, int leader_id)
+{
+    bool live;
+    SpinLockAcquire(&RaftGroups->mutex);
+    live = ctx->g->in_use && ctx->g->group_id == ctx->group_id;
+    SpinLockRelease(&RaftGroups->mutex);
+    return live && group_membership_known(ctx) && group_has_member(ctx,leader_id);
+}
+
+/* FINAL takes effect on append, so the former leader is already absent from
+ * effective voters when its ACK gets lost. Permit only same-term replay of
+ * that exact pending FINAL / its commit heartbeat. This grants no right to
+ * append later commands, raise the term, or obtain a vote. The caller holds
+ * the group transition lock through this check and durable prefix handling. */
+static bool
+control_outgoing_append_allowed(RaftGroupCtx *ctx, int leader_id, int64 term,
+                                int64 prev_index, int64 prev_term, int64 commit,
+                                int64 entry_index, int64 entry_term,
+                                const char *op, const char *payload,
+                                const char *data_hex)
+{
+    RaftMembershipMachine machine;
+    RniNodeIdentity identity;
+    int64 current_term;
+    bool live, known;
+
+    if (ctx->group_id != RAFT_CONTROL_GROUP || !raft_membership_protocol_active(0) ||
+        leader_id <= 0 || leader_id >= PG_UINT16_MAX || term <= 0 ||
+        prev_index < 0 || prev_term < 0 || commit < 0 || entry_index < 0 ||
+        entry_term < 0 || data_hex != NULL ||
+        (entry_index == 0 ? (op != NULL || payload != NULL) :
+                           (op == NULL || strcmp(op, "OP_CONFIG") != 0)) ||
+        control_node_ledger == NULL ||
+        rni_ledger_lookup(control_node_ledger, leader_id, &identity) != RNI_ACTIVE)
+        return false;
+    SpinLockAcquire(&RaftGroups->mutex);
+    live = ctx->g->in_use && ctx->g->group_id == ctx->group_id;
+    SpinLockRelease(&RaftGroups->mutex);
+    if (!live)
+        return false;
+    SpinLockAcquire(&ctx->cons->mutex);
+    current_term = ctx->cons->current_term;
+    SpinLockRelease(&ctx->cons->mutex);
+    SpinLockAcquire(&ctx->log->mutex);
+    known = group_membership_machine_locked(ctx, &machine);
+    SpinLockRelease(&ctx->log->mutex);
+    return known && current_term > 0 &&
+           raft_control_outgoing_append_allowed(&machine, leader_id, current_term,
+                                                 term, prev_index, prev_term,
+                                                 commit, entry_index, entry_term,
+                                                 payload) == 1;
+}
+
 /* 本组的集群规模（用于多数派计算）；数据组成员集未知时返回 0 */
 static int
 group_cluster_size(RaftGroupCtx *ctx)
 {
-    if (ctx->g->n_members > 0)
+    if (raft_membership_protocol_active(ctx->group_id))
+    {
+        RaftMembershipMachine machine;
+        int count = 0, i;
+
+        SpinLockAcquire(&ctx->log->mutex);
+        if (group_membership_machine_locked(ctx, &machine))
+        {
+            count = machine.effective.old_count;
+            for (i = 0; i < machine.effective.new_count; i++)
+            {
+                int j;
+                bool found = false;
+
+                for (j = 0; j < machine.effective.old_count; j++)
+                    if (machine.effective.new_voters[i] == machine.effective.old_voters[j])
+                        found = true;
+                if (!found)
+                    count++;
+            }
+        }
+        SpinLockRelease(&ctx->log->mutex);
+        return count; /* display only; joint quorum is not a scalar majority */
+    }
+    if (ctx->group_id == RAFT_CONTROL_GROUP)
+        return group_membership_known(ctx) ? control_genesis_count : 0;
+    if (group_membership_known(ctx) && ctx->g->n_members > 0)
         return ctx->g->n_members;
-    if (ctx->group_id != RAFT_CONTROL_GROUP)
-        return 0;               /* 成员集未知：规模无从谈起 */
-    return (n_peers > 0) ? n_peers : 1;
+    return 0;                   /* 成员集未知：规模无从谈起 */
 }
 
 static int
@@ -971,6 +1560,25 @@ static RaftLogEntry *log_slot(RaftGroupCtx *ctx, int64 index);
 
 /* T7.20（P7-R1）：成员变更条目。payload = {"members":[a,b,c]} */
 #define RAFT_OP_CONFIG "OP_CONFIG"
+
+/* The control log now always reconstructs and maintains its configuration
+ * machine. Management availability must not choose recovery/consensus rules:
+ * closing an administrative feature cannot restore obsolete genesis voters.
+ * Data groups still need physical baseline and incarnation admission. */
+static bool
+raft_membership_protocol_active(int64 group_id)
+{
+    return group_id == RAFT_CONTROL_GROUP;
+}
+
+/* Public mutation remains closed until the runtime transition and recovery
+ * protocol is verified. This switch must never select how logs are replayed. */
+static bool
+raft_membership_change_supported(int64 group_id)
+{
+    (void) group_id;
+    return false;
+}
 
 /*
  * 从 CONFIG 载荷里解出成员列表。
@@ -1327,100 +1935,74 @@ data_local_flush_plsn(RaftGroupCtx *ctx)
     return v;
 }
 
+/* A durable data descriptor must state the exact byte count carried in its
+ * independent RDL record. The physical record is verified and synced from
+ * those RDL bytes before the follower is allowed to ACK. */
 static bool
-data_entry_present_locally(RaftGroupCtx *ctx, const char *payload)
+data_entry_size_matches_hex(const char *payload, const char *hex)
 {
-    StringInfoData sql;
-    bool           spi_owned;
-    bool           same = false;
-    int64          local_oid;
-    int64          plsn = entry_partition_lsn(payload);
-    char           orig_lsn[64];
-    long long      gxid = 0;
-    int            rmid = 0;
-    int            info = 0;
-    int            flags = 0;
-    const char    *p;
+    const char *p;
+    char *end;
+    long long declared;
+    size_t hexlen;
+    size_t i;
 
-    local_oid = group_local_partition(ctx);
-    if (local_oid <= 0 || plsn <= 0)
+    if (payload == NULL || hex == NULL)
         return false;
-
-    orig_lsn[0] = '\0';
-    p = strstr(payload, "\"orig_lsn\"");
-    if (p != NULL && (p = strchr(p, ':')) != NULL)
-        (void) sscanf(p + 1, " \"%63[^\"]\"", orig_lsn);
-    if (orig_lsn[0] == '\0')
-        strlcpy(orig_lsn, "0/0", sizeof(orig_lsn));
-    p = strstr(payload, "\"rmid\"");
-    if (p != NULL && (p = strchr(p, ':')) != NULL)
-        (void) sscanf(p + 1, " %d", &rmid);
-    p = strstr(payload, "\"info\"");
-    if (p != NULL && (p = strchr(p, ':')) != NULL)
-        (void) sscanf(p + 1, " %d", &info);
-    p = strstr(payload, "\"flags\"");
-    if (p != NULL && (p = strchr(p, ':')) != NULL)
-        (void) sscanf(p + 1, " %d", &flags);
-    p = strstr(payload, "\"gxid\"");
-    if (p != NULL && (p = strchr(p, ':')) != NULL)
-        (void) sscanf(p + 1, " %lld", &gxid);
-
-    if (!raft_persist_spi_begin(&spi_owned))
+    p = strstr(payload, "\"nbytes\"");
+    if (p == NULL || strstr(p + 1, "\"nbytes\"") != NULL ||
+        (p = strchr(p, ':')) == NULL)
         return false;
-    initStringInfo(&sql);
-    appendStringInfo(&sql,
-                     "SELECT (r.orig_lsn = '%s'::pg_lsn AND r.rmid = %d AND r.info = %d "
-                     "        AND r.flags = %d AND r.gxid = %lld)::text "
-                     "FROM partdist.partwal_read_record(%u::oid, %lld) r",
-                     orig_lsn, rmid, info, flags, gxid,
-                     (unsigned) local_oid, (long long) plsn);
-    if (SPI_execute(sql.data, true, 1) == SPI_OK_SELECT && SPI_processed > 0)
-    {
-        bool  isnull;
-        Datum d = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
-
-        same = !isnull && strcmp(TextDatumGetCString(d), "true") == 0;
-    }
-    pfree(sql.data);
-    raft_persist_spi_end(spi_owned);
-    return same;
+    p++;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+        p++;
+    errno = 0;
+    declared = strtoll(p, &end, 10);
+    if (end == p || errno == ERANGE || declared < 0)
+        return false;
+    p = end;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+        p++;
+    if (*p != ',' && *p != '}')
+        return false;
+    hexlen = strlen(hex);
+    if ((hexlen & 1) != 0 || (uint64) declared != (uint64) (hexlen / 2))
+        return false;
+    for (i = 0; i < hexlen; i++)
+        if (!isxdigit((unsigned char) hex[i]))
+            return false;
+    return true;
 }
 
-/*
- * Follower 侧：把随 AppendEntries 收到的字节原样落盘到**本节点自己的**
- * pg_parwal/<local_oid>/（local_oid 与 leader 不同，由 P0 映射解析）。
- * 返回 false 表示未能落盘 —— 此时不得 ack。
- */
+/* An existing descriptor is never ACK proof by itself. Verify its exact
+ * RDL-stored bytes against the physical ParWAL record and durably sync the
+ * segment/checkpoint before reporting success. This also repairs only the
+ * missing physical tail after a process crash; the partdist function rejects
+ * conflicting bytes, later records, and checkpoint gaps. No journal lock is
+ * held while entering SPI. */
 static bool
-data_entry_store(RaftGroupCtx *ctx, const char *payload, const char *data_hex,
-                 bool fresh_append)
+data_entry_verify_and_sync(RaftGroupCtx *ctx, const char *payload,
+                           const char *rdl_hex)
 {
     StringInfoData sql;
-    bool           spi_owned;
-    bool           ok = false;
-    int64          local_oid;
-    char           orig_lsn[64];
-    long long      gxid = 0;
-    int            rmid = 0;
-    int            info = 0;
-    int            flags = 0;
-    const char    *p;
+    bool spi_owned;
+    bool ok = false;
+    int64 local_oid = group_local_partition(ctx);
+    int64 plsn = entry_partition_lsn(payload);
+    char orig_lsn[64];
+    long long gxid = 0;
+    int rmid = 0, info = 0, flags = 0;
+    const char *p;
 
-    local_oid = group_local_partition(ctx);
-    if (local_oid <= 0)
-    {
-        elog(WARNING, "pg_raft: group %lld 在本节点没有对应分片，无法落盘",
-             (long long) ctx->group_id);
+    if (local_oid <= 0 || plsn <= 0 ||
+        !data_entry_size_matches_hex(payload, rdl_hex))
         return false;
-    }
-
     orig_lsn[0] = '\0';
     p = strstr(payload, "\"orig_lsn\"");
     if (p != NULL && (p = strchr(p, ':')) != NULL)
         (void) sscanf(p + 1, " \"%63[^\"]\"", orig_lsn);
     if (orig_lsn[0] == '\0')
         strlcpy(orig_lsn, "0/0", sizeof(orig_lsn));
-
     p = strstr(payload, "\"rmid\"");
     if (p != NULL && (p = strchr(p, ':')) != NULL)
         (void) sscanf(p + 1, " %d", &rmid);
@@ -1430,12 +2012,6 @@ data_entry_store(RaftGroupCtx *ctx, const char *payload, const char *data_hex,
     p = strstr(payload, "\"flags\"");
     if (p != NULL && (p = strchr(p, ':')) != NULL)
         (void) sscanf(p + 1, " %d", &flags);
-
-    /*
-     * "gxid" 是 parwal-3.0 的字段名；仍在途的 2.0 描述符只有 "xid"，按老语义
-     * 当作节点号 0 的 gxid 收下 —— 值域上就是 gxid 的低位，无需换算。
-     * 注意不能反过来用 strstr("\"xid\"") 兜底匹配 "gxid"：子串会误命中。
-     */
     p = strstr(payload, "\"gxid\"");
     if (p == NULL)
         p = strstr(payload, ",\"xid\"");
@@ -1444,39 +2020,45 @@ data_entry_store(RaftGroupCtx *ctx, const char *payload, const char *data_hex,
 
     if (!raft_persist_spi_begin(&spi_owned))
         return false;
-
     initStringInfo(&sql);
-    /*
-     * 必须把 leader 指定的 partition_lsn 一并传下去：follower 按该编号落盘，
-     * 否则本地自增计数器会和 leader 的编号空间错位（本节点同一 pg_parwal 树下
-     * 还有它作为 primary 的本地 demux 写入），applied_part_lsn 将指向本地
-     * 不存在的记录。
-     */
-    /*
-     * T7.24（R-P4-13 根因）：新追加走 _fresh 入口。编号被本地孤儿记录占住时，
-     * 只有新追加才许在 parwal 侧截断重写 —— 本节点 raft 日志里没有更靠后的
-     * 条目，流里更靠后的记录必然是孤儿；重传则只标分叉、不截断
-     * （截了 raft 日志却没截，leader 不会重发，那段字节就丢了）。
-     */
     appendStringInfo(&sql,
-                     "SELECT partdist.%s("
-                     "%u::oid, %lld::bigint, %s::pg_lsn, %d, %d, %d, %lld::bigint, "
-                     "decode(%s, 'hex'))",
-                     fresh_append ? "partwal_follower_append_fresh"
-                                  : "partwal_follower_append",
-                     (unsigned) local_oid,
-                     (long long) entry_partition_lsn(payload),
-                     quote_literal_cstr(orig_lsn),
-                     rmid, info, flags, gxid,
-                     quote_literal_cstr(data_hex != NULL ? data_hex : ""));
-    ok = (SPI_execute(sql.data, false, 1) == SPI_OK_SELECT && SPI_processed > 0);
+                     "SELECT partdist.partwal_verify_and_sync_record("
+                     "%u::oid,%lld::bigint,%s::pg_lsn,%d,%d,%d,%lld::bigint,"
+                     "decode(%s,'hex'))",
+                     (unsigned) local_oid, (long long) plsn,
+                     quote_literal_cstr(orig_lsn), rmid, info, flags, gxid,
+                     quote_literal_cstr(rdl_hex));
+    if (SPI_execute(sql.data, false, 1) == SPI_OK_SELECT && SPI_processed == 1)
+    {
+        bool isnull;
+        Datum got = SPI_getbinval(SPI_tuptable->vals[0],
+                                 SPI_tuptable->tupdesc, 1, &isnull);
+        ok = !isnull && DatumGetInt64(got) == plsn;
+    }
     pfree(sql.data);
     raft_persist_spi_end(spi_owned);
-
-    if (!ok)
-        elog(WARNING, "pg_raft: group %lld parwal 落盘失败，拒绝 ack",
-             (long long) ctx->group_id);
     return ok;
+}
+
+static bool
+data_entry_verify_and_fence_on_error(RaftGroupCtx *ctx, const char *payload,
+                                     const char *rdl_hex)
+{
+    volatile bool valid = false;
+
+    PG_TRY();
+    {
+        valid = data_entry_verify_and_sync(ctx, payload, rdl_hex);
+    }
+    PG_CATCH();
+    {
+        /* The physical outcome is unknown after an I/O ERROR. A new RPC
+         * cannot vote or ACK until independently validated recovery. */
+        raft_hardstate_fail(ctx);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    return valid;
 }
 
 /*
@@ -1702,42 +2284,391 @@ data_entry_apply(RaftGroupCtx *ctx, const RaftLogEntry *e)
     return data_apply_advance(ctx, plsn, nit ? &it : NULL, nit);
 }
 
-/*
- * 数据组的 Raft 日志截断必须同步截断 parwal 字节。
- *
- * 否则：被截断条目的字节仍留在本节点 pg_parwal 里占着某个 partition_lsn，
- * 而切主后新 leader 会把**不同的**记录写到同一个编号上；此时
- * AppendPartWALRecordAt 的重传去重（expected <= last 即跳过）反而会保留旧
- * 字节，物理回放就会重放错误内容。
- *
- * keep_upto_plsn 取"截断后仍保留的最后一条数据条目的 partition_lsn"。
- */
-static void
-data_group_truncate_parwal(RaftGroupCtx *ctx, int64 keep_upto_plsn)
+/* Before discarding an uncommitted physical suffix, prove every retained
+ * data record against the independent RDL and sync its exact bytes. SQL
+ * raft_log rows are only a transactional projection. Snapshot-based data
+ * recovery is still fenced, so the whole uncompacted prefix is available. */
+static bool
+data_group_verify_rdl_physical(RaftGroupCtx *ctx, int64 last_index,
+                               int64 *max_plsn, int64 *physical_max_out)
+{
+    int64 idx;
+    int64 previous_plsn = 0;
+    int64 physical_max = 0;
+    int64 base;
+    int64 local_oid;
+    StringInfoData sql;
+    bool spi_owned;
+    bool inventory_ok = false;
+
+    SpinLockAcquire(&ctx->log->mutex);
+    base = ctx->log->base_index;
+    SpinLockRelease(&ctx->log->mutex);
+    if (ctx->group_id <= RAFT_CONTROL_GROUP || base != 0 ||
+        last_index < 0 || max_plsn == NULL)
+        return false;
+    for (idx = 1; idx <= last_index; idx++)
+    {
+        RaftLogEntry entry;
+        char *hex = NULL;
+        bool valid = raft_journal_read(ctx, idx, &entry, &hex);
+
+        CHECK_FOR_INTERRUPTS();
+
+        if (valid && strcmp(entry.op_type, RAFT_OP_PARWAL) == 0)
+        {
+            int64 plsn = entry_partition_lsn(entry.payload);
+
+            valid = previous_plsn < PG_INT64_MAX &&
+                    plsn == previous_plsn + 1 &&
+                    hex != NULL &&
+                    data_entry_verify_and_fence_on_error(ctx, entry.payload,
+                                                        hex);
+            if (valid)
+                previous_plsn = plsn;
+        }
+        else if (valid && hex != NULL && hex[0] != '\0')
+            valid = false;
+        if (hex != NULL)
+            pfree(hex);
+        if (!valid)
+        {
+            raft_hardstate_fail(ctx);
+            return false;
+        }
+    }
+    /* Exact per-entry checks alone cannot detect a duplicate or orphan
+     * physical record at an otherwise valid PLSN. The file inventory scans
+     * every segment and proves that 1..previous_plsn occurs exactly once.
+     * Physical records beyond the retained prefix are allowed here because
+     * the staged conflict operation will discard that uncommitted suffix. */
+    local_oid = group_local_partition(ctx);
+    if (local_oid <= 0 || !raft_persist_spi_begin(&spi_owned))
+    {
+        raft_hardstate_fail(ctx);
+        return false;
+    }
+    initStringInfo(&sql);
+    appendStringInfo(&sql,
+                     "WITH v AS MATERIALIZED (SELECT "
+                     "partdist.partwal_verify_prefix_inventory(%u::oid,"
+                     "%lld::bigint) AS x) "
+                     "SELECT (x->>'prefix_count')::bigint,"
+                     "(x->>'physical_max_plsn')::bigint FROM v",
+                     (unsigned) local_oid, (long long) previous_plsn);
+    PG_TRY();
+    {
+        if (SPI_execute(sql.data, false, 1) == SPI_OK_SELECT &&
+            SPI_processed == 1)
+        {
+            bool null_count;
+            bool null_max;
+            int64 count = DatumGetInt64(SPI_getbinval(SPI_tuptable->vals[0],
+                SPI_tuptable->tupdesc, 1, &null_count));
+            physical_max = DatumGetInt64(SPI_getbinval(
+                SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 2, &null_max));
+
+            inventory_ok = !null_count && !null_max &&
+                           count == previous_plsn &&
+                           physical_max >= previous_plsn;
+        }
+    }
+    PG_CATCH();
+    {
+        raft_hardstate_fail(ctx);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    pfree(sql.data);
+    raft_persist_spi_end(spi_owned);
+    if (!inventory_ok)
+    {
+        raft_hardstate_fail(ctx);
+        return false;
+    }
+    *max_plsn = previous_plsn;
+    if (physical_max_out != NULL)
+        *physical_max_out = physical_max;
+    return true;
+}
+
+/* The partition writer persists an intent before lowering its checkpoint
+ * and mutating physical segments. A crash before the RDL truncate therefore
+ * restores old exact RDL bytes; a crash after it can abandon the uncommitted
+ * suffix or finish the replacement. The caller holds the Raft transition
+ * lock and has already checked the old RDL entry and committed cursors. */
+static bool
+data_group_stage_conflict(RaftGroupCtx *ctx, int64 conflict_index,
+                          int64 keep_plsn, int64 old_term,
+                          int64 replacement_term)
 {
     StringInfoData sql;
     bool           spi_owned;
     int64          local_oid;
+    int64          observed_plsn = -1;
+    bool           ok = false;
 
-    if (ctx->group_id == RAFT_CONTROL_GROUP)
-        return;
-    if (keep_upto_plsn < 0)
-        return;
-
+    if (ctx->group_id <= RAFT_CONTROL_GROUP || conflict_index <= 0 ||
+        keep_plsn < 0 || old_term <= 0 || replacement_term <= old_term ||
+        !data_group_verify_rdl_physical(ctx, conflict_index - 1,
+                                        &observed_plsn, NULL) ||
+        observed_plsn != keep_plsn)
+        return false;
     local_oid = group_local_partition(ctx);
     if (local_oid <= 0)
-        return;
-
+        return false;
     if (!raft_persist_spi_begin(&spi_owned))
-        return;
-
+        return false;
+    /* An ERROR after the durable intent write leaves the operation pending.
+     * Fence votes and local proposals before entering that failure window. */
+    raft_physical_conflict_set(ctx, true);
     initStringInfo(&sql);
     appendStringInfo(&sql,
-                     "SELECT partdist.partwal_truncate_to(%u::oid, %lld)",
-                     (unsigned) local_oid, (long long) keep_upto_plsn);
-    (void) SPI_execute(sql.data, false, 1);
+                     "SELECT (partdist.partwal_stage_conflict_truncate("
+                     "%u::oid,%lld::bigint,%lld::bigint,%lld::bigint,"
+                     "%lld::bigint,%lld::bigint)->>'phase')='pending'",
+                     (unsigned) local_oid, (long long) ctx->group_id,
+                     (long long) conflict_index, (long long) keep_plsn,
+                     (long long) old_term, (long long) replacement_term);
+    if (SPI_execute(sql.data, false, 1) == SPI_OK_SELECT && SPI_processed == 1)
+    {
+        bool isnull;
+        Datum d = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc,
+                                1, &isnull);
+        ok = !isnull && DatumGetBool(d);
+    }
     pfree(sql.data);
     raft_persist_spi_end(spi_owned);
+    return ok;
+}
+
+static bool
+data_group_resolve_conflict(RaftGroupCtx *ctx, int64 conflict_index,
+                            int64 old_term, int64 replacement_term,
+                            const char *resolution, int64 final_plsn)
+{
+    StringInfoData sql;
+    bool spi_owned;
+    bool ok = false;
+    int64 local_oid = group_local_partition(ctx);
+
+    if (ctx->group_id <= RAFT_CONTROL_GROUP || local_oid <= 0 ||
+        conflict_index <= 0 || old_term <= 0 ||
+        replacement_term <= old_term || final_plsn < 0 ||
+        (strcmp(resolution, "restore_old") != 0 &&
+         strcmp(resolution, "commit_new") != 0) ||
+        !raft_persist_spi_begin(&spi_owned))
+        return false;
+    initStringInfo(&sql);
+    appendStringInfo(&sql,
+                     "SELECT (s->>'phase')='resolved' AND "
+                     "(s->>'resolution')=%s FROM (SELECT "
+                     "partdist.partwal_resolve_conflict_truncate("
+                     "%u::oid,%lld::bigint,%lld::bigint,%lld::bigint,"
+                     "%lld::bigint,%s::text,%lld::bigint) s) x",
+                     quote_literal_cstr(resolution), (unsigned) local_oid,
+                     (long long) ctx->group_id, (long long) conflict_index,
+                     (long long) old_term, (long long) replacement_term,
+                     quote_literal_cstr(resolution), (long long) final_plsn);
+    if (SPI_execute(sql.data, false, 1) == SPI_OK_SELECT && SPI_processed == 1)
+    {
+        bool isnull;
+        Datum d = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc,
+                                1, &isnull);
+        ok = !isnull && DatumGetBool(d);
+    }
+    pfree(sql.data);
+    raft_persist_spi_end(spi_owned);
+    return ok;
+}
+
+typedef struct DataConflictIntent
+{
+    bool pending;
+    int64 group_id;
+    int64 index;
+    int64 keep_plsn;
+    int64 old_term;
+    int64 replacement_term;
+} DataConflictIntent;
+
+/* A pending physical intent is independent of the caller's SQL transaction.
+ * Read it before publishing a restored ring or answering an AppendEntries
+ * retry. The phase and exact tuple are checked against authoritative RDL
+ * state by data_group_reconcile_pending_conflict below. */
+static bool
+data_group_conflict_intent(RaftGroupCtx *ctx, DataConflictIntent *out)
+{
+    StringInfoData sql;
+    bool spi_owned;
+    int64 local_oid = group_local_partition(ctx);
+    bool valid = false;
+    bool has_intent = false;
+    char *phase = NULL;
+    int field;
+    int64 *dest[5];
+
+    memset(out, 0, sizeof(*out));
+    if (local_oid <= 0 || !raft_persist_spi_begin(&spi_owned))
+        return false;
+    initStringInfo(&sql);
+    appendStringInfo(&sql,
+                     "SELECT s->>'phase',(s->>'group_id')::bigint,"
+                     "(s->>'conflict_index')::bigint,(s->>'keep_plsn')::bigint,"
+                     "(s->>'old_term')::bigint,(s->>'replacement_term')::bigint "
+                     "FROM (SELECT partdist.partwal_conflict_truncate_status(%u::oid) s) x",
+                     (unsigned) local_oid);
+    if (SPI_execute(sql.data, true, 1) == SPI_OK_SELECT && SPI_processed == 1)
+    {
+        bool isnull;
+        Datum d = SPI_getbinval(SPI_tuptable->vals[0],
+                                SPI_tuptable->tupdesc, 1, &isnull);
+
+        if (!isnull)
+            phase = TextDatumGetCString(d);
+        if (phase != NULL && strcmp(phase, "none") == 0)
+            valid = true;
+        else if (phase != NULL &&
+                 (strcmp(phase, "pending") == 0 ||
+                  strcmp(phase, "resolved") == 0))
+        {
+            has_intent = true;
+            dest[0] = &out->group_id;
+            dest[1] = &out->index;
+            dest[2] = &out->keep_plsn;
+            dest[3] = &out->old_term;
+            dest[4] = &out->replacement_term;
+            valid = true;
+            for (field = 0; field < 5; field++)
+            {
+                d = SPI_getbinval(SPI_tuptable->vals[0],
+                                  SPI_tuptable->tupdesc, field + 2, &isnull);
+                if (isnull)
+                {
+                    valid = false;
+                    break;
+                }
+                *dest[field] = DatumGetInt64(d);
+            }
+            out->pending = valid && strcmp(phase, "pending") == 0;
+        }
+    }
+    if (phase != NULL)
+        pfree(phase);
+    pfree(sql.data);
+    raft_persist_spi_end(spi_owned);
+    return valid && (!has_intent ||
+                     (out->group_id == ctx->group_id && out->index > 0 &&
+                      out->keep_plsn >= 0 && out->old_term > 0 &&
+                      out->replacement_term > out->old_term));
+}
+
+/* Called under the group transition lock after exact physical verification
+ * of every RDL data entry. RDL still containing old_term means the old
+ * suffix remains authoritative. A durable RDL cut with no replacement can
+ * safely abandon that uncommitted change; future appends use RDL-first order.
+ * Any other state remains fenced for explicit recovery. */
+static bool
+data_group_reconcile_pending_conflict(RaftGroupCtx *ctx, int64 last_index,
+                                      int64 commit_index, int64 applied_index,
+                                      int64 final_plsn)
+{
+    DataConflictIntent intent;
+    RaftLogEntry entry;
+    char *hex = NULL;
+    bool present;
+    bool valid;
+    const char *resolution;
+
+    if (!data_group_conflict_intent(ctx, &intent))
+        goto corrupt;
+    if (!intent.pending)
+        return true;
+    if (intent.index <= commit_index || intent.index <= applied_index ||
+        intent.index - 1 > last_index || final_plsn < intent.keep_plsn)
+        goto corrupt;
+
+    present = intent.index <= last_index;
+    if (present && !raft_journal_read(ctx, intent.index, &entry, &hex))
+        goto corrupt;
+    if (!present)
+    {
+        if (last_index != intent.index - 1 ||
+            final_plsn != intent.keep_plsn)
+            goto corrupt;
+        resolution = "commit_new";
+    }
+    else if (entry.term == intent.old_term)
+    {
+        if (strcmp(entry.op_type, RAFT_OP_PARWAL) != 0 ||
+            hex == NULL || entry_partition_lsn(entry.payload) <= intent.keep_plsn ||
+            final_plsn <= intent.keep_plsn)
+            goto corrupt;
+        resolution = "restore_old";
+    }
+    else if (entry.term == intent.replacement_term)
+    {
+        if ((strcmp(entry.op_type, RAFT_OP_PARWAL) == 0 &&
+             (hex == NULL || entry_partition_lsn(entry.payload) <= intent.keep_plsn ||
+              final_plsn < entry_partition_lsn(entry.payload))) ||
+            (strcmp(entry.op_type, RAFT_OP_PARWAL) != 0 &&
+             hex != NULL && hex[0] != '\0'))
+            goto corrupt;
+        resolution = "commit_new";
+    }
+    else
+        goto corrupt;
+    if (hex != NULL)
+    {
+        pfree(hex);
+        hex = NULL;
+    }
+    valid = data_group_resolve_conflict(ctx, intent.index, intent.old_term,
+                                        intent.replacement_term, resolution,
+                                        final_plsn);
+    if (valid)
+    {
+        raft_physical_conflict_set(ctx, false);
+        return true;
+    }
+corrupt:
+    if (hex != NULL)
+        pfree(hex);
+    raft_hardstate_fail(ctx);
+    return false;
+}
+
+static bool
+data_group_conflict_ready(RaftGroupCtx *ctx)
+{
+    DataConflictIntent intent;
+    int64 last, commit, applied, final_plsn;
+
+    if (ctx->group_id <= RAFT_CONTROL_GROUP)
+        return true;
+    /* A learner awaiting its physical shard is not a recoverable voter yet.
+     * Provisioning may add the mapping later, so leave this as retryable. */
+    if (group_local_partition(ctx) <= 0)
+        return false;
+    if (!data_group_conflict_intent(ctx, &intent))
+    {
+        raft_hardstate_fail(ctx);
+        return false;
+    }
+    if (!intent.pending)
+    {
+        raft_physical_conflict_set(ctx, false);
+        return true;
+    }
+    SpinLockAcquire(&ctx->log->mutex);
+    last = ctx->log->last_log_index;
+    commit = ctx->log->commit_index;
+    applied = ctx->log->last_applied;
+    SpinLockRelease(&ctx->log->mutex);
+    if (!data_group_verify_rdl_physical(ctx, last, &final_plsn, NULL))
+        return false;
+    return data_group_reconcile_pending_conflict(ctx, last, commit,
+                                                  applied, final_plsn);
 }
 
 static void
@@ -1751,45 +2682,388 @@ hard_state_path(RaftGroupCtx *ctx, char *path, size_t pathlen)
                  (long long) ctx->group_id);
 }
 
+static void
+data_initial_baseline_path(int64 gid, char path[MAXPGPATH])
+{
+    snprintf(path, MAXPGPATH, "%s/pg_raft_initial_baseline.%lld", DataDir,
+             (long long) gid);
+}
+
+/* Return false on any missing, partial, substituted or foreign proof. Reading
+ * also synchronizes the same inode and directory entry before it is used as
+ * crash-recovery evidence after an earlier uncertain write outcome. */
 static bool
-persist_hard_state_values(RaftGroupCtx *ctx, int64 current_term, int voted_for,
-                          int64 commit_index, int64 last_applied)
+data_initial_baseline_read(int64 gid, const RliIdentity *identity,
+                           const RliRecord *replica,
+                           RaftInitialBaselineFile *out)
+{
+    char path[MAXPGPATH];
+    struct stat st, named;
+    pg_crc32c crc;
+    size_t off = 0;
+    int fd;
+
+    data_initial_baseline_path(gid, path);
+    fd = open(path, O_RDONLY | O_NOFOLLOW);
+    if (fd < 0)
+        return false;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+        st.st_size != (off_t) sizeof(*out))
+        goto bad;
+    memset(out, 0, sizeof(*out));
+    while (off < sizeof(*out))
+    {
+        ssize_t n = read(fd, (char *) out + off, sizeof(*out) - off);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            goto bad;
+        off += (size_t) n;
+    }
+    INIT_CRC32C(crc);
+    COMP_CRC32C(crc, out, offsetof(RaftInitialBaselineFile, checksum));
+    FIN_CRC32C(crc);
+    errno = 0;
+    if (out->magic != RAFT_INITIAL_BASELINE_MAGIC || out->version != 1 ||
+        !EQ_CRC32C(crc, out->checksum) ||
+        out->system_identifier != identity->system_identifier ||
+        out->node_id != identity->node_id ||
+        memcmp(out->cluster_uuid, identity->cluster_uuid, 16) != 0 ||
+        out->group_id != (uint64) gid ||
+        out->group_generation != replica->group_generation ||
+        out->local_incarnation != replica->local_incarnation ||
+        out->allocation_index != replica->authorization_index ||
+        out->allocation_term != replica->authorization_term ||
+        out->local_oid == InvalidOid || out->relfilenode == InvalidOid ||
+        memcmp(replica->request_id,
+               replica->state == RLI_STATE_ACTIVE ?
+               out->activation_request : out->allocation_request, 16) != 0 ||
+        pg_fsync(fd) != 0 || lstat(path, &named) != 0 ||
+        !S_ISREG(named.st_mode) || named.st_nlink != 1 ||
+        named.st_dev != st.st_dev || named.st_ino != st.st_ino ||
+        fsync_fname_ext(DataDir, true, false, WARNING) != 0)
+        goto bad;
+    if (close(fd) != 0)
+        return false;
+    return true;
+bad:
+    if (errno == 0)
+        errno = EILSEQ;
+    (void) close(fd);
+    return false;
+}
+
+/* Caller holds the group transition lock and has proved STAGING, committed
+ * allocation, and the physically empty shard. A partial new file is left as
+ * evidence and cannot be overwritten by a retry. */
+static bool
+data_initial_baseline_create(int64 gid, const RliIdentity *identity,
+                             const RliRecord *replica, Oid relid,
+                             Oid relfilenode)
+{
+    RaftInitialBaselineFile proof;
+    char path[MAXPGPATH];
+    size_t off = 0;
+    int fd;
+
+    memset(&proof, 0, sizeof(proof));
+    proof.magic = RAFT_INITIAL_BASELINE_MAGIC;
+    proof.version = 1;
+    proof.system_identifier = identity->system_identifier;
+    proof.group_id = (uint64) gid;
+    proof.group_generation = replica->group_generation;
+    proof.local_incarnation = replica->local_incarnation;
+    proof.allocation_index = replica->authorization_index;
+    proof.allocation_term = replica->authorization_term;
+    proof.node_id = identity->node_id;
+    proof.local_oid = relid;
+    proof.relfilenode = relfilenode;
+    memcpy(proof.cluster_uuid, identity->cluster_uuid, 16);
+    memcpy(proof.allocation_request, replica->request_id, 16);
+    if (!pg_strong_random(proof.activation_request, 16))
+        return false;
+    if (memcmp(proof.activation_request, proof.allocation_request, 16) == 0)
+        proof.activation_request[0] ^= 0x80;
+    INIT_CRC32C(proof.checksum);
+    COMP_CRC32C(proof.checksum, &proof,
+                offsetof(RaftInitialBaselineFile, checksum));
+    FIN_CRC32C(proof.checksum);
+    data_initial_baseline_path(gid, path);
+    fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    if (fd < 0)
+        return false;
+    while (off < sizeof(proof))
+    {
+        ssize_t n = write(fd, (char *) &proof + off, sizeof(proof) - off);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+        {
+            if (n == 0)
+                errno = EIO;
+            (void) close(fd);
+            return false;
+        }
+        off += (size_t) n;
+    }
+    if (pg_fsync(fd) != 0)
+    {
+        (void) close(fd);
+        return false;
+    }
+    if (close(fd) != 0 ||
+        fsync_fname_ext(DataDir, true, false, WARNING) != 0)
+        return false;
+    return true;
+}
+
+/* An unsolicited RPC may look up an established replica, but may not
+ * complete a local bootstrap. The caller holds the group hardstate lock;
+ * any missing/foreign identity or component leaves the group unpublished. */
+static bool
+data_group_local_active_files(int64 group_id)
+{
+    RliIdentity identity = {0};
+    RliRecord replica;
+    RaftInitialBaselineFile baseline;
+    unsigned char cluster_uuid[16];
+    uint64 generation;
+    const char *suffixes[] = {
+        "pg_raft_seen", "pg_raft_durable_log", "pg_raft_hardstate"
+    };
+    char path[MAXPGPATH];
+    struct stat st;
+    int i;
+
+    if (group_id <= 0 || DataDir == NULL || pg_raft_node_id <= 0 ||
+        pg_raft_node_id >= PG_UINT16_MAX ||
+        !pg_raft_cluster_identity(cluster_uuid) ||
+        !pg_raft_group_generation(group_id, &generation))
+        return false;
+    identity.system_identifier = GetSystemIdentifier();
+    identity.node_id = (uint32) pg_raft_node_id;
+    memcpy(identity.cluster_uuid, cluster_uuid, sizeof(cluster_uuid));
+    if (rli_try_get(DataDir, &identity, (uint64) group_id, &replica) != 1 ||
+        replica.state != RLI_STATE_ACTIVE ||
+        replica.group_generation != generation ||
+        replica.local_incarnation == 0 ||
+        !data_initial_baseline_read(group_id, &identity, &replica, &baseline))
+        return false;
+    for (i = 0; i < lengthof(suffixes); i++)
+    {
+        snprintf(path, sizeof(path), "%s/%s.%lld", DataDir, suffixes[i],
+                 (long long) group_id);
+        if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink != 1)
+            return false;
+    }
+    return true;
+}
+
+/* Caller holds the group-id hardstate LWLock.  The marker is deliberately
+ * never removed by drop/reset/purge.  It prevents reinitialization after a
+ * future hardstate-only loss, not loss that predates marker deployment. */
+static bool
+raft_seen_marker(RaftGroupCtx *ctx, bool allow_create, bool *was_present)
+{
+    char path[MAXPGPATH];
+    RaftSeenFile expected;
+    RaftSeenFile actual;
+    struct stat st;
+    struct stat named;
+    size_t offset;
+    int fd;
+    bool ok = true;
+
+    if (ctx->group_id == RAFT_CONTROL_GROUP)
+        snprintf(path, sizeof(path), "%s/pg_raft_seen", DataDir);
+    else
+        snprintf(path, sizeof(path), "%s/pg_raft_seen.%lld", DataDir,
+                 (long long) ctx->group_id);
+    memset(&expected, 0, sizeof(expected));
+    expected.magic = RAFT_SEEN_MAGIC;
+    expected.version = RAFT_SEEN_VERSION;
+    expected.system_identifier = GetSystemIdentifier();
+    expected.group_id = ctx->group_id;
+    INIT_CRC32C(expected.checksum);
+    COMP_CRC32C(expected.checksum, &expected, offsetof(RaftSeenFile, checksum));
+    FIN_CRC32C(expected.checksum);
+
+    fd = open(path, O_RDONLY | O_NOFOLLOW, 0);
+    if (fd >= 0)
+    {
+        *was_present = true;
+        if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
+            st.st_nlink != 1 || st.st_size != (off_t) sizeof(actual))
+            ok = false;
+        offset = 0;
+        while (ok && offset < sizeof(actual))
+        {
+            ssize_t n = read(fd, (char *) &actual + offset, sizeof(actual) - offset);
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n <= 0)
+            {
+                ok = false;
+                break;
+            }
+            offset += (size_t) n;
+        }
+        if (ok && memcmp(&actual, &expected, sizeof(actual)) != 0)
+            ok = false;
+        /* A previous process may have failed before syncing this complete
+         * marker. At restore, sync the exact validated inode and its parent
+         * before treating it as durable evidence. Ordinary persist already
+         * follows a successful restore and only revalidates the bytes. */
+        if (ok && allow_create && pg_fsync(fd) != 0)
+            ok = false;
+        if (ok && allow_create &&
+            (lstat(path, &named) != 0 || !S_ISREG(named.st_mode) ||
+             named.st_nlink != 1 || named.st_dev != st.st_dev ||
+             named.st_ino != st.st_ino))
+            ok = false;
+        if (close(fd) != 0)
+            ok = false;
+        if (ok && allow_create && fsync_fname_ext(DataDir, true, false, WARNING) != 0)
+            ok = false;
+        if (ok && allow_create &&
+            (lstat(path, &named) != 0 || !S_ISREG(named.st_mode) ||
+             named.st_nlink != 1 || named.st_dev != st.st_dev ||
+             named.st_ino != st.st_ino))
+            ok = false;
+        if (!ok)
+            elog(WARNING, "pg_raft: seen marker 无效 \"%s\"", path);
+        return ok;
+    }
+    if (errno != ENOENT || !allow_create)
+    {
+        elog(WARNING, "pg_raft: seen marker 不存在或不可读 \"%s\": %m", path);
+        return false;
+    }
+    *was_present = false;
+    fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    if (fd < 0)
+    {
+        elog(WARNING, "pg_raft: 无法创建 seen marker \"%s\": %m", path);
+        return false;
+    }
+    offset = 0;
+    while (offset < sizeof(expected))
+    {
+        ssize_t n = write(fd, (const char *) &expected + offset,
+                          sizeof(expected) - offset);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+        {
+            if (n == 0)
+                errno = EIO;
+            elog(WARNING, "pg_raft: 写 seen marker 失败 \"%s\": %m", path);
+            (void) close(fd);
+            return false;       /* retain partial marker as failure evidence */
+        }
+        offset += (size_t) n;
+    }
+    if (pg_fsync(fd) != 0)
+    {
+        elog(WARNING, "pg_raft: seen marker fsync 失败 \"%s\": %m", path);
+        (void) close(fd);
+        return false;
+    }
+    if (close(fd) != 0)
+    {
+        elog(WARNING, "pg_raft: 关闭 seen marker 失败 \"%s\": %m", path);
+        return false;
+    }
+    if (fsync_fname_ext(DataDir, true, false, WARNING) != 0)
+        return false;
+    return true;
+}
+
+/* The durable marker is already present and the group-id lock is held.
+ * A crash during this write leaves the marker in place: the next restore
+ * refuses a missing or malformed file instead of bootstrapping twice. */
+static bool
+raft_initial_hardstate_create(RaftGroupCtx *ctx)
+{
+    RaftHardStateFile hs;
+    char path[MAXPGPATH];
+    bool pristine;
+    size_t offset = 0;
+    int fd;
+
+    SpinLockAcquire(&ctx->cons->mutex);
+    SpinLockAcquire(&ctx->log->mutex);
+    pristine = ctx->cons->state == RAFT_FOLLOWER &&
+        ctx->cons->current_term == 0 && ctx->cons->voted_for == 0 &&
+        ctx->cons->leader_id == 0 && ctx->log->last_log_index == 0 &&
+        ctx->log->commit_index == 0 && ctx->log->last_applied == 0 &&
+        ctx->log->base_index == 0 && ctx->log->base_term == 0;
+    SpinLockRelease(&ctx->log->mutex);
+    SpinLockRelease(&ctx->cons->mutex);
+    if (!pristine)
+    {
+        elog(WARNING, "pg_raft: 组 %lld 内存状态非初始状态，拒绝创建 hardstate",
+             (long long) ctx->group_id);
+        return false;
+    }
+
+    memset(&hs, 0, sizeof(hs));
+    hs.magic = RAFT_HARDSTATE_MAGIC;
+    hs.version = RAFT_HARDSTATE_VERSION;
+    hard_state_path(ctx, path, sizeof(path));
+    fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    if (fd < 0)
+    {
+        elog(WARNING, "pg_raft: 无法排他初始化 hardstate \"%s\": %m", path);
+        return false;
+    }
+    while (offset < sizeof(hs))
+    {
+        ssize_t n = write(fd, (const char *) &hs + offset, sizeof(hs) - offset);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+        {
+            if (n == 0)
+                errno = EIO;
+            elog(WARNING, "pg_raft: 写入初始 hardstate 失败 \"%s\": %m", path);
+            (void) close(fd);
+            return false;
+        }
+        offset += (size_t) n;
+    }
+    if (pg_fsync(fd) != 0)
+    {
+        elog(WARNING, "pg_raft: 初始 hardstate fsync 失败 \"%s\": %m", path);
+        (void) close(fd);
+        return false;
+    }
+    if (close(fd) != 0)
+    {
+        elog(WARNING, "pg_raft: 关闭初始 hardstate 失败 \"%s\": %m", path);
+        return false;
+    }
+    if (fsync_fname_ext(DataDir, true, false, WARNING) != 0)
+        return false;
+    memcpy(ctx->g->hs_disk_raw, &hs, sizeof(hs));
+    ctx->g->hs_disk_len = sizeof(hs);
+    ctx->g->hs_disk_expected = true;
+    return true;
+}
+
+/* Caller holds the group-id hardstate LWLock and supplies one snapshot. */
+static bool
+persist_hard_state_values(RaftGroupCtx *ctx, const RaftHardStateFile *hs)
 {
     char              path[MAXPGPATH];
     char              tmppath[MAXPGPATH];
-    RaftHardStateFile hs;
     int               fd;
-    ssize_t           written;
+    size_t            offset = 0;
 
     hard_state_path(ctx, path, sizeof(path));
 
-    /*
-     * 临时文件名必须**按进程唯一**。
-     *
-     * persist_hard_state_unlocked() 在读完 term/vote 后就释放了自旋锁，文件
-     * I/O 完全没有跨进程同步：BGW tick 与走 prepare 路径的 client backend 可以
-     * 同时进入本函数。若共用固定的 "<path>.tmp"：
-     *   1. 两者 open(O_TRUNC) 到同一个文件、各写各的；
-     *   2. 先完成者 rename 走，后到者的 rename 报 ENOENT ——
-     *      **该次 hardstate 没有落盘，而 Raft 已经据其 term/vote 行动了**；
-     *      崩溃重启后可能在同一任期内重复投票。
-     *   3. 失败分支的 unlink(tmppath) 还会误删第三个写入者正在写的 tmp，
-     *      把单次丢失放大成连环丢失。
-     * 实测后果：L1 验收中 group 102027 连环改选（node2→node3→node4），
-     * 原 placement 节点丢主后写入被拒，下游误判成回放缺陷。
-     */
+    /* A per-process temp name also prevents collisions with stale files. */
     snprintf(tmppath, sizeof(tmppath), "%s.tmp.%d", path, (int) MyProcPid);
-
-    hs.magic = RAFT_HARDSTATE_MAGIC;
-    hs.version = RAFT_HARDSTATE_VERSION;
-    hs.current_term = current_term;
-    hs.voted_for = voted_for;
-    hs.commit_index = commit_index;
-    hs.last_applied = last_applied;
-    SpinLockAcquire(&ctx->log->mutex);
-    hs.base_index = ctx->log->base_index;
-    hs.base_term = ctx->log->base_term;
-    SpinLockRelease(&ctx->log->mutex);
 
     fd = open(tmppath, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd < 0)
@@ -1798,13 +3072,22 @@ persist_hard_state_values(RaftGroupCtx *ctx, int64 current_term, int voted_for,
         return false;
     }
 
-    written = write(fd, &hs, sizeof(hs));
-    if (written != (ssize_t) sizeof(hs))
+    while (offset < sizeof(*hs))
     {
-        elog(WARNING, "pg_raft: 写入 hardstate 失败 \"%s\": %m", tmppath);
-        close(fd);
-        unlink(tmppath);
-        return false;
+        ssize_t written = write(fd, (const char *) hs + offset,
+                                sizeof(*hs) - offset);
+        if (written < 0 && errno == EINTR)
+            continue;
+        if (written <= 0)
+        {
+            if (written == 0)
+                errno = EIO;
+            elog(WARNING, "pg_raft: 写入 hardstate 失败 \"%s\": %m", tmppath);
+            (void) close(fd);
+            (void) unlink(tmppath);
+            return false;
+        }
+        offset += (size_t) written;
     }
 
     if (pg_fsync(fd) != 0)
@@ -1815,7 +3098,12 @@ persist_hard_state_values(RaftGroupCtx *ctx, int64 current_term, int voted_for,
         return false;
     }
 
-    close(fd);
+    if (close(fd) != 0)
+    {
+        elog(WARNING, "pg_raft: 关闭 hardstate 临时文件失败 \"%s\": %m", tmppath);
+        (void) unlink(tmppath);
+        return false;
+    }
 
     if (rename(tmppath, path) != 0)
     {
@@ -1824,13 +3112,11 @@ persist_hard_state_values(RaftGroupCtx *ctx, int64 current_term, int voted_for,
         return false;
     }
 
-    /*
-     * ★ P7-N110（2026-10-20）：rename 之后再确认一次组还在。删组先把槽位标成空闲、再删文件；
-     * 本次 rename 若落在删文件之后，会把文件重新写出来 —— 组已不在内存，之后谁也不会再删它
-     * （pg-test 四台 worker 攒了 85 个；实验室演示删表后也偶发留下）。两边都是"先改自己的状态、
-     * 后看对方"：删组先标空闲再删文件，这里先落文件再看槽位，无论谁先谁后文件都不会留下。
-     * 槽位已被别的组复用（组号变了）同样算不在。
-     */
+    /* A file fsync does not make the renamed directory entry durable. */
+    if (fsync_fname_ext(DataDir, true, false, WARNING) != 0)
+        return false;
+
+    /* Defensive identity check; lifecycle changes also hold the same lock. */
     if (ctx->group_id != RAFT_CONTROL_GROUP)
     {
         bool live;
@@ -1884,99 +3170,315 @@ raft_hardstate_tmp_cleanup(void)
         elog(LOG, "pg_raft: 启动时清掉 %d 个写到一半的 hardstate 临时文件（P7-N110）", n);
 }
 
-static void
+/* A cache hit cannot stand in for a file that was removed or changed after
+ * the earlier fsync.  This checks current bytes, not power-loss durability or
+ * rollback of the file and all external identity evidence together. */
+static bool
+cached_hardstate_matches(RaftGroupCtx *ctx, const unsigned char *expected,
+                         size_t expected_len)
+{
+    char path[MAXPGPATH];
+    unsigned char actual[RAFT_HARDSTATE_RAW_MAX];
+    struct stat st;
+    size_t nread = 0;
+    int fd;
+    bool ok = true;
+
+    hard_state_path(ctx, path, sizeof(path));
+    fd = open(path, O_RDONLY | O_NOFOLLOW, 0);
+    if (fd < 0)
+    {
+        elog(WARNING, "pg_raft: 无法核对已保存的 hardstate 文件 \"%s\": %m", path);
+        return false;
+    }
+    if (expected_len == 0 || expected_len > sizeof(actual) ||
+        fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
+        st.st_nlink != 1 || st.st_size != (off_t) expected_len)
+        ok = false;
+    while (ok && nread < expected_len)
+    {
+        ssize_t n = read(fd, (char *) actual + nread, expected_len - nread);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+        {
+            ok = false;
+            break;
+        }
+        nread += (size_t) n;
+    }
+    if (close(fd) != 0)
+        ok = false;
+    if (ok && memcmp(actual, expected, expected_len) != 0)
+        ok = false;
+    if (!ok)
+        elog(WARNING, "pg_raft: 已保存的 hardstate 文件 \"%s\" 丢失、损坏或不一致", path);
+    return ok;
+}
+
+static bool
 persist_hard_state_unlocked(RaftGroupCtx *ctx)
 {
-    int64 current_term;
-    int   voted_for;
-    int64 commit_index;
-    int64 last_applied;
-    bool  ok;
+    LWLock *lock = raft_hardstate_lock(ctx->group_id);
+    volatile bool success = false;
 
-    SpinLockAcquire(&ctx->cons->mutex);
-    current_term = ctx->cons->current_term;
-    voted_for = ctx->cons->voted_for;
-    SpinLockRelease(&ctx->cons->mutex);
+    if (ctx->group_id == RAFT_CONTROL_GROUP &&
+        !control_certificate_prechecked && !control_rli_ready)
+        return false;
 
-    SpinLockAcquire(&ctx->log->mutex);
-    commit_index = ctx->log->commit_index;
-    last_applied = ctx->log->last_applied;
-    SpinLockRelease(&ctx->log->mutex);
-
-    /* P7-N41：文件里已经是这组值、且此刻没有别的写者 ⇒ 不必再 fsync 一次 */
-    SpinLockAcquire(&ctx->cons->mutex);
-    if (ctx->g->hs_saved_valid && ctx->g->hs_writers == 0 &&
-        ctx->g->hs_saved_term == current_term &&
-        ctx->g->hs_saved_vote == voted_for &&
-        ctx->g->hs_saved_commit == commit_index &&
-        ctx->g->hs_saved_applied == last_applied)
+    /* Never sample before serialization: an older writer could otherwise
+     * rename after a newer one and roll the durable term/vote backwards. */
+    LWLockAcquire(lock, LW_EXCLUSIVE);
+    PG_TRY();
     {
-        SpinLockRelease(&ctx->cons->mutex);
-        return;
-    }
-    if (ctx->g->hs_writers > 0)
-        ctx->g->hs_overlap = true;
-    ctx->g->hs_writers++;
-    ctx->g->hs_saved_valid = false;
-    SpinLockRelease(&ctx->cons->mutex);
+        RaftHardStateFile hs;
+        bool live;
+        bool unchanged;
+        bool ok;
+        bool marker_present = false;
 
-    ok = persist_hard_state_values(ctx, current_term, voted_for, commit_index,
-                                   last_applied);
-
-    SpinLockAcquire(&ctx->cons->mutex);
-    ctx->g->hs_writers--;
-    if (ctx->g->hs_writers == 0)
-    {
-        if (ok && !ctx->g->hs_overlap)
+        SpinLockAcquire(&RaftGroups->mutex);
+        live = ctx->g->in_use && ctx->g->group_id == ctx->group_id;
+        SpinLockRelease(&RaftGroups->mutex);
+        if (live && !ctx->g->hs_loaded)
+            restore_hard_state_under_lock(ctx);
+        if (live && raft_hardstate_healthy(ctx) &&
+            !pg_raft_history_check(ctx->group_id, false, true))
+            raft_hardstate_fail(ctx);
+        if (live && raft_hardstate_healthy(ctx) &&
+            !raft_seen_marker(ctx, false, &marker_present))
+            raft_hardstate_fail(ctx);
+        if (live && raft_hardstate_healthy(ctx) && ctx->g->hs_disk_expected &&
+            !cached_hardstate_matches(ctx, ctx->g->hs_disk_raw,
+                                      ctx->g->hs_disk_len))
+            raft_hardstate_fail(ctx);
+        if (live && raft_hardstate_healthy(ctx))
         {
-            ctx->g->hs_saved_valid = true;
-            ctx->g->hs_saved_term = current_term;
-            ctx->g->hs_saved_vote = voted_for;
-            ctx->g->hs_saved_commit = commit_index;
-            ctx->g->hs_saved_applied = last_applied;
+            memset(&hs, 0, sizeof(hs));
+            hs.magic = RAFT_HARDSTATE_MAGIC;
+            hs.version = RAFT_HARDSTATE_VERSION;
+            /* Existing nested users take consensus before log. */
+            SpinLockAcquire(&ctx->cons->mutex);
+            SpinLockAcquire(&ctx->log->mutex);
+            hs.current_term = ctx->cons->current_term;
+            hs.voted_for = ctx->cons->voted_for;
+            hs.commit_index = ctx->log->commit_index;
+            hs.last_applied = ctx->log->last_applied;
+            hs.base_index = ctx->log->base_index;
+            hs.base_term = ctx->log->base_term;
+            unchanged = ctx->g->hs_saved_valid &&
+                ctx->g->hs_saved_term == hs.current_term &&
+                ctx->g->hs_saved_vote == hs.voted_for &&
+                ctx->g->hs_saved_commit == hs.commit_index &&
+                ctx->g->hs_saved_applied == hs.last_applied &&
+                ctx->g->hs_saved_base_index == hs.base_index &&
+                ctx->g->hs_saved_base_term == hs.base_term;
+            SpinLockRelease(&ctx->log->mutex);
+            SpinLockRelease(&ctx->cons->mutex);
+            if (!unchanged)
+            {
+                ok = persist_hard_state_values(ctx, &hs);
+                SpinLockAcquire(&ctx->cons->mutex);
+                ctx->g->hs_saved_valid = ok;
+                if (ok)
+                {
+                    memcpy(ctx->g->hs_disk_raw, &hs, sizeof(hs));
+                    ctx->g->hs_disk_len = sizeof(hs);
+                    ctx->g->hs_disk_expected = true;
+                    ctx->g->hs_saved_term = hs.current_term;
+                    ctx->g->hs_saved_vote = hs.voted_for;
+                    ctx->g->hs_saved_commit = hs.commit_index;
+                    ctx->g->hs_saved_applied = hs.last_applied;
+                    ctx->g->hs_saved_base_index = hs.base_index;
+                    ctx->g->hs_saved_base_term = hs.base_term;
+                }
+                SpinLockRelease(&ctx->cons->mutex);
+                if (!ok)
+                    raft_hardstate_fail(ctx);
+                success = ok;
+            }
+            else if (ctx->g->hs_disk_expected)
+                success = true;
+            else
+                raft_hardstate_fail(ctx);
         }
-        ctx->g->hs_overlap = false;
     }
-    SpinLockRelease(&ctx->cons->mutex);
+    PG_CATCH();
+    {
+        raft_hardstate_fail(ctx);
+        LWLockRelease(lock);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    LWLockRelease(lock);
+    return success;
 }
 
 static void
-restore_hard_state_if_needed(RaftGroupCtx *ctx)
+restore_hard_state_under_lock(RaftGroupCtx *ctx)
 {
     char              path[MAXPGPATH];
     RaftHardStateFile hs;
+    struct stat       st;
+    struct stat       named;
     int               fd;
-    ssize_t           nread;
+    size_t            nread = 0;
 
-    if (ctx->g->hs_loaded)
+    if ((ctx->group_id == RAFT_CONTROL_GROUP &&
+         !control_certificate_prechecked && !control_rli_ready) ||
+        ctx->g->hs_loaded || !raft_hardstate_healthy(ctx))
         return;
 
-    ctx->g->hs_loaded = true;
     hard_state_path(ctx, path, sizeof(path));
 
-    fd = open(path, O_RDONLY, 0);
+    fd = open(path, O_RDONLY | O_NOFOLLOW, 0);
     if (fd < 0)
+    {
+        if (errno == ENOENT)
+        {
+            bool marker_present = false;
+
+            if (!pg_raft_history_check(ctx->group_id, ctx->g->bootstrap_allowed, false))
+            {
+                raft_hardstate_fail(ctx);
+                return;
+            }
+
+            /* Node history was durably extended before either per-group
+             * file. Losing both no longer permits empty reinitialization. */
+            if (!raft_seen_marker(ctx, true, &marker_present) || marker_present)
+            {
+                if (marker_present)
+                    elog(WARNING, "pg_raft: 组 %lld 曾参与但 hardstate 缺失，拒绝重新初始化",
+                         (long long) ctx->group_id);
+                raft_hardstate_fail(ctx);
+                return;
+            }
+            /* The descriptor journal is an independent durability domain.
+             * Create it before the first hardstate: a later missing journal
+             * on an established group must never mean an empty log. */
+            if (!raft_journal_create_initial(ctx))
+            {
+                raft_hardstate_fail(ctx);
+                return;
+            }
+            if (!raft_initial_hardstate_create(ctx))
+            {
+                raft_hardstate_fail(ctx);
+                return;
+            }
+            ctx->g->hs_loaded = true;
+            return;
+        }
+        elog(WARNING, "pg_raft: 无法读取 hardstate 文件 \"%s\": %m", path);
+        raft_hardstate_fail(ctx);
         return;
+    }
 
+    if (!pg_raft_history_check(ctx->group_id, false, true))
+    {
+        (void) close(fd);
+        raft_hardstate_fail(ctx);
+        return;
+    }
     memset(&hs, 0, sizeof(hs));
-    nread = read(fd, &hs, sizeof(hs));
-    close(fd);
-
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink != 1)
+    {
+        elog(WARNING, "pg_raft: 无法检查 hardstate 文件 \"%s\": %m", path);
+        (void) close(fd);
+        raft_hardstate_fail(ctx);
+        return;
+    }
+    while (nread < sizeof(hs))
+    {
+        ssize_t n = read(fd, (char *) &hs + nread, sizeof(hs) - nread);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0)
+        {
+            elog(WARNING, "pg_raft: 读取 hardstate 文件失败 \"%s\": %m", path);
+            (void) close(fd);
+            raft_hardstate_fail(ctx);
+            return;
+        }
+        if (n == 0)
+            break;
+        nread += (size_t) n;
+    }
     /*
      * v1 文件比 v2 短一个 int64，只能按 v1 的长度读到。先做长度/魔数/版本
      * 校验，通过之后再决定 last_applied 是否可信 —— 顺序反了就会读到未初始化
      * 内存。memset 保证 v1 情况下 last_applied 天然为 0。
      */
-    if (nread < (ssize_t) RAFT_HARDSTATE_V1_SIZE ||
+    if (nread < RAFT_HARDSTATE_V1_SIZE ||
         hs.magic != RAFT_HARDSTATE_MAGIC ||
         hs.version < RAFT_HARDSTATE_VERSION_MIN ||
         hs.version > RAFT_HARDSTATE_VERSION ||
-        (hs.version >= RAFT_HARDSTATE_VERSION &&
-         nread != (ssize_t) sizeof(hs)))
+        (hs.version == 1 && nread != RAFT_HARDSTATE_V1_SIZE) ||
+        (hs.version == 2 && nread != RAFT_HARDSTATE_V2_SIZE) ||
+        (hs.version == 3 && nread != sizeof(hs)) ||
+        st.st_size != (off_t) nread ||
+        hs.current_term < 0 || hs.voted_for < 0 ||
+        hs.voted_for >= PG_UINT16_MAX || hs.commit_index < 0 ||
+        hs.last_applied < 0 || hs.base_index < 0 || hs.base_term < 0 ||
+        (hs.version >= 2 && hs.last_applied > hs.commit_index) ||
+        (hs.version >= 3 &&
+         (hs.base_index > hs.commit_index || hs.base_index > hs.last_applied ||
+          (hs.base_index == 0) != (hs.base_term == 0) ||
+          hs.base_term > hs.current_term)))
     {
-        elog(WARNING, "pg_raft: 忽略损坏的 hardstate 文件 \"%s\"", path);
+        elog(WARNING, "pg_raft: hardstate 文件损坏，禁止该组继续参与共识 \"%s\"", path);
+        (void) close(fd);
+        raft_hardstate_fail(ctx);
         return;
     }
+
+    /* An earlier process may have observed an fsync/close/dirsync failure
+     * while leaving a complete file in cache.  Validate and synchronize the
+     * same open inode, then its directory entry, before publishing state. */
+    if (pg_fsync(fd) != 0 ||
+        lstat(path, &named) != 0 || !S_ISREG(named.st_mode) ||
+        named.st_nlink != 1 || named.st_dev != st.st_dev ||
+        named.st_ino != st.st_ino)
+    {
+        elog(WARNING, "pg_raft: 无法同步或核对 hardstate 文件 \"%s\": %m", path);
+        (void) close(fd);
+        raft_hardstate_fail(ctx);
+        return;
+    }
+    if (close(fd) != 0)
+    {
+        elog(WARNING, "pg_raft: 关闭 hardstate 文件失败 \"%s\": %m", path);
+        raft_hardstate_fail(ctx);
+        return;
+    }
+    if (fsync_fname_ext(DataDir, true, false, WARNING) != 0 ||
+        lstat(path, &named) != 0 || !S_ISREG(named.st_mode) ||
+        named.st_nlink != 1 || named.st_dev != st.st_dev ||
+        named.st_ino != st.st_ino)
+    {
+        elog(WARNING, "pg_raft: 无法同步或核对 hardstate 目录项 \"%s\"", path);
+        raft_hardstate_fail(ctx);
+        return;
+    }
+
+    {
+        bool marker_present = false;
+
+        /* A legacy valid file can be enrolled, but only after its complete
+         * format and semantic validation above. */
+        if (!raft_seen_marker(ctx, true, &marker_present))
+        {
+            raft_hardstate_fail(ctx);
+            return;
+        }
+    }
+
+    /* Save bytes exactly as read before normalizing v1/v2; padding and length
+     * can differ from a newly written v3 file. Protected by hardstate lock. */
+    memcpy(ctx->g->hs_disk_raw, &hs, nread);
+    ctx->g->hs_disk_len = nread;
+    ctx->g->hs_disk_expected = true;
 
     if (hs.version < 2)
         hs.last_applied = 0;    /* v1 没有该字段，退化为"从 0 起重放" */
@@ -2012,6 +3514,29 @@ restore_hard_state_if_needed(RaftGroupCtx *ctx)
     if (ctx->log->last_applied < ctx->log->base_index)
         ctx->log->last_applied = ctx->log->base_index;
     SpinLockRelease(&ctx->log->mutex);
+    ctx->g->hs_loaded = true;
+}
+
+static void
+restore_hard_state_if_needed(RaftGroupCtx *ctx)
+{
+    LWLock *lock = raft_hardstate_lock(ctx->group_id);
+    bool live;
+
+    LWLockAcquire(lock, LW_EXCLUSIVE);
+    PG_TRY();
+    {
+        SpinLockAcquire(&RaftGroups->mutex);
+        live = ctx->g->in_use && ctx->g->group_id == ctx->group_id;
+        SpinLockRelease(&RaftGroups->mutex);
+        if (live)
+            restore_hard_state_under_lock(ctx);
+    }
+    PG_FINALLY();
+    {
+        LWLockRelease(lock);
+    }
+    PG_END_TRY();
 }
 
 static bool
@@ -2136,66 +3661,17 @@ log_get_entry_locked(RaftGroupCtx *ctx, int64 index, RaftLogEntry *out)
     return true;
 }
 
-/*
- * 从 partdist.raft_log 读回一条**已滑出环窗口**的条目。
- *
- * 环只有 RAFT_LOG_CAPACITY(128) 条，而 SQL 日志是全量持久的。此前没有这条
- * 回读路径，于是落后超过环容量的 follower **永远追不上**：leader 侧
- * log_get_entry_locked 在槽位被覆盖时失败 → prev_term 取到 0 → follower 拒绝
- * → next_index 一路退到 1 → 此后只发心跳、match 恒 0，静默卡死（§12.3.B.6
- * 记录的"某节点 group0 恒 0/0/0"就是这个形态）。字节其实一直都在盘上。
- *
- * 调用方必须处于 SPI 可用语境（raft_spi_ctx），且不得持有 log->mutex。
- */
+/* Historical name retained for callers. The independently synced journal,
+ * not transaction-visible SQL raft_log, is now the authoritative ring miss. */
 static bool
 log_get_entry_sql(RaftGroupCtx *ctx, int64 index, RaftLogEntry *out)
 {
-    StringInfoData sql;
-    bool           spi_owned;
-    bool           found = false;
-
-    if (index <= 0)
-        return false;
-    if (!raft_persist_spi_begin(&spi_owned))
-        return false;
-    if (!raft_log_table_ready())
-    {
-        raft_persist_spi_end(spi_owned);
-        return false;
-    }
-
-    initStringInfo(&sql);
-    appendStringInfo(&sql,
-                     "SELECT term, op_type, payload::text "
-                     "FROM partdist.raft_log WHERE group_id = %lld AND log_index = %lld",
-                     (long long) ctx->group_id, (long long) index);
-    if (SPI_execute(sql.data, true, 1) == SPI_OK_SELECT && SPI_processed > 0)
-    {
-        HeapTuple tup = SPI_tuptable->vals[0];
-        TupleDesc desc = SPI_tuptable->tupdesc;
-        bool      isnull;
-        char     *op;
-        char     *payload;
-
-        out->index = index;
-        out->term = DatumGetInt64(SPI_getbinval(tup, desc, 1, &isnull));
-        op = TextDatumGetCString(SPI_getbinval(tup, desc, 2, &isnull));
-        payload = TextDatumGetCString(SPI_getbinval(tup, desc, 3, &isnull));
-        strlcpy(out->op_type, op, RAFT_OP_LEN);
-        strlcpy(out->payload, payload, RAFT_PAYLOAD_MAX);
-        pfree(op);
-        pfree(payload);
-        found = true;
-    }
-    pfree(sql.data);
-    raft_persist_spi_end(spi_owned);
-    return found;
+    return raft_journal_read(ctx, index, out, NULL);
 }
 
 /*
- * 两级取条目：先查环（无锁开销最小），环外再落到 SQL 日志。
- * **不得**在持有 log->mutex 时调用（SQL 那一级要走 SPI）。
- * 非 SPI 语境（BGW tick）退化为只查环，行为与加这条回读之前完全一致。
+ * Two-level lookup: ring first, durable journal on a miss. The journal
+ * accepts BGWorker callers and needs no SQL transaction.
  */
 static bool
 log_get_entry_ext(RaftGroupCtx *ctx, int64 index, RaftLogEntry *out)
@@ -2206,7 +3682,7 @@ log_get_entry_ext(RaftGroupCtx *ctx, int64 index, RaftLogEntry *out)
     got = log_get_entry_locked(ctx, index, out);
     SpinLockRelease(&ctx->log->mutex);
 
-    if (got || !raft_spi_ctx)
+    if (got)
         return got;
 
     return log_get_entry_sql(ctx, index, out);
@@ -2342,6 +3818,12 @@ log_append_locked(RaftGroupCtx *ctx, int64 term, const char *op_type,
     int64         idx;
     RaftLogEntry *e;
 
+    if (term <= 0 || ctx->log->last_log_index == PG_INT64_MAX ||
+        op_type == NULL || payload == NULL || op_type[0] == '\0' ||
+        strnlen(op_type, RAFT_OP_LEN) >= RAFT_OP_LEN ||
+        strnlen(payload, RAFT_PAYLOAD_MAX) >= RAFT_PAYLOAD_MAX)
+        return 0;               /* Never publish a truncated command. */
+
     if (ctx->log->last_log_index - ctx->log->last_applied >= RAFT_LOG_CAPACITY - 1)
     {
         elog(WARNING, "pg_raft: group %lld log ring full, cannot append",
@@ -2356,18 +3838,1367 @@ log_append_locked(RaftGroupCtx *ctx, int64 term, const char *op_type,
     strlcpy(e->op_type, op_type, RAFT_OP_LEN);
     strlcpy(e->payload, payload, RAFT_PAYLOAD_MAX);
     ctx->log->last_log_index = idx;
+    ctx->log->mutation_epoch++;
     return idx;
 }
 
-static void
+static bool
 log_truncate_after_locked(RaftGroupCtx *ctx, int64 index)
 {
+    /* Committed/applied history is immutable. Never "repair" a conflict by
+     * moving those watermarks backwards. Caller must handle refusal. */
+    if (index < ctx->log->commit_index || index < ctx->log->last_applied ||
+        index < ctx->log->base_index || index > ctx->log->last_log_index)
+        return false;
     if (index < ctx->log->last_log_index)
+    {
         ctx->log->last_log_index = index;
-    if (ctx->log->commit_index > index)
-        ctx->log->commit_index = index;
-    if (ctx->log->last_applied > index)
-        ctx->log->last_applied = index;
+        ctx->log->mutation_epoch++;
+    }
+    return true;
+}
+
+/* Every voter stores the exact command and, for data entries, the raw
+ * ParWAL record bytes. This file is independent of the caller's SQL/PG WAL
+ * transaction. SQL raft_log is only a queryable projection of this history.
+ * The 16-byte envelope is architecture-independent and versioned. */
+#define RAFT_JOURNAL_ENTRY_HEADER 16
+static void
+raft_journal_put32(unsigned char *p, uint32 v)
+{
+    p[0] = v & 255; p[1] = (v >> 8) & 255;
+    p[2] = (v >> 16) & 255; p[3] = (v >> 24) & 255;
+}
+
+static uint32
+raft_journal_get32(const unsigned char *p)
+{
+    return (uint32) p[0] | ((uint32) p[1] << 8) |
+           ((uint32) p[2] << 16) | ((uint32) p[3] << 24);
+}
+
+static bool
+raft_journal_identity(RaftGroupCtx *ctx, RdlIdentity *identity)
+{
+    RliIdentity local;
+    RliRecord replica;
+    int found;
+
+    memset(identity, 0, sizeof(*identity));
+    errno = EILSEQ;
+    identity->group = (uint64) ctx->group_id;
+    if (!pg_raft_cluster_identity(identity->cluster_uuid) ||
+        !pg_raft_group_generation(ctx->group_id, &identity->generation) ||
+        identity->generation == 0)
+        return false;
+    if (ctx->group_id == RAFT_CONTROL_GROUP)
+        return true;            /* v3 control journal and immutable genesis */
+
+    /* Data journals use v4 and are bound to a validated local replica
+     * incarnation. A removed replica's old file cannot become this group's
+     * new history merely because the global group ID has been reused. This
+     * identity check grants neither voting rights nor baseline provenance. */
+    if (ctx->group_id < 0 || DataDir == NULL || pg_raft_node_id <= 0 ||
+        pg_raft_node_id >= PG_UINT16_MAX)
+    {
+        errno = EINVAL;
+        return false;
+    }
+    memset(&local, 0, sizeof(local));
+    local.system_identifier = GetSystemIdentifier();
+    local.node_id = (uint32) pg_raft_node_id;
+    memcpy(local.cluster_uuid, identity->cluster_uuid,
+           sizeof(local.cluster_uuid));
+    found = rli_try_get(DataDir, &local, (uint64) ctx->group_id, &replica);
+    if (found <= 0)
+    {
+        if (found == 0)
+            errno = ENOENT;
+        return false;
+    }
+    if (replica.group_generation != identity->generation ||
+        replica.local_incarnation == 0 ||
+        (replica.state != RLI_STATE_STAGING &&
+         replica.state != RLI_STATE_ACTIVE))
+    {
+        errno = EILSEQ;
+        return false;
+    }
+    identity->node_id = local.node_id;
+    identity->local_incarnation = replica.local_incarnation;
+    return true;
+}
+
+static void
+raft_journal_path(RaftGroupCtx *ctx, char *path, size_t len)
+{
+    snprintf(path, len, "%s/pg_raft_durable_log.%lld", DataDir,
+             (long long) ctx->group_id);
+}
+
+static LWLock *
+raft_journal_lock(RaftGroupCtx *ctx)
+{
+    uint64 slot = (uint64) ctx->group_id % PG_RAFT_DURABLE_LOG_LOCK_PARTITIONS;
+
+    return &GetNamedLWLockTranche("pg_raft_durable_log")[slot].lock;
+}
+
+/* A private session advisory lock participates in PostgreSQL's deadlock
+ * detection and does not suppress interrupts while a follower waits on SPI.
+ * Ordinary SQL advisory APIs use key-space tag 1 or 2; tag 0x5246 is reserved
+ * here. The database field is zero because group state is shared by all
+ * backends in this PostgreSQL instance. Lock order: transition -> journal ->
+ * consensus spin -> log spin. */
+static LOCKTAG
+raft_group_advisory_lock(RaftGroupCtx *ctx, uint16 kind)
+{
+    LOCKTAG tag;
+    uint64 gid = (uint64) ctx->group_id;
+
+    SET_LOCKTAG_ADVISORY(tag, InvalidOid, (uint32) (gid >> 32),
+                         (uint32) gid, kind);
+    return tag;
+}
+
+static LOCKTAG
+raft_transition_lock(RaftGroupCtx *ctx)
+{
+    return raft_group_advisory_lock(ctx, 0x5246);
+}
+
+static void
+raft_transition_acquire(const LOCKTAG *tag)
+{
+    (void) LockAcquire(tag, ExclusiveLock, true, false);
+}
+
+static void
+raft_transition_release(const LOCKTAG *tag)
+{
+    if (!LockRelease(tag, ExclusiveLock, true))
+        elog(PANIC, "pg_raft: transition advisory lock ownership lost");
+}
+
+/* Internal RPCs may wait on PostgreSQL row/table locks while holding a
+ * transition advisory lock. Bound that wait without overriding a stricter
+ * caller-provided limit. LOCAL scope preserves the session after the RPC. */
+static void
+raft_rpc_bound_lock_wait(void)
+{
+    if (LockTimeout <= 0 || LockTimeout > 1000)
+        (void) set_config_option("lock_timeout", "1000", PGC_USERSET,
+                                 PGC_S_SESSION, GUC_ACTION_LOCAL, true, 0, false);
+}
+
+/* Called under the group hardstate lock during first bootstrap only. An
+ * existing manifest is historical evidence and cannot be replaced. */
+static bool
+raft_journal_create_initial(RaftGroupCtx *ctx)
+{
+    char path[MAXPGPATH];
+    RdlIdentity identity;
+    RaftDurableLog *journal;
+    LWLock *lock = raft_journal_lock(ctx);
+
+    raft_journal_path(ctx, path, sizeof(path));
+    if (!raft_journal_identity(ctx, &identity))
+    {
+        elog(WARNING, "pg_raft: no validated cluster/group identity for journal group %lld",
+             (long long) ctx->group_id);
+        return false;
+    }
+    LWLockAcquire(lock, LW_EXCLUSIVE);
+    journal = rdl_create(path, &identity);
+    if (journal != NULL)
+        rdl_close(journal);
+    else
+        elog(WARNING, "pg_raft: cannot initialize durable journal for group %lld at %s: %m",
+             (long long) ctx->group_id, path);
+    LWLockRelease(lock);
+    return journal != NULL;
+}
+
+/* Called only after committed allocation, durable first RLI STAGING, group
+ * history/seen, and proof that hardstate is absent. It can finish interrupted
+ * initial lock/header writes; normal restore and ACTIVE replicas never use it. */
+static bool
+raft_journal_prepare_staged_initial(RaftGroupCtx *ctx)
+{
+    char path[MAXPGPATH];
+    RdlIdentity identity;
+    RaftDurableLog *journal;
+    LWLock *lock = raft_journal_lock(ctx);
+
+    raft_journal_path(ctx, path, sizeof(path));
+    if (!raft_journal_identity(ctx, &identity))
+        return false;
+    LWLockAcquire(lock, LW_EXCLUSIVE);
+    journal = rdl_create_staged_resume(path, &identity);
+    if (journal != NULL)
+        rdl_close(journal);
+    else
+        elog(WARNING, "pg_raft: cannot resume staged empty journal for group %lld at %s: %m",
+             (long long) ctx->group_id, path);
+    LWLockRelease(lock);
+    return journal != NULL;
+}
+
+typedef struct RaftJournalGuard
+{
+    LWLock *lock;
+    RaftDurableLog *journal;
+} RaftJournalGuard;
+
+/* On any identity, integrity, or I/O failure, fence the group. The errno
+ * may describe a partial write with unknown outcome; never reuse an index
+ * until a subsequent validated recovery has resolved it. */
+static bool
+raft_journal_open(RaftGroupCtx *ctx, RaftJournalGuard *guard)
+{
+    char path[MAXPGPATH];
+    RdlIdentity identity;
+    int64 floor;
+
+    memset(guard, 0, sizeof(*guard));
+    if (!raft_journal_identity(ctx, &identity))
+    {
+        if (errno != EAGAIN)
+            raft_hardstate_fail(ctx);
+        return false;
+    }
+    guard->lock = raft_journal_lock(ctx);
+    LWLockAcquire(guard->lock, LW_EXCLUSIVE);
+    SpinLockAcquire(&ctx->log->mutex);
+    floor = ctx->log->commit_index;
+    SpinLockRelease(&ctx->log->mutex);
+    raft_journal_path(ctx, path, sizeof(path));
+    guard->journal = rdl_open(path, &identity, (uint64) floor);
+    if (guard->journal == NULL)
+    {
+        elog(WARNING, "pg_raft: durable journal for group %lld unavailable at %s: %m",
+             (long long) ctx->group_id, path);
+        LWLockRelease(guard->lock);
+        guard->lock = NULL;
+        raft_hardstate_fail(ctx);
+        return false;
+    }
+    return true;
+}
+
+static void
+raft_journal_close(RaftJournalGuard *guard)
+{
+    if (guard->journal != NULL)
+        rdl_close(guard->journal);
+    if (guard->lock != NULL)
+        LWLockRelease(guard->lock);
+    guard->journal = NULL;
+    guard->lock = NULL;
+}
+
+static unsigned char *
+raft_journal_encode(const char *op, const char *payload, const char *hex,
+                    size_t *outlen)
+{
+    size_t op_len = strlen(op);
+    size_t payload_len = strlen(payload);
+    size_t hex_len = hex != NULL ? strlen(hex) : 0;
+    unsigned char *buf;
+
+    if (op_len == 0 || op_len >= RAFT_OP_LEN ||
+        payload_len >= RAFT_PAYLOAD_MAX || hex_len > UINT32_MAX ||
+        op_len + payload_len + hex_len > 16 * 1024 * 1024 - RAFT_JOURNAL_ENTRY_HEADER)
+        return NULL;
+    *outlen = RAFT_JOURNAL_ENTRY_HEADER + op_len + payload_len + hex_len;
+    buf = palloc(*outlen);
+    memcpy(buf, "RLE1", 4);
+    raft_journal_put32(buf + 4, (uint32) op_len);
+    raft_journal_put32(buf + 8, (uint32) payload_len);
+    raft_journal_put32(buf + 12, (uint32) hex_len);
+    memcpy(buf + 16, op, op_len);
+    memcpy(buf + 16 + op_len, payload, payload_len);
+    if (hex_len)
+        memcpy(buf + 16 + op_len + payload_len, hex, hex_len);
+    return buf;
+}
+
+static bool
+raft_journal_decode(uint64 index, uint64 term, const void *bytes, size_t len,
+                    RaftLogEntry *entry, char **hex_out)
+{
+    const unsigned char *p = bytes;
+    uint32 op_len, payload_len, hex_len;
+
+    if (len < RAFT_JOURNAL_ENTRY_HEADER || memcmp(p, "RLE1", 4) != 0 ||
+        index > PG_INT64_MAX || term == 0 || term > PG_INT64_MAX)
+        return false;
+    op_len = raft_journal_get32(p + 4);
+    payload_len = raft_journal_get32(p + 8);
+    hex_len = raft_journal_get32(p + 12);
+    if (op_len == 0 || op_len >= RAFT_OP_LEN || payload_len >= RAFT_PAYLOAD_MAX ||
+        len != RAFT_JOURNAL_ENTRY_HEADER + (size_t) op_len + payload_len + hex_len ||
+        (hex_len % 2) != 0)
+        return false;
+    memset(entry, 0, sizeof(*entry));
+    entry->index = (int64) index;
+    entry->term = (int64) term;
+    memcpy(entry->op_type, p + 16, op_len);
+    memcpy(entry->payload, p + 16 + op_len, payload_len);
+    if ((strcmp(entry->op_type, RAFT_OP_PARWAL) == 0) != (hex_len > 0))
+        return false;
+    if (hex_out != NULL)
+    {
+        *hex_out = palloc(hex_len + 1);
+        memcpy(*hex_out, p + 16 + op_len + payload_len, hex_len);
+        (*hex_out)[hex_len] = '\0';
+    }
+    return true;
+}
+
+typedef struct RaftAllocationRequest
+{
+    int64 group_id;
+    int32 placement_node;
+    char request_id[37];
+} RaftAllocationRequest;
+
+/* Parse without mutating a projection. Current placement status is checked
+ * only for a new proposal; replayed committed entries remain valid if the
+ * placement subsequently goes down. The independent journal, not this SQL
+ * snapshot, is the authority for request/gid uniqueness. */
+static bool
+raft_allocation_parse(const char *payload, bool require_active,
+                      RaftAllocationRequest *request)
+{
+    static const char *query =
+        "WITH v AS (SELECT $1::jsonb AS j), p AS ("
+        " SELECT j,j->>'group_id' AS gid,j->>'generation' AS gen,"
+        " j->>'placement_node' AS node,j->>'cluster_uuid' AS cluster,"
+        " j->>'change_id' AS request FROM v) "
+        "SELECT gid::bigint,node::integer,request::uuid::text FROM p "
+        "WHERE jsonb_typeof(j)='object' AND (SELECT count(*) FROM jsonb_object_keys(j))=5 "
+        "AND gid ~ '^[1-9][0-9]*$' AND gen ~ '^[1-9][0-9]*$' "
+        "AND node ~ '^[1-9][0-9]*$' AND cluster=partdist.pg_raft_cluster_uuid() "
+        "AND gen::numeric=gid::numeric+1 AND node::numeric BETWEEN 1 AND 65534 "
+        "AND request=request::uuid::text "
+        "AND request::uuid <> '00000000-0000-0000-0000-000000000000'::uuid "
+        "AND (NOT $2::boolean OR EXISTS (SELECT 1 FROM partdist.node_map "
+        "WHERE node_id=node::integer AND status='active'))";
+    Oid types[2] = {TEXTOID, BOOLOID};
+    Datum args[2];
+    bool owned, isnull, ok = false;
+    int ret;
+    char *id;
+
+    if (payload == NULL || request == NULL || !raft_persist_spi_begin(&owned))
+        return false;
+    args[0] = CStringGetTextDatum(payload);
+    args[1] = BoolGetDatum(require_active);
+    ret = SPI_execute_with_args(query, 2, types, args, NULL, true, 1);
+    if (ret == SPI_OK_SELECT && SPI_processed == 1)
+    {
+        request->group_id = DatumGetInt64(SPI_getbinval(SPI_tuptable->vals[0],
+                                            SPI_tuptable->tupdesc, 1, &isnull));
+        if (!isnull)
+        {
+            request->placement_node = DatumGetInt32(SPI_getbinval(SPI_tuptable->vals[0],
+                                                 SPI_tuptable->tupdesc, 2, &isnull));
+            if (!isnull)
+            {
+                id = SPI_getvalue(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 3);
+                if (id != NULL && strlen(id) == 36)
+                {
+                    strlcpy(request->request_id, id, sizeof(request->request_id));
+                    ok = request->group_id > 0 && request->placement_node > 0;
+                }
+            }
+        }
+    }
+    raft_persist_spi_end(owned);
+    return ok;
+}
+
+/* Metadata preflight for a NEW allocation, after committed-RDL dedupe. The
+ * control leader may be any MX node, so demand a locally synchronized Citus
+ * catalog row naming the intended active worker by address and port. The
+ * worker itself later proves the physical empty shard before RLI activation. */
+static bool
+raft_allocation_has_citus_placement(const RaftAllocationRequest *request)
+{
+    static const char *query =
+        "SELECT count(*)=1 FROM pg_catalog.pg_dist_shard s "
+        "JOIN pg_catalog.pg_dist_partition d ON d.logicalrelid=s.logicalrelid "
+        "JOIN pg_catalog.pg_dist_placement p ON p.shardid=s.shardid "
+        "JOIN pg_catalog.pg_dist_node n ON n.groupid=p.groupid "
+        "JOIN partdist.node_map m ON m.node_id=$2 "
+        "WHERE s.shardid=$1 AND d.partmethod='h' "
+        "AND p.shardstate=1 AND n.noderole='primary' AND n.isactive "
+        "AND m.status='active' AND n.nodeport=m.port "
+        "AND (n.nodename=m.hostname OR "
+        "     (n.nodename IN ('localhost','127.0.0.1') "
+        "      AND m.hostname IN ('localhost','127.0.0.1')))";
+    Oid types[2] = {INT8OID, INT4OID};
+    Datum args[2] = {Int64GetDatum(request->group_id),
+                     Int32GetDatum(request->placement_node)};
+    bool owned, isnull, ok = false;
+    Datum value;
+
+    if (!raft_persist_spi_begin(&owned))
+        return false;
+    if (SPI_execute_with_args(query, 2, types, args, NULL, true, 1) == SPI_OK_SELECT &&
+        SPI_processed == 1)
+    {
+        value = SPI_getbinval(SPI_tuptable->vals[0],
+                              SPI_tuptable->tupdesc, 1, &isnull);
+        ok = !isnull && DatumGetBool(value);
+    }
+    raft_persist_spi_end(owned);
+    return ok;
+}
+
+/* Called with the control transition advisory lock held. Read bounded pages
+ * under the journal LWLock, then release it before parsing JSON through SPI.
+ * No committed allocation snapshot exists yet, so a compacted prefix cannot
+ * prove request/gid uniqueness. A matching uncommitted entry is unknown, not
+ * success; a committed identical request returns its original index. */
+static int
+raft_allocation_lookup(RaftGroupCtx *ctx, const RaftAllocationRequest *wanted,
+                       int64 *existing_index)
+{
+    enum { PAGE_SIZE = 32 };
+    RaftLogEntry *entries = palloc(sizeof(RaftLogEntry) * PAGE_SIZE);
+    uint64 pos = 1, original_last = 0, original_commit = 0;
+    bool first = true, found = false;
+    int result = 0;
+
+    *existing_index = 0;
+    for (;;)
+    {
+        RaftJournalGuard guard;
+        uint64 base, base_term, last, commit, term, end, idx;
+        const void *bytes;
+        size_t len;
+        int count = 0, i;
+        bool valid;
+
+        if (!raft_journal_open(ctx, &guard))
+        {
+            result = -1;
+            break;
+        }
+        valid = rdl_base_index(guard.journal, &base, &base_term) == 0 && base == 0 &&
+                rdl_last_index(guard.journal, &last) == 0 && last <= PG_INT64_MAX &&
+                rdl_commit_index(guard.journal, &commit) == 0 && commit <= last;
+        if (valid && !first)
+            valid = last == original_last && commit == original_commit;
+        if (valid && first)
+        {
+            original_last = last;
+            original_commit = commit;
+            first = false;
+        }
+        end = valid && pos <= last ? Min(last, pos + PAGE_SIZE - 1) : 0;
+        for (idx = pos; valid && end > 0 && idx <= end; idx++)
+        {
+            RaftLogEntry entry;
+
+            if (rdl_get(guard.journal, idx, &term, &bytes, &len) != 0 ||
+                !raft_journal_decode(idx, term, bytes, len, &entry, NULL))
+                valid = false;
+            else if (strcmp(entry.op_type, PG_RAFT_OP_GROUP_ALLOCATE) == 0)
+                entries[count++] = entry;
+        }
+        raft_journal_close(&guard);
+        if (!valid)
+        {
+            raft_hardstate_fail(ctx);
+            result = -1;
+            break;
+        }
+        for (i = 0; i < count; i++)
+        {
+            RaftAllocationRequest prior;
+            bool same_id, same_group;
+            volatile bool parsed = false;
+
+            PG_TRY();
+            {
+                parsed = raft_allocation_parse(entries[i].payload, false, &prior);
+            }
+            PG_CATCH();
+            {
+                raft_hardstate_fail(ctx);
+                PG_RE_THROW();
+            }
+            PG_END_TRY();
+            if (!parsed)
+            {
+                raft_hardstate_fail(ctx);
+                ereport(ERROR,
+                        (errcode(ERRCODE_DATA_CORRUPTED),
+                         errmsg("pg_raft: invalid durable allocation entry at index %lld",
+                                (long long) entries[i].index)));
+            }
+            same_id = strcmp(prior.request_id, wanted->request_id) == 0;
+            same_group = prior.group_id == wanted->group_id;
+            if (same_id || same_group)
+            {
+                if (!same_id || !same_group || prior.placement_node != wanted->placement_node || found)
+                    ereport(ERROR,
+                            (errcode(ERRCODE_UNIQUE_VIOLATION),
+                             errmsg("pg_raft: allocation request or group ID conflicts with durable history"),
+                             errdetail("Request %s and group %lld cannot be reused with different allocation details.",
+                                       wanted->request_id, (long long) wanted->group_id),
+                             errhint("Use the original request ID and identical parameters to retry; never reuse a group ID.")));
+                found = true;
+                *existing_index = entries[i].index;
+            }
+        }
+        if (end == 0 || end == original_last)
+            break;
+        pos = end + 1;
+    }
+    if (result == 0 && found)
+        result = (uint64) *existing_index <= original_commit ? 1 : 2;
+    pfree(entries);
+    return result;
+}
+
+/* These previews are evaluated while holding log->mutex under the group
+ * transition lock. The durable journal mutation happens before publishing
+ * the preview. Enabling membership changes also requires the remaining
+ * admission, physical baseline, replication and retirement protocols. */
+static bool
+membership_preview_locked(RaftGroupCtx *ctx, bool *active,
+                          RaftMembershipMachine *preview, uint64 *epoch)
+{
+    *active = raft_membership_protocol_active(ctx->group_id);
+    if (!*active)
+        return true;
+    if (!ctx->g->membership_replayed ||
+        ctx->g->membership_replayed_epoch != ctx->log->mutation_epoch ||
+        ctx->g->recovered_membership.log_commit_index != (uint64) ctx->log->commit_index ||
+        ctx->log->mutation_epoch == UINT64_MAX)
+        return false;
+    *preview = ctx->g->recovered_membership;
+    *epoch = ctx->log->mutation_epoch;
+    return true;
+}
+
+static void
+membership_publish_locked(RaftGroupCtx *ctx, const RaftMembershipMachine *preview)
+{
+    ctx->g->recovered_membership = *preview;
+    ctx->g->membership_replayed_epoch = ctx->log->mutation_epoch;
+}
+
+/* Serializes index assignment with the file append. No shared-memory entry
+ * becomes visible before the independent descriptor is fsynced. */
+static int64
+raft_journal_append_new(RaftGroupCtx *ctx, int64 expected, int64 term,
+                        const char *op, const char *payload, const char *hex)
+{
+    RaftJournalGuard guard;
+    unsigned char *encoded;
+    size_t len;
+    uint64 last = 0;
+    int64 index = 0;
+    bool eligible;
+    bool membership_active = false;
+    uint64 membership_epoch = 0;
+    RaftMembershipMachine membership_preview;
+
+    encoded = raft_journal_encode(op, payload, hex, &len);
+    if (encoded == NULL ||
+        (strcmp(op, RAFT_OP_PARWAL) == 0 &&
+         !data_entry_size_matches_hex(payload, hex)))
+    {
+        if (encoded != NULL)
+            pfree(encoded);
+        return 0;
+    }
+    if (!raft_journal_open(ctx, &guard))
+    {
+        pfree(encoded);
+        return 0;
+    }
+    SpinLockAcquire(&ctx->log->mutex);
+    index = ctx->log->last_log_index == PG_INT64_MAX ? 0 :
+            ctx->log->last_log_index + 1;
+    eligible = (index > 0 && (!expected || expected == index) &&
+                ctx->log->last_log_index - ctx->log->last_applied < RAFT_LOG_CAPACITY - 1);
+    if (eligible)
+    {
+        eligible = membership_preview_locked(ctx, &membership_active,
+                                              &membership_preview, &membership_epoch);
+        if (eligible && membership_active && strcmp(op, RAFT_OP_CONFIG) == 0)
+        {
+            RaftMembershipConfig config;
+            RaftMembershipEvent event;
+            uint32 target;
+
+            eligible = hex == NULL &&
+                       raft_membership_record_decode(payload, (uint64) index, (uint64) term,
+                                                     &event, &target, &config) == 0 &&
+                       raft_membership_machine_append(&membership_preview, event,
+                                                      target, &config) == 0;
+        }
+    }
+    SpinLockRelease(&ctx->log->mutex);
+    if (eligible && strcmp(op, "OP_NODE_IDENTITY") == 0)
+        eligible = ctx->group_id == RAFT_CONTROL_GROUP && hex == NULL &&
+                   rni_management_validate_append(guard.journal, &control_node_genesis,
+                                              (uint64) index, (uint64) term, payload) == 0;
+    if (!eligible || rdl_last_index(guard.journal, &last) != 0 ||
+        last + 1 != (uint64) index)
+        index = 0;
+    else if (rdl_append(guard.journal, (uint64) index, (uint64) term,
+                        encoded, len) != 0)
+    {
+        elog(WARNING, "pg_raft: durable append failed for group %lld index %lld: %m",
+             (long long) ctx->group_id, (long long) index);
+        raft_hardstate_fail(ctx);
+        index = 0;
+    }
+    else
+    {
+        int64 published;
+
+        SpinLockAcquire(&ctx->log->mutex);
+        published = log_append_locked(ctx, term, op, payload);
+        if (published == index && membership_active)
+        {
+            if (ctx->log->mutation_epoch == membership_epoch + 1)
+                membership_publish_locked(ctx, &membership_preview);
+            else
+                published = 0; /* journal advanced; caller fences recovery */
+        }
+        SpinLockRelease(&ctx->log->mutex);
+        if (published != index)
+        {
+            raft_hardstate_fail(ctx);
+            index = 0;
+        }
+    }
+    raft_journal_close(&guard);
+    pfree(encoded);
+    return index;
+}
+
+/* Leader append must remain in its captured term through durable write, just
+ * as leader commit does. A stale proposal leaves its existing suffix for
+ * normal Raft conflict resolution instead of appending after a newer term. */
+static int64
+raft_journal_append_as_leader(RaftGroupCtx *ctx, int64 expected, int64 term,
+                              const char *op, const char *payload, const char *hex,
+                              bool *already_committed)
+{
+    LOCKTAG lock = raft_transition_lock(ctx);
+    volatile int64 index = 0;
+    bool leader;
+
+    if (already_committed != NULL)
+        *already_committed = false;
+    raft_transition_acquire(&lock);
+    PG_TRY();
+    {
+        SpinLockAcquire(&ctx->cons->mutex);
+        leader = ctx->cons->state == RAFT_LEADER && ctx->cons->current_term == term &&
+                 !ctx->g->hs_failed && !ctx->g->physical_conflict_pending;
+        SpinLockRelease(&ctx->cons->mutex);
+        if (leader && ctx->group_id == RAFT_CONTROL_GROUP &&
+            refresh_control_genesis() && group_membership_known(ctx) &&
+            group_has_member(ctx, pg_raft_node_id))
+        {
+            if (strcmp(op, "OP_NODE_IDENTITY") == 0)
+            {
+                RaftJournalGuard guard;
+                uint64 previous = 0;
+                int lookup = -1;
+
+                if (node_identity_api_active && raft_journal_open(ctx, &guard))
+                {
+                    lookup = rni_management_request_lookup(guard.journal, payload, &previous);
+                    raft_journal_close(&guard);
+                }
+                if (lookup < 0)
+                    ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                                    errmsg("pg_raft: node identity request conflicts with durable history")));
+                if (lookup == 1)
+                {
+                    index = (int64) previous;
+                    if (already_committed != NULL)
+                        *already_committed = true;
+                }
+                else if (lookup == 2)
+                    ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                                    errmsg("pg_raft: node identity request outcome is unknown"),
+                                    errdetail("The same request exists in the durable uncommitted suffix at index %llu.",
+                                              (unsigned long long) previous),
+                                    errhint("Retain the request UUID and retry after quorum recovery.")));
+                else
+                {
+                    RniNodeEvent event;
+                    const char *why = "invalid node identity event";
+
+                    if (rni_event_decode(payload, 1, term, &event) < 0 ||
+                        (event.kind == RNI_ACTIVATE &&
+                         !control_nonvoter_caught_up(ctx, &event, term, RNI_STAGING, &why)))
+                        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                                        errmsg("pg_raft: node identity activation is not ready"),
+                                        errdetail("%s", why),
+                                        errhint("Restore target connectivity and control-prefix catch-up, then retry the same request UUID.")));
+                    index = raft_journal_append_new(ctx, expected, term, op, payload, hex);
+                    if (index == 0 && raft_hardstate_healthy(ctx))
+                        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                                        errmsg("pg_raft: node identity transition cannot be appended"),
+                                        errdetail("The complete durable prefix must match the identity, address, request UUID and current transition state.")));
+                }
+            }
+            else if (strcmp(op, PG_RAFT_OP_GROUP_ALLOCATE) == 0)
+            {
+                RaftAllocationRequest request;
+                int64 previous = 0;
+                int lookup;
+
+                if (!raft_allocation_parse(payload, false, &request))
+                    ereport(ERROR,
+                            (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                             errmsg("pg_raft: invalid group allocation request"),
+                             errdetail("The group, generation, placement, cluster UUID and request UUID must be valid and complete.")));
+                lookup = raft_allocation_lookup(ctx, &request, &previous);
+                if (lookup == 1)
+                {
+                    if (refresh_control_genesis())
+                    {
+                        SpinLockAcquire(&ctx->cons->mutex);
+                        leader = ctx->cons->state == RAFT_LEADER &&
+                                 ctx->cons->current_term == term && !ctx->g->hs_failed &&
+                                 !ctx->g->physical_conflict_pending;
+                        SpinLockRelease(&ctx->cons->mutex);
+                        if (leader)
+                        {
+                            index = previous;
+                            if (already_committed != NULL)
+                                *already_committed = true;
+                        }
+                    }
+                }
+                else if (lookup == 2)
+                    ereport(ERROR,
+                            (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                             errmsg("pg_raft: group allocation outcome is not yet known"),
+                             errdetail("The same request is present in an uncommitted durable journal suffix."),
+                             errhint("Retry the same request ID and parameters after Raft reconciliation.")));
+                else if (lookup == 0)
+                {
+                    if (TransactionIdIsValid(GetTopTransactionIdIfAny()))
+                        ereport(ERROR,
+                                (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                                 errmsg("pg_raft: new group allocation cannot follow writes in the caller transaction"),
+                                 errhint("Submit allocation in a separate transaction so placement validation uses committed metadata.")));
+                    if (!raft_allocation_parse(payload, true, &request))
+                        ereport(ERROR,
+                                (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                                 errmsg("pg_raft: allocation placement is not an active registered node"),
+                                 errhint("Register and activate the placement node before allocating its group.")));
+                    if (!raft_allocation_has_citus_placement(&request))
+                        ereport(ERROR,
+                                (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                                 errmsg("pg_raft: group %lld has no exact active Citus placement on node %d",
+                                        (long long) request.group_id,
+                                        request.placement_node),
+                                 errhint("Commit the empty distributed shard and synchronize pg_dist_shard, pg_dist_placement, pg_dist_node, and node_map before allocation.")));
+                    if (refresh_control_genesis())
+                    {
+                        SpinLockAcquire(&ctx->cons->mutex);
+                        leader = ctx->cons->state == RAFT_LEADER &&
+                                 ctx->cons->current_term == term && !ctx->g->hs_failed &&
+                                 !ctx->g->physical_conflict_pending;
+                        SpinLockRelease(&ctx->cons->mutex);
+                        if (leader)
+                            index = raft_journal_append_new(ctx, expected, term, op, payload, hex);
+                    }
+                }
+            }
+            else if (strcmp(op, RAFT_OP_CONFIG) == 0)
+            {
+                int64 current_commit, current_pending;
+
+                /* Recheck inside the append transition, even if the caller
+                 * established a barrier before performing remote checks. */
+                if (control_term_progress_locked(ctx, term, &current_commit,
+                                                 &current_pending) && current_commit > 0)
+                    index = raft_journal_append_new(ctx, expected, term, op, payload, hex);
+            }
+            else
+                index = raft_journal_append_new(ctx, expected, term, op, payload, hex);
+        }
+    }
+    PG_FINALLY();
+    {
+        raft_transition_release(&lock);
+    }
+    PG_END_TRY();
+    return index;
+}
+
+static bool
+raft_journal_truncate(RaftGroupCtx *ctx, int64 index)
+{
+    RaftJournalGuard guard;
+    uint64 last = 0;
+    uint64 membership_epoch = 0;
+    int64 old_last;
+    bool membership_active = false;
+    RaftMembershipMachine membership_preview;
+    bool ok = false;
+
+    if (!raft_journal_open(ctx, &guard))
+        return false;
+    SpinLockAcquire(&ctx->log->mutex);
+    old_last = ctx->log->last_log_index;
+    ok = index >= ctx->log->commit_index && index >= ctx->log->last_applied &&
+         index >= ctx->log->base_index && index <= ctx->log->last_log_index;
+    if (ok)
+        ok = membership_preview_locked(ctx, &membership_active,
+                                       &membership_preview, &membership_epoch) &&
+             (!membership_active ||
+              raft_membership_machine_truncate(&membership_preview, (uint64) index) == 0);
+    SpinLockRelease(&ctx->log->mutex);
+    if (ok && rdl_last_index(guard.journal, &last) == 0 &&
+        last >= (uint64) index && rdl_truncate(guard.journal, (uint64) index) == 0)
+    {
+        SpinLockAcquire(&ctx->log->mutex);
+        ok = log_truncate_after_locked(ctx, index);
+        if (ok && membership_active)
+        {
+            if (ctx->log->mutation_epoch == membership_epoch + (index < old_last ? 1 : 0))
+                membership_publish_locked(ctx, &membership_preview);
+            else
+                ok = false;
+        }
+        SpinLockRelease(&ctx->log->mutex);
+    }
+    else
+        ok = false;
+    if (!ok)
+        raft_hardstate_fail(ctx);
+    raft_journal_close(&guard);
+    return ok;
+}
+
+/* The journal COMMIT event is fsynced before the shared commit cursor moves.
+ * Hardstate may lag, but restart takes the journal's monotone floor. */
+static bool
+raft_journal_commit(RaftGroupCtx *ctx, int64 index)
+{
+    RaftJournalGuard guard;
+    uint64 last = 0;
+    uint64 membership_epoch = 0;
+    bool membership_active = false;
+    RaftMembershipMachine membership_preview;
+    bool ok = false;
+
+    if (!raft_journal_open(ctx, &guard))
+        return false;
+    SpinLockAcquire(&ctx->log->mutex);
+    ok = index >= ctx->log->commit_index && index <= ctx->log->last_log_index;
+    if (ok)
+        ok = membership_preview_locked(ctx, &membership_active,
+                                       &membership_preview, &membership_epoch) &&
+             (!membership_active ||
+              raft_membership_machine_commit(&membership_preview, (uint64) index,
+                                              (uint64) ctx->log->last_log_index) == 0);
+    SpinLockRelease(&ctx->log->mutex);
+    if (ok && rdl_last_index(guard.journal, &last) == 0 &&
+        (uint64) index <= last && rdl_commit(guard.journal, (uint64) index) == 0)
+    {
+        SpinLockAcquire(&ctx->log->mutex);
+        if (index > ctx->log->commit_index)
+            ctx->log->commit_index = index;
+        if (membership_active)
+        {
+            if (ctx->log->mutation_epoch == membership_epoch)
+                membership_publish_locked(ctx, &membership_preview);
+            else
+                ok = false;
+        }
+        SpinLockRelease(&ctx->log->mutex);
+    }
+    else
+        ok = false;
+    if (!ok)
+    {
+        elog(WARNING, "pg_raft: durable commit failed for group %lld index %lld: %m",
+             (long long) ctx->group_id, (long long) index);
+        raft_hardstate_fail(ctx);
+    }
+    raft_journal_close(&guard);
+    return ok;
+}
+
+/* Return 1 when this term still owns the commit boundary (whether the index
+ * was newly advanced or already committed), 0 after leadership/term loss,
+ * and -1 on an integrity or I/O failure. All live term/leader transitions
+ * use the same per-group transition lock, so the check remains true through
+ * the durable commit. Data-group leadership remains separately fenced. */
+static int
+raft_journal_commit_as_leader(RaftGroupCtx *ctx, int64 index, int64 term)
+{
+    RaftJournalGuard guard;
+    LOCKTAG transition = raft_transition_lock(ctx);
+    uint64 last, entry_term;
+    const void *bytes;
+    size_t len;
+    int64 current_commit, current_last;
+    bool leader, ok = true, eligible = true, membership_active = false;
+    uint64 membership_epoch = 0;
+    RaftMembershipMachine membership_preview;
+    volatile int result = -1;
+
+    raft_transition_acquire(&transition);
+    PG_TRY();
+    {
+        if (!refresh_control_genesis())
+            result = 0;
+        else if (raft_journal_open(ctx, &guard))
+        {
+            SpinLockAcquire(&ctx->cons->mutex);
+            leader = ctx->cons->state == RAFT_LEADER &&
+                     ctx->cons->current_term == term && !ctx->g->hs_failed &&
+                     !ctx->g->physical_conflict_pending;
+            SpinLockRelease(&ctx->cons->mutex);
+            if (!leader || ctx->group_id != RAFT_CONTROL_GROUP || !group_membership_known(ctx))
+                result = 0;
+            else
+            {
+                SpinLockAcquire(&ctx->log->mutex);
+                current_commit = ctx->log->commit_index;
+                current_last = ctx->log->last_log_index;
+                if (index > current_commit && raft_membership_protocol_active(ctx->group_id))
+                {
+                    eligible = index <= current_last &&
+                               compute_new_commit_index(ctx, term) >= index &&
+                               membership_preview_locked(ctx, &membership_active,
+                                                         &membership_preview, &membership_epoch) &&
+                               membership_active &&
+                               raft_membership_machine_commit(&membership_preview,
+                                   (uint64) index, (uint64) current_last) == 0;
+                }
+                SpinLockRelease(&ctx->log->mutex);
+                if (!eligible)
+                    result = 0; /* config or quorum changed before commit */
+                else if (index > current_commit)
+                {
+                    ok = index > 0 && index <= current_last &&
+                         rdl_last_index(guard.journal, &last) == 0 &&
+                         (uint64) index <= last &&
+                         rdl_get(guard.journal, (uint64) index, &entry_term, &bytes, &len) == 0 &&
+                         entry_term == (uint64) term &&
+                         rdl_commit(guard.journal, (uint64) index) == 0;
+                    if (ok)
+                    {
+                        SpinLockAcquire(&ctx->log->mutex);
+                        if (membership_active && ctx->log->mutation_epoch != membership_epoch)
+                            ok = false;
+                        else
+                        {
+                            if (index > ctx->log->commit_index)
+                                ctx->log->commit_index = index;
+                            if (membership_active)
+                                membership_publish_locked(ctx, &membership_preview);
+                        }
+                        SpinLockRelease(&ctx->log->mutex);
+                    }
+                }
+                if (eligible && !ok)
+                {
+                    elog(WARNING, "pg_raft: leader commit failed for group %lld index %lld",
+                         (long long) ctx->group_id, (long long) index);
+                    raft_hardstate_fail(ctx);
+                }
+                if (eligible)
+                    result = ok ? 1 : -1;
+            }
+            raft_journal_close(&guard);
+        }
+    }
+    PG_FINALLY();
+    {
+        raft_transition_release(&transition);
+    }
+    PG_END_TRY();
+    return result;
+}
+
+/* A delayed reply from a former leadership term must not be counted by a
+ * later leader. Serialize the term check and progress update with both term
+ * transitions and leader commit. */
+static bool
+raft_record_peer_match(RaftGroupCtx *ctx, int slot, int64 term, int64 match,
+                       bool advance_next)
+{
+    LOCKTAG transition;
+    volatile bool leader = false;
+
+    if (slot < 0 || slot >= RAFT_MAX_PEERS || match < 0 ||
+        (advance_next && match == PG_INT64_MAX))
+        return false;
+    transition = raft_transition_lock(ctx);
+    raft_transition_acquire(&transition);
+    PG_TRY();
+    {
+        SpinLockAcquire(&ctx->cons->mutex);
+        leader = ctx->cons->state == RAFT_LEADER && ctx->cons->current_term == term &&
+                 !ctx->g->hs_failed && !ctx->g->physical_conflict_pending;
+        if (leader)
+        {
+            SpinLockAcquire(&ctx->log->mutex);
+            if (match > ctx->log->last_log_index)
+                leader = false;
+            else
+            {
+                if (match > ctx->log->peer_match_index[slot])
+                    ctx->log->peer_match_index[slot] = match;
+                if (advance_next && match + 1 > ctx->log->peer_next_index[slot])
+                    ctx->log->peer_next_index[slot] = match + 1;
+                ctx->log->peer_durable_ack_at[slot] = GetCurrentTimestamp();
+                ctx->log->peer_durable_ack_term[slot] = term;
+            }
+            SpinLockRelease(&ctx->log->mutex);
+        }
+        SpinLockRelease(&ctx->cons->mutex);
+    }
+    PG_FINALLY();
+    {
+        raft_transition_release(&transition);
+    }
+    PG_END_TRY();
+    return leader;
+}
+
+static void
+raft_record_peer_nack(RaftGroupCtx *ctx, int slot, int64 term, int64 prev)
+{
+    LOCKTAG transition;
+    bool leader;
+
+    if (slot < 0 || slot >= RAFT_MAX_PEERS || prev <= 0 || prev == PG_INT64_MAX)
+        return;
+    transition = raft_transition_lock(ctx);
+    raft_transition_acquire(&transition);
+    PG_TRY();
+    {
+        SpinLockAcquire(&ctx->cons->mutex);
+        leader = ctx->cons->state == RAFT_LEADER && ctx->cons->current_term == term &&
+                 !ctx->g->hs_failed;
+        if (leader)
+        {
+            SpinLockAcquire(&ctx->log->mutex);
+            /* An old negative reply must not undo newer successful progress. */
+            if (ctx->log->peer_next_index[slot] == prev + 1 &&
+                ctx->log->peer_next_index[slot] > 1)
+                ctx->log->peer_next_index[slot]--;
+            SpinLockRelease(&ctx->log->mutex);
+        }
+        SpinLockRelease(&ctx->cons->mutex);
+    }
+    PG_FINALLY();
+    {
+        raft_transition_release(&transition);
+    }
+    PG_END_TRY();
+}
+
+static bool
+raft_journal_read(RaftGroupCtx *ctx, int64 index,
+                  RaftLogEntry *out, char **hex_out)
+{
+    RaftJournalGuard guard;
+    uint64 term;
+    const void *payload;
+    size_t len;
+    bool ok;
+
+    if (index <= 0 || !raft_journal_open(ctx, &guard))
+        return false;
+    PG_TRY();
+    {
+        ok = rdl_get(guard.journal, (uint64) index, &term, &payload, &len) == 0;
+        if (ok)
+        {
+            ok = raft_journal_decode((uint64) index, term, payload, len,
+                                     out, hex_out);
+            if (!ok)
+                errno = EILSEQ;
+        }
+        if (!ok && errno != ENOENT)
+            raft_hardstate_fail(ctx);
+    }
+    PG_FINALLY();
+    {
+        raft_journal_close(&guard);
+    }
+    PG_END_TRY();
+    return ok;
+}
+
+/* Copy a bounded diagnostic batch from one validated durable view. Opening
+ * the journal verifies and syncs its recovery evidence; repeating that for
+ * every row made maintenance perform 32 complete recoveries per pass. No
+ * journal lock or file descriptor survives into SQL, which can wait on a
+ * prepared transaction. This is not a cache or an acknowledgement source. */
+#define RAFT_PROJECTION_BATCH 32
+static bool
+raft_journal_projection_batch(RaftGroupCtx *ctx, int64 lo, int64 hi,
+                              RaftLogEntry *entries, int *count, int64 *commit)
+{
+    RaftJournalGuard guard;
+    uint64 last, committed, idx, term;
+    const void *bytes;
+    size_t len;
+    bool ok;
+
+    *count = 0;
+    if (lo <= 0 || hi < lo || hi - lo >= RAFT_PROJECTION_BATCH ||
+        !raft_journal_open(ctx, &guard))
+        return false;
+    PG_TRY();
+    {
+        ok = rdl_last_index(guard.journal, &last) == 0 && last <= PG_INT64_MAX &&
+             rdl_commit_index(guard.journal, &committed) == 0 && committed <= last;
+        for (idx = (uint64) lo; ok && idx <= (uint64) hi && idx <= last; idx++)
+        {
+            ok = rdl_get(guard.journal, idx, &term, &bytes, &len) == 0 &&
+                 raft_journal_decode(idx, term, bytes, len, &entries[*count], NULL);
+            if (ok)
+                (*count)++;
+        }
+        if (ok)
+            *commit = (int64) committed;
+        else
+            raft_hardstate_fail(ctx);
+    }
+    PG_FINALLY();
+    {
+        raft_journal_close(&guard);
+    }
+    PG_END_TRY();
+    return ok;
+}
+
+/* This is an evidence query only: it does not create a group or authorize a
+ * vote. In particular, it cannot prove a local baseline, slot incarnation,
+ * snapshot contents or absence of a newer committed tombstone. */
+Datum
+pg_raft_verify_group_allocation(PG_FUNCTION_ARGS)
+{
+    int64 gid = PG_GETARG_INT64(0);
+    int64 index, term;
+    uint64 committed, record_term;
+    const void *bytes;
+    size_t len;
+    bool spi_owned, isnull, ok = false;
+    RaftGroupCtx control;
+    RaftJournalGuard guard;
+    RaftLogEntry entry;
+    Datum args[4];
+    Oid types[4] = {INT8OID, INT8OID, INT8OID, TEXTOID};
+
+    if (!superuser() || gid <= 0 || !pg_raft_raft_enabled || RaftGroups == NULL)
+        PG_RETURN_BOOL(false);
+    parse_peers();
+    if (!raft_control_ctx(&control) || !group_membership_known(&control))
+        PG_RETURN_BOOL(false);
+    restore_hard_state_if_needed(&control);
+    if (!raft_hardstate_healthy(&control) || !raft_persist_spi_begin(&spi_owned))
+        PG_RETURN_BOOL(false);
+
+    args[0] = Int64GetDatum(gid);
+    if (SPI_execute_with_args(
+            "SELECT control_index,control_term FROM partdist.raft_group_genesis "
+            "WHERE group_id=$1 AND state='allocated'",
+            1, types, args, NULL, true, 1) != SPI_OK_SELECT || SPI_processed != 1)
+        goto done;
+    index = DatumGetInt64(SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull));
+    if (isnull || index <= 0)
+        goto done;
+    term = DatumGetInt64(SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 2, &isnull));
+    if (isnull || term <= 0 || !raft_journal_open(&control, &guard))
+        goto done;
+    /* Holding one journal lock makes the commit cursor and entry one
+     * consistent durable observation. A compacted/missing entry is rejected. */
+    ok = rdl_commit_index(guard.journal, &committed) == 0 &&
+         committed >= (uint64) index &&
+         rdl_get(guard.journal, (uint64) index, &record_term, &bytes, &len) == 0 &&
+         record_term == (uint64) term &&
+         raft_journal_decode((uint64) index, record_term, bytes, len, &entry, NULL) &&
+         strcmp(entry.op_type, "OP_GROUP_ALLOCATE") == 0;
+    raft_journal_close(&guard);
+    if (!ok)
+        goto done;
+
+    /* Recheck all identity fields against the actual committed entry, not
+     * merely against an SQL row or a claimed index. No journal lock is held
+     * during SPI. The durable entry is immutable at a committed index. */
+    args[1] = Int64GetDatum(index);
+    args[2] = Int64GetDatum(term);
+    args[3] = CStringGetTextDatum(entry.payload);
+    ok = SPI_execute_with_args(
+        "SELECT 1 FROM partdist.raft_group_genesis g "
+        "WHERE g.group_id=$1 AND g.control_index=$2 AND g.control_term=$3 "
+        "AND g.state='allocated' AND g.cluster_uuid::text=partdist.pg_raft_cluster_uuid() "
+        "AND ($4::jsonb->>'group_id')=g.group_id::text "
+        "AND ($4::jsonb->>'cluster_uuid')=g.cluster_uuid::text "
+        "AND ($4::jsonb->>'generation')=g.generation::text "
+        "AND ($4::jsonb->>'placement_node')=g.placement_node::text "
+        "AND ($4::jsonb->>'change_id')=g.change_id::text",
+        4, types, args, NULL, true, 1) == SPI_OK_SELECT && SPI_processed == 1;
+done:
+    raft_persist_spi_end(spi_owned);
+    PG_RETURN_BOOL(ok);
+}
+
+/* Revisit the entire committed journal cyclically. A scan cursor is only a
+ * work hint: it is not a durable applied cursor and advancing it cannot
+ * establish that the invoking PG transaction committed. A dedicated local
+ * autocommit maintenance connection must invoke this periodically. */
+Datum
+pg_raft_reconcile_group_allocations(PG_FUNCTION_ARGS)
+{
+    static uint64 next_index = 1;
+    static uint64 sweep_end = 0;
+    int limit = PG_GETARG_INT32(0);
+    uint64 base, base_term, committed, index, start, finish, term;
+    const void *bytes;
+    size_t len;
+    RaftGroupCtx control;
+    RaftJournalGuard guard;
+    RaftLogEntry *entries;
+    int count = 0, i, applied = 0;
+    bool valid = true, corrupted = false;
+
+    if (!superuser() || !pg_raft_raft_enabled || RaftGroups == NULL)
+        PG_RETURN_INT32(0);
+    if (limit < 1 || limit > 128)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("pg_raft: reconciliation limit must be 1..128")));
+    parse_peers();
+    if (!raft_control_ctx(&control) || !group_membership_known(&control))
+        PG_RETURN_INT32(0);
+    restore_hard_state_if_needed(&control);
+    if (!raft_hardstate_healthy(&control))
+        PG_RETURN_INT32(0);
+    entries = palloc(sizeof(RaftLogEntry) * limit);
+    if (!raft_journal_open(&control, &guard))
+    {
+        pfree(entries);
+        PG_RETURN_INT32(0);
+    }
+    valid = rdl_base_index(guard.journal, &base, &base_term) == 0 &&
+            rdl_commit_index(guard.journal, &committed) == 0;
+    /* RSN2 allocation state is not integrated. A compacted prefix cannot be
+     * skipped without proving its allocation/tombstone snapshot contents. */
+    if (valid && base != 0)
+        valid = false;
+    if (valid && sweep_end > 0 && committed < sweep_end)
+    {
+        valid = false;
+        corrupted = true;
+    }
+    if (valid && committed > 0)
+    {
+        /* Freeze each pass's high-water mark. If commits are arriving faster
+         * than the bounded scan, an always-moving end would prevent the scan
+         * from ever wrapping back to an old rolled-back projection. */
+        if (sweep_end == 0)
+        {
+            next_index = 1;
+            sweep_end = committed;
+        }
+        if (committed < sweep_end || next_index == 0 || next_index > sweep_end)
+        {
+            valid = false;
+            corrupted = true;
+            start = finish = 0;
+        }
+        else
+        {
+            start = next_index;
+            finish = Min(sweep_end, start + (uint64) limit - 1);
+            for (index = start; index <= finish; index++)
+            {
+                RaftLogEntry entry;
+
+                if (rdl_get(guard.journal, index, &term, &bytes, &len) != 0 ||
+                    !raft_journal_decode(index, term, bytes, len, &entry, NULL))
+                {
+                    valid = false;
+                    corrupted = true;
+                    break;
+                }
+                if (strcmp(entry.op_type, PG_RAFT_OP_GROUP_ALLOCATE) == 0)
+                    entries[count++] = entry;
+            }
+        }
+    }
+    else
+        start = finish = 0;
+    raft_journal_close(&guard);
+    if (!valid)
+    {
+        pfree(entries);
+        if (corrupted)
+            raft_hardstate_fail(&control);
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_CORRUPTED),
+                 errmsg("pg_raft: cannot reconcile allocation from the complete committed control journal"),
+                 errdetail("The journal is invalid or its committed prefix was compacted without a verified allocation snapshot.")));
+    }
+    for (i = 0; i < count; i++)
+    {
+        if (!pg_raft_apply_payload_sql_at(entries[i].op_type, entries[i].payload,
+                                          entries[i].index, entries[i].term))
+        {
+            pfree(entries);
+            ereport(ERROR, (errcode(ERRCODE_DATA_EXCEPTION),
+                            errmsg("pg_raft: could not reconcile a committed allocation projection")));
+        }
+        applied++;
+    }
+    if (finish > 0)
+    {
+        if (finish == sweep_end)
+        {
+            next_index = 1;
+            sweep_end = 0;
+        }
+        else
+            next_index = finish + 1;
+    }
+    pfree(entries);
+    PG_RETURN_INT32(applied);
+}
+
+static char *
+raft_journal_data_hex(RaftGroupCtx *ctx, const RaftLogEntry *expected)
+{
+    RaftLogEntry recorded;
+    char *hex = NULL;
+
+    if (!raft_journal_read(ctx, expected->index, &recorded, &hex))
+        return NULL;
+    if (recorded.term != expected->term ||
+        strcmp(recorded.op_type, expected->op_type) != 0 ||
+        strcmp(recorded.payload, expected->payload) != 0)
+    {
+        if (hex != NULL) pfree(hex);
+        raft_hardstate_fail(ctx);
+        return NULL;
+    }
+    return hex;
 }
 
 /*
@@ -2381,16 +5212,34 @@ static bool raft_in_control_apply = false;
 static bool
 apply_one_entry(RaftGroupCtx *ctx, const RaftLogEntry *e)
 {
+    if (ctx->group_id == RAFT_CONTROL_GROUP && strcmp(e->op_type, RAFT_OP_CONFIG) == 0)
+    {
+        RaftMembershipConfig config;
+        RaftMembershipEvent event;
+        RaftMembershipMachine machine;
+        uint32 target;
+        bool verified;
+
+        if (!raft_membership_protocol_active(ctx->group_id) ||
+            raft_membership_record_decode(e->payload, e->index, e->term,
+                                           &event, &target, &config) < 0)
+            return false;
+        SpinLockAcquire(&ctx->log->mutex);
+        verified = group_membership_machine_locked(ctx, &machine) &&
+                   machine.log_commit_index >= (uint64) e->index &&
+                   machine.committed.config_index >= (uint64) e->index;
+        SpinLockRelease(&ctx->log->mutex);
+        /* CONFIG authority is the independently synced/replayed RDL machine.
+         * No SQL metadata row may confer or override its voting membership. */
+        return verified;
+    }
     if (ctx->group_id == RAFT_CONTROL_GROUP)
     {
         bool save_in_apply = raft_in_control_apply;
 
-        /*
-         * 控制面**保持组化前的语义：失败也推进游标**。这里刻意不做重试 ——
-         * 控制面 apply 写的是幂等的 partdist 元数据表，而一条永久失败的
-         * payload 若卡住游标，整个 failover 通道都会停摆，代价远大于漏一条。
-         * 数据面相反：漏一条 redo 就是堆表分叉，所以下面必须重试。
-         */
+        /* A false result is an application failure. Roll back any partial
+         * work in apply_one_entry_guarded's subtransaction and retain the
+         * cursor. An unavailable state machine cannot silently skip history. */
         /*
          * ★ P7-N34：标出"正在跑控制面 apply" —— 这段里握着 partition_map 的行锁，
          * 交接广播要等该分片的复制认领位；等不到时必须**快速放手**（回滚重做），
@@ -2399,8 +5248,9 @@ apply_one_entry(RaftGroupCtx *ctx, const RaftLogEntry *e)
         raft_in_control_apply = true;
         PG_TRY();
         {
-            if (!pg_raft_apply_payload_sql(e->op_type, e->payload))
-                elog(WARNING, "pg_raft: 控制面条目 %s 应用失败，按原语义跳过",
+            if (!pg_raft_apply_payload_sql_at(e->op_type, e->payload,
+                                              e->index, e->term))
+                elog(ERROR, "pg_raft: 控制面条目 %s 应用失败，保留位置等待重试",
                      e->op_type);
         }
         PG_FINALLY();
@@ -2413,7 +5263,8 @@ apply_one_entry(RaftGroupCtx *ctx, const RaftLogEntry *e)
     if (strcmp(e->op_type, RAFT_OP_PARWAL) == 0)
         return data_entry_apply(ctx, e);
     if (strcmp(e->op_type, RAFT_OP_CONFIG) == 0)
-        return raft_config_persist(ctx, e->payload);
+        return raft_membership_protocol_active(ctx->group_id) ? true :
+               raft_config_persist(ctx, e->payload);
     return true;        /* 组内的非数据条目（如 OP_TEST）无副作用 */
 }
 
@@ -2503,6 +5354,7 @@ logtrack_flush_prepared(TransactionId xid)
 
     if (RaftGroups == NULL)
         return;
+    SpinLockAcquire(&RaftGroups->mutex);
     for (k = 0; k < RAFT_MAX_GROUPS; k++)
     {
         RaftGroupState *g = &RaftGroups->groups[k];
@@ -2510,7 +5362,7 @@ logtrack_flush_prepared(TransactionId xid)
         int64           hi = 0;
         bool            stored = false;
 
-        if (!g->in_use)
+        if (!raft_group_slot_visible(g))
             continue;
         SpinLockAcquire(&g->log.mutex);
         if (logtrack_overflow)
@@ -2542,6 +5394,7 @@ logtrack_flush_prepared(TransactionId xid)
         }
         SpinLockRelease(&g->log.mutex);
     }
+    SpinLockRelease(&RaftGroups->mutex);
 }
 
 static void
@@ -2552,12 +5405,13 @@ logtrack_flush_to_shmem(void)
 
     if (RaftGroups == NULL)
         return;
+    SpinLockAcquire(&RaftGroups->mutex);
     for (k = 0; k < RAFT_MAX_GROUPS; k++)
     {
         RaftGroupState *g = &RaftGroups->groups[k];
         int64           from = 0;
 
-        if (!g->in_use)
+        if (!raft_group_slot_visible(g))
             continue;
         if (logtrack_overflow)
             from = 1;           /* 记不下了：整组按环重写（只重写环里还在的那段） */
@@ -2575,6 +5429,7 @@ logtrack_flush_to_shmem(void)
             g->sql_marked_upto = from - 1;  /* committed 标记也一起撤销了 */
         SpinLockRelease(&g->log.mutex);
     }
+    SpinLockRelease(&RaftGroups->mutex);
 }
 
 static void
@@ -2652,8 +5507,8 @@ logtrack_note(int64 group_id, int64 index)
 }
 
 /*
- * 按环把 [repersist_from, last_log_index] 补写回 raft_log，并删掉 last_log_index 之后
- * 被回滚"复活"的旧行。环窗口之外的那段已经无从补起（与修前一致，靠 N46 自愈的快照兜底）。
+ * 从独立 journal 把 [repersist_from, last_log_index] 投影回 raft_log，
+ * 并删掉被 SQL 回滚"复活"的旧行。环窗口以外也有完整历史。
  * 调用方已持 SPI。
  */
 static void
@@ -2661,7 +5516,7 @@ repersist_from_ring(RaftGroupCtx *ctx)
 {
     int64          from;
     int64          last;
-    int64          floor_idx;
+    int64          base;
     int64          commit;
     int64          idx;
     int64          orig;
@@ -2672,15 +5527,13 @@ repersist_from_ring(RaftGroupCtx *ctx)
     from = ctx->g->repersist_from;
     last = ctx->log->last_log_index;
     commit = ctx->log->commit_index;
-    floor_idx = last - RAFT_LOG_CAPACITY + 1;
-    if (floor_idx <= ctx->log->base_index)
-        floor_idx = ctx->log->base_index + 1;
+    base = ctx->log->base_index;
     SpinLockRelease(&ctx->log->mutex);
     if (from <= 0)
         return;
     orig = from;
-    if (from < floor_idx)
-        from = floor_idx;
+    if (from <= base)
+        from = base + 1;
 
     initStringInfo(&sql);
     appendStringInfo(&sql,
@@ -2691,12 +5544,7 @@ repersist_from_ring(RaftGroupCtx *ctx)
     for (idx = from; idx <= last; idx++)
     {
         RaftLogEntry e;
-        bool         got;
-
-        SpinLockAcquire(&ctx->log->mutex);
-        got = log_get_entry_locked(ctx, idx, &e);
-        SpinLockRelease(&ctx->log->mutex);
-        if (!got)
+        if (!raft_journal_read(ctx, idx, &e, NULL))
             continue;
         resetStringInfo(&sql);
         appendStringInfo(&sql,
@@ -2720,15 +5568,15 @@ repersist_from_ring(RaftGroupCtx *ctx)
     if (ctx->g->repersist_from == orig)
         ctx->g->repersist_from = 0;     /* 期间又有更早的标记立起来就留着，下次再补 */
     SpinLockRelease(&ctx->log->mutex);
-    elog(LOG, "pg_raft: group %lld SQL 日志按环补写 %lld..%lld 共 %d 条（此前承载它们的事务回滚，P7-N46）",
+    elog(LOG, "pg_raft: group %lld SQL 日志按 journal 对账 %lld..%lld 共 %d 条（此前承载它们的事务回滚）",
          (long long) ctx->group_id, (long long) from, (long long) last, n);
 }
 
 /*
- * ★ P7-N115：按环把 [lo, hi] 里 SQL 日志缺的行补回去（已有的不动）。
+ * 从 journal 把 [lo, hi] 的 SQL 日志缺行或不一致行补回去。
  * 在独立子事务里做、lock_timeout 500 ms：区间里可能夹着别的事务还没提交的行，
  * 唯一索引检查会等它 —— 等不到就整段作罢，下一轮再来。返回 false = 下一轮重试。
- * 环窗口之外的那段补不了（交给 P7-N116：追平时从其他成员取）。调用方须在 SPI 可用语境。
+ * journal 不受环窗口限制。调用方须在 SPI 可用语境。
  */
 static bool
 sql_log_heal_range(RaftGroupCtx *ctx, int64 lo, int64 hi)
@@ -2737,19 +5585,17 @@ sql_log_heal_range(RaftGroupCtx *ctx, int64 lo, int64 hi)
     ResourceOwner oldowner = CurrentResourceOwner;
     int64         last;
     int64         commit;
-    int64         floor_idx;
+    int64         base;
     int           n = 0;
     bool          ok = true;
 
     SpinLockAcquire(&ctx->log->mutex);
     last = ctx->log->last_log_index;
     commit = ctx->log->commit_index;
-    floor_idx = last - RAFT_LOG_CAPACITY + 1;
-    if (floor_idx <= ctx->log->base_index)
-        floor_idx = ctx->log->base_index + 1;
+    base = ctx->log->base_index;
     SpinLockRelease(&ctx->log->mutex);
-    if (lo < floor_idx)
-        lo = floor_idx;
+    if (lo <= base)
+        lo = base + 1;
     if (hi > last)
         hi = last;
     if (lo > hi)
@@ -2764,30 +5610,48 @@ sql_log_heal_range(RaftGroupCtx *ctx, int64 lo, int64 hi)
 
         if (raft_persist_spi_begin(&spi_owned))
         {
+            RaftLogEntry *entries = palloc(sizeof(*entries) * RAFT_PROJECTION_BATCH);
+
             (void) SPI_execute("SELECT pg_catalog.set_config('lock_timeout', '500ms', true)", false, 0);
             initStringInfo(&sql);
-            for (idx = lo; idx <= hi; idx++)
+            for (idx = lo; idx <= hi;)
             {
-                RaftLogEntry e;
-                bool         got;
+                int count, item;
+                int64 end = idx + Min(hi - idx, RAFT_PROJECTION_BATCH - 1);
 
-                SpinLockAcquire(&ctx->log->mutex);
-                got = log_get_entry_locked(ctx, idx, &e);
-                SpinLockRelease(&ctx->log->mutex);
-                if (!got)
-                    continue;
-                resetStringInfo(&sql);
-                appendStringInfo(&sql,
+                CHECK_FOR_INTERRUPTS();
+                if (!raft_journal_projection_batch(ctx, idx, end, entries, &count, &commit))
+                {
+                    ok = false;
+                    break;
+                }
+                for (item = 0; item < count; item++)
+                {
+                    RaftLogEntry *e = &entries[item];
+
+                    resetStringInfo(&sql);
+                    appendStringInfo(&sql,
                                  "INSERT INTO partdist.raft_log "
                                  "(group_id, log_index, term, op_type, payload, committed) "
                                  "VALUES (%lld, %lld, %lld, %s, %s::jsonb, %s) "
-                                 "ON CONFLICT (group_id, log_index) DO NOTHING",
-                                 (long long) ctx->group_id, (long long) idx, (long long) e.term,
-                                 quote_literal_cstr(e.op_type), quote_literal_cstr(e.payload),
-                                 idx <= commit ? "true" : "false");
-                if (SPI_execute(sql.data, false, 0) == SPI_OK_INSERT)
-                    n += (int) SPI_processed;
+                                 "ON CONFLICT (group_id, log_index) DO UPDATE SET "
+                                 "term = EXCLUDED.term, op_type = EXCLUDED.op_type, "
+                                 "payload = EXCLUDED.payload, committed = EXCLUDED.committed "
+                                 "WHERE (partdist.raft_log.term, partdist.raft_log.op_type, "
+                                 "partdist.raft_log.payload, partdist.raft_log.committed) "
+                                 "IS DISTINCT FROM (EXCLUDED.term, EXCLUDED.op_type, "
+                                 "EXCLUDED.payload, EXCLUDED.committed)",
+                                     (long long) ctx->group_id, (long long) e->index, (long long) e->term,
+                                     quote_literal_cstr(e->op_type), quote_literal_cstr(e->payload),
+                                     e->index <= commit ? "true" : "false");
+                    if (SPI_execute(sql.data, false, 0) == SPI_OK_INSERT)
+                        n += (int) SPI_processed;
+                }
+                if (end == hi)
+                    break;              /* no signed overflow at INT64_MAX */
+                idx = end + 1;
             }
+            pfree(entries);
             pfree(sql.data);
             raft_persist_spi_end(spi_owned);
         }
@@ -2807,6 +5671,8 @@ sql_log_heal_range(RaftGroupCtx *ctx, int64 lo, int64 hi)
         RollbackAndReleaseCurrentSubTransaction();
         MemoryContextSwitchTo(oldcxt);
         CurrentResourceOwner = oldowner;
+        if (edata->sqlerrcode == ERRCODE_QUERY_CANCELED)
+            ReThrowError(edata);         /* do not consume the statement deadline */
         if (edata->sqlerrcode != ERRCODE_LOCK_NOT_AVAILABLE)
             elog(LOG, "pg_raft: group %lld 按环补回 SQL 日志 %lld..%lld 没做成，下一轮再试：%s",
                  (long long) ctx->group_id, (long long) lo, (long long) hi, edata->message);
@@ -2817,9 +5683,107 @@ sql_log_heal_range(RaftGroupCtx *ctx, int64 lo, int64 hi)
     PG_END_TRY();
 
     if (n > 0)
-        elog(LOG, "pg_raft: group %lld SQL 日志按环补回 %lld..%lld 里缺的 %d 条（写它们的 prepared 事务已回滚，P7-N115）",
+        elog(LOG, "pg_raft: group %lld SQL 日志按 journal 对账 %lld..%lld，补入或修正 %d 条",
              (long long) ctx->group_id, (long long) lo, (long long) hi, n);
     return ok;
+}
+
+/* SQL raft_log is a diagnostic projection. A prepared transaction can remove
+ * its rows after the backend which tracked it has exited. Cycle through the
+ * authoritative journal in bounded batches, including after restart, so a
+ * missing or contradictory SQL row is repaired without relying on shmem
+ * rollback callbacks or treating SQL visibility as a quorum proof. */
+static void
+journal_projection_reconcile(RaftGroupCtx *ctx)
+{
+    int64 base, last, from, to;
+
+    SpinLockAcquire(&ctx->log->mutex);
+    base = ctx->log->base_index;
+    last = ctx->log->last_log_index;
+    from = ctx->g->projection_next;
+    if (from <= base || from > last)
+        from = base + 1;
+    to = from + Min(last - from, RAFT_PROJECTION_BATCH - 1);
+    SpinLockRelease(&ctx->log->mutex);
+    if (from > to || !sql_log_heal_range(ctx, from, to))
+        return;
+    SpinLockAcquire(&ctx->log->mutex);
+    if (ctx->g->projection_next <= from || ctx->g->projection_next > last)
+        ctx->g->projection_next = to < last ? to + 1 : base + 1;
+    SpinLockRelease(&ctx->log->mutex);
+}
+
+/* Remove SQL-only suffixes left by a rolled-back conflict truncation. The
+ * transition lock fixes the journal boundary while the bounded DELETE runs;
+ * the journal LWLock itself is released before any SQL can block. */
+static void
+journal_projection_trim_suffix(RaftGroupCtx *ctx)
+{
+    LOCKTAG lock = raft_transition_lock(ctx);
+    MemoryContext oldcxt = CurrentMemoryContext;
+    ResourceOwner oldowner = CurrentResourceOwner;
+    RaftJournalGuard guard;
+    uint64 last = 0;
+
+    raft_transition_acquire(&lock);
+    PG_TRY();
+    {
+        bool have_last = false;
+
+        if (raft_journal_open(ctx, &guard))
+        {
+            have_last = rdl_last_index(guard.journal, &last) == 0 && last <= PG_INT64_MAX;
+            raft_journal_close(&guard);
+        }
+        if (have_last)
+        {
+            BeginInternalSubTransaction(NULL);
+            PG_TRY(1);
+            {
+                bool spi_owned;
+
+                if (raft_persist_spi_begin(&spi_owned))
+                {
+                    Oid types[2] = {INT8OID, INT8OID};
+                    Datum values[2] = {Int64GetDatum(ctx->group_id), Int64GetDatum((int64) last)};
+
+                    (void) SPI_execute("SELECT pg_catalog.set_config('lock_timeout', '500ms', true)", false, 0);
+                    (void) SPI_execute_with_args(
+                        "DELETE FROM partdist.raft_log WHERE ctid IN "
+                        "(SELECT ctid FROM partdist.raft_log WHERE group_id = $1 "
+                        "AND log_index > $2 ORDER BY log_index LIMIT 32)",
+                        2, types, values, NULL, false, 0);
+                    raft_persist_spi_end(spi_owned);
+                }
+                ReleaseCurrentSubTransaction();
+                MemoryContextSwitchTo(oldcxt);
+                CurrentResourceOwner = oldowner;
+            }
+            PG_CATCH(1);
+            {
+                ErrorData *edata;
+
+                MemoryContextSwitchTo(oldcxt);
+                edata = CopyErrorData();
+                FlushErrorState();
+                RollbackAndReleaseCurrentSubTransaction();
+                MemoryContextSwitchTo(oldcxt);
+                CurrentResourceOwner = oldowner;
+                if (edata->sqlerrcode == ERRCODE_QUERY_CANCELED)
+                    ReThrowError(edata); /* outer FINALLY releases transition */
+                if (edata->sqlerrcode != ERRCODE_LOCK_NOT_AVAILABLE)
+                    elog(LOG, "pg_raft: diagnostic log suffix cleanup will retry: %s", edata->message);
+                FreeErrorData(edata);
+            }
+            PG_END_TRY(1);
+        }
+    }
+    PG_FINALLY();
+    {
+        raft_transition_release(&lock);
+    }
+    PG_END_TRY();
 }
 
 /*
@@ -2842,12 +5806,8 @@ prep_markers_resolve(void)
         int64           ovf_lo;
         int64           ovf_hi;
 
-        if (!g->in_use)
+        if (!raft_group_ctx_slot((int) (g - RaftGroups->groups), &ctx))
             continue;
-        ctx.group_id = g->group_id;
-        ctx.g = g;
-        ctx.cons = &g->cons;
-        ctx.log = &g->log;
 
         for (s = 0; s < RAFT_PREP_TRACK; s++)
         {
@@ -2923,9 +5883,10 @@ prep_markers_pending_local(void)
     for (k = 0; k < RAFT_MAX_GROUPS; k++)
     {
         RaftGroupState *g = &RaftGroups->groups[k];
+        RaftGroupCtx pinctx;
         bool            any = false;
 
-        if (!g->in_use)
+        if (!raft_group_ctx_slot((int) (g - RaftGroups->groups), &pinctx))
             continue;
         SpinLockAcquire(&g->log.mutex);
         any = (g->prep_ovf_lo > 0);
@@ -2944,14 +5905,21 @@ persist_log_entry_sql(RaftGroupCtx *ctx, int64 index, int64 term,
 {
     StringInfoData sql;
     bool           spi_owned;
+    int            result;
 
     if (!raft_persist_spi_begin(&spi_owned))
-        return;
+        ereport(ERROR,
+                (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                 errmsg("pg_raft: cannot write group %lld log index %lld: SPI unavailable",
+                        (long long) ctx->group_id, (long long) index)));
 
     if (!raft_log_table_ready())
     {
         raft_persist_spi_end(spi_owned);
-        return;
+        ereport(ERROR,
+                (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                 errmsg("pg_raft: cannot write group %lld log index %lld: raft_log is not ready",
+                        (long long) ctx->group_id, (long long) index)));
     }
 
     if (ctx->g->repersist_from > 0)
@@ -2972,8 +5940,15 @@ persist_log_entry_sql(RaftGroupCtx *ctx, int64 index, int64 term,
                      quote_literal_cstr(op_type),
                      quote_literal_cstr(payload),
                      committed ? "true" : "false");
-    (void) SPI_execute(sql.data, false, 0);
+    result = SPI_execute(sql.data, false, 0);
     pfree(sql.data);
+    if (result != SPI_OK_INSERT || SPI_processed != 1)
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_EXCEPTION),
+                 errmsg("pg_raft: log write for group %lld index %lld did not insert or update one row",
+                        (long long) ctx->group_id, (long long) index),
+                 errdetail("SPI result %d, affected rows %llu.", result,
+                           (unsigned long long) SPI_processed)));
 
     raft_persist_spi_end(spi_owned);
 }
@@ -3007,77 +5982,184 @@ mark_log_committed_sql(RaftGroupCtx *ctx, int64 upto_index)
     raft_persist_spi_end(spi_owned);
 }
 
-/*
- * 从 partdist.raft_group 恢复组注册表（重启后 shmem 是空的，只有 group 0）。
- * 与日志恢复同理，只能在有 SPI 的 backend 路径里做。
- */
+/* Rediscover already prepared local replicas from durable incarnation
+ * history. SQL raft_group/partition_map, filenames and unsolicited messages
+ * are not an inventory of authorized replicas. This publishes only a local
+ * slot; configuration replay and physical admission remain separate. */
 static void
 restore_groups_if_needed(void)
 {
-    bool spi_owned;
-    int  ret;
-    int  i;
+    static bool restoring = false;
+    static TimestampTz last_scan = 0;
+    RliIdentity identity = {0};
+    RliRecord *records = NULL;
+    size_t count = 0, i;
+    TimestampTz now = GetCurrentTimestamp();
+    bool complete = true;
 
-    if (groups_restored || RaftGroups == NULL)
+    if (RaftGroups == NULL || restoring || !IsTransactionState() || !superuser() ||
+        IsTransactionBlock() || TransactionIdIsValid(GetTopTransactionIdIfAny()) ||
+        (groups_restored && last_scan != 0 &&
+         !TimestampDifferenceExceeds(last_scan, now, 5000)))
         return;
-
-    if (!raft_persist_spi_begin(&spi_owned))
+    if (!refresh_control_genesis() || control_local_identity_state != RNI_ACTIVE)
         return;
-
-    if (SPI_execute("SELECT 1 FROM information_schema.tables "
-                    "WHERE table_schema = 'partdist' AND table_name = 'raft_group'",
-                    true, 1) != SPI_OK_SELECT || SPI_processed == 0)
+    identity.system_identifier = GetSystemIdentifier();
+    identity.node_id = (uint32) pg_raft_node_id;
+    memcpy(identity.cluster_uuid, control_cluster_uuid, sizeof(identity.cluster_uuid));
+    if (rli_list(DataDir, &identity, &records, &count) < 0)
     {
-        raft_persist_spi_end(spi_owned);
+        if (errno != EAGAIN)
+            elog(WARNING, "pg_raft: cannot rediscover replicas from local incarnation history: %m");
         return;
     }
-
-    ret = SPI_execute("SELECT group_id, coalesce(array_to_string(members, ','), '') "
-                      "FROM partdist.raft_group ORDER BY group_id", true, 0);
-    if (ret != SPI_OK_SELECT)
+    restoring = true;
+    PG_TRY();
     {
-        raft_persist_spi_end(spi_owned);
-        return;
-    }
-
-    for (i = 0; i < (int) SPI_processed; i++)
-    {
-        HeapTuple    tup = SPI_tuptable->vals[i];
-        TupleDesc    desc = SPI_tuptable->tupdesc;
-        bool         isnull;
-        int64        gid;
-        char        *mstr;
-        int          members[RAFT_MAX_PEERS];
-        int          n_members = 0;
-        char        *tok;
-        char        *saveptr = NULL;
-        RaftGroupCtx ctx;
-
-        gid = DatumGetInt64(SPI_getbinval(tup, desc, 1, &isnull));
-        if (isnull || gid == RAFT_CONTROL_GROUP)
-            continue;
-        mstr = TextDatumGetCString(SPI_getbinval(tup, desc, 2, &isnull));
-
-        for (tok = strtok_r(mstr, ",", &saveptr);
-             tok != NULL && n_members < RAFT_MAX_PEERS;
-             tok = strtok_r(NULL, ",", &saveptr))
-            members[n_members++] = atoi(tok);
-
-        if (raft_group_ensure(gid, members, n_members, &ctx, false))
+        for (i = 0; i < count; i++)
         {
-            /*
-             * 注册表里可能是空成员集（历史行数据，或建组时成员集由
-             * partition_map 导出而注册表只存了 '{}'）。重启后必须重新导出，
-             * 否则该组恢复成"成员集未知"而永久不参与选举（DTX_2PC_DESIGN.md §9.2）。
-             * 本函数本就在 SPI 可用的路径上，可以直接查 partition_map。
-             */
-            (void) group_resolve_membership(&ctx);
-        }
-        pfree(mstr);
-    }
+            RaftGroupCtx ctx = {0};
+            RaftInitialBaselineFile baseline;
+            const RliRecord *record = &records[i];
+            LOCKTAG transition;
 
+            CHECK_FOR_INTERRUPTS();
+            if (record->state != RLI_STATE_ACTIVE)
+                continue;
+            if (record->group_id == 0 || record->group_id > PG_INT64_MAX)
+                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                                errmsg("pg_raft: local incarnation contains invalid group ID")));
+            if (raft_group_ctx((int64) record->group_id, &ctx))
+                continue;
+            ctx.group_id = (int64) record->group_id;
+            transition = raft_transition_lock(&ctx);
+            raft_transition_acquire(&transition);
+            PG_TRY(_rediscover);
+            {
+                RliRecord current;
+                int64 index, term;
+                unsigned char request[16];
+                Oid relid, relfilenode;
+
+                /* Re-read under the transition lock; the list is a snapshot,
+                 * not a lifetime pin or permission to revive a retired slot. */
+                if (rli_try_get(DataDir, &identity, record->group_id, &current) != 1)
+                {
+                    int saved_errno = errno;
+                    ereport(ERROR, (errcode(saved_errno == EAGAIN ? ERRCODE_LOCK_NOT_AVAILABLE :
+                                    saved_errno == EILSEQ ? ERRCODE_DATA_CORRUPTED : ERRCODE_IO_ERROR),
+                                    errmsg("pg_raft: replica identity is unavailable during recovery: %m")));
+                }
+                if (current.state == RLI_STATE_ACTIVE &&
+                    current.sequence == record->sequence &&
+                    current.authorization_group_id == 0 &&
+                    current.local_incarnation == 1)
+                {
+                    relid = data_bootstrap_preflight(ctx.group_id, current.group_generation,
+                                                     false, &index, &term, request, &relfilenode);
+                    if (current.authorization_index != (uint64) index ||
+                        current.authorization_term != (uint64) term ||
+                        !data_initial_baseline_read(ctx.group_id, &identity, &current, &baseline) ||
+                        baseline.local_oid != relid || baseline.relfilenode != relfilenode ||
+                        memcmp(baseline.allocation_request, request, 16) != 0)
+                        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                                        errmsg("pg_raft: group %lld baseline and committed allocation disagree",
+                                               (long long) ctx.group_id)));
+                    if (!raft_group_ensure(ctx.group_id, NULL, 0, &ctx, true))
+                    {
+                        complete = false;
+                        elog(WARNING, "pg_raft: group %lld local recovery awaits intact history files or an available slot",
+                             (long long) ctx.group_id);
+                    }
+                }
+                else if (current.state == RLI_STATE_ACTIVE)
+                {
+                    complete = false;
+                    elog(WARNING, "pg_raft: group %lld requires a verified rejoin baseline before local recovery",
+                         (long long) ctx.group_id);
+                }
+            }
+            PG_FINALLY(_rediscover);
+            {
+                raft_transition_release(&transition);
+            }
+            PG_END_TRY(_rediscover);
+        }
+        groups_restored = complete;
+        last_scan = now;
+    }
+    PG_FINALLY();
+    {
+        free(records);
+        restoring = false;
+    }
+    PG_END_TRY();
+}
+
+Datum
+pg_raft_restore_local_replicas(PG_FUNCTION_ARGS)
+{
+    int i, count = 0;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                        errmsg("pg_raft: local replica recovery requires superuser")));
+    if (IsTransactionBlock() || TransactionIdIsValid(GetTopTransactionIdIfAny()))
+        ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                        errmsg("pg_raft: local replica recovery requires a standalone statement")));
+    parse_peers();
+    restore_groups_if_needed();
+    if (RaftGroups != NULL)
+    {
+        SpinLockAcquire(&RaftGroups->mutex);
+        for (i = 0; i < RAFT_MAX_GROUPS; i++)
+            if (RaftGroups->groups[i].in_use && RaftGroups->groups[i].group_id > 0)
+                count++;
+        SpinLockRelease(&RaftGroups->mutex);
+    }
+    PG_RETURN_INT32(count);      /* discovered slots, never a readiness claim */
+}
+
+/* Derive the initial placement-only configuration from an allocation whose
+ * exact entry and committed index/term were checked against control RDL.
+ * This establishes replay provenance only; physical baseline and local
+ * incarnation admission are separate mandatory prerequisites for voting. */
+static bool
+data_group_replay_genesis(RaftGroupCtx *ctx, RaftMembershipConfig *genesis)
+{
+    Oid types[1] = {INT8OID};
+    Datum values[1];
+    bool spi_owned, isnull, valid = false;
+    uint64 generation;
+    int32 placement;
+
+    if (ctx->group_id <= 0 || !superuser() ||
+        !DatumGetBool(DirectFunctionCall1(pg_raft_verify_group_allocation,
+                                          Int64GetDatum(ctx->group_id))) ||
+        !raft_persist_spi_begin(&spi_owned))
+        return false;
+    values[0] = Int64GetDatum(ctx->group_id);
+    if (SPI_execute_with_args("SELECT placement_node FROM partdist.raft_group_genesis "
+                              "WHERE group_id=$1 AND state='allocated'",
+                              1, types, values, NULL, true, 1) == SPI_OK_SELECT &&
+        SPI_processed == 1)
+    {
+        placement = DatumGetInt32(SPI_getbinval(SPI_tuptable->vals[0],
+                                                SPI_tuptable->tupdesc, 1, &isnull));
+        if (!isnull && placement > 0 && placement < PG_UINT16_MAX &&
+            pg_raft_group_generation(ctx->group_id, &generation) &&
+            pg_raft_cluster_identity(genesis->identity.cluster_uuid))
+        {
+            genesis->identity.group_id = (uint64) ctx->group_id;
+            genesis->identity.group_generation = generation;
+            genesis->phase = RAFT_MEMBERSHIP_STABLE;
+            genesis->old_count = 1;
+            genesis->old_voters[0] = (uint32) placement;
+            valid = raft_membership_config_validate(genesis) == 0;
+        }
+    }
     raft_persist_spi_end(spi_owned);
-    groups_restored = true;
+    return valid;
 }
 
 /*
@@ -3085,122 +6167,307 @@ restore_groups_if_needed(void)
  * This is intentionally called only from SQL/client backend paths, not from
  * the Raft BGWorker, because restoring requires SPI and Citus hooks.
  */
-static void
-restore_persistent_log_if_needed(RaftGroupCtx *ctx)
+static bool
+restore_persistent_log_under_lock(RaftGroupCtx *ctx)
 {
-    bool           spi_owned;
-    int            ret;
-    int            i;
-    bool           clamped_hardstate = false;
-    StringInfoData sql;
-
-    /*
-     * ★ 早退条件必须是"是否已经灌过"，**不能**是 last_log_index > 0（2026-08-05 修）。
-     * 有了日志压缩之后，重启时 restore_hard_state_if_needed 会先把 last_log_index
-     * 顶到压缩基点（基点之前的条目已被快照取代，三个游标都不能落在它之下），
-     * 于是这里会误判成"已经有日志了"而**整段跳过**：表里 base+1..N 的尾巴永远
-     * 灌不回环。对 follower 只是要 leader 重发一遍；对**重启后重新当选的 leader**
-     * 就是灾难 —— 它以为自己的日志止于基点，会拿新内容去覆盖 base+1.. 这些**已经
-     * 提交**的位置，直接破坏 Leader Completeness。
-     */
-    if (ctx->g->log_restored)
-        return;
-
-    /*
-     * 旗只在**真的灌完**之后才置（下面每条失败路径都原样返回、留待下次重试）。
-     * 提前置的话，一次拿不到 SPI 或建表还没跑完就把这一组永久标成"已恢复"，
-     * 尾巴就再也灌不回来了 —— 那正是本函数要防的事故。
-     */
-    if (!raft_persist_spi_begin(&spi_owned))
-        return;
-
-    if (!raft_log_table_ready())
-    {
-        raft_persist_spi_end(spi_owned);
-        return;
-    }
-
-    initStringInfo(&sql);
-    appendStringInfo(&sql,
-                     "SELECT log_index, term, op_type, payload::text, committed "
-                     "FROM partdist.raft_log WHERE group_id = %lld ORDER BY log_index",
-                     (long long) ctx->group_id);
-    ret = SPI_execute(sql.data, true, 0);
-    pfree(sql.data);
-    if (ret != SPI_OK_SELECT)
-    {
-        raft_persist_spi_end(spi_owned);
-        return;
-    }
+    uint64 base_u = 0, base_term_u = 0, last_u = 0, commit_u = 0;
+    uint64 expected_base_u, expected_base_term_u;
+    uint64 expected_last_u, expected_commit_u;
+    int64 base, base_term, last, commit, applied;
+    uint64 idx;
+    bool changed;
+    bool valid = true;
+    int64 recovered_plsn = 0;
+    RaftLogEntry *staged;
+    RaftJournalGuard guard;
+    RaftMembershipConfig genesis = {0};
+    RaftMembershipReplay replay;
+    RaftMembershipMachine recovered;
+    bool replay_data = ctx->group_id > RAFT_CONTROL_GROUP;
+    bool replay_control = ctx->group_id == RAFT_CONTROL_GROUP &&
+                          raft_membership_protocol_active(ctx->group_id);
+    bool replay_membership = replay_data || replay_control;
 
     SpinLockAcquire(&ctx->log->mutex);
-    for (i = 0; i < (int) SPI_processed; i++)
+    if (ctx->g->log_restored)
     {
-        HeapTuple     tup = SPI_tuptable->vals[i];
-        TupleDesc     desc = SPI_tuptable->tupdesc;
-        bool          isnull;
-        int64         idx;
-        int64         term;
-        char         *op;
-        char         *payload;
-        bool          committed;
-        RaftLogEntry *e;
-
-        idx = DatumGetInt64(SPI_getbinval(tup, desc, 1, &isnull));
-        term = DatumGetInt64(SPI_getbinval(tup, desc, 2, &isnull));
-        op = TextDatumGetCString(SPI_getbinval(tup, desc, 3, &isnull));
-        payload = TextDatumGetCString(SPI_getbinval(tup, desc, 4, &isnull));
-        committed = DatumGetBool(SPI_getbinval(tup, desc, 5, &isnull));
-
-        e = log_slot(ctx, idx);
-        e->index = idx;
-        e->term = term;
-        strlcpy(e->op_type, op, RAFT_OP_LEN);
-        strlcpy(e->payload, payload, RAFT_PAYLOAD_MAX);
-
-        if (idx > ctx->log->last_log_index)
-            ctx->log->last_log_index = idx;
-        if (committed && idx > ctx->log->commit_index)
-            ctx->log->commit_index = idx;
-
-        pfree(op);
-        pfree(payload);
+        SpinLockRelease(&ctx->log->mutex);
+        return true;
     }
-    /*
-     * 如果 SQL 日志被重建或清空，但 hardstate 文件仍保留旧 commit_index，
-     * 不能让 last_applied 越过真实日志末端，否则新日志会永远跳过 apply。
-     */
-    if (ctx->log->commit_index > ctx->log->last_log_index)
-    {
-        ctx->log->commit_index = ctx->log->last_log_index;
-        clamped_hardstate = true;
-    }
-    if (ctx->log->last_applied > ctx->log->commit_index)
-        ctx->log->last_applied = ctx->log->commit_index;
-
-    /*
-     * 这里**不能**再无条件 last_applied = commit_index。
-     *
-     * 原逻辑假定"元数据表也是持久的，重放没必要"。对控制面成立，对数据面不成立：
-     * 崩溃时"已提交但未 apply"的条目重启后会被直接跳过而非重放，物理回放下就是
-     * 堆表永久分叉且无任何告警。last_applied 现在随 hardstate 持久化（v2），
-     * 由 restore_hard_state_if_needed() 恢复，这里只做不越界的钳制。
-     */
-    if (ctx->log->last_applied > ctx->log->commit_index)
-        ctx->log->last_applied = ctx->log->commit_index;
-    /* 压缩基点之前的条目已不存在，游标不能落在它之下（否则 apply 取不到条目） */
-    if (ctx->log->last_log_index < ctx->log->base_index)
-        ctx->log->last_log_index = ctx->log->base_index;
-    if (ctx->log->commit_index < ctx->log->base_index)
-        ctx->log->commit_index = ctx->log->base_index;
-    if (ctx->log->last_applied < ctx->log->base_index)
-        ctx->log->last_applied = ctx->log->base_index;
+    base = ctx->log->base_index;
+    base_term = ctx->log->base_term;
+    last = ctx->log->last_log_index;
+    commit = ctx->log->commit_index;
+    applied = ctx->log->last_applied;
     SpinLockRelease(&ctx->log->mutex);
 
-    ctx->g->log_restored = true;
-    raft_persist_spi_end(spi_owned);
-    if (clamped_hardstate)
-        persist_hard_state_unlocked(ctx);
+    /* A caller's uncommitted SQL rows cannot establish voter history. */
+    if (TransactionIdIsValid(GetTopTransactionIdIfAny()))
+        return false;
+    if (replay_data && !data_group_replay_genesis(ctx, &genesis))
+        return false;           /* missing proof may be rebuilt and retried */
+    if (replay_control)
+    {
+        int i;
+
+        if (!refresh_control_genesis())
+            return false;
+        memcpy(genesis.identity.cluster_uuid, control_cluster_uuid, sizeof(genesis.identity.cluster_uuid));
+        genesis.identity.group_id = RAFT_CONTROL_GROUP;
+        genesis.identity.group_generation = 1;
+        genesis.phase = RAFT_MEMBERSHIP_STABLE;
+        genesis.old_count = (uint16) control_genesis_count;
+        for (i = 0; i < control_genesis_count; i++)
+            genesis.old_voters[i] = (uint32) control_genesis[i];
+    }
+    staged = palloc0(sizeof(RaftLogEntry) * RAFT_LOG_CAPACITY);
+    if (!raft_journal_open(ctx, &guard))
+    {
+        pfree(staged);
+        return false;
+    }
+    changed = rdl_base_index(guard.journal, &base_u, &base_term_u) != 0 ||
+              rdl_last_index(guard.journal, &last_u) != 0 ||
+              rdl_commit_index(guard.journal, &commit_u) != 0 ||
+              base_u > PG_INT64_MAX || base_term_u > PG_INT64_MAX ||
+              last_u > PG_INT64_MAX || commit_u > PG_INT64_MAX ||
+              base_u != (uint64) base || base_term_u != (uint64) base_term ||
+              commit_u < (uint64) commit || last_u < commit_u ||
+              (uint64) applied > commit_u;
+    if (changed)
+    {
+        raft_journal_close(&guard);
+        elog(WARNING, "pg_raft: group %lld journal/hardstate cursor mismatch "
+             "(hardstate base=%lld commit=%lld applied=%lld; journal base=%llu last=%llu commit=%llu)",
+             (long long) ctx->group_id, (long long) base, (long long) commit,
+             (long long) applied, (unsigned long long) base_u,
+             (unsigned long long) last_u, (unsigned long long) commit_u);
+        raft_hardstate_fail(ctx);
+        pfree(staged);
+        return false;
+    }
+    expected_base_u = base_u;
+    expected_base_term_u = base_term_u;
+    expected_last_u = last_u;
+    expected_commit_u = commit_u;
+    if (replay_membership && base_u > 0)
+    {
+        /* A compacted group needs verified snapshot-config recovery; data
+         * groups additionally require a physical baseline proof. */
+        raft_journal_close(&guard);
+        raft_hardstate_fail(ctx);
+        pfree(staged);
+        return false;
+    }
+    if (replay_membership &&
+        (replay_data ? raft_membership_replay_begin(&replay, &genesis, last_u, commit_u) :
+                       raft_membership_replay_begin_control(&replay, &genesis, last_u, commit_u)) < 0)
+    {
+        raft_journal_close(&guard);
+        raft_hardstate_fail(ctx);
+        pfree(staged);
+        return false;
+    }
+    PG_TRY();
+    {
+        for (idx = (uint64) base + 1; idx <= last_u; idx++)
+        {
+            RaftLogEntry e;
+            uint64 entry_term;
+            const void *entry_bytes;
+            size_t entry_len;
+            char *rdl_hex = NULL;
+
+            if (rdl_get(guard.journal, idx, &entry_term, &entry_bytes,
+                        &entry_len) != 0 ||
+                !raft_journal_decode(idx, entry_term, entry_bytes,
+                                     entry_len, &e, &rdl_hex))
+            {
+                valid = false;
+                break;
+            }
+            if (replay_membership &&
+                raft_membership_replay_entry(&replay, idx, entry_term,
+                    strcmp(e.op_type, RAFT_OP_CONFIG) == 0 ? e.payload : NULL) < 0)
+            {
+                /* Legacy/noncanonical CONFIG, a gap, term regression, or an
+                 * invalid membership transition cannot establish authority. */
+                elog(WARNING, "pg_raft: group %lld invalid membership history at journal index %llu",
+                     (long long) ctx->group_id, (unsigned long long) idx);
+                valid = false;
+            }
+            else if (!replay_membership && strcmp(e.op_type, RAFT_OP_CONFIG) == 0)
+                valid = false; /* control reconfiguration remains unsupported */
+            else if (strcmp(e.op_type, RAFT_OP_PARWAL) == 0)
+            {
+                int64 plsn = entry_partition_lsn(e.payload);
+
+                /* The RDL handle owns a group LWLock. Copy the exact entry,
+                 * then release that lock before any SPI or physical file
+                 * sync. The outer transition lock serializes append/truncate
+                 * and commit while recovery is in flight. Reopen and verify
+                 * the same identity and cursors before publishing the ring. */
+                raft_journal_close(&guard);
+                valid = ctx->group_id > RAFT_CONTROL_GROUP &&
+                        recovered_plsn < PG_INT64_MAX && plsn == recovered_plsn + 1 &&
+                        rdl_hex != NULL &&
+                        data_entry_verify_and_fence_on_error(ctx, e.payload,
+                                                             rdl_hex);
+                if (valid)
+                    recovered_plsn = plsn;
+                if (!valid || !raft_journal_open(ctx, &guard))
+                {
+                    valid = false;
+                    pfree(rdl_hex);
+                    break;
+                }
+            }
+            if (rdl_hex != NULL)
+                pfree(rdl_hex);
+            if (!valid)
+                break;
+            staged[(idx - 1) % RAFT_LOG_CAPACITY] = e;
+        }
+    }
+    PG_FINALLY();
+    {
+        raft_journal_close(&guard);
+    }
+    PG_END_TRY();
+    if (valid && replay_membership && raft_membership_replay_finish(&replay, &recovered) < 0)
+        valid = false;
+    if (valid && replay_data)
+    {
+        DataConflictIntent intent;
+        int64 checked_plsn = -1;
+        int64 physical_max = -1;
+
+        valid = data_group_verify_rdl_physical(ctx, (int64) last_u,
+                                               &checked_plsn, &physical_max) &&
+                checked_plsn == recovered_plsn &&
+                data_group_conflict_intent(ctx, &intent);
+        /* Without a staged conflict, a physical record beyond the exact
+         * RDL prefix has no authoritative descriptor. It may have reached
+         * heap replay before a crash, so refuse voter recovery rather than
+         * silently treating that byte as a future Raft entry. */
+        if (valid && !intent.pending && physical_max != recovered_plsn)
+            valid = false;
+    }
+    if (valid && replay_data &&
+        !data_group_reconcile_pending_conflict(ctx, (int64) last_u,
+                                                (int64) commit_u, applied,
+                                                recovered_plsn))
+        valid = false;
+    if (!valid)
+    {
+        raft_hardstate_fail(ctx);
+        pfree(staged);
+        return false;
+    }
+
+    /* No published recovery after a concurrent or externally changed RDL.
+     * Cooperative writers are held by the transition lock; this also checks
+     * each reopen after copying ParWAL bytes out of the journal lock. */
+    if (!raft_journal_open(ctx, &guard))
+    {
+        pfree(staged);
+        return false;
+    }
+    changed = rdl_base_index(guard.journal, &base_u, &base_term_u) != 0 ||
+              rdl_last_index(guard.journal, &last_u) != 0 ||
+              rdl_commit_index(guard.journal, &commit_u) != 0 ||
+              base_u != expected_base_u ||
+              base_term_u != expected_base_term_u ||
+              last_u != expected_last_u || commit_u != expected_commit_u;
+    raft_journal_close(&guard);
+    if (changed)
+    {
+        raft_hardstate_fail(ctx);
+        pfree(staged);
+        return false;
+    }
+
+    /* Do not overwrite a concurrent publication. */
+    SpinLockAcquire(&ctx->log->mutex);
+    changed = ctx->g->log_restored ||
+              ctx->log->base_index != base || ctx->log->base_term != base_term ||
+              ctx->log->last_log_index != last || ctx->log->commit_index != commit ||
+              ctx->log->last_applied != applied;
+    if (!changed)
+    {
+        memcpy(ctx->log->ring, staged, sizeof(RaftLogEntry) * RAFT_LOG_CAPACITY);
+        ctx->log->mutation_epoch++;
+        ctx->log->last_log_index = (int64) last_u;
+        ctx->log->commit_index = (int64) commit_u;
+        ctx->log->last_applied = Max(Min(applied, ctx->log->commit_index), base);
+        if (replay_membership)
+        {
+            ctx->g->recovered_membership = recovered;
+            ctx->g->membership_replayed_epoch = ctx->log->mutation_epoch;
+            ctx->g->membership_replayed = true;
+        }
+        ctx->g->log_restored = true;
+    }
+    SpinLockRelease(&ctx->log->mutex);
+    pfree(staged);
+    return !changed;
+}
+
+/* A backend can reenter through SPI hooks; do not wait on its own LWLock. */
+static bool raft_log_restore_active = false;
+
+static bool
+raft_log_is_restored(RaftGroupCtx *ctx)
+{
+    bool restored;
+
+    SpinLockAcquire(&ctx->log->mutex);
+    restored = ctx->g->log_restored;
+    SpinLockRelease(&ctx->log->mutex);
+    return restored;
+}
+
+static bool
+restore_persistent_log_if_needed(RaftGroupCtx *ctx)
+{
+    LOCKTAG lock;
+    LOCKTAG transition;
+    volatile bool restored = false;
+    volatile bool restore_lock_held = false;
+    bool live;
+
+    if (ctx->group_id == RAFT_CONTROL_GROUP && !control_rli_ready)
+        return false;
+    if (raft_log_is_restored(ctx))
+        return true;
+    if (raft_log_restore_active)
+        return false;
+    /* All journal mutations take this lock before the journal LWLock. It
+     * lets restore release the journal LWLock during ParWAL SPI and fsync
+     * without racing a new suffix or conflicting truncation. */
+    transition = raft_transition_lock(ctx);
+    raft_transition_acquire(&transition);
+    lock = raft_group_advisory_lock(ctx, 0x5247);
+    PG_TRY();
+    {
+        raft_transition_acquire(&lock);
+        restore_lock_held = true;
+        raft_log_restore_active = true;
+        SpinLockAcquire(&RaftGroups->mutex);
+        live = ctx->g->in_use && ctx->g->group_id == ctx->group_id;
+        SpinLockRelease(&RaftGroups->mutex);
+        if (live)
+            restored = restore_persistent_log_under_lock(ctx);
+    }
+    PG_FINALLY();
+    {
+        raft_log_restore_active = false;
+        if (restore_lock_held)
+            raft_transition_release(&lock);
+        raft_transition_release(&transition);
+    }
+    PG_END_TRY();
+    return restored;
 }
 
 /*
@@ -3214,9 +6481,8 @@ restore_persistent_log_if_needed(RaftGroupCtx *ctx)
  * 无任何告警**。实测九个节点全部卡在同一个 index 上，而 commit_index 照常
  * 前进；有了日志压缩之后更糟——压缩点也跟着不动，节点既追不上也压不了。
  *
- * 处置与 apply_one_entry 的既有语义对齐：控制面"元数据表持久、跳过安全"，
- * 抛错按跳过处理（游标照常推进，只记 WARNING）；数据面漏一条 redo 就是分叉，
- * 抛错按失败处理（游标不推进，下一轮重试），但**旗一定清掉**。
+ * 失败时回滚本次应用的子事务，保留游标并释放认领，下一轮重试。
+ * 控制面登记同样不能丢失，超时不再把失败转为已应用。
  */
 static bool
 apply_one_entry_guarded(RaftGroupCtx *ctx, const RaftLogEntry *e)
@@ -3224,6 +6490,17 @@ apply_one_entry_guarded(RaftGroupCtx *ctx, const RaftLogEntry *e)
     MemoryContext oldcxt = CurrentMemoryContext;
     ResourceOwner oldowner = CurrentResourceOwner;
     bool          ok;
+
+    /* Do not let the control-group retry timeout skip an unsupported CONFIG,
+     * and do not persist one for data groups. A pre-existing unapplied entry
+     * needs an explicit recovery procedure; later entries must wait. */
+    if (strcmp(e->op_type, RAFT_OP_CONFIG) == 0 &&
+        !raft_membership_protocol_active(ctx->group_id))
+    {
+        elog(WARNING, "pg_raft: group %lld has an unapplied membership change; reconfiguration is disabled",
+             (long long) ctx->group_id);
+        return false;
+    }
 
     BeginInternalSubTransaction(NULL);
     PG_TRY();
@@ -3256,10 +6533,8 @@ apply_one_entry_guarded(RaftGroupCtx *ctx, const RaftLogEntry *e)
         MemoryContextSwitchTo(oldcxt);
         CurrentResourceOwner = oldowner;
 
-        /*
-         * ★ P7-N37：控制面不再"一错就跳过"。同一条目先重试，连续失败超过
-         * RAFT_CTRL_APPLY_RETRY_MS 才跳过。
-         */
+        /* Count repeated failures for diagnosis; elapsed time is never
+         * evidence that the state-machine operation succeeded. */
         if (ctx->group_id == RAFT_CONTROL_GROUP)
         {
             TimestampTz now = GetCurrentTimestamp();
@@ -3278,22 +6553,12 @@ apply_one_entry_guarded(RaftGroupCtx *ctx, const RaftLogEntry *e)
             TimestampDifference(ctx->log->ctrl_fail_since, now, &secs, &usecs);
             SpinLockRelease(&ctx->log->mutex);
 
-            ok = (secs * 1000 + usecs / 1000 >= RAFT_CTRL_APPLY_RETRY_MS);
+            ok = false;
             elog(WARNING,
-                 "pg_raft: group 0 的条目 %lld(%s) apply 抛错：%s —— %s"
+                 "pg_raft: group 0 的条目 %lld(%s) apply 抛错：%s —— 保留游标，下轮重试"
                  "（第 %d 次，已持续 %ld s，P7-N37）",
                  (long long) e->index, e->op_type, edata->message,
-                 ok ? "重试已超时，按既有语义跳过（本节点将永久错过这条登记）"
-                    : "保留游标，下轮重试",
                  tries, secs);
-            if (ok)
-            {
-                SpinLockAcquire(&ctx->log->mutex);
-                ctx->log->ctrl_fail_index = 0;
-                ctx->log->ctrl_fail_count = 0;
-                ctx->log->ctrl_fail_since = 0;
-                SpinLockRelease(&ctx->log->mutex);
-            }
         }
         else
         {
@@ -3328,67 +6593,117 @@ raft_apply_claim_release_on_exit(int code, Datum arg)
 
     if (RaftGroups == NULL)
         return;
+    SpinLockAcquire(&RaftGroups->mutex);
 
     for (i = 0; i < RAFT_MAX_GROUPS; i++)
     {
         RaftGroupState *g = &RaftGroups->groups[i];
 
-        if (!g->in_use)
+        if (!raft_group_slot_visible(g))
             continue;
         SpinLockAcquire(&g->log.mutex);
         if (g->log.apply_owner_pid == MyProcPid)
             g->log.apply_owner_pid = 0;
         SpinLockRelease(&g->log.mutex);
     }
+    SpinLockRelease(&RaftGroups->mutex);
 }
 
 static bool apply_exit_cb_registered = false;
 
-/*
- * ★ P7-N29（2026-09-19）：控制面 apply 的游标跟着事务走。
- *
- * 控制面条目在 apply_one_entry_guarded 的**子事务**里写元数据表（partition_map 等），
- * 子事务提交进的是**外层事务** —— 通常是承载这次 AppendEntries / 上报的 RPC 会话事务。
- * 而 last_applied 推进的是共享内存、并立刻落 hardstate 文件，都不随事务回滚。外层事务
- * 后来一 ERROR / 客户端断连 FATAL（实测：apply 里的主权交接广播等复制认领位 60 s，RPC
- * 客户端早已超时断开，`FATAL: connection to client lost`），这次调用里 apply 过的条目的
- * 元数据修改全部撤销，游标却已越过它们，永不重放 ⇒ 该节点的 partition_map 与日志永久分叉
- * （worker3 读到的"上一条登记"停在 term 2，连带把 P7-N27 的首版修法带偏）。
- *
- * 做法：本事务第一次推进控制面游标时记下推进前的值与事务嵌套层；事务（或记录层及以上的
- * 子事务）回滚时把游标退回去并重写 hardstate，让这些条目下次重新 apply。控制面 apply
- * 按设计幂等（元数据表 UPSERT + 任期栅栏，见 apply_one_entry 的注释），重放无副作用之虞。
- */
-static int64 ctrl_xact_applied_from = -1;   /* -1 = 本事务未推进过控制面游标 */
+/* Control SQL effects belong to the surrounding PG transaction. Keep one
+ * apply claim until that transaction commits, aborts or prepares; publish
+ * the cursor only after COMMIT. A prepared transaction has no final outcome,
+ * so release the claim without advancing and replay idempotently later. */
+static int64 ctrl_xact_applied_from = -1;
+static int64 ctrl_xact_applied_upto = -1;
 static int64 ctrl_pending_base_idx = -1;    /* P7-N59：本事务里做了压缩、待提交后推进的基点 */
 static int64 ctrl_pending_base_term = 0;
 static int   ctrl_xact_nest_level = 0;
 static bool  ctrl_xact_cb_registered = false;
+static bool  ctrl_autocommit_apply = false;
 
 static void
-ctrl_apply_rewind(const char *why)
+ctrl_apply_finish(bool committed)
 {
     RaftGroupCtx ctx;
     int64        from = ctrl_xact_applied_from;
-    int64        cur;
+    int64        upto = ctrl_xact_applied_upto;
+    bool         advanced = false;
+    bool         invalid = false;
+    volatile bool wal_durable = true;
+    volatile bool admission = true;
 
     ctrl_xact_applied_from = -1;
+    ctrl_xact_applied_upto = -1;
     if (from < 0 || RaftGroups == NULL || !raft_group_ctx(RAFT_CONTROL_GROUP, &ctx))
         return;
 
+    if (committed)
+    {
+        /* The ordinary COMMIT may use synchronous_commit=off. Flush the PG
+         * commit record before making a cursor visible to any other backend
+         * or independent hardstate writer. RecordTransactionCommit has set
+         * XactLastCommitEnd before XACT_EVENT_COMMIT. A read-only apply may
+         * have no new record; its previous commit end (if any) is harmless.
+         * GetXLogInsertRecPtr is a NEXT-record address: at a page boundary it
+         * skips the next page header, beyond all completed WAL records. */
+        PG_TRY();
+        {
+            admission = refresh_control_genesis();
+            if (admission && !XLogRecPtrIsInvalid(XactLastCommitEnd))
+                XLogFlush(XactLastCommitEnd);
+        }
+        PG_CATCH();
+        {
+            FlushErrorState();
+            wal_durable = false;
+        }
+        PG_END_TRY();
+        if (!admission)
+            committed = false;
+        if (!wal_durable)
+        {
+            committed = false;
+            invalid = true;
+        }
+    }
     SpinLockAcquire(&ctx.log->mutex);
-    cur = ctx.log->last_applied;
-    if (cur > from)
-        ctx.log->last_applied = from;
+    if (ctx.log->apply_owner_pid != MyProcPid || upto != from + 1 ||
+        ctx.log->last_applied != from || ctx.log->commit_index < upto)
+        invalid = invalid || committed;
+    else if (committed)
+    {
+        ctx.log->last_applied = upto;
+        advanced = true;
+    }
+    if (ctx.log->apply_owner_pid == MyProcPid)
+        ctx.log->apply_owner_pid = 0;
     SpinLockRelease(&ctx.log->mutex);
 
-    if (cur > from)
+    if (invalid)
     {
-        persist_hard_state_unlocked(&ctx);
-        elog(WARNING,
-             "pg_raft: 承载控制面 apply 的%s回滚，apply 游标从 %lld 退回 %lld，"
-             "这些条目将重新 apply（P7-N29：否则元数据被撤销而游标不退，永久分叉）",
-             why, (long long) cur, (long long) from);
+        if (!wal_durable)
+            elog(WARNING, "pg_raft: control SQL commit WAL could not be flushed; apply cursor retained, group fenced");
+        else
+            elog(WARNING, "pg_raft: committed control apply lost its ownership or cursor boundary; fencing");
+        raft_hardstate_fail(&ctx);
+    }
+    else if (advanced)
+    {
+        /* SQL COMMIT has already occurred. Never rethrow an I/O/error from a
+         * post-commit callback; fence the group and replay after recovery. */
+        PG_TRY();
+        {
+            (void) persist_hard_state_unlocked(&ctx);
+        }
+        PG_CATCH();
+        {
+            FlushErrorState();
+            raft_hardstate_fail(&ctx);
+            elog(WARNING, "pg_raft: could not persist committed control apply cursor; group fenced");
+        }
+        PG_END_TRY();
     }
 }
 
@@ -3400,13 +6715,12 @@ ctrl_apply_xact_cb(XactEvent event, void *arg)
     {
         case XACT_EVENT_ABORT:
         case XACT_EVENT_PARALLEL_ABORT:
-            ctrl_apply_rewind("事务");
+            ctrl_apply_finish(false);
             ctrl_pending_base_idx = -1;     /* P7-N59：快照行与删行都回滚了，基点不动 */
             break;
         case XACT_EVENT_COMMIT:
         case XACT_EVENT_PARALLEL_COMMIT:
-        case XACT_EVENT_PREPARE:
-            ctrl_xact_applied_from = -1;
+            ctrl_apply_finish(true);
             if (ctrl_pending_base_idx > 0 && RaftGroups != NULL)
             {
                 RaftGroupCtx bctx;
@@ -3418,11 +6732,19 @@ ctrl_apply_xact_cb(XactEvent event, void *arg)
                     {
                         bctx.log->base_index = ctrl_pending_base_idx;
                         bctx.log->base_term = ctrl_pending_base_term;
+                        bctx.log->mutation_epoch++;
                     }
                     SpinLockRelease(&bctx.log->mutex);
                     persist_hard_state_unlocked(&bctx);
                 }
             }
+            ctrl_pending_base_idx = -1;
+            break;
+        case XACT_EVENT_PREPARE:
+            /* The prepared transaction has no final SQL outcome yet. Release
+             * the claim without publishing; a later autocommit replay waits
+             * for its row locks, then replays after COMMIT/ROLLBACK PREPARED. */
+            ctrl_apply_finish(false);
             ctrl_pending_base_idx = -1;
             break;
         default:
@@ -3441,16 +6763,19 @@ ctrl_apply_subxact_cb(SubXactEvent event, SubTransactionId mySubid,
         return;
     if (event == SUBXACT_EVENT_ABORT_SUB &&
         GetCurrentTransactionNestLevel() <= ctrl_xact_nest_level)
-        ctrl_apply_rewind("子事务");
+        ctrl_apply_finish(false);
     else if (event == SUBXACT_EVENT_COMMIT_SUB &&
              GetCurrentTransactionNestLevel() == ctrl_xact_nest_level)
         ctrl_xact_nest_level--;     /* 效果并入父事务，从此跟父事务走 */
 }
 
 static void
-group_apply_pending(RaftGroupCtx *ctx)
+group_apply_pending_inner(RaftGroupCtx *ctx)
 {
     RaftLogEntry e;
+
+    if (!raft_hardstate_healthy(ctx))
+        return;
 
     /*
      * 注册要在**取任何自旋锁之前**做：before_shmem_exit 在回调表满时会
@@ -3468,24 +6793,11 @@ group_apply_pending(RaftGroupCtx *ctx)
         ctrl_xact_cb_registered = true;
     }
 
-    /*
-     * ★★★ 用户事务块里的 apply **照常做**（2026-08-13，#39 重放合并决策）。
-     *
-     * #39 存档原本在这里放了 IsTransactionBlock() 闸门：事务块 backend 只等
-     * 不 apply，apply 委托给"干净上下文"。但那次冻结恰好停在委托目标
-     * （bgworker apply）建成之前 —— BGW tick 没有 SPI 干不了，而
-     * pg_raft_catchup 是 leader→follower 的**补发**通道、不做本地 apply。
-     * 闸门落地而委托缺位的结果是 leader 的 apply 全靠自动提交语句偶发排空：
-     * r1 重放实测显式事务洪水下 applied 纹丝不动（last_log=127 commit=127
-     * applied=0，认领无人持有、apply 未报错），环满 → 背压等满 10s → 丢弃。
-     *
-     * 闸门当年要破的跨节点等待环——
-     *     组 X 的 apply ← prepared 事务 T1 持有的 follower_partition_map 行锁
-     *     T1 的 COMMIT PREPARED ← 其它参与者 prepare ← 组 X 的环有空位
-     * ——TX 期已由 in_txn_replication 外科式拆掉：事务内 apply 只跳过那条
-     * 撞锁的 UPSERT，游标照常推进（见 data_apply_advance），环不会被撑满，
-     * 行锁根本不进用户事务。故闸门撤除，保留 #39 的背压/认领/批量/计数。
-     */
+    /* Control apply effects must participate in a PostgreSQL transaction;
+     * its shared cursor is published only by that transaction's COMMIT callback. */
+    if (ctx->group_id == RAFT_CONTROL_GROUP &&
+        (!IsTransactionState() || !ctrl_autocommit_apply))
+        return;
 
     for (;;)
     {
@@ -3495,7 +6807,11 @@ group_apply_pending(RaftGroupCtx *ctx)
         DtxApplyItem dtx_items[RAFT_LOG_CAPACITY];
         int   ndtx;
         bool  applied_ok;
+        bool  deferred_control = false;
+        bool  invalid_control = false;
 
+        if (!raft_hardstate_healthy(ctx))
+            break;
         SpinLockAcquire(&ctx->log->mutex);
         if (ctx->log->last_applied >= ctx->log->commit_index)
         {
@@ -3513,52 +6829,39 @@ group_apply_pending(RaftGroupCtx *ctx)
         idx = ctx->log->last_applied + 1;
         if (!log_get_entry_locked(ctx, idx, &e))
         {
-            int64 oldest = 0;
-            bool  skipped = false;
+            uint64 epoch = ctx->log->mutation_epoch;
+            bool got;
 
-            /*
-             * 环里已没有这条：重启后 SQL 日志长于环容量时，restore 只能把最新
-             * RAFT_LOG_CAPACITY 条灌回环，恢复出的 last_applied 若低于环窗口，
-             * apply 会在这里永久卡死；容量检查（last_log_index - last_applied）
-             * 随之恒满，本节点从此拒收一切新条目——环满诚实拒绝(不再假 ack)后
-             * 这条链在回归里整体停摆过一次。控制面语义本就是"元数据表持久、
-             * 跳过安全"(见 apply_one_entry)，把游标快进到环内最老一条继续。
-             * 数据面不允许跳——漏一条 redo 就是堆表分叉，维持卡住等追平通道。
-             */
-            if (ctx->group_id == RAFT_CONTROL_GROUP)
-            {
-                RaftLogEntry probe;
-                int64        lo = ctx->log->last_log_index - RAFT_LOG_CAPACITY + 1;
-                int64        p;
-
-                /*
-                 * 环不一定是满的（节点的 SQL 日志可能只覆盖它在线期间收到的
-                 * 一段），不能按容量倒推窗口起点；在 [下一条, commit] 里向前
-                 * 扫描第一条真实存在的条目（至多 CAPACITY 次探测）。
-                 */
-                if (lo < idx + 1)
-                    lo = idx + 1;
-                for (p = lo; p <= ctx->log->commit_index; p++)
-                {
-                    if (log_get_entry_locked(ctx, p, &probe))
-                    {
-                        ctx->log->last_applied = p - 1;
-                        oldest = p;
-                        skipped = true;
-                        break;
-                    }
-                }
-            }
+            /* An entry leaving the ring is not evidence that it was applied.
+             * Read the actual descriptor outside the spinlock, and recheck
+             * the cursor/claim before using it. A missing row remains a gap. */
             SpinLockRelease(&ctx->log->mutex);
-            if (skipped)
+            got = log_get_entry_sql(ctx, idx, &e);
+            if (!got)
             {
-                elog(WARNING,
-                     "pg_raft: group 0 apply 游标 %lld 已滑出环窗口，快进到 %lld"
-                     "（被跳过的控制面条目已反映在持久化元数据表/快照中）",
-                     (long long) idx, (long long) oldest);
-                persist_hard_state_unlocked(ctx);
+                elog(WARNING, "pg_raft: group %lld cannot apply missing log index %lld",
+                     (long long) ctx->group_id, (long long) idx);
+                break;
+            }
+            SpinLockAcquire(&ctx->log->mutex);
+            if (ctx->log->mutation_epoch != epoch ||
+                ctx->log->last_applied + 1 != idx ||
+                ctx->log->commit_index < idx || ctx->log->apply_owner_pid != 0)
+            {
+                SpinLockRelease(&ctx->log->mutex);
                 continue;
             }
+        }
+
+        /* Data-group apply is batched and bypasses apply_one_entry_guarded. */
+        if (ctx->group_id != RAFT_CONTROL_GROUP &&
+            strcmp(e.op_type, RAFT_OP_CONFIG) == 0 &&
+            !raft_membership_protocol_active(ctx->group_id))
+        {
+            SpinLockRelease(&ctx->log->mutex);
+            elog(WARNING,
+                 "pg_raft: group %lld apply paused at unsupported membership change %lld",
+                 (long long) ctx->group_id, (long long) idx);
             break;
         }
         ctx->log->apply_owner_pid = MyProcPid;
@@ -3613,6 +6916,9 @@ group_apply_pending(RaftGroupCtx *ctx)
             for (p = idx + 1; p <= ctx->log->commit_index; p++)
             {
                 if (!log_get_entry_locked(ctx, p, &be))
+                    break;
+                if (strcmp(be.op_type, RAFT_OP_CONFIG) == 0 &&
+                    !raft_membership_protocol_active(ctx->group_id))
                     break;
                 if (strcmp(be.op_type, RAFT_OP_PARWAL) == 0)
                 {
@@ -3675,28 +6981,68 @@ group_apply_pending(RaftGroupCtx *ctx)
         PG_END_TRY();
 
         SpinLockAcquire(&ctx->log->mutex);
-        if (ctx->log->apply_owner_pid == MyProcPid)
-            ctx->log->apply_owner_pid = 0;
-        if (applied_ok && ctx->log->last_applied < batch_end)
+        if (ctx->group_id == RAFT_CONTROL_GROUP && applied_ok)
         {
-            /* P7-N29：记下本事务第一次推进前的控制面游标 */
-            if (ctx->group_id == RAFT_CONTROL_GROUP && ctrl_xact_applied_from < 0 &&
-                IsTransactionState())
+            if (ctx->log->apply_owner_pid != MyProcPid ||
+                ctrl_xact_applied_from >= 0 || batch_end != ctx->log->last_applied + 1)
+                invalid_control = true;
+            else
             {
                 ctrl_xact_applied_from = ctx->log->last_applied;
+                ctrl_xact_applied_upto = batch_end;
                 ctrl_xact_nest_level = GetCurrentTransactionNestLevel();
+                deferred_control = true;
             }
-            ctx->log->last_applied = batch_end;
         }
+        else if (applied_ok && ctx->log->last_applied < batch_end)
+            ctx->log->last_applied = batch_end;
+        if (!deferred_control && ctx->log->apply_owner_pid == MyProcPid)
+            ctx->log->apply_owner_pid = 0;
         SpinLockRelease(&ctx->log->mutex);
 
+        if (invalid_control)
+        {
+            raft_hardstate_fail(ctx);
+            break;
+        }
+        if (deferred_control)
+            break;  /* owner and cursor are finalized by the xact callback */
         if (!applied_ok)
             break;      /* 下一轮 tick 重试同一条 */
 
-        persist_hard_state_unlocked(ctx);
+        if (!persist_hard_state_unlocked(ctx))
+            break;
     }
 
     control_maybe_compact(ctx);
+}
+
+/* Data apply and staged physical conflict must not overlap. The advisory
+ * lock is session-reentrant when called from the AppendEntries transition;
+ * PG_FINALLY releases it on cancellation or any SQL error. Control apply has
+ * its own transaction/commit publication protocol. */
+static void
+group_apply_pending(RaftGroupCtx *ctx)
+{
+    LOCKTAG transition;
+
+    if (ctx->group_id == RAFT_CONTROL_GROUP)
+    {
+        group_apply_pending_inner(ctx);
+        return;
+    }
+    transition = raft_transition_lock(ctx);
+    raft_transition_acquire(&transition);
+    PG_TRY();
+    {
+        if (raft_admission_healthy(ctx))
+            group_apply_pending_inner(ctx);
+    }
+    PG_FINALLY();
+    {
+        raft_transition_release(&transition);
+    }
+    PG_END_TRY();
 }
 
 /*
@@ -3723,6 +7069,12 @@ control_maybe_compact(RaftGroupCtx *ctx)
     int64          applied;
     int64          base_idx;
     int64          keep_term = 0;
+
+    /* The legacy SQL snapshot has no voter configuration or independent
+     * journal event. Advancing the base would make recovered quorum history
+     * unverifiable. Retain the full durable suffix until the RSN1 snapshot
+     * protocol is wired to committed membership and tested. */
+    return;
 
     if (ctx->group_id != RAFT_CONTROL_GROUP)
         return;
@@ -3802,28 +7154,34 @@ control_maybe_compact(RaftGroupCtx *ctx)
          (long long) (applied - base_idx));
 }
 
-void
+bool
 pg_raft_consensus_apply_pending(void)
 {
     RaftGroupCtx ctx;
+    bool pending;
 
     if (!raft_control_ctx(&ctx))
-        return;
+        return false;
     /* client backend 路径：重启后先把文件/SQL 日志里的状态恢复进 shmem 再 apply */
     restore_hard_state_if_needed(&ctx);
-    restore_persistent_log_if_needed(&ctx);
-    group_apply_pending(&ctx);
-}
-
-static void
-advance_commit_index_locked(RaftGroupCtx *ctx, int64 leader_commit)
-{
-    int64 n = leader_commit;
-
-    if (n > ctx->log->last_log_index)
-        n = ctx->log->last_log_index;
-    if (n > ctx->log->commit_index)
-        ctx->log->commit_index = n;
+    if (!restore_persistent_log_if_needed(&ctx) || !raft_hardstate_healthy(&ctx))
+        return false;
+    /* Apply and commit one real state-machine entry before spending this
+     * statement's deadline on diagnostic repair. A prepared diagnostic row
+     * must not repeatedly roll back an otherwise successful control apply.
+     * The next maintenance pass repairs SQL after the apply gap is drained. */
+    SpinLockAcquire(&ctx.log->mutex);
+    pending = ctx.log->last_applied < ctx.log->commit_index;
+    SpinLockRelease(&ctx.log->mutex);
+    if (pending)
+    {
+        group_apply_pending(&ctx);
+        return true;
+    }
+    /* Every admitted replica repairs the projection after catching up. */
+    journal_projection_reconcile(&ctx);
+    journal_projection_trim_suffix(&ctx);
+    return true;
 }
 
 static void
@@ -3934,9 +7292,8 @@ raft_peers_append_only(const RaftPeer *old, int n_old, const RaftPeer *nw, int n
  * ★ P7-N102：pg_raft.peers 改为 SIGHUP 级，只允许在末尾追加节点（加节点不再整簇重启）。
  *
  * 为什么只许追加：① 复制游标（peer_next_index / peer_match_index）、对端连接、退避窗口都按
- * peers[] 的槽位下标存，已有节点的位置一变就对不上；② 控制面组 0 的成员就是这张表，一次只加
- * 一个节点时新旧两个多数派必然相交（5 个里的 3 个与 6 个里的 4 个至少共用一个），各节点
- * 先后 reload 的那几秒里不会出现两个互不相交的多数派 —— 与数据组的单节点成员变更同一道理。
+ * peers[] 的槽位下标存，已有节点的位置一变就对不上。peers 只是地址簿；控制组初始投票集由
+ * 持久 genesis manifest 确定，追加地址不改变多数派，也不能代替成员变更协议。
  * 一次加多个、删节点、改地址都拒绝（保留旧值，日志里说明原因）。
  */
 bool
@@ -3977,22 +7334,321 @@ pg_raft_peers_check_hook(char **newval, void **extra, GucSource source)
     return ok;
 }
 
+/* Load common node identity and the complete committed control identity
+ * ledger before any voter/peer admission. SQL projection is not consulted.
+ * Identity-changing operations remain fenced until their complete protocol
+ * and epoch synchronization are implemented. */
+static bool
+refresh_control_node_identity(void)
+{
+    RniGenesis certificate;
+    RniNodeLedger *candidate;
+    RniNodeIdentity local, persisted_local;
+    unsigned char local_cluster[16];
+    RdlIdentity journal_identity;
+    RaftGroupCtx ctx;
+    uint32 voters[RAFT_MAX_PEERS];
+    unsigned char encoded[RNI_CERT_MAX_BYTES];
+    size_t encoded_len;
+    uint64 commit, last, floor;
+    int i, state, result, saved;
+    bool bootstrap_id_changed = false;
+    char hardstate[MAXPGPATH], journal[MAXPGPATH];
+    struct stat st;
+
+    control_local_identity_state = 0;
+    memset(&control_local_identity, 0, sizeof(control_local_identity));
+    if (RaftGroups == NULL || !raft_control_ctx(&ctx))
+    {
+        errno = EAGAIN;
+        return false;
+    }
+    if (rni_genesis_read_file(DataDir, &certificate) < 0)
+        return false;
+    /* Never adopt a log-supplied incarnation solely because its node number
+     * and PostgreSQL system identifier match. The local pre-join credential
+     * survives restart independently, and is never reconstructed at boot. */
+    if (rni_local_read_file(DataDir, local_cluster, &persisted_local) < 0)
+        return false;
+    if (memcmp(local_cluster, control_cluster_uuid, 16) ||
+        persisted_local.node_id != (uint32) pg_raft_node_id ||
+        persisted_local.system_identifier != GetSystemIdentifier())
+    {
+        errno = EILSEQ;
+        return false;
+    }
+
+    for (i = 0; i < control_genesis_count; i++)
+        voters[i] = (uint32) control_genesis[i];
+    if (rni_genesis_check_bootstrap(&certificate, control_cluster_uuid,
+                                    voters, (size_t) control_genesis_count) < 0 ||
+        rni_genesis_encode(&certificate, encoded, sizeof(encoded), &encoded_len) < 0)
+        return false;
+    if (control_node_cert_len != 0 &&
+        (control_node_cert_len != encoded_len || memcmp(control_node_cert, encoded, encoded_len)))
+    {
+        errno = EILSEQ;
+        return false;
+    }
+    for (i = 0; i < (int) certificate.count; i++)
+        if (certificate.voters[i].node_id == (uint32) pg_raft_node_id &&
+            certificate.voters[i].system_identifier != GetSystemIdentifier())
+            bootstrap_id_changed = true;
+    /* A fresh PGDATA with a reused genesis voter ID may not create empty
+     * group-zero history. A controlled rejoin must first supply independently
+     * verified existing history/authorization; it cannot bootstrap as old. */
+    if (bootstrap_id_changed)
+    {
+        hard_state_path(&ctx, hardstate, sizeof(hardstate));
+        raft_journal_path(&ctx, journal, sizeof(journal));
+        if (lstat(hardstate, &st) != 0 || !S_ISREG(st.st_mode) ||
+            lstat(journal, &st) != 0 || !S_ISREG(st.st_mode))
+        {
+            elog(WARNING, "pg_raft: node ID %d belongs to a different PostgreSQL system identifier; existing control hardstate and journal are required for authorized rejoin",
+                 pg_raft_node_id);
+            errno = EILSEQ;
+            return false;
+        }
+    }
+    control_certificate_prechecked = true;
+    PG_TRY();
+    {
+        restore_hard_state_if_needed(&ctx);
+    }
+    PG_FINALLY();
+    {
+        control_certificate_prechecked = false;
+    }
+    PG_END_TRY();
+    if (!raft_hardstate_healthy(&ctx))
+    {
+        errno = EILSEQ;
+        return false;
+    }
+    SpinLockAcquire(&ctx.log->mutex);
+    floor = (uint64) ctx.log->commit_index;
+    SpinLockRelease(&ctx.log->mutex);
+    memset(&journal_identity, 0, sizeof(journal_identity));
+    memcpy(journal_identity.cluster_uuid, control_cluster_uuid, 16);
+    journal_identity.group = RAFT_CONTROL_GROUP;
+    journal_identity.generation = 1;
+    raft_journal_path(&ctx, journal, sizeof(journal));
+    candidate = malloc(sizeof(*candidate));
+    if (candidate == NULL)
+        return false;
+    LWLockAcquire(raft_journal_lock(&ctx), LW_EXCLUSIVE);
+    result = rni_ledger_recover_all(journal, &journal_identity, &certificate,
+                                    voters, (size_t) control_genesis_count,
+                                    floor, candidate, &commit, &last);
+    saved = errno;
+    LWLockRelease(raft_journal_lock(&ctx));
+    errno = saved;
+    if (result < 0)
+    {
+        free(candidate);
+        return false;
+    }
+    state = rni_ledger_lookup(candidate, (uint32) pg_raft_node_id, &local);
+    if (state < 0 || (state != 0 &&
+        (local.system_identifier != persisted_local.system_identifier ||
+         memcmp(local.incarnation, persisted_local.incarnation, 16))))
+    {
+        free(candidate);
+        elog(WARNING, "pg_raft: node ID %d does not match the PostgreSQL system identifier in the committed identity ledger",
+             pg_raft_node_id);
+        errno = EILSEQ;
+        return false;
+    }
+    if (control_node_ledger == NULL)
+        control_node_ledger = malloc(sizeof(*control_node_ledger));
+    if (control_node_ledger == NULL)
+    {
+        free(candidate);
+        return false;
+    }
+    *control_node_ledger = *candidate;
+    free(candidate);
+    control_node_genesis = certificate;
+    memcpy(control_node_cert, encoded, encoded_len);
+    control_node_cert_len = encoded_len;
+    control_local_identity = persisted_local;
+    control_local_identity_state = state;
+    return true;
+}
+
+/* The persisted genesis is loaded outside spinlocks. Once observed in this
+ * backend, a mismatch or I/O failure is sticky; use a restart and explicit
+ * recovery rather than changing quorum mid-election. Dynamic configurations
+ * are still fenced and must later replace this bootstrap-only path. */
+static bool
+refresh_control_genesis(void)
+{
+    unsigned char uuid[16];
+    int voters[RCI_MAX_BOOTSTRAP_VOTERS], n=0, i;
+    RliIdentity local_identity;
+
+    control_rli_ready = false;
+    control_certificate_prechecked = false;
+    if (control_genesis_failed)
+        return false;
+    if (!pg_raft_cluster_bootstrap(uuid,voters,&n) || n<=0 || n>RAFT_MAX_PEERS)
+        goto failed;
+    if (control_genesis_loaded)
+    {
+        if (n!=control_genesis_count || memcmp(uuid,control_cluster_uuid,sizeof(uuid)))
+            goto failed;
+        for (i=0;i<n;i++) if(voters[i]!=control_genesis[i]) goto failed;
+    }
+    else
+    {
+        memcpy(control_cluster_uuid,uuid,sizeof(uuid));
+        memcpy(control_genesis,voters,n*sizeof(voters[0]));
+        control_genesis_count=n;
+        control_genesis_loaded=true;
+    }
+    if (DataDir == NULL || pg_raft_node_id <= 0 || pg_raft_node_id >= PG_UINT16_MAX)
+        goto failed;
+    memset(&local_identity, 0, sizeof(local_identity));
+    local_identity.system_identifier = GetSystemIdentifier();
+    local_identity.node_id = (uint32) pg_raft_node_id;
+    memcpy(local_identity.cluster_uuid, uuid, sizeof(local_identity.cluster_uuid));
+    if (rli_validate_store(DataDir, &local_identity) != 0)
+    {
+        /* F_SETLK contention is temporary unavailability, not corruption.
+         * Missing, invalid or unreadable local history remains sticky. */
+        if (errno == EAGAIN)
+            return false;
+        elog(WARNING, "pg_raft: local incarnation store is untrusted; fencing control admission: %m");
+        goto failed;
+    }
+    if (!refresh_control_node_identity())
+    {
+        control_certificate_prechecked = false;
+        if (errno == EAGAIN || errno == ENOMEM)
+            return false;
+        elog(WARNING, "pg_raft: control node identity certificate or committed ledger is untrusted: %m");
+        goto failed;
+    }
+    control_rli_ready = true;
+    return true;
+failed:
+    control_genesis_failed=true;
+    return false;
+}
+
+/* Called under the shared registry mutex. Validate into a stack candidate
+ * before publishing, so conflict/capacity failures preserve every live slot.
+ * A stale backend may omit newer entries; it still receives the full binding.
+ * No I/O, allocation or error reporting is allowed while the mutex is held. */
+static bool
+raft_peer_book_merge(RaftPeer *book, int *count, const RaftPeer *incoming, int n)
+{
+    RaftPeer candidate[RAFT_MAX_PEERS];
+    int size = *count, i, j;
+
+    if (size < 0 || size > RAFT_MAX_PEERS || n < 0 || n > RAFT_MAX_PEERS)
+        return false;
+    memcpy(candidate, book, sizeof(RaftPeer) * size);
+    for (i = 0; i < n; i++)
+    {
+        bool found = false;
+        for (j = 0; j < size; j++)
+        {
+            if (candidate[j].node_id == incoming[i].node_id)
+            {
+                if (candidate[j].port != incoming[i].port ||
+                    strcmp(candidate[j].host, incoming[i].host))
+                    return false;
+                found = true;
+            }
+            else if (candidate[j].port == incoming[i].port &&
+                     !strcmp(candidate[j].host, incoming[i].host))
+                return false;
+        }
+        if (!found)
+        {
+            if (size == RAFT_MAX_PEERS)
+                return false;
+            candidate[size++] = incoming[i];
+        }
+    }
+    memcpy(book, candidate, sizeof(RaftPeer) * size);
+    *count = size;
+    return true;
+}
+
 static void
 parse_peers(void)
 {
     const char *src = (pg_raft_peers != NULL) ? pg_raft_peers : "";
     RaftPeer   *nw;
     int         n_new = 0;
+    bool        valid;
     char        why[256];
 
-    if (peers_parsed && peers_parsed_src != NULL && strcmp(src, peers_parsed_src) == 0)
-        return;
-
+    (void) refresh_control_genesis();
     nw = palloc(sizeof(RaftPeer) * RAFT_MAX_PEERS);
-    if (!raft_parse_peer_list(src, nw, &n_new, why, sizeof(why)) ||
-        (peers_parsed && !raft_peers_append_only(peers, n_peers, nw, n_new, why, sizeof(why))))
+    valid = raft_parse_peer_list(src, nw, &n_new, why, sizeof(why));
+    /* The immutable configured addresses seed discovery. New addresses come
+     * only from committed, identity-bound control records; none grants votes.
+     * Preserve existing process-local slots when requests commit in an order
+     * different from STAGING, because in-flight ACKs refer to those slots. */
+    if (valid && control_rli_ready && control_node_ledger != NULL)
     {
-        /* 检查钩子已经挡过；万一漏网（如直接改 shmem 外的变量），保留旧表，不让槽位错位 */
+        uint32 j;
+        for (j = 0; valid && j < control_node_ledger->node_count; j++)
+        {
+            const RniNodeLedgerEntry *node = &control_node_ledger->nodes[j];
+            int k;
+            bool found = false;
+            if (!node->port)
+                continue;
+            for (k = 0; k < n_new; k++)
+            {
+                if (nw[k].node_id == (int) node->identity.node_id)
+                {
+                    found = true;
+                    if (nw[k].port != (int) node->port || strcmp(nw[k].host, node->hostname))
+                        valid = false;
+                }
+                else if (nw[k].port == (int) node->port && !strcmp(nw[k].host, node->hostname))
+                    valid = false;
+            }
+            if (!found && valid)
+            {
+                if (n_new == RAFT_MAX_PEERS)
+                    valid = false;
+                else
+                {
+                    nw[n_new].node_id = (int) node->identity.node_id;
+                    nw[n_new].port = (int) node->port;
+                    strlcpy(nw[n_new].host, node->hostname, sizeof(nw[n_new].host));
+                    n_new++;
+                }
+            }
+        }
+        if (!valid)
+            strlcpy(why, "committed address conflicts with configured identity/endpoint or capacity", sizeof(why));
+    }
+    if (valid && RaftGroups != NULL)
+    {
+        SpinLockAcquire(&RaftGroups->mutex);
+        valid = raft_peer_book_merge(RaftGroups->addresses, &RaftGroups->address_count,
+                                     nw, n_new);
+        if (valid)
+        {
+            n_new = RaftGroups->address_count;
+            memcpy(nw, RaftGroups->addresses, sizeof(RaftPeer) * n_new);
+        }
+        SpinLockRelease(&RaftGroups->mutex);
+        if (!valid)
+            strlcpy(why, "address conflicts with a live shared peer slot or capacity", sizeof(why));
+    }
+    if (!valid)
+    {
+        /* Never use an ambiguous endpoint/slot as quorum evidence. */
+        control_genesis_failed = true;
+        control_rli_ready = false;
         if (!peers_parsed)
             n_peers = 0;
         elog(LOG, "pg_raft: 忽略新的 pg_raft.peers（%s），沿用原有 %d 个节点", why, n_peers);
@@ -4000,8 +7656,8 @@ parse_peers(void)
     else
     {
         if (peers_parsed && n_new > n_peers)
-            elog(LOG, "pg_raft: pg_raft.peers 新增 %d 个节点（%d → %d），控制面组多数派随之变为 %d",
-                 n_new - n_peers, n_peers, n_new, n_new / 2 + 1);
+            elog(LOG, "pg_raft: peer address book appended %d nodes (%d -> %d); control voters unchanged",
+                 n_new - n_peers, n_peers, n_new);
         memcpy(peers, nw, sizeof(RaftPeer) * n_new);
         n_peers = n_new;
     }
@@ -4011,6 +7667,167 @@ parse_peers(void)
         pfree(peers_parsed_src);
     peers_parsed_src = MemoryContextStrdup(TopMemoryContext, src);
     peers_parsed = true;
+}
+
+/* Peer hello is bound to this PostgreSQL backend, never to shared memory or a
+ * user transaction. Connections use shared superuser credentials today: this
+ * rejects accidental cross-cluster/genesis misrouting and source-ID mixups,
+ * but does not authenticate a malicious peer that can impersonate postgres. */
+static bool raft_peer_verified = false;
+static int raft_peer_sender = 0;
+static int raft_peer_target = 0;
+static Oid raft_peer_role = InvalidOid;
+static unsigned char raft_peer_cluster_uuid[16];
+static int raft_peer_genesis[RAFT_MAX_PEERS];
+static int raft_peer_genesis_count = 0;
+static RniNodeIdentity raft_peer_identity;
+static unsigned char raft_peer_node_cert[RNI_CERT_MAX_BYTES];
+static size_t raft_peer_node_cert_len = 0;
+
+static bool
+raft_peer_sender_is_configured(int sender)
+{
+    int i, matches=0;
+    if(sender<=0 || sender>=PG_UINT16_MAX || sender==pg_raft_node_id)
+        return false;
+    parse_peers();
+    for(i=0;i<n_peers;i++) if(peers[i].node_id==sender) matches++;
+    return matches==1;
+}
+
+/* Called before a remotely supplied term, leader or group is inspected by
+ * consensus. Re-read and compare the immutable local bootstrap certificate;
+ * backend verification is invalidated if role, node ID or genesis changed. */
+static bool
+raft_peer_allowed(int claimed_sender)
+{
+    if(!raft_peer_verified || !superuser() || GetUserId()!=raft_peer_role ||
+       claimed_sender!=raft_peer_sender || raft_peer_target!=pg_raft_node_id)
+        goto reject;
+    if (!refresh_control_genesis())
+        return false;
+    if (control_local_identity_state == RNI_RETIRED ||
+        !raft_peer_sender_is_configured(claimed_sender) || !control_rli_ready ||
+        control_node_ledger == NULL || control_node_cert_len != raft_peer_node_cert_len ||
+        memcmp(control_node_cert, raft_peer_node_cert, control_node_cert_len) ||
+        rni_ledger_state(control_node_ledger, &raft_peer_identity) != RNI_ACTIVE)
+        goto reject;
+    return true;
+reject:
+    raft_peer_verified=false;
+    raft_peer_sender=0;
+    raft_peer_node_cert_len=0;
+    return false;
+}
+
+/* Administrative read of exact, independently persisted identities. The
+ * absent state is expected for a newly prepared node. It may passively receive
+ * a prefix from a verified active sender, but cannot vote or send consensus
+ * RPCs. No SQL projection supplies identity. */
+Datum
+pg_raft_node_identity_status(PG_FUNCTION_ARGS)
+{
+    StringInfoData out;
+    char cluster[37], incarnation[37];
+    int i;
+    const char *state;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                        errmsg("pg_raft: node identity status requires superuser")));
+    if (!refresh_control_genesis())
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: persisted node identity or control history is unavailable"),
+                        errhint("Check node identity, common certificate, local history and control journal; do not regenerate missing history.")));
+    state = control_local_identity_state == RNI_ACTIVE ? "active" :
+            control_local_identity_state == RNI_STAGING ? "staging" :
+            control_local_identity_state == RNI_RETIRED ? "retired" : "not_admitted";
+    rci_format_uuid(control_cluster_uuid, cluster);
+    rci_format_uuid(control_local_identity.incarnation, incarnation);
+    initStringInfo(&out);
+    appendStringInfo(&out, "{\"cluster_uuid\":\"%s\",\"node_id\":%u,"
+                     "\"system_identifier\":\"%llu\",\"incarnation\":\"%s\","
+                     "\"state\":\"%s\",\"genesis\":[", cluster,
+                     control_local_identity.node_id,
+                     (unsigned long long) control_local_identity.system_identifier,
+                     incarnation, state);
+    for (i = 0; i < (int) control_node_genesis.count; i++)
+    {
+        const RniNodeIdentity *node = &control_node_genesis.voters[i];
+        rci_format_uuid(node->incarnation, incarnation);
+        appendStringInfo(&out, "%s{\"node_id\":%u,\"system_identifier\":\"%llu\","
+                         "\"incarnation\":\"%s\"}", i ? "," : "", node->node_id,
+                         (unsigned long long) node->system_identifier, incarnation);
+    }
+    appendStringInfoString(&out, "]}");
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(out.data)));
+}
+
+Datum
+pg_raft_peer_hello(PG_FUNCTION_ARGS)
+{
+    raft_peer_verified=false;
+    raft_peer_sender=raft_peer_target=raft_peer_genesis_count=0;
+    raft_peer_node_cert_len=0;
+    raft_peer_role=InvalidOid;
+    PG_RETURN_BOOL(false); /* legacy hello cannot prove a node incarnation */
+}
+
+Datum
+pg_raft_peer_hello_v2(PG_FUNCTION_ARGS)
+{
+    int n_in=0, i, sender, target, state;
+    ArrayType *input;
+    bytea *uuid, *certificate, *incarnation;
+    Datum *items;
+    bool *nulls;
+    char *sid_text, *end, local_incarnation[37], response[128];
+    unsigned long long sid;
+    RniNodeIdentity identity;
+
+    /* Null or failed hello revokes any earlier grant on this backend. */
+    raft_peer_verified=false;
+    raft_peer_sender=raft_peer_target=raft_peer_genesis_count=0;
+    raft_peer_node_cert_len=0;
+    raft_peer_role=InvalidOid;
+    if(!superuser() || PG_NARGS()!=7)
+        PG_RETURN_NULL();
+    for(i=0;i<7;i++) if(PG_ARGISNULL(i)) PG_RETURN_NULL();
+    uuid=PG_GETARG_BYTEA_PP(0); input=PG_GETARG_ARRAYTYPE_P(1);
+    sender=PG_GETARG_INT32(2); target=PG_GETARG_INT32(3);
+    certificate=PG_GETARG_BYTEA_PP(4); sid_text=text_to_cstring(PG_GETARG_TEXT_PP(5));
+    incarnation=PG_GETARG_BYTEA_PP(6);
+    if(!*sid_text || (*sid_text=='0' && sid_text[1])) PG_RETURN_NULL();
+    for(end=sid_text;*end;end++) if(*end<'0' || *end>'9') PG_RETURN_NULL();
+    errno=0;sid=strtoull(sid_text,&end,10);
+    if(errno || *end || !sid || target!=pg_raft_node_id ||
+       VARSIZE_ANY_EXHDR(uuid)!=16 || VARSIZE_ANY_EXHDR(incarnation)!=16 ||
+       ARR_NDIM(input)!=1 || ARR_LBOUND(input)[0]!=1 || ARR_ELEMTYPE(input)!=INT4OID ||
+       !refresh_control_genesis() || control_local_identity_state==RNI_RETIRED ||
+       !raft_peer_sender_is_configured(sender) || !control_rli_ready ||
+       control_node_ledger==NULL || VARSIZE_ANY_EXHDR(certificate)!=control_node_cert_len ||
+       memcmp(VARDATA_ANY(uuid),control_cluster_uuid,16) ||
+       memcmp(VARDATA_ANY(certificate),control_node_cert,control_node_cert_len))
+        PG_RETURN_NULL();
+    deconstruct_array(input,INT4OID,4,true,TYPALIGN_INT,&items,&nulls,&n_in);
+    if(n_in!=control_genesis_count) PG_RETURN_NULL();
+    for(i=0;i<n_in;i++)
+        if(nulls[i] || DatumGetInt32(items[i])!=control_genesis[i]) PG_RETURN_NULL();
+    state=rni_ledger_lookup(control_node_ledger,(uint32)sender,&identity);
+    if(state!=RNI_ACTIVE || identity.system_identifier!=(uint64)sid ||
+       memcmp(identity.incarnation,VARDATA_ANY(incarnation),16))
+        PG_RETURN_NULL();
+    memcpy(raft_peer_cluster_uuid,control_cluster_uuid,16);
+    memcpy(raft_peer_genesis,control_genesis,control_genesis_count*sizeof(control_genesis[0]));
+    memcpy(raft_peer_node_cert,control_node_cert,control_node_cert_len);
+    raft_peer_node_cert_len=control_node_cert_len;
+    raft_peer_identity=identity;
+    raft_peer_genesis_count=control_genesis_count;raft_peer_sender=sender;raft_peer_target=target;
+    raft_peer_role=GetUserId();raft_peer_verified=true;
+    rci_format_uuid(control_local_identity.incarnation,local_incarnation);
+    snprintf(response,sizeof(response),"%d:%llu:%s",pg_raft_node_id,
+             (unsigned long long)control_local_identity.system_identifier,local_incarnation);
+    PG_RETURN_TEXT_P(cstring_to_text(response));
 }
 
 /*
@@ -4038,6 +7855,54 @@ peer_in_group(RaftGroupCtx *ctx, int slot)
             if (ctx->g->committed_members[i] == peers[slot].node_id)
                 return true;
     return false;
+}
+
+static bool
+membership_config_has_replica(const RaftMembershipConfig *config, uint32 node)
+{
+    int i;
+
+    if (raft_membership_config_validate(config) < 0)
+        return false;
+    if (raft_membership_is_voter(config, node) == 1)
+        return true;
+    for (i = 0; i < config->learner_count; i++)
+        if (config->learners[i] == node)
+            return true;
+    return false;
+}
+
+/* Replication destinations include learners, which do not enter vote/ACK
+ * quorums. During a pending transition also reach prior committed members so
+ * they can receive the removal/final record. After final commit, local replica
+ * retirement still needs a separate durable protocol. Call without log mutex. */
+static bool
+peer_replication_target(RaftGroupCtx *ctx, int slot)
+{
+    RaftMembershipMachine machine;
+    bool known, target;
+    uint32 node = (uint32) peers[slot].node_id;
+
+    if (peers[slot].node_id == pg_raft_node_id)
+        return false;
+    if (ctx->group_id == RAFT_CONTROL_GROUP)
+    {
+        RniNodeIdentity identity;
+        int state = control_node_ledger == NULL ? 0 :
+                    rni_ledger_lookup(control_node_ledger, node, &identity);
+        return state == RNI_STAGING || state == RNI_ACTIVE;
+        /* Identity alone allows delivery, never a vote. Keep former voters
+         * receiving FINAL and subsequent control state until retirement. */
+    }
+    if (!raft_membership_protocol_active(ctx->group_id))
+        return peer_in_group(ctx, slot);
+    SpinLockAcquire(&ctx->log->mutex);
+    known = group_membership_machine_locked(ctx, &machine);
+    SpinLockRelease(&ctx->log->mutex);
+    target = known &&
+             (membership_config_has_replica(&machine.effective, node) ||
+              membership_config_has_replica(&machine.committed, node));
+    return target;
 }
 
 static void
@@ -4135,6 +8000,9 @@ peer_mark_result(RaftPeer *p, bool reachable)
  * 合并」的第一步：合并的是连接，报文仍按组发），连接坏掉时丢弃重建。
  */
 static PGconn *peer_conn[RAFT_MAX_PEERS];
+static RniNodeIdentity peer_conn_identity[RAFT_MAX_PEERS];
+static PGresult *pq_exec_params_bounded(PGconn *conn, const char *sql, int nparams,
+                                        const char *const *values);
 
 static void
 peer_conn_reset(int slot)
@@ -4146,6 +8014,24 @@ peer_conn_reset(int slot)
         PQfinish(peer_conn[slot]);
         peer_conn[slot] = NULL;
     }
+    memset(&peer_conn_identity[slot], 0, sizeof(peer_conn_identity[slot]));
+}
+
+static bool
+control_identity_equal(const RniNodeIdentity *a, const RniNodeIdentity *b)
+{
+    return a->node_id == b->node_id && a->system_identifier == b->system_identifier &&
+           memcmp(a->incarnation, b->incarnation, 16) == 0;
+}
+
+static bool
+control_identity_replication_target(int node, RniNodeIdentity *identity)
+{
+    int state;
+    if (control_node_ledger == NULL || node <= 0 || node >= PG_UINT16_MAX)
+        return false;
+    state = rni_ledger_lookup(control_node_ledger, (uint32) node, identity);
+    return state == RNI_ACTIVE || state == RNI_STAGING;
 }
 
 static PGconn *
@@ -4153,20 +8039,41 @@ peer_conn_get(RaftPeer *p)
 {
     int   slot = peer_slot_of(p);
     char  conninfo[512];
+    char  cluster_hex[33], sender[16], target[16], sid[32], incarnation_hex[33];
+    char  certificate_hex[2 * RNI_CERT_MAX_BYTES + 1], expected[128], target_incarnation[37];
+    unsigned char cluster[16];
+    int   voters[RCI_MAX_BOOTSTRAP_VOTERS], n=0, i;
+    StringInfoData genesis;
+    const char *values[7];
+    PGresult *res;
+    bool  verified;
+    RniNodeIdentity expected_target, refreshed_target;
 
     if (slot < 0 || slot >= RAFT_MAX_PEERS)
         return NULL;
 
+    /* The local immutable identity must still be valid even when the
+     * remote session was authenticated before it changed or disappeared. */
+    if (!refresh_control_genesis() || control_local_identity_state != RNI_ACTIVE ||
+        control_node_ledger == NULL ||
+        !control_identity_replication_target(p->node_id, &expected_target))
+    {
+        peer_conn_reset(slot);
+        return NULL;
+    }
+
     if (peer_conn[slot] != NULL)
     {
-        if (PQstatus(peer_conn[slot]) == CONNECTION_OK)
+        if (PQstatus(peer_conn[slot]) == CONNECTION_OK &&
+            control_identity_equal(&peer_conn_identity[slot], &expected_target))
             return peer_conn[slot];
         peer_conn_reset(slot);
     }
 
     snprintf(conninfo, sizeof(conninfo),
              "host=%s port=%d dbname=postgres user=postgres "
-             "connect_timeout=1 application_name=pg_raft_rpc",
+             "connect_timeout=1 application_name=pg_raft_rpc "
+             "options='-c synchronous_commit=on'",
              p->host, p->port);
 
     peer_conn[slot] = PQconnectdb(conninfo);
@@ -4175,6 +8082,48 @@ peer_conn_get(RaftPeer *p)
         peer_conn_reset(slot);
         return NULL;
     }
+    /* Bind a newly established connection to the complete cluster genesis.
+     * An old endpoint without hello support is rejected, not silently trusted.
+     * Identity and peer-number comparisons are not cryptographic peer auth. */
+    n=control_genesis_count;
+    memcpy(cluster,control_cluster_uuid,sizeof(cluster));
+    memcpy(voters,control_genesis,n*sizeof(voters[0]));
+    (void) hex_encode((const char *)cluster, sizeof(cluster), cluster_hex);
+    cluster_hex[32]='\0';
+    (void) hex_encode((const char *)control_node_cert, control_node_cert_len, certificate_hex);
+    certificate_hex[control_node_cert_len * 2]='\0';
+    (void) hex_encode((const char *)control_local_identity.incarnation, 16, incarnation_hex);
+    incarnation_hex[32]='\0';
+    initStringInfo(&genesis);
+    appendStringInfoChar(&genesis,'{');
+    for(i=0;i<n;i++) appendStringInfo(&genesis,"%s%d",i ? "," : "",voters[i]);
+    appendStringInfoChar(&genesis,'}');
+    snprintf(sender,sizeof(sender),"%d",pg_raft_node_id);
+    snprintf(target,sizeof(target),"%d",p->node_id);
+    snprintf(sid,sizeof(sid),"%llu",(unsigned long long)control_local_identity.system_identifier);
+    rci_format_uuid(expected_target.incarnation,target_incarnation);
+    snprintf(expected,sizeof(expected),"%u:%llu:%s",expected_target.node_id,
+             (unsigned long long)expected_target.system_identifier,target_incarnation);
+    values[0]=cluster_hex; values[1]=genesis.data; values[2]=sender; values[3]=target;
+    values[4]=certificate_hex;values[5]=sid;values[6]=incarnation_hex;
+    res=pq_exec_params_bounded(peer_conn[slot],
+         "SELECT partdist.pg_raft_peer_hello_v2(decode($1,'hex'),$2::integer[],$3::integer,$4::integer,"
+         "decode($5,'hex'),$6::text,decode($7,'hex'))",
+         7,values);
+    pfree(genesis.data);
+    verified=res!=NULL && PQresultStatus(res)==PGRES_TUPLES_OK && PQntuples(res)==1 &&
+             !PQgetisnull(res,0,0) && strcmp(PQgetvalue(res,0,0),expected)==0;
+    if(res) PQclear(res);
+    if (verified)
+        verified = refresh_control_genesis() && control_local_identity_state == RNI_ACTIVE &&
+                   control_identity_replication_target(p->node_id, &refreshed_target) &&
+                   control_identity_equal(&expected_target, &refreshed_target);
+    if(!verified)
+    {
+        peer_conn_reset(slot);
+        return NULL;
+    }
+    peer_conn_identity[slot] = expected_target;
     return peer_conn[slot];
 }
 
@@ -4230,22 +8179,46 @@ pq_result_bounded(PGconn *conn, TimestampTz start, int timeout_ms)
 {
     PGresult   *first;
     PGresult   *r;
+    ExecStatusType status;
 
     if (!pq_wait_ready_bounded(conn, start, timeout_ms))
         return NULL;
     first = PQgetResult(conn);
-    for (;;)                    /* 排空到 NULL；排空半途超时也作失败 */
+    if (first == NULL)
+        return NULL;
+
+    /* Every caller sends exactly one SELECT on a private autocommit RPC
+     * connection. COPY and pipeline states require a different protocol;
+     * trying to drain them as ordinary query results can hang or leave the
+     * connection unusable. Preserve a single ordinary error for diagnostics. */
+    status = PQresultStatus(first);
+    if (status != PGRES_TUPLES_OK && status != PGRES_FATAL_ERROR)
     {
-        if (!pq_wait_ready_bounded(conn, start, timeout_ms))
-        {
-            if (first)
-                PQclear(first);
-            return NULL;
-        }
-        r = PQgetResult(conn);
-        if (r == NULL)
-            break;
+        PQclear(first);
+        return NULL;
+    }
+
+    /* Wait for ReadyForQuery, not just the first successful SELECT result.
+     * Another result can contain a later failure (including at commit); it is
+     * never safe to return the first result as a successful Raft RPC. NULL
+     * tells every caller to discard this connection. */
+    if (!pq_wait_ready_bounded(conn, start, timeout_ms))
+    {
+        PQclear(first);
+        return NULL;
+    }
+    r = PQgetResult(conn);
+    if (r != NULL)
+    {
         PQclear(r);
+        PQclear(first);
+        return NULL;
+    }
+    if (PQstatus(conn) != CONNECTION_OK ||
+        PQtransactionStatus(conn) != PQTRANS_IDLE)
+    {
+        PQclear(first);
+        return NULL;
     }
     return first;
 }
@@ -4540,7 +8513,7 @@ send_install_snapshot(RaftGroupCtx *ctx, RaftPeer *p, int64 term, int64 base_idx
         return true;            /* 已降级，本轮到此为止 */
     }
 
-    if (ok_flag)
+    if (ok_flag && rt == term)
     {
         int   slot = peer_slot_of(p);
         int64 installed;
@@ -4556,12 +8529,8 @@ send_install_snapshot(RaftGroupCtx *ctx, RaftPeer *p, int64 term, int64 base_idx
         if (installed < base_idx)
             installed = base_idx;
 
-        SpinLockAcquire(&ctx->log->mutex);
-        if (ctx->log->peer_match_index[slot] < installed)
-            ctx->log->peer_match_index[slot] = installed;
-        if (ctx->log->peer_next_index[slot] < installed + 1)
-            ctx->log->peer_next_index[slot] = installed + 1;
-        SpinLockRelease(&ctx->log->mutex);
+        if (!raft_record_peer_match(ctx, slot, term, installed, true))
+            return false;
         elog(LOG, "pg_raft: 已向 node %d 安装组 0 快照（last_included_index=%lld）",
              p->node_id, (long long) installed);
         return true;
@@ -4629,25 +8598,35 @@ send_append_entries_rpc(RaftGroupCtx *ctx, RaftPeer *p, int64 term, int leader_i
 static void
 step_down_if_higher(RaftGroupCtx *ctx, int64 their_term)
 {
-    bool need_persist = false;
+    volatile bool need_persist = false;
+    LOCKTAG outer_lock = raft_transition_lock(ctx);
 
-    SpinLockAcquire(&ctx->cons->mutex);
-    if (their_term > ctx->cons->current_term)
+    raft_transition_acquire(&outer_lock);
+    PG_TRY();
     {
-        ctx->cons->current_term = their_term;
-        ctx->cons->state = RAFT_FOLLOWER;
-        ctx->cons->voted_for = 0;
-        ctx->cons->leader_id = 0;
-        SpinLockAcquire(&ctx->log->mutex);
-        ctx->log->repl_inited = false;
-        SpinLockRelease(&ctx->log->mutex);
-        reset_election_deadline_locked(ctx);
-        need_persist = true;
+        SpinLockAcquire(&ctx->cons->mutex);
+        if (their_term > ctx->cons->current_term)
+        {
+            ctx->cons->current_term = their_term;
+            ctx->cons->state = RAFT_FOLLOWER;
+            ctx->cons->voted_for = 0;
+            ctx->cons->leader_id = 0;
+            SpinLockAcquire(&ctx->log->mutex);
+            ctx->log->repl_inited = false;
+            SpinLockRelease(&ctx->log->mutex);
+            reset_election_deadline_locked(ctx);
+            need_persist = true;
+        }
+        SpinLockRelease(&ctx->cons->mutex);
+        /* A same-term RPC must not observe a term before hardstate fsync. */
+        if (need_persist)
+            (void) persist_hard_state_unlocked(ctx);
     }
-    SpinLockRelease(&ctx->cons->mutex);
-
-    if (need_persist)
-        persist_hard_state_unlocked(ctx);
+    PG_FINALLY();
+    {
+        raft_transition_release(&outer_lock);
+    }
+    PG_END_TRY();
 }
 
 /*
@@ -4692,24 +8671,34 @@ step_down_if_higher(RaftGroupCtx *ctx, int64 their_term)
 static void
 raft_abdicate_unpromotable(RaftGroupCtx *ctx)
 {
-    bool was_leader;
+    volatile bool was_leader = false;
+    LOCKTAG outer_lock = raft_transition_lock(ctx);
 
     ctx->g->no_local_shard = true;     /* P7-N57：让位之后也别再自己竞选，等供副本 */
 
-    SpinLockAcquire(&ctx->cons->mutex);
-    was_leader = (ctx->cons->state == RAFT_LEADER);
-    if (was_leader)
+    raft_transition_acquire(&outer_lock);
+    PG_TRY();
     {
-        ctx->cons->state = RAFT_FOLLOWER;
-        ctx->cons->leader_id = 0;
-        SpinLockAcquire(&ctx->log->mutex);
-        ctx->log->repl_inited = false;
-        SpinLockRelease(&ctx->log->mutex);
-        ctx->cons->election_deadline =
-            GetCurrentTimestamp() +
-            (long) pg_raft_election_timeout_ms * RAFT_UNPROMOTABLE_BACKOFF * 1000L;
+        SpinLockAcquire(&ctx->cons->mutex);
+        was_leader = (ctx->cons->state == RAFT_LEADER);
+        if (was_leader)
+        {
+            ctx->cons->state = RAFT_FOLLOWER;
+            ctx->cons->leader_id = 0;
+            SpinLockAcquire(&ctx->log->mutex);
+            ctx->log->repl_inited = false;
+            SpinLockRelease(&ctx->log->mutex);
+            ctx->cons->election_deadline =
+                GetCurrentTimestamp() +
+                (long) pg_raft_election_timeout_ms * RAFT_UNPROMOTABLE_BACKOFF * 1000L;
+        }
+        SpinLockRelease(&ctx->cons->mutex);
     }
-    SpinLockRelease(&ctx->cons->mutex);
+    PG_FINALLY();
+    {
+        raft_transition_release(&outer_lock);
+    }
+    PG_END_TRY();
 
     if (was_leader)
     {
@@ -4722,40 +8711,128 @@ raft_abdicate_unpromotable(RaftGroupCtx *ctx)
     }
 }
 
-/* 根据 match_index 计算可提交的最大 index（多数派已复制） */
+/* Caller holds log->mutex. Configuration authority requires the exact
+ * replay epoch and commit floor. Data replay alone cannot grant admission:
+ * its physical baseline and local incarnation must be verified separately. */
+static bool
+group_membership_machine_locked(RaftGroupCtx *ctx, RaftMembershipMachine *machine)
+{
+    RaftMembershipConfig cfg;
+    int i;
+
+    if (!group_membership_known(ctx) || ctx->log->commit_index < 0)
+        return false;
+    if (raft_membership_protocol_active(ctx->group_id))
+    {
+        if (!ctx->g->membership_replayed ||
+            ctx->g->membership_replayed_epoch != ctx->log->mutation_epoch ||
+            ctx->g->recovered_membership.log_commit_index != (uint64) ctx->log->commit_index)
+            return false;
+        *machine = ctx->g->recovered_membership;
+        return true;
+    }
+    if (ctx->group_id != RAFT_CONTROL_GROUP)
+        return false;
+    memset(&cfg, 0, sizeof(cfg));
+    memcpy(cfg.identity.cluster_uuid, control_cluster_uuid, sizeof(cfg.identity.cluster_uuid));
+    cfg.identity.group_id = RAFT_CONTROL_GROUP;
+    cfg.identity.group_generation = 1;
+    cfg.phase = RAFT_MEMBERSHIP_STABLE;
+    cfg.old_count = (uint16) control_genesis_count;
+    for (i = 0; i < control_genesis_count; i++)
+        cfg.old_voters[i] = (uint32) control_genesis[i];
+    return raft_membership_machine_init(machine, &cfg, (uint64) ctx->log->commit_index) == 0;
+}
+
+static bool
+group_membership_quorum(const RaftMembershipMachine *machine,
+                          const uint32 *nodes, int n)
+{
+    uint32 sorted[RAFT_MAX_PEERS];
+    int i, j;
+
+    if (n < 0 || n > RAFT_MAX_PEERS || (n > 0 && nodes == NULL))
+        return false;
+    for (i = 0; i < n; i++)
+        sorted[i] = nodes[i];
+    for (i = 0; i < n; i++)
+        for (j = i + 1; j < n; j++)
+            if (sorted[j] < sorted[i])
+            {
+                uint32 tmp = sorted[i]; sorted[i] = sorted[j]; sorted[j] = tmp;
+            }
+    return raft_membership_machine_quorum(machine, sorted, (size_t) n) == 1;
+}
+
+/* The vote RPCs may take time. Before recording the self vote or publishing
+ * a win, ensure the currently effective durable config still matches the
+ * exact config whose voters we queried. Caller holds log->mutex and the
+ * group transition lock, so concurrent config publication cannot race it. */
+static bool
+group_membership_matches_locked(RaftGroupCtx *ctx, const RaftMembershipMachine *before)
+{
+    RaftMembershipMachine now;
+    unsigned char a[RAFT_MEMBERSHIP_MAX_BLOB], b[RAFT_MEMBERSHIP_MAX_BLOB];
+    size_t na, nb;
+
+    return group_membership_machine_locked(ctx, &now) &&
+           raft_membership_encode_snapshot(&before->effective, a, sizeof(a), &na) == 0 &&
+           raft_membership_encode_snapshot(&now.effective, b, sizeof(b), &nb) == 0 &&
+           na == nb && memcmp(a, b, na) == 0;
+}
+
+/* 根据已持久确认的 match_index 计算可提交的最大 index。 */
 static int64
 compute_new_commit_index(RaftGroupCtx *ctx, int64 current_term)
 {
-    int64 matches[RAFT_MAX_PEERS + 1];
+    RaftMembershipProgress progress[RAFT_MAX_PEERS];
+    RaftMembershipMachine machine;
+    uint64 candidate;
     int   n = 0;
     int   i;
     int64 idx;
     RaftLogEntry e;
 
-    matches[n++] = ctx->log->last_log_index;
+    if (!group_membership_machine_locked(ctx, &machine))
+        return ctx->log->commit_index;
+
+    if (raft_membership_is_voter(&machine.effective, (uint32) pg_raft_node_id) == 1)
+    {
+        if (ctx->log->last_log_index < 0)
+            return ctx->log->commit_index;
+        progress[n].node_id = (uint32) pg_raft_node_id;
+        progress[n++].match_index = (uint64) ctx->log->last_log_index;
+    }
     for (i = 0; i < n_peers; i++)
     {
-        if (!peer_in_group(ctx, i))
+        if (peers[i].node_id == pg_raft_node_id ||
+            raft_membership_is_voter(&machine.effective, (uint32) peers[i].node_id) != 1)
             continue;
-        matches[n++] = ctx->log->peer_match_index[i];
+        if (n >= RAFT_MAX_PEERS || ctx->log->peer_match_index[i] < 0)
+            return ctx->log->commit_index;
+        progress[n].node_id = (uint32) peers[i].node_id;
+        progress[n++].match_index = (uint64) ctx->log->peer_match_index[i];
     }
 
-    /* 简单选择排序找第 majority 大的值 */
+    /* The durable ACK helper requires a strictly sorted, unique node list.
+     * Unreachable voters are missing and therefore contribute index zero. */
     for (i = 0; i < n - 1; i++)
     {
         int j;
         for (j = i + 1; j < n; j++)
         {
-            if (matches[j] > matches[i])
+            if (progress[j].node_id < progress[i].node_id)
             {
-                int64 t = matches[i];
-                matches[i] = matches[j];
-                matches[j] = t;
+                RaftMembershipProgress tmp = progress[i];
+                progress[i] = progress[j];
+                progress[j] = tmp;
             }
         }
     }
-
-    idx = matches[cluster_majority(ctx) - 1];
+    if (raft_membership_commit_candidate(&machine.effective, progress, (size_t) n,
+                                         &candidate) < 0 || candidate > PG_INT64_MAX)
+        return ctx->log->commit_index;
+    idx = (int64) candidate;
     if (idx <= ctx->log->commit_index)
         return ctx->log->commit_index;
 
@@ -4787,6 +8864,7 @@ compute_new_commit_index(RaftGroupCtx *ctx, int64 current_term)
 typedef struct HbItem
 {
     int     gidx;           /* RaftGroups->groups 下标 */
+    uint64  slot_generation;
     int64   group_id;
     int64   term;
     int64   prev_idx;
@@ -4818,6 +8896,7 @@ hb_defer(RaftGroupCtx *ctx, int peer_slot, int64 term, int64 prev_idx,
         return false;           /* 满了（不应发生：容量 = max_groups）就退回单发 */
     it = &hb_items[peer_slot][hb_n[peer_slot]++];
     it->gidx = (int) (ctx->g - RaftGroups->groups);
+    it->slot_generation = ctx->slot_generation;
     it->group_id = ctx->group_id;
     it->term = term;
     it->prev_idx = prev_idx;
@@ -4841,179 +8920,6 @@ peer_stamp(RaftGroupCtx *ctx, int peer_slot, bool responded)
     SpinLockRelease(&ctx->log->mutex);
 }
 
-/*
- * ★ P7-N116（2026-10-21）：数据组 leader 自己的日志从 from 起缺条（环里没有、SQL 日志里也没有），
- * 落后的成员 target_slot 要的正是这几条。已提交的条目在其他成员的 SQL 日志里都有（committed = true），
- * 内容与 leader 本该有的一模一样：取回连续的一段写进本节点 SQL 日志，调用方再照常发。
- * 只补已提交的部分（from..commit_index），任期须单调、与本地前后条目衔接，否则不收。
- * 补不回来就告警（每组 60 s 一次）—— 原来这里一声不响，落后成员永远停在洞前。
- * 调用方在追平通道里（SPI 可用、自己一个短事务）。
- */
-static bool
-data_log_heal_from_peers(RaftGroupCtx *ctx, int64 from, int target_slot)
-{
-    int64          commit;
-    int64          last;
-    int64          cur_term;
-    int64          to;
-    int64          t_before = -1;          /* 本地 from-1 的任期（-1 = 不知道） */
-    int64          t_after = -1;           /* 本地 to+1 的任期 */
-    int64          k;
-    int            p;
-    bool           spi_owned;
-    StringInfoData sql;
-
-    SpinLockAcquire(&ctx->log->mutex);
-    commit = ctx->log->commit_index;
-    last = ctx->log->last_log_index;
-    SpinLockRelease(&ctx->log->mutex);
-    SpinLockAcquire(&ctx->cons->mutex);
-    cur_term = ctx->cons->current_term;
-    SpinLockRelease(&ctx->cons->mutex);
-    if (from <= 0 || from > commit)
-        return false;
-
-    /* 洞的范围：from 起到本地下一条存在的条目之前（一次最多 512 条） */
-    to = Min(commit, from + 511);
-    for (k = from + 1; k <= to; k++)
-    {
-        RaftLogEntry e;
-        bool         got;
-
-        SpinLockAcquire(&ctx->log->mutex);
-        got = log_get_entry_locked(ctx, k, &e);
-        SpinLockRelease(&ctx->log->mutex);
-        if (got)
-        {
-            to = k - 1;
-            break;
-        }
-    }
-    if (!raft_persist_spi_begin(&spi_owned))
-        return false;
-    initStringInfo(&sql);
-    appendStringInfo(&sql,
-                     "SELECT min(log_index) FROM partdist.raft_log WHERE group_id = %lld AND log_index > %lld",
-                     (long long) ctx->group_id, (long long) from);
-    if (SPI_execute(sql.data, true, 1) == SPI_OK_SELECT && SPI_processed == 1)
-    {
-        bool  isnull;
-        Datum d = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
-
-        if (!isnull && DatumGetInt64(d) - 1 < to)
-            to = DatumGetInt64(d) - 1;
-    }
-    raft_persist_spi_end(spi_owned);
-    if (from > 1 && !log_term_at(ctx, from - 1, &t_before))
-        t_before = -1;
-    if (to < last && !log_term_at(ctx, to + 1, &t_after))
-        t_after = -1;
-
-    resetStringInfo(&sql);
-    appendStringInfo(&sql,
-                     "SELECT log_index, term, op_type, payload::text FROM partdist.raft_log "
-                     "WHERE group_id = %lld AND log_index BETWEEN %lld AND %lld AND committed "
-                     "ORDER BY log_index",
-                     (long long) ctx->group_id, (long long) from, (long long) to);
-
-    for (p = 0; p < n_peers; p++)
-    {
-        PGconn   *conn;
-        PGresult *res;
-        int       nrows;
-        int       m;
-        int64     t_prev = t_before;
-        bool      ok = true;
-
-        if (p == target_slot || !peer_in_group(ctx, p) || peer_in_backoff(&peers[p]))
-            continue;
-        if ((conn = peer_conn_get(&peers[p])) == NULL)
-            continue;
-        res = pq_exec_bounded(conn, sql.data);
-        if (res == NULL || PQresultStatus(res) != PGRES_TUPLES_OK)
-        {
-            if (res != NULL)
-                PQclear(res);
-            if (PQstatus(conn) != CONNECTION_OK || res == NULL)
-                peer_conn_reset(p);
-            continue;
-        }
-        /* 只认从 from 起连续的一段；任期单调、不超过本任期、与本地前后衔接 */
-        nrows = PQntuples(res);
-        for (m = 0; m < nrows; m++)
-        {
-            int64 t = strtoll(PQgetvalue(res, m, 1), NULL, 10);
-
-            if (strtoll(PQgetvalue(res, m, 0), NULL, 10) != from + m)
-                break;
-            if ((t_prev >= 0 && t < t_prev) || t > cur_term)
-            {
-                ok = false;
-                break;
-            }
-            t_prev = t;
-        }
-        if (ok && m == to - from + 1 && t_after >= 0 && t_prev > t_after)
-            ok = false;
-        if (!ok || m == 0)
-        {
-            PQclear(res);
-            continue;
-        }
-
-        if (raft_persist_spi_begin(&spi_owned))
-        {
-            StringInfoData ins;
-            int            j;
-            int            added = 0;
-
-            initStringInfo(&ins);
-            for (j = 0; j < m; j++)
-            {
-                resetStringInfo(&ins);
-                appendStringInfo(&ins,
-                                 "INSERT INTO partdist.raft_log "
-                                 "(group_id, log_index, term, op_type, payload, committed) "
-                                 "VALUES (%lld, %s, %s, %s, %s::jsonb, true) "
-                                 "ON CONFLICT (group_id, log_index) DO NOTHING",
-                                 (long long) ctx->group_id, PQgetvalue(res, j, 0), PQgetvalue(res, j, 1),
-                                 quote_literal_cstr(PQgetvalue(res, j, 2)),
-                                 quote_literal_cstr(PQgetvalue(res, j, 3)));
-                if (SPI_execute(ins.data, false, 0) == SPI_OK_INSERT)
-                    added += (int) SPI_processed;
-            }
-            pfree(ins.data);
-            raft_persist_spi_end(spi_owned);
-            elog(LOG, "pg_raft: group %lld 本节点（leader）日志缺第 %lld–%lld 条（写它们的事务回滚、重启后环里也没了），"
-                 "已从节点 %d 补回 %d 条，接着给节点 %d 追平（P7-N116）",
-                 (long long) ctx->group_id, (long long) from, (long long) (from + m - 1),
-                 peers[p].node_id, added, peers[target_slot].node_id);
-        }
-        PQclear(res);
-        pfree(sql.data);
-        return true;
-    }
-    pfree(sql.data);
-
-    {
-        TimestampTz now = GetCurrentTimestamp();
-        bool        warn;
-
-        SpinLockAcquire(&ctx->log->mutex);
-        warn = (ctx->g->hole_warned_at == 0 ||
-                TimestampDifferenceExceeds(ctx->g->hole_warned_at, now, 60000));
-        if (warn)
-            ctx->g->hole_warned_at = now;
-        SpinLockRelease(&ctx->log->mutex);
-        if (warn)
-            ereport(WARNING,
-                    (errmsg("pg_raft: group %lld 第 %lld 条在本节点（leader）的日志里没有了，其他成员也补不回来：节点 %d 追不上这一组",
-                            (long long) ctx->group_id, (long long) from, peers[target_slot].node_id),
-                     errhint("把这一组的主切到日志完整的成员（shardpg.move_primary）后，它会接着追平。")));
-    }
-    return false;
-}
-
 static void
 replicate_to_peer(RaftGroupCtx *ctx, int peer_slot)
 {
@@ -5035,7 +8941,8 @@ replicate_to_peer(RaftGroupCtx *ctx, int peer_slot)
     char *data_hex = NULL;
 
     SpinLockAcquire(&ctx->cons->mutex);
-    if (ctx->cons->state != RAFT_LEADER)
+    if (ctx->cons->state != RAFT_LEADER || ctx->g->hs_failed ||
+        ctx->g->physical_conflict_pending)
     {
         SpinLockRelease(&ctx->cons->mutex);
         return;
@@ -5096,17 +9003,15 @@ replicate_to_peer(RaftGroupCtx *ctx, int peer_slot)
             return;
     }
 
-    /*
-     * 环外回退：peer 落后超过环容量时，prev 与待发条目都已滑出环窗口。
-     * SPI 语境（propose / pg_raft_catchup）下从 SQL 日志读回来，这样落后
-     * 任意远的 follower 都能被逐条追平；BGW tick 无 SPI，维持原行为
-     * （prev_term=0 → 对端拒 → next_index 递减 → 仅心跳），不改变时序语义。
-     */
-    if (raft_spi_ctx)
+    /* Ring misses are read from the independently synced journal. A missing
+     * committed descriptor cannot be healed by importing transaction-visible
+     * SQL rows from a peer; that would change local quorum history without
+     * a validated recovery protocol. */
     {
         RaftLogEntry old;
 
-        if (!prev_known && log_get_entry_sql(ctx, prev_idx, &old))
+        if (!prev_known && prev_idx > base_idx &&
+            log_get_entry_sql(ctx, prev_idx, &old))
         {
             prev_term = old.term;
             prev_known = true;
@@ -5114,45 +9019,13 @@ replicate_to_peer(RaftGroupCtx *ctx, int peer_slot)
         if (!has_entry && next_idx <= last_idx &&
             log_get_entry_sql(ctx, next_idx, &entry))
             has_entry = true;
-
-        /*
-         * ★ P7-N46 自愈（2026-10-04）：控制面要发的条目环里没有、SQL 日志里也没有（承载
-         * apply 的事务回滚时连带撤销了那几行，日志出现洞）⇒ 逐条追平永远卡在洞上。
-         * 改为现做一份当前已 apply 位点的快照发过去（控制面快照就是两张元数据表的样子）。
-         */
-        if (!has_entry && next_idx <= last_idx && ctx->group_id == RAFT_CONTROL_GROUP)
+        if ((!has_entry && next_idx <= leader_commit) ||
+            (!prev_known && prev_idx <= leader_commit))
         {
-            int64 applied_now;
-
-            SpinLockAcquire(&ctx->log->mutex);
-            applied_now = ctx->log->last_applied;
-            SpinLockRelease(&ctx->log->mutex);
-            if (applied_now >= next_idx &&
-                send_install_snapshot(ctx, &peers[peer_slot], term, base_idx, true))
-            {
-                elog(LOG, "pg_raft: 控制面日志在 %lld 处有洞，改用现做的快照（到 %lld）追平节点 %d",
-                     (long long) next_idx, (long long) applied_now, peers[peer_slot].node_id);
-                return;
-            }
-        }
-
-        /*
-         * ★ P7-N116（2026-10-21）：数据组同样会出洞（P7-N115：prepared 事务回滚撤掉了 leader 的行，
-         * 重启后环里也没了）。原来这里什么都不做、只发心跳，两边都不打日志，落后的成员永远停在洞前
-         * （lab：worker4 停在 12、leader 到 165，迁移副本 10 分钟超时）。已提交的条目其他成员都有：
-         * 从那里取回写进本节点日志，再照常发。只在追平通道里做（它自己一个短事务，补的行随它提交）。
-         */
-        if ((!has_entry || !prev_known) && next_idx <= last_idx &&
-            ctx->group_id != RAFT_CONTROL_GROUP && catchup_channel_active &&
-            data_log_heal_from_peers(ctx, prev_known ? next_idx : prev_idx, peer_slot))
-        {
-            if (!prev_known && log_get_entry_sql(ctx, prev_idx, &old))
-            {
-                prev_term = old.term;
-                prev_known = true;
-            }
-            if (!has_entry && log_get_entry_sql(ctx, next_idx, &entry))
-                has_entry = true;
+            elog(WARNING, "pg_raft: group %lld durable committed descriptor is unavailable during catchup",
+                 (long long) ctx->group_id);
+            raft_hardstate_fail(ctx);
+            return;
         }
     }
 
@@ -5181,19 +9054,16 @@ replicate_to_peer(RaftGroupCtx *ctx, int peer_slot)
      * 数据组的条目必须带上真实 parwal 字节；取字节要 SPI，BGW tick 里拿不到，
      * 此时降级为心跳（不推进 next_index），等下一次 propose 再追平。
      */
+    /* No synchronous catch-up in the heartbeat worker, including fetching
+     * ParWAL bytes. A probe of the preceding prefix can only acknowledge that
+     * prefix; missing suffix entries are sent by maintenance. */
+    if (hb_collecting)
+        has_entry = false;
     if (has_entry && strcmp(entry.op_type, RAFT_OP_PARWAL) == 0)
     {
-        if (!raft_spi_ctx)
+        data_hex = raft_journal_data_hex(ctx, &entry);
+        if (data_hex == NULL)
             has_entry = false;
-        else
-        {
-            /*
-             * 2026-10-12：本地取不到字节也照发（只带头）。原来降级为心跳 —— 字节被截掉的 leader
-             * 永远追不平别人，哪怕对方流里本来就有这条（P059）。对方没有同一条就不收不 ack，
-             * 与原来一样不推进；有就收下（见 data_entry_present_locally）。
-             */
-            data_hex = data_entry_fetch_hex(ctx, entry_partition_lsn(entry.payload));
-        }
     }
 
     if (has_entry)
@@ -5232,25 +9102,56 @@ replicate_to_peer(RaftGroupCtx *ctx, int peer_slot)
     if (keepalive)
         return;                 /* P7-N45：保活心跳的回执不说明对端日志在哪 */
 
-    if (ok_flag)
+    if (ok_flag && rt == term)
     {
-        SpinLockAcquire(&ctx->log->mutex);
         if (has_entry)
-        {
-            ctx->log->peer_match_index[peer_slot] = entry.index;
-            ctx->log->peer_next_index[peer_slot] = entry.index + 1;
-        }
+            (void) raft_record_peer_match(ctx, peer_slot, term, entry.index, true);
         else
-            ctx->log->peer_match_index[peer_slot] = prev_idx;
-        SpinLockRelease(&ctx->log->mutex);
+            (void) raft_record_peer_match(ctx, peer_slot, term, prev_idx, false);
     }
-    else
+    else if (rt == term)
+        raft_record_peer_nack(ctx, peer_slot, term, prev_idx);
+}
+
+/* FINAL can exclude the current leader. Keep its already appended FINAL
+ * progressing while pending, but stop leadership once the new config is
+ * durable. Survivors reconcile the commit cursor in their next term even if
+ * this node exits before its final commit notification reaches them. */
+static void
+control_step_down_removed(RaftGroupCtx *ctx)
+{
+    LOCKTAG transition;
+    RaftMembershipMachine machine;
+    bool removed;
+
+    if (ctx->group_id != RAFT_CONTROL_GROUP || !raft_membership_protocol_active(0))
+        return;
+    transition = raft_transition_lock(ctx);
+    raft_transition_acquire(&transition);
+    PG_TRY();
     {
         SpinLockAcquire(&ctx->log->mutex);
-        if (ctx->log->peer_next_index[peer_slot] > 1)
-            ctx->log->peer_next_index[peer_slot]--;
+        removed = group_membership_machine_locked(ctx, &machine) && !machine.has_pending &&
+                  machine.committed.phase == RAFT_MEMBERSHIP_STABLE &&
+                  raft_membership_is_voter(&machine.committed, pg_raft_node_id) == 0;
         SpinLockRelease(&ctx->log->mutex);
+        if (removed)
+        {
+            SpinLockAcquire(&ctx->cons->mutex);
+            if (ctx->cons->state != RAFT_FOLLOWER)
+            {
+                ctx->cons->state = RAFT_FOLLOWER;
+                ctx->cons->leader_id = 0;
+            }
+            ctx->cons->campaign_pending = false;
+            SpinLockRelease(&ctx->cons->mutex);
+        }
     }
+    PG_FINALLY();
+    {
+        raft_transition_release(&transition);
+    }
+    PG_END_TRY();
 }
 
 static void
@@ -5270,7 +9171,12 @@ leader_replicate_and_commit(RaftGroupCtx *ctx)
 
     for (i = 0; i < n_peers; i++)
     {
-        if (!peer_in_group(ctx, i))
+        if (!peer_replication_target(ctx, i))
+            continue;
+        /* Nonvoters have no election deadline to refresh. Their catch-up
+         * remains on the independent maintenance path, including commit
+         * notification; a blocked learner cannot hold up voter heartbeats. */
+        if (hb_collecting && !group_has_member(ctx, peers[i].node_id))
             continue;
         replicate_to_peer(ctx, i);
     }
@@ -5281,9 +9187,11 @@ leader_replicate_and_commit(RaftGroupCtx *ctx)
 
     SpinLockAcquire(&ctx->log->mutex);
     new_commit = compute_new_commit_index(ctx, term);
-    if (new_commit > ctx->log->commit_index)
-        ctx->log->commit_index = new_commit;
+    ready = new_commit > ctx->log->commit_index;
     SpinLockRelease(&ctx->log->mutex);
+    if (ready)
+        (void) raft_journal_commit_as_leader(ctx, new_commit, term);
+    control_step_down_removed(ctx);
 }
 
 static void
@@ -5320,17 +9228,13 @@ hb_apply_one(int slot, const HbItem *it, bool responded, int64 rt, int ok)
 {
     RaftGroupState *g;
     RaftGroupCtx    ctx;
-    bool            same;
 
     if (it->gidx < 0 || it->gidx >= RAFT_MAX_GROUPS)
         return;
     g = &RaftGroups->groups[it->gidx];
-    if (!g->in_use || g->group_id != it->group_id)
-        return;                 /* 组在 tick 期间被拆掉 / 槽位换了人 */
-    ctx.group_id = g->group_id;
-    ctx.g = g;
-    ctx.cons = &g->cons;
-    ctx.log = &g->log;
+    if (!raft_group_ctx_slot((int) (g - RaftGroups->groups), &ctx) ||
+        ctx.group_id != it->group_id || ctx.slot_generation != it->slot_generation)
+        return;
 
     peer_stamp(&ctx, slot, responded);
     if (!responded)
@@ -5341,21 +9245,10 @@ hb_apply_one(int slot, const HbItem *it, bool responded, int64 rt, int ok)
         return;
     }
 
-    SpinLockAcquire(&ctx.cons->mutex);
-    same = (ctx.cons->state == RAFT_LEADER && ctx.cons->current_term == it->term);
-    SpinLockRelease(&ctx.cons->mutex);
-    if (!same)
-        return;                 /* 发出后本组已换 term / 下台：旧回执作废 */
-
-    SpinLockAcquire(&ctx.log->mutex);
-    if (ok)
-    {
-        if (it->prev_idx > ctx.log->peer_match_index[slot])
-            ctx.log->peer_match_index[slot] = it->prev_idx;
-    }
-    else if (it->prev_idx > 0 && ctx.log->peer_next_index[slot] > 1)
-        ctx.log->peer_next_index[slot]--;   /* P7-N45：prev=0 的保活被拒不说明日志位置 */
-    SpinLockRelease(&ctx.log->mutex);
+    if (ok && rt == it->term)
+        (void) raft_record_peer_match(&ctx, slot, it->term, it->prev_idx, false);
+    else if (rt == it->term)
+        raft_record_peer_nack(&ctx, slot, it->term, it->prev_idx);
 }
 
 /*
@@ -5370,6 +9263,8 @@ hb_flush(void)
     TimestampTz    start;
     int            s;
     int            k;
+    int            timeout_ms = Max(50, Min(RAFT_RPC_EXEC_TIMEOUT_MS,
+                                            pg_raft_election_timeout_ms / 4));
 
     hb_collecting = false;
     start = GetCurrentTimestamp();
@@ -5422,7 +9317,7 @@ hb_flush(void)
 
         if (!sent[s])
             continue;
-        res = pq_result_bounded(conns[s], start, RAFT_RPC_EXEC_TIMEOUT_MS);
+        res = pq_result_bounded(conns[s], start, timeout_ms);
         if (res != NULL && PQresultStatus(res) == PGRES_TUPLES_OK &&
             PQntuples(res) == 1 && !PQgetisnull(res, 0, 0))
         {
@@ -5478,12 +9373,9 @@ hb_flush(void)
                 if (it->gidx < 0 || it->gidx >= RAFT_MAX_GROUPS)
                     continue;
                 g = &RaftGroups->groups[it->gidx];
-                if (!g->in_use || g->group_id != it->group_id)
+                if (!raft_group_ctx_slot((int) (g - RaftGroups->groups), &gctx) ||
+                    gctx.group_id != it->group_id || gctx.slot_generation != it->slot_generation)
                     continue;
-                gctx.group_id = g->group_id;
-                gctx.g = g;
-                gctx.cons = &g->cons;
-                gctx.log = &g->log;
                 sent_ok = send_append_entries_rpc(&gctx, &peers[s], it->term, pg_raft_node_id,
                                                   it->prev_idx, it->prev_term, it->commit,
                                                   0, 0, NULL, NULL, NULL, &rt, &ok);
@@ -5516,12 +9408,8 @@ hb_flush(void)
         int64           nc;
         bool            leader;
 
-        if (!g->in_use)
+        if (!raft_group_ctx_slot((int) (g - RaftGroups->groups), &ctx))
             continue;
-        ctx.group_id = g->group_id;
-        ctx.g = g;
-        ctx.cons = &g->cons;
-        ctx.log = &g->log;
         SpinLockAcquire(&ctx.cons->mutex);
         leader = (ctx.cons->state == RAFT_LEADER);
         term = ctx.cons->current_term;
@@ -5530,12 +9418,13 @@ hb_flush(void)
             continue;
         SpinLockAcquire(&ctx.log->mutex);
         if (ctx.log->repl_inited)
-        {
             nc = compute_new_commit_index(&ctx, term);
-            if (nc > ctx.log->commit_index)
-                ctx.log->commit_index = nc;
-        }
+        else
+            nc = ctx.log->commit_index;
+        leader = nc > ctx.log->commit_index;
         SpinLockRelease(&ctx.log->mutex);
+        if (leader)
+            (void) raft_journal_commit_as_leader(&ctx, nc, term);
     }
 }
 
@@ -5601,6 +9490,7 @@ typedef struct RaftAsyncConn
     int         target_node;            /* 连到哪个节点（登记连接随 group0 leader 变） */
     int64       owner_group;            /* BUSY 时：语句属于哪个组 */
     int64       owner_term;             /* BUSY 时：发出时该组的 term */
+    uint64      owner_slot_generation;
     PGresult   *first_res;              /* 已收到、尚未交给调用方的首个结果 */
 } RaftAsyncConn;
 
@@ -5616,6 +9506,8 @@ static RaftAsyncConn promote_pool[RAFT_ACONN_POOL] = {{"升主前置"}, {"升主
 static RaftAsyncConn report_pool[RAFT_ACONN_POOL] = {{"登记"}, {"登记"}, {"登记"}, {"登记"}};
 /* ★ P7-N39：控制面新 leader 补提"本任期空条目"用的连接（tick 里不能做 SPI，走本机 libpq） */
 static RaftAsyncConn ctrl_noop_aconn = {"控制面空条目"};
+/* Bootstrap recovery does not depend on an already elected leader. */
+static RaftAsyncConn restore_aconn = {"日志恢复"};
 
 static void
 aconn_reset(RaftAsyncConn *ac, bool cancel)
@@ -5642,6 +9534,7 @@ aconn_reset(RaftAsyncConn *ac, bool cancel)
     ac->target_node = 0;
     ac->owner_group = 0;
     ac->owner_term = 0;
+    ac->owner_slot_generation = 0;
     ac->first_res = NULL;
 }
 
@@ -5726,6 +9619,10 @@ aconn_ensure(RaftAsyncConn *ac, const char *host, int port, int target_node)
 static bool
 aconn_send(RaftAsyncConn *ac, const char *sql, int64 group_id, int64 term)
 {
+    RaftGroupCtx ctx;
+
+    if (!raft_group_ctx(group_id, &ctx))
+        return false;
     if (!PQsendQuery(ac->conn, sql))
     {
         elog(WARNING, "pg_raft: %s发送失败(组 %lld): %s", ac->tag,
@@ -5737,6 +9634,7 @@ aconn_send(RaftAsyncConn *ac, const char *sql, int64 group_id, int64 term)
     ac->started = GetCurrentTimestamp();
     ac->owner_group = group_id;
     ac->owner_term = term;
+    ac->owner_slot_generation = ctx.slot_generation;
     return true;
 }
 
@@ -5761,6 +9659,7 @@ aconn_poll(RaftAsyncConn *ac, PGresult **out)
             ac->state = RAFT_ACONN_READY;
             ac->owner_group = 0;
             ac->owner_term = 0;
+            ac->owner_slot_generation = 0;
             return RAFT_ACONN_DONE;
         }
         if (ac->first_res == NULL)
@@ -5769,6 +9668,79 @@ aconn_poll(RaftAsyncConn *ac, PGresult **out)
             PQclear(r);
     }
     return RAFT_ACONN_PENDING;
+}
+
+/*
+ * The election worker cannot use SPI and must not campaign with an empty
+ * log.  Ask a separate local SQL backend to restore the registry and logs,
+ * independently of any leader or catchup worker. Authentication/schema
+ * failures leave the group unavailable; retries never bypass recovery.
+ */
+static void
+restore_async_tick(void)
+{
+    static TimestampTz last_try = 0;
+    static bool bootstrapped = false;
+    TimestampTz now = GetCurrentTimestamp();
+    bool needed = !bootstrapped;
+    int i;
+
+    if (restore_aconn.state == RAFT_ACONN_BUSY)
+    {
+        PGresult *res = NULL;
+        RaftAconnPoll poll = aconn_poll(&restore_aconn, &res);
+
+        if (poll == RAFT_ACONN_PENDING)
+        {
+            if (TimestampDifferenceExceeds(restore_aconn.started, now, 30000))
+            {
+                elog(WARNING, "pg_raft: local log recovery timed out; retrying");
+                aconn_reset(&restore_aconn, true);
+            }
+            return;
+        }
+        if (poll == RAFT_ACONN_BROKEN)
+        {
+            elog(WARNING, "pg_raft: local log recovery connection failed: %s",
+                 PQerrorMessage(restore_aconn.conn));
+            aconn_reset(&restore_aconn, false);
+            return;
+        }
+        if (res != NULL && PQresultStatus(res) == PGRES_TUPLES_OK)
+            bootstrapped = true;
+        else
+            elog(WARNING, "pg_raft: local log recovery query failed: %s",
+                 res != NULL ? PQresultErrorMessage(res) : "no result");
+        if (res != NULL)
+            PQclear(res);
+    }
+
+    for (i = 0; i < RAFT_MAX_GROUPS && !needed; i++)
+    {
+        RaftGroupState *g = &RaftGroups->groups[i];
+        RaftGroupCtx pinctx;
+        bool restored;
+
+        if (!raft_group_ctx_slot((int) (g - RaftGroups->groups), &pinctx))
+            continue;
+        SpinLockAcquire(&g->log.mutex);
+        restored = g->log_restored;
+        SpinLockRelease(&g->log.mutex);
+        if (!restored)
+            needed = true;
+    }
+    if (!needed)
+        return;
+    if (restore_aconn.state != RAFT_ACONN_CONNECTING && last_try != 0 &&
+        !TimestampDifferenceExceeds(last_try, now, 5000))
+        return;
+    if (restore_aconn.state != RAFT_ACONN_CONNECTING)
+        last_try = now;
+    if (aconn_ensure(&restore_aconn, "127.0.0.1", PostPortNumber,
+                     pg_raft_node_id) == 1)
+        (void) aconn_send(&restore_aconn,
+                          "SELECT count(*) FROM partdist.pg_raft_group_status()",
+                          RAFT_CONTROL_GROUP, 0);
 }
 
 /* 在途语句所属的组若已不在、或不再是发出时那个 term 的 leader ⇒ 取消 */
@@ -5781,7 +9753,8 @@ aconn_sweep_one(RaftAsyncConn *ac)
 
     if (ac->state != RAFT_ACONN_BUSY)
         return;
-    if (!raft_group_ctx(ac->owner_group, &ctx))
+    if (!raft_group_ctx(ac->owner_group, &ctx) ||
+        ctx.slot_generation != ac->owner_slot_generation)
     {
         elog(LOG, "pg_raft: 组 %lld 已不存在，取消在途%s", (long long) ac->owner_group, ac->tag);
         aconn_reset(ac, true);
@@ -5825,6 +9798,10 @@ aconn_pick(RaftAsyncConn *pool, int64 group, int64 term)
     RaftAsyncConn *best = NULL;
     int            best_rank = -1;
     int            i;
+    RaftGroupCtx ctx;
+
+    if (!raft_group_ctx(group, &ctx))
+        return NULL;
 
     for (i = 0; i < RAFT_ACONN_POOL; i++)
     {
@@ -5832,7 +9809,8 @@ aconn_pick(RaftAsyncConn *pool, int64 group, int64 term)
 
         if (pool[i].state == RAFT_ACONN_BUSY)
         {
-            if (pool[i].owner_group == group && pool[i].owner_term == term)
+            if (pool[i].owner_group == group && pool[i].owner_term == term &&
+                pool[i].owner_slot_generation == ctx.slot_generation)
                 return &pool[i];
             continue;
         }
@@ -5855,6 +9833,7 @@ typedef struct PromoteSlot
 {
     int64       group_id;       /* 0 = 空 */
     int64       term;
+    uint64      slot_generation;
     TimestampTz first_try;      /* 本 term 首次发出升主前置；0 = 尚未发出 */
     bool        prepared;       /* 本 term 升主前置已返回 1，只差登记 */
     bool        force;          /* 已过截止期，下一轮走兜底 */
@@ -5869,6 +9848,10 @@ promote_slot_get(int64 group_id, int64 term)
 {
     int          i;
     PromoteSlot *free_slot = NULL;
+    RaftGroupCtx current;
+
+    if (!raft_group_ctx(group_id, &current))
+        return NULL;
 
     if (promote_slots == NULL)
     {
@@ -5883,11 +9866,12 @@ promote_slot_get(int64 group_id, int64 term)
 
         if (ps->group_id == group_id)
         {
-            if (ps->term != term)
+            if (ps->term != term || ps->slot_generation != current.slot_generation)
             {
                 memset(ps, 0, sizeof(PromoteSlot));
                 ps->group_id = group_id;
                 ps->term = term;
+                ps->slot_generation = current.slot_generation;
             }
             return ps;
         }
@@ -5908,7 +9892,8 @@ promote_slot_get(int64 group_id, int64 term)
         if (raft_group_ctx(ps->group_id, &gctx))
         {
             SpinLockAcquire(&gctx.cons->mutex);
-            stale = !(gctx.cons->state == RAFT_LEADER && gctx.cons->current_term == ps->term);
+            stale = !(gctx.cons->state == RAFT_LEADER && gctx.cons->current_term == ps->term &&
+                      gctx.slot_generation == ps->slot_generation);
             SpinLockRelease(&gctx.cons->mutex);
         }
         if (stale)
@@ -5921,6 +9906,7 @@ promote_slot_get(int64 group_id, int64 term)
     {
         free_slot->group_id = group_id;
         free_slot->term = term;
+        free_slot->slot_generation = current.slot_generation;
     }
     return free_slot;
 }
@@ -5978,7 +9964,8 @@ data_group_promote_prepare(RaftGroupCtx *ctx, int64 term)
         PGresult     *res = NULL;
         RaftAconnPoll pr;
 
-        if (pa->owner_group != ctx->group_id || pa->owner_term != term)
+        if (pa->owner_group != ctx->group_id || pa->owner_term != term ||
+            pa->owner_slot_generation != ctx->slot_generation)
         {
             /* 连接被别的组占着：排队。run 4 里这条静默路径让人查了半天，报一次 */
             if (!ps->queued_logged)
@@ -6095,6 +10082,8 @@ data_group_promote_prepare(RaftGroupCtx *ctx, int64 term)
  */
 static int64 batch_owner_gid[RAFT_ACONN_POOL];
 static int64 batch_owner_term[RAFT_ACONN_POOL];
+static uint64 batch_owner_generation[RAFT_ACONN_POOL];
+static uint64 batch_generation[RAFT_ACONN_POOL][RAFT_REPORT_PIGGYBACK_MAX];
 static int   batch_n[RAFT_ACONN_POOL];
 static int64 batch_gid[RAFT_ACONN_POOL][RAFT_REPORT_PIGGYBACK_MAX];
 static int64 batch_term[RAFT_ACONN_POOL][RAFT_REPORT_PIGGYBACK_MAX];
@@ -6110,6 +10099,7 @@ batch_slot_valid(int k)
         report_pool[k].state == RAFT_ACONN_BUSY &&
         report_pool[k].owner_group == batch_owner_gid[k] &&
         report_pool[k].owner_term == batch_owner_term[k] &&
+        report_pool[k].owner_slot_generation == batch_owner_generation[k] &&
         !TimestampDifferenceExceeds(report_pool[k].started, GetCurrentTimestamp(),
                                     2 * RAFT_REPORT_EXEC_TIMEOUT_MS);
 }
@@ -6119,10 +10109,14 @@ static bool
 group_owns_inflight_report(int64 gid, int64 term)
 {
     int k;
+    RaftGroupCtx ctx;
+    if (!raft_group_ctx(gid, &ctx))
+        return false;
 
     for (k = 0; k < RAFT_ACONN_POOL; k++)
         if (report_pool[k].state == RAFT_ACONN_BUSY &&
-            report_pool[k].owner_group == gid && report_pool[k].owner_term == term)
+            report_pool[k].owner_group == gid && report_pool[k].owner_term == term &&
+            report_pool[k].owner_slot_generation == ctx.slot_generation)
             return true;
     return false;
 }
@@ -6142,7 +10136,8 @@ report_sweep_orphan(int k)
 
     if (ra->state != RAFT_ACONN_BUSY)
         return;
-    if (raft_group_ctx(ra->owner_group, &c) && c.g->report_pending)
+    if (raft_group_ctx(ra->owner_group, &c) &&
+        c.slot_generation == ra->owner_slot_generation && c.g->report_pending)
         return;                 /* 主人还在等结果，交给它自己收 */
     elog(LOG, "pg_raft: 组 %lld 已登记完成，取消它挂在登记连接上的在途语句（被捎带的 %d 个组改为自己重报，P7-N71）",
          (long long) ra->owner_group, batch_n[k]);
@@ -6156,13 +10151,17 @@ group_in_inflight_batch(int64 gid, int64 term)
 {
     int k;
     int j;
+    RaftGroupCtx ctx;
+    if (!raft_group_ctx(gid, &ctx))
+        return false;
 
     for (k = 0; k < RAFT_ACONN_POOL; k++)
     {
         if (!batch_slot_valid(k))
             continue;
         for (j = 0; j < batch_n[k]; j++)
-            if (batch_gid[k][j] == gid && batch_term[k][j] == term)
+            if (batch_gid[k][j] == gid && batch_term[k][j] == term &&
+                batch_generation[k][j] == ctx.slot_generation)
                 return true;
     }
     return false;
@@ -6180,7 +10179,8 @@ batch_mark_registered(int k)
         int          st;
         int64        t;
 
-        if (!raft_group_ctx(batch_gid[k][j], &c))
+        if (!raft_group_ctx(batch_gid[k][j], &c) ||
+            c.slot_generation != batch_generation[k][j])
             continue;
         SpinLockAcquire(&c.cons->mutex);
         st = c.cons->state;
@@ -6196,7 +10196,7 @@ batch_mark_registered(int k)
 }
 
 static int
-report_collect_piggyback(int64 self_gid, StringInfo items, int64 *gids, int64 *terms)
+report_collect_piggyback(int64 self_gid, StringInfo items, int64 *gids, int64 *terms, uint64 *generations)
 {
     int i;
     int n = 0;
@@ -6218,7 +10218,8 @@ report_collect_piggyback(int64 self_gid, StringInfo items, int64 *gids, int64 *t
             continue;           /* 已经被别的在途批次带着 */
         if (group_owns_inflight_report(ps->group_id, ps->term))
             continue;           /* P7-N71：它自己有在途登记，结果得由它自己来收 */
-        if (!raft_group_ctx(ps->group_id, &c) || !c.g->report_pending)
+        if (!raft_group_ctx(ps->group_id, &c) ||
+            c.slot_generation != ps->slot_generation || !c.g->report_pending)
             continue;
         SpinLockAcquire(&c.cons->mutex);
         st = c.cons->state;
@@ -6237,6 +10238,7 @@ report_collect_piggyback(int64 self_gid, StringInfo items, int64 *gids, int64 *t
         appendStringInfoString(items, "]]");
         gids[n] = ps->group_id;
         terms[n] = t;
+        generations[n] = c.slot_generation;
         n++;
     }
     return n;
@@ -6267,6 +10269,7 @@ data_group_try_report(RaftGroupCtx *ctx)
     char         sql[1024];
     int64        pb_gid[RAFT_REPORT_PIGGYBACK_MAX];
     int64        pb_term[RAFT_REPORT_PIGGYBACK_MAX];
+    uint64       pb_generation[RAFT_REPORT_PIGGYBACK_MAX];
     int          n_pb = 0;
     int          off;
     PGresult    *res = NULL;
@@ -6326,7 +10329,8 @@ data_group_try_report(RaftGroupCtx *ctx)
     /* 登记连接上若挂着本组本 term 的在途登记：只收结果 */
     if (ra->state == RAFT_ACONN_BUSY)
     {
-        if (ra->owner_group != ctx->group_id || ra->owner_term != term)
+        if (ra->owner_group != ctx->group_id || ra->owner_term != term ||
+            ra->owner_slot_generation != ctx->slot_generation)
             return;             /* 别的组在登记：排队 */
 
         for (i = 0; i < n_peers; i++)
@@ -6372,7 +10376,8 @@ data_group_try_report(RaftGroupCtx *ctx)
                 /* P7-N58：批次已提交（或全部无需登记）⇒ 被捎带的组一并清掉待登记 */
                 if (bk >= 0 && bk < RAFT_ACONN_POOL && batch_n[bk] > 0 &&
                     batch_owner_gid[bk] == ctx->group_id &&
-                    batch_owner_term[bk] == term)
+                    batch_owner_term[bk] == term &&
+                    batch_owner_generation[bk] == ctx->slot_generation)
                     batch_mark_registered(bk);
                 ctx->g->report_pending = false;
                 promote_slot_clear(ctx->group_id);
@@ -6434,7 +10439,7 @@ data_group_try_report(RaftGroupCtx *ctx)
         StringInfoData items;
         int            extra;
 
-        extra = report_collect_piggyback(ctx->group_id, &items, pb_gid, pb_term);
+        extra = report_collect_piggyback(ctx->group_id, &items, pb_gid, pb_term, pb_generation);
         n_pb = extra;
 
         if (extra > 0)
@@ -6483,6 +10488,8 @@ data_group_try_report(RaftGroupCtx *ctx)
 
         batch_owner_gid[bk] = ctx->group_id;
         batch_owner_term[bk] = term;
+        batch_owner_generation[bk] = ctx->slot_generation;
+        memcpy(batch_generation[bk], pb_generation, sizeof(uint64) * n_pb);
         memcpy(batch_gid[bk], pb_gid, sizeof(int64) * n_pb);
         memcpy(batch_term[bk], pb_term, sizeof(int64) * n_pb);
         batch_n[bk] = n_pb;
@@ -6542,14 +10549,31 @@ data_group_refresh_last_plsn(RaftGroupCtx *ctx)
 static void
 start_election(RaftGroupCtx *ctx, bool forced)
 {
-    int64 term;
+    volatile int64 term = 0;
+    int64 prevote_term = -1;
     int64 last_log_idx = 0;
     int64 last_log_term = 0;
     int   votes = 1;
     int   majority = cluster_majority(ctx);
+    uint32 vote_nodes[RAFT_MAX_PEERS];
+    RaftMembershipMachine machine;
+    LOCKTAG outer_lock = raft_transition_lock(ctx);
     char  msg[160];
     int   i;
-    bool  won = false;
+    volatile bool won = false;
+    volatile bool election_allowed = false;
+
+    if (!raft_admission_healthy(ctx) ||
+        !group_has_member(ctx, pg_raft_node_id) || majority <= 0)
+        return;
+    SpinLockAcquire(&ctx->log->mutex);
+    won = group_membership_machine_locked(ctx, &machine);
+    SpinLockRelease(&ctx->log->mutex);
+    if (!won || raft_membership_is_voter(&machine.effective,
+                                          (uint32) pg_raft_node_id) != 1)
+        return;
+    won = false;
+    vote_nodes[0] = (uint32) pg_raft_node_id;
 
     /*
      * ★ P7-N50（2026-10-03）：PreVote（Raft 论文第 9.6 节）。
@@ -6567,6 +10591,9 @@ start_election(RaftGroupCtx *ctx, bool forced)
     {
         int64 cur_term;
         int   pre = 1;
+        uint32 pre_nodes[RAFT_MAX_PEERS];
+
+        pre_nodes[0] = (uint32) pg_raft_node_id;
 
         SpinLockAcquire(&ctx->log->mutex);
         current_last_log_info_locked(ctx, &last_log_idx, &last_log_term);
@@ -6574,6 +10601,9 @@ start_election(RaftGroupCtx *ctx, bool forced)
         SpinLockAcquire(&ctx->cons->mutex);
         cur_term = ctx->cons->current_term;
         SpinLockRelease(&ctx->cons->mutex);
+        if (cur_term < 0 || cur_term == PG_INT64_MAX)
+            return;
+        prevote_term = cur_term;
 
         snprintf(msg, sizeof(msg), "PV %lld %d %lld %lld %lld",
                  (long long) (cur_term + 1), pg_raft_node_id,
@@ -6584,7 +10614,9 @@ start_election(RaftGroupCtx *ctx, bool forced)
             int64 rt = 0;
             int   granted = 0;
 
-            if (!peer_in_group(ctx, i))
+            if (peers[i].node_id == pg_raft_node_id ||
+                raft_membership_is_voter(&machine.effective,
+                                         (uint32) peers[i].node_id) != 1)
                 continue;
             if (!send_rpc_msg(&peers[i], msg, &rt, &granted))
                 continue;
@@ -6593,10 +10625,14 @@ start_election(RaftGroupCtx *ctx, bool forced)
                 step_down_if_higher(ctx, rt);
                 return;
             }
-            if (granted)
-                pre++;
+            if (granted && rt >= 0 && rt <= cur_term)
+            {
+                if (pre >= RAFT_MAX_PEERS)
+                    return;
+                pre_nodes[pre++] = (uint32) peers[i].node_id;
+            }
         }
-        if (pre < majority)
+        if (!group_membership_quorum(&machine, pre_nodes, pre))
         {
             SpinLockAcquire(&ctx->cons->mutex);
             reset_election_deadline_locked(ctx);
@@ -6612,15 +10648,45 @@ start_election(RaftGroupCtx *ctx, bool forced)
     current_last_log_info_locked(ctx, &last_log_idx, &last_log_term);
     SpinLockRelease(&ctx->log->mutex);
 
-    SpinLockAcquire(&ctx->cons->mutex);
-    ctx->cons->current_term += 1;
-    ctx->cons->state = RAFT_CANDIDATE;
-    ctx->cons->voted_for = pg_raft_node_id;
-    ctx->cons->leader_id = 0;
-    term = ctx->cons->current_term;
-    reset_election_deadline_locked(ctx);
-    SpinLockRelease(&ctx->cons->mutex);
-    persist_hard_state_unlocked(ctx);
+    raft_transition_acquire(&outer_lock);
+    PG_TRY();
+    {
+        bool admission = refresh_control_genesis();
+        bool same_config;
+
+        SpinLockAcquire(&ctx->log->mutex);
+        same_config = group_membership_matches_locked(ctx, &machine);
+        SpinLockRelease(&ctx->log->mutex);
+        SpinLockAcquire(&ctx->cons->mutex);
+        election_allowed = admission && same_config && !ctx->g->hs_failed &&
+            !ctx->g->physical_conflict_pending && group_has_member(ctx, pg_raft_node_id) &&
+            ctx->cons->current_term >= 0 && ctx->cons->current_term < PG_INT64_MAX &&
+            (forced || (ctx->cons->current_term == prevote_term &&
+                        ctx->cons->state != RAFT_LEADER &&
+                        (ctx->cons->leader_id == 0 || ctx->cons->last_leader_contact == 0 ||
+                         TimestampDifferenceExceeds(ctx->cons->last_leader_contact,
+                                                    GetCurrentTimestamp(),
+                                                    pg_raft_election_timeout_ms))));
+        if (election_allowed)
+        {
+            ctx->cons->current_term += 1;
+            ctx->cons->state = RAFT_CANDIDATE;
+            ctx->cons->voted_for = pg_raft_node_id;
+            ctx->cons->leader_id = 0;
+            term = ctx->cons->current_term;
+            reset_election_deadline_locked(ctx);
+        }
+        SpinLockRelease(&ctx->cons->mutex);
+        if (election_allowed && !persist_hard_state_unlocked(ctx))
+            election_allowed = false;
+    }
+    PG_FINALLY();
+    {
+        raft_transition_release(&outer_lock);
+    }
+    PG_END_TRY();
+    if (!election_allowed)
+        return;
 
     elog(LOG, "pg_raft: group %lld node %d 发起选举 term=%ld (需 %d 票)",
          (long long) ctx->group_id, pg_raft_node_id, (long) term, majority);
@@ -6635,7 +10701,9 @@ start_election(RaftGroupCtx *ctx, bool forced)
         int64 rt = 0;
         int   granted = 0;
 
-        if (!peer_in_group(ctx, i))
+        if (peers[i].node_id == pg_raft_node_id ||
+            raft_membership_is_voter(&machine.effective,
+                                     (uint32) peers[i].node_id) != 1)
             continue;
 
         if (!send_rpc_msg(&peers[i], msg, &rt, &granted))
@@ -6646,21 +10714,42 @@ start_election(RaftGroupCtx *ctx, bool forced)
             step_down_if_higher(ctx, rt);
             return;
         }
-        if (granted)
-            votes++;
+        if (granted && rt == term)
+        {
+            if (votes >= RAFT_MAX_PEERS)
+                return;
+            vote_nodes[votes++] = (uint32) peers[i].node_id;
+        }
     }
 
-    if (votes >= majority)
+    if (group_membership_quorum(&machine, vote_nodes, votes))
     {
-        SpinLockAcquire(&ctx->cons->mutex);
-        if (ctx->cons->state == RAFT_CANDIDATE &&
-            ctx->cons->current_term == term)
+        raft_transition_acquire(&outer_lock);
+        PG_TRY();
         {
-            ctx->cons->state = RAFT_LEADER;
-            ctx->cons->leader_id = pg_raft_node_id;
-            won = true;
+            bool admission = refresh_control_genesis();
+            bool same_config;
+
+            SpinLockAcquire(&ctx->log->mutex);
+            same_config = group_membership_matches_locked(ctx, &machine);
+            SpinLockRelease(&ctx->log->mutex);
+            SpinLockAcquire(&ctx->cons->mutex);
+            if (admission && same_config && !ctx->g->hs_failed &&
+                !ctx->g->physical_conflict_pending && group_has_member(ctx, pg_raft_node_id) &&
+                ctx->cons->state == RAFT_CANDIDATE &&
+                ctx->cons->current_term == term)
+            {
+                ctx->cons->state = RAFT_LEADER;
+                ctx->cons->leader_id = pg_raft_node_id;
+                won = true;
+            }
+            SpinLockRelease(&ctx->cons->mutex);
         }
-        SpinLockRelease(&ctx->cons->mutex);
+        PG_FINALLY();
+        {
+            raft_transition_release(&outer_lock);
+        }
+        PG_END_TRY();
     }
 
     if (won)
@@ -6668,7 +10757,8 @@ start_election(RaftGroupCtx *ctx, bool forced)
         elog(LOG, "pg_raft: group %lld node %d 当选 LEADER term=%ld (%d/%d 票)",
              (long long) ctx->group_id, pg_raft_node_id, (long) term,
              votes, group_cluster_size(ctx));
-        persist_hard_state_unlocked(ctx);
+        if (!persist_hard_state_unlocked(ctx))
+            return;
         init_leader_replication(ctx);
         if (ctx->group_id != RAFT_CONTROL_GROUP)
             data_group_refresh_last_plsn(ctx);
@@ -6684,36 +10774,24 @@ start_election(RaftGroupCtx *ctx, bool forced)
     }
 }
 
-/*
- * ★ P7-N39（2026-09-23）：控制面（0 号组）新 leader 补提一条**本任期空条目**。
- *
- * 缺陷：Raft 不允许 leader 直接提交前任任期的条目（只能靠提交一条本任期的条目把它们
- * 顺带带上）。数据组在升主前置里已经这么做了（P7-N35），**控制面没有人做**。于是换了
- * 任期之后，上一任期留下的尾巴会一直停在未提交、也就一直不 apply —— 那可能是一条
- * OP_PARTITION_PRIMARY（"谁是这个分片的主"），意味着各节点的 partition_map 和路由
- * 就此停在旧值，直到下一次有人往控制面写东西才被顺带带上。
- *
- * 实测（2026-09-23）：0 号组停在 last=1154 / commit=1153，1154 是任期 677 的
- * OP_PARTITION_PRIMARY，而 leader 已经在任期 678；这个状态下 citus_add_node 的
- * 控制面写入一直排在后面，整条命令挂死。手工 propose 一条 OP_NOOP 之后
- * commit 立刻推到 1155、5 个节点全部 applied。
- *
- * 做法与登记/升主前置同源：tick 里没有 SPI，把 SQL 经本机 libpq 异步发出去，
- * 收到结果再清状态；失败就下个 tick 重来（RAFT_CTRL_NOOP_RETRY_MS 限一下频率）。
- * 只在"确有前任任期尾巴"时才发 —— 本任期自己的在途条目会自然提交，不用打扰。
- */
+/* Establish a current-term committed prefix after every control election,
+ * including an entirely committed old-term log. The SQL endpoint validates
+ * the expected term and reuses durable current-term work, so connection loss
+ * does not cause a fresh NOOP on each retry. This BGW has no SQL transaction;
+ * its memory read is only a scheduling hint, never a durability proof. */
 static void
 ctrl_commit_tail_noop(RaftGroupCtx *ctx)
 {
     static TimestampTz last_try = 0;
     TimestampTz now = GetCurrentTimestamp();
-    int64       last_idx, commit_idx, term, tail_term = 0;
-    bool        got_tail;
-    RaftLogEntry e;
+    int64 term, commit_idx;
+    bool current;
+    RaftLogEntry entry;
+    char query[160];
 
     if (ctrl_noop_aconn.state == RAFT_ACONN_BUSY)
     {
-        PGresult     *res = NULL;
+        PGresult *res = NULL;
         RaftAconnPoll pr = aconn_poll(&ctrl_noop_aconn, &res);
 
         if (pr == RAFT_ACONN_PENDING)
@@ -6721,60 +10799,47 @@ ctrl_commit_tail_noop(RaftGroupCtx *ctx)
             if (TimestampDifferenceExceeds(ctrl_noop_aconn.started, now,
                                            RAFT_PROMOTE_INFLIGHT_MAX_MS))
             {
-                elog(WARNING, "pg_raft: 控制面空条目已发出超过 %d ms，取消后重来",
-                     RAFT_PROMOTE_INFLIGHT_MAX_MS);
+                elog(WARNING, "pg_raft: control term barrier response timed out; outcome unknown");
                 aconn_reset(&ctrl_noop_aconn, true);
             }
             return;
         }
         if (pr == RAFT_ACONN_BROKEN)
         {
-            elog(WARNING, "pg_raft: 控制面空条目连接失效：%s，下个 tick 重来",
-                 PQerrorMessage(ctrl_noop_aconn.conn));
+            elog(WARNING, "pg_raft: control term barrier connection lost; outcome unknown");
             aconn_reset(&ctrl_noop_aconn, false);
             return;
         }
-        if (res != NULL && PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) == 1)
-            elog(LOG, "pg_raft: 控制面本任期空条目已提交（idx=%s）——上一任期的尾巴随之提交（P7-N39）",
+        if (res != NULL && PQresultStatus(res) == PGRES_TUPLES_OK &&
+            PQntuples(res) == 1 && !PQgetisnull(res, 0, 0) &&
+            atoll(PQgetvalue(res, 0, 0)) > 0)
+            elog(LOG, "pg_raft: control term barrier committed at index %s",
                  PQgetvalue(res, 0, 0));
         else
-            elog(WARNING, "pg_raft: 控制面空条目提交失败：%s",
-                 res != NULL ? PQresultErrorMessage(res) : "无结果");
+            elog(LOG, "pg_raft: control term barrier unconfirmed; retry after leader/quorum recovery");
         if (res != NULL)
             PQclear(res);
         return;
     }
 
-    SpinLockAcquire(&ctx->log->mutex);
-    last_idx = ctx->log->last_log_index;
-    commit_idx = ctx->log->commit_index;
-    got_tail = (last_idx > commit_idx) && log_get_entry_locked(ctx, last_idx, &e);
-    if (got_tail)
-        tail_term = e.term;
-    SpinLockRelease(&ctx->log->mutex);
-
-    if (last_idx <= commit_idx)
-        return;                 /* 没有尾巴 */
-
     SpinLockAcquire(&ctx->cons->mutex);
     term = ctx->cons->current_term;
     SpinLockRelease(&ctx->cons->mutex);
-
-    /* 尾巴是本任期自己刚写的 ⇒ 正常在途，别打扰；只管前任任期留下的 */
-    if (!got_tail || tail_term >= term)
+    SpinLockAcquire(&ctx->log->mutex);
+    commit_idx = ctx->log->commit_index;
+    current = commit_idx > 0 && log_get_entry_locked(ctx, commit_idx, &entry) &&
+              entry.term == term;
+    SpinLockRelease(&ctx->log->mutex);
+    if (current || term <= 0)
         return;
     if (last_try != 0 && !TimestampDifferenceExceeds(last_try, now, RAFT_CTRL_NOOP_RETRY_MS))
         return;
     last_try = now;
-
     if (aconn_ensure(&ctrl_noop_aconn, "127.0.0.1", PostPortNumber, pg_raft_node_id) != 1)
         return;
-    if (aconn_send(&ctrl_noop_aconn,
-                   "SELECT partdist.pg_raft_group_propose(0, 'OP_NOOP', '{}')::text",
-                   RAFT_CONTROL_GROUP, term))
-        elog(LOG, "pg_raft: 控制面有上一任期(%lld)的尾巴未提交（idx %lld > commit %lld，本任期 %lld），"
-                  "补提一条本任期空条目（P7-N39）",
-             (long long) tail_term, (long long) last_idx, (long long) commit_idx, (long long) term);
+    snprintf(query, sizeof(query),
+             "SELECT partdist.pg_raft_control_term_barrier(%lld)::text", (long long) term);
+    (void) aconn_send(&ctrl_noop_aconn, query, RAFT_CONTROL_GROUP, term);
 }
 
 /* 单组的一次状态机推进 */
@@ -6786,9 +10851,31 @@ group_tick(RaftGroupCtx *ctx)
     TimestampTz now;
     bool        campaign;
 
-    /* 不是本组成员的节点不参与该组的选举/心跳 */
+    /* A removed leader may finish only its already appended FINAL, in the
+     * original term. It cannot campaign or append subsequent user work. */
     if (!group_has_member(ctx, pg_raft_node_id))
-        return;
+    {
+        RaftMembershipMachine machine;
+        bool finishing = false;
+        int64 term;
+        SpinLockAcquire(&ctx->cons->mutex);
+        state = ctx->cons->state;
+        term = ctx->cons->current_term;
+        SpinLockRelease(&ctx->cons->mutex);
+        if (state == RAFT_LEADER && ctx->group_id == RAFT_CONTROL_GROUP &&
+            raft_membership_protocol_active(0))
+        {
+            SpinLockAcquire(&ctx->log->mutex);
+            finishing = group_membership_machine_locked(ctx, &machine) &&
+                        raft_control_outgoing_leader_pending(&machine, pg_raft_node_id, term);
+            SpinLockRelease(&ctx->log->mutex);
+        }
+        if (!finishing)
+        {
+            control_step_down_removed(ctx);
+            return;
+        }
+    }
 
     /*
      * 先从文件恢复 HardState（只读文件、无 SPI，BGW 可做）。否则重启后 BGW
@@ -6796,6 +10883,10 @@ group_tick(RaftGroupCtx *ctx)
      * last_applied 持久化回文件，抹掉真实历史。
      */
     restore_hard_state_if_needed(ctx);
+    /* The BGW has no SQL transaction for restoration; an unrestored log
+     * cannot safely be used for campaigning or heartbeats. */
+    if (!raft_hardstate_healthy(ctx) || !raft_log_is_restored(ctx))
+        return;
 
     now = GetCurrentTimestamp();
 
@@ -6840,8 +10931,8 @@ group_tick(RaftGroupCtx *ctx)
  * BGW 的一次 tick：多路复用全部活跃组。
  * 控制面（group 0）永远第一个推进，保证其行为与组化前一致。
  */
-void
-pg_raft_consensus_tick(void)
+static void
+pg_raft_consensus_tick_pinned(void)
 {
     int i;
 
@@ -6849,6 +10940,8 @@ pg_raft_consensus_tick(void)
         return;
 
     parse_peers();
+    /* Recovery also runs when no peer is currently reachable/configured. */
+    restore_async_tick();
     if (n_peers == 0)
         return;
 
@@ -6878,13 +10971,8 @@ pg_raft_consensus_tick(void)
             TimestampTz     t_now;
             long            ms;
 
-            if (!g->in_use)
+            if (!raft_group_ctx_slot((int) (g - RaftGroups->groups), &ctx))
                 continue;
-
-            ctx.group_id = g->group_id;
-            ctx.g = g;
-            ctx.cons = &g->cons;
-            ctx.log = &g->log;
 
             group_tick(&ctx);
 
@@ -6917,6 +11005,21 @@ pg_raft_consensus_tick(void)
     }
 }
 
+void
+pg_raft_consensus_tick(void)
+{
+    raft_pins_scope_begin();
+    PG_TRY();
+    {
+        pg_raft_consensus_tick_pinned();
+    }
+    PG_FINALLY();
+    {
+        raft_pins_scope_end();
+    }
+    PG_END_TRY();
+}
+
 /*
  * pg_raft_consensus_apply_all_data — 遍历全部数据组做一次 apply drain。
  * 专供 topology monitor 的心跳 tick 调用（外层已包好事务）；与
@@ -6935,13 +11038,9 @@ pg_raft_consensus_apply_all_data(void)
         RaftGroupState *g = &RaftGroups->groups[i];
         RaftGroupCtx    ctx;
 
-        if (!g->in_use || g->group_id == RAFT_CONTROL_GROUP)
+        if (!raft_group_ctx_slot((int) (g - RaftGroups->groups), &ctx) ||
+            ctx.group_id == RAFT_CONTROL_GROUP)
             continue;
-
-        ctx.group_id = g->group_id;
-        ctx.g = g;
-        ctx.cons = &g->cons;
-        ctx.log = &g->log;
         group_apply_pending(&ctx);
     }
 }
@@ -6956,7 +11055,7 @@ sync_replicate_index(RaftGroupCtx *ctx, int64 idx, int64 term)
     int64        prev_idx;
     int64        prev_term = 0;
     int64        leader_commit;
-    int          acks = 1;
+    int          acks = group_has_member(ctx, pg_raft_node_id) ? 1 : 0;
     int          i;
     char        *data_hex = NULL;
 
@@ -6991,7 +11090,7 @@ sync_replicate_index(RaftGroupCtx *ctx, int64 idx, int64 term)
     /* 只有 parwal 数据条目才需要随行字节；组内的其它条目按普通描述符复制 */
     if (strcmp(entry.op_type, RAFT_OP_PARWAL) == 0)
     {
-        data_hex = data_entry_fetch_hex(ctx, entry_partition_lsn(entry.payload));
+        data_hex = raft_journal_data_hex(ctx, &entry);
         if (data_hex == NULL)
         {
             elog(WARNING,
@@ -7006,7 +11105,7 @@ sync_replicate_index(RaftGroupCtx *ctx, int64 idx, int64 term)
         int64 rt = 0;
         int   ok = 0;
 
-        if (!peer_in_group(ctx, i))
+        if (!peer_replication_target(ctx, i) || !group_has_member(ctx, peers[i].node_id))
             continue;
 
         if (!send_append_entries_rpc(ctx, &peers[i], term, pg_raft_node_id,
@@ -7019,17 +11118,30 @@ sync_replicate_index(RaftGroupCtx *ctx, int64 idx, int64 term)
         if (rt > term)
         {
             step_down_if_higher(ctx, rt);
-            return acks;
+            break;
         }
-        if (ok)
+        if (ok && rt == term)
         {
-            acks++;
-            SpinLockAcquire(&ctx->log->mutex);
-            ctx->log->peer_match_index[i] = idx;
-            ctx->log->peer_next_index[i] = idx + 1;
-            SpinLockRelease(&ctx->log->mutex);
+            if (!raft_record_peer_match(ctx, i, term, idx, true))
+                break;
+            /* An outgoing member may still receive the entry for catch-up,
+             * but its ACK is not a vote in the current configuration. */
+            if (group_has_member(ctx, peers[i].node_id))
+                acks++;
+            if (raft_membership_protocol_active(ctx->group_id))
+            {
+                int64 candidate;
+
+                SpinLockAcquire(&ctx->log->mutex);
+                candidate = compute_new_commit_index(ctx, term);
+                SpinLockRelease(&ctx->log->mutex);
+                if (candidate >= idx)
+                    break;      /* both sides, when the effective config is JOINT */
+            }
         }
     }
+    if (data_hex != NULL)
+        pfree(data_hex);
     return acks;
 }
 
@@ -7043,7 +11155,11 @@ flush_replication(RaftGroupCtx *ctx, int64 idx, int64 term)
     int round;
     int i;
 
-    for (round = 0; round < 10; round++)
+    /* At most one voter catch-up pass after commit. Background replication
+     * drains every target; a learner is not part of a client's completion
+     * barrier. Ten synchronous rounds could turn a committed result into a
+     * caller timeout solely because a nonvoter's diagnostic SQL was locked. */
+    for (round = 0; round < 1; round++)
     {
         bool pending = false;
 
@@ -7051,7 +11167,7 @@ flush_replication(RaftGroupCtx *ctx, int64 idx, int64 term)
         {
             int64 match;
 
-            if (!peer_in_group(ctx, i))
+            if (!peer_replication_target(ctx, i) || !group_has_member(ctx, peers[i].node_id))
                 continue;
             /* P7-N114：刚在批量复制里掉队的成员不陪着等，交给后台追平 */
             if (i < RAFT_MAX_PEERS && peer_straggle_until[i] != 0 &&
@@ -7077,76 +11193,16 @@ flush_replication(RaftGroupCtx *ctx, int64 idx, int64 term)
     }
 }
 
+/* A failed/late RPC is an unknown outcome, not authority to reuse an index.
+ * Keep the local suffix until a legitimate higher-term leader reconciles it.
+ * Retention consumes ring capacity and can cause backpressure during quorum
+ * loss; dropping it here violated Leader Append-Only and reused (term,index).
+ */
 static void
-discard_uncommitted_entry(RaftGroupCtx *ctx, int64 idx)
+note_unconfirmed_entry(RaftGroupCtx *ctx, int64 idx)
 {
-    int   i;
-
-    if (idx <= 0)
-        return;
-
-
-    SpinLockAcquire(&ctx->log->mutex);
-    if (idx > ctx->log->commit_index && idx == ctx->log->last_log_index)
-    {
-        RaftLogEntry dropped;
-
-        /*
-         * ★ #39 留痕（§13 约束 13）：数据条目因多数派不足被丢弃的计数。
-         * 8/3 起 leader 侧不再截断 parwal（字节留作孤儿、同 plsn 重新
-         * propose，多数派恢复后自然收敛），丢弃不再直接等于无痕分叉，
-         * 但丢弃频度仍是复制健康度的直接观测口，flow_stats 靠它。
-         * entry_partition_lsn 纯字符串扫描，锁下可用。
-         */
-        if (log_get_entry_locked(ctx, idx, &dropped) &&
-            strcmp(dropped.op_type, RAFT_OP_PARWAL) == 0)
-        {
-            ctx->log->quorum_drops++;
-            ctx->log->last_drop_plsn = entry_partition_lsn(dropped.payload);
-        }
-
-        log_truncate_after_locked(ctx, idx - 1);
-        for (i = 0; i < RAFT_MAX_PEERS; i++)
-        {
-            if (ctx->log->peer_match_index[i] > ctx->log->last_log_index)
-                ctx->log->peer_match_index[i] = ctx->log->last_log_index;
-            if (ctx->log->peer_next_index[i] > ctx->log->last_log_index + 1)
-                ctx->log->peer_next_index[i] = ctx->log->last_log_index + 1;
-        }
-    }
-    SpinLockRelease(&ctx->log->mutex);
-
-    /* T7.20：被丢弃的若是那条未提交的 CONFIG，成员集必须退回已提交态 */
-    raft_config_rollback(ctx, idx - 1);
-
-    /*
-     * ★ leader 侧失败回滚**不再截断 parwal 字节**（2026-08-03 修，raft_17
-     * 阶段二实测抓获的丢数据）。
-     *
-     * 此前这里按被丢弃条目的 plsn 调 partwal_truncate_to(plsn-1)。问题：
-     * parwal 流里 plsn 之后可能已经躺着**并发事务**在 [A] 落盘的记录 ——
-     * 截断连它们一起删。受害 backend 的复制挂钩随后看到
-     * last_data_plsn >= flush_lsn（游标被回滚），循环空转、静默返回，
-     * 其事务**带着"已复制"的假象提交**，而它的数据既不在本地 parwal
-     * 也没到任何 follower（raft_17 阶段二实测：失多数派下 13/240 行
-     * 如此漏网提交）。
-     *
-     * 现在失败条目的字节留在盘上成为"孤儿"：last_data_plsn 未推进，
-     * 下一次复制（同一或另一 backend）会按同一 plsn 重新 propose 同一
-     * 字节 —— 恢复多数派后自然收敛；仍失多数派则照样失败、事务照样
-     * 中止。代价是 parwal 流里可能存有**已中止事务**的 DATA 记录
-     * （"中止事务不在 plsn 空间留渣"的说法作废）——这与 2PC 设计一致：
-     * DATA 记录本就可能属于中止的事务，可见性由标记/决议闭合
-     * （DTX_2PC_DESIGN.md §5、FRD §7.6），当前阶段 follower 只存字节
-     * 不回放，无正确性影响。
-     *
-     * follower 侧的 AppendEntries 冲突截断（handle_append_entries）
-     * **保留** —— 那才是必须的：换 leader 后同一 plsn 会承载不同记录，
-     * 幂等去重会错误保留旧字节。
-     */
-
-    delete_log_entry_sql(ctx, idx);
-    persist_hard_state_unlocked(ctx);
+    elog(LOG, "pg_raft: group %lld retains unconfirmed log index %lld; outcome unknown",
+         (long long) ctx->group_id, (long long) idx);
 }
 
 static int64
@@ -7155,17 +11211,35 @@ group_propose(RaftGroupCtx *ctx, const char *op_type, const char *payload)
     int64 idx;
     int64 term;
     int64 committed_upto;
+    int64 candidate_commit;
     int   acks;
     int   majority;
     bool  is_leader;
+    bool  already_committed = false;
+    char *record_hex = NULL;
+
+    /* Defense in depth: never append an unsafe membership change, including
+     * callers other than the SQL wrapper. */
+    if (strcmp(op_type, RAFT_OP_CONFIG) == 0)
+        return 0;
+    /* Node identity changes need their own pre-append validation and exact
+     * committed-record projection. Until that path exists, even internal
+     * callers cannot place an arbitrary payload into the control journal. */
+    if ((strcmp(op_type, "OP_NODE_IDENTITY") == 0 && !node_identity_api_active) ||
+        (strcmp(op_type, PG_RAFT_OP_GROUP_ALLOCATE) == 0 &&
+         !allocation_request_api_active))
+        return 0;
 
     SpinLockAcquire(&ctx->cons->mutex);
-    is_leader = (ctx->cons->state == RAFT_LEADER);
+    is_leader = (ctx->cons->state == RAFT_LEADER && !ctx->g->hs_failed &&
+                 !ctx->g->physical_conflict_pending);
     SpinLockRelease(&ctx->cons->mutex);
     if (!is_leader)
         return 0;
 
-    restore_persistent_log_if_needed(ctx);
+    if (!restore_persistent_log_if_needed(ctx) || !raft_admission_healthy(ctx) ||
+        !group_has_member(ctx, pg_raft_node_id))
+        return 0;
     parse_peers();
     majority = cluster_majority(ctx);
 
@@ -7216,16 +11290,28 @@ group_propose(RaftGroupCtx *ctx, const char *op_type, const char *payload)
         return 0;
     }
 
+    if (!raft_hardstate_healthy(ctx))
+        return 0;
+
     SpinLockAcquire(&ctx->cons->mutex);
     term = ctx->cons->current_term;
     SpinLockRelease(&ctx->cons->mutex);
 
-    SpinLockAcquire(&ctx->log->mutex);
-    idx = log_append_locked(ctx, term, op_type, payload);
-    SpinLockRelease(&ctx->log->mutex);
+    if (strcmp(op_type, RAFT_OP_PARWAL) == 0)
+    {
+        record_hex = data_entry_fetch_hex(ctx, entry_partition_lsn(payload));
+        if (record_hex == NULL)
+            return 0;
+    }
+    idx = raft_journal_append_as_leader(ctx, 0, term, op_type, payload,
+                                        record_hex, &already_committed);
+    if (record_hex != NULL)
+        pfree(record_hex);
 
     if (idx <= 0)
         return 0;
+    if (already_committed)
+        return idx; /* exact request: durable journal already proves outcome */
 
     /*
      * T7.20：CONFIG 条目在 **append 那一刻**生效，并且**必须重算多数派** ——
@@ -7233,31 +11319,46 @@ group_propose(RaftGroupCtx *ctx, const char *op_type, const char *payload)
      * 新成员集（Raft 的 append-time 规则）。沿用旧值会出现"按旧集算够了票、
      * 按新集其实不够"的提交，正是论文里反复强调的不安全点。
      */
-    if (strcmp(op_type, RAFT_OP_CONFIG) == 0)
+    if (strcmp(op_type, RAFT_OP_CONFIG) == 0 &&
+        !raft_membership_protocol_active(ctx->group_id))
     {
         raft_config_apply(ctx, idx, payload);
         majority = cluster_majority(ctx);
     }
 
     persist_log_entry_sql(ctx, idx, term, op_type, payload, false);
+    if (!raft_hardstate_healthy(ctx))
+        return 0;
     raft_spi_ctx = true;
     acks = sync_replicate_index(ctx, idx, term);
+    if (!raft_hardstate_healthy(ctx))
+    {
+        raft_spi_ctx = false;
+        return 0;
+    }
 
     SpinLockAcquire(&ctx->log->mutex);
-    if (acks >= majority && idx > ctx->log->commit_index)
-        ctx->log->commit_index = idx;
-    else
-    {
-        int64 nc = compute_new_commit_index(ctx, term);
-        if (nc > ctx->log->commit_index)
-            ctx->log->commit_index = nc;
-    }
+    candidate_commit = compute_new_commit_index(ctx, term);
     committed_upto = ctx->log->commit_index;
     SpinLockRelease(&ctx->log->mutex);
-    persist_hard_state_unlocked(ctx);
+    if (raft_journal_commit_as_leader(ctx, candidate_commit, term) != 1)
+    {
+        raft_spi_ctx = false;
+        note_unconfirmed_entry(ctx, idx);
+        return 0;
+    }
+    SpinLockAcquire(&ctx->log->mutex);
+    committed_upto = ctx->log->commit_index;
+    SpinLockRelease(&ctx->log->mutex);
+    if (!persist_hard_state_unlocked(ctx))
+    {
+        raft_spi_ctx = false;
+        return 0;
+    }
 
     /* T7.20：提交点越过那条 CONFIG ⇒ 成员变更定案 */
-    raft_config_note_commit(ctx, committed_upto);
+    if (!raft_membership_protocol_active(ctx->group_id))
+        raft_config_note_commit(ctx, committed_upto);
 
     if (committed_upto < idx)
     {
@@ -7269,7 +11370,7 @@ group_propose(RaftGroupCtx *ctx, const char *op_type, const char *payload)
              acks,
              majority);
         raft_spi_ctx = false;
-        discard_uncommitted_entry(ctx, idx);
+        note_unconfirmed_entry(ctx, idx);
         return 0;
     }
 
@@ -7278,6 +11379,8 @@ group_propose(RaftGroupCtx *ctx, const char *op_type, const char *payload)
     flush_replication(ctx, idx, term);
     raft_spi_ctx = false;
     group_apply_pending(ctx);
+    if (!raft_hardstate_healthy(ctx))
+        return 0;
     return idx;
 }
 
@@ -7350,11 +11453,12 @@ pg_raft_consensus_is_leader(void)
     RaftGroupCtx ctx;
     bool         r;
 
-    if (!raft_control_ctx(&ctx))
+    if (!refresh_control_genesis() || !raft_control_ctx(&ctx) ||
+        !group_membership_known(&ctx) || !raft_log_is_restored(&ctx))
         return false;
 
     SpinLockAcquire(&ctx.cons->mutex);
-    r = (ctx.cons->state == RAFT_LEADER);
+    r = (ctx.cons->state == RAFT_LEADER && !ctx.g->hs_failed);
     SpinLockRelease(&ctx.cons->mutex);
     return r;
 }
@@ -7365,12 +11469,13 @@ pg_raft_consensus_leader_id(void)
     RaftGroupCtx ctx;
     int          id;
 
-    if (!raft_control_ctx(&ctx))
+    if (!refresh_control_genesis() || !raft_control_ctx(&ctx) ||
+        !group_membership_known(&ctx) || !raft_log_is_restored(&ctx))
         return 0;
 
     SpinLockAcquire(&ctx.cons->mutex);
-    id = (ctx.cons->state == RAFT_LEADER)
-        ? pg_raft_node_id : ctx.cons->leader_id;
+    id = ctx.g->hs_failed ? 0 : ((ctx.cons->state == RAFT_LEADER)
+        ? pg_raft_node_id : ctx.cons->leader_id);
     SpinLockRelease(&ctx.cons->mutex);
     return id;
 }
@@ -7422,29 +11527,100 @@ pg_raft_consensus_last_applied(void)
 
 /* ---- AppendEntries 接收方 ---- */
 
-/* P7-N56：两段 JSON 文本忽略空白后是否相同（控制面条目内容比对用） */
+/* Must be called without a spinlock: JSONB parsing may allocate or ERROR.
+ * Whitespace inside a JSON string is data, unlike formatting whitespace.
+ */
 static bool
-payload_text_equal(const char *a, const char *b)
+payload_json_equal(const char *a, const char *b)
 {
-    while (*a || *b)
+    Datum left = DirectFunctionCall1(jsonb_in, CStringGetDatum(a));
+    Datum right = DirectFunctionCall1(jsonb_in, CStringGetDatum(b));
+    bool equal = DatumGetBool(DirectFunctionCall2(jsonb_eq, left, right));
+
+    pfree(DatumGetPointer(left));
+    pfree(DatumGetPointer(right));
+    return equal;
+}
+
+/*
+ * The independent RDL, not partdist.raft_log, certifies a follower's prefix.
+ * SQL rows are a transactional projection: PREPARE/ROLLBACK PREPARED can make
+ * them visible, invisible, or stale without changing the Raft journal. The
+ * caller holds the group transition lock while this check runs.
+ */
+static bool
+append_prefix_durable(RaftGroupCtx *ctx, int64 prev_idx, int64 prev_term)
+{
+    int64 base, base_term, shared_last;
+    uint64 file_base = 0, file_base_term = 0, file_last = 0;
+    uint64 idx;
+    int64 last_term;
+    bool valid = true;
+    bool corrupt = false;
+    RaftJournalGuard guard;
+
+    if (!enableFsync)
+        return false;
+    if (prev_idx == 0)
+        return true;
+    SpinLockAcquire(&ctx->log->mutex);
+    base = ctx->log->base_index;
+    base_term = ctx->log->base_term;
+    shared_last = ctx->log->last_log_index;
+    SpinLockRelease(&ctx->log->mutex);
+    if (prev_idx < base || (prev_idx == base && prev_term != base_term))
+        return false;
+    /* Snapshot state and data baseline recovery are still fenced. A base
+     * index alone does not prove that the state machine is installed. */
+    if (base > 0)
+        return false;
+    if (!raft_journal_open(ctx, &guard))
+        return false;
+    PG_TRY();
     {
-        while (*a == ' ' || *a == '\t' || *a == '\n')
-            a++;
-        while (*b == ' ' || *b == '\t' || *b == '\n')
-            b++;
-        if (*a != *b)
-            return false;
-        if (*a)
+        valid = rdl_base_index(guard.journal, &file_base,
+                               &file_base_term) == 0 &&
+                rdl_last_index(guard.journal, &file_last) == 0;
+        corrupt = !valid || file_base != (uint64) base ||
+                  file_base_term != (uint64) base_term ||
+                  file_last != (uint64) shared_last;
+        valid = valid && !corrupt && (uint64) prev_idx <= file_last;
+        last_term = base_term;
+        for (idx = (uint64) base + 1; valid && idx <= (uint64) prev_idx; idx++)
         {
-            a++;
-            b++;
+            uint64 term;
+            const void *bytes;
+            size_t len;
+            RaftLogEntry entry;
+
+            valid = rdl_get(guard.journal, idx, &term, &bytes, &len) == 0 &&
+                    raft_journal_decode(idx, term, bytes, len, &entry, NULL) &&
+                    entry.term >= last_term;
+            if (!valid)
+                corrupt = true;
+            if (valid)
+                last_term = entry.term;
         }
+        valid = valid && last_term == prev_term;
     }
-    return true;
+    PG_FINALLY();
+    {
+        raft_journal_close(&guard);
+    }
+    PG_END_TRY();
+    if (corrupt)
+        raft_hardstate_fail(ctx);
+    if (!valid)
+        return false;
+    SpinLockAcquire(&ctx->log->mutex);
+    valid = ctx->log->base_index == base &&
+            ctx->log->base_term == base_term;
+    SpinLockRelease(&ctx->log->mutex);
+    return valid;
 }
 
 static bool
-handle_append_entries(RaftGroupCtx *ctx, int64 in_term, int leader_id,
+handle_append_entries_inner(RaftGroupCtx *ctx, int64 in_term, int leader_id,
                       int64 prev_idx, int64 prev_term,
                       int64 leader_commit,
                       int64 entry_idx, int64 entry_term,
@@ -7453,23 +11629,105 @@ handle_append_entries(RaftGroupCtx *ctx, int64 in_term, int leader_id,
                       int64 *out_term, int *success)
 {
     bool         has_entry = (entry_idx > 0 && entry_op != NULL && entry_payload != NULL);
+    bool         entry_requested = (entry_idx != 0 || entry_term != 0 || entry_op != NULL ||
+                                    entry_payload != NULL || entry_data_hex != NULL);
     int64        commit_to_mark;
     int64        cfg_commit = 0;         /* T7.20：提交点快照，用于成员变更定案 */
-    bool         fresh_append = false;   /* T7.24：本条是否落在本地日志末尾之后 */
+    bool         term_changed = false;
     int64        conflict_plsn = -1;
-    bool         data_preexisting = false;  /* 2026-10-12：不带字节的数据条目、本地已有同一条 */
+    int64        staged_keep_plsn = -1;
+    int64        staged_old_term = 0;
+    bool         staged_conflict = false;
+    char        *durable_hex = NULL;
 
     *success = 0;
+    *out_term = 0;
+    /* A freshly started dynamic member must recover its durable effective
+     * configuration before checking the sender. This only reads/restores
+     * local history; the outer transition lock still protects every term
+     * and log mutation, and a learner never grants a vote here. */
+    if (raft_membership_protocol_active(ctx->group_id))
+    {
+        restore_hard_state_if_needed(ctx);
+        if (!raft_hardstate_healthy(ctx) || !restore_persistent_log_if_needed(ctx))
+            return true;
+    }
+    if (!known_voters_allow_leader(ctx, leader_id) &&
+        !control_outgoing_append_allowed(ctx, leader_id, in_term, prev_idx,
+                                         prev_term, leader_commit, entry_idx,
+                                         entry_term, entry_op, entry_payload,
+                                         entry_data_hex))
+        return true;
     restore_hard_state_if_needed(ctx);
-    restore_persistent_log_if_needed(ctx);
+    if (!raft_hardstate_healthy(ctx))
+    {
+        SpinLockAcquire(&ctx->cons->mutex);
+        *out_term = ctx->cons->current_term;
+        SpinLockRelease(&ctx->cons->mutex);
+        return true;
+    }
+
+    /* No term, log or membership mutation for a disabled CONFIG, even if an
+     * old peer or an internal/batch path sends it directly. */
+    if (has_entry &&
+        ((strcmp(entry_op, RAFT_OP_CONFIG) == 0 &&
+          !raft_membership_protocol_active(ctx->group_id)) ||
+         (strcmp(entry_op, "OP_NODE_IDENTITY") == 0 && ctx->group_id != RAFT_CONTROL_GROUP)))
+    {
+        SpinLockAcquire(&ctx->cons->mutex);
+        *out_term = ctx->cons->current_term;
+        SpinLockRelease(&ctx->cons->mutex);
+        return true;
+    }
+    if (!restore_persistent_log_if_needed(ctx))
+    {
+        SpinLockAcquire(&ctx->cons->mutex);
+        *out_term = ctx->cons->current_term;
+        SpinLockRelease(&ctx->cons->mutex);
+        return true;
+    }
+    /* A pending physical truncation is not a follower ACK. Reconcile its
+     * durable RDL outcome, including exact ParWAL bytes, before accepting a
+     * later heartbeat, term change, replacement, or commit cursor. */
+    if (!data_group_conflict_ready(ctx))
+    {
+        SpinLockAcquire(&ctx->cons->mutex);
+        *out_term = ctx->cons->current_term;
+        SpinLockRelease(&ctx->cons->mutex);
+        return true;
+    }
+
+    /* A single-entry message must extend exactly the prefix it proves.
+     * Reject malformed positions before changing term/leader or any log. */
+    if (in_term < 0 || prev_idx < 0 || prev_term < 0 || leader_commit < 0 ||
+        (prev_idx == 0) != (prev_term == 0) || prev_term > in_term ||
+        (entry_requested && !has_entry) ||
+        (has_entry && (entry_op[0] == '\0' ||
+                       strnlen(entry_op, RAFT_OP_LEN) >= RAFT_OP_LEN ||
+                       strnlen(entry_payload, RAFT_PAYLOAD_MAX) >= RAFT_PAYLOAD_MAX)) ||
+        (has_entry && (prev_idx == PG_INT64_MAX || entry_idx != prev_idx + 1 ||
+                       entry_term <= 0 || entry_term > in_term)))
+    {
+        SpinLockAcquire(&ctx->cons->mutex);
+        *out_term = ctx->cons->current_term;
+        SpinLockRelease(&ctx->cons->mutex);
+        return true;
+    }
 
     SpinLockAcquire(&ctx->cons->mutex);
+    if (ctx->g->hs_failed)
+    {
+        *out_term = ctx->cons->current_term;
+        SpinLockRelease(&ctx->cons->mutex);
+        return true;
+    }
     if (in_term > ctx->cons->current_term)
     {
         ctx->cons->current_term = in_term;
         ctx->cons->state = RAFT_FOLLOWER;
         ctx->cons->voted_for = 0;
         ctx->cons->leader_id = 0;
+        term_changed = true;
     }
     *out_term = ctx->cons->current_term;
 
@@ -7484,6 +11742,11 @@ handle_append_entries(RaftGroupCtx *ctx, int64 in_term, int leader_id,
     ctx->cons->last_leader_contact = GetCurrentTimestamp();   /* P7-N50：PreVote 依据 */
     reset_election_deadline_locked(ctx);
     SpinLockRelease(&ctx->cons->mutex);
+
+    /* Even a negative reply on log mismatch reports the new term; persist it
+     * before any early return, not only on the successful append path. */
+    if (term_changed && !persist_hard_state_unlocked(ctx))
+        return true;
 
     /*
      * prev 一致性检查也要能看到环外条目（对端正在追平我这个落后很远的节点时，
@@ -7505,12 +11768,15 @@ handle_append_entries(RaftGroupCtx *ctx, int64 in_term, int leader_id,
             return true;
     }
 
+    if (!append_prefix_durable(ctx, prev_idx, prev_term))
+        return true;
+
     /*
      * ★ P7-N42（2026-10-03，128 组建组实测）：本节点还没有这个分片（副本尚未供给）时，
      * 数据条目**连日志都不许进**。
      *
      * 原来先 append 进日志、再落字节，落不下就不 ack —— 但条目已经留在本节点日志里了。
-     * leader 因凑不齐多数派把它自己那条丢掉（discard_uncommitted_entry），于是
+     * 旧 leader 实现曾因凑不齐多数派删除自己的尾条，于是
      * **唯一有数据的 placement 日志最短**（0 条），两个还没供副本的成员各有 1 条：
      * 选举里 placement 永远拿不到票（日志不够新），没数据的成员当选后升主前置 -1、
      * 让位、退避后再当选…… 实测组 103985 卡到任期 23 仍无主，供副本永远发不出去。
@@ -7531,20 +11797,10 @@ handle_append_entries(RaftGroupCtx *ctx, int64 in_term, int leader_id,
         return true;
     }
 
-    /*
-     * 2026-10-12：leader 发来的数据条目不带字节（它本地那条没了，见 data_entry_present_locally）。
-     * 本节点流里已有同一条才收；没有就像上面一样**拒在 append 之前**，日志与提交点都不动。
-     */
-    if (has_entry && strcmp(entry_op, RAFT_OP_PARWAL) == 0 && entry_data_hex == NULL)
-    {
-        if (!data_entry_present_locally(ctx, entry_payload))
-        {
-            elog(LOG, "pg_raft: group %lld 数据条目 idx=%lld 没带字节、本节点流里也没有同一条，不收不 ack",
-                 (long long) ctx->group_id, (long long) entry_idx);
-            return true;
-        }
-        data_preexisting = true;
-    }
+    /* A byte-less retransmission is admissible only when this exact index
+     * already exists in our independent RDL and its full byte copy can be
+     * verified below. For a new index, a matching ParWAL header cannot prove
+     * that our payload equals the leader's payload. */
 
     /*
      * 2026-10-12：带字节的数据条目，若落盘会在本地流里留空洞（编号 > 本地末尾 + 1），
@@ -7587,21 +11843,20 @@ handle_append_entries(RaftGroupCtx *ctx, int64 in_term, int leader_id,
             RaftLogEntry *exist = log_slot(ctx, entry_idx);
             RaftLogEntry  old;
             bool          have_old = false;
-            bool          old_in_ring = false;
+            uint64        observed_epoch = ctx->log->mutation_epoch;
 
             if (exist->index == entry_idx)
             {
                 old = *exist;
                 have_old = true;
-                old_in_ring = true;
             }
             else
             {
                 /*
                  * 环外的老条目：leader 正在补发我早就持有的一段。此时不能按
                  * "槽位对不上"直接拒 —— 那正是落后超过环容量的节点永远追不上
-                 * 的第二道闸（第一道在 leader 侧的 log_get_entry_sql 回读）。
-                 * 也不能盲信：与 SQL 日志里的那一行逐字段比对再判定。
+                 * 的第二道闸（第一道在 leader 侧的独立 RDL 回读）。
+                 * 环外条目必须从持久 RDL 取，事务性 SQL 投影不能作为依据。
                  */
                 SpinLockRelease(&ctx->log->mutex);
                 raft_spi_ctx = true;
@@ -7609,7 +11864,7 @@ handle_append_entries(RaftGroupCtx *ctx, int64 in_term, int leader_id,
                 raft_spi_ctx = false;
                 SpinLockAcquire(&ctx->log->mutex);
 
-                if (!have_old)
+                if (!have_old || ctx->log->mutation_epoch != observed_epoch)
                 {
                     /* 环外且日志里也没有 = 空洞，拒绝，让 leader 继续回退 */
                     SpinLockRelease(&ctx->log->mutex);
@@ -7617,44 +11872,76 @@ handle_append_entries(RaftGroupCtx *ctx, int64 in_term, int leader_id,
                 }
             }
 
-            /*
-             * 冲突判据只看 term —— 这既是 Raft 的原始规则（同 index 同 term 的
-             * 条目必然出自同一个 leader、内容相同），也是这里**必须**这么写的
-             * 现实原因：`partdist.raft_log.payload` 是 jsonb，读回来的文本被
-             * 规范化过（键序、冒号后的空格），与 leader 线上发来的原始 JSON
-             * 文本逐字节不等。按文本比就会把每一条环外条目都判成冲突并截断，
-             * 实测把控制面日志从 347 条削到 35 条（2026-08-05 实测踩到）。
-             * 同理，重启后 restore 灌回环里的也是规范化文本，环内比文本一样不可靠。
-             */
-            /*
-             * ★ P7-N56（2026-10-04 定稿）：控制面同 index、同任期、**内容不同** 也算冲突。
-             * 控制面 leader 提案凑不齐多数派时会丢掉自己那条未提交的尾巴，同一任期的下一条
-             * 提案就落在同一个 index 上（违反 Leader Append-Only 的那一步，留着是为了不让
-             * leader 的环被凑不齐多数派的条目堆满）。已收下旧条目的 follower 若按"同 index
-             * 同任期 = 同一条"处理，会 apply 旧内容 ⇒ 节点间控制面分叉（实测 master 少了 5 个
-             * 分区的主）。这种条目在本节点必然还没提交（提交点受 leader_commit 封顶），截掉换新安全。
-             * 只对控制面比内容：数据组重提的是同一 plsn 的同一份字节，而 jsonb 规范化前后的
-             * 文本不同，比文本会误判并截掉 parwal。比较时忽略空白（环里可能是规范化过的文本）。
-             */
-            if (old.term == entry_term && ctx->group_id == RAFT_CONTROL_GROUP &&
-                old_in_ring && entry_idx > ctx->log->commit_index &&
-                !payload_text_equal(old.payload, entry_payload))
-                old.term = -1;          /* 走下面的冲突截断 */
+            /* The same (term,index) cannot name different commands. Compare
+             * semantic JSON outside the spinlock, then recheck content epoch.
+             * In particular, whitespace INSIDE strings must not be ignored. */
+            if (old.term == entry_term)
+            {
+                bool same;
+
+                SpinLockRelease(&ctx->log->mutex);
+                same = strcmp(old.op_type, entry_op) == 0 &&
+                       payload_json_equal(old.payload, entry_payload);
+                SpinLockAcquire(&ctx->log->mutex);
+                if (!same || ctx->log->mutation_epoch != observed_epoch)
+                {
+                    SpinLockRelease(&ctx->log->mutex);
+                    return true;
+                }
+            }
 
             if (old.term != entry_term)
             {
-                if (strcmp(old.op_type, RAFT_OP_PARWAL) == 0)
-                    conflict_plsn = entry_partition_lsn(old.payload);
-                log_truncate_after_locked(ctx, entry_idx - 1);
-                /*
-                 * SQL 行必须与环同时截断：有了环外回读之后，留在表里的旧行
-                 * 会被重新读出来当作"本节点持有的条目"，重启 restore 也会把
-                 * 它们灌回环。删除必须发生在下面的 append 之前。
-                 */
+                RaftLogEntry durable_old;
+                char *old_hex = NULL;
+                bool same_old;
+
+                if (entry_idx - 1 < ctx->log->commit_index ||
+                    entry_idx - 1 < ctx->log->last_applied ||
+                    entry_idx - 1 < ctx->log->base_index)
+                {
+                    SpinLockRelease(&ctx->log->mutex);
+                    return true;
+                }
                 SpinLockRelease(&ctx->log->mutex);
-                delete_log_entries_after_sql(ctx, entry_idx - 1);
+                same_old = raft_journal_read(ctx, entry_idx, &durable_old,
+                                             &old_hex) &&
+                           durable_old.term == old.term &&
+                           strcmp(durable_old.op_type, old.op_type) == 0 &&
+                           payload_json_equal(durable_old.payload, old.payload);
+                if (old_hex != NULL)
+                    pfree(old_hex);
+                if (!same_old)
+                {
+                    raft_hardstate_fail(ctx);
+                    return true;
+                }
+                if (strcmp(entry_op, RAFT_OP_PARWAL) == 0 &&
+                    (entry_data_hex == NULL ||
+                     !data_entry_size_matches_hex(entry_payload,
+                                                  entry_data_hex)))
+                    return true;
+                if (strcmp(durable_old.op_type, RAFT_OP_PARWAL) == 0)
+                {
+                    conflict_plsn = entry_partition_lsn(durable_old.payload);
+                    if (conflict_plsn <= 0 ||
+                        !data_group_stage_conflict(ctx, entry_idx,
+                                                   conflict_plsn - 1,
+                                                   durable_old.term,
+                                                   entry_term))
+                        return true;
+                    staged_conflict = true;
+                    staged_keep_plsn = conflict_plsn - 1;
+                    staged_old_term = durable_old.term;
+                }
+                if (!raft_journal_truncate(ctx, entry_idx - 1))
+                    return true;
                 /* T7.20：截掉的那段里若有未提交的 CONFIG，成员集必须退回 */
-                raft_config_rollback(ctx, entry_idx - 1);
+                if (!raft_membership_protocol_active(ctx->group_id))
+                    raft_config_rollback(ctx, entry_idx - 1);
+                /* SQL is a diagnostic projection. Its suffix is reconciled
+                 * independently; a row/table lock cannot veto the durable
+                 * truncation or block unrelated voter heartbeats. */
                 SpinLockAcquire(&ctx->log->mutex);
             }
             else
@@ -7663,34 +11950,95 @@ handle_append_entries(RaftGroupCtx *ctx, int64 in_term, int leader_id,
 
         if (entry_idx == ctx->log->last_log_index + 1)
         {
-            fresh_append = true;
-            /*
-             * 环满时 append 会失败；此时绝不能 ack（success 保持 0），否则
-             * leader 会把一条本节点根本没有的条目计入多数派——提交点可能
-             * 覆盖到少数派都不持有的日志，破坏 Leader Completeness。
-             * 不 ack 则 leader 按失败路径退避重试，待 apply 推进腾出环位。
-             */
-            if (log_append_locked(ctx, entry_term, entry_op, entry_payload) <= 0)
+            SpinLockRelease(&ctx->log->mutex);
+            if (strcmp(entry_op, RAFT_OP_PARWAL) == 0)
             {
-                SpinLockRelease(&ctx->log->mutex);
+                if (entry_data_hex == NULL)
+                    return true;
+                durable_hex = pstrdup(entry_data_hex);
+            }
+            /* The independent RDL owns the exact bytes before any physical
+             * ParWAL mutation. A crash after this append leaves a recoverable
+             * descriptor, never an untracked physical orphan. The verifier
+             * writes/repairs and syncs the matching physical tail before ACK. */
+            if (raft_journal_append_new(ctx, entry_idx, entry_term,
+                                        entry_op, entry_payload, durable_hex) != entry_idx)
+            {
+                if (durable_hex != NULL)
+                    pfree(durable_hex);
                 return true;
             }
-            SpinLockRelease(&ctx->log->mutex);
+            if (durable_hex != NULL &&
+                !data_entry_verify_and_fence_on_error(ctx, entry_payload,
+                                                      durable_hex))
+            {
+                /* The log is durable but the physical record is not proved.
+                 * Refuse voting and ACK until a restarted recovery verifies
+                 * every RDL byte and reconstructs the physical prefix. */
+                raft_hardstate_fail(ctx);
+                pfree(durable_hex);
+                return true;
+            }
+            if (durable_hex != NULL)
+            {
+                pfree(durable_hex);
+                durable_hex = NULL;
+            }
+            if (staged_conflict)
+            {
+                if (!data_group_resolve_conflict(ctx, entry_idx,
+                                                 staged_old_term, entry_term,
+                                                 "commit_new",
+                                                 strcmp(entry_op, RAFT_OP_PARWAL) == 0
+                                                    ? entry_partition_lsn(entry_payload)
+                                                    : staged_keep_plsn))
+                {
+                    raft_hardstate_fail(ctx);
+                    return true;
+                }
+                raft_physical_conflict_set(ctx, false);
+            }
             /* T7.20：follower 也在 append 那一刻生效，与 leader 同一规则 */
-            if (strcmp(entry_op, RAFT_OP_CONFIG) == 0)
+            if (strcmp(entry_op, RAFT_OP_CONFIG) == 0 &&
+                !raft_membership_protocol_active(ctx->group_id))
                 raft_config_apply(ctx, entry_idx, entry_payload);
-            persist_log_entry_sql(ctx, entry_idx, entry_term, entry_op, entry_payload, false);
             SpinLockAcquire(&ctx->log->mutex);
         }
         else if (already_present)
         {
             /*
              * 已持有完全相同的这一条（环内或环外）——重传。不重复 append，
-             * 但**继续往下走**：数据组还要确认字节确实在盘上（SQL 行先于
-             * 字节写，崩溃可能只留下行），data_entry_store 幂等，落成功才 ack。
+             * 但**继续往下走**：数据组还要确认字节确实在盘上。
              */
             SpinLockRelease(&ctx->log->mutex);
-            persist_log_entry_sql(ctx, entry_idx, entry_term, entry_op, entry_payload, false);
+            {
+                RaftLogEntry journal_entry;
+                char *journal_hex = NULL;
+                bool valid = raft_journal_read(ctx, entry_idx, &journal_entry,
+                                               &journal_hex) &&
+                             journal_entry.term == entry_term &&
+                             strcmp(journal_entry.op_type, entry_op) == 0 &&
+                             payload_json_equal(journal_entry.payload, entry_payload);
+
+                if (valid && strcmp(entry_op, RAFT_OP_PARWAL) == 0)
+                {
+                    valid = journal_hex != NULL &&
+                            (entry_data_hex == NULL ||
+                             strcmp(entry_data_hex, journal_hex) == 0);
+                    if (valid &&
+                        !data_entry_verify_and_fence_on_error(ctx,
+                                                              entry_payload,
+                                                              journal_hex))
+                    {
+                        raft_hardstate_fail(ctx);
+                        valid = false;
+                    }
+                }
+
+                if (journal_hex != NULL) pfree(journal_hex);
+                if (!valid)
+                    return true;
+            }
             SpinLockAcquire(&ctx->log->mutex);
         }
         else
@@ -7707,76 +12055,75 @@ handle_append_entries(RaftGroupCtx *ctx, int64 in_term, int leader_id,
      * 分叉条目，而 leader 的 prev 落在分叉点之前，那些分叉条目会被当成已提交 apply 掉。
      * 也正因为有这条上限，prev=0 的保活心跳（见 replicate_to_peer）推不动提交点。
      */
-    advance_commit_index_locked(ctx, Min(leader_commit, has_entry ? entry_idx : prev_idx));
-    cfg_commit = ctx->log->commit_index;
-    commit_to_mark = ctx->log->commit_index;
+    commit_to_mark = Min(leader_commit, has_entry ? entry_idx : prev_idx);
+    commit_to_mark = Min(commit_to_mark, ctx->log->last_log_index);
     SpinLockRelease(&ctx->log->mutex);
-
-    /* T7.20：提交点越过那条 CONFIG ⇒ 成员变更定案 */
-    raft_config_note_commit(ctx, cfg_commit);
-
-    /*
-     * 日志冲突截断后，必须**先**把 parwal 里对应的字节也截掉，再写新字节。
-     * 否则新 leader 复用同一个 partition_lsn 写入不同记录时，去重逻辑会把
-     * 旧字节当成"已落盘"而跳过，物理回放就会重放被截断的内容。
-     */
-    if (conflict_plsn > 0)
-        data_group_truncate_parwal(ctx, conflict_plsn - 1);
-
-    /*
-     * 数据组：**先把字节落盘 fsync，再 ack**。落盘失败就不 ack，leader 便无法
-     * 把这条计入多数派，从而保证"已提交 == 多数派已持久化"。
-     */
-    /* 2026-10-12：字节本来就在本地 —— 但若刚才的冲突截断把它截掉了，就不能 ack */
-    if (data_preexisting && conflict_plsn > 0 &&
-        conflict_plsn <= entry_partition_lsn(entry_payload))
-    {
-        elog(LOG, "pg_raft: group %lld 数据条目 idx=%lld 的本地字节被冲突截断截掉了，这一轮不 ack",
-             (long long) ctx->group_id, (long long) entry_idx);
+    SpinLockAcquire(&ctx->log->mutex);
+    cfg_commit = ctx->log->commit_index;
+    SpinLockRelease(&ctx->log->mutex);
+    if (commit_to_mark > cfg_commit &&
+        !raft_journal_commit(ctx, commit_to_mark))
         return true;
-    }
-    if (has_entry && strcmp(entry_op, RAFT_OP_PARWAL) == 0 && !data_preexisting)
-    {
-        if (!data_entry_store(ctx, entry_payload, entry_data_hex, fresh_append))
-        {
-            /*
-             * P7-N42：刚 append 的新条目字节没落下 —— 把它从日志里撤掉（只撤未提交的），
-             * 免得本节点带着"有日志无数据"的条目参加选举、把日志比有数据的成员还长。
-             */
-            if (fresh_append)
-            {
-                bool undone = false;
+    SpinLockAcquire(&ctx->log->mutex);
+    cfg_commit = ctx->log->commit_index;
+    commit_to_mark = cfg_commit;
+    SpinLockRelease(&ctx->log->mutex);
+    if (!raft_membership_protocol_active(ctx->group_id))
+        raft_config_note_commit(ctx, cfg_commit);
 
-                SpinLockAcquire(&ctx->log->mutex);
-                if (ctx->log->last_log_index == entry_idx && entry_idx > ctx->log->commit_index)
-                {
-                    log_truncate_after_locked(ctx, entry_idx - 1);
-                    undone = true;
-                }
-                SpinLockRelease(&ctx->log->mutex);
-                if (undone)
-                    delete_log_entry_sql(ctx, entry_idx);
-            }
-            return true;
-        }
-    }
+    if (!persist_hard_state_unlocked(ctx))
+        return true;
 
-    persist_hard_state_unlocked(ctx);
+    /* RDL append/truncate/commit and the matching physical ParWAL are the
+     * follower's proof. raft_log is rebuilt by maintenance after SQL locks
+     * clear, including after a crash loses every in-memory repair hint.
+     * Never wait for its INSERT/UPDATE/DELETE before acknowledging a prefix. */
 
-    /*
-     * P7-N41：合并心跳里不标 committed。这一列只是重启恢复的提示（权威在 hardstate），
-     * 而这条 UPDATE 会撞上同组并发的批量 AppendEntries 事务持有的行锁 —— 一条合并心跳
-     * 里排在后面的组全被它挡住，对端超时改选（演示二灌数据时实测两组因此换主、整笔提交失败）。
-     * 标记交给带条目的 AppendEntries / propose 路径去做。
-     */
-    if (commit_to_mark > 0 && !raft_in_hb_multi)
-        mark_log_committed_sql(ctx, commit_to_mark);
-
+    if (!raft_hardstate_healthy(ctx))
+        return true;
     *success = 1;
     /* P7-N41：合并心跳里数据组不在这里 apply（同理撞行锁）；topology monitor 周期性 apply_all_data 会做 */
     if (!raft_in_hb_multi || ctx->group_id == RAFT_CONTROL_GROUP)
         group_apply_pending(ctx);
+    if (!raft_hardstate_healthy(ctx))
+        *success = 0;
     return true;
+}
+
+/* Serialize prefix validation, conflict truncation, append and follower
+ * commit as one term-bound request. A higher term either wins this lock
+ * first and rejects the stale request, or takes effect after it completes. */
+static bool
+handle_append_entries(RaftGroupCtx *ctx, int64 in_term, int leader_id,
+                      int64 prev_idx, int64 prev_term, int64 leader_commit,
+                      int64 entry_idx, int64 entry_term, const char *entry_op,
+                      const char *entry_payload, const char *entry_data_hex,
+                      int64 *out_term, int *success)
+{
+    LOCKTAG lock = raft_transition_lock(ctx);
+    volatile bool result = false;
+
+    raft_transition_acquire(&lock);
+    PG_TRY();
+    {
+        if (refresh_control_genesis())
+            result = handle_append_entries_inner(ctx, in_term, leader_id, prev_idx,
+                                                 prev_term, leader_commit, entry_idx,
+                                                 entry_term, entry_op, entry_payload,
+                                                 entry_data_hex, out_term, success);
+        else
+        {
+            *out_term = 0;
+            *success = 0;
+            result = true;
+        }
+    }
+    PG_FINALLY();
+    {
+        raft_transition_release(&lock);
+    }
+    PG_END_TRY();
+    return result;
 }
 
 Datum
@@ -7802,7 +12149,31 @@ pg_raft_append_entries(PG_FUNCTION_ARGS)
     if (RaftGroups == NULL || !pg_raft_raft_enabled)
         PG_RETURN_TEXT_P(cstring_to_text("0 0"));
 
+    if (!raft_peer_allowed(leader_id))
+        PG_RETURN_TEXT_P(cstring_to_text("0 0"));
+
+    raft_rpc_bound_lock_wait();
     parse_peers();
+
+    /* Reject before hearsay can allocate a new group for an invalid CONFIG. */
+    if (entry_op != NULL &&
+        ((strcmp(entry_op, RAFT_OP_CONFIG) == 0 &&
+          !raft_membership_protocol_active(group_id)) ||
+         (strcmp(entry_op, "OP_NODE_IDENTITY") == 0 && group_id != RAFT_CONTROL_GROUP)))
+    {
+        if (raft_group_ctx(group_id, &ctx))
+        {
+            restore_hard_state_if_needed(&ctx);
+            SpinLockAcquire(&ctx.cons->mutex);
+            out_term = ctx.cons->current_term;
+            SpinLockRelease(&ctx.cons->mutex);
+        }
+        if (entry_op)
+            pfree(entry_op);
+        if (entry_payload)
+            pfree(entry_payload);
+        PG_RETURN_TEXT_P(cstring_to_text(psprintf("%lld 0", (long long) out_term)));
+    }
 
     /* follower 可能是第一次听说这个数据组：按 leader 的通告自动建组 */
     if (!raft_group_ensure(group_id, NULL, 0, &ctx, true))   /* hearsay */
@@ -7814,13 +12185,8 @@ pg_raft_append_entries(PG_FUNCTION_ARGS)
         PG_RETURN_TEXT_P(cstring_to_text("0 0"));
     }
 
-    /*
-     * 机会性补齐成员集（DTX_2PC_DESIGN.md §9.2）；补不上也照常收条目。
-     * 理由同 pg_raft_rpc：leader 只向自己成员集里的节点发 AppendEntries，
-     * 多数派算术是 leader 按它自己的成员集做的，本节点落盘+ack 不会让谁算错。
-     * 成员集未知只剥夺**主动**参与（竞选/当选/提案），不剥夺被动接收 ——
-     * 否则 hearsay 引导路径被砍，全新分片永远建不起来。
-     */
+    /* Legacy map lookup may fill a set; unknown membership is rejected by
+     * handle_append_entries, and legacy map provenance is not yet proven. */
     (void) group_resolve_membership(&ctx);
 
     if (PG_NARGS() > 10 && !PG_ARGISNULL(10))
@@ -7889,6 +12255,9 @@ pg_raft_append_entries_batch(PG_FUNCTION_ARGS)
 
     if (RaftGroups == NULL || !pg_raft_raft_enabled || group_id <= 0)
         PG_RETURN_TEXT_P(cstring_to_text("0 0"));
+    if (!raft_peer_allowed(leader_id))
+        PG_RETURN_TEXT_P(cstring_to_text("0 0"));
+    raft_rpc_bound_lock_wait();
     parse_peers();
     if (!raft_group_ensure(group_id, NULL, 0, &ctx, true))   /* hearsay */
         PG_RETURN_TEXT_P(cstring_to_text("0 0"));
@@ -7918,8 +12287,11 @@ pg_raft_append_entries_batch(PG_FUNCTION_ARGS)
         pl = TextDatumGetCString(d_pl[k]);
         hx = TextDatumGetCString(d_hex[k]);
         success = 0;
+        /* A descriptor can already be fsynced while this batch's ParWAL
+         * bytes are still awaiting the single end-of-batch fsync. Never
+         * publish a leader commit cursor from an intermediate item. */
         (void) handle_append_entries(&ctx, in_term, leader_id, prev_idx, prev_term,
-                                     leader_commit, eidx, entry_term,
+                                     0, eidx, entry_term,
                                      RAFT_OP_PARWAL, pl, hx, &out_term, &success);
         pfree(pl);
         pfree(hx);
@@ -7930,11 +12302,24 @@ pg_raft_append_entries_batch(PG_FUNCTION_ARGS)
     }
 
     /* 全批一次 fsync；失败即 ERROR（不 ack） */
-    if (deferred && raft_persist_spi_begin(&spi_owned))
+    if (deferred)
     {
+        if (!raft_persist_spi_begin(&spi_owned))
+            ereport(ERROR, (errmsg("pg_raft: cannot finish deferred ParWAL sync for batch")));
         if (SPI_execute("SELECT partdist.partwal_defer_sync_end()", false, 1) != SPI_OK_SELECT)
             ereport(ERROR, (errmsg("pg_raft: 批量落盘 fsync 失败")));
         raft_persist_spi_end(spi_owned);
+    }
+
+    /* The byte fsync is now complete. A plain heartbeat rechecks the exact
+     * batch suffix and term, and only then may advance durable commit/apply.
+     * A rejected/partial batch has no externally acknowledged commit. */
+    if (k == n && success && leader_commit > 0)
+    {
+        success = 0;
+        (void) handle_append_entries(&ctx, in_term, leader_id, prev_idx,
+                                     prev_term, leader_commit, 0, 0,
+                                     NULL, NULL, NULL, &out_term, &success);
     }
 
     {
@@ -7972,6 +12357,8 @@ pg_raft_heartbeat_multi(PG_FUNCTION_ARGS)
     initStringInfo(&out);
     if (RaftGroups == NULL || !pg_raft_raft_enabled)
         PG_RETURN_TEXT_P(cstring_to_text(""));
+    if (!raft_peer_allowed(leader_id))
+        PG_RETURN_TEXT_P(cstring_to_text(""));
     parse_peers();
 
     /*
@@ -7979,8 +12366,9 @@ pg_raft_heartbeat_multi(PG_FUNCTION_ARGS)
      * 选举计时器在 handle_append_entries 开头就已刷新（共享内存，不随子事务回滚），
      * 锁等超时只让这一组本轮 ok=0。
      */
-    (void) set_config_option("lock_timeout", "300", PGC_USERSET, PGC_S_SESSION,
-                             GUC_ACTION_LOCAL, true, 0, false);
+    if (LockTimeout <= 0 || LockTimeout > 300)
+        (void) set_config_option("lock_timeout", "300", PGC_USERSET, PGC_S_SESSION,
+                                 GUC_ACTION_LOCAL, true, 0, false);
 
     while (*p)
     {
@@ -8075,14 +12463,30 @@ pg_raft_install_snapshot(PG_FUNCTION_ARGS)
     if (RaftGroups == NULL || !pg_raft_raft_enabled)
         PG_RETURN_TEXT_P(cstring_to_text("0 0"));
 
+    if (!raft_peer_allowed(leader_id))
+        PG_RETURN_TEXT_P(cstring_to_text("0 0"));
+
     parse_peers();
     if (!raft_control_ctx(&ctx))
         PG_RETURN_TEXT_P(cstring_to_text("0 0"));
 
+    /* Legacy SQL-only installation can acknowledge an uncommitted state and
+     * advance hardstate beyond the independently durable journal. */
+    PG_RETURN_TEXT_P(cstring_to_text("0 0"));
+
     restore_hard_state_if_needed(&ctx);
-    restore_persistent_log_if_needed(&ctx);
+    if (!restore_persistent_log_if_needed(&ctx) || !raft_hardstate_healthy(&ctx))
+        PG_RETURN_TEXT_P(cstring_to_text("0 0"));
+
+    if (last_idx <= 0 || last_term <= 0 || in_term < last_term)
+        PG_RETURN_TEXT_P(cstring_to_text("0 0"));
 
     SpinLockAcquire(&ctx.cons->mutex);
+    if (ctx.g->hs_failed)
+    {
+        SpinLockRelease(&ctx.cons->mutex);
+        PG_RETURN_TEXT_P(cstring_to_text("0 0"));
+    }
     if (in_term > ctx.cons->current_term)
     {
         ctx.cons->current_term = in_term;
@@ -8100,12 +12504,25 @@ pg_raft_install_snapshot(PG_FUNCTION_ARGS)
     reset_election_deadline_locked(&ctx);
     SpinLockRelease(&ctx.cons->mutex);
 
-    /* 已经不比快照旧就什么都不用做（重发幂等） */
-    SpinLockAcquire(&ctx.log->mutex);
-    if (ctx.log->base_index >= last_idx)
+    /* Persist a newly observed term before either an idempotent success or
+     * any of the snapshot installation's other early exits. */
+    if (!persist_hard_state_unlocked(&ctx))
     {
+        snprintf(out, sizeof(out), "%lld 0", (long long) out_term);
+        PG_RETURN_TEXT_P(cstring_to_text(out));
+    }
+
+    /* An older snapshot must not replace already committed/applied state.
+     * At the exact base boundary also check its term, rather than treating
+     * a contradictory identity as an idempotent retransmission. */
+    SpinLockAcquire(&ctx.log->mutex);
+    if (ctx.log->commit_index >= last_idx)
+    {
+        bool compatible = ctx.log->base_index != last_idx ||
+                          ctx.log->base_term == last_term;
         SpinLockRelease(&ctx.log->mutex);
-        snprintf(out, sizeof(out), "%lld 1", (long long) out_term);
+        snprintf(out, sizeof(out), "%lld %d", (long long) out_term,
+                 compatible ? 1 : 0);
         PG_RETURN_TEXT_P(cstring_to_text(out));
     }
     SpinLockRelease(&ctx.log->mutex);
@@ -8150,6 +12567,7 @@ pg_raft_install_snapshot(PG_FUNCTION_ARGS)
     SpinLockAcquire(&ctx.log->mutex);
     ctx.log->base_index = last_idx;
     ctx.log->base_term = last_term;
+    ctx.log->mutation_epoch++;
     if (!keep_tail || ctx.log->last_log_index < last_idx)
         ctx.log->last_log_index = last_idx;
     if (ctx.log->commit_index < last_idx)
@@ -8164,7 +12582,11 @@ pg_raft_install_snapshot(PG_FUNCTION_ARGS)
     ctx.log->last_applied = last_idx;
     SpinLockRelease(&ctx.log->mutex);
 
-    persist_hard_state_unlocked(&ctx);
+    if (!persist_hard_state_unlocked(&ctx) || !raft_hardstate_healthy(&ctx))
+        ereport(ERROR,
+                (errcode(ERRCODE_IO_ERROR),
+                 errmsg("pg_raft: snapshot hardstate could not be persisted"),
+                 errhint("The SQL transaction will abort and this Raft group remains fenced; in-memory state may require recovery.")));
     success = 1;
 
     elog(LOG, "pg_raft: 已安装组 0 快照 last_included=(%lld,%lld)，%s",
@@ -8178,9 +12600,24 @@ pg_raft_install_snapshot(PG_FUNCTION_ARGS)
 Datum
 pg_raft_apply_committed(PG_FUNCTION_ARGS)
 {
-    (void) fcinfo;
-    pg_raft_consensus_apply_pending();
-    PG_RETURN_BOOL(true);
+    volatile bool result = false;
+
+    /* Keep control apply out of arbitrary long/prepared transactions. The
+     * maintenance worker invokes this as one standalone autocommit query. */
+    if (!superuser() || IsTransactionBlock() || ctrl_autocommit_apply ||
+        !refresh_control_genesis())
+        PG_RETURN_BOOL(false);
+    ctrl_autocommit_apply = true;
+    PG_TRY();
+    {
+        result = pg_raft_consensus_apply_pending();
+    }
+    PG_FINALLY();
+    {
+        ctrl_autocommit_apply = false;
+    }
+    PG_END_TRY();
+    PG_RETURN_BOOL(result);
 }
 
 Datum
@@ -8194,11 +12631,12 @@ pg_raft_rpc(PG_FUNCTION_ARGS)
     int64  in_last_term = 0;
     long long in_group = 0;
     int    nparsed;
-    int64  my_term;
-    int    flag = 0;
-    bool   need_persist = false;
+    volatile int64  my_term;
+    volatile int    flag = 0;
+    volatile bool   need_persist = false;
     char   out[64];
     RaftGroupCtx ctx;
+    LOCKTAG outer_lock;
 
     if (RaftGroups == NULL || !pg_raft_raft_enabled)
         PG_RETURN_TEXT_P(cstring_to_text("0 0"));
@@ -8221,6 +12659,20 @@ pg_raft_rpc(PG_FUNCTION_ARGS)
     if (nparsed < 6)
         in_group = 0;
 
+    if ((strcmp(type,"RV")!=0 && strcmp(type,"PV")!=0 && strcmp(type,"AE")!=0) ||
+        in_term<=0 || in_node<=0 || in_node>=PG_UINT16_MAX || in_group<0)
+    {
+        pfree(msg);
+        PG_RETURN_TEXT_P(cstring_to_text("0 0"));
+    }
+
+    if (!raft_peer_allowed(in_node))
+    {
+        pfree(msg);
+        PG_RETURN_TEXT_P(cstring_to_text("0 0"));
+    }
+
+    raft_rpc_bound_lock_wait();
     parse_peers();
 
     if (!raft_group_ensure((int64) in_group, NULL, 0, &ctx, true))   /* hearsay */
@@ -8229,26 +12681,43 @@ pg_raft_rpc(PG_FUNCTION_ARGS)
         PG_RETURN_TEXT_P(cstring_to_text("0 0"));
     }
 
-    /*
-     * 机会性地从控制面 partition_map 补齐成员集（DTX_2PC_DESIGN.md §9.2）：
-     * 补上了本节点就能主动参与该组（竞选/心跳）；补不上也**照常应答**。
-     *
-     * 为什么这里不能拒绝应答：候选人只会向**它自己成员集里的节点**发
-     * RequestVote（peer_in_group 过滤），所以收到 RV 就意味着对方认为本节点
-     * 是成员；票数算术是候选人按它自己的（已知的）成员集做的，本节点投票
-     * 不会让任何人算错多数派。反过来，拒绝应答会砍掉一条**有意设计**的引导
-     * 路径：数据组按计划文档 §11.5.2 的约定"只在 placement 节点先建组，
-     * 其余成员靠 hearsay 自动建组后再补 create 固化成员集"，首次选举时
-     * partition_map 尚无登记（登记正是由当选 leader 上报产生的），
-     * 一律拒绝会让全新分片永远选不出 leader（实测 raft_14/15/16/17 全挂）。
-     *
-     * 真正的危险是**成员集未知的节点主动竞选/当选**（它会把多数派算成全体
-     * 节点并向全集群广播）——那条路由 group_tick 里的 group_has_member 门禁
-     * 挡住，见 group_membership_known() 的注释。
-     */
+    /* Dynamic voters are read from the recovered journal, not genesis.
+     * Restore before testing voter membership, with no term or vote change. */
+    if (raft_membership_protocol_active(ctx.group_id))
+    {
+        restore_hard_state_if_needed(&ctx);
+        if (!raft_hardstate_healthy(&ctx) || !restore_persistent_log_if_needed(&ctx))
+        {
+            pfree(msg);
+            PG_RETURN_TEXT_P(cstring_to_text("0 0"));
+        }
+    }
+
+    /* Unknown voters cannot grant votes. Legacy partition_map restoration
+     * below is retained but does not prove durable configuration provenance;
+     * secure learner/bootstrap integration is still required. */
     (void) group_resolve_membership(&ctx);
 
+    /* Reject before loading/updating term or voting. A learner can receive a
+     * leader's replication, but cannot vote or impersonate a voter leader. */
+    if (((strcmp(type,"RV")==0 || strcmp(type,"PV")==0) &&
+         !known_voters_allow_request(&ctx,in_node)) ||
+        (strcmp(type,"AE")==0 && !known_voters_allow_leader(&ctx,in_node)))
+    {
+        pfree(msg);
+        PG_RETURN_TEXT_P(cstring_to_text("0 0"));
+    }
+
     restore_hard_state_if_needed(&ctx);
+    if (!raft_hardstate_healthy(&ctx))
+    {
+        SpinLockAcquire(&ctx.cons->mutex);
+        my_term = ctx.cons->current_term;
+        SpinLockRelease(&ctx.cons->mutex);
+        pfree(msg);
+        snprintf(out, sizeof(out), "%ld 0", (long) my_term);
+        PG_RETURN_TEXT_P(cstring_to_text(out));
+    }
 
     /*
      * ★ 2026-10-12（安全性）：投票之前先把持久日志灌回内存。
@@ -8260,9 +12729,7 @@ pg_raft_rpc(PG_FUNCTION_ARGS)
      * 把那几条**已提交**的条目截掉重写 —— 违反 Raft 的 Leader Completeness。
      * 灌不回来（SPI 拿不到等）就不投：拒投只影响活性（下一轮再来），投错是安全性事故。
      */
-    restore_persistent_log_if_needed(&ctx);
-    if (!ctx.g->log_restored &&
-        (strcmp(type, "RV") == 0 || strcmp(type, "PV") == 0))
+    if (!restore_persistent_log_if_needed(&ctx) || !raft_hardstate_healthy(&ctx))
     {
         SpinLockAcquire(&ctx.cons->mutex);
         my_term = ctx.cons->current_term;
@@ -8278,6 +12745,7 @@ pg_raft_rpc(PG_FUNCTION_ARGS)
     if (strcmp(type, "PV") == 0)
     {
         bool leader_alive;
+        bool config_permits = true;
 
         SpinLockAcquire(&ctx.cons->mutex);
         SpinLockAcquire(&ctx.log->mutex);
@@ -8286,63 +12754,92 @@ pg_raft_rpc(PG_FUNCTION_ARGS)
             (ctx.cons->leader_id != 0 && ctx.cons->last_leader_contact != 0 &&
              !TimestampDifferenceExceeds(ctx.cons->last_leader_contact, GetCurrentTimestamp(),
                                          pg_raft_election_timeout_ms));
-        if (in_term > my_term && !leader_alive &&
+        if (raft_membership_protocol_active(ctx.group_id))
+        {
+            RaftMembershipMachine machine;
+
+            config_permits = group_membership_machine_locked(&ctx, &machine) &&
+                raft_membership_is_voter(&machine.effective, (uint32) pg_raft_node_id) == 1 &&
+                raft_membership_is_voter(&machine.effective, (uint32) in_node) == 1;
+        }
+        if (config_permits && !ctx.g->hs_failed && !ctx.g->physical_conflict_pending && in_term > my_term && !leader_alive &&
             candidate_log_is_up_to_date_locked(&ctx, in_last_idx, in_last_term))
             flag = 1;
         SpinLockRelease(&ctx.log->mutex);
         SpinLockRelease(&ctx.cons->mutex);
+        if (!raft_hardstate_healthy(&ctx))
+            flag = 0;
         pfree(msg);
         snprintf(out, sizeof(out), "%ld %d", (long) my_term, flag);
         PG_RETURN_TEXT_P(cstring_to_text(out));
     }
 
-    SpinLockAcquire(&ctx.cons->mutex);
-    SpinLockAcquire(&ctx.log->mutex);
-
-    if (in_term > ctx.cons->current_term)
+    outer_lock = raft_transition_lock(&ctx);
+    raft_transition_acquire(&outer_lock);
+    PG_TRY();
     {
-        ctx.cons->current_term = in_term;
-        ctx.cons->state = RAFT_FOLLOWER;
-        ctx.cons->voted_for = 0;
-        ctx.cons->leader_id = 0;
-        need_persist = true;
-    }
+        bool admission = refresh_control_genesis();
+        bool config_permits = true;
 
-    my_term = ctx.cons->current_term;
-
-    if (strcmp(type, "RV") == 0)
-    {
-        if (in_term >= my_term &&
-            (ctx.cons->voted_for == 0 ||
-             ctx.cons->voted_for == in_node) &&
-            candidate_log_is_up_to_date_locked(&ctx, in_last_idx, in_last_term))
+        SpinLockAcquire(&ctx.cons->mutex);
+        SpinLockAcquire(&ctx.log->mutex);
+        if (raft_membership_protocol_active(ctx.group_id))
         {
-            ctx.cons->voted_for = in_node;
-            ctx.cons->state = RAFT_FOLLOWER;
-            reset_election_deadline_locked(&ctx);
-            need_persist = true;
-            flag = 1;
+            RaftMembershipMachine machine;
+
+            config_permits = group_membership_machine_locked(&ctx, &machine) &&
+                raft_membership_is_voter(&machine.effective, (uint32) in_node) == 1 &&
+                (strcmp(type, "RV") != 0 ||
+                 raft_membership_is_voter(&machine.effective, (uint32) pg_raft_node_id) == 1);
         }
-    }
-    else if (strcmp(type, "AE") == 0)
-    {
-        if (in_term >= my_term)
+        my_term = ctx.cons->current_term;
+        if (admission && config_permits && !ctx.g->hs_failed && !ctx.g->physical_conflict_pending)
         {
-            ctx.cons->state = RAFT_FOLLOWER;
-            ctx.cons->leader_id = in_node;
-            ctx.cons->last_leader_contact = GetCurrentTimestamp();   /* P7-N50 */
-            reset_election_deadline_locked(&ctx);
-            need_persist = true;
-            flag = 1;
+            if (in_term > ctx.cons->current_term)
+            {
+                ctx.cons->current_term = in_term;
+                ctx.cons->state = RAFT_FOLLOWER;
+                ctx.cons->voted_for = 0;
+                ctx.cons->leader_id = 0;
+                need_persist = true;
+            }
+            my_term = ctx.cons->current_term;
+            if (strcmp(type, "RV") == 0)
+            {
+                if (in_term >= my_term &&
+                    (ctx.cons->voted_for == 0 || ctx.cons->voted_for == in_node) &&
+                    candidate_log_is_up_to_date_locked(&ctx, in_last_idx, in_last_term))
+                {
+                    ctx.cons->voted_for = in_node;
+                    ctx.cons->state = RAFT_FOLLOWER;
+                    reset_election_deadline_locked(&ctx);
+                    need_persist = true;
+                    flag = 1;
+                }
+            }
+            else if (strcmp(type, "AE") == 0 && in_term >= my_term)
+            {
+                ctx.cons->state = RAFT_FOLLOWER;
+                ctx.cons->leader_id = in_node;
+                ctx.cons->last_leader_contact = GetCurrentTimestamp();
+                reset_election_deadline_locked(&ctx);
+                need_persist = true;
+                flag = 1;
+            }
+            my_term = ctx.cons->current_term;
         }
+        SpinLockRelease(&ctx.log->mutex);
+        SpinLockRelease(&ctx.cons->mutex);
+        if (need_persist && !persist_hard_state_unlocked(&ctx))
+            flag = 0;
+        if (!raft_hardstate_healthy(&ctx))
+            flag = 0;
     }
-
-    my_term = ctx.cons->current_term;
-    SpinLockRelease(&ctx.log->mutex);
-    SpinLockRelease(&ctx.cons->mutex);
-
-    if (need_persist)
-        persist_hard_state_unlocked(&ctx);
+    PG_FINALLY();
+    {
+        raft_transition_release(&outer_lock);
+    }
+    PG_END_TRY();
 
     pfree(msg);
     snprintf(out, sizeof(out), "%ld %d", (long) my_term, flag);
@@ -8366,10 +12863,29 @@ extract_members(ArrayType *arr, int *out)
 
     deconstruct_array(arr, INT4OID, 4, true, TYPALIGN_INT,
                       &elems, &nulls, &nelems);
-    for (i = 0; i < nelems && n < RAFT_MAX_PEERS; i++)
+    if (nelems > RAFT_MAX_PEERS)
+        ereport(ERROR,
+                (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                 errmsg("pg_raft: a group cannot have more than %d members", RAFT_MAX_PEERS)));
+    for (i = 0; i < nelems; i++)
     {
-        if (!nulls[i])
-            out[n++] = DatumGetInt32(elems[i]);
+        int member, j;
+
+        if (nulls[i])
+            ereport(ERROR,
+                    (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                     errmsg("pg_raft: group members cannot include NULL")));
+        member = DatumGetInt32(elems[i]);
+        if (member <= 0 || member >= PG_UINT16_MAX)
+            ereport(ERROR,
+                    (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                     errmsg("pg_raft: invalid member node id %d", member)));
+        for (j = 0; j < n; j++)
+            if (out[j] == member)
+                ereport(ERROR,
+                        (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                         errmsg("pg_raft: duplicate member node id %d", member)));
+        out[n++] = member;
     }
     return n;
 }
@@ -8388,6 +12904,15 @@ pg_raft_group_create(PG_FUNCTION_ARGS)
     if (group_id <= 0)
         ereport(ERROR,
                 (errmsg("pg_raft: group_id 必须 > 0（0 为控制面组，自动存在）")));
+
+    /* An arbitrary SQL array cannot establish a durable genesis. Creating
+     * even an inert slot would consume its permanent history marker, so do
+     * not allocate anything until verified bootstrap is integrated. */
+    ereport(ERROR,
+            (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+             errmsg("pg_raft: data-group bootstrap is disabled"),
+             errdetail("Legacy membership arrays do not prove a committed configuration or safe local incarnation."),
+             errhint("Use a verified bootstrap or offline upgrade procedure once available; preserve existing group files.")));
 
     parse_peers();
     n_members = extract_members(arr, members);
@@ -8428,7 +12953,450 @@ pg_raft_group_create(PG_FUNCTION_ARGS)
     if (!raft_group_ensure(group_id, members, n_members, &ctx, false))
         PG_RETURN_BOOL(false);
 
-    PG_RETURN_BOOL(true);
+    /* Ensure holds the lifecycle lock only internally; restore takes it
+     * separately, so a bad persisted file cannot be reported as success. */
+    restore_hard_state_if_needed(&ctx);
+    PG_RETURN_BOOL(raft_hardstate_healthy(&ctx));
+}
+
+/* A committed control allocation permits only the designated, empty local
+ * placement to establish its durable replica identity. It does not make the
+ * placement a voting member. The caller must be a standalone, read-only
+ * autocommit statement because these files outlive SQL transaction abort. */
+static Oid
+data_bootstrap_preflight_internal(int64 gid, uint64 generation, bool initial,
+                                  int64 *allocation_index, int64 *allocation_term,
+                                  unsigned char request_id[16], Oid *relfilenode)
+{
+    Oid types[3] = {INT8OID, INT4OID, BOOLOID};
+    Datum values[3] = {Int64GetDatum(gid), Int32GetDatum(pg_raft_node_id), BoolGetDatum(initial)};
+    Oid relid = InvalidOid;
+    bool spi_owned, isnull;
+    Datum datum;
+    char *uuid;
+    uint64 actual_generation;
+
+    if (!raft_persist_spi_begin(&spi_owned))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: cannot inspect local shard identity")));
+    if (SPI_execute_with_args(
+            "SELECT local_oid FROM partdist.shard_identity WHERE global_shard_id=$1",
+            1, types, values, NULL, true, 2) == SPI_OK_SELECT &&
+        SPI_processed == 1)
+    {
+        datum = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc,
+                              1, &isnull);
+        if (!isnull)
+            relid = DatumGetObjectId(datum);
+    }
+    raft_persist_spi_end(spi_owned);
+    if (!OidIsValid(relid))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: local shard identity for group %lld is missing",
+                               (long long) gid),
+                        errhint("Create the designated empty Citus placement and register its shard identity before bootstrap.")));
+
+    /* Block writers, VACUUM, index creation and rewrites until all independent
+     * files have been checked/synced. ShareRowExclusiveLock also conflicts
+     * with the ShareLock taken by non-concurrent CREATE INDEX; plain ShareLock
+     * would allow that catalog/file set change during baseline inspection.
+     * AccessExclusiveLock WAL-logs the lock for standby replay and assigns an
+     * XID even in this otherwise read-only statement, invalidating the
+     * committed-input-only check below. Keep that check: bootstrap must never
+     * certify this transaction's catalog/data changes. */
+    LockRelationOid(relid, ShareRowExclusiveLock);
+    if (!DatumGetBool(DirectFunctionCall1(pg_raft_verify_group_allocation,
+                                          Int64GetDatum(gid))))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: group %lld has no matching committed control allocation",
+                               (long long) gid)));
+    if (!raft_persist_spi_begin(&spi_owned))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: cannot inspect allocation and physical shard")));
+    if (SPI_execute_with_args(
+            "SELECT g.control_index,g.control_term,g.change_id::text,c.relfilenode "
+            "FROM partdist.raft_group_genesis g "
+            "JOIN partdist.shard_identity si ON si.global_shard_id=g.group_id "
+            "JOIN pg_catalog.pg_class c ON c.oid=si.local_oid "
+            "JOIN pg_catalog.pg_dist_shard ds ON ds.shardid=g.group_id "
+            "WHERE g.group_id=$1 AND g.state='allocated' "
+            "AND g.placement_node=$2 AND g.generation=$1::numeric+1 "
+            "AND g.cluster_uuid::text=partdist.pg_raft_cluster_uuid() "
+            "AND si.local_oid=c.oid AND si.relfilenode=c.relfilenode "
+            "AND si.relfilenode<>0 AND si.local_relname=c.relname "
+            "AND si.logical_relid=ds.logicalrelid "
+            "AND c.relkind='r' AND c.relpersistence='p' "
+            "AND c.oid=pg_catalog.to_regclass(pg_catalog.shard_name(ds.logicalrelid,ds.shardid))::oid "
+            "AND (NOT $3 OR pg_catalog.pg_relation_size(c.oid)=0)",
+            3, types, values, NULL, true, 2) != SPI_OK_SELECT ||
+        SPI_processed != 1)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: placement %lld is not the allocated empty physical shard on this node",
+                               (long long) gid),
+                        errhint("Check placement node, shard_identity, pg_dist_shard, relfilenode, and empty heap; never overwrite an existing shard.")));
+    datum = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc,
+                          1, &isnull);
+    if (isnull || (*allocation_index = DatumGetInt64(datum)) <= 0)
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("pg_raft: invalid allocation index")));
+    datum = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc,
+                          2, &isnull);
+    if (isnull || (*allocation_term = DatumGetInt64(datum)) <= 0)
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("pg_raft: invalid allocation term")));
+    uuid = SPI_getvalue(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 3);
+    if (uuid == NULL || rci_parse_uuid(uuid, request_id) != 0)
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("pg_raft: invalid allocation request UUID")));
+    pfree(uuid);
+    datum = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc,
+                          4, &isnull);
+    if (isnull || !OidIsValid(*relfilenode = DatumGetObjectId(datum)))
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("pg_raft: invalid shard relfilenode")));
+    raft_persist_spi_end(spi_owned);
+
+    if (initial && !raft_persist_spi_begin(&spi_owned))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: cannot inspect physical baseline")));
+    if (initial)
+    {
+      values[0] = ObjectIdGetDatum(relid);
+      types[0] = OIDOID;
+      if (SPI_execute_with_args(
+            "SELECT (b.status->>'state')='missing' "
+            "AND (b.status->>'checkpoint_durable') IS NULL "
+            "AND (i.status->>'prefix_count')='0' "
+            "AND (i.status->>'physical_max_plsn')='0' "
+            "AND (i.status->>'verified_through_plsn')='0' "
+            "FROM (SELECT partdist.shard_baseline_status($1) AS status) b "
+            "CROSS JOIN (SELECT partdist.partwal_verify_prefix_inventory($1,0) AS status) i",
+            1, types, values, NULL, true, 1) != SPI_OK_SELECT ||
+        SPI_processed != 1 ||
+        (datum = SPI_getbinval(SPI_tuptable->vals[0],
+                               SPI_tuptable->tupdesc, 1, &isnull),
+         isnull || !DatumGetBool(datum)))
+          ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                          errmsg("pg_raft: local shard %u has no verified empty baseline", relid),
+                          errhint("Inspect shard_baseline_status and partwal_verify_prefix_inventory; a previously used shard cannot be initial placement.")));
+      if (SPI_execute("SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_prepared_xacts)",
+                    true, 1) != SPI_OK_SELECT || SPI_processed != 1 ||
+        (datum = SPI_getbinval(SPI_tuptable->vals[0],
+                               SPI_tuptable->tupdesc, 1, &isnull),
+         isnull || DatumGetBool(datum)))
+          ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                          errmsg("pg_raft: prepared transactions prevent empty placement bootstrap"),
+                          errhint("Resolve prepared transactions and retry the same allocation.")));
+      raft_persist_spi_end(spi_owned);
+    }
+    if (TransactionIdIsValid(GetTopTransactionIdIfAny()) ||
+        !pg_raft_group_generation(gid, &actual_generation) ||
+        actual_generation != generation)
+        ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                        errmsg("pg_raft: bootstrap preflight cannot establish committed identity")));
+
+    /* The Citus empty relation and catalog rows came from an earlier commit.
+     * Flush their PG WAL before independently durable RLI/RDL/HardState. This
+     * is only the PG WAL leg of the durability proof. Use the record END,
+     * not the next-record address past a still-unwritten page header. */
+    XLogFlush(GetXLogInsertEndRecPtr());
+    return relid;
+}
+
+/* Citus hides physical shard pg_class rows from ordinary client sessions.
+ * Evidence must not depend on whether this call arrived on a Citus-internal
+ * connection or a direct administrator / recovery connection. Scope the
+ * visibility setting to this inspection only, on both success and ERROR.
+ * This changes no catalog, transaction protocol, admission or write fence. */
+static Oid
+data_bootstrap_preflight(int64 gid, uint64 generation, bool initial,
+                         int64 *allocation_index, int64 *allocation_term,
+                         unsigned char request_id[16], Oid *relfilenode)
+{
+    int nest = NewGUCNestLevel();
+    Oid relid = InvalidOid;
+
+    PG_TRY();
+    {
+        (void) set_config_option("citus.override_table_visibility", "false",
+                                 PGC_SUSET, PGC_S_SESSION, GUC_ACTION_SAVE,
+                                 true, ERROR, false);
+        relid = data_bootstrap_preflight_internal(gid, generation, initial,
+                                                  allocation_index, allocation_term,
+                                                  request_id, relfilenode);
+    }
+    PG_FINALLY();
+    {
+        AtEOXact_GUC(false, nest);
+    }
+    PG_END_TRY();
+    return relid;
+}
+
+static bool
+data_bootstrap_file_present(const char *path)
+{
+    struct stat st;
+
+    if (lstat(path, &st) == 0)
+    {
+        if (!S_ISREG(st.st_mode) || st.st_nlink != 1)
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("pg_raft: unsafe bootstrap file %s", path)));
+        return true;
+    }
+    if (errno != ENOENT)
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("pg_raft: cannot inspect bootstrap file %s: %m", path)));
+    return false;
+}
+
+Datum
+pg_raft_group_bootstrap_allocated(PG_FUNCTION_ARGS)
+{
+    int64 gid = PG_GETARG_INT64(0);
+    uint64 generation;
+    int64 allocation_index = 0, allocation_term = 0;
+    unsigned char allocation_request[16];
+    unsigned char cluster_uuid[16];
+    RliIdentity identity = {0};
+    RliRecord replica = {0};
+    RaftInitialBaselineFile baseline;
+    RaftGroupState *scratch;
+    RaftGroupCtx staging, live;
+    LOCKTAG transition;
+    Oid relid, relfilenode = InvalidOid;
+    bool already_active = false;
+    char path_seen[MAXPGPATH], path_rdl[MAXPGPATH], path_hs[MAXPGPATH];
+    char path_baseline[MAXPGPATH];
+    bool seen, rdl, hs, proof, was_present;
+    int found;
+    char *status;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                        errmsg("pg_raft: data bootstrap requires superuser")));
+    if (gid <= 0 || pg_raft_node_id <= 0 ||
+        pg_raft_node_id >= PG_UINT16_MAX ||
+        pg_raft_node_id == pg_raft_coordinator_node_id)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("pg_raft: invalid local data placement identity")));
+    if (IsTransactionBlock() || TransactionIdIsValid(GetTopTransactionIdIfAny()))
+        ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                        errmsg("pg_raft: data bootstrap requires one standalone autocommit statement")));
+    if (!enableFsync || !pg_raft_raft_enabled || RaftGroups == NULL ||
+        DataDir == NULL ||
+        !pg_raft_cluster_identity(cluster_uuid) ||
+        !pg_raft_group_generation(gid, &generation) || generation == 0)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: local durable cluster identity is unavailable")));
+
+    scratch = palloc0(sizeof(*scratch));
+    scratch->group_id = gid;
+    scratch->in_use = true;
+    SpinLockInit(&scratch->cons.mutex);
+    SpinLockInit(&scratch->log.mutex);
+    staging.group_id = gid;
+    staging.slot_generation = 0; /* private unpublished bootstrap state */
+    staging.g = scratch;
+    staging.cons = &scratch->cons;
+    staging.log = &scratch->log;
+    identity.system_identifier = GetSystemIdentifier();
+    identity.node_id = (uint32) pg_raft_node_id;
+    memcpy(identity.cluster_uuid, cluster_uuid, sizeof(cluster_uuid));
+    snprintf(path_seen, sizeof(path_seen), "%s/pg_raft_seen.%lld", DataDir,
+             (long long) gid);
+    snprintf(path_rdl, sizeof(path_rdl), "%s/pg_raft_durable_log.%lld", DataDir,
+             (long long) gid);
+    hard_state_path(&staging, path_hs, sizeof(path_hs));
+    data_initial_baseline_path(gid, path_baseline);
+    transition = raft_transition_lock(&staging);
+    raft_transition_acquire(&transition);
+    PG_TRY();
+    {
+        LWLock *hardlock = raft_hardstate_lock(gid);
+        RaftJournalGuard journal;
+        uint64 base = 0, base_term = 0, last = 0, committed = 0;
+
+        found = rli_try_get(DataDir, &identity, (uint64) gid, &replica);
+        if (found < 0)
+        {
+            int saved_errno = errno;
+            ereport(ERROR, (errcode(saved_errno == EAGAIN ? ERRCODE_LOCK_NOT_AVAILABLE :
+                                    saved_errno == EILSEQ ? ERRCODE_DATA_CORRUPTED : ERRCODE_IO_ERROR),
+                            errmsg("pg_raft: local replica identity is unavailable: %m"),
+                            errhint("Retry the same request after concurrent identity updates finish; preserve files if the error is persistent.")));
+        }
+        if (found == 1 && replica.state != RLI_STATE_STAGING &&
+            replica.state != RLI_STATE_ACTIVE)
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("pg_raft: retired group %lld needs an authorized rejoin, not initial bootstrap",
+                                   (long long) gid)));
+        already_active = found == 1 && replica.state == RLI_STATE_ACTIVE;
+        if (found == 0 &&
+            (pg_raft_history_status(gid) != 0 ||
+             data_bootstrap_file_present(path_seen) ||
+             data_bootstrap_file_present(path_rdl) ||
+             data_bootstrap_file_present(path_hs) ||
+             data_bootstrap_file_present(path_baseline) ||
+             raft_group_ctx(gid, &live)))
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("pg_raft: group %lld has historical files or participation but no local replica identity",
+                                   (long long) gid),
+                            errhint("Do not initialize a new group over historical state; use verified offline recovery.")));
+        relid = data_bootstrap_preflight(gid, generation, !already_active,
+                                         &allocation_index, &allocation_term,
+                                         allocation_request, &relfilenode);
+        if (found == 0)
+        {
+            if (rli_try_transition(DataDir, &identity, (uint64) gid, generation,
+                               0, RLI_STATE_STAGING, 0,
+                               (uint64) allocation_index,
+                               (uint64) allocation_term,
+                               allocation_request, &replica) != 0)
+            {
+                int saved_errno = errno;
+                ereport(ERROR, (errcode(saved_errno == EAGAIN ? ERRCODE_LOCK_NOT_AVAILABLE : ERRCODE_IO_ERROR),
+                                errmsg("pg_raft: cannot durably stage local replica: %m"),
+                                errhint("Retain the allocation UUID and retry; lock contention does not authorize reinitialization.")));
+            }
+        }
+        else if (replica.group_generation != generation ||
+                 replica.local_incarnation != 1 ||
+                 replica.authorization_group_id != 0 ||
+                 replica.authorization_index != (uint64) allocation_index ||
+                 replica.authorization_term != (uint64) allocation_term ||
+                 (replica.state == RLI_STATE_STAGING &&
+                  memcmp(replica.request_id, allocation_request, 16) != 0))
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("pg_raft: local replica does not match committed first allocation")));
+
+        LWLockAcquire(hardlock, LW_EXCLUSIVE);
+        PG_TRY(_bootstrap_hard);
+        {
+            seen = data_bootstrap_file_present(path_seen);
+            rdl = data_bootstrap_file_present(path_rdl);
+            hs = data_bootstrap_file_present(path_hs);
+            if (already_active && (!seen || !rdl || !hs))
+                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                                errmsg("pg_raft: active replica %lld lost durable consensus history",
+                                       (long long) gid)));
+            if ((!seen && (rdl || hs)) || (!rdl && hs))
+                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                                errmsg("pg_raft: inconsistent staged consensus files for group %lld",
+                                       (long long) gid)));
+            if (already_active)
+            {
+                if (!pg_raft_history_check(gid, false, true))
+                    ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                                    errmsg("pg_raft: active group history is unavailable")));
+            }
+            else if (!pg_raft_history_prepare_staged(gid))
+                ereport(ERROR, (errcode(ERRCODE_IO_ERROR),
+                                errmsg("pg_raft: cannot durably prepare staged group history")));
+            was_present = false;
+            if (!raft_seen_marker(&staging, true, &was_present) ||
+                was_present != seen)
+                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                                errmsg("pg_raft: group seen marker is unavailable or inconsistent")));
+            if (!already_active && !hs &&
+                !raft_journal_prepare_staged_initial(&staging))
+                ereport(ERROR, (errcode(ERRCODE_IO_ERROR),
+                                errmsg("pg_raft: cannot durably prepare staged Raft descriptor journal")));
+            if (!raft_journal_open(&staging, &journal))
+                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                                errmsg("pg_raft: cannot verify local Raft descriptor journal")));
+            if (rdl_base_index(journal.journal, &base, &base_term) != 0 ||
+                rdl_last_index(journal.journal, &last) != 0 ||
+                rdl_commit_index(journal.journal, &committed) != 0 ||
+                (!already_active &&
+                 (base != 0 || base_term != 0 || last != 0 || committed != 0)))
+            {
+                raft_journal_close(&journal);
+                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                                errmsg("pg_raft: staged descriptor journal is not a never-voted empty genesis")));
+            }
+            raft_journal_close(&journal);
+            if (!hs)
+            {
+                if (!raft_initial_hardstate_create(&staging))
+                    ereport(ERROR, (errcode(ERRCODE_IO_ERROR),
+                                    errmsg("pg_raft: cannot durably create initial hardstate")));
+                staging.g->hs_loaded = true;
+            }
+            else
+            {
+                restore_hard_state_under_lock(&staging);
+                if (!raft_hardstate_healthy(&staging) ||
+                    (!already_active &&
+                     (staging.cons->current_term != 0 ||
+                      staging.cons->voted_for != 0 ||
+                      staging.log->commit_index != 0 ||
+                      staging.log->last_applied != 0 ||
+                      staging.log->base_index != 0)))
+                    ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                                    errmsg("pg_raft: staged hardstate is not a never-voted empty genesis")));
+            }
+        }
+        PG_FINALLY(_bootstrap_hard);
+        {
+            LWLockRelease(hardlock);
+        }
+        PG_END_TRY(_bootstrap_hard);
+
+        proof = data_bootstrap_file_present(path_baseline);
+        if (already_active && !proof)
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("pg_raft: active replica lost its initial physical baseline proof")));
+        if (!proof &&
+            !data_initial_baseline_create(gid, &identity, &replica,
+                                          relid, relfilenode))
+            ereport(ERROR, (errcode(ERRCODE_IO_ERROR),
+                            errmsg("pg_raft: cannot durably bind initial physical baseline: %m")));
+        if (!data_initial_baseline_read(gid, &identity, &replica, &baseline) ||
+            baseline.local_oid != relid ||
+            baseline.relfilenode != relfilenode ||
+            memcmp(baseline.allocation_request, allocation_request, 16) != 0)
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("pg_raft: initial physical baseline proof conflicts with local placement")));
+        if (!already_active)
+        {
+            if (rli_try_transition(DataDir, &identity, (uint64) gid, generation,
+                               replica.local_incarnation, RLI_STATE_ACTIVE, 0,
+                               (uint64) allocation_index,
+                               (uint64) allocation_term,
+                               baseline.activation_request, &replica) != 0)
+            {
+                int saved_errno = errno;
+                ereport(ERROR, (errcode(saved_errno == EAGAIN ? ERRCODE_LOCK_NOT_AVAILABLE : ERRCODE_IO_ERROR),
+                                errmsg("pg_raft: local replica activation outcome is uncertain: %m"),
+                                errhint("Retry the same allocation; never delete staged files on an unknown outcome.")));
+            }
+        }
+        if (!raft_group_ensure(gid, NULL, 0, &live, true))
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("pg_raft: durable local replica exists but its nonvoting slot is unavailable"),
+                            errhint("Retry after resolving slot capacity or pending group lifecycle state.")));
+        restore_hard_state_if_needed(&live);
+        if (!raft_hardstate_healthy(&live) ||
+            !restore_persistent_log_if_needed(&live))
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("pg_raft: durable local replica exists but journal recovery is incomplete"),
+                            errhint("Inspect local incarnation, baseline, RDL, hardstate and ParWAL; retry only after correcting the reported cause.")));
+    }
+    PG_FINALLY();
+    {
+        raft_transition_release(&transition);
+    }
+    PG_END_TRY();
+
+    status = psprintf("{\"state\":\"prepared_nonvoting\",\"group_id\":%lld,"
+                      "\"local_oid\":%u,\"local_incarnation\":%llu,"
+                      "\"already_prepared\":%s}",
+                      (long long) gid, relid,
+                      (unsigned long long) replica.local_incarnation,
+                      already_active ? "true" : "false");
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(status)));
 }
 
 Datum
@@ -8437,31 +13405,55 @@ pg_raft_group_drop(PG_FUNCTION_ARGS)
     int64        group_id = PG_GETARG_INT64(0);
     RaftGroupCtx ctx;
     char         path[MAXPGPATH];
+    LWLock      *lock;
+    bool         dropped = false;
 
     if (RaftGroups == NULL)
         PG_RETURN_BOOL(false);
     if (group_id == RAFT_CONTROL_GROUP)
         ereport(ERROR, (errmsg("pg_raft: 控制面组 0 不可删除")));
 
-    if (!raft_group_ctx(group_id, &ctx))
-        PG_RETURN_BOOL(false);
+    ereport(ERROR,
+            (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+             errmsg("pg_raft: data-group retirement is disabled"),
+             errdetail("A committed tombstone and local incarnation fencing have not been integrated."),
+             errhint("Preserve group files until a verified retirement procedure is available.")));
 
-    SpinLockAcquire(&RaftGroups->mutex);
-    ctx.g->in_use = false;
-    RaftGroups->n_groups--;
-    SpinLockRelease(&RaftGroups->mutex);
-    raft_tombstone_add(group_id);       /* P7-N21：不许 hearsay 马上把它再建出来 */
-
-    /*
-     * 连同 HardState 文件一起删除：否则 group_id 被回收重建时会继承旧 term，
-     * 新组一上来就带着历史任期。
-     * ★ P7-N110：先标空闲、后删文件 —— 与写者"rename 之后再看槽位"配对，见 persist_hard_state_values。
-     */
-    hard_state_path(&ctx, path, sizeof(path));
-    if (unlink(path) != 0 && errno != ENOENT)
-        elog(WARNING, "pg_raft: 删除 hardstate 文件 \"%s\" 失败: %m", path);
-
-    PG_RETURN_BOOL(true);
+    lock = raft_hardstate_lock(group_id);
+    LWLockAcquire(lock, LW_EXCLUSIVE);
+    PG_TRY();
+    {
+        if (raft_group_ctx(group_id, &ctx))
+        {
+            if (!raft_hardstate_healthy(&ctx))
+                ereport(ERROR,
+                        (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                         errmsg("pg_raft: cannot drop group %lld after hardstate failure",
+                                (long long) group_id),
+                         errhint("Preserve the group files and use a verified recovery procedure.")));
+            SpinLockAcquire(&RaftGroups->mutex);
+            if (ctx.g->in_use && ctx.g->group_id == group_id)
+            {
+                ctx.g->in_use = false;
+                RaftGroups->n_groups--;
+                dropped = true;
+            }
+            SpinLockRelease(&RaftGroups->mutex);
+            if (dropped)
+            {
+                raft_tombstone_add(group_id);
+                hard_state_path(&ctx, path, sizeof(path));
+                if (unlink(path) != 0 && errno != ENOENT)
+                    elog(WARNING, "pg_raft: 删除 hardstate 文件 \"%s\" 失败: %m", path);
+            }
+        }
+    }
+    PG_FINALLY();
+    {
+        LWLockRelease(lock);
+    }
+    PG_END_TRY();
+    PG_RETURN_BOOL(dropped);
 }
 
 /*
@@ -8481,23 +13473,42 @@ pg_raft_hardstate_purge(PG_FUNCTION_ARGS)
     int         i;
     int         removed = 0;
 
+    ereport(ERROR,
+            (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+             errmsg("pg_raft: hardstate purge is disabled"),
+             errdetail("Deleting local history without a verified durable tombstone can revive an old replica.")));
+
     deconstruct_array(arr, INT8OID, 8, FLOAT8PASSBYVAL, TYPALIGN_DOUBLE, &elems, &nulls, &n);
     for (i = 0; i < n; i++)
     {
         int64        gid;
         RaftGroupCtx ctx;
         char         path[MAXPGPATH];
+        LWLock      *lock;
 
         if (nulls[i])
             continue;
         gid = DatumGetInt64(elems[i]);
-        if (gid == RAFT_CONTROL_GROUP || raft_group_ctx(gid, &ctx))
+        if (gid == RAFT_CONTROL_GROUP)
             continue;
-        snprintf(path, sizeof(path), "%s/pg_raft_hardstate.%lld", DataDir, (long long) gid);
-        if (unlink(path) == 0)
-            removed++;
-        else if (errno != ENOENT)
-            elog(WARNING, "pg_raft: 删除 hardstate 文件 \"%s\" 失败: %m", path);
+        lock = raft_hardstate_lock(gid);
+        LWLockAcquire(lock, LW_EXCLUSIVE);
+        PG_TRY();
+        {
+            if (!raft_group_ctx(gid, &ctx))
+            {
+                snprintf(path, sizeof(path), "%s/pg_raft_hardstate.%lld", DataDir, (long long) gid);
+                if (unlink(path) == 0)
+                    removed++;
+                else if (errno != ENOENT)
+                    elog(WARNING, "pg_raft: 删除 hardstate 文件 \"%s\" 失败: %m", path);
+            }
+        }
+        PG_FINALLY();
+        {
+            LWLockRelease(lock);
+        }
+        PG_END_TRY();
     }
     PG_RETURN_INT32(removed);
 }
@@ -8531,9 +13542,12 @@ pg_raft_group_campaign(PG_FUNCTION_ARGS)
         PG_RETURN_BOOL(false);
     if (!group_has_member(&ctx, pg_raft_node_id))
         PG_RETURN_BOOL(false);
+    restore_hard_state_if_needed(&ctx);
+    if (!restore_persistent_log_if_needed(&ctx) || !raft_hardstate_healthy(&ctx))
+        PG_RETURN_BOOL(false);
 
     SpinLockAcquire(&ctx.cons->mutex);
-    if (ctx.cons->state != RAFT_LEADER)
+    if (!ctx.g->hs_failed && ctx.cons->state != RAFT_LEADER)
     {
         ctx.cons->campaign_pending = true;
         armed = true;
@@ -8620,7 +13634,11 @@ pg_raft_group_transfer_leader(PG_FUNCTION_ARGS)
     start = GetCurrentTimestamp();
     PG_TRY();
     {
-        restore_persistent_log_if_needed(&ctx);
+        if (!restore_persistent_log_if_needed(&ctx) || !raft_hardstate_healthy(&ctx))
+            ereport(ERROR,
+                    (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                     errmsg("pg_raft: group %lld log is not restored; leadership transfer refused",
+                            (long long) group_id)));
 
         /* ② 追平目标 */
         while (!TimestampDifferenceExceeds(start, GetCurrentTimestamp(), timeout_ms))
@@ -8721,6 +13739,21 @@ pg_raft_group_propose(PG_FUNCTION_ARGS)
     RaftGroupCtx ctx;
     int64        idx;
 
+    /* Membership changes must go through the validated change API. */
+    if (strcmp(op_type, RAFT_OP_CONFIG) == 0)
+        ereport(ERROR,
+                (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                 errmsg("pg_raft: OP_CONFIG cannot be proposed directly"),
+                 errhint("Use pg_raft_group_change_member for supported data groups.")));
+    if (strcmp(op_type, "OP_NODE_IDENTITY") == 0)
+        ereport(ERROR,
+                (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                 errmsg("pg_raft: OP_NODE_IDENTITY requires validated node-identity admission")));
+    if (strcmp(op_type, PG_RAFT_OP_GROUP_ALLOCATE) == 0)
+        ereport(ERROR,
+                (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                 errmsg("pg_raft: use the standalone group-allocation request API")));
+
     if (!pg_raft_raft_enabled || RaftGroups == NULL)
         PG_RETURN_INT64(0);
 
@@ -8737,24 +13770,972 @@ pg_raft_group_propose(PG_FUNCTION_ARGS)
     PG_RETURN_INT64(idx);
 }
 
-/*
- * pg_raft_group_change_member(group_id, node_id, add) → text
- *
- * T7.20（P7-R1）：**成员变更的安全路径**。在此之前唯一的办法是在每个节点上
- * 各自重调 `pg_raft_group_create(gid, 新成员集)` —— 那是**没有协调的**：
- * 变更期间不同节点持有不同的成员集，于是同一个组在不同节点上有两套不相交的
- * 多数派定义，Leader Completeness 失去交集保证（与 group_membership_known()
- * 头注释里那个 hearsay 事故同一个形态，只是换了触发方式）。
- *
- * 现在走日志：一条 CONFIG 条目复制到多数派，各节点在 **append 那一刻**同步
- * 切到新成员集。四道门禁：
- *   ① 必须是本组 leader —— 只有 leader 能往日志里 append；
- *   ② 成员集必须已知 —— 未知即不参与（§9.2），更谈不上变更；
- *   ③ **同时只允许一个未提交的变更** —— 这是单节点变更安全性的前提：
- *      任意时刻只有相邻两个配置存在，它们的多数派必然相交；
- *   ④ **一次只加/减一个** —— 同上。要"三换三"就调三次。
- * 另加一条实际约束：不许把成员集减到空（那会让本组永久不可用）。
- */
+/* Reserve a node identity/address in the existing control quorum. STAGING
+ * permits passive prefix catch-up only, never voting. Caller obtains
+ * the exact local credential from the target's identity-status endpoint.
+ * Activation, retirement and replacement remain separate validated steps. */
+static Datum
+node_identity_management_request(FunctionCallInfo fcinfo, RniNodeEventKind kind)
+{
+    int node = PG_GETARG_INT32(0);
+    char *sid_text = text_to_cstring(PG_GETARG_TEXT_PP(1));
+    pg_uuid_t *incarnation = PG_GETARG_UUID_P(2);
+    pg_uuid_t *request = PG_GETARG_UUID_P(kind == RNI_ADDRESS ? 5 : 3);
+    RniNodeEvent event;
+    RaftGroupCtx ctx;
+    unsigned long long sid;
+    char *end, *p;
+    char payload[RNI_EVENT_MAX_BYTES];
+    char *result;
+    int64 index;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE), errmsg("pg_raft: superuser required")));
+    if (IsTransactionBlock() || TransactionIdIsValid(GetTopTransactionIdIfAny()))
+        ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                        errmsg("pg_raft: node identity management requires a standalone autocommit statement")));
+    if (node <= 0 || node >= PG_UINT16_MAX || !*sid_text ||
+        (*sid_text == '0' && sid_text[1]))
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("pg_raft: invalid node identity")));
+    for (p = sid_text; *p; p++)
+        if (*p < '0' || *p > '9')
+            ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("pg_raft: invalid system identifier")));
+    errno = 0;
+    sid = strtoull(sid_text, &end, 10);
+    if (errno || *end || !sid)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("pg_raft: invalid system identifier")));
+    parse_peers();
+    if (!pg_raft_raft_enabled || !refresh_control_genesis() || !raft_control_ctx(&ctx) ||
+        !restore_persistent_log_if_needed(&ctx) || !raft_admission_healthy(&ctx))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: control identity or durable history is unavailable")));
+    memset(&event, 0, sizeof(event));
+    memcpy(event.cluster_uuid, control_cluster_uuid, 16);
+    event.identity.node_id = (uint32) node;
+    event.identity.system_identifier = (uint64) sid;
+    memcpy(event.identity.incarnation, incarnation->data, 16);
+    memcpy(event.request_id, request->data, 16);
+    event.kind = kind;
+    if (kind == RNI_ADDRESS)
+    {
+        char *host = text_to_cstring(PG_GETARG_TEXT_PP(3));
+        int port = PG_GETARG_INT32(4), i;
+        if (!rni_hostname_valid(host) || port < 1 || port > 65535)
+            ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                            errmsg("pg_raft: invalid peer address; expected host up to 127 ASCII characters and port 1..65535")));
+        for (i = 0; i < n_peers; i++)
+            if ((peers[i].node_id == node && (peers[i].port != port || strcmp(peers[i].host, host))) ||
+                (peers[i].node_id != node && peers[i].port == port && !strcmp(peers[i].host, host)))
+                ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                                errmsg("pg_raft: peer address conflicts with an existing node")));
+        strlcpy(event.hostname, host, sizeof(event.hostname));
+        event.port = (uint32) port;
+    }
+    event.log_index = event.log_term = 1; /* envelope positions come from append */
+    if (rni_event_encode(&event, payload, sizeof(payload)) < 0)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("pg_raft: node identity and request UUID must be valid and nonzero")));
+    node_identity_api_active = true;
+    PG_TRY();
+    {
+        index = group_propose(&ctx, "OP_NODE_IDENTITY", payload);
+    }
+    PG_FINALLY();
+    {
+        node_identity_api_active = false;
+    }
+    PG_END_TRY();
+    result = index > 0 ?
+        psprintf("{\"state\":\"control_committed\",\"control_index\":%lld,\"voting_granted\":false}",
+                 (long long) index) :
+        pstrdup("{\"state\":\"outcome_unknown\",\"control_index\":null,\"voting_granted\":false}");
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(result)));
+}
+
+Datum
+pg_raft_stage_node_identity(PG_FUNCTION_ARGS)
+{
+    return node_identity_management_request(fcinfo, RNI_STAGE);
+}
+
+Datum
+pg_raft_register_node_address(PG_FUNCTION_ARGS)
+{
+    return node_identity_management_request(fcinfo, RNI_ADDRESS);
+}
+
+/* ACTIVE admits this exact identity to peer authentication; voting remains
+ * governed independently by the committed/effective group configuration. */
+Datum
+pg_raft_activate_node_identity(PG_FUNCTION_ARGS)
+{
+    return node_identity_management_request(fcinfo, RNI_ACTIVATE);
+}
+
+/* Run on the current control leader as one standalone autocommit request.
+ * The UUID is caller-owned and must be reused unchanged after an unknown
+ * result. The exact committed RDL entry, not the SQL projection, is the
+ * authoritative deduplication record. A separate status call after this
+ * statement commits checks whether the intended worker has applied it. */
+Datum
+pg_raft_request_group_allocation(PG_FUNCTION_ARGS)
+{
+    int64 gid = PG_GETARG_INT64(0);
+    int placement = PG_GETARG_INT32(1);
+    pg_uuid_t *uuid = PG_GETARG_UUID_P(2);
+    unsigned char cluster_uuid[16];
+    uint64 generation;
+    char cluster_text[37], request_text[37];
+    char *payload, *status;
+    RaftGroupCtx control;
+    int64 index;
+    int i;
+    bool nonzero = false;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                        errmsg("pg_raft: group allocation requires superuser")));
+    if (gid <= 0 || placement <= 0 || placement >= PG_UINT16_MAX)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("pg_raft: invalid group or placement node")));
+    for (i = 0; i < 16; i++)
+        nonzero |= uuid->data[i] != 0;
+    if (!nonzero)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("pg_raft: allocation request UUID must be nonzero")));
+    if (IsTransactionBlock() || TransactionIdIsValid(GetTopTransactionIdIfAny()))
+        ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                        errmsg("pg_raft: allocation requires a standalone autocommit statement")));
+    if (!pg_raft_raft_enabled || RaftGroups == NULL ||
+        !pg_raft_cluster_identity(cluster_uuid) ||
+        !pg_raft_group_generation(gid, &generation) || generation == 0)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: durable control identity is unavailable")));
+    parse_peers();
+    if (!raft_control_ctx(&control) || !group_membership_known(&control))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: control group is unavailable")));
+    restore_hard_state_if_needed(&control);
+    if (!raft_hardstate_healthy(&control) ||
+        !restore_persistent_log_if_needed(&control))
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("pg_raft: control journal recovery is incomplete")));
+    rci_format_uuid(cluster_uuid, cluster_text);
+    rci_format_uuid(uuid->data, request_text);
+    payload = psprintf("{\"group_id\":\"%lld\",\"generation\":\"%llu\","
+                       "\"placement_node\":%d,\"cluster_uuid\":\"%s\","
+                       "\"change_id\":\"%s\"}",
+                       (long long) gid, (unsigned long long) generation,
+                       placement, cluster_text, request_text);
+    allocation_request_api_active = true;
+    PG_TRY();
+    {
+        index = group_propose(&control, PG_RAFT_OP_GROUP_ALLOCATE, payload);
+    }
+    PG_FINALLY();
+    {
+        allocation_request_api_active = false;
+    }
+    PG_END_TRY();
+    pfree(payload);
+    status = index > 0 ?
+        psprintf("{\"state\":\"control_committed\",\"control_index\":%lld,"
+                 "\"projection\":\"check_after_commit\"}", (long long) index) :
+        pstrdup("{\"state\":\"outcome_unknown\",\"control_index\":null}");
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(status)));
+}
+
+/* Call on the intended worker. Only a committed matching control RDL entry
+ * plus its local SQL projection reports committed_projected. A missing local
+ * entry says nothing about other nodes and must be retried, not reallocated. */
+Datum
+pg_raft_group_allocation_status(PG_FUNCTION_ARGS)
+{
+    int64 gid = PG_GETARG_INT64(0);
+    int placement = PG_GETARG_INT32(1);
+    pg_uuid_t *uuid = PG_GETARG_UUID_P(2);
+    RaftAllocationRequest wanted;
+    RaftGroupCtx control;
+    LOCKTAG transition;
+    int64 index = 0;
+    int result = -1;
+    char *status;
+    bool projected = false;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                        errmsg("pg_raft: allocation status requires superuser")));
+    if (gid <= 0 || placement <= 0 || placement >= PG_UINT16_MAX ||
+        !pg_raft_raft_enabled || RaftGroups == NULL)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("pg_raft: invalid allocation status request")));
+    if (IsTransactionBlock() || TransactionIdIsValid(GetTopTransactionIdIfAny()))
+        ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                        errmsg("pg_raft: allocation status requires a standalone read-only statement")));
+    if (pg_raft_node_id != placement)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("pg_raft: allocation status must be checked on placement node %d", placement)));
+    memset(&wanted, 0, sizeof(wanted));
+    wanted.group_id = gid;
+    wanted.placement_node = placement;
+    rci_format_uuid(uuid->data, wanted.request_id);
+    parse_peers();
+    if (!raft_control_ctx(&control) || !group_membership_known(&control))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: local control group is unavailable")));
+    restore_hard_state_if_needed(&control);
+    if (!raft_hardstate_healthy(&control) ||
+        !restore_persistent_log_if_needed(&control))
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("pg_raft: local control journal recovery is incomplete")));
+    transition = raft_transition_lock(&control);
+    raft_transition_acquire(&transition);
+    PG_TRY();
+    {
+        result = raft_allocation_lookup(&control, &wanted, &index);
+        if (result == 1)
+            projected = DatumGetBool(DirectFunctionCall1(
+                pg_raft_verify_group_allocation, Int64GetDatum(gid)));
+    }
+    PG_FINALLY();
+    {
+        raft_transition_release(&transition);
+    }
+    PG_END_TRY();
+    if (result < 0)
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("pg_raft: allocation journal scan failed")));
+    status = psprintf("{\"state\":\"%s\",\"control_index\":%s}",
+                      result == 1 ?
+                        (projected ? "committed_projected" : "committed_projection_pending") :
+                      result == 2 ? "durable_uncommitted" : "not_observed_locally",
+                      index > 0 ? psprintf("%lld", (long long) index) : "null");
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(status)));
+}
+
+static void
+membership_json_nodes(StringInfo out, const uint32 *nodes, int count)
+{
+    int i;
+
+    appendStringInfoChar(out, '[');
+    for (i = 0; i < count; i++)
+        appendStringInfo(out, "%s%u", i ? "," : "", nodes[i]);
+    appendStringInfoChar(out, ']');
+}
+
+/* Called with the same control transition lock as the subsequent append.
+ * Do not infer this proof from a cached match index: issue a fresh authenticated
+ * heartbeat for the exact committed prefix in this leadership term, then
+ * check the target's independently recovered configuration and applied floor.
+ * The heartbeat receiver validates and synchronizes its RDL before ACK. */
+static bool
+control_nonvoter_caught_up(RaftGroupCtx *ctx, const RniNodeEvent *event,
+                           int64 term, int identity_state, const char **why)
+{
+    RaftMembershipMachine machine;
+    RniNodeIdentity identity;
+    int slot = -1, i, flag = 0;
+    int64 barrier, last, applied, barrier_term, reply_term = 0;
+    bool valid;
+    PGconn *conn;
+    PGresult *res;
+    StringInfoData voters, learners;
+    char cluster[37], incarnation[37], node[16], sid[32];
+    char config_index[32], config_term[32], floor[32];
+    const char *values[12];
+
+    *why = "target must match the required committed identity and registered address";
+    if ((identity_state != RNI_STAGING && identity_state != RNI_ACTIVE) ||
+        ctx->group_id != RAFT_CONTROL_GROUP || !refresh_control_genesis() ||
+        control_node_ledger == NULL ||
+        rni_ledger_lookup(control_node_ledger, event->identity.node_id, &identity) != identity_state ||
+        !control_identity_equal(&identity, &event->identity))
+        return false;
+    for (i = 0; i < n_peers; i++)
+        if (peers[i].node_id == (int) identity.node_id)
+            slot = i;
+    if (slot < 0 || slot >= RAFT_MAX_PEERS)
+        return false;
+    /* Configured addresses alone cannot substitute for a committed ADDRESS. */
+    valid = false;
+    for (i = 0; i < (int) control_node_ledger->node_count; i++)
+        if (control_node_ledger->nodes[i].identity.node_id == identity.node_id)
+            valid = control_node_ledger->nodes[i].port == (uint32) peers[slot].port &&
+                    !strcmp(control_node_ledger->nodes[i].hostname, peers[slot].host);
+    if (!valid)
+        return false;
+    SpinLockAcquire(&ctx->log->mutex);
+    valid = group_membership_machine_locked(ctx, &machine);
+    barrier = ctx->log->commit_index;
+    last = ctx->log->last_log_index;
+    applied = ctx->log->last_applied;
+    SpinLockRelease(&ctx->log->mutex);
+    *why = "control log must have a fully committed and applied prefix with no pending membership transition";
+    if (!valid || machine.has_pending || machine.committed.phase != RAFT_MEMBERSHIP_STABLE ||
+        machine.committed.config_index != machine.effective.config_index ||
+        machine.log_commit_index != (uint64) barrier || barrier <= 0 ||
+        barrier != last || applied != barrier ||
+        raft_membership_is_voter(&machine.effective, identity.node_id) != 0 ||
+        !log_term_at(ctx, barrier, &barrier_term))
+        return false;
+    *why = "target has not durably acknowledged the fixed control prefix in the current leader term";
+    if (!send_append_entries_rpc(ctx, &peers[slot], term, pg_raft_node_id,
+                                 barrier, barrier_term, barrier,
+                                 0, 0, NULL, NULL, NULL, &reply_term, &flag))
+        return false;
+    if (reply_term > term)
+        step_down_if_higher(ctx, reply_term);
+    if (!flag || reply_term != term)
+        return false;
+
+    initStringInfo(&voters);
+    initStringInfo(&learners);
+    membership_json_nodes(&voters, machine.committed.old_voters, machine.committed.old_count);
+    membership_json_nodes(&learners, machine.committed.learners, machine.committed.learner_count);
+    rci_format_uuid(control_cluster_uuid, cluster);
+    rci_format_uuid(identity.incarnation, incarnation);
+    snprintf(node, sizeof(node), "%u", identity.node_id);
+    snprintf(sid, sizeof(sid), "%llu", (unsigned long long) identity.system_identifier);
+    snprintf(config_index, sizeof(config_index), "%llu", (unsigned long long) machine.committed.config_index);
+    snprintf(config_term, sizeof(config_term), "%llu", (unsigned long long) machine.committed.config_term);
+    snprintf(floor, sizeof(floor), "%lld", (long long) barrier);
+    values[0] = cluster; values[1] = node; values[2] = sid; values[3] = incarnation;
+    values[4] = config_index; values[5] = config_term; values[6] = voters.data;
+    values[7] = learners.data; values[8] = floor;
+    values[9] = raft_membership_protocol_active(0) ? "durable_config_journal" : "immutable_genesis";
+    values[10] = psprintf("%lld", (long long) term);
+    values[11] = identity_state == RNI_ACTIVE ? "active" : "staging";
+    *why = "target status does not prove the same identity, configuration and committed/applied control prefix";
+    valid = false;
+    conn = peer_conn_get(&peers[slot]);
+    if (conn != NULL)
+    {
+        res = pq_exec_params_bounded(conn,
+            "WITH s AS (SELECT partdist.pg_raft_membership_status(0) AS j, "
+            "partdist.pg_raft_node_identity_status() AS i), "
+            "g AS (SELECT * FROM partdist.pg_raft_group_status() WHERE group_id=0) "
+            "SELECT coalesce(i->>'cluster_uuid'=$1 AND i->>'node_id'=$2 "
+            "AND i->>'system_identifier'=$3 AND i->>'incarnation'=$4 AND i->>'state'=$12 "
+            "AND j->>'cluster_uuid'=$1 AND j->>'local_node'=$2 AND j->>'generation'='1' "
+            "AND j->>'local_voter'='false' AND j->>'phase'='stable' AND j->>'source'=$10 "
+            "AND j->>'config_index'=$5 AND j->>'config_term'=$6 "
+            "AND j->'committed_voters'=$7::jsonb AND j->'effective_old_voters'=$7::jsonb "
+            "AND j->'committed_new_voters'='[]'::jsonb AND j->'effective_new_voters'='[]'::jsonb "
+            "AND j->'learners'=$8::jsonb AND j->'effective_learners'=$8::jsonb "
+            "AND (j->>'journal_commit_index')::bigint=$9::bigint "
+            "AND (j->>'last_applied')::bigint=$9::bigint "
+            "AND (j->>'last_log_index')::bigint >= $9::bigint "
+            "AND g.state='follower' AND g.current_term=$11::bigint, false)::text FROM s CROSS JOIN g",
+            12, values);
+        if (res == NULL)
+            peer_conn_reset(slot);
+        else
+        {
+            valid = PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) == 1 &&
+                    PQnfields(res) == 1 && !PQgetisnull(res, 0, 0) &&
+                    !strcmp(PQgetvalue(res, 0, 0), "true");
+            PQclear(res);
+        }
+    }
+    pfree(voters.data);
+    pfree(learners.data);
+    pfree((void *) values[10]);
+    if (!valid)
+        return false;
+    /* Any local recovery failure or term transition invalidates the proof.
+     * No network call is made after this check before the durable append. */
+    SpinLockAcquire(&ctx->cons->mutex);
+    valid = ctx->cons->state == RAFT_LEADER && ctx->cons->current_term == term &&
+            !ctx->g->hs_failed && !ctx->g->physical_conflict_pending;
+    SpinLockRelease(&ctx->cons->mutex);
+    *why = "local leader term or durable state changed during target validation";
+    return valid;
+}
+
+/* Diagnostic local evidence only; a remote caller must independently bind
+ * the response to the expected peer, UUID, configuration and catch-up point. */
+Datum
+pg_raft_membership_status(PG_FUNCTION_ARGS)
+{
+    int64 gid = PG_GETARG_INT64(0);
+    int64 committed, last, applied;
+    bool known, dynamic;
+    RaftGroupCtx ctx;
+    RaftMembershipMachine machine;
+    StringInfoData out;
+    unsigned char *uuid;
+
+    if (!superuser() || gid != RAFT_CONTROL_GROUP || !pg_raft_raft_enabled ||
+        RaftGroups == NULL || !refresh_control_genesis())
+        PG_RETURN_NULL();
+    parse_peers();
+    if (!raft_control_ctx(&ctx))
+        PG_RETURN_NULL();
+    restore_hard_state_if_needed(&ctx);
+    if (!raft_hardstate_healthy(&ctx) || !restore_persistent_log_if_needed(&ctx))
+        PG_RETURN_NULL();
+    SpinLockAcquire(&ctx.log->mutex);
+    known = group_membership_machine_locked(&ctx, &machine);
+    committed = ctx.log->commit_index;
+    last = ctx.log->last_log_index;
+    applied = ctx.log->last_applied;
+    SpinLockRelease(&ctx.log->mutex);
+    if (!known || !refresh_control_genesis() || !raft_admission_healthy(&ctx))
+        PG_RETURN_NULL();
+
+    dynamic = raft_membership_protocol_active(gid);
+    uuid = machine.committed.identity.cluster_uuid;
+    initStringInfo(&out);
+    appendStringInfo(&out,
+        "{\"group_id\":0,\"cluster_uuid\":\"%02x%02x%02x%02x-%02x%02x-%02x%02x-"
+        "%02x%02x-%02x%02x%02x%02x%02x%02x\",\"generation\":1,"
+        "\"source\":\"%s\",\"phase\":\"%s\","
+        "\"config_index\":%llu,\"config_term\":%llu,\"journal_commit_index\":%lld,"
+        "\"last_log_index\":%lld,\"last_applied\":%lld,"
+        "\"local_node\":%d,\"local_voter\":%s,\"committed_voters\":",
+        uuid[0], uuid[1], uuid[2], uuid[3], uuid[4], uuid[5], uuid[6], uuid[7],
+        uuid[8], uuid[9], uuid[10], uuid[11], uuid[12], uuid[13], uuid[14], uuid[15],
+        dynamic ? "durable_config_journal" : "immutable_genesis",
+        machine.effective.phase == RAFT_MEMBERSHIP_JOINT ? "joint" : "stable",
+        (unsigned long long) machine.committed.config_index,
+        (unsigned long long) machine.committed.config_term,
+        (long long) committed, (long long) last, (long long) applied, pg_raft_node_id,
+        raft_membership_is_voter(&machine.effective, (uint32) pg_raft_node_id) == 1 ? "true" : "false");
+    membership_json_nodes(&out, machine.committed.old_voters, machine.committed.old_count);
+    appendStringInfoString(&out, ",\"committed_new_voters\":");
+    membership_json_nodes(&out, machine.committed.new_voters, machine.committed.new_count);
+    appendStringInfoString(&out, ",\"learners\":");
+    membership_json_nodes(&out, machine.committed.learners, machine.committed.learner_count);
+    appendStringInfoString(&out, ",\"effective_old_voters\":");
+    membership_json_nodes(&out, machine.effective.old_voters, machine.effective.old_count);
+    appendStringInfoString(&out, ",\"effective_new_voters\":");
+    membership_json_nodes(&out, machine.effective.new_voters, machine.effective.new_count);
+    appendStringInfoString(&out, ",\"effective_learners\":");
+    membership_json_nodes(&out, machine.effective.learners, machine.effective.learner_count);
+    appendStringInfo(&out, ",\"membership_change_supported\":%s,\"target_progress_available\":false}",
+                     raft_membership_change_supported(gid) ? "true" : "false");
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(out.data)));
+}
+
+/* Find an earlier learner request in committed or uncommitted control RDL.
+ * Caller holds the transition lock. A matching suffix is an unknown outcome,
+ * but retrying its UUID returns the same index rather than appending twice. */
+static int
+control_find_membership_request(RaftGroupCtx *ctx, const unsigned char id[16],
+                                RaftMembershipEvent wanted, uint32 target,
+                                int64 *found_index)
+{
+    RaftJournalGuard guard;
+    uint64 base, base_term, last, commit, index, term;
+    const void *bytes;
+    size_t len;
+    bool valid;
+    RaftMembershipEvent origin_event = 0;
+    uint32 origin_target = 0;
+    int64 origin_index = 0, final_index = 0;
+
+    *found_index = 0;
+    if (!raft_journal_open(ctx, &guard))
+        return -1;
+    valid = rdl_base_index(guard.journal, &base, &base_term) == 0 && base == 0 &&
+            rdl_last_index(guard.journal, &last) == 0 && last <= PG_INT64_MAX &&
+            rdl_commit_index(guard.journal, &commit) == 0 && commit <= last;
+    for (index = 1; valid && index <= last; index++)
+    {
+        RaftLogEntry entry;
+        RaftMembershipConfig config;
+        RaftMembershipEvent event;
+        uint32 node;
+        valid = rdl_get(guard.journal, index, &term, &bytes, &len) == 0 &&
+                raft_journal_decode(index, term, bytes, len, &entry, NULL);
+        if (valid && strcmp(entry.op_type, RAFT_OP_CONFIG) == 0)
+        {
+            valid = raft_membership_record_decode(entry.payload, index, term,
+                                                  &event, &node, &config) == 0 &&
+                    config.identity.group_id == RAFT_CONTROL_GROUP &&
+                    config.identity.group_generation == 1 &&
+                    memcmp(config.identity.cluster_uuid, control_cluster_uuid, 16) == 0;
+            if (valid && memcmp(config.change_id, id, 16) == 0)
+            {
+                if (event == RAFT_MEMBERSHIP_EVENT_FINAL)
+                {
+                    if (final_index != 0 || origin_index == 0 ||
+                        (origin_event != RAFT_MEMBERSHIP_EVENT_PROMOTE_JOINT &&
+                         origin_event != RAFT_MEMBERSHIP_EVENT_REMOVE_JOINT))
+                        valid = false;
+                    else
+                        final_index = (int64) index;
+                }
+                else
+                {
+                    if (origin_index != 0 || final_index != 0)
+                        valid = false;
+                    else
+                    {
+                        origin_event = event;
+                        origin_target = node;
+                        origin_index = (int64) index;
+                    }
+                }
+            }
+        }
+    }
+    raft_journal_close(&guard);
+    if (!valid)
+    {
+        raft_hardstate_fail(ctx);
+        return -1;
+    }
+    if (origin_index == 0)
+        return 0;
+    if (wanted == RAFT_MEMBERSHIP_EVENT_FINAL)
+    {
+        if (origin_event != RAFT_MEMBERSHIP_EVENT_PROMOTE_JOINT &&
+            origin_event != RAFT_MEMBERSHIP_EVENT_REMOVE_JOINT)
+            return 2;
+        *found_index = final_index;
+        return final_index != 0 ? 1 : 0;
+    }
+    if (origin_event != wanted || origin_target != target)
+        return 2;
+    *found_index = origin_index;
+    return 1;
+}
+
+/* Caller holds transition. A learner's durable Raft ACK is necessary but not
+ * sufficient: the target must independently report the same committed
+ * config and a locally committed/applied control state at the fixed barrier.
+ * Peer hello + target node/cluster checks fence accidental misrouting; shared
+ * superuser credentials do not authenticate a malicious impersonator. */
+static bool
+control_learner_caught_up(RaftGroupCtx *ctx, const RaftMembershipMachine *machine,
+                          uint32 target, int64 barrier, int64 term, const char **why)
+{
+    RniNodeEvent event;
+    int i;
+    bool learner = false;
+
+    memset(&event, 0, sizeof(event));
+    *why = "target is not an ACTIVE identity in the committed learner configuration";
+    for (i = 0; i < machine->committed.learner_count; i++)
+        if (machine->committed.learners[i] == target)
+            learner = true;
+    if (!learner || machine->has_pending ||
+        machine->committed.phase != RAFT_MEMBERSHIP_STABLE ||
+        machine->log_commit_index != (uint64) barrier ||
+        control_node_ledger == NULL ||
+        rni_ledger_lookup(control_node_ledger, target, &event.identity) != RNI_ACTIVE)
+        return false;
+    return control_nonvoter_caught_up(ctx, &event, term, RNI_ACTIVE, why);
+}
+
+/* Construct only a shape-valid candidate. Journal provenance, request UUID
+ * uniqueness and target catch-up are independently checked by the caller. */
+static bool
+control_build_membership_change(const RaftMembershipMachine *machine,
+                                RaftMembershipEvent event, uint32 target,
+                                const unsigned char request[16], uint64 index,
+                                uint64 term, RaftMembershipConfig *out)
+{
+    return raft_control_build_change(machine, event, target, request, index, term, out) == 0;
+}
+
+/* Finish an already durable membership request. A positive return proves its
+ * committed index; zero is UNKNOWN, including term loss or quorum timeout.
+ * A retry never appends a duplicate, including after SQL rollback/connection
+ * loss. An older-term suffix is committed by the usual current-term NOOP. */
+static int64
+control_finish_membership_request(RaftGroupCtx *ctx, int64 index, int64 term)
+{
+    int64 candidate, committed;
+
+    SpinLockAcquire(&ctx->log->mutex);
+    committed = ctx->log->commit_index;
+    SpinLockRelease(&ctx->log->mutex);
+    if (index <= committed)
+    {
+        control_step_down_removed(ctx);
+        return index;
+    }
+    (void) sync_replicate_index(ctx, index, term);
+    if (!raft_admission_healthy(ctx))
+        return 0;
+    SpinLockAcquire(&ctx->log->mutex);
+    candidate = compute_new_commit_index(ctx, term);
+    SpinLockRelease(&ctx->log->mutex);
+    if (raft_journal_commit_as_leader(ctx, candidate, term) != 1 ||
+        !persist_hard_state_unlocked(ctx))
+        return 0;
+    SpinLockAcquire(&ctx->log->mutex);
+    committed = ctx->log->commit_index;
+    SpinLockRelease(&ctx->log->mutex);
+    if (committed < index)
+        return 0;
+    control_step_down_removed(ctx);
+    mark_log_committed_sql(ctx, committed);
+    flush_replication(ctx, index, term);
+    group_apply_pending(ctx);
+    return raft_hardstate_healthy(ctx) ? index : 0;
+}
+
+/* Caller holds the transition lock. Validate one durable RDL view and its
+ * published cursors before returning a current-term committed or pending
+ * index. SQL raft_log visibility and cached ACKs are not recovery evidence.
+ * Outputs remain zero on term loss, identity/I/O failure or inconsistency. */
+static bool
+control_term_progress_locked(RaftGroupCtx *ctx, int64 term,
+                              int64 *committed, int64 *pending)
+{
+    RaftJournalGuard guard;
+    uint64 last = 0, commit = 0, commit_term = 0, last_term = 0;
+    const void *bytes;
+    size_t len;
+    bool leader, valid;
+    int64 shared_last, shared_commit;
+
+    *committed = *pending = 0;
+    if (ctx->group_id != RAFT_CONTROL_GROUP || term <= 0 ||
+        !refresh_control_genesis() || !group_has_member(ctx, pg_raft_node_id))
+        return false;
+    SpinLockAcquire(&ctx->cons->mutex);
+    leader = ctx->cons->state == RAFT_LEADER && ctx->cons->current_term == term &&
+             !ctx->g->hs_failed && !ctx->g->physical_conflict_pending;
+    SpinLockRelease(&ctx->cons->mutex);
+    if (!leader || !raft_journal_open(ctx, &guard))
+        return false;
+    SpinLockAcquire(&ctx->log->mutex);
+    shared_last = ctx->log->last_log_index;
+    shared_commit = ctx->log->commit_index;
+    SpinLockRelease(&ctx->log->mutex);
+    valid = rdl_last_index(guard.journal, &last) == 0 &&
+            rdl_commit_index(guard.journal, &commit) == 0 &&
+            last <= PG_INT64_MAX && commit <= last &&
+            last == (uint64) shared_last && commit == (uint64) shared_commit;
+    if (valid && commit > 0)
+        valid = rdl_get(guard.journal, commit, &commit_term, &bytes, &len) == 0 &&
+                commit_term > 0 && commit_term <= (uint64) term;
+    if (valid && last > 0)
+        valid = rdl_get(guard.journal, last, &last_term, &bytes, &len) == 0 &&
+                last_term > 0 && last_term <= (uint64) term;
+    raft_journal_close(&guard);
+    if (!valid)
+    {
+        raft_hardstate_fail(ctx);
+        return false;
+    }
+    if (commit_term == (uint64) term)
+        *committed = (int64) commit;
+    else if (last_term == (uint64) term)
+        *pending = (int64) last;
+    return true;
+}
+
+/* Establish once per leader term; retry an already durable pending entry
+ * instead of extending the log after an unknown response. Concurrent calls
+ * serialize selection/append, then release the transition lock for RPCs.
+ * A later term invalidates this request. A positive result proves historical
+ * commitment in the expected term, not current network quorum liveness. */
+static int64
+control_term_barrier(RaftGroupCtx *ctx, int64 term)
+{
+    LOCKTAG transition = raft_transition_lock(ctx);
+    volatile int64 result = 0;
+    int64 committed, pending;
+
+    raft_transition_acquire(&transition);
+    PG_TRY();
+    {
+        if (control_term_progress_locked(ctx, term, &committed, &pending))
+        {
+            if (committed > 0)
+                result = committed;
+            else if (pending > 0)
+                result = pending;
+            else
+                result = raft_journal_append_as_leader(ctx, 0, term, "OP_NOOP", "{}", NULL, NULL);
+        }
+    }
+    PG_FINALLY();
+    {
+        raft_transition_release(&transition);
+    }
+    PG_END_TRY();
+    if (result <= 0 || control_finish_membership_request(ctx, result, term) <= 0)
+        return 0;
+    result = 0;
+    raft_transition_acquire(&transition);
+    PG_TRY();
+    {
+        if (control_term_progress_locked(ctx, term, &committed, &pending))
+            result = committed;
+    }
+    PG_FINALLY();
+    {
+        raft_transition_release(&transition);
+    }
+    PG_END_TRY();
+    return result;
+}
+
+Datum
+pg_raft_control_term_barrier(PG_FUNCTION_ARGS)
+{
+    int64 term = PG_GETARG_INT64(0);
+    RaftGroupCtx ctx;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE), errmsg("pg_raft: superuser required")));
+    if (term <= 0)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("pg_raft: expected term must be positive")));
+    if (IsTransactionBlock() || TransactionIdIsValid(GetTopTransactionIdIfAny()))
+        ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                        errmsg("pg_raft: term barrier requires a standalone autocommit statement")));
+    if (!pg_raft_raft_enabled || RaftGroups == NULL)
+        PG_RETURN_INT64(0);
+    parse_peers();
+    if (!refresh_control_genesis() || !raft_control_ctx(&ctx))
+        PG_RETURN_INT64(0);
+    restore_hard_state_if_needed(&ctx);
+    if (!raft_hardstate_healthy(&ctx) || !restore_persistent_log_if_needed(&ctx))
+        PG_RETURN_INT64(0);
+    PG_RETURN_INT64(control_term_barrier(&ctx, term));
+}
+
+/* All four stages use one serialized durable request history. The FINAL
+ * stage reuses the JOINT request UUID; another change cannot interleave.
+ * The capability stays closed until the full runtime protocol is verified. */
+static Datum
+control_membership_request(FunctionCallInfo fcinfo, RaftMembershipEvent event)
+{
+    int32 target = event == RAFT_MEMBERSHIP_EVENT_FINAL ? 0 : PG_GETARG_INT32(0);
+    pg_uuid_t *request = PG_GETARG_UUID_P(event == RAFT_MEMBERSHIP_EVENT_FINAL ? 0 : 1);
+    RaftGroupCtx ctx;
+    RaftMembershipMachine machine;
+    RaftMembershipConfig next;
+    RniNodeIdentity identity;
+    LOCKTAG transition;
+    volatile int64 result = 0;
+    int64 term = 0, index, last, committed, existing = 0;
+    int i, lookup;
+    bool leader, address = false, nonzero = false;
+    char payload[RAFT_MEMBERSHIP_RECORD_MAX];
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE), errmsg("pg_raft: superuser required")));
+    if (!raft_membership_change_supported(RAFT_CONTROL_GROUP))
+        ereport(ERROR, (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                        errmsg("pg_raft: control membership changes are disabled"),
+                        errdetail("Learner catch-up, joint consensus and recovery are not yet verified.")));
+    if ((event == RAFT_MEMBERSHIP_EVENT_FINAL && target != 0) ||
+        (event != RAFT_MEMBERSHIP_EVENT_FINAL && (target <= 0 || target >= PG_UINT16_MAX)))
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("pg_raft: invalid membership target")));
+    for (i = 0; i < UUID_LEN; i++)
+        nonzero |= request->data[i] != 0;
+    if (!nonzero)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("pg_raft: request UUID must be nonzero")));
+    if (IsTransactionBlock() || TransactionIdIsValid(GetTopTransactionIdIfAny()))
+        ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                        errmsg("pg_raft: membership change requires a standalone autocommit statement")));
+    parse_peers();
+    if (!refresh_control_genesis() || !raft_control_ctx(&ctx))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("pg_raft: control identity unavailable")));
+    restore_hard_state_if_needed(&ctx);
+    if (!raft_hardstate_healthy(&ctx) || !restore_persistent_log_if_needed(&ctx))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("pg_raft: control journal is unavailable")));
+
+    SpinLockAcquire(&ctx.cons->mutex);
+    term = ctx.cons->current_term;
+    SpinLockRelease(&ctx.cons->mutex);
+    if (control_term_barrier(&ctx, term) <= 0)
+        PG_RETURN_INT64(0); /* unknown; retain request UUID */
+
+    transition = raft_transition_lock(&ctx);
+    raft_transition_acquire(&transition);
+    PG_TRY();
+    {
+        SpinLockAcquire(&ctx.cons->mutex);
+        leader = ctx.cons->state == RAFT_LEADER && !ctx.g->hs_failed &&
+                 !ctx.g->physical_conflict_pending && ctx.cons->current_term == term;
+        SpinLockRelease(&ctx.cons->mutex);
+        if (!leader || !refresh_control_genesis())
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("pg_raft: control leader is unavailable")));
+        lookup = control_find_membership_request(&ctx, request->data, event,
+                                                (uint32) target, &existing);
+        if (lookup < 0)
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("pg_raft: cannot verify membership request history")));
+        if (lookup == 2)
+            ereport(ERROR, (errcode(ERRCODE_UNIQUE_VIOLATION), errmsg("pg_raft: request UUID belongs to a different membership change")));
+        if (lookup == 1)
+            result = existing;
+        else
+        {
+            SpinLockAcquire(&ctx.log->mutex);
+            leader = group_membership_machine_locked(&ctx, &machine);
+            last = ctx.log->last_log_index;
+            committed = ctx.log->commit_index;
+            SpinLockRelease(&ctx.log->mutex);
+            if (!leader || machine.has_pending || last != committed || last == PG_INT64_MAX)
+                ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                                errmsg("pg_raft: control prefix or another membership change is still pending"),
+                                errhint("Wait for quorum reconciliation; retain and retry the original request UUID.")));
+            index = last + 1;
+            if (event == RAFT_MEMBERSHIP_EVENT_LEARNER_ADD ||
+                event == RAFT_MEMBERSHIP_EVENT_PROMOTE_JOINT)
+            {
+                for (i = 0; i < n_peers; i++)
+                    if (peers[i].node_id == target)
+                        address = true;
+                if (!address || control_node_ledger == NULL ||
+                    rni_ledger_lookup(control_node_ledger, target, &identity) != RNI_ACTIVE)
+                    ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                                    errmsg("pg_raft: target has no admitted ACTIVE peer identity and address")));
+            }
+            if (event == RAFT_MEMBERSHIP_EVENT_PROMOTE_JOINT)
+            {
+                const char *why;
+                if (!control_learner_caught_up(&ctx, &machine, target, committed, term, &why))
+                    ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                                    errmsg("pg_raft: learner promotion is not ready"), errdetail("%s", why),
+                                    errhint("Restore target recovery and catch-up before retrying the same request UUID.")));
+            }
+            if (!control_build_membership_change(&machine, event, target, request->data,
+                                                  index, term, &next))
+                ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                                errmsg("pg_raft: membership request does not match the committed configuration"),
+                                errhint("Add a learner before promotion; finish the committed joint change with its original UUID.")));
+            if (raft_membership_record_encode(event, (uint32) target, &next, payload, sizeof(payload)) < 0)
+                ereport(ERROR, (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                                errmsg("pg_raft: membership configuration exceeds supported capacity")));
+            result = raft_journal_append_as_leader(&ctx, index, term, RAFT_OP_CONFIG, payload, NULL, NULL);
+        }
+    }
+    PG_FINALLY();
+    {
+        raft_transition_release(&transition);
+    }
+    PG_END_TRY();
+    if (result > 0)
+        result = control_finish_membership_request(&ctx, result, term);
+    PG_RETURN_INT64(result);
+}
+
+Datum
+pg_raft_control_add_learner(PG_FUNCTION_ARGS)
+{
+    return control_membership_request(fcinfo, RAFT_MEMBERSHIP_EVENT_LEARNER_ADD);
+}
+
+Datum
+pg_raft_control_promote_learner(PG_FUNCTION_ARGS)
+{
+    return control_membership_request(fcinfo, RAFT_MEMBERSHIP_EVENT_PROMOTE_JOINT);
+}
+
+Datum
+pg_raft_control_remove_voter(PG_FUNCTION_ARGS)
+{
+    return control_membership_request(fcinfo, RAFT_MEMBERSHIP_EVENT_REMOVE_JOINT);
+}
+
+Datum
+pg_raft_control_finalize(PG_FUNCTION_ARGS)
+{
+    return control_membership_request(fcinfo, RAFT_MEMBERSHIP_EVENT_FINAL);
+}
+
+/* A local RDL observation, not a claim that an absent UUID never reached a
+ * different leader. No SQL projection is consulted and no retry is appended. */
+Datum
+pg_raft_control_membership_request_status(PG_FUNCTION_ARGS)
+{
+    pg_uuid_t *request = PG_GETARG_UUID_P(0);
+    RaftControlRequestScan scan;
+    RaftGroupCtx ctx;
+    RaftJournalGuard guard;
+    LOCKTAG transition;
+    uint64 base, base_term, last = 0, commit = 0, index, term;
+    const void *bytes;
+    size_t len;
+    bool valid;
+    const char *state;
+    char *result;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE), errmsg("pg_raft: superuser required")));
+    if (raft_control_request_scan_begin(&scan, request->data) < 0)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("pg_raft: invalid request UUID")));
+    parse_peers();
+    if (!pg_raft_raft_enabled || !refresh_control_genesis() || !raft_control_ctx(&ctx) ||
+        !restore_persistent_log_if_needed(&ctx) || !raft_admission_healthy(&ctx))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: local control history is unavailable")));
+    transition = raft_transition_lock(&ctx);
+    raft_transition_acquire(&transition);
+    PG_TRY();
+    {
+        valid = raft_journal_open(&ctx, &guard);
+        if (valid)
+        {
+            PG_TRY(request_scan);
+            {
+                valid = rdl_base_index(guard.journal, &base, &base_term) == 0 && base == 0 && base_term == 0 &&
+                        rdl_last_index(guard.journal, &last) == 0 && last <= PG_INT64_MAX &&
+                        rdl_commit_index(guard.journal, &commit) == 0 && commit <= last;
+                for (index = 1; valid && index <= last; index++)
+                {
+                    RaftLogEntry entry;
+                    RaftMembershipConfig config;
+                    RaftMembershipEvent event;
+                    uint32 target;
+                    valid = rdl_get(guard.journal, index, &term, &bytes, &len) == 0 &&
+                            raft_journal_decode(index, term, bytes, len, &entry, NULL);
+                    if (valid && !strcmp(entry.op_type, RAFT_OP_CONFIG))
+                        valid = raft_membership_record_decode(entry.payload, index, term, &event, &target, &config) == 0 &&
+                                config.identity.group_id == 0 && config.identity.group_generation == 1 &&
+                                !memcmp(config.identity.cluster_uuid, control_cluster_uuid, 16) &&
+                                raft_control_request_scan_observe(&scan, index, event, target, &config) == 0;
+                }
+            }
+            PG_FINALLY(request_scan);
+            {
+                raft_journal_close(&guard);
+            }
+            PG_END_TRY(request_scan);
+        }
+        if (!valid)
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("pg_raft: membership request history could not be verified")));
+    }
+    PG_FINALLY();
+    {
+        raft_transition_release(&transition);
+    }
+    PG_END_TRY();
+    state = !scan.origin_index ? "not_observed_locally" :
+            scan.final_index ? (scan.final_index <= commit ? "final_committed" : "final_durable_uncommitted") :
+            scan.origin_index > commit ? "durable_uncommitted" :
+            scan.origin_event == RAFT_MEMBERSHIP_EVENT_LEARNER_ADD ? "learner_committed" : "joint_committed";
+    result = psprintf("{\"state\":\"%s\",\"origin_event\":%u,\"target_node\":%u,"
+                      "\"origin_index\":%llu,\"final_index\":%llu,\"local_commit_index\":%llu,"
+                      "\"local_last_index\":%llu,\"local_observation_only\":true}",
+                      state, scan.origin_event, scan.origin_target,
+                      (unsigned long long) scan.origin_index, (unsigned long long) scan.final_index,
+                      (unsigned long long) commit, (unsigned long long) last);
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(result)));
+}
+
+/* Read-only capability for callers that must fail before making side effects. */
+Datum
+pg_raft_group_membership_change_supported(PG_FUNCTION_ARGS)
+{
+    int64 group_id = PG_GETARG_INT64(0);
+
+    PG_RETURN_BOOL(raft_membership_change_supported(group_id));
+}
+
+/* pg_raft_group_change_member: the historical single-set implementation below
+ * is unreachable while the capability is false. It is not evidence of safe
+ * learner admission, joint consensus, retirement, or crash recovery. */
 Datum
 pg_raft_group_change_member(PG_FUNCTION_ARGS)
 {
@@ -8769,6 +14750,7 @@ pg_raft_group_change_member(PG_FUNCTION_ARGS)
     int            i;
     bool           present = false;
     bool           is_leader;
+    int            peer_matches = 0;
     int64          pending;
     int64          commit_idx;
     int64          idx;
@@ -8779,8 +14761,32 @@ pg_raft_group_change_member(PG_FUNCTION_ARGS)
                 (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
                  errmsg("pg_raft 未启用")));
 
+    /* Group 0 currently derives voters from local peers and does not restore
+     * CONFIG state safely. Treating its implicit list as a real empty config
+     * here would replace all voters with the newly added node. */
+    if (group_id == RAFT_CONTROL_GROUP)
+        ereport(ERROR,
+                (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                 errmsg("pg_raft: control-group membership changes are not supported"),
+                 errhint("Group 0 requires a durable, coordinated membership protocol.")));
+
+    if (node_id <= 0 || node_id >= PG_UINT16_MAX)
+        ereport(ERROR,
+                (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                 errmsg("pg_raft: invalid member node id %d", node_id),
+                 errhint("Node IDs must be between 1 and 65534.")));
+
     parse_peers();
     restore_groups_if_needed();
+
+    for (i = 0; i < n_peers; i++)
+        if (peers[i].node_id == node_id)
+            peer_matches++;
+    if (peer_matches != 1)
+        ereport(ERROR,
+                (errcode(ERRCODE_UNDEFINED_OBJECT),
+                 errmsg("pg_raft: member node %d has no unique peer address", node_id),
+                 errhint("Configure a unique node id and address in pg_raft.peers first.")));
 
     if (!raft_group_ctx(group_id, &ctx))
         ereport(ERROR,
@@ -8844,12 +14850,33 @@ pg_raft_group_change_member(PG_FUNCTION_ARGS)
                 (errcode(ERRCODE_UNDEFINED_OBJECT),
                  errmsg("pg_raft: 节点 %d 不是组 %lld 的成员",
                         node_id, (long long) group_id)));
+    if (!add && node_id == pg_raft_node_id)
+        ereport(ERROR,
+                (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                 errmsg("pg_raft: a leader cannot remove itself from group %lld",
+                        (long long) group_id),
+                 errhint("Transfer leadership to another verified member first.")));
     if (!add && ncur <= 1)
         ereport(ERROR,
                 (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
                  errmsg("pg_raft: 不许把组 %lld 的成员集减到空",
                         (long long) group_id),
                  errdetail("空成员集 = 该组永久不可用（没有任何节点能凑出多数派）。")));
+    if (add && ncur >= RAFT_MAX_PEERS)
+        ereport(ERROR,
+                (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                 errmsg("pg_raft: group %lld already has the maximum %d members",
+                        (long long) group_id, RAFT_MAX_PEERS)));
+
+    /* Do not expose the existing CONFIG implementation as safe: it counts
+     * removed peers' ACKs during transitions and does not yet recover
+     * membership state correctly across crashes. */
+    if (!raft_membership_change_supported(group_id))
+        ereport(ERROR,
+                (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                 errmsg("pg_raft: data-group membership changes are not supported safely"),
+                 errdetail("Quorum accounting, concurrent changes and crash recovery require repair."),
+                 errhint("Do not migrate replicas until the Raft membership protocol is repaired and validated.")));
 
     for (i = 0; i < ncur; i++)
         if (add || cur[i] != node_id)
@@ -8914,6 +14941,9 @@ pg_raft_group_status(PG_FUNCTION_ARGS)
         Datum           values[10];
         bool            nulls[10];
         int             state;
+        bool            hs_failed;
+        bool            log_restored;
+        bool            membership_known;
         int64           term;
         int             leader_id;
         int64           last_idx;
@@ -8922,25 +14952,22 @@ pg_raft_group_status(PG_FUNCTION_ARGS)
         int64           base_idx;
         int64           base_term;
 
-        if (!g->in_use)
+        if (!raft_group_ctx_slot((int) (g - RaftGroups->groups), &ctx))
             continue;
-
-        ctx.group_id = g->group_id;
-        ctx.g = g;
-        ctx.cons = &g->cons;
-        ctx.log = &g->log;
 
         /*
          * ★ P7-N96：先把落盘的 hardstate / 日志灌回来再报数。重启后组槽位是这里惰性建出来的，
          * 不灌就报 last_log_index = 0 —— leader 的追平通道拿它当起点，整组从 index 1 重发。
          */
         restore_hard_state_if_needed(&ctx);
-        restore_persistent_log_if_needed(&ctx);
+        log_restored = raft_hardstate_healthy(&ctx) &&
+                       restore_persistent_log_if_needed(&ctx);
 
         SpinLockAcquire(&ctx.cons->mutex);
         state = ctx.cons->state;
         term = ctx.cons->current_term;
         leader_id = ctx.cons->leader_id;
+        hs_failed = ctx.g->hs_failed;
         SpinLockRelease(&ctx.cons->mutex);
 
         SpinLockAcquire(&ctx.log->mutex);
@@ -8951,12 +14978,20 @@ pg_raft_group_status(PG_FUNCTION_ARGS)
         base_term = ctx.log->base_term;
         SpinLockRelease(&ctx.log->mutex);
 
+        membership_known = group_membership_known(&ctx);
+
         memset(nulls, 0, sizeof(nulls));
         values[0] = Int64GetDatum(g->group_id);
-        values[1] = CStringGetTextDatum(
-            (state >= 0 && state <= 2) ? state_names[state] : "unknown");
+        values[1] = CStringGetTextDatum(hs_failed ? "hardstate_error" :
+            (!membership_known ?
+             ((ctx.group_id == RAFT_CONTROL_GROUP &&
+               (!control_genesis_loaded || control_genesis_failed || !control_rli_ready)) ?
+              "identity_unavailable" : "membership_unavailable") :
+             (!log_restored ? "log_unavailable" :
+              ((state >= 0 && state <= 2) ? state_names[state] : "unknown"))));
         values[2] = Int64GetDatum(term);
-        values[3] = Int32GetDatum((state == RAFT_LEADER) ? pg_raft_node_id : leader_id);
+        values[3] = Int32GetDatum((hs_failed || !log_restored || !membership_known) ? 0 :
+                                  ((state == RAFT_LEADER) ? pg_raft_node_id : leader_id));
         values[4] = Int64GetDatum(last_idx);
         values[5] = Int64GetDatum(commit_idx);
         values[6] = Int64GetDatum(applied);
@@ -8988,12 +15023,10 @@ pg_raft_group_status(PG_FUNCTION_ARGS)
 /*
  * pg_raft_group_quorum_alive(group_id) → boolean（P7-W6，2026-09-15）
  *
- * 本节点是该组 leader，且"自己 + 最近 2 个选举超时内应答过 AppendEntries 的
- * 成员"够多数派，才返回 true。给 partdist 的分叉标记自动修复用：标记多半正是
- * 多数派刚丢时打下的，立刻重发基线必败（每次被拒两次提案、CTRL/FPI 先落进本地
- * 流成孤儿）。判据用**时间**而不用 match_index：停机的 follower 停机前把一切都
- * ack 过了，match_index 看起来很健康。应答/失败的时刻由 replicate_to_peer 记
- * （心跳也走它），一个心跳周期内就能判出停机的 follower。
+ * 这是预检提示，不是租约或新提交的证明。当前 leader 的本地持久票及最近
+ * 两个选举超时内、同任期、覆盖已提交日志和有效配置的正确认，必须满足
+ * 真实成员配置的多数派；JOINT 同时满足旧、新两侧。拒绝答复不算持久确认。
+ * 单凭旧 match_index 或“对端有回应”均不足；实际操作仍走共识提交协议。
  */
 static bool group_quorum_alive_excl(int64 gid, int exclude_node);
 
@@ -9019,48 +15052,61 @@ pg_raft_group_quorum_alive_excl(PG_FUNCTION_ARGS)
     PG_RETURN_BOOL(group_quorum_alive_excl(PG_GETARG_INT64(0), PG_GETARG_INT32(1)));
 }
 
+/* Advisory liveness of the CURRENT durable config. This is not a new log
+ * commit, a lease, or permission to bypass the real membership protocol.
+ * Both sides of JOINT must have recent positive ACKs covering the current
+ * commit/config floor; merely receiving a NACK is not durability evidence. */
 static bool
 group_quorum_alive_excl(int64 gid, int exclude_node)
 {
     RaftGroupCtx ctx;
-    TimestampTz  acks[RAFT_MAX_PEERS];
-    TimestampTz  fails[RAFT_MAX_PEERS];
-    TimestampTz  now = GetCurrentTimestamp();
-    int          state;
-    int          alive = 1;          /* 自己 */
-    int          majority;
-    int          i;
+    RaftMembershipMachine machine;
+    uint32 nodes[RAFT_MAX_PEERS];
+    TimestampTz now = GetCurrentTimestamp();
+    uint64 floor;
+    int64 term;
+    bool eligible = false, quorum = false;
+    int i, count = 0;
 
     if (!pg_raft_raft_enabled || RaftGroups == NULL)
         return false;
     parse_peers();
-    if (!raft_group_ctx(gid, &ctx))
+    if (!raft_group_ctx(gid, &ctx) || !raft_log_is_restored(&ctx) ||
+        !group_has_member(&ctx, pg_raft_node_id))
         return false;
-
     SpinLockAcquire(&ctx.cons->mutex);
-    state = ctx.cons->state;
-    SpinLockRelease(&ctx.cons->mutex);
-    if (state != RAFT_LEADER)
-        return false;
-
-    majority = cluster_majority(&ctx);
-    SpinLockAcquire(&ctx.log->mutex);
-    memcpy(acks, ctx.log->peer_last_ack, sizeof(acks));
-    memcpy(fails, ctx.log->peer_last_fail, sizeof(fails));
-    SpinLockRelease(&ctx.log->mutex);
-
-    for (i = 0; i < n_peers && i < RAFT_MAX_PEERS; i++)
+    term = ctx.cons->current_term;
+    if (ctx.cons->state == RAFT_LEADER && !ctx.g->hs_failed && !ctx.g->physical_conflict_pending)
     {
-        if (peers[i].node_id == pg_raft_node_id || !peer_in_group(&ctx, i) ||
-            peers[i].node_id == exclude_node)
-            continue;
-        /* 最近一次应答晚于最近一次失败，且应答不算太久（2 个选举超时） */
-        if (acks[i] != 0 && acks[i] > fails[i] &&
-            !TimestampDifferenceExceeds(acks[i], now,
-                                        2 * pg_raft_election_timeout_ms))
-            alive++;
+        SpinLockAcquire(&ctx.log->mutex);
+        eligible = group_membership_machine_locked(&ctx, &machine);
+        if (eligible)
+        {
+            floor = Max(machine.log_commit_index, machine.effective.config_index);
+            if (pg_raft_node_id != exclude_node &&
+                raft_membership_is_voter(&machine.effective, pg_raft_node_id) == 1)
+                nodes[count++] = (uint32) pg_raft_node_id;
+            for (i = 0; i < n_peers && i < RAFT_MAX_PEERS; i++)
+            {
+                int node = peers[i].node_id;
+                TimestampTz ack = ctx.log->peer_durable_ack_at[i];
+
+                if (node == pg_raft_node_id || node == exclude_node ||
+                    raft_membership_is_voter(&machine.effective, node) != 1)
+                    continue;
+                if (count < RAFT_MAX_PEERS && ack != 0 && ack <= now &&
+                    ctx.log->peer_durable_ack_term[i] == term &&
+                    ctx.log->peer_match_index[i] >= 0 && (uint64) ctx.log->peer_match_index[i] >= floor &&
+                    ack > ctx.log->peer_last_fail[i] &&
+                    !TimestampDifferenceExceeds(ack, now, 2 * pg_raft_election_timeout_ms))
+                    nodes[count++] = (uint32) node;
+            }
+            quorum = group_membership_quorum(&machine, nodes, count);
+        }
+        SpinLockRelease(&ctx.log->mutex);
     }
-    return alive >= majority;
+    SpinLockRelease(&ctx.cons->mutex);
+    return eligible && quorum;
 }
 
 PG_FUNCTION_INFO_V1(pg_raft_group_flow_stats);
@@ -9093,11 +15139,12 @@ pg_raft_group_flow_stats(PG_FUNCTION_ARGS)
     for (i = 0; i < RAFT_MAX_GROUPS; i++)
     {
         RaftGroupState *g = &RaftGroups->groups[i];
+        RaftGroupCtx pinctx;
         Datum           values[7];
         bool            nulls[7];
         int64           depth, waits, drops, qdrops, last_plsn;
 
-        if (!g->in_use)
+        if (!raft_group_ctx_slot((int) (g - RaftGroups->groups), &pinctx))
             continue;
 
         SpinLockAcquire(&g->log.mutex);
@@ -9183,7 +15230,7 @@ data_propose_one(RaftGroupCtx *ctx, int64 partition_lsn)
      *
      * 何时会读到不存在的 plsn：历史上是 leader 失败回滚的
      * partwal_truncate_to 把并发事务的字节一起截掉（该截断已随本次修复
-     * 移除，见 discard_uncommitted_entry）；今后仍可能出现的场景是
+     * 移除，失败提案保留尾条）；仍可能出现的场景是
      * 归队 follower 被 AppendEntries 冲突截断后本地游标短暂超前，以及
      * 段文件损坏/被运维清理。无论成因，正确行为都是按"记录不存在"
      * 返回 0 —— 调用方 ERROR、事务中止；绝不是崩掉整个节点。
@@ -9337,6 +15384,19 @@ gc_build_batch_sql(StringInfo sql, RaftGroupCtx *ctx, int64 term, int64 prev_idx
  * 凑够多数派之后再给其余成员留 RAFT_STRAGGLER_GRACE_MS；还没回执的断开连接
  * （对端那一批照样落完，确认由后台追平通道按它自报的位置接上），不再陪它等到超时。
  */
+static bool
+batch_reached_quorum(RaftGroupCtx *ctx, int64 last, int64 term, int acks, int majority)
+{
+    int64 candidate;
+
+    if (!raft_membership_protocol_active(ctx->group_id))
+        return acks >= majority;
+    SpinLockAcquire(&ctx->log->mutex);
+    candidate = compute_new_commit_index(ctx, term);
+    SpinLockRelease(&ctx->log->mutex);
+    return candidate >= last;
+}
+
 static int
 gc_replicate_batch(RaftGroupCtx *ctx, int64 term, int64 first, int n,
                    const int64 *idx, const char *const *payload, const char *const *hex)
@@ -9350,16 +15410,19 @@ gc_replicate_batch(RaftGroupCtx *ctx, int64 term, int64 first, int n,
     int64          last = first + n - 1;
     TimestampTz    start;
     TimestampTz    quorum_at = 0;
-    int            acks = 1;
+    int            acks = group_has_member(ctx, pg_raft_node_id) ? 1 : 0;
     int            majority = cluster_majority(ctx);
     int            pending = 0;
     int            i;
     int            timeout_ms;
     bool           stepped = false;
     bool           expired = false;
+    bool           quorum_reached = false;
     StringInfoData sql;
     StringInfoData late;
 
+    if (!raft_admission_healthy(ctx))
+        return 0;
     SpinLockAcquire(&ctx->log->mutex);
     if (prev_idx > 0)
     {
@@ -9398,9 +15461,14 @@ gc_replicate_batch(RaftGroupCtx *ctx, int64 term, int64 first, int n,
     start = GetCurrentTimestamp();
     for (i = 0; i < n_peers && i < GC_MAX_PEERS; i++)
     {
+        LOCKTAG transition;
+        volatile bool allowed = false;
+
         conns[i] = NULL;
         sent[i] = false;
-        if (!peer_in_group(ctx, i) || peer_in_backoff(&peers[i]))
+        if (stepped)
+            continue;
+        if (!peer_replication_target(ctx, i) || peer_in_backoff(&peers[i]))
             continue;
         conns[i] = peer_conn_get(&peers[i]);
         if (conns[i] == NULL)
@@ -9409,7 +15477,27 @@ gc_replicate_batch(RaftGroupCtx *ctx, int64 term, int64 first, int n,
             peer_stamp(ctx, i, false);
             continue;
         }
-        sent[i] = (PQsendQuery(conns[i], sql.data) == 1);
+        transition = raft_transition_lock(ctx);
+        raft_transition_acquire(&transition);
+        PG_TRY();
+        {
+            SpinLockAcquire(&ctx->cons->mutex);
+            allowed = ctx->cons->state == RAFT_LEADER && ctx->cons->current_term == term &&
+                      !ctx->g->hs_failed && !ctx->g->physical_conflict_pending;
+            SpinLockRelease(&ctx->cons->mutex);
+            if (allowed)
+                sent[i] = (PQsendQuery(conns[i], sql.data) == 1);
+        }
+        PG_FINALLY();
+        {
+            raft_transition_release(&transition);
+        }
+        PG_END_TRY();
+        if (!allowed)
+        {
+            stepped = true;
+            continue;
+        }
         if (!sent[i])
         {
             peer_conn_reset(i);
@@ -9481,17 +15569,19 @@ gc_replicate_batch(RaftGroupCtx *ctx, int64 term, int64 first, int n,
                 step_down_if_higher(ctx, rt);
                 continue;
             }
-            if (ok)
+            if (ok && rt == term)
             {
-                acks++;
+                if (!raft_record_peer_match(ctx, i, term, last, true))
+                {
+                    stepped = true;
+                    continue;
+                }
+                if (group_has_member(ctx, peers[i].node_id))
+                    acks++;
                 peer_straggle_until[i] = 0;
-                SpinLockAcquire(&ctx->log->mutex);
-                if (last > ctx->log->peer_match_index[i])
-                    ctx->log->peer_match_index[i] = last;
-                ctx->log->peer_next_index[i] = last + 1;
-                SpinLockRelease(&ctx->log->mutex);
             }
         }
+        quorum_reached = batch_reached_quorum(ctx, last, term, acks, majority);
         if (pending == 0 || stepped)
             break;
 
@@ -9501,7 +15591,7 @@ gc_replicate_batch(RaftGroupCtx *ctx, int64 term, int64 first, int n,
             expired = true;
             break;
         }
-        if (acks >= majority)
+        if (quorum_reached)
         {
             if (quorum_at == 0)
                 quorum_at = now;
@@ -9540,7 +15630,7 @@ gc_replicate_batch(RaftGroupCtx *ctx, int64 term, int64 first, int n,
         if (stepped)
             continue;
         appendStringInfo(&late, "%s%d", late.len > 0 ? "、" : "", peers[i].node_id);
-        if (acks < majority)
+        if (!quorum_reached)
         {
             peer_mark_result(&peers[i], false);
             peer_stamp(ctx, i, false);
@@ -9555,7 +15645,7 @@ gc_replicate_batch(RaftGroupCtx *ctx, int64 term, int64 first, int n,
         if (last_late == 0 || TimestampDifferenceExceeds(last_late, GetCurrentTimestamp(), 10000))
         {
             last_late = GetCurrentTimestamp();
-            if (acks < majority)
+            if (!quorum_reached)
                 elog(WARNING, "pg_raft: group %lld 批量复制 %d 条：节点 %s 超时没回执（上限 %d ms），按未确认处理，多数派不足（%d/%d）",
                      (long long) ctx->group_id, n, late.data, timeout_ms, acks, majority);
             else
@@ -9606,7 +15696,8 @@ catchup_batch_to_peer(RaftGroupCtx *ctx, int slot)
 
     SpinLockAcquire(&ctx->cons->mutex);
     term = ctx->cons->current_term;
-    if (ctx->cons->state != RAFT_LEADER)
+    if (ctx->cons->state != RAFT_LEADER || ctx->g->hs_failed ||
+        ctx->g->physical_conflict_pending)
     {
         SpinLockRelease(&ctx->cons->mutex);
         return false;
@@ -9662,7 +15753,7 @@ catchup_batch_to_peer(RaftGroupCtx *ctx, int slot)
             break;
         if (n > 0 && e.term != eterm)
             break;              /* 一批只带一个任期 */
-        hex[n] = data_entry_fetch_hex(ctx, entry_partition_lsn(e.payload));
+        hex[n] = raft_journal_data_hex(ctx, &e);
         if (hex[n] == NULL)
             break;
         eterm = e.term;
@@ -9684,11 +15775,37 @@ catchup_batch_to_peer(RaftGroupCtx *ctx, int slot)
         peer_mark_result(&peers[slot], false);
         return false;
     }
-    if (PQsendQuery(conn, sql.data) != 1)
     {
-        pfree(sql.data);
-        peer_conn_reset(slot);
-        return false;
+        LOCKTAG transition = raft_transition_lock(ctx);
+        volatile bool allowed = false;
+        volatile int sent = 0;
+
+        raft_transition_acquire(&transition);
+        PG_TRY();
+        {
+            SpinLockAcquire(&ctx->cons->mutex);
+            allowed = ctx->cons->state == RAFT_LEADER && ctx->cons->current_term == term &&
+                      !ctx->g->hs_failed && !ctx->g->physical_conflict_pending;
+            SpinLockRelease(&ctx->cons->mutex);
+            if (allowed)
+                sent = PQsendQuery(conn, sql.data);
+        }
+        PG_FINALLY();
+        {
+            raft_transition_release(&transition);
+        }
+        PG_END_TRY();
+        if (!allowed)
+        {
+            pfree(sql.data);
+            return false;
+        }
+        if (sent != 1)
+        {
+            pfree(sql.data);
+            peer_conn_reset(slot);
+            return false;
+        }
     }
     pfree(sql.data);
     res = pq_result_bounded(conn, GetCurrentTimestamp(),
@@ -9712,15 +15829,10 @@ catchup_batch_to_peer(RaftGroupCtx *ctx, int slot)
         step_down_if_higher(ctx, rt);
         return true;
     }
-    if (!ok)
+    if (!ok || rt != term)
         return false;           /* 让单条路径按原规则回退 next_index */
 
-    SpinLockAcquire(&ctx->log->mutex);
-    if (idx[n - 1] > ctx->log->peer_match_index[slot])
-        ctx->log->peer_match_index[slot] = idx[n - 1];
-    ctx->log->peer_next_index[slot] = idx[n - 1] + 1;
-    SpinLockRelease(&ctx->log->mutex);
-    return true;
+    return raft_record_peer_match(ctx, slot, term, idx[n - 1], true);
 }
 
 /*
@@ -9734,6 +15846,7 @@ group_propose_batch(RaftGroupCtx *ctx, int n, char **payload, char **hex)
     int64  term;
     int64  first;
     int64  committed_upto;
+    int64  candidate_commit;
     int64  last;
     int    acks;
     int    majority;
@@ -9742,31 +15855,33 @@ group_propose_batch(RaftGroupCtx *ctx, int n, char **payload, char **hex)
     bool   is_leader;
 
     SpinLockAcquire(&ctx->cons->mutex);
-    is_leader = (ctx->cons->state == RAFT_LEADER);
+    is_leader = (ctx->cons->state == RAFT_LEADER && !ctx->g->hs_failed &&
+                 !ctx->g->physical_conflict_pending);
     term = ctx->cons->current_term;
     SpinLockRelease(&ctx->cons->mutex);
     if (!is_leader || n <= 0)
         return 0;
 
-    restore_persistent_log_if_needed(ctx);
+    if (!restore_persistent_log_if_needed(ctx) || !raft_admission_healthy(ctx))
+        return 0;
     parse_peers();
     majority = cluster_majority(ctx);
 
     if (!wait_for_log_room(ctx))
         return 0;               /* 交给逐条路径去报"环满"那条详尽的 WARNING */
 
-    /* 一次持锁追加，保证 index 连续（同组复制认领位已串行化 propose，这里再加一道） */
     SpinLockAcquire(&ctx->log->mutex);
     room = (int) (RAFT_LOG_CAPACITY - 1 - (ctx->log->last_log_index - ctx->log->last_applied));
     if (n > room)
         n = room;
+    SpinLockRelease(&ctx->log->mutex);
     for (k = 0; k < n; k++)
     {
-        idx[k] = log_append_locked(ctx, term, RAFT_OP_PARWAL, payload[k]);
+        idx[k] = raft_journal_append_as_leader(ctx, 0, term, RAFT_OP_PARWAL,
+                                               payload[k], hex[k], NULL);
         if (idx[k] <= 0)
             break;
     }
-    SpinLockRelease(&ctx->log->mutex);
     n = k;
     if (n <= 0)
         return 0;
@@ -9776,35 +15891,48 @@ group_propose_batch(RaftGroupCtx *ctx, int n, char **payload, char **hex)
     for (k = 0; k < n; k++)
         persist_log_entry_sql(ctx, idx[k], term, RAFT_OP_PARWAL, payload[k], false);
 
+    if (!raft_admission_healthy(ctx))
+        return 0;
+
     raft_spi_ctx = true;
     acks = gc_replicate_batch(ctx, term, first, n, idx,
                               (const char *const *) payload, (const char *const *) hex);
+    if (!raft_admission_healthy(ctx))
+    {
+        raft_spi_ctx = false;
+        return 0;
+    }
 
     SpinLockAcquire(&ctx->log->mutex);
-    if (acks >= majority && last > ctx->log->commit_index)
-        ctx->log->commit_index = last;
-    else
-    {
-        int64 nc = compute_new_commit_index(ctx, term);
-
-        if (nc > ctx->log->commit_index)
-            ctx->log->commit_index = nc;
-    }
+    candidate_commit = compute_new_commit_index(ctx, term);
     committed_upto = ctx->log->commit_index;
     SpinLockRelease(&ctx->log->mutex);
-    persist_hard_state_unlocked(ctx);
+    if (raft_journal_commit_as_leader(ctx, candidate_commit, term) != 1)
+    {
+        raft_spi_ctx = false;
+        note_unconfirmed_entry(ctx, last);
+        return 0;
+    }
+    SpinLockAcquire(&ctx->log->mutex);
+    committed_upto = ctx->log->commit_index;
+    SpinLockRelease(&ctx->log->mutex);
+    if (!persist_hard_state_unlocked(ctx))
+    {
+        raft_spi_ctx = false;
+        return 0;
+    }
 
     if (committed_upto < last)
     {
         int64 j;
 
         elog(LOG,
-             "pg_raft: group %lld 批量 propose idx=%lld..%lld term=%lld 多数派不足（%d/%d），丢弃未提交的尾巴",
+             "pg_raft: group %lld 批量 propose idx=%lld..%lld term=%lld 多数派不足（%d/%d），保留日志尾部，结果未知",
              (long long) ctx->group_id, (long long) first, (long long) last,
              (long long) term, acks, majority);
         raft_spi_ctx = false;
         for (j = last; j > committed_upto && j >= first; j--)
-            discard_uncommitted_entry(ctx, j);
+            note_unconfirmed_entry(ctx, j);
         if (committed_upto < first)
             return 0;
         raft_spi_ctx = true;
@@ -9814,6 +15942,8 @@ group_propose_batch(RaftGroupCtx *ctx, int n, char **payload, char **hex)
     flush_replication(ctx, Min(committed_upto, last), term);
     raft_spi_ctx = false;
     group_apply_pending(ctx);
+    if (!raft_hardstate_healthy(ctx))
+        return 0;
     return (int) (Min(committed_upto, last) - first + 1);
 }
 
@@ -9986,13 +16116,8 @@ pg_raft_catchup(PG_FUNCTION_ARGS)
         int             round;
         bool            yielded = false;
 
-        if (!g->in_use)
+        if (!raft_group_ctx_slot((int) (g - RaftGroups->groups), &ctx))
             continue;
-
-        ctx.group_id = g->group_id;
-        ctx.g = g;
-        ctx.cons = &g->cons;
-        ctx.log = &g->log;
 
         SpinLockAcquire(&ctx.cons->mutex);
         state = ctx.cons->state;
@@ -10012,7 +16137,10 @@ pg_raft_catchup(PG_FUNCTION_ARGS)
         {
             int p0;
 
-            restore_persistent_log_if_needed(&ctx);
+            if (!restore_persistent_log_if_needed(&ctx) || !raft_hardstate_healthy(&ctx))
+                goto catchup_restore_done;
+
+            journal_projection_reconcile(&ctx);
 
             /*
              * ★ R-P4-12（2026-08-15 解冻批次 #4，周期化）：先把**本节点自己**
@@ -10036,7 +16164,7 @@ pg_raft_catchup(PG_FUNCTION_ARGS)
                 int64 hint;
                 int64 cur_next;
 
-                if (!peer_in_group(&ctx, p0))
+                if (!peer_replication_target(&ctx, p0))
                     continue;
 
                 SpinLockAcquire(&ctx.log->mutex);
@@ -10084,7 +16212,7 @@ pg_raft_catchup(PG_FUNCTION_ARGS)
                     int64 next_before;
                     int64 next_after;
 
-                    if (!peer_in_group(&ctx, p))
+                    if (!peer_replication_target(&ctx, p))
                         continue;
 
                     /*
@@ -10144,6 +16272,8 @@ pg_raft_catchup(PG_FUNCTION_ARGS)
                 leader_replicate_and_commit(&ctx);
                 group_apply_pending(&ctx);
             }
+catchup_restore_done:
+            ;
         }
         PG_FINALLY();
         {
@@ -10161,18 +16291,35 @@ pg_raft_catchup(PG_FUNCTION_ARGS)
  * 追平通道要不要跑（纯 shmem 读，BGW 可调）：本节点当着某个组的 leader，
  * 或者还有登记着、没看结局的 prepared 事务（P7-N115 —— 当时是主、现在是从的节点也得补）。
  */
+static bool
+pg_raft_catchup_wanted_local_pinned(void)
+{
+    return pg_raft_any_group_leader_local() || prep_markers_pending_local();
+}
+
 bool
 pg_raft_catchup_wanted_local(void)
 {
-    return pg_raft_any_group_leader_local() || prep_markers_pending_local();
+    bool result = false;
+    raft_pins_scope_begin();
+    PG_TRY();
+    {
+        result = pg_raft_catchup_wanted_local_pinned();
+    }
+    PG_FINALLY();
+    {
+        raft_pins_scope_end();
+    }
+    PG_END_TRY();
+    return result;
 }
 
 /*
  * 本节点是否是**任何一个**组的 leader（纯 shmem 读，BGW 可调）。
  * TopologyMonitor 用它决定要不要为追平通道开一条自连接。
  */
-bool
-pg_raft_any_group_leader_local(void)
+static bool
+pg_raft_any_group_leader_local_pinned(void)
 {
     int i;
 
@@ -10182,19 +16329,44 @@ pg_raft_any_group_leader_local(void)
     for (i = 0; i < RAFT_MAX_GROUPS; i++)
     {
         RaftGroupState *g = &RaftGroups->groups[i];
+        RaftGroupCtx pinctx;
         int             state;
 
-        if (!g->in_use)
+        if (!raft_group_ctx_slot((int) (g - RaftGroups->groups), &pinctx))
             continue;
 
         SpinLockAcquire(&g->cons.mutex);
         state = g->cons.state;
         SpinLockRelease(&g->cons.mutex);
 
-        if (state == RAFT_LEADER)
-            return true;
+        if (state == RAFT_LEADER && !g->hs_failed)
+        {
+            bool restored;
+            SpinLockAcquire(&g->log.mutex);
+            restored = g->log_restored;
+            SpinLockRelease(&g->log.mutex);
+            if (restored)
+                return true;
+        }
     }
     return false;
+}
+
+bool
+pg_raft_any_group_leader_local(void)
+{
+    bool result = false;
+    raft_pins_scope_begin();
+    PG_TRY();
+    {
+        result = pg_raft_any_group_leader_local_pinned();
+    }
+    PG_FINALLY();
+    {
+        raft_pins_scope_end();
+    }
+    PG_END_TRY();
+    return result;
 }
 
 /*
@@ -10203,8 +16375,8 @@ pg_raft_any_group_leader_local(void)
  */
 static bool raft_role_restoring = false;   /* 防重入：灌注册表的 SPI 查询本身也会开表 */
 
-bool
-pg_raft_data_group_role(int64 group_id, bool *is_leader, int64 *term,
+static bool
+pg_raft_data_group_role_pinned(int64 group_id, bool *is_leader, int64 *term,
                         TimestampTz *leader_seen_at)
 {
     int i;
@@ -10214,15 +16386,24 @@ pg_raft_data_group_role(int64 group_id, bool *is_leader, int64 *term,
     for (i = 0; i < RAFT_MAX_GROUPS; i++)
     {
         RaftGroupState *g = &RaftGroups->groups[i];
+        RaftGroupCtx pinctx;
 
-        if (!g->in_use || g->group_id != group_id)
+        if (!raft_group_ctx_slot((int) (g - RaftGroups->groups), &pinctx) || g->group_id != group_id)
             continue;
-        SpinLockAcquire(&g->cons.mutex);
-        *is_leader = (g->cons.state == RAFT_LEADER);
-        *term = g->cons.current_term;
-        SpinLockRelease(&g->cons.mutex);
-        if (leader_seen_at)
-            *leader_seen_at = g->leader_seen_at;
+        {
+            bool ready;
+
+            SpinLockAcquire(&g->log.mutex);
+            ready = g->log_restored;
+            SpinLockRelease(&g->log.mutex);
+            SpinLockAcquire(&g->cons.mutex);
+            ready = ready && !g->hs_failed;
+            *is_leader = ready && g->cons.state == RAFT_LEADER;
+            *term = g->cons.current_term;
+            SpinLockRelease(&g->cons.mutex);
+            if (leader_seen_at)
+                *leader_seen_at = ready ? g->leader_seen_at : 0;
+        }
         return true;
     }
 
@@ -10249,20 +16430,46 @@ pg_raft_data_group_role(int64 group_id, bool *is_leader, int64 *term,
         for (i = 0; i < RAFT_MAX_GROUPS && !found; i++)
         {
             RaftGroupState *g = &RaftGroups->groups[i];
+            RaftGroupCtx pinctx;
 
-            if (!g->in_use || g->group_id != group_id)
+            if (!raft_group_ctx_slot((int) (g - RaftGroups->groups), &pinctx) || g->group_id != group_id)
                 continue;
-            SpinLockAcquire(&g->cons.mutex);
-            *is_leader = (g->cons.state == RAFT_LEADER);
-            *term = g->cons.current_term;
-            SpinLockRelease(&g->cons.mutex);
-            if (leader_seen_at)
-                *leader_seen_at = g->leader_seen_at;
+            {
+                bool ready;
+
+                SpinLockAcquire(&g->log.mutex);
+                ready = g->log_restored;
+                SpinLockRelease(&g->log.mutex);
+                SpinLockAcquire(&g->cons.mutex);
+                ready = ready && !g->hs_failed;
+                *is_leader = ready && g->cons.state == RAFT_LEADER;
+                *term = g->cons.current_term;
+                SpinLockRelease(&g->cons.mutex);
+                if (leader_seen_at)
+                    *leader_seen_at = ready ? g->leader_seen_at : 0;
+            }
             found = true;
         }
         return found;
     }
     return false;
+}
+
+bool
+pg_raft_data_group_role(int64 group_id, bool *is_leader, int64 *term, TimestampTz *leader_seen_at)
+{
+    bool result = false;
+    raft_pins_scope_begin();
+    PG_TRY();
+    {
+        result = pg_raft_data_group_role_pinned(group_id, is_leader, term, leader_seen_at);
+    }
+    PG_FINALLY();
+    {
+        raft_pins_scope_end();
+    }
+    PG_END_TRY();
+    return result;
 }
 
 /*
@@ -10595,7 +16802,7 @@ replicate_group_upto(RaftGroupCtx *ctx, int64 cur_plsn, Oid partition_id)
  *   - 组存在但本节点不是 leader：ERROR —— 写栅栏。切主后旧 primary 上仍在途的
  *     事务在 prepare 即被拒绝，不会产生分叉写入。
  *   - 复制凑不齐多数派：ERROR —— 事务中止（步骤 4：多数派持久化才算 prepared）；
- *     group_propose 的失败路径会连带回滚 leader 侧该条目的 ring/SQL/parwal 字节。
+     *     已追加的尾条保留，结果未知；SQL 描述符仍随调用者事务回滚，独立持久化尚待修复。
  *   - 增量下界取本组 last_data_plsn（重启后从环内最后一条 OP_PARWAL 回推），
  *     配合幂等落盘，重复/回退都无害；顺带把组建立前的历史记录自动补齐复制。
  */
@@ -10662,7 +16869,11 @@ pg_raft_partwal_replicate(Oid partition_id)
                          (long long) gid)));
 
     restore_hard_state_if_needed(&ctx);
-    restore_persistent_log_if_needed(&ctx);
+    if (!restore_persistent_log_if_needed(&ctx) || !raft_hardstate_healthy(&ctx))
+        ereport(ERROR,
+                (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                 errmsg("pg_raft: group %lld log is not restored; replication refused",
+                        (long long) gid)));
 
     SpinLockAcquire(&ctx.cons->mutex);
     state = ctx.cons->state;
@@ -10701,55 +16912,18 @@ pg_raft_partwal_replicate(Oid partition_id)
     PG_END_TRY();
 }
 
-/*
- * pg_raft_group_reset() — 丢弃本节点全部数据组（group 0 保留），连同它们的
- * HardState 文件。
- *
- * 存在的理由：组的 drop 是**节点本地**的，而对端只要还留着该组就会经 RV/AE 把它
- * 传播回来，且带着上一轮的 term。于是"丢弃后用同一个 group_id 重建"会得到一个
- * 起始 term 落后于对端记忆的新组，选举会被反复压制 —— 回归里表现为偶发的
- * "组选不出 leader / 条目复制不出去"。测试与运维重置场景需要一个能把本节点
- * 数据组彻底清干净的入口；真正的成员/组生命周期管理仍待控制面决议下发(§11.6 #3)。
- */
+/* A bulk reset used to delete nontransactional shared/disk state while its
+ * SQL wrapper deleted transactional registry rows. Partial failures can make
+ * those views irreconcilable. Refuse before touching any group or file. */
 Datum
 pg_raft_group_reset(PG_FUNCTION_ARGS)
 {
-    int i;
-    int dropped = 0;
-
     (void) fcinfo;
-
-    if (RaftGroups == NULL)
-        PG_RETURN_INT32(0);
-
-    for (i = 0; i < RAFT_MAX_GROUPS; i++)
-    {
-        RaftGroupState *g = &RaftGroups->groups[i];
-        RaftGroupCtx    ctx;
-        char            path[MAXPGPATH];
-
-        if (!g->in_use || g->group_id == RAFT_CONTROL_GROUP)
-            continue;
-
-        ctx.group_id = g->group_id;
-        ctx.g = g;
-        ctx.cons = &g->cons;
-        ctx.log = &g->log;
-
-        /* ★ P7-N110：先标空闲、后删文件（与 pg_raft_group_drop 同序） */
-        SpinLockAcquire(&RaftGroups->mutex);
-        g->in_use = false;
-        RaftGroups->n_groups--;
-        SpinLockRelease(&RaftGroups->mutex);
-        raft_tombstone_add(ctx.group_id);   /* P7-N21 */
-
-        hard_state_path(&ctx, path, sizeof(path));
-        if (unlink(path) != 0 && errno != ENOENT)
-            elog(WARNING, "pg_raft: 删除 hardstate 文件 \"%s\" 失败: %m", path);
-        dropped++;
-    }
-
-    PG_RETURN_INT32(dropped);
+    ereport(ERROR,
+            (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+             errmsg("pg_raft: bulk group reset is disabled"),
+             errhint("Preserve existing groups and files; safe group lifecycle and recovery are not yet implemented.")));
+    PG_RETURN_INT32(0);
 }
 
 /* ================================================================== */
@@ -10980,7 +17154,8 @@ dtx_coord_ctx(int64 coord_gsid, RaftGroupCtx *ctx, int64 *local_oid)
                         (long long) coord_gsid)));
 
     restore_hard_state_if_needed(ctx);
-    restore_persistent_log_if_needed(ctx);
+    if (!restore_persistent_log_if_needed(ctx) || !raft_hardstate_healthy(ctx))
+        return false;
 
     SpinLockAcquire(&ctx->cons->mutex);
     state = ctx->cons->state;
@@ -11339,7 +17514,8 @@ pg_raft_group_drain_apply(PG_FUNCTION_ARGS)
         PG_RETURN_INT64(-1);        /* 本节点没有该组：无从追平，静默 */
 
     restore_hard_state_if_needed(&ctx);
-    restore_persistent_log_if_needed(&ctx);
+    if (!restore_persistent_log_if_needed(&ctx) || !raft_hardstate_healthy(&ctx))
+        PG_RETURN_INT64(-1);
 
     /*
      * 排空自身积压。group_apply_pending 内部自带认领与错误处置（#39），
@@ -12121,7 +18297,8 @@ dtx_coord_ctx_soft(int64 coord_gsid, RaftGroupCtx *ctx, int64 *local_oid)
         return false;
 
     restore_hard_state_if_needed(ctx);
-    restore_persistent_log_if_needed(ctx);
+    if (!restore_persistent_log_if_needed(ctx) || !raft_hardstate_healthy(ctx))
+        return false;
 
     SpinLockAcquire(&ctx->cons->mutex);
     state = ctx->cons->state;
@@ -12850,6 +19027,9 @@ pg_raft_group_leader_settled(PG_FUNCTION_ARGS)
     parse_peers();
     restore_groups_if_needed();
     if (!raft_group_ctx(group_id, &ctx))
+        PG_RETURN_BOOL(false);
+    restore_hard_state_if_needed(&ctx);
+    if (!restore_persistent_log_if_needed(&ctx) || !raft_hardstate_healthy(&ctx))
         PG_RETURN_BOOL(false);
 
     SpinLockAcquire(&ctx.cons->mutex);

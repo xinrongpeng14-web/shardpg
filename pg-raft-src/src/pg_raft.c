@@ -72,38 +72,26 @@ PG_FUNCTION_INFO_V1(pg_raft_report_data_leader_batch);
 void
 pg_raft_format_conninfo(const char *hostname, int port, char *conninfo, size_t len)
 {
-    /*
-     * Single-machine multi-port test topology: node-directory names
-     * (coordinator/master, worker1..worker3) are not resolvable hostnames,
-     * so map them to loopback.  The port comes from partdist.node_map;
-     * fall back to the conventional 5432..5435 layout when absent.
-     */
-    const char *host = hostname;
+    StringInfoData address;
+    const char *p;
+    int written;
+    bool is_self;
 
-    if (strcmp(hostname, "coordinator") == 0 || strcmp(hostname, "master") == 0)
+    /* Node names are real configured endpoints. Lab directory names must be
+     * resolved explicitly by the lab, never silently rewritten by a server.
+     * Quote libpq values as well: a catalog hostname is not conninfo syntax. */
+    if (hostname == NULL || hostname[0] == '\0' || port <= 0 || port > 65535)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("pg_raft: a nonempty node address and port 1..65535 are required")));
+    initStringInfo(&address);
+    appendStringInfoChar(&address, '\'');
+    for (p = hostname; *p; p++)
     {
-        host = "127.0.0.1";
-        if (port <= 0)
-            port = 5432;
+        if (*p == '\'' || *p == '\\')
+            appendStringInfoChar(&address, '\\');
+        appendStringInfoChar(&address, *p);
     }
-    else if (strcmp(hostname, "worker1") == 0)
-    {
-        host = "127.0.0.1";
-        if (port <= 0)
-            port = 5433;
-    }
-    else if (strcmp(hostname, "worker2") == 0)
-    {
-        host = "127.0.0.1";
-        if (port <= 0)
-            port = 5434;
-    }
-    else if (strcmp(hostname, "worker3") == 0)
-    {
-        host = "127.0.0.1";
-        if (port <= 0)
-            port = 5435;
-    }
+    appendStringInfoChar(&address, '\'');
 
     /*
      * ★ P7-N8（2026-10-03 修）：连**自己**和连**别人**用不同的建连超时。
@@ -115,14 +103,15 @@ pg_raft_format_conninfo(const char *hostname, int port, char *conninfo, size_t l
      * 2PC，每个 PREPARE 都要连回本机登记一次，2 vCPU 上 1 s 被打穿，整条 DDL 失败。
      * 单机多端口拓扑里所有节点都是 127.0.0.1，所以"是不是自己"要看端口。
      */
-    {
-        bool    is_self = (port == PostPortNumber) &&
-                          (strcmp(host, "127.0.0.1") == 0 || strcmp(host, "localhost") == 0);
-
-        snprintf(conninfo, len,
-                 "host=%s port=%d dbname=postgres user=postgres connect_timeout=%d",
-                 host, port, is_self ? pg_raft_self_connect_timeout_s : 1);
-    }
+    is_self = (port == PostPortNumber) &&
+              (strcmp(hostname, "127.0.0.1") == 0 || strcmp(hostname, "localhost") == 0);
+    written = snprintf(conninfo, len,
+                       "host=%s port=%d dbname=postgres user=postgres connect_timeout=%d",
+                       address.data, port, is_self ? pg_raft_self_connect_timeout_s : 1);
+    pfree(address.data);
+    if (written < 0 || (size_t) written >= len)
+        ereport(ERROR, (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                        errmsg("pg_raft: configured node address exceeds connection buffer capacity")));
 }
 
 static NodeProbeEntry *
@@ -1239,11 +1228,7 @@ pg_raft_current_leader_id(void)
 
     /* raft_enabled：以内置纯 C Raft 的共识 leader 为准（>0 表示已选出） */
     if (pg_raft_raft_enabled)
-    {
-        int l = pg_raft_consensus_leader_id();
-        if (l > 0)
-            return l;
-    }
+        return pg_raft_consensus_leader_id(); /* 0 means leader unknown */
 
     if (RaftLeaderShmemData && RaftLeaderLock)
     {

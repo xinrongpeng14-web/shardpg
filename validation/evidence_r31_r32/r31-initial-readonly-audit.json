@@ -1,0 +1,122 @@
+{
+  "scope": "read only audit; no restart or proposal",
+  "nodes": {
+    "1": {
+      "vacu_prepared_identity": [
+        "on",
+        0,
+        "active"
+      ],
+      "control": [
+        "leader",
+        99,
+        102,
+        102,
+        102
+      ],
+      "diagnostic_commit_term": [
+        99
+      ]
+    },
+    "2": {
+      "vacu_prepared_identity": [
+        "on",
+        0,
+        "active"
+      ],
+      "control": [
+        "follower",
+        99,
+        102,
+        102,
+        102
+      ],
+      "diagnostic_commit_term": [
+        99
+      ]
+    },
+    "3": {
+      "vacu_prepared_identity": [
+        "on",
+        0,
+        "active"
+      ],
+      "control": [
+        "follower",
+        99,
+        102,
+        102,
+        102
+      ],
+      "diagnostic_commit_term": [
+        99
+      ]
+    },
+    "47": {
+      "vacu_prepared_identity": [
+        "on",
+        0,
+        "not_admitted"
+      ],
+      "control": [
+        "follower",
+        0,
+        0,
+        0,
+        0
+      ],
+      "diagnostic_commit_term": null
+    },
+    "49": {
+      "vacu_prepared_identity": [
+        "on",
+        0,
+        "active"
+      ],
+      "control": [
+        "follower",
+        99,
+        102,
+        102,
+        102
+      ],
+      "diagnostic_commit_term": [
+        99
+      ]
+    },
+    "51": {
+      "vacu_prepared_identity": [
+        "on",
+        0,
+        "active"
+      ],
+      "control": [
+        "follower",
+        99,
+        102,
+        102,
+        102
+      ],
+      "diagnostic_commit_term": [
+        99
+      ]
+    },
+    "57": {
+      "vacu_prepared_identity": [
+        "on",
+        0,
+        "active"
+      ],
+      "control": [
+        "follower",
+        99,
+        102,
+        102,
+        102
+      ],
+      "diagnostic_commit_term": [
+        99
+      ]
+    }
+  }
+}

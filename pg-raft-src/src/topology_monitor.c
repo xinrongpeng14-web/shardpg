@@ -10,6 +10,7 @@
 #include "storage/ipc.h"
 #include "storage/latch.h"
 #include "storage/proc.h"
+#include "tcop/tcopprot.h"
 #include "utils/guc.h"
 #include "utils/wait_event.h"
 
@@ -152,6 +153,11 @@ pg_raft_topology_monitor_main(Datum main_arg)
      * 只有重启才生效——raft_21 H 在套件负载下超时才把这个缺口暴露出来
      * （守护一直按旧的 dtx_recover_timeout_ms 算年龄）。
      */
+    /* The inherited bgworker_die handler raises FATAL directly from the
+     * signal context, even while queued for an LWLock. A dying designated
+     * waiter can strand RELEASE_OK and other backends during fast shutdown.
+     * die() defers termination until the lock's interrupt holdoff is over. */
+    pqsignal(SIGTERM, die);
     pqsignal(SIGHUP, SignalHandlerForConfigReload);
     BackgroundWorkerUnblockSignals();
     BackgroundWorkerInitializeConnection("postgres", NULL, 0);
@@ -279,6 +285,244 @@ pg_raft_self_trigger_reprovision_sweep(void)
  */
 static PGconn *align_conn = NULL;
 
+/*
+ * A control allocation is authoritative in the independent committed Raft
+ * journal, while its SQL projection can disappear with a surrounding PG
+ * transaction (including ROLLBACK PREPARED). Keep one client backend across
+ * rounds so the reconciliation cursor can sweep that journal. Each SELECT is
+ * its own autocommit transaction; a lock held by a prepared transaction must
+ * delay this maintenance task only briefly, never the consensus tick.
+ */
+static PGconn *allocation_conn = NULL;
+
+/* Control entries may be committed by another backend, including a backend
+ * that subsequently PREPAREs or rolls back its SQL transaction. Apply each
+ * committed entry in its own ordinary autocommit transaction: publishing an
+ * applied cursor belongs after that transaction commits, never to the caller
+ * of the Raft RPC. This worker only drives replay; consensus.c owns the
+ * cursor/transaction protocol. */
+static PGconn *control_apply_conn = NULL;
+
+static bool
+pg_raft_control_apply_position(int64 *committed, int64 *applied)
+{
+    PGresult *res;
+    long long commit_value;
+    long long apply_value;
+
+    res = PQexec(control_apply_conn,
+                 "SELECT commit_index,last_applied "
+                 "FROM partdist.pg_raft_group_status() "
+                 "WHERE group_id=0 AND state NOT IN "
+                 "('hardstate_error','identity_unavailable','membership_unavailable')");
+    if (res == NULL || PQresultStatus(res) != PGRES_TUPLES_OK ||
+        PQntuples(res) != 1 || PQgetisnull(res, 0, 0) ||
+        PQgetisnull(res, 0, 1) ||
+        sscanf(PQgetvalue(res, 0, 0), "%lld", &commit_value) != 1 ||
+        sscanf(PQgetvalue(res, 0, 1), "%lld", &apply_value) != 1 ||
+        commit_value < 0 || apply_value < 0 || apply_value > commit_value)
+    {
+        if (res != NULL)
+            PQclear(res);
+        return false;
+    }
+    *committed = (int64) commit_value;
+    *applied = (int64) apply_value;
+    PQclear(res);
+    return true;
+}
+
+static void
+pg_raft_self_apply_control_committed(void)
+{
+    int64 committed;
+    int64 applied;
+    int i;
+
+    if (control_apply_conn != NULL &&
+        PQstatus(control_apply_conn) != CONNECTION_OK)
+    {
+        PQfinish(control_apply_conn);
+        control_apply_conn = NULL;
+    }
+    if (control_apply_conn == NULL)
+    {
+        char conninfo[256];
+        PGresult *res;
+
+        pg_raft_format_conninfo("127.0.0.1", PostPortNumber,
+                                conninfo, sizeof(conninfo));
+        control_apply_conn = PQconnectdb(conninfo);
+        if (PQstatus(control_apply_conn) != CONNECTION_OK)
+            goto fail;
+        res = PQexec(control_apply_conn,
+                     "SET lock_timeout='200ms'; SET statement_timeout='3s'");
+        if (res == NULL || PQresultStatus(res) != PGRES_COMMAND_OK)
+        {
+            if (res != NULL)
+                PQclear(res);
+            goto fail;
+        }
+        PQclear(res);
+    }
+
+    if (!pg_raft_control_apply_position(&committed, &applied))
+        goto fail;
+    /* Always run one short autocommit pass so the bounded RDL-to-SQL
+     * diagnostic projection heals even when the applied cursor is current.
+     * Additional passes drain a real state-machine gap. */
+    for (i = 0; i < 32 && (i == 0 || applied < committed); i++)
+    {
+        PGresult *res = PQexec(control_apply_conn,
+                               "SELECT partdist.pg_raft_apply_committed()");
+        int64 next_committed;
+        int64 next_applied;
+
+        if (res == NULL || PQresultStatus(res) != PGRES_TUPLES_OK ||
+            PQntuples(res) != 1 || PQgetisnull(res, 0, 0) ||
+            strcmp(PQgetvalue(res, 0, 0), "t") != 0)
+        {
+            if (res != NULL)
+                PQclear(res);
+            goto fail;
+        }
+        PQclear(res);
+        if (!pg_raft_control_apply_position(&next_committed, &next_applied))
+            goto fail;
+        if (next_applied <= applied)
+            break;
+        committed = next_committed;
+        applied = next_applied;
+    }
+    return;
+
+fail:
+    if (control_apply_conn != NULL)
+    {
+        elog(DEBUG1, "pg_raft: control apply deferred: %s",
+             PQerrorMessage(control_apply_conn));
+        PQfinish(control_apply_conn);
+        control_apply_conn = NULL;
+    }
+}
+
+static void
+pg_raft_self_reconcile_group_allocations(void)
+{
+    PGresult *res;
+
+    if (allocation_conn != NULL && PQstatus(allocation_conn) != CONNECTION_OK)
+    {
+        PQfinish(allocation_conn);
+        allocation_conn = NULL;
+    }
+    if (allocation_conn == NULL)
+    {
+        char conninfo[256];
+
+        pg_raft_format_conninfo("127.0.0.1", PostPortNumber, conninfo, sizeof(conninfo));
+        allocation_conn = PQconnectdb(conninfo);
+        if (PQstatus(allocation_conn) != CONNECTION_OK)
+        {
+            elog(DEBUG1, "pg_raft: allocation reconciliation connect failed: %s",
+                 PQerrorMessage(allocation_conn));
+            PQfinish(allocation_conn);
+            allocation_conn = NULL;
+            return;
+        }
+        res = PQexec(allocation_conn, "SET lock_timeout = '200ms'");
+        if (res == NULL || PQresultStatus(res) != PGRES_COMMAND_OK)
+        {
+            elog(LOG, "pg_raft: allocation reconciliation lock timeout setup failed: %s",
+                 PQerrorMessage(allocation_conn));
+            if (res != NULL)
+                PQclear(res);
+            PQfinish(allocation_conn);
+            allocation_conn = NULL;
+            return;
+        }
+        PQclear(res);
+        res = PQexec(allocation_conn, "SET statement_timeout = '3s'");
+        if (res == NULL || PQresultStatus(res) != PGRES_COMMAND_OK)
+        {
+            elog(LOG, "pg_raft: allocation reconciliation statement timeout setup failed: %s",
+                 PQerrorMessage(allocation_conn));
+            if (res != NULL)
+                PQclear(res);
+            PQfinish(allocation_conn);
+            allocation_conn = NULL;
+            return;
+        }
+        PQclear(res);
+    }
+
+    /* SQL resolves function names before CASE can branch. Probe extension
+     * upgrades in a separate query so an older schema stays quiet. */
+    res = PQexec(allocation_conn,
+                 "SELECT to_regprocedure('partdist.pg_raft_reconcile_group_allocations(integer)')");
+    if (res == NULL || PQresultStatus(res) != PGRES_TUPLES_OK ||
+        PQntuples(res) != 1)
+    {
+        elog(DEBUG1, "pg_raft: allocation reconciliation availability probe failed: %s",
+             PQerrorMessage(allocation_conn));
+        if (res != NULL)
+            PQclear(res);
+        if (PQstatus(allocation_conn) != CONNECTION_OK)
+        {
+            PQfinish(allocation_conn);
+            allocation_conn = NULL;
+        }
+        return;
+    }
+    if (PQgetisnull(res, 0, 0))
+    {
+        PQclear(res);
+        return;
+    }
+    PQclear(res);
+
+    res = PQexec(allocation_conn,
+                 "SELECT partdist.pg_raft_reconcile_group_allocations(32)");
+    if (res == NULL || PQresultStatus(res) != PGRES_TUPLES_OK)
+    {
+        elog(DEBUG1, "pg_raft: allocation reconciliation deferred: %s",
+             PQerrorMessage(allocation_conn));
+        if (PQstatus(allocation_conn) != CONNECTION_OK)
+        {
+            if (res != NULL)
+                PQclear(res);
+            PQfinish(allocation_conn);
+            allocation_conn = NULL;
+            return;
+        }
+    }
+    else if (PQntuples(res) > 0 && strcmp(PQgetvalue(res, 0, 0), "0") != 0)
+        elog(DEBUG1, "pg_raft: replayed %s committed group allocations",
+             PQgetvalue(res, 0, 0));
+    if (res != NULL)
+        PQclear(res);
+
+    /* Use a second autocommit statement. Failure to recover one local
+     * physical replica cannot roll back the control allocation projection.
+     * An old SQL installation has no recovery function yet. */
+    res = PQexec(allocation_conn,
+                 "SELECT to_regprocedure('partdist.pg_raft_restore_local_replicas()')");
+    if (res == NULL || PQresultStatus(res) != PGRES_TUPLES_OK ||
+        PQntuples(res) != 1 || PQgetisnull(res, 0, 0))
+    {
+        if (res != NULL)
+            PQclear(res);
+        return;
+    }
+    PQclear(res);
+    res = PQexec(allocation_conn, "SELECT partdist.pg_raft_restore_local_replicas()");
+    if (res == NULL || PQresultStatus(res) != PGRES_TUPLES_OK)
+        elog(DEBUG1, "pg_raft: local replica discovery deferred: %s",
+             PQerrorMessage(allocation_conn));
+    if (res != NULL)
+        PQclear(res);
+}
+
 static void
 pg_raft_self_trigger_colocation_align(void)
 {
@@ -326,9 +570,12 @@ pg_raft_maintenance_main(Datum main_arg)
     TimestampTz last_catchup = 0;
     TimestampTz last_sweep = 0;
     TimestampTz last_align = 0;
+    TimestampTz last_allocation_reconcile = 0;
+    TimestampTz last_control_apply = 0;
 
     (void) main_arg;
 
+    pqsignal(SIGTERM, die);
     pqsignal(SIGHUP, SignalHandlerForConfigReload);
     BackgroundWorkerUnblockSignals();
     BackgroundWorkerInitializeConnection("postgres", NULL, 0);
@@ -358,6 +605,20 @@ pg_raft_maintenance_main(Datum main_arg)
 
         if (!pg_raft_raft_enabled)
             continue;
+
+        /* Run on every voter: a follower also needs its local committed
+         * control projection. Each PQexec above is a separate autocommit
+         * transaction, with a bounded catch-up budget per maintenance tick. */
+        {
+            TimestampTz now = GetCurrentTimestamp();
+
+            if (last_control_apply == 0 ||
+                now - last_control_apply >= 1000000L)
+            {
+                pg_raft_self_apply_control_committed();
+                last_control_apply = GetCurrentTimestamp();
+            }
+        }
 
         /*
          * 仅当本节点是 Leader 才触发控制面探测。探测较重（查 node_map + 连各
@@ -413,6 +674,19 @@ pg_raft_maintenance_main(Datum main_arg)
             {
                 pg_raft_self_trigger_colocation_align();
                 last_align = GetCurrentTimestamp();
+            }
+        }
+
+        /* Every member recovers its own SQL projection from committed control
+         * entries, including after this node's local PREPARE rollback. */
+        {
+            TimestampTz now = GetCurrentTimestamp();
+
+            if (last_allocation_reconcile == 0 ||
+                now - last_allocation_reconcile >= 5 * 1000000L)
+            {
+                pg_raft_self_reconcile_group_allocations();
+                last_allocation_reconcile = GetCurrentTimestamp();
             }
         }
 

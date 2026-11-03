@@ -1,0 +1,5 @@
+# Preserve captured evidence byte-for-byte so recorded SHA256 stays valid.
+evidence_r27_r30/** -text
+evidence_r31_r32/** -text
+evidence_r27_r30/**/*.log -whitespace
+evidence_r31_r32/**/*.log -whitespace

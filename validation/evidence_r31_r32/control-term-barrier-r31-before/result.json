@@ -1,0 +1,65 @@
+{
+  "mode": "before",
+  "scope": "control NOOP current-term barrier; no membership changes or business writes",
+  "steps": [
+    {
+      "node": 1,
+      "action": "stop",
+      "code": 0
+    },
+    {
+      "node": 1,
+      "action": "start",
+      "code": 0
+    }
+  ],
+  "before": {
+    "1": [
+      "leader",
+      99,
+      102,
+      102,
+      102
+    ],
+    "2": [
+      "follower",
+      99,
+      102,
+      102,
+      102
+    ],
+    "3": [
+      "follower",
+      99,
+      102,
+      102,
+      102
+    ]
+  },
+  "old_leader": 1,
+  "new_leader": 2,
+  "elected": {
+    "2": [
+      "leader",
+      100,
+      102,
+      102,
+      102
+    ],
+    "3": [
+      "follower",
+      100,
+      102,
+      102,
+      102
+    ]
+  },
+  "latest": [
+    "leader",
+    100,
+    102,
+    102,
+    102
+  ],
+  "error": "AssertionError(\"inspect-control-prefix: /source/validation/inspect_control_prefix.c:23: main: Assertion `access(path,F_OK)<0 && errno==ENOENT' failed.\\n\")"
+}

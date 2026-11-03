@@ -1,0 +1,65 @@
+{
+  "scope": "existing empty nonvoting Citus placement at WAL page boundary, no business migration or VACU cleanup acceptance",
+  "identity_before": {
+    "state": "active",
+    "status": "present",
+    "node_id": 2,
+    "group_id": 102010,
+    "sequence": 2,
+    "request_id": "8824dd16-4d54-2e0a-050b-633172610976",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "group_generation": 102011,
+    "local_incarnation": 1,
+    "system_identifier": "7703647070037064057",
+    "authorization_term": 90,
+    "authorization_index": 93,
+    "authorization_group_id": 0
+  },
+  "files_before": {
+    "pg_raft_local_incarnation.lock": "5ce70913d9d52aece0c71e1bbf74474fa0f7d9aa61e76f8ab6aff8d6db168a8f",
+    "pg_raft_durable_log.102010": "ff24aef05872167f11afce00af52f235df005ed05a1bd05363e4f85565760577",
+    "pg_raft_local_incarnation.witness": "70f8693989ef0379fe735b933ae77faf458b0415d4564a0968873a46eb8ad8f2",
+    "pg_raft_seen.102010": "065dd376bb204cb5a34a2f2b9b2b9f5981b55ddee7a6e883826068a70aa9f858",
+    "pg_raft_initial_baseline.102010": "60c22db01ef34829d0eeb6e2f8f7b55f409edab434d28874502e9e096b4ee4f0",
+    "pg_raft_local_incarnation.history": "08110c23df304d3b688b6ca3f01dba6283242f2e92a2c09f3a022e0ef9ea4fe9",
+    "pg_raft_hardstate.102010": "3e08c36dd9f0e7644d0b9b84fda3fdaa4503fae61c962a2dcfa13008657041c2"
+  },
+  "bootstrap": {
+    "state": "prepared_nonvoting",
+    "group_id": 102010,
+    "local_oid": 18038,
+    "already_prepared": true,
+    "local_incarnation": 1
+  },
+  "resumes": "/work/scale-e2e-v8/evidence/bootstrap-wal-boundary-r32",
+  "fixture_error": "KeyError('status')",
+  "identity_after": {
+    "state": "active",
+    "status": "present",
+    "node_id": 2,
+    "group_id": 102010,
+    "sequence": 2,
+    "request_id": "8824dd16-4d54-2e0a-050b-633172610976",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "group_generation": 102011,
+    "local_incarnation": 1,
+    "system_identifier": "7703647070037064057",
+    "authorization_term": 90,
+    "authorization_index": 93,
+    "authorization_group_id": 0
+  },
+  "files_after": {
+    "pg_raft_local_incarnation.lock": "5ce70913d9d52aece0c71e1bbf74474fa0f7d9aa61e76f8ab6aff8d6db168a8f",
+    "pg_raft_durable_log.102010": "ff24aef05872167f11afce00af52f235df005ed05a1bd05363e4f85565760577",
+    "pg_raft_local_incarnation.witness": "70f8693989ef0379fe735b933ae77faf458b0415d4564a0968873a46eb8ad8f2",
+    "pg_raft_seen.102010": "065dd376bb204cb5a34a2f2b9b2b9f5981b55ddee7a6e883826068a70aa9f858",
+    "pg_raft_initial_baseline.102010": "60c22db01ef34829d0eeb6e2f8f7b55f409edab434d28874502e9e096b4ee4f0",
+    "pg_raft_local_incarnation.history": "08110c23df304d3b688b6ca3f01dba6283242f2e92a2c09f3a022e0ef9ea4fe9",
+    "pg_raft_hardstate.102010": "3e08c36dd9f0e7644d0b9b84fda3fdaa4503fae61c962a2dcfa13008657041c2"
+  },
+  "vacu_prepared": [
+    "on",
+    0
+  ],
+  "passed": true
+}

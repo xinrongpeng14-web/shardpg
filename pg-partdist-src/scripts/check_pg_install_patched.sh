@@ -61,6 +61,10 @@ need_str_in() {  # need_str_in <说明> <相对二进制路径> <字符串>
 }
 
 echo "检查 pg-install 内核补丁：$ROOT"
+need_grep "WAL    已生成记录末端 API（xlog.h）" \
+          "$ROOT/include/postgresql/server/access/xlog.h" "GetXLogInsertEndRecPtr"
+need_nm   "WAL    已生成记录末端（bin/postgres）" "GetXLogInsertEndRecPtr"
+need_nm   "WAL    当前后端提交记录末端（bin/postgres）" "XactLastCommitEnd"
 need_grep "0001   wal_insert_hook 声明（xloginsert.h）" \
           "$ROOT/include/postgresql/server/access/xloginsert.h" "wal_insert_hook"
 need_nm   "0001v2 wal_insert_hook 符号（bin/postgres，RM_SMGR 无块引用也回调）" \
@@ -119,23 +123,28 @@ need_str_in "0016   SHARD KEY 文法（gram.y 产出的 shardpg 选项命名空�
             "bin/postgres" "shard_key"
 need_str_in "0017   psql \\dt 分片清单与主从（describe.c）" \
             "bin/psql" "List of shards"
-# P7-N91：Citus 补丁 citus-0002 —— citus.so 必须导出 remote_transaction_begin_hook（PGDLLEXPORT）
-if nm -D --defined-only "$ROOT/lib/postgresql/citus.so" 2>/dev/null | grep -q " remote_transaction_begin_hook$"; then
-  say "citus-0002 remote_transaction_begin_hook（lib/postgresql/citus.so）" "OK"
-else
-  say "citus-0002 remote_transaction_begin_hook（lib/postgresql/citus.so）" "缺失（citus.so 未打补丁？）"; fail=1
-fi
+# 检查 VACU 首分片事务实际依赖的全部跨库符号。相同扩展版本号或只有
+# citus-0002 的 begin hook 并不能证明该构建可用；缺少后 3 项甚至会使
+# postgres 在预加载 pg_partdist 时因 undefined symbol 而无法启动。
+for sym in remote_transaction_begin_hook \
+           remote_transaction_branch_hook remote_transaction_delegate_hook \
+           InProgressTransactions SendRemoteCommand ShutdownConnection; do
+  if nm -D --defined-only "$ROOT/lib/postgresql/citus.so" 2>/dev/null | grep -q " ${sym}$"; then
+    say "Citus 导出 ${sym}" "OK"
+  else
+    say "Citus 导出 ${sym}" "缺失（检查 citus-0002/0004 补丁及构建）"; fail=1
+  fi
+done
 
 if [[ "$fail" -ne 0 ]]; then
   cat <<'EOF'
 
-！这份 pg-install 不是打过补丁的构建，pg_partdist 编不过。
-  修法见 pg-partdist-src/patches/README.md 的「补丁与仓库里 pg-install/ 的关系」：
-  在容器里用 postgres-src 基线 + **全部补丁（0001–0010、0016、0017）**重编，再把 bin/postgres 与
-  受影响的头文件同步回仓库并提交。
+！这份 pg-install 缺少上面列出的必要补丁特征或 Citus 动态导出。
+  请按具体缺失项构建配套的 PostgreSQL 或打过 citus-0002/0003/0004 的 Citus，
+  然后重新构建并验证 ShardPG 扩展。详细步骤见 pg-partdist-src/patches/README.md。
 EOF
   exit 1
 fi
 
-echo "  → 补丁齐全（0001/0001v2/0002/0004 声明+符号，0005–0010 符号，0007 另验 pg_waldump，0016 文法、0017 psql）"
+echo "  → 已检查 PostgreSQL 补丁特征及 VACU 所需 Citus 导出；仍需验证构建和协议兼容性"
 exit 0

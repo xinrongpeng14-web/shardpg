@@ -6,6 +6,7 @@ OBJS = \
 	src/wal/global_mvcc.o \
 	src/wal/partition_wal.o \
 	src/wal/partition_wal_writer.o \
+	src/wal/partwal_conflict.o \
 	src/wal/partwal_sync.o \
 	src/wal/shard_fileset.o \
 	src/worker/demux_worker.o \
@@ -32,10 +33,14 @@ OBJS = \
 EXTENSION = pg_partdist
 DATA = sql/pg_partdist--1.0.sql
 DATA += sql/first_shard_coordinator.sql
+DATA += sql/onboarding_prepare.sql
 
 PG_CPPFLAGS = -I$(CURDIR)/include -I$(shell $(PG_CONFIG) --includedir)
 ifdef SHARD_XID_RING_BITS
 PG_CPPFLAGS += -DSHARD_XID_TEST_BITS=$(SHARD_XID_RING_BITS)
+endif
+ifdef SHARDPG_FAULT_TESTING
+PG_CPPFLAGS += -DSHARDPG_FAULT_TESTING
 endif
 SHLIB_LINK += -L$(shell $(PG_CONFIG) --libdir) -lpq
 
@@ -79,6 +84,9 @@ REGRESS = \
 	37_demux_full_cycle
 
 REGRESS_OPTS = --inputdir=test --outputdir=/tmp/pg_partdist_regress
+
+# PGXS installs both files in $(bindir), so the wrapper can import its sibling.
+SCRIPTS += tools/shardpgctl/shardpgctl tools/shardpgctl/shardpgctl.py
 
 PG_CONFIG = /work/pg-install/bin/pg_config
 PGXS := $(shell $(PG_CONFIG) --pgxs)

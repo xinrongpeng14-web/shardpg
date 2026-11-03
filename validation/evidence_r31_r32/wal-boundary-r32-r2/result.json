@@ -1,0 +1,10 @@
+{
+  "scope": "real PG WAL page-boundary primitive; not alone proof of Raft apply or VACU",
+  "legacy_attempts": [
+    {
+      "sqlstate": "XX000",
+      "error": "xlog flush request 0/45AE018 is not satisfied --- flushed only to 0/45AE000\n"
+    }
+  ],
+  "error": "AssertionError({'scope': 'real PG WAL page-boundary primitive; not alone proof of Raft apply or VACU', 'legacy_attempts': [{'sqlstate': 'XX000', 'error': 'xlog flush request 0/45AE018 is not satisfied --- flushed only to 0/45AE000\\n'}]})"
+}

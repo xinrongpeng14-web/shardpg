@@ -33,6 +33,13 @@
  			transaction->transactionState == REMOTE_TRANS_ABORTED)
 --- a/src/backend/distributed/transaction/transaction_management.c
 +++ b/src/backend/distributed/transaction/transaction_management.c
+@@ -87,4 +87,4 @@
+ /* list of connections that are part of the current coordinated transaction */
+-dlist_head InProgressTransactions = DLIST_STATIC_INIT(InProgressTransactions);
+-
++PGDLLEXPORT dlist_head InProgressTransactions = DLIST_STATIC_INIT(InProgressTransactions);
++
+ /*
 @@ -546,6 +546,15 @@
  			 * fails, which can lead to divergence when not using 2PC.
  			 */
@@ -79,3 +86,19 @@
 +extern PGDLLEXPORT remote_transaction_delegate_hook_type remote_transaction_delegate_hook;
 +
  #endif /* REMOTE_TRANSACTION_H */
+--- a/src/backend/distributed/connection/remote_commands.c
++++ b/src/backend/distributed/connection/remote_commands.c
+@@ -552,4 +552,4 @@
+  */
+-int
++PGDLLEXPORT int
+ SendRemoteCommand(MultiConnection *connection, const char *command)
+ {
+--- a/src/backend/distributed/connection/connection_management.c
++++ b/src/backend/distributed/connection/connection_management.c
+@@ -784,4 +784,4 @@
+  */
+-void
++PGDLLEXPORT void
+ ShutdownConnection(MultiConnection *connection)
+ {

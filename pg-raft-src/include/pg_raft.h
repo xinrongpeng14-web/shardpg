@@ -1,7 +1,27 @@
 #ifndef PG_RAFT_H
 #define PG_RAFT_H
 
+/* Stable lock mapping independent of a Raft group's recyclable shmem slot. */
+#define PG_RAFT_HARDSTATE_LOCK_PARTITIONS 64
+#define PG_RAFT_DURABLE_LOG_LOCK_PARTITIONS 128
+
 #include "postgres.h"
+/* Must be called outside spinlocks; serializes the node-wide history file. */
+extern bool pg_raft_history_check(int64 group_id, bool new_group, bool hardstate_exists);
+/* Caller must prove a committed allocation and durable nonvoting RLI STAGING
+ * state. A known group may then finish its never-voted initial file setup. */
+extern bool pg_raft_history_prepare_staged(int64 group_id);
+/* 0 unseen, 1 historically used, -1 missing/corrupt/foreign node history. */
+extern int pg_raft_history_status(int64 group_id);
+/* Immutable, explicitly initialized cluster identity. A missing/corrupt local
+ * certificate fences this node; it is never inferred from pg_raft.peers.
+ * The gid+1 map is only valid while the control plane prevents global gid
+ * reuse. Local replica rejoin requires its own fenced lifecycle protocol. */
+extern bool pg_raft_cluster_identity(unsigned char out[16]);
+extern bool pg_raft_bootstrap_voters(int *out, int *n_voters);
+extern bool pg_raft_cluster_bootstrap(unsigned char uuid[16], int voters[32],
+                                       int *n_voters);
+extern bool pg_raft_group_generation(int64 group_id, uint64 *out);
 #include "executor/spi.h"
 #include "storage/lwlock.h"
 #include "utils/guc.h"
@@ -35,6 +55,7 @@ pg_raft_spi_end(bool must_finish)
 }
 
 #define PG_RAFT_OP_NODE_STATUS       "OP_NODE_STATUS"
+#define PG_RAFT_OP_GROUP_ALLOCATE    "OP_GROUP_ALLOCATE"
 #define PG_RAFT_OP_PARTITION_PRIMARY "OP_PARTITION_PRIMARY"
 /* ★ P7-N58：多个数据组的新主登记合成一条控制面条目
  * payload = {"pp":[[分区, 新主, 任期, 前任主, [从副本...]], ...]} —— 紧凑格式，环里一条只有 768 字节 */
@@ -85,7 +106,7 @@ extern int64 pg_raft_consensus_term(void);
 extern int64 pg_raft_consensus_commit_index(void);
 extern int64 pg_raft_consensus_last_applied(void);
 extern int64 pg_raft_consensus_propose(const char *op_type, const char *payload);
-extern void pg_raft_consensus_apply_pending(void);
+extern bool pg_raft_consensus_apply_pending(void);
 extern void pg_raft_consensus_apply_all_data(void);
 /* prepare 接线：PartWALFlush 经 rendezvous "partdist_partwal_replicate_hook" 调用 */
 extern void pg_raft_partwal_replicate(Oid partition_id);
@@ -142,6 +163,9 @@ extern bool pg_raft_apply_partition_primary(Oid partition_id, int primary_node,
                                             const char *switch_orig_lsn,
                                             int64 primary_term);
 extern bool pg_raft_apply_payload_sql(const char *op_type, const char *payload_json);
+extern bool pg_raft_apply_payload_sql_at(const char *op_type,
+                                         const char *payload_json,
+                                         int64 log_index, int64 log_term);
 extern bool pg_raft_replicate_to_peers(const char *op_type, const char *payload_json);
 
 extern void pg_raft_format_conninfo(const char *hostname, int port,

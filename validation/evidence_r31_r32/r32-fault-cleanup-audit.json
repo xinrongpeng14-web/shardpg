@@ -1,0 +1,33 @@
+{
+  "scope": "Captured successful read-only /proc environment inspection as postgres; root inspection lacked permission; no permission or host configuration was changed",
+  "nodes": {
+    "1": {
+      "postmaster_pid": 298013,
+      "fault_environment_absent": true
+    },
+    "2": {
+      "postmaster_pid": 297553,
+      "fault_environment_absent": true
+    },
+    "3": {
+      "postmaster_pid": 297607,
+      "fault_environment_absent": true
+    },
+    "47": {
+      "postmaster_pid": 296104,
+      "fault_environment_absent": true
+    },
+    "49": {
+      "postmaster_pid": 296137,
+      "fault_environment_absent": true
+    },
+    "51": {
+      "postmaster_pid": 296176,
+      "fault_environment_absent": true
+    },
+    "57": {
+      "postmaster_pid": 296211,
+      "fault_environment_absent": true
+    }
+  }
+}

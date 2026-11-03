@@ -37,8 +37,12 @@
 #include "utils/guc.h"		/* GetConfigOption：读 pg_raft.node_id */
 #include "utils/memutils.h"	/* TopMemoryContext：P7-N4 稀疏索引 */
 #include "utils/pg_lsn.h"
+#include "utils/jsonb.h"
+#include "utils/acl.h"
 
 #include <fcntl.h>
+#include <errno.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "access/rmgr.h"
@@ -52,6 +56,7 @@
 #include "partition_wal.h"
 #include "partition_wal_header.h"
 #include "partition_wal_writer.h"
+#include "partwal_conflict.h"
 #include "partwal_sync.h"		/* PartWALCtl：truncate 与追加者互斥 */
 #include "dtx_record.h"			/* DTX-2PC 记录载荷（DTX_2PC_DESIGN.md §5） */
 #include "shard_clog.h"			/* P7-N12：升主节点把 in-doubt 决议落进分片 clog */
@@ -478,6 +483,7 @@ pg_partdist_shard_verdict_apply(PG_FUNCTION_ARGS)
 PG_FUNCTION_INFO_V1(pg_partdist_partwal_read_record);
 PG_FUNCTION_INFO_V1(pg_partdist_partwal_follower_append);
 PG_FUNCTION_INFO_V1(pg_partdist_partwal_follower_append_fresh);
+PG_FUNCTION_INFO_V1(pg_partdist_partwal_verify_and_sync_record);
 PG_FUNCTION_INFO_V1(pg_partdist_partwal_defer_sync_begin);
 PG_FUNCTION_INFO_V1(pg_partdist_partwal_defer_sync_end);
 
@@ -500,6 +506,10 @@ pg_partdist_partwal_defer_sync_end(PG_FUNCTION_ARGS)
 }
 PG_FUNCTION_INFO_V1(pg_partdist_follower_set_applied_part_lsn);
 PG_FUNCTION_INFO_V1(pg_partdist_partwal_truncate_to);
+PG_FUNCTION_INFO_V1(pg_partdist_partwal_stage_conflict_truncate);
+PG_FUNCTION_INFO_V1(pg_partdist_partwal_conflict_truncate_status);
+PG_FUNCTION_INFO_V1(pg_partdist_partwal_resolve_conflict_truncate);
+PG_FUNCTION_INFO_V1(pg_partdist_partwal_verify_prefix_inventory);
 
 /*
  * 在 pg_parwal/<partition_id>/ 的段文件里定位 partition_lsn == target 的记录。
@@ -919,6 +929,283 @@ partwal_find_record(Oid partition_id, uint64 target,
 	return partwal_find_record_scan(partition_id, target, out_rec, out_data);
 }
 
+/* Read exactly the requested range; a short or torn segment is not proof. */
+static void
+partwal_read_exact_at(int fd, const char *path, void *buf, size_t len, off_t at)
+{
+	char *dst = (char *) buf;
+
+	while (len > 0)
+	{
+		ssize_t n;
+
+		do {
+			n = pread(fd, dst, len, at);
+		} while (n < 0 && errno == EINTR);
+		if (n <= 0)
+			ereport(ERROR,
+					(errcode_for_file_access(),
+					 errmsg("partwal durability: could not read complete record from \"%s\"", path)));
+		dst += n;
+		len -= (size_t) n;
+		at += n;
+	}
+}
+
+/*
+ * Verify the RDL copy against physical ParWAL under PartWALCtl->lock. A
+ * matching record is synced even when the ordinary append writer never
+ * opened an fd (the duplicate/no-op case). We may repair a missing record
+ * only at the exact physical and checkpoint tail; conflicts and later bytes
+ * are never truncated on the strength of a single RDL descriptor.
+ *
+ * The caller must verify every RDL entry in sequence. This function proves
+ * one exact record, not the entire prior prefix or an independent baseline.
+ */
+static uint64
+partwal_verify_and_sync_locked(Oid partition_id, uint64 target,
+							   XLogRecPtr orig_lsn, uint8 rmid, uint8 info,
+							   uint8 flags, GlobalTransactionId gxid,
+							   const char *data, uint32 data_len)
+{
+	PartWALSegName *segfiles;
+	PartWALCheckpointFile chk;
+	char dirpath[MAXPGPATH];
+	char chkpath[MAXPGPATH];
+	char partial_path[MAXPGPATH] = {0};
+	off_t partial_at = 0;
+	uint64 partial_plsn = 0;
+	bool partial_is_last = false;
+	struct stat st;
+	uint64 physical_max = 0;
+	bool have_chk;
+	bool found = false;
+	int nfiles = 0;
+	int i;
+
+	if (!OidIsValid(partition_id) || target == 0)
+		ereport(ERROR, (errmsg("partwal durability: invalid partition or partition LSN")));
+	PartWALDeferSyncPartition(partition_id);
+	InitPartitionWALDirectory(partition_id);
+	snprintf(dirpath, sizeof(dirpath), "%s/%s/%u",
+			 DataDir, PARTITION_WAL_DIR, partition_id);
+	snprintf(chkpath, sizeof(chkpath), "%s/%s", dirpath,
+			 PARTWAL_CHECKPOINT_FILENAME);
+	have_chk = ReadPartWALCheckpoint(partition_id, &chk);
+	if (!have_chk)
+	{
+		if (stat(chkpath, &st) == 0 || errno != ENOENT)
+			ereport(ERROR,
+					(errmsg("partwal durability: checkpoint for partition %u is unreadable or corrupt",
+							partition_id)));
+		memset(&chk, 0, sizeof(chk));
+		chk.magic = PARTWAL_CHECKPOINT_MAGIC;
+		chk.relfilenode = (RelFileNumber) partition_id;
+	}
+
+	segfiles = PartWALListSegments(partition_id, &nfiles);
+	for (i = 0; i < nfiles; i++)
+	{
+		char path[MAXPGPATH];
+		int fd;
+		off_t at = 0;
+
+		snprintf(path, sizeof(path), "%s/%s", dirpath, segfiles[i]);
+		fd = OpenTransientFile(path, O_RDWR | PG_BINARY);
+		if (fd < 0 || fstat(fd, &st) != 0)
+			ereport(ERROR,
+					(errcode_for_file_access(),
+					 errmsg("partwal durability: cannot inspect segment \"%s\": %m", path)));
+		while (at < st.st_size)
+		{
+			PartWALRecord rec;
+			off_t body_at;
+			uint32 checked = 0;
+
+			if (st.st_size - at < (off_t) sizeof(rec))
+			{
+				if (partial_path[0] != '\0')
+					ereport(ERROR,
+							(errmsg("partwal durability: multiple incomplete segment tails")));
+				strlcpy(partial_path, path, sizeof(partial_path));
+				partial_at = at;
+				partial_is_last = (i == nfiles - 1);
+				break;
+			}
+			partwal_read_exact_at(fd, path, &rec, sizeof(rec), at);
+			body_at = at + (off_t) sizeof(rec);
+			if (rec.magic != PARTWAL_MAGIC || rec.partition_id != partition_id ||
+				rec.version < PARTWAL_RECORD_VERSION_2)
+				ereport(ERROR,
+						(errmsg("partwal durability: malformed record in \"%s\" at offset %lld",
+								path, (long long) at)));
+			if (st.st_size - body_at < (off_t) rec.data_len)
+			{
+				if (partial_path[0] != '\0')
+					ereport(ERROR,
+							(errmsg("partwal durability: multiple incomplete segment tails")));
+				strlcpy(partial_path, path, sizeof(partial_path));
+				partial_at = at;
+				partial_plsn = rec.partition_lsn;
+				partial_is_last = (i == nfiles - 1);
+				break;
+			}
+			if (rec.partition_lsn > physical_max)
+				physical_max = rec.partition_lsn;
+			if (rec.partition_lsn == target)
+			{
+				if (found || rec.orig_lsn != orig_lsn || rec.rmid != rmid ||
+					rec.info != info || rec.flags != flags ||
+					PartWALRecordGxid(&rec) != gxid || rec.data_len != data_len)
+					ereport(ERROR,
+							(errmsg("partwal durability: partition %u LSN %llu conflicts with RDL record",
+									partition_id, (unsigned long long) target)));
+				while (checked < data_len)
+				{
+					char chunk[8192];
+					size_t n = Min(sizeof(chunk), (size_t) (data_len - checked));
+
+					partwal_read_exact_at(fd, path, chunk, n, body_at + checked);
+					if (memcmp(chunk, data + checked, n) != 0)
+						ereport(ERROR,
+									(errmsg("partwal durability: partition %u LSN %llu payload conflicts with RDL",
+											partition_id, (unsigned long long) target)));
+					checked += (uint32) n;
+				}
+				if (pg_fsync(fd) != 0)
+					ereport(ERROR,
+							(errcode_for_file_access(),
+							 errmsg("partwal durability: fsync failed for \"%s\": %m", path)));
+				found = true;
+			}
+			at = body_at + (off_t) rec.data_len;
+		}
+		if (CloseTransientFile(fd) != 0)
+			ereport(ERROR,
+					(errcode_for_file_access(),
+					 errmsg("partwal durability: close failed for \"%s\": %m", path)));
+	}
+	if (segfiles != NULL)
+		pfree(segfiles);
+	if (partial_path[0] != '\0')
+	{
+		int fd;
+
+		/* A partial record can be discarded only beyond the complete,
+		 * checkpointed predecessor and at the final physical segment. */
+		if (found || physical_max != target - 1 ||
+			(have_chk && chk.last_part_lsn != target - 1) ||
+			(!have_chk && target != 1) ||
+			(partial_plsn != 0 && partial_plsn != target) ||
+			!partial_is_last)
+			ereport(ERROR,
+					(errmsg("partwal durability: incomplete tail cannot be safely repaired for partition %u LSN %llu",
+							partition_id, (unsigned long long) target)));
+		fd = OpenTransientFile(partial_path, O_RDWR | PG_BINARY);
+		if (fd < 0 || ftruncate(fd, partial_at) != 0 || pg_fsync(fd) != 0)
+			ereport(ERROR,
+					(errcode_for_file_access(),
+					 errmsg("partwal durability: could not durably trim incomplete tail \"%s\": %m",
+							partial_path)));
+		if (CloseTransientFile(fd) != 0 ||
+			fsync_fname_ext(dirpath, true, false, ERROR) != 0)
+			ereport(ERROR,
+					(errcode_for_file_access(),
+					 errmsg("partwal durability: could not sync trimmed tail \"%s\": %m",
+							partial_path)));
+	}
+
+	if (have_chk && chk.last_part_lsn < target - 1)
+		ereport(ERROR,
+				(errmsg("partwal durability: checkpoint gap before partition %u LSN %llu",
+						partition_id, (unsigned long long) target)));
+	if (!have_chk && target != 1)
+		ereport(ERROR,
+				(errmsg("partwal durability: missing checkpoint before partition %u LSN %llu",
+						partition_id, (unsigned long long) target)));
+
+	if (!found)
+	{
+		PartitionWALWriter *writer;
+
+		if (physical_max != target - 1 ||
+			(have_chk && chk.last_part_lsn != target - 1))
+			ereport(ERROR,
+					(errmsg("partwal durability: partition %u LSN %llu is missing with conflicting physical tail or checkpoint",
+								partition_id, (unsigned long long) target)));
+		writer = CreatePartitionWALWriter(partition_id, (RelFileNumber) partition_id);
+		if (!AppendPartWALRecordAt(writer, target, orig_lsn, rmid, info,
+								   data, data_len, gxid, flags))
+			ereport(ERROR,
+					(errmsg("partwal durability: tail repair for partition %u LSN %llu did not append",
+								partition_id, (unsigned long long) target)));
+		DestroyPartitionWALWriter(writer);
+		PartWALDeferSyncPartition(partition_id);
+	}
+	else
+	{
+		/* Sync the segment directory entry before promoting the checkpoint. */
+		if (fsync_fname_ext(dirpath, true, false, ERROR) != 0)
+			ereport(ERROR,
+					(errcode_for_file_access(),
+					 errmsg("partwal durability: directory fsync failed for \"%s\": %m",
+							dirpath)));
+		if (chk.last_part_lsn == target - 1)
+		{
+			chk.last_part_lsn = target;
+			if (orig_lsn != InvalidXLogRecPtr)
+				chk.last_wal_lsn = orig_lsn;
+		}
+		WritePartWALCheckpoint(partition_id, chk.relfilenode,
+							   chk.last_wal_lsn, chk.last_part_lsn);
+	}
+	return target;
+}
+
+Datum
+pg_partdist_partwal_verify_and_sync_record(PG_FUNCTION_ARGS)
+{
+	Oid partition_id = PG_GETARG_OID(0);
+	int64 plsn = PG_GETARG_INT64(1);
+	XLogRecPtr orig_lsn = PG_GETARG_LSN(2);
+	int32 rmid = PG_GETARG_INT32(3);
+	int32 info = PG_GETARG_INT32(4);
+	int32 flags = PG_GETARG_INT32(5);
+	int64 gxid = PG_GETARG_INT64(6);
+	bytea *data = PG_GETARG_BYTEA_PP(7);
+	uint64 result;
+
+	if (!superuser())
+		ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+					 errmsg("partwal durability recovery requires superuser")));
+
+	if (plsn <= 0 || rmid < 0 || rmid > UINT8_MAX || info < 0 ||
+		info > UINT8_MAX || flags < 0 || flags > UINT8_MAX || gxid < 0)
+		ereport(ERROR, (errmsg("partwal durability: invalid RDL record fields")));
+	if (PartWALCtl == NULL || PartWALCtl->lock == NULL)
+		ereport(ERROR, (errmsg("partwal durability: partition WAL lock is unavailable")));
+	LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+	PG_TRY();
+	{
+		/* This is the only append path permitted while a conflict intent is
+		 * pending. It compares every header/body byte supplied by the RDL
+		 * recovery caller before syncing or repairing the physical record. */
+		PartWALConflictRecoveryBegin();
+		result = partwal_verify_and_sync_locked(partition_id, (uint64) plsn,
+						orig_lsn, (uint8) rmid, (uint8) info, (uint8) flags,
+						(GlobalTransactionId) gxid,
+						VARDATA_ANY(data), (uint32) VARSIZE_ANY_EXHDR(data));
+	}
+	PG_FINALLY();
+	{
+		PartWALConflictRecoveryEnd();
+		if (PartWALCtl != NULL)
+			LWLockRelease(PartWALCtl->lock);
+	}
+	PG_END_TRY();
+	PG_RETURN_INT64((int64) result);
+}
+
 Datum
 pg_partdist_partwal_read_record(PG_FUNCTION_ARGS)
 {
@@ -1113,6 +1400,7 @@ follower_append_impl(FunctionCallInfo fcinfo, bool fresh_append)
 	bytea			   *data = PG_GETARG_BYTEA_PP(7);
 	PartitionWALWriter *writer;
 	volatile bool		foreign_heap_rec = false;	/* P7-N23 */
+	bool duplicate_exact = false;
 
 	/*
 	 * ★ 与其余段文件写入者互斥（见 AppendDtxRecord 里那段长注释）。
@@ -1170,6 +1458,8 @@ follower_append_impl(FunctionCallInfo fcinfo, bool fresh_append)
 			char		   *old_data = NULL;
 			bool			same = false;
 
+			memset(&old, 0, sizeof(old));
+
 			if (partwal_find_record(partition_id, (uint64) partition_lsn,
 									&old, &old_data))
 			{
@@ -1177,6 +1467,7 @@ follower_append_impl(FunctionCallInfo fcinfo, bool fresh_append)
 						old.info == (uint8) info &&
 						old.rmid == (uint8) rmid &&
 						old.orig_lsn == orig_lsn &&
+						PartWALRecordGxid(&old) == (GlobalTransactionId) gxid &&
 						old.data_len == (uint32) VARSIZE_ANY_EXHDR(data) &&
 						(old.data_len == 0 ||
 						 memcmp(old_data, VARDATA_ANY(data), old.data_len) == 0));
@@ -1213,36 +1504,24 @@ follower_append_impl(FunctionCallInfo fcinfo, bool fresh_append)
 						 (long long) partition_lsn, (unsigned) old.flags,
 						 (unsigned) old.info, flags, info);
 				ShardMarkDiverged(partition_id, reason);
-				ereport(WARNING,
+				ereport(ERROR,
 						(errmsg("partwal_follower_append: 分区 %u 的 plsn=%lld 与重传的已提交记录不一致，"
-								"已标记分叉（不截断）", partition_id, (long long) partition_lsn),
+								"已拒绝确认（不截断）", partition_id, (long long) partition_lsn),
 						 errdetail("%s", reason),
-						 errhint("该副本需重做物理基线（partdist.repair_diverged_shards()）。")));
+						 errhint("先核对 Raft 描述符和物理基线，不能确认不一致的副本记录。")));
 			}
 			else if (!same)
 			{
-				ereport(WARNING,
-						(errmsg("partwal_follower_append: 分区 %u 的 plsn=%lld 本地是孤儿记录"
-								"（flags=%u info=%u），被已提交的记录（flags=%d info=%d）取代",
-								partition_id, (long long) partition_lsn,
-								(unsigned) old.flags, (unsigned) old.info,
-								flags, info),
-						 errdetail("新追加：本节点 raft 日志里没有更靠后的条目，分区流里 %lld 之后"
-								   "的记录必然是未提交提案留下的孤儿；按已提交记录为准截断重写。",
-								   (long long) partition_lsn - 1)));
-				DestroyPartitionWALWriter(writer);
-				if (!TruncatePartWALTo(partition_id, (RelFileNumber) partition_id,
-									   (uint64) partition_lsn - 1))
-					ereport(ERROR,
-							(errmsg("partwal_follower_append: 分区 %u 截到 %lld 失败，拒绝 ack",
-									partition_id, (long long) partition_lsn - 1)));
-				writer = CreatePartitionWALWriter(partition_id,
-												  (RelFileNumber) partition_id);
-				if (writer == NULL)
-					ereport(ERROR,
-							(errmsg("partwal_follower_append: 截断后无法为分区 %u 重建写入器",
-									partition_id)));
+				ereport(ERROR,
+						(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+						 errmsg("partwal_follower_append_fresh: conflicting physical record requires staged Raft reconciliation"),
+						 errdetail("partition %u, partition_lsn %lld; local flags=%u info=%u, incoming flags=%d info=%d",
+								   partition_id, (long long) partition_lsn,
+								   (unsigned) old.flags, (unsigned) old.info, flags, info),
+						 errhint("Reconcile the authoritative RDL entry and staged ParWAL intent; do not truncate physical bytes based on this SQL call alone.")));
 			}
+			else
+				duplicate_exact = true;
 		}
 
 		/*
@@ -1324,6 +1603,13 @@ follower_append_impl(FunctionCallInfo fcinfo, bool fresh_append)
 		/* 必须在 ack 之前落盘：多数派 ack == 多数派字节已持久化 */
 		FlushPartitionWALWriter(writer, true);
 		DestroyPartitionWALWriter(writer);
+		if (duplicate_exact)
+			(void) partwal_verify_and_sync_locked(partition_id,
+											   (uint64) partition_lsn, orig_lsn,
+											   (uint8) rmid, (uint8) info,
+											   (uint8) flags, (GlobalTransactionId) gxid,
+											   VARDATA_ANY(data),
+											   (uint32) VARSIZE_ANY_EXHDR(data));
 	}
 	PG_FINALLY();
 	{
@@ -1339,42 +1625,236 @@ follower_append_impl(FunctionCallInfo fcinfo, bool fresh_append)
 	PG_RETURN_INT64(partition_lsn);
 }
 
-/*
- * partwal_truncate_to — 供数据面 Raft 日志截断时同步截断 parwal。
- */
+/* Legacy direct truncation cannot provide a crash-recoverable Raft/ParWAL
+ * boundary. Preserve the SQL symbol for upgrade compatibility, but refuse
+ * it until the caller uses a durable intent and reconciles RDL on restart. */
 Datum
 pg_partdist_partwal_truncate_to(PG_FUNCTION_ARGS)
 {
-	Oid		partition_id = PG_GETARG_OID(0);
-	int64	keep_upto = PG_GETARG_INT64(1);
-	bool	ok;
+	ereport(ERROR,
+			(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+			 errmsg("partwal_truncate_to requires a durable Raft conflict intent"),
+			 errhint("Use the staged conflict API and reconcile exact RDL bytes before resolving its intent.")));
+	PG_RETURN_BOOL(false);
+}
 
-	/*
-	 * ★ 与 PartWALFlush 的追加者互斥（2026-08-03 修）。
-	 *
-	 * 本函数由 group_propose 的失败路径调用（失多数派回滚该条字节），
-	 * 此前完全无锁：截断段文件、改写 checkpoint 时，并发 backend 正持
-	 * PartWALCtl->lock 往同一分区追加并写自己的 checkpoint —— 两边用同名
-	 * checkpoint.tmp / fileset.tmp，实测出现 rename ENOENT 告警，更坏的
-	 * 情形是截断点计算基于正在被追加的文件。调用点在复制挂钩里，彼时
-	 * PartWALFlush 已释放锁，这里再取不会自锁。
-	 */
-	if (PartWALCtl != NULL)
-		LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+static Jsonb *
+partwal_conflict_json(const PartWALConflictIntent *intent, bool present)
+{
+	StringInfoData buf;
+	PartWALCheckpointFile chk;
+	bool have_chk;
+	const char *phase;
+	const char *resolution;
+
+	initStringInfo(&buf);
+	if (!present)
+	{
+		appendStringInfoString(&buf, "{\"phase\":\"none\"}");
+		return DatumGetJsonbP(DirectFunctionCall1(jsonb_in,
+										  CStringGetDatum(buf.data)));
+	}
+	phase = intent->state == PARTWAL_CONFLICT_PENDING ? "pending" : "resolved";
+	resolution = intent->resolution == PARTWAL_CONFLICT_RESTORE_OLD ? "restore_old" :
+		intent->resolution == PARTWAL_CONFLICT_COMMIT_NEW ? "commit_new" : "none";
+	have_chk = ReadPartWALCheckpoint(intent->partition_id, &chk);
+	appendStringInfo(&buf,
+		"{\"phase\":\"%s\",\"partition_id\":%u,\"group_id\":%llu,"
+		"\"conflict_index\":%llu,\"keep_plsn\":%llu,\"old_term\":%llu,"
+		"\"replacement_term\":%llu,\"resolution\":\"%s\","
+		"\"final_plsn\":%llu,\"checkpoint_plsn\":",
+		phase, intent->partition_id,
+		(unsigned long long) intent->group_id,
+		(unsigned long long) intent->conflict_index,
+		(unsigned long long) intent->keep_plsn,
+		(unsigned long long) intent->old_term,
+		(unsigned long long) intent->replacement_term,
+		resolution,
+		(unsigned long long) intent->final_plsn);
+	if (have_chk)
+		appendStringInfo(&buf, "%llu", (unsigned long long) chk.last_part_lsn);
+	else
+		appendStringInfoString(&buf, "null");
+	appendStringInfoChar(&buf, '}');
+	return DatumGetJsonbP(DirectFunctionCall1(jsonb_in,
+										  CStringGetDatum(buf.data)));
+}
+
+Datum
+pg_partdist_partwal_verify_prefix_inventory(PG_FUNCTION_ARGS)
+{
+	Oid partition_id = PG_GETARG_OID(0);
+	int64 keep_plsn = PG_GETARG_INT64(1);
+	PartWALPrefixInventory inventory;
+	StringInfoData buf;
+	Jsonb *status;
+
+	if (!superuser())
+		ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+					 errmsg("partwal physical inventory requires superuser")));
+	if (keep_plsn < 0)
+		ereport(ERROR, (errmsg("partwal conflict: invalid prefix inventory boundary")));
+	if (PartWALCtl == NULL || PartWALCtl->lock == NULL)
+		ereport(ERROR, (errmsg("partwal conflict: partition WAL lock unavailable")));
+	PartWALConflictReplayLock(partition_id, false);
 	PG_TRY();
 	{
-		ok = TruncatePartWALTo(partition_id,
-							   (RelFileNumber) partition_id,
-							   (uint64) keep_upto);
+		LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+		PG_TRY();
+		{
+			inventory = PartWALConflictVerifyPrefix(partition_id,
+											 (uint64) keep_plsn);
+		}
+		PG_FINALLY();
+		{
+			LWLockRelease(PartWALCtl->lock);
+		}
+		PG_END_TRY();
 	}
 	PG_FINALLY();
 	{
-		if (PartWALCtl != NULL)
-			LWLockRelease(PartWALCtl->lock);
+		PartWALConflictReplayUnlock(partition_id, false);
 	}
 	PG_END_TRY();
+	initStringInfo(&buf);
+	appendStringInfo(&buf,
+		"{\"verified_from_plsn\":1,\"verified_through_plsn\":%lld,"
+		"\"prefix_count\":%llu,\"physical_max_plsn\":%llu}",
+		(long long) keep_plsn,
+		(unsigned long long) inventory.prefix_count,
+		(unsigned long long) inventory.physical_max_plsn);
+	status = DatumGetJsonbP(DirectFunctionCall1(jsonb_in,
+										  CStringGetDatum(buf.data)));
+	PG_RETURN_JSONB_P(status);
+}
 
-	PG_RETURN_BOOL(ok);
+Datum
+pg_partdist_partwal_conflict_truncate_status(PG_FUNCTION_ARGS)
+{
+	Oid partition_id = PG_GETARG_OID(0);
+	PartWALConflictIntent intent;
+	bool present;
+	Jsonb *status;
+
+	if (!superuser())
+		ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+					 errmsg("partwal conflict status requires superuser")));
+
+	if (PartWALCtl == NULL || PartWALCtl->lock == NULL)
+		ereport(ERROR, (errmsg("partwal conflict: partition WAL lock unavailable")));
+	LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+	PG_TRY();
+	{
+		present = PartWALConflictRead(partition_id, &intent);
+		status = partwal_conflict_json(&intent, present);
+	}
+	PG_FINALLY();
+	{
+		LWLockRelease(PartWALCtl->lock);
+	}
+	PG_END_TRY();
+	PG_RETURN_JSONB_P(status);
+}
+
+Datum
+pg_partdist_partwal_stage_conflict_truncate(PG_FUNCTION_ARGS)
+{
+	Oid partition_id = PG_GETARG_OID(0);
+	int64 group_id = PG_GETARG_INT64(1);
+	int64 conflict_index = PG_GETARG_INT64(2);
+	int64 keep_plsn = PG_GETARG_INT64(3);
+	int64 old_term = PG_GETARG_INT64(4);
+	int64 replacement_term = PG_GETARG_INT64(5);
+	PartWALConflictIntent intent;
+	Jsonb *status;
+
+	if (!superuser())
+		ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+					 errmsg("partwal conflict mutation requires superuser")));
+	if (group_id <= 0 || conflict_index <= 0 || keep_plsn < 0 ||
+		old_term <= 0 || replacement_term <= old_term)
+		ereport(ERROR, (errmsg("partwal conflict: invalid stage arguments")));
+	if (PartWALCtl == NULL || PartWALCtl->lock == NULL)
+		ereport(ERROR, (errmsg("partwal conflict: partition WAL lock unavailable")));
+	PartWALConflictReplayLock(partition_id, true);
+	PG_TRY();
+	{
+		PartWALConflictCheckApplyBoundary(partition_id, (uint64) keep_plsn);
+		LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+		PG_TRY();
+		{
+			PartWALConflictStage(partition_id, (uint64) group_id,
+								 (uint64) conflict_index, (uint64) keep_plsn,
+								 (uint64) old_term, (uint64) replacement_term,
+								 &intent);
+			status = partwal_conflict_json(&intent, true);
+		}
+		PG_FINALLY();
+		{
+			LWLockRelease(PartWALCtl->lock);
+		}
+		PG_END_TRY();
+	}
+	PG_FINALLY();
+	{
+		PartWALConflictReplayUnlock(partition_id, true);
+	}
+	PG_END_TRY();
+	PG_RETURN_JSONB_P(status);
+}
+
+Datum
+pg_partdist_partwal_resolve_conflict_truncate(PG_FUNCTION_ARGS)
+{
+	Oid partition_id = PG_GETARG_OID(0);
+	int64 group_id = PG_GETARG_INT64(1);
+	int64 conflict_index = PG_GETARG_INT64(2);
+	int64 old_term = PG_GETARG_INT64(3);
+	int64 replacement_term = PG_GETARG_INT64(4);
+	char *mode = text_to_cstring(PG_GETARG_TEXT_PP(5));
+	int64 expected_final = PG_GETARG_INT64(6);
+	uint32 resolution;
+	PartWALConflictIntent intent;
+	Jsonb *status;
+
+	if (!superuser())
+		ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+					 errmsg("partwal conflict mutation requires superuser")));
+	if (strcmp(mode, "restore_old") == 0)
+		resolution = PARTWAL_CONFLICT_RESTORE_OLD;
+	else if (strcmp(mode, "commit_new") == 0)
+		resolution = PARTWAL_CONFLICT_COMMIT_NEW;
+	else
+		ereport(ERROR, (errmsg("partwal conflict: resolution must be restore_old or commit_new")));
+	if (group_id <= 0 || conflict_index <= 0 || old_term <= 0 ||
+		replacement_term <= old_term || expected_final < 0)
+		ereport(ERROR, (errmsg("partwal conflict: invalid resolution arguments")));
+	if (PartWALCtl == NULL || PartWALCtl->lock == NULL)
+		ereport(ERROR, (errmsg("partwal conflict: partition WAL lock unavailable")));
+	PartWALConflictReplayLock(partition_id, true);
+	PG_TRY();
+	{
+		LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+		PG_TRY();
+		{
+			PartWALConflictResolve(partition_id, (uint64) group_id,
+								   (uint64) conflict_index, (uint64) old_term,
+								   (uint64) replacement_term, resolution,
+								   (uint64) expected_final, &intent);
+			status = partwal_conflict_json(&intent, true);
+		}
+		PG_FINALLY();
+		{
+			LWLockRelease(PartWALCtl->lock);
+		}
+		PG_END_TRY();
+	}
+	PG_FINALLY();
+	{
+		PartWALConflictReplayUnlock(partition_id, true);
+	}
+	PG_END_TRY();
+	PG_RETURN_JSONB_P(status);
 }
 
 Datum

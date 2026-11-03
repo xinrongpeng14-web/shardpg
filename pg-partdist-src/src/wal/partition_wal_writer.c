@@ -24,9 +24,11 @@
 
 #include "partition_wal_writer.h"
 #include "partition_wal.h"
+#include "partwal_conflict.h"
 
 #include "access/xlog.h"
 #include "access/xlog_internal.h"
+#include "fmgr.h"
 #include "miscadmin.h"
 #include "storage/fd.h"
 #include "utils/memutils.h"
@@ -63,6 +65,11 @@ typedef struct PartWALDeferEnt
 bool PartWALDeferSync = false;
 static PartWALDeferEnt defer_ents[PARTWAL_DEFER_MAX_PARTS];
 static int  n_defer_ents = 0;
+static uint64 checkpoint_tmp_seq = 0;
+#ifdef SHARDPG_FAULT_TESTING
+int shardpg_test_partwal_checkpoint_fault = 0;
+bool shardpg_test_partwal_segment_switch_sync_fail = false;
+#endif
 
 static PartWALDeferEnt *
 defer_find(Oid partition_id)
@@ -110,6 +117,8 @@ defer_sync_ent(PartWALDeferEnt *e)
 {
     int i;
 
+    PartWALConflictEnsureAppendAllowed(e->partition_id);
+
     for (i = 0; i < e->nsegs; i++)
     {
         char   *rel = GetPartitionWALPath(e->partition_id, e->segs[i]);
@@ -130,7 +139,10 @@ defer_sync_ent(PartWALDeferEnt *e)
                     (errcode_for_file_access(),
                      errmsg("pg_partdist: 批量落盘：fsync \"%s\" 失败: %m", abspath)));
         }
-        close(fd);
+        if (close(fd) != 0)
+            ereport(ERROR,
+                    (errcode_for_file_access(),
+                     errmsg("pg_partdist: 批量落盘：close \"%s\" 失败: %m", abspath)));
     }
     WritePartWALCheckpoint(e->partition_id, e->relfilenode,
                            e->last_wal_lsn, e->last_part_lsn);
@@ -192,56 +204,123 @@ WritePartWALCheckpoint(Oid partition_id,
     char                  tmp[MAXPGPATH];
     int                   fd;
     PartWALCheckpointFile chk;
-    ssize_t               nb;
+    const char           *ptr;
+    size_t                remaining;
+    int                   tmp_tries;
 
     snprintf(dirpath, MAXPGPATH, "%s/%s/%u",
              DataDir, PARTITION_WAL_DIR, partition_id);
     snprintf(path, MAXPGPATH, "%s/%s", dirpath, PARTWAL_CHECKPOINT_FILENAME);
-    snprintf(tmp,  MAXPGPATH, "%s.tmp", path);
 
     chk.magic          = PARTWAL_CHECKPOINT_MAGIC;
     chk.relfilenode    = relfilenode;
     chk.last_wal_lsn   = last_wal_lsn;
     chk.last_part_lsn  = last_part_lsn;
 
-    fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (fd < 0)
+    /* Never reuse a former backend's staging file after PID reuse. */
+    fd = -1;
+    for (tmp_tries = 0; tmp_tries < 1024; tmp_tries++)
     {
-        ereport(WARNING,
-                (errcode_for_file_access(),
-                 errmsg("pg_partdist: could not open checkpoint temp file "
-                        "\"%s\": %m", tmp)));
-        return;
+        int pathlen = snprintf(tmp, sizeof(tmp), "%s.tmp.%d.%llu", path,
+                               MyProcPid,
+                               (unsigned long long) ++checkpoint_tmp_seq);
+
+        if (pathlen < 0 || pathlen >= (int) sizeof(tmp))
+            ereport(ERROR, (errmsg("pg_partdist: checkpoint temp path is too long")));
+        fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL, 0600);
+        if (fd >= 0)
+            break;
+        if (errno != EEXIST)
+            ereport(ERROR,
+                    (errcode_for_file_access(),
+                     errmsg("pg_partdist: could not open checkpoint temp file "
+                            "\"%s\": %m", tmp)));
+        CHECK_FOR_INTERRUPTS();
+    }
+    if (fd < 0)
+        ereport(ERROR,
+                (errmsg("pg_partdist: too many stale checkpoint temp files for partition %u",
+                        partition_id),
+                 errhint("Inspect the partition's pg_parwal directory and remove only verified abandoned .tmp files during maintenance.")));
+
+    ptr = (const char *) &chk;
+    remaining = sizeof(chk);
+#ifdef SHARDPG_FAULT_TESTING
+    if (shardpg_test_partwal_checkpoint_fault == 1)
+    {
+        (void) close(fd);
+        (void) unlink(tmp);
+        ereport(ERROR,
+                (errmsg("pg_partdist: simulated checkpoint write failure before acknowledgement")));
+    }
+#endif
+    while (remaining > 0)
+    {
+        ssize_t nb;
+
+        do {
+            nb = write(fd, ptr, remaining);
+        } while (nb < 0 && errno == EINTR);
+        if (nb <= 0)
+        {
+            int save_errno = nb == 0 ? ENOSPC : errno;
+
+            (void) close(fd);
+            errno = save_errno;
+            ereport(ERROR,
+                    (errcode_for_file_access(),
+                     errmsg("pg_partdist: could not write checkpoint \"%s\": %m",
+                            tmp)));
+        }
+        ptr += nb;
+        remaining -= (size_t) nb;
     }
 
-    do {
-        nb = write(fd, &chk, sizeof(chk));
-    } while (nb < 0 && errno == EINTR);
-
+#ifdef SHARDPG_FAULT_TESTING
+    if (shardpg_test_partwal_checkpoint_fault == 2)
+    {
+        (void) close(fd);
+        (void) unlink(tmp);
+        ereport(ERROR,
+                (errmsg("pg_partdist: simulated checkpoint file sync failure before acknowledgement")));
+    }
+#endif
     if (pg_fsync(fd) != 0)
-        ereport(WARNING,
+    {
+        int save_errno = errno;
+
+        (void) close(fd);
+        errno = save_errno;
+        ereport(ERROR,
                 (errcode_for_file_access(),
                  errmsg("pg_partdist: fsync failed for checkpoint \"%s\": %m",
                         tmp)));
-
-    close(fd);
-
-    if (nb == (ssize_t) sizeof(chk))
-    {
-        if (rename(tmp, path) != 0)
-            ereport(WARNING,
-                    (errcode_for_file_access(),
-                     errmsg("pg_partdist: could not rename checkpoint "
-                            "\"%s\" to \"%s\": %m", tmp, path)));
     }
-    else
-    {
-        ereport(WARNING,
+
+    if (close(fd) != 0)
+        ereport(ERROR,
                 (errcode_for_file_access(),
-                 errmsg("pg_partdist: short write to checkpoint \"%s\"",
+                 errmsg("pg_partdist: close failed for checkpoint \"%s\": %m",
                         tmp)));
-        (void) unlink(tmp);
-    }
+
+    /* The file is already fsynced. A same-directory rename atomically
+     * replaces the checkpoint; the subsequent checked directory fsync makes
+     * both the replacement and new segment directory entries durable. */
+    if (rename(tmp, path) != 0)
+        ereport(ERROR,
+                (errcode_for_file_access(),
+                 errmsg("pg_partdist: could not rename checkpoint "
+                        "\"%s\" to \"%s\": %m", tmp, path)));
+#ifdef SHARDPG_FAULT_TESTING
+    if (shardpg_test_partwal_checkpoint_fault == 3)
+        ereport(ERROR,
+                (errmsg("pg_partdist: simulated checkpoint directory sync failure before acknowledgement")));
+#endif
+    if (fsync_fname_ext(dirpath, true, false, ERROR) != 0)
+        ereport(ERROR,
+                (errcode_for_file_access(),
+                 errmsg("pg_partdist: could not fsync checkpoint directory \"%s\": %m",
+                        dirpath)));
 }
 
 bool
@@ -306,13 +385,25 @@ OpenWriterSegment(PartitionWALWriter *writer, XLogSegNo segno)
 
     if (writer->fd >= 0)
     {
-        /* P7-N41：批内延迟模式下换段，旧段的字节当场 fsync（延迟表只记当前段） */
-        if (PartWALDeferSync && pg_fsync(writer->fd) != 0)
+        /* The final checkpoint can cover records in both the old and new
+         * segment. Sync the old segment before closing it in every mode;
+         * syncing only the current segment would acknowledge old bytes that
+         * had never reached durable storage. */
+#ifdef SHARDPG_FAULT_TESTING
+        if (shardpg_test_partwal_segment_switch_sync_fail)
+            ereport(ERROR,
+                    (errmsg("pg_partdist: simulated old-segment sync failure before checkpoint")));
+#endif
+        if (pg_fsync(writer->fd) != 0)
             ereport(ERROR,
                     (errcode_for_file_access(),
                      errmsg("pg_partdist: fsync failed for partition %u WAL: %m",
                             writer->partition_id)));
-        close(writer->fd);
+        if (close(writer->fd) != 0)
+            ereport(ERROR,
+                    (errcode_for_file_access(),
+                     errmsg("pg_partdist: close failed for partition %u WAL: %m",
+                            writer->partition_id)));
         writer->fd = -1;
     }
 
@@ -429,6 +520,7 @@ CreatePartitionWALWriter(Oid partition_id, RelFileNumber relfilenode)
     /* Ensure the directory exists */
     InitPartitionWALDirectory(partition_id);
 
+    PartWALConflictEnsureAppendAllowed(partition_id);
     w = (PartitionWALWriter *) MemoryContextAllocZero(TopMemoryContext,
                                                        sizeof(PartitionWALWriter));
     w->partition_id    = partition_id;
@@ -469,6 +561,8 @@ FlushPartitionWALWriter(PartitionWALWriter *writer, bool with_fsync)
 
     if (writer->fd < 0)
         return;
+
+    PartWALConflictEnsureAppendAllowed(writer->partition_id);
 
     /*
      * 注意：这里**不能**在 buf_used == 0 时提前返回。超过缓冲区大小的记录走
@@ -587,6 +681,8 @@ AppendPartWALRecordAt(PartitionWALWriter *writer,
     PartWALRecord rec;
     uint64        assigned_plsn;
     uint32        total_size;
+
+    PartWALConflictEnsureAppendAllowed(writer->partition_id);
 
     if (expected_partition_lsn == 0)
         assigned_plsn = writer->last_partition_lsn + 1;
@@ -756,12 +852,39 @@ DestroyPartitionWALWriter(PartitionWALWriter *writer)
 
     if (writer->fd >= 0)
     {
-        close(writer->fd);
+        if (close(writer->fd) != 0)
+            ereport(ERROR,
+                    (errcode_for_file_access(),
+                     errmsg("pg_partdist: close failed for partition %u WAL: %m",
+                            writer->partition_id)));
         writer->fd = -1;
     }
 
     pfree(writer);
 }
+
+#ifdef SHARDPG_FAULT_TESTING
+/* Disposable-container-only probe of the real same-writer segment switch.
+ * The source never installs a SQL binding for this symbol. */
+PG_FUNCTION_INFO_V1(pg_partdist_test_partwal_segment_switch);
+Datum
+pg_partdist_test_partwal_segment_switch(PG_FUNCTION_ARGS)
+{
+    Oid partition_id = PG_GETARG_OID(0);
+    PartitionWALWriter *writer;
+    uint64 last;
+
+    InitPartitionWALDirectory(partition_id);
+    writer = CreatePartitionWALWriter(partition_id, (RelFileNumber) partition_id);
+    AppendPartWALRecord(writer, (XLogRecPtr) wal_segment_size + 1,
+                        255, 9, "a", 1, 8001, PARTWAL_FLAG_CTRL);
+    AppendPartWALRecord(writer, (XLogRecPtr) wal_segment_size * 2 + 1,
+                        255, 9, "b", 1, 8002, PARTWAL_FLAG_CTRL);
+    last = writer->last_partition_lsn;
+    DestroyPartitionWALWriter(writer);
+    PG_RETURN_INT64((int64) last);
+}
+#endif
 
 /* ================================================================== */
 /* Truncation (数据面 Raft 日志截断的对应动作)                          */

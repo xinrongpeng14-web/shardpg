@@ -1,0 +1,86 @@
+{
+  "resumes": "/work/scale-e2e-v8/evidence/control-barrier-fault-r32",
+  "scope": "PID-specific RDL read synchronization failure; existing file intact; historical barrier retry and real discarded reply; not whole-node storage failure",
+  "prior_reply_loss": {
+    "backend_pid": 297212,
+    "observed": [
+      [
+        "PgSleep",
+        "active"
+      ]
+    ],
+    "client_result_received": false,
+    "retry_index": 109
+  },
+  "prior_io_result": 0,
+  "prior_io_hit": "fsync pid=297501\n",
+  "prior_assertion_issue": "expected a shared hardstate fence although failure occurred in this reader identity validation; the failing request returned 0 and did not append",
+  "steps": [
+    {
+      "step": "00-stop-1",
+      "code": 0
+    },
+    {
+      "step": "durable-prefix-after-recovery",
+      "code": 0
+    },
+    {
+      "step": "02-start-1",
+      "code": 0
+    }
+  ],
+  "recovered_before_inspection": [
+    "leader",
+    111,
+    111,
+    111,
+    111
+  ],
+  "original_barrier_term": 110,
+  "states": {
+    "1": [
+      "follower",
+      112,
+      111,
+      111,
+      111
+    ],
+    "2": [
+      "follower",
+      112,
+      111,
+      111,
+      111
+    ],
+    "3": [
+      "leader",
+      112,
+      111,
+      111,
+      111
+    ],
+    "49": [
+      "follower",
+      111,
+      111,
+      111,
+      111
+    ],
+    "51": [
+      "follower",
+      111,
+      111,
+      111,
+      111
+    ],
+    "57": [
+      "follower",
+      111,
+      111,
+      111,
+      111
+    ]
+  },
+  "retry_index": 112,
+  "error": "AssertionError()"
+}

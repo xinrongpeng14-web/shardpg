@@ -79,7 +79,8 @@ StaticAssertDecl(sizeof(LocMapEntry) == 28,
  *                          断言至少不是一眼假的。
  *   base_part_lsn >  0 —— 由 `partdist.shard_baseline_emit()`（T6.1）给出，
  *                          自那条全量基线 CTRL 起重放。
- * 无 apply_checkpoint 时，认领游标取 base_part_lsn 而不再是 0。
+ * 无 apply_checkpoint 时，认领的已应用游标取 base_part_lsn - 1，
+ * 这样下一条正好消费这条 FULL 控制记录；base=0 的出生流仍从 1 开始。
  */
 typedef struct ReplayLocMapFile
 {
@@ -146,6 +147,41 @@ extern bool ReadApplyCheckpoint(Oid shard_oid, ShardApplyCheckpoint *out,
                                 XidMapEntry **entries);
 extern void WriteApplyCheckpoint(const ShardApplyCheckpoint *chk,
                                  const XidMapEntry *entries);
+
+/* A physical baseline may truncate a follower before its END record and
+ * checkpoint are durable.  This independent marker survives a worker or
+ * postmaster restart and is required as migration recovery evidence. */
+#define SHARD_BASELINE_PROOF_MAGIC UINT32_C(0x424C5052) /* "BLPR" */
+#define SHARD_BASELINE_PROOF_VERSION 1
+#define SHARD_BASELINE_PROOF_FILENAME "baseline_proof"
+
+typedef enum ShardBaselineProofState
+{
+    SHARD_BASELINE_MISSING = 0,
+    SHARD_BASELINE_OPEN = 1,
+    SHARD_BASELINE_END_SEEN = 2,
+    SHARD_BASELINE_COMPLETE = 3,
+    SHARD_BASELINE_CORRUPT = 4
+} ShardBaselineProofState;
+
+typedef struct ShardBaselineProof
+{
+    uint32 magic;
+    uint32 version;
+    Oid shard_oid;
+    uint32 state;
+    uint64 base_plsn;
+    uint64 end_plsn;
+    uint64 durable_plsn;
+    uint32 crc;
+    uint32 reserved;
+} ShardBaselineProof;
+
+StaticAssertDecl(sizeof(ShardBaselineProof) == 48,
+                 "baseline proof disk format must not contain implicit padding");
+
+extern ShardBaselineProofState ShardReplayReadBaselineProof(Oid shard_oid,
+                                                            ShardBaselineProof *proof);
 
 /* ------------------------------------------------------------------ */
 /* 回放上下文（FRD §7.1，R1 子集）                                     */

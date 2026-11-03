@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Initialize a NEW PGDATA and its Raft history. Never adopt an existing one."""
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+import uuid
+
+p = argparse.ArgumentParser(description=__doc__)
+p.add_argument('--pg-bin', required=True)
+p.add_argument('--node-id', type=int, required=True)
+p.add_argument('--cluster-uuid', required=True,
+               help='common immutable cluster UUID from the coordinator')
+p.add_argument('--bootstrap-voters', required=True,
+               help='common sorted genesis voter IDs, e.g. 1,2,3')
+p.add_argument('-D', '--data-dir', required=True)
+p.add_argument('initdb_args', nargs=argparse.REMAINDER)
+a = p.parse_args()
+data = Path(a.data_dir).absolute()
+bin_dir = Path(a.pg_bin).resolve()
+if not 1 <= a.node_id < 65535:
+    p.error('node-id must be in 1..65534')
+if not re.fullmatch(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}',
+                    a.cluster_uuid) or uuid.UUID(a.cluster_uuid).int == 0:
+    p.error('cluster-uuid must be a nonzero canonical 128-bit UUID')
+if not re.fullmatch(r'[1-9][0-9]*(?:,[1-9][0-9]*)*', a.bootstrap_voters):
+    p.error('bootstrap-voters must be comma-separated sorted node IDs')
+bootstrap_ids = [int(v) for v in a.bootstrap_voters.split(',')]
+if (len(bootstrap_ids) > 32 or any(v >= 65535 for v in bootstrap_ids) or
+        any(a >= b for a, b in zip(bootstrap_ids, bootstrap_ids[1:]))):
+    p.error('bootstrap-voters must contain 1..32 sorted unique IDs in 1..65534')
+if os.path.lexists(data):
+    p.error('data directory already exists; existing PGDATA cannot be adopted')
+args = a.initdb_args[1:] if a.initdb_args[:1] == ['--'] else a.initdb_args
+def prohibited(v):
+    # initdb's getopt_long accepts unambiguous abbreviations, including
+    # --pgd=... and --no-s. Do not let those escape the new-directory owner.
+    option = v.split('=', 1)[0]
+    return (v.startswith('-D') or v.startswith('-N') or
+            (option.startswith('--') and len(option) > 2 and
+             any(full.startswith(option) for full in ('--pgdata', '--no-sync'))))
+
+if any(prohibited(v) for v in args):
+    p.error('initdb arguments must not override the directory or disable syncing')
+for name in ('initdb', 'pg_controldata', 'pg_raft_init_history'):
+    if not os.access(bin_dir / name, os.X_OK):
+        p.error(f'missing executable: {bin_dir / name}')
+# Claim even an empty directory exclusively. Persist its parent before
+# creating identity inside it; retain partial output on every failure.
+data.mkdir(mode=0o700, exist_ok=False)
+claimed = data.stat()
+fd = os.open(data.parent, os.O_RDONLY | os.O_DIRECTORY)
+try:
+    os.fsync(fd)
+finally:
+    os.close(fd)
+subprocess.run([str(bin_dir / 'initdb'), '-D', str(data), *args], check=True)
+actual = data.lstat()
+if data.is_symlink() or (actual.st_dev, actual.st_ino) != (claimed.st_dev, claimed.st_ino):
+    raise SystemExit('data directory identity changed during initdb; refusing history creation')
+result = subprocess.run([str(bin_dir / 'pg_controldata'), str(data)],
+                        env=dict(os.environ, LC_ALL='C'), text=True,
+                        stdout=subprocess.PIPE, check=True)
+match = re.search(r'^Database system identifier:\s*(\d+)\s*$', result.stdout, re.M)
+if not match:
+    raise SystemExit('pg_controldata did not return a system identifier; directory retained')
+subprocess.run([str(bin_dir / 'pg_raft_init_history'), str(data), match[1],
+                str(a.node_id), str(uuid.UUID(a.cluster_uuid)),
+                a.bootstrap_voters], check=True)
+print(f'Initialized node {a.node_id} history, cluster identity, and local replica incarnation ledger in {data}; '
+      'cluster membership is not granted.')

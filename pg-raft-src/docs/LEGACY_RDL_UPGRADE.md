@@ -1,0 +1,43 @@
+# 旧 Raft 组的离线证据审计与升级边界
+
+`raft_legacy_evidence.py` 是只读审计工具，**不是导入器**。当前不支持把缺少独立日志的旧 PGDATA 原地升级为 RDL v3。它不会创建、删除或修改 `pg_raft_durable_log.*`、hardstate、节点身份或 SQL 表，也没有 `--force` 选项。即使所有可见行一致，审计结果仍为 `refused`。
+
+原因是旧的 `partdist.raft_log` 行写在 PostgreSQL 业务事务中。旧 leader 可能在行尚未提交时将本地日志计入多数派；之后 `ROLLBACK PREPARED` 会移除这行。hardstate 只有任期、投票和进度，不保存这些日志条目。SQL 中看到连续的索引，不能排除历史上已确认但被回滚的条目，也不能证明某次 `OP_CONFIG` 已由对应旧、新多数派提交。按 SQL 行补造 RDL 会制造无法验证的共识历史。
+
+## 只读审计步骤
+
+以下命令只用于**一个专用临时容器里的隔离副本**；不在现有运行节点上执行。先在容器中新建测试目录，复制待分析的 PGDATA 并保持原数据不变。隔离副本必须处于已干净关闭状态，不能留有 `postmaster.pid`。SQL 导出需要单独启动该隔离副本，明确设置 `pg_raft.raft_enabled=off`，只通过容器内 Unix socket 连接，不接入旧集群网络；导出后再次干净关闭。请为每个节点、每个组分别导出。`pg_controldata` 和 `psql` 使用与副本匹配的 PostgreSQL 版本，SQL 用户需能查询 `pg_control_system()`、`pg_prepared_xacts`、`partdist.raft_log`、ParWAL 函数及 Citus 本地组信息。
+
+在隔离副本运行且 Raft 已关闭时：
+
+```sh
+python3 /source/pg-raft-src/tools/raft_legacy_evidence.py capture-sql \
+  --group-id 123456 --psql /usr/local/pgsql/bin/psql \
+  --conninfo 'host=/work/legacy-socket dbname=postgres user=postgres' \
+  --output /work/legacy-evidence/node1-g123456.json
+```
+
+在**所有**隔离副本再次干净关闭后：
+
+```sh
+python3 /source/pg-raft-src/tools/raft_legacy_evidence.py audit \
+  --group-id 123456 --pg-controldata /usr/local/pgsql/bin/pg_controldata \
+  --node 1 /work/legacy-node1 /work/legacy-evidence/node1-g123456.json \
+  --node 2 /work/legacy-node2 /work/legacy-evidence/node2-g123456.json \
+  --node 3 /work/legacy-node3 /work/legacy-evidence/node3-g123456.json \
+  --report /work/legacy-evidence/group-123456-audit.json
+```
+
+`capture-sql` 成功返回 `0`，写入一个新证据文件并打印其 SHA-256；若证据文件已存在，拒绝覆盖。`audit` 返回 `1` 表示完成检查且**拒绝导入**，包括所有可见检查均通过的情形；返回 `2` 表示命令或报告写入失败。输出 `errors` 逐项指出身份缺失、硬状态缺失/不一致、ParWAL 缺字节、索引空洞、未决事务、节点间不一致等首个节点级阻断点。报告只能写在 PGDATA 外。SQL 证据是事务可见投影；其哈希用于保留和比较证据，不能替代原始共识日志的可信来源。
+
+审计检查：干净关闭与无 `postmaster.pid`；`pg_controldata` 系统标识；节点身份文件的 UUID、节点号、引导投票成员及校验和；节点历史索引链、组见证文件及 hardstate 的格式/游标；SQL 日志从 base 后连续，term 单调，已提交标记与 hardstate 一致；每条 `OP_PARWAL` 的原始数据字节、长度、LSN、资源管理器、标记、gxid 与描述符一致且不超过报告的刷盘位置；无 prepared 事务或未决 DTX；提供的节点可见前缀一致。控制组压缩基点还须有相同 index/term 的 SQL 快照。以上是必要条件，**均不构成原始多数派确认或快照状态机的完整证明**。
+
+## 受控导入仍缺少的证明和接口
+
+真正导入前，必须离线取得与全部旧组成员共同身份相符、来源可验证的原始持久日志或等价共识证据，能覆盖已确认的尾部和每次合法截断；取得初始配置、历次**已提交**的配置切换及各次旧/新多数派依据；证实快照和数据组物理基线对应已提交位置、ParWAL 字节与应用进度。单纯的 `partdist.raft_group.members`、SQL `OP_CONFIG` 行、SQL 快照或操作员自报证书都不够。
+
+还需要独立的旧集群身份登记流程：从多个节点和原始引导记录核对共同 cluster UUID、gid 的全局世代及旧节点围栏。现有 `pg_raft_initdb` 只服务全新目录，不能用它补建旧 PGDATA 身份。已有身份文件若缺失/损坏也不能用新初始化代替单组件备份修复。节点克隆和整目录回滚仍是当前未支持边界。
+
+待上述证据和登记接口成立时，导入器应从**已提交**快照配置导出 `RaftMembershipConfig`，用 `raft_membership_encode_snapshot`/`raft_control_snapshot_encode` 编码。控制组日志继续使用 RDL v3，数据组必须使用 RDL v4，并额外绑定经核验的本地节点号及副本世代；旧数据组 v3 文件不能直接按 v4 打开或覆盖。对每一条保留日志，必须从独立原始记录还原准确的 `RLE1` 命令与 ParWAL 原始字节，再按顺序 `rdl_append`、`rdl_commit`；hardstate 的 term/vote/commit/applied/base 必须逐项交叉校验，导入后的 journal 需要关闭重开校验后才能使旧组参与选举。若任何来源或多数派证据不足，保持旧目录封存，另行建立**新集群/新组**并从经过验证的业务数据重新供给副本；旧节点必须被围栏，不能以原身份回归。
+
+独立编解码的 CRC 仅校验格式和传输损坏，不证明配置曾获多数派提交。现阶段没有可从旧版本自动取得上述原始证明的接口，因此没有可安全执行的原地导入命令，也不能把本审计工具称为升级成功。

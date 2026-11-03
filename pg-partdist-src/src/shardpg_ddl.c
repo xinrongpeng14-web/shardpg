@@ -8,15 +8,16 @@
  *   内核补丁 0016 把 SHARD KEY 子句解析成命名空间 "shardpg" 的 reloption
  *   （shardpg.column / shards / replicas / colocate）。这里在 Citus 之前截下：
  *
- *     事务 1：去掉 shardpg.* 选项照常建表 → create_distributed_table
+ *     事务 1：去掉 shardpg.* 选项照常建表 → 安装写入围栏 →
+ *             create_distributed_table → 持久化每片固定分配请求号
  *             （citus.shard_replication_factor=1：副本由 Raft 管，Citus 只放一份）
  *     提交   ：worker 要看得见新分片才能建组、供副本
- *     事务 2：partdist.shardpg_onboard() —— 建 Raft 组、选主、供副本、打标
- *     提交
+ *     事务 2：按同一请求号查询/续做已提交分配与无投票基线准备；
+ *             成员切换与路由仍须经后续受控协议
  *
  *   语句内提交的做法与 VACUUM 相同（PreventInTransactionBlock + 自管事务）：
- *   不能在事务块里执行，所以用户在这条语句返回之前写不进数据，
- *   "打标必须先于写入"的约束自然成立。事务 2 失败时把刚建的表连同分片删掉再报错。
+ *   不能在事务块里执行。第一次提交后即使远端结果未知也保留表、围栏和
+ *   操作号，不能以 DROP 回滚已经持久化的控制分配或物理基线。
  *
  * 二、DROP TABLE 分片表
  *
@@ -39,11 +40,15 @@
 #include "postgres.h"
 
 #include "access/xact.h"
+#include "access/table.h"
+#include "access/tableam.h"
+#include "catalog/index.h"
 #include "catalog/namespace.h"
 #include "catalog/pg_class.h"
 #include "catalog/pg_namespace.h"
 #include "commands/extension.h"
 #include "executor/spi.h"
+#include "executor/tuptable.h"
 #include "lib/stringinfo.h"
 #include "miscadmin.h"
 #include "nodes/makefuncs.h"
@@ -55,8 +60,11 @@
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
 #include "utils/snapmgr.h"
+#include "utils/uuid.h"
 
 #include "shardpg_ddl.h"
+#include "dtx_coordinator.h"
+#include "partwal_sync.h"
 #include "tso.h"
 
 int			shardpg_shard_count = 0;		/* 0 = 等于 worker 数 */
@@ -96,7 +104,6 @@ ShardpgDdlDefineGucs(void)
 							 true,
 							 PGC_USERSET, 0,
 							 NULL, ShardpgAutoGlobalTxnAssign, NULL);
-	MarkGUCPrefixReserved("shardpg");
 }
 
 /* ---------------------------------------------------------------- 工具 */
@@ -144,6 +151,232 @@ is_coordinator(MemoryContext cxt)
 	char	   *v = spi_value("SELECT pg_catalog.citus_is_coordinator()", cxt);
 
 	return v != NULL && strcmp(v, "t") == 0;
+}
+
+/* A pending empty Citus table carries CHECK(false), but ALTER/DROP CONSTRAINT
+ * or TRUNCATE can bypass that row-write fence. Reject explicit utility
+ * changes before Citus rewrites them. This guard is advisory for direct
+ * physical-shard access on a worker; data-group admission remains gated. */
+static bool
+shardpg_has_onboarding_journal(void)
+{
+	Oid			namespace = get_namespace_oid("partdist", true);
+
+	return OidIsValid(namespace) &&
+		OidIsValid(get_relname_relid("shardpg_onboarding_operation", namespace));
+}
+
+/* Scan the extension-owned journal directly. ProcessUtility hooks run as the
+ * caller, who need not have SELECT or schema USAGE on partdist. A fixed SPI
+ * SELECT would fail with permission denied before it could protect the table. */
+static char *
+shardpg_pending_match(Oid target, const char *schema, bool any)
+{
+	Oid			namespace = get_namespace_oid("partdist", true);
+	Oid			journal_oid;
+	Oid			index_parent = InvalidOid;
+	Relation	journal;
+	TableScanDesc scan;
+	TupleTableSlot *slot;
+	AttrNumber	a_oid, a_schema, a_operation;
+	char	   *pending = NULL;
+
+	if (!OidIsValid(namespace) ||
+		!OidIsValid(journal_oid = get_relname_relid("shardpg_onboarding_operation",
+											   namespace)))
+		return NULL;
+	if (OidIsValid(target))
+		index_parent = IndexGetRelation(target, true);
+	journal = table_open(journal_oid, AccessShareLock);
+	a_oid = get_attnum(journal_oid, "table_oid");
+	a_schema = get_attnum(journal_oid, "table_schema");
+	a_operation = get_attnum(journal_oid, "operation_id");
+	if (a_oid == InvalidAttrNumber || a_schema == InvalidAttrNumber ||
+		a_operation == InvalidAttrNumber)
+		ereport(ERROR,
+				(errcode(ERRCODE_DATA_CORRUPTED),
+				 errmsg("SHARD KEY onboarding journal schema is incomplete")));
+	scan = table_beginscan(journal, GetLatestSnapshot(), 0, NULL);
+	slot = table_slot_create(journal, NULL);
+	while (table_scan_getnextslot(scan, ForwardScanDirection, slot))
+	{
+		Datum		value;
+		bool		isnull;
+		bool		matches = any;
+
+		if (OidIsValid(target))
+		{
+			Oid table_oid;
+
+			value = slot_getattr(slot, a_oid, &isnull);
+			table_oid = isnull ? InvalidOid : DatumGetObjectId(value);
+			matches |= table_oid == target || table_oid == index_parent;
+		}
+		if (schema != NULL)
+		{
+			value = slot_getattr(slot, a_schema, &isnull);
+			matches |= !isnull && strcmp(NameStr(*DatumGetName(value)), schema) == 0;
+		}
+		if (matches)
+		{
+			value = slot_getattr(slot, a_operation, &isnull);
+			if (!isnull)
+				pending = DatumGetCString(DirectFunctionCall1(uuid_out, value));
+			break;
+		}
+	}
+	ExecDropSingleTupleTableSlot(slot);
+	table_endscan(scan);
+	table_close(journal, AccessShareLock);
+	return pending;
+}
+
+static char *
+shardpg_pending_for_relation(RangeVar *rv, MemoryContext cxt)
+{
+	Oid			relid;
+	(void) cxt;
+
+	if (rv == NULL)
+		return NULL;
+	relid = RangeVarGetRelid(rv, NoLock, true);
+	if (!OidIsValid(relid))
+		return NULL;
+	return shardpg_pending_match(relid, NULL, false);
+}
+
+static char *
+shardpg_pending_for_schema(const char *schema, MemoryContext cxt)
+{
+	(void) cxt;
+
+	if (schema == NULL)
+		return NULL;
+	return shardpg_pending_match(InvalidOid, schema, false);
+}
+
+static char *
+shardpg_pending_any(MemoryContext cxt)
+{
+	(void) cxt;
+	return shardpg_pending_match(InvalidOid, NULL, true);
+}
+
+static void
+shardpg_guard_pending_utility(Node *stmt, MemoryContext cxt)
+{
+	RangeVar   *rv = NULL;
+	List	   *relations = NIL;
+	ListCell   *lc;
+	char	   *pending = NULL;
+
+	if (!shardpg_has_onboarding_journal())
+		return;
+	if (IsA(stmt, AlterTableStmt))
+		rv = ((AlterTableStmt *) stmt)->relation;
+	else if (IsA(stmt, IndexStmt))
+		rv = ((IndexStmt *) stmt)->relation;
+	else if (IsA(stmt, ReindexStmt))
+	{
+		rv = ((ReindexStmt *) stmt)->relation;
+		if (rv == NULL)
+			pending = shardpg_pending_any(cxt);
+	}
+	else if (IsA(stmt, ClusterStmt))
+	{
+		rv = ((ClusterStmt *) stmt)->relation;
+		if (rv == NULL)
+			pending = shardpg_pending_any(cxt);
+	}
+	else if (IsA(stmt, VacuumStmt))
+	{
+		VacuumStmt *vacuum = (VacuumStmt *) stmt;
+
+		foreach(lc, vacuum->options)
+		{
+			DefElem *option = (DefElem *) lfirst(lc);
+
+			if (strcmp(option->defname, "full") == 0)
+			{
+			pending = shardpg_pending_any(cxt);
+				break;
+			}
+		}
+	}
+	else if (IsA(stmt, RenameStmt))
+		rv = ((RenameStmt *) stmt)->relation;
+	else if (IsA(stmt, AlterObjectSchemaStmt))
+		rv = ((AlterObjectSchemaStmt *) stmt)->relation;
+	else if (IsA(stmt, TruncateStmt))
+	{
+		TruncateStmt *truncate = (TruncateStmt *) stmt;
+
+		relations = truncate->relations;
+		if (truncate->behavior == DROP_CASCADE)
+			pending = shardpg_pending_any(cxt);
+	}
+	else if (IsA(stmt, DropStmt))
+	{
+		DropStmt   *drop = (DropStmt *) stmt;
+
+		/* Dependency-driven deletion can reach a pending table even when
+		 * the named object is a schema, extension or referenced table. */
+		if (drop->behavior == DROP_CASCADE)
+			pending = shardpg_pending_any(cxt);
+		if (pending == NULL && (drop->removeType == OBJECT_INDEX ||
+							   drop->removeType == OBJECT_TABLE))
+		{
+			foreach(lc, drop->objects)
+			{
+				RangeVar *index = makeRangeVarFromNameList((List *) lfirst(lc));
+
+				pending = shardpg_pending_for_relation(index, cxt);
+				if (pending != NULL)
+					break;
+			}
+		}
+		else if (pending == NULL && drop->removeType == OBJECT_SCHEMA)
+		{
+			foreach(lc, drop->objects)
+			{
+				Node *object = (Node *) lfirst(lc);
+				List *names;
+
+				/* PostgreSQL represents a schema name as a String;
+				 * relation names use a List of qualified name parts. */
+				if (IsA(object, String))
+				{
+					pending = shardpg_pending_for_schema(strVal(object), cxt);
+					if (pending != NULL)
+						break;
+					continue;
+				}
+				if (!IsA(object, List))
+					continue;
+				names = (List *) object;
+				if (list_length(names) != 1 || !IsA(linitial(names), String))
+					continue;
+
+				pending = shardpg_pending_for_schema(strVal(linitial(names)), cxt);
+				if (pending != NULL)
+					break;
+			}
+		}
+	}
+	if (rv != NULL && pending == NULL)
+		pending = shardpg_pending_for_relation(rv, cxt);
+	if (pending == NULL)
+		foreach(lc, relations)
+		{
+			pending = shardpg_pending_for_relation((RangeVar *) lfirst(lc), cxt);
+			if (pending != NULL)
+				break;
+		}
+	if (pending != NULL)
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("cannot change a table with pending SHARD KEY onboarding operation %s", pending),
+				 errhint("Inspect the exact allocation and physical baseline; resume or retire the operation before changing its table or schema.")));
 }
 
 /* ---------------------------------------------------------------- 建表 */
@@ -293,6 +526,7 @@ shardpg_create(PlannedStmt *pstmt, const char *queryString,
 	Oid			relid;
 	char	   *relname;
 	char	   *v;
+	char	   *operation_id;
 	int			nworkers;
 	StringInfoData sql;
 
@@ -322,6 +556,14 @@ shardpg_create(PlannedStmt *pstmt, const char *queryString,
 	if (orig->if_not_exists &&
 		OidIsValid(RangeVarGetRelid(orig->relation, NoLock, true)))
 	{
+		Oid existing = RangeVarGetRelid(orig->relation, NoLock, false);
+
+		v = shardpg_pending_match(existing, NULL, false);
+		if (v != NULL)
+			ereport(ERROR,
+					(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+					 errmsg("SHARD KEY table still has pending onboarding operation %s", v),
+					 errhint("Inspect partdist.shardpg_onboarding_status and resume the same operation; IF NOT EXISTS does not complete replica onboarding.")));
 		extract_shard_opts(orig, &dummy, &rest);
 		stmt = copyObject(orig);
 		stmt->options = rest;
@@ -393,7 +635,44 @@ shardpg_create(PlannedStmt *pstmt, const char *queryString,
 	if (o.colocate == NULL && o.shards == 0)
 		o.shards = shardpg_shard_count > 0 ? shardpg_shard_count : nworkers;
 
+	/*
+	 * Data groups need a trusted, committed genesis followed by learner
+	 * baseline/catch-up and a committed promotion.  The former local
+	 * group-create path could wait for votes from a replica that has no
+	 * trusted history, then drop and recreate groups.  Refuse before Citus
+	 * commits even the empty schema/placement transaction.  Version 1 is
+	 * reserved for the replacement onboarding implementation, not for the
+	 * mere presence of a Raft SQL symbol.
+	 */
+	v = spi_value("SELECT pg_catalog.to_regprocedure("
+				  "'partdist.shardpg_onboarding_protocol_version()') IS NOT NULL", caller);
+	v = (v != NULL && strcmp(v, "t") == 0)
+		? spi_value("SELECT partdist.shardpg_onboarding_protocol_version()::text", caller)
+		: NULL;
+	if (v == NULL || strcmp(v, "1") != 0)
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("SHARD KEY onboarding requires trusted data-group genesis and learner promotion"),
+				 errdetail("The installed onboarding protocol version is %s; version 1 is required.",
+						v ? v : "unavailable"),
+				 errhint("Install and verify the full data-group bootstrap, learner catch-up and committed membership-change implementation before creating a SHARD KEY table.")));
+
 	/* ---- 事务 1：建表 + 分布 ---- */
+	/*
+	 * A new SHARD KEY table has no user rows or managed shard yet. Citus
+	 * creates its schema and empty placements in this first transaction.
+	 * The VACU first-shard handoff would reject those remote DDL branches
+	 * because none can name a managed shard. Keep this exception inside the
+	 * validated top-level CREATE path and only for this empty setup
+	 * transaction. SET LOCAL expires at commit_and_restart() below, before
+	 * Raft onboarding or any business transaction can begin.
+	 */
+	if (!shardpg_first_shard_coordinator || PartWALTouchedCount() != 0 ||
+		OidIsValid(RangeVarGetRelid(orig->relation, NoLock, true)))
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("SHARD KEY schema setup requires a new empty table and VACU transaction mode"),
+				 errhint("Use a standalone CREATE TABLE ... SHARD KEY statement with first-shard coordination enabled.")));
 	extract_shard_opts(orig, &dummy, &rest);
 	stmt = copyObject(orig);
 	stmt->options = rest;
@@ -406,6 +685,22 @@ shardpg_create(PlannedStmt *pstmt, const char *queryString,
 	relname = MemoryContextStrdup(caller,
 								  quote_qualified_identifier(get_namespace_name(get_rel_namespace(relid)),
 															 get_rel_name(relid)));
+	initStringInfo(&sql);
+	appendStringInfo(&sql, "SELECT EXISTS(SELECT 1 FROM %s LIMIT 1)", relname);
+	v = spi_value(sql.data, caller);
+	if (v == NULL || strcmp(v, "f") != 0 || PartWALTouchedCount() != 0)
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("new SHARD KEY table is not empty before Citus distribution"),
+				 errhint("Schema setup must not include business rows or ParWAL work.")));
+	initStringInfo(&sql);
+	appendStringInfo(&sql,
+					 "SELECT partdist.shardpg_install_onboarding_fence(%u::oid)", relid);
+	(void) spi_value(sql.data, caller);
+	if (set_config_option("shardpg.first_shard_coordinator", "off",
+						  PGC_SUSET, PGC_S_SESSION, GUC_ACTION_LOCAL,
+						  true, ERROR, false) <= 0)
+		elog(ERROR, "could not scope native Citus commit to empty SHARD KEY schema setup");
 
 	SPI_connect();
 	SPI_execute("SELECT pg_catalog.set_config('citus.shard_replication_factor', '1', true)", false, 0);
@@ -420,6 +715,14 @@ shardpg_create(PlannedStmt *pstmt, const char *queryString,
 	if (SPI_execute(sql.data, false, 0) < 0)
 		elog(ERROR, "shardpg: create_distributed_table 执行失败");
 	SPI_finish();
+	initStringInfo(&sql);
+	appendStringInfo(&sql, "SELECT EXISTS(SELECT 1 FROM %s LIMIT 1)", relname);
+	v = spi_value(sql.data, caller);
+	if (v == NULL || strcmp(v, "f") != 0 || PartWALTouchedCount() != 0)
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("SHARD KEY schema setup produced business rows or ParWAL work"),
+				 errhint("The Citus-native setup exception is only for an empty table's schema and placements.")));
 
 	initStringInfo(&sql);
 	appendStringInfo(&sql,
@@ -432,37 +735,45 @@ shardpg_create(PlannedStmt *pstmt, const char *queryString,
 	else
 		ereport(NOTICE,
 				(errmsg("分布：按 %s 哈希切成 %s 个分片", o.column, v ? v : "?")));
-
-	commit_and_restart(caller);
-
-	/* ---- 事务 2：建组、选主、供副本、打标 ---- */
 	initStringInfo(&sql);
-	appendStringInfo(&sql, "SELECT partdist.shardpg_onboard(%s::pg_catalog.regclass, %d)",
+	appendStringInfo(&sql,
+					 "SELECT partdist.shardpg_onboarding_begin(%s::pg_catalog.regclass,%d)::text",
 					 quote_literal_cstr(relname), o.replicas);
-	v = spi_value(sql.data, caller);
-	if (v != NULL && strcmp(v, "ok") == 0)
-	{
-		commit_and_restart(caller);
-		return;
-	}
+	operation_id = spi_value(sql.data, caller);
+	if (operation_id == NULL)
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("SHARD KEY onboarding operation could not be recorded before the Citus schema commit")));
 
-	/* 失败：删掉刚建的表（连同分片、已建的组），再报错 */
+	commit_and_restart(caller);
+	if (!shardpg_first_shard_coordinator)
+		elog(ERROR, "VACU first-shard coordination was not restored after SHARD KEY setup");
+
+	/* ---- 事务 2：以已提交的同一操作号续做非投票放置准备 ---- */
+	initStringInfo(&sql);
+	appendStringInfo(&sql,
+					 "SELECT partdist.shardpg_onboarding_resume(%s::pg_catalog.regclass)::text",
+					 quote_literal_cstr(relname));
+	v = spi_value(sql.data, caller);
+
+	/*
+	 * Onboarding may already have committed a control allocation, a Raft
+	 * configuration, or a remote physical baseline.  A local DROP cannot
+	 * atomically undo those facts and can make the original group ID look
+	 * reusable while an old replica is still alive.  Preserve the empty
+	 * Citus placement and its history for an exact, proof-bearing retry.
+	 */
 	commit_and_restart(caller);
 	{
-		char	   *why = v ? v : "（无返回）";
+		char	   *why = v ? v : "unknown";
 
-		initStringInfo(&sql);
-		appendStringInfo(&sql, "DROP TABLE IF EXISTS %s", relname);
-		SPI_connect();
-		SPI_execute(sql.data, false, 0);
-		SPI_finish();
-		commit_and_restart(caller);
-		(void) spi_value("SELECT partdist.shardpg_cleanup_dropped()", caller);
-		commit_and_restart(caller);
 		ereport(ERROR,
-				(errmsg("建表 %s 没有完成，已删除：%s", relname, why),
-				 errhint("看日志里 raft_replicate_table_shards_bulk / set_table_shard_mvcc 的报错；"
-						 "处理后重新执行 CREATE TABLE。")));
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("SHARD KEY table %s is awaiting replica onboarding (operation %s)",
+						 relname, operation_id),
+				 errdetail("The empty Citus placements, write fence, allocation request IDs and any durable remote results are retained. Current step: %s", why),
+				 errhint("Inspect partdist.shardpg_onboarding_status(%s::regclass) and retry partdist.shardpg_onboarding_resume with the same table; do not DROP, recreate or route business writes.",
+						 relname)));
 	}
 }
 
@@ -496,12 +807,17 @@ shardpg_drop(PlannedStmt *pstmt, const char *queryString, bool readOnlyTree,
 
 		if (!OidIsValid(relid))
 			continue;
+		v = shardpg_pending_match(relid, NULL, false);
+		if (v != NULL)
+			ereport(ERROR,
+					(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+					 errmsg("cannot DROP a table with pending SHARD KEY onboarding operation %s", v),
+					 errhint("Inspect its exact allocation and physical replica state; use a verified retirement procedure before removing the table.")));
 		appendStringInfo(&oids, "%s%u", nrel ? "," : "", relid);
 		nrel++;
 	}
 	if (nrel == 0)
 		return false;
-
 	/* 有分片在控制面登记过的表，才归 ShardPG 管 */
 	initStringInfo(&sql);
 	appendStringInfo(&sql,
@@ -570,6 +886,7 @@ ShardpgDdlIntercept(PlannedStmt *pstmt, const char *queryString,
 
 	if (stmt == NULL)
 		return false;
+	shardpg_guard_pending_utility(stmt, CurrentMemoryContext);
 
 	if (IsA(stmt, CreateStmt))
 	{

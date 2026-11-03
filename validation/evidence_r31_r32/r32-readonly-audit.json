@@ -1,0 +1,169 @@
+{
+  "source_matches": {
+    "raft/src/raft_consensus.c": true,
+    "raft/src/raft_local_incarnation.c": true,
+    "raft/sql/control_term_barrier.sql": true,
+    "partdist/src/shard_vacuum.c": true,
+    "partdist/scripts/check_pg_install_patched.sh": true
+  },
+  "nodes": {
+    "1": {
+      "vacu_prepared_identity": [
+        "on",
+        0,
+        "active"
+      ],
+      "control": [
+        "leader",
+        113,
+        113,
+        113,
+        113
+      ],
+      "membership": {
+        "phase": "stable",
+        "committed_voters": [
+          1,
+          2,
+          3
+        ],
+        "local_voter": true,
+        "membership_change_supported": false
+      }
+    },
+    "2": {
+      "vacu_prepared_identity": [
+        "on",
+        0,
+        "active"
+      ],
+      "control": [
+        "follower",
+        113,
+        113,
+        113,
+        113
+      ],
+      "membership": {
+        "phase": "stable",
+        "committed_voters": [
+          1,
+          2,
+          3
+        ],
+        "local_voter": true,
+        "membership_change_supported": false
+      }
+    },
+    "3": {
+      "vacu_prepared_identity": [
+        "on",
+        0,
+        "active"
+      ],
+      "control": [
+        "follower",
+        113,
+        113,
+        113,
+        113
+      ],
+      "membership": {
+        "phase": "stable",
+        "committed_voters": [
+          1,
+          2,
+          3
+        ],
+        "local_voter": true,
+        "membership_change_supported": false
+      }
+    },
+    "47": {
+      "vacu_prepared_identity": [
+        "on",
+        0,
+        "not_admitted"
+      ],
+      "control": [
+        "follower",
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "49": {
+      "vacu_prepared_identity": [
+        "on",
+        0,
+        "active"
+      ],
+      "control": [
+        "follower",
+        113,
+        113,
+        113,
+        113
+      ],
+      "membership": {
+        "phase": "stable",
+        "committed_voters": [
+          1,
+          2,
+          3
+        ],
+        "local_voter": false,
+        "membership_change_supported": false
+      }
+    },
+    "51": {
+      "vacu_prepared_identity": [
+        "on",
+        0,
+        "active"
+      ],
+      "control": [
+        "follower",
+        113,
+        113,
+        113,
+        113
+      ],
+      "membership": {
+        "phase": "stable",
+        "committed_voters": [
+          1,
+          2,
+          3
+        ],
+        "local_voter": false,
+        "membership_change_supported": false
+      }
+    },
+    "57": {
+      "vacu_prepared_identity": [
+        "on",
+        0,
+        "active"
+      ],
+      "control": [
+        "follower",
+        113,
+        113,
+        113,
+        113
+      ],
+      "membership": {
+        "phase": "stable",
+        "committed_voters": [
+          1,
+          2,
+          3
+        ],
+        "local_voter": false,
+        "membership_change_supported": false
+      }
+    }
+  }
+}

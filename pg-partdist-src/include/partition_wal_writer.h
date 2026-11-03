@@ -132,6 +132,13 @@ extern void WritePartWALCheckpoint(Oid partition_id,
 extern bool ReadPartWALCheckpoint(Oid partition_id,
                                   PartWALCheckpointFile *out);
 
+#ifdef SHARDPG_FAULT_TESTING
+/* Disposable-container fault build only: 0=off, 1=write, 2=file fsync,
+ * 3=directory fsync. A production build has no corresponding GUC. */
+extern int shardpg_test_partwal_checkpoint_fault;
+extern bool shardpg_test_partwal_segment_switch_sync_fail;
+#endif
+
 /*
  * GetLastWrittenPartitionLSN — scan pg_parwal/<partition_id>/ segment files
  * and return the highest partition_lsn on disk (0 if none).

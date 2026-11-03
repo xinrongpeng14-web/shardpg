@@ -1,0 +1,31 @@
+2026-11-03 06:38:55.424 UTC [288755] LOG:  server process (PID 289103) was terminated by signal 9: Killed
+2026-11-03 06:38:55.424 UTC [288755] DETAIL:  Failed process was running: SELECT pg_backend_pid()
+2026-11-03 06:38:55.427 UTC [288755] LOG:  terminating any other active server processes
+2026-11-03 06:38:55.596 UTC [289110] FATAL:  the database system is in recovery mode
+2026-11-03 06:38:55.605 UTC [288755] LOG:  all server processes terminated; reinitializing
+2026-11-03 06:38:56.399 UTC [289113] LOG:  database system was interrupted; last known up at 2026-11-03 06:37:30 UTC
+2026-11-03 06:38:56.575 UTC [289116] FATAL:  the database system is in recovery mode
+2026-11-03 06:38:57.323 UTC [289121] FATAL:  the database system is in recovery mode
+2026-11-03 06:38:57.336 UTC [289122] FATAL:  the database system is in recovery mode
+2026-11-03 06:38:57.678 UTC [289113] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-11-03 06:38:57.684 UTC [289113] LOG:  redo starts at 0/455F9B8
+2026-11-03 06:38:57.685 UTC [289113] LOG:  invalid record length at 0/4570E68: expected at least 24, got 0
+2026-11-03 06:38:57.685 UTC [289113] LOG:  redo done at 0/4570E38 system usage: CPU: user: 0.00 s, system: 0.00 s, elapsed: 0.00 s
+2026-11-03 06:38:57.840 UTC [289114] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-11-03 06:38:57.883 UTC [289124] FATAL:  the database system is not yet accepting connections
+2026-11-03 06:38:57.883 UTC [289124] DETAIL:  Consistent recovery state has not been yet reached.
+2026-11-03 06:38:57.893 UTC [289114] LOG:  checkpoint complete: wrote 6 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.015 s, sync=0.017 s, total=0.058 s; sync files=4, longest=0.014 s, average=0.005 s; distance=69 kB, estimate=69 kB; lsn=0/4570E68, redo lsn=0/4570E68
+2026-11-03 06:38:57.933 UTC [289125] FATAL:  the database system is not yet accepting connections
+2026-11-03 06:38:57.933 UTC [289125] DETAIL:  Consistent recovery state has not been yet reached.
+2026-11-03 06:38:58.079 UTC [288755] LOG:  database system is ready to accept connections
+2026-11-03 06:38:58.094 UTC [289132] LOG:  pg_partdist replay launcher 启动（池上限 1 worker）
+2026-11-03 06:38:58.152 UTC [289130] LOG:  pg_raft: topology monitor started (node_id=2, raft=on)
+2026-11-03 06:38:58.337 UTC [289129] LOG:  pg_raft: maintenance worker started (node_id=2)
+2026-11-03 06:38:58.423 UTC [289137] LOG:  starting maintenance daemon on database 5 user 10
+2026-11-03 06:38:58.423 UTC [289137] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-03 06:38:59.571 UTC [289138] ERROR:  canceling statement due to lock timeout
+2026-11-03 06:38:59.571 UTC [289138] STATEMENT:  SELECT commit_index,last_applied FROM partdist.pg_raft_group_status() WHERE group_id=0 AND state NOT IN ('hardstate_error','identity_unavailable','membership_unavailable')
+2026-11-03 06:38:59.933 UTC [289140] LOG:  pg_raft: 创建 Raft 组 102010（槽位 1）
+2026-11-03 06:38:59.933 UTC [289140] STATEMENT:  SELECT partdist.pg_raft_restore_local_replicas()
+2026-11-03 06:39:00.127 UTC [289140] LOG:  pg_raft: 创建 Raft 组 102012（槽位 2）
+2026-11-03 06:39:00.127 UTC [289140] STATEMENT:  SELECT partdist.pg_raft_restore_local_replicas()

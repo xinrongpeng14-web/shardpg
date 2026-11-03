@@ -1,0 +1,108 @@
+#ifndef RAFT_LOCAL_INCARNATION_H
+#define RAFT_LOCAL_INCARNATION_H
+
+#include <stdint.h>
+#include <stddef.h>
+
+/*
+ * A node-local, durable history of each replica's incarnation. The caller
+ * must verify a committed cluster allocation/member change and the local
+ * physical baseline before activating a replica. Nothing in this file grants
+ * voting rights or authorizes retirement by itself.
+ *
+ * These three files are created only by pg_raft_initdb for a NEW PGDATA:
+ * pg_raft_local_incarnation.lock, .history, .witness. Runtime never creates a
+ * missing component. Partial loss/corruption therefore fails closed.
+ */
+#define RLI_UUID_LEN 16
+#define RLI_STATE_ACTIVE 1U
+#define RLI_STATE_RETIRED 2U
+#define RLI_STATE_STAGING 3U
+
+typedef struct RliIdentity
+{
+    uint64_t system_identifier;
+    uint32_t node_id;
+    unsigned char cluster_uuid[RLI_UUID_LEN];
+} RliIdentity;
+
+typedef struct RliRecord
+{
+    uint64_t group_id;
+    uint64_t group_generation;
+    uint64_t local_incarnation;
+    uint64_t sequence;
+    uint64_t authorization_group_id;
+    uint64_t authorization_index;
+    uint64_t authorization_term;
+    uint32_t state;
+    unsigned char request_id[RLI_UUID_LEN];
+} RliRecord;
+
+/* Refuse any preexisting component; intended exclusively for new initdb. */
+int rli_create(const char *directory, const RliIdentity *identity);
+
+/* Return 1 if present, 0 if never used, -1 if identity/history is untrusted. */
+int rli_get(const char *directory, const RliIdentity *identity,
+            uint64_t group_id, RliRecord *out);
+
+/* Runtime reader: shared nonblocking lock, with the same complete history
+ * validation and controlled witness catch-up. EAGAIN means a concurrent
+ * transition, not corruption. Output is untouched on absent/error. */
+int rli_try_get(const char *directory, const RliIdentity *identity,
+                uint64_t group_id, RliRecord *out);
+
+/* Verify the entire node-local store without inventing a group ID. This may
+ * finish a previously fsynced history replacement by advancing an older,
+ * matching witness. Missing/corrupt/foreign components return -1. */
+int rli_validate_store(const char *directory, const RliIdentity *identity);
+
+/* Latest record for every historical group, sorted by group ID, from one
+ * validated store image. Includes STAGING and RETIRED records; neither may
+ * be silently rediscovered as ACTIVE. Caller frees *records with free().
+ * On failure outputs remain NULL/0. Lock contention returns EAGAIN. */
+int rli_list(const char *directory, const RliIdentity *identity,
+             RliRecord **records, size_t *count);
+
+/*
+ * Durable, idempotent local transition. expected_incarnation is 0 for first
+ * activation, and the currently known incarnation for retirement/rejoin.
+ * A retry with the same request ID and authorization returns the same record.
+ * A distinct or stale request cannot silently reuse a local incarnation.
+ * A learner's STAGING state never grants a vote; STAGING -> ACTIVE requires
+ * a separate request after the caller verifies durable baseline/catchup.
+ */
+int rli_transition(const char *directory, const RliIdentity *identity,
+                   uint64_t group_id, uint64_t group_generation,
+                   uint64_t expected_incarnation, uint32_t new_state,
+                   uint64_t authorization_group_id,
+                   uint64_t authorization_index, uint64_t authorization_term,
+                   const unsigned char request_id[RLI_UUID_LEN],
+                   RliRecord *out);
+
+/* Same durable transition, but never wait on an OS record lock while a
+ * PostgreSQL backend might hold other locks or need to process cancellation.
+ * EAGAIN before acquiring the lock makes no transition; retry the same UUID. */
+int rli_try_transition(const char *directory, const RliIdentity *identity,
+                       uint64_t group_id, uint64_t group_generation,
+                       uint64_t expected_incarnation, uint32_t new_state,
+                       uint64_t authorization_group_id,
+                       uint64_t authorization_index, uint64_t authorization_term,
+                       const unsigned char request_id[RLI_UUID_LEN],
+                       RliRecord *out);
+
+/* Return 1 only for an exact, currently active incarnation; 0 for mismatch. */
+int rli_validate_active(const char *directory, const RliIdentity *identity,
+                        uint64_t group_id, uint64_t group_generation,
+                        uint64_t local_incarnation);
+
+/* Offline exact-backup repair for one missing/corrupt component. Both node
+ * and backup must be stopped; the other two target components must match the
+ * validated backup byte-for-byte. Never synthesizes lost incarnation history.
+ * component is exactly "lock", "history", or "witness". */
+int rli_restore_one_component(const char *directory,
+                              const char *backup_directory,
+                              const RliIdentity *identity,
+                              const char *component);
+
+#endif

@@ -29,6 +29,7 @@
 #include "partition_wal.h"
 #include "partition_wal_header.h"
 #include "partition_wal_writer.h"
+#include "partwal_conflict.h"
 #include "partwal_sync.h"
 #include "metadata_cache.h"
 #include "demux_worker.h"
@@ -61,6 +62,7 @@
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
 #include "utils/pg_lsn.h"
+#include "utils/acl.h"
 #include "utils/rel.h"
 #include "utils/tuplestore.h"
 
@@ -121,22 +123,47 @@ void
 InitPartitionWALDirectory(Oid partition_id)
 {
     char path[MAXPGPATH];
+    char root[MAXPGPATH];
+    bool root_created = false;
+    bool part_created = false;
 
     /* Create pg_parwal/ root (ignore EEXIST) */
-    snprintf(path, MAXPGPATH, "%s/%s", DataDir, PARTITION_WAL_DIR);
-    if (MakePGDirectory(path) < 0 && errno != EEXIST)
+    snprintf(root, MAXPGPATH, "%s/%s", DataDir, PARTITION_WAL_DIR);
+    if (MakePGDirectory(root) == 0)
+        root_created = true;
+    else if (errno != EEXIST)
         ereport(ERROR,
                 (errcode_for_file_access(),
-                 errmsg("could not create directory \"%s\": %m", path)));
+                 errmsg("could not create directory \"%s\": %m", root)));
+
+    if (root_created)
+    {
+        if (fsync_fname_ext(root, true, false, ERROR) != 0 ||
+            fsync_fname_ext(DataDir, true, false, ERROR) != 0)
+            ereport(ERROR,
+                    (errcode_for_file_access(),
+                     errmsg("could not durably create partition WAL root directory: %m")));
+    }
 
     /* Create pg_parwal/<partition_id>/ */
     snprintf(path, MAXPGPATH, "%s/%s/%u",
              DataDir, PARTITION_WAL_DIR, partition_id);
-    if (MakePGDirectory(path) < 0 && errno != EEXIST)
+    if (MakePGDirectory(path) == 0)
+        part_created = true;
+    else if (errno != EEXIST)
         ereport(ERROR,
                 (errcode_for_file_access(),
                  errmsg("could not create partition WAL directory \"%s\": %m",
                         path)));
+    if (part_created)
+    {
+        if (fsync_fname_ext(path, true, false, ERROR) != 0 ||
+            fsync_fname_ext(root, true, false, ERROR) != 0)
+            ereport(ERROR,
+                    (errcode_for_file_access(),
+                     errmsg("could not durably create partition WAL directory \"%s\": %m",
+                            path)));
+    }
 }
 
 static RelFileNumber GetRelFileNumberSafe(Oid relid);
@@ -251,6 +278,10 @@ CleanupPartitionWAL(Oid partition_id, XLogRecPtr keepPtr)
     char           dirpath[MAXPGPATH];
     DIR           *dir;
     struct dirent *de;
+
+    /* A pending Raft conflict may need the old physical prefix for exact
+     * RDL repair. Retention cleanup cannot race that reconciliation. */
+    PartWALConflictEnsureAppendAllowed(partition_id);
 
     snprintf(dirpath, MAXPGPATH, "%s/%s/%u",
              DataDir, PARTITION_WAL_DIR, partition_id);
@@ -661,7 +692,22 @@ pg_partdist_cleanup_partition_wal(PG_FUNCTION_ARGS)
 {
     Oid        partition_id = PG_GETARG_OID(0);
     XLogRecPtr keep_ptr     = PG_GETARG_LSN(1);
-    CleanupPartitionWAL(partition_id, keep_ptr);
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                        errmsg("partition WAL cleanup requires superuser")));
+    if (PartWALCtl == NULL || PartWALCtl->lock == NULL)
+        ereport(ERROR, (errmsg("partition WAL cleanup lock unavailable")));
+    LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+    PG_TRY();
+    {
+        CleanupPartitionWAL(partition_id, keep_ptr);
+    }
+    PG_FINALLY();
+    {
+        LWLockRelease(PartWALCtl->lock);
+    }
+    PG_END_TRY();
     PG_RETURN_VOID();
 }
 
@@ -678,22 +724,38 @@ pg_partdist_alloc_partition_lsn(PG_FUNCTION_ARGS)
     PartWALCheckpointFile chk;
     uint64                next_lsn;
 
-    if (ReadPartWALCheckpoint(partition_id, &chk))
-        next_lsn = chk.last_part_lsn + 1;
-    else
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                        errmsg("partition WAL position allocation requires superuser")));
+    if (PartWALCtl == NULL || PartWALCtl->lock == NULL)
+        ereport(ERROR, (errmsg("partition WAL allocation lock unavailable")));
+    LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+    PG_TRY();
     {
-        memset(&chk, 0, sizeof(chk));
-        next_lsn = 1;
+        PartWALConflictEnsureAppendAllowed(partition_id);
+
+        if (ReadPartWALCheckpoint(partition_id, &chk))
+            next_lsn = chk.last_part_lsn + 1;
+        else
+        {
+            memset(&chk, 0, sizeof(chk));
+            next_lsn = 1;
+        }
+
+        /* Ensure directory exists before writing checkpoint */
+        InitPartitionWALDirectory(partition_id);
+
+        /* Persist the incremented counter */
+        WritePartWALCheckpoint(partition_id,
+                               (RelFileNumber) partition_id,
+                               chk.last_wal_lsn,
+                               next_lsn);
     }
-
-    /* Ensure directory exists before writing checkpoint */
-    InitPartitionWALDirectory(partition_id);
-
-    /* Persist the incremented counter */
-    WritePartWALCheckpoint(partition_id,
-                           (RelFileNumber) partition_id,
-                           chk.last_wal_lsn,
-                           next_lsn);
+    PG_FINALLY();
+    {
+        LWLockRelease(PartWALCtl->lock);
+    }
+    PG_END_TRY();
 
     PG_RETURN_INT64((int64) next_lsn);
 }

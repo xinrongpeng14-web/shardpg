@@ -1,0 +1,568 @@
+{
+  "scope": "known disposable fixture only; not an old-data upgrade proof",
+  "steps": [],
+  "identities_before": {
+    "1": [
+      "1",
+      "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "1,2,3",
+      "7703647012090128673"
+    ],
+    "2": [
+      "2",
+      "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "1,2,3",
+      "7703647070037064057"
+    ],
+    "3": [
+      "3",
+      "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "1,2,3",
+      "7703647113010010516"
+    ],
+    "47": [
+      "47",
+      "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "1,2,3",
+      "7703653417874925446"
+    ],
+    "49": [
+      "49",
+      "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "1,2,3",
+      "7703663248650136432"
+    ],
+    "51": [
+      "51",
+      "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "1,2,3",
+      "7703775174982876909"
+    ],
+    "57": [
+      "57",
+      "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "1,2,3",
+      "7703796048602213863"
+    ]
+  },
+  "resumes": "strict-v8-r28; local extension SQL installation only",
+  "vacu_gucs": {
+    "1": [
+      "on",
+      "30s"
+    ],
+    "2": [
+      "on",
+      "30s"
+    ],
+    "3": [
+      "on",
+      "30s"
+    ],
+    "47": [
+      "on",
+      "30s"
+    ],
+    "49": [
+      "on",
+      "30s"
+    ],
+    "51": [
+      "on",
+      "30s"
+    ],
+    "57": [
+      "on",
+      "30s"
+    ]
+  },
+  "service_probes": {
+    "1": {
+      "ok": true,
+      "port": 18732,
+      "stage": "service_self_identity",
+      "reason": "ok",
+      "node_id": 1,
+      "uses_server_credentials": true
+    },
+    "2": {
+      "ok": true,
+      "port": 18733,
+      "stage": "service_self_identity",
+      "reason": "ok",
+      "node_id": 2,
+      "uses_server_credentials": true
+    },
+    "3": {
+      "ok": true,
+      "port": 18734,
+      "stage": "service_self_identity",
+      "reason": "ok",
+      "node_id": 3,
+      "uses_server_credentials": true
+    },
+    "47": {
+      "ok": true,
+      "port": 18747,
+      "stage": "service_self_identity",
+      "reason": "ok",
+      "node_id": 47,
+      "uses_server_credentials": true
+    },
+    "49": {
+      "ok": true,
+      "port": 18749,
+      "stage": "service_self_identity",
+      "reason": "ok",
+      "node_id": 49,
+      "uses_server_credentials": true
+    },
+    "51": {
+      "ok": true,
+      "port": 18751,
+      "stage": "service_self_identity",
+      "reason": "ok",
+      "node_id": 51,
+      "uses_server_credentials": true
+    },
+    "57": {
+      "ok": true,
+      "port": 18757,
+      "stage": "service_self_identity",
+      "reason": "ok",
+      "node_id": 57,
+      "uses_server_credentials": true
+    }
+  },
+  "persisted_identities": {
+    "1": {
+      "state": "active",
+      "genesis": [
+        {
+          "node_id": 1,
+          "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+          "system_identifier": "7703647012090128673"
+        },
+        {
+          "node_id": 2,
+          "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+          "system_identifier": "7703647070037064057"
+        },
+        {
+          "node_id": 3,
+          "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+          "system_identifier": "7703647113010010516"
+        }
+      ],
+      "node_id": 1,
+      "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "system_identifier": "7703647012090128673"
+    },
+    "2": {
+      "state": "active",
+      "genesis": [
+        {
+          "node_id": 1,
+          "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+          "system_identifier": "7703647012090128673"
+        },
+        {
+          "node_id": 2,
+          "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+          "system_identifier": "7703647070037064057"
+        },
+        {
+          "node_id": 3,
+          "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+          "system_identifier": "7703647113010010516"
+        }
+      ],
+      "node_id": 2,
+      "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "system_identifier": "7703647070037064057"
+    },
+    "3": {
+      "state": "active",
+      "genesis": [
+        {
+          "node_id": 1,
+          "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+          "system_identifier": "7703647012090128673"
+        },
+        {
+          "node_id": 2,
+          "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+          "system_identifier": "7703647070037064057"
+        },
+        {
+          "node_id": 3,
+          "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+          "system_identifier": "7703647113010010516"
+        }
+      ],
+      "node_id": 3,
+      "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "system_identifier": "7703647113010010516"
+    },
+    "47": {
+      "state": "not_admitted",
+      "genesis": [
+        {
+          "node_id": 1,
+          "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+          "system_identifier": "7703647012090128673"
+        },
+        {
+          "node_id": 2,
+          "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+          "system_identifier": "7703647070037064057"
+        },
+        {
+          "node_id": 3,
+          "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+          "system_identifier": "7703647113010010516"
+        }
+      ],
+      "node_id": 47,
+      "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "system_identifier": "7703653417874925446"
+    },
+    "49": {
+      "state": "active",
+      "genesis": [
+        {
+          "node_id": 1,
+          "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+          "system_identifier": "7703647012090128673"
+        },
+        {
+          "node_id": 2,
+          "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+          "system_identifier": "7703647070037064057"
+        },
+        {
+          "node_id": 3,
+          "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+          "system_identifier": "7703647113010010516"
+        }
+      ],
+      "node_id": 49,
+      "incarnation": "41a9f045-2f7e-4ab4-82a6-4d7bf48689ef",
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "system_identifier": "7703663248650136432"
+    },
+    "51": {
+      "state": "active",
+      "genesis": [
+        {
+          "node_id": 1,
+          "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+          "system_identifier": "7703647012090128673"
+        },
+        {
+          "node_id": 2,
+          "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+          "system_identifier": "7703647070037064057"
+        },
+        {
+          "node_id": 3,
+          "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+          "system_identifier": "7703647113010010516"
+        }
+      ],
+      "node_id": 51,
+      "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "system_identifier": "7703775174982876909"
+    },
+    "57": {
+      "state": "active",
+      "genesis": [
+        {
+          "node_id": 1,
+          "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+          "system_identifier": "7703647012090128673"
+        },
+        {
+          "node_id": 2,
+          "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+          "system_identifier": "7703647070037064057"
+        },
+        {
+          "node_id": 3,
+          "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+          "system_identifier": "7703647113010010516"
+        }
+      ],
+      "node_id": 57,
+      "incarnation": "fea4aa25-dee0-4ea3-83d1-25b546cf4126",
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "system_identifier": "7703796048602213863"
+    }
+  },
+  "configurations": {
+    "1": {
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 0,
+      "learners": [],
+      "generation": 1,
+      "local_node": 1,
+      "config_term": 0,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 0,
+      "last_applied": 98,
+      "last_log_index": 98,
+      "committed_voters": [
+        1,
+        2,
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        1,
+        2,
+        3
+      ],
+      "journal_commit_index": 98,
+      "target_progress_available": false,
+      "membership_change_supported": false
+    },
+    "2": {
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 0,
+      "learners": [],
+      "generation": 1,
+      "local_node": 2,
+      "config_term": 0,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 0,
+      "last_applied": 98,
+      "last_log_index": 98,
+      "committed_voters": [
+        1,
+        2,
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        1,
+        2,
+        3
+      ],
+      "journal_commit_index": 98,
+      "target_progress_available": false,
+      "membership_change_supported": false
+    },
+    "3": {
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 0,
+      "learners": [],
+      "generation": 1,
+      "local_node": 3,
+      "config_term": 0,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 0,
+      "last_applied": 98,
+      "last_log_index": 98,
+      "committed_voters": [
+        1,
+        2,
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        1,
+        2,
+        3
+      ],
+      "journal_commit_index": 98,
+      "target_progress_available": false,
+      "membership_change_supported": false
+    },
+    "49": {
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 0,
+      "learners": [],
+      "generation": 1,
+      "local_node": 49,
+      "config_term": 0,
+      "local_voter": false,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 0,
+      "last_applied": 98,
+      "last_log_index": 98,
+      "committed_voters": [
+        1,
+        2,
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        1,
+        2,
+        3
+      ],
+      "journal_commit_index": 98,
+      "target_progress_available": false,
+      "membership_change_supported": false
+    },
+    "51": {
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 0,
+      "learners": [],
+      "generation": 1,
+      "local_node": 51,
+      "config_term": 0,
+      "local_voter": false,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 0,
+      "last_applied": 98,
+      "last_log_index": 98,
+      "committed_voters": [
+        1,
+        2,
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        1,
+        2,
+        3
+      ],
+      "journal_commit_index": 98,
+      "target_progress_available": false,
+      "membership_change_supported": false
+    },
+    "57": {
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 0,
+      "learners": [],
+      "generation": 1,
+      "local_node": 57,
+      "config_term": 0,
+      "local_voter": false,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 0,
+      "last_applied": 98,
+      "last_log_index": 98,
+      "committed_voters": [
+        1,
+        2,
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        1,
+        2,
+        3
+      ],
+      "journal_commit_index": 98,
+      "target_progress_available": false,
+      "membership_change_supported": false
+    }
+  },
+  "states_after": {
+    "1": [
+      "leader",
+      96,
+      98,
+      98,
+      98
+    ],
+    "2": [
+      "follower",
+      96,
+      98,
+      98,
+      98
+    ],
+    "3": [
+      "follower",
+      96,
+      98,
+      98,
+      98
+    ],
+    "47": [
+      "follower",
+      0,
+      0,
+      0,
+      0
+    ],
+    "49": [
+      "follower",
+      96,
+      98,
+      98,
+      98
+    ],
+    "51": [
+      "follower",
+      96,
+      98,
+      98,
+      98
+    ],
+    "57": [
+      "follower",
+      96,
+      98,
+      98,
+      98
+    ]
+  },
+  "proposal_index": 99,
+  "progress": {
+    "1": [
+      99,
+      99
+    ],
+    "2": [
+      99,
+      99
+    ],
+    "3": [
+      99,
+      99
+    ],
+    "49": [
+      99,
+      99
+    ],
+    "51": [
+      99,
+      99
+    ],
+    "57": [
+      99,
+      99
+    ]
+  },
+  "passed": true
+}

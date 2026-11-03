@@ -1288,7 +1288,9 @@ ShardVacuumSweep(Relation rel, TransactionId trunc_before,
 	 * 后端的，无害）。这条与"先推水位、后删文件"是同一族次序要求：
 	 * **任何一个'已经做完'的持久断言，都不能先于它所断言的那件事持久。**
 	 */
-	XLogFlush(GetXLogInsertRecPtr());
+	/* The next insertion address can skip an unwritten WAL page header.
+	 * Flush the end of reserved records, which covers this pass's changes. */
+	XLogFlush(GetXLogInsertEndRecPtr());
 
 	/* Quorum must know the page changes before the local completion certificate. */
 	ShardVacuumSyncPages(shard);

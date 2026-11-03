@@ -1,0 +1,530 @@
+{
+  "scope": "simulated fsync error in an actual nonvoting initial physical placement; no business migration/power-loss claim",
+  "commands": [
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "state": "active",
+            "status": "present",
+            "node_id": 2,
+            "group_id": 102010,
+            "sequence": 2,
+            "request_id": "8824dd16-4d54-2e0a-050b-633172610976",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102011,
+            "local_incarnation": 1,
+            "system_identifier": "7703647070037064057",
+            "authorization_term": 90,
+            "authorization_index": 93,
+            "authorization_group_id": 0
+          }
+        ]
+      ]
+    },
+    {
+      "node": 1,
+      "sql": "SELECT to_regclass(%s)",
+      "args": [
+        "public.r29_witness_probe"
+      ],
+      "result": [
+        [
+          null
+        ]
+      ]
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_status(%s::uuid)",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "result": [
+        [
+          {
+            "state": "schema_ready",
+            "shards": [
+              {
+                "stage": "schema_ready",
+                "detail": null,
+                "outcome": "pending",
+                "attempts": 0,
+                "shard_id": 102012,
+                "control_index": null,
+                "placement_node": 2,
+                "allocation_request": "75a48217-7d4a-4147-8d92-4c672600935c"
+              },
+              {
+                "stage": "schema_ready",
+                "detail": null,
+                "outcome": "pending",
+                "attempts": 0,
+                "shard_id": 102013,
+                "control_index": null,
+                "placement_node": 3,
+                "allocation_request": "bf2fb468-f373-4646-9c7f-6a3ba4c898b3"
+              }
+            ],
+            "replicas": 1,
+            "table_oid": "19880",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+            "admission_ready": false
+          }
+        ]
+      ]
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_resume(%s::uuid)",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "result": [
+        [
+          {
+            "hint": "Reconcile the target control journal/projection and retry the same UUID.",
+            "state": "allocation_unknown",
+            "reason": "durable_uncommitted",
+            "shard_id": 102012,
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+          }
+        ]
+      ]
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_resume(%s::uuid)",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "result": [
+        [
+          {
+            "hint": "Wait for control RDL commit/projection reconciliation, then retry unchanged.",
+            "state": "committed_projection_pending",
+            "shard_id": 102012,
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+          }
+        ]
+      ]
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_resume(%s::uuid)",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "result": [
+        [
+          {
+            "hint": "Check local RLI, initial baseline, RDL and hardstate; retry this same operation without deleting files.",
+            "state": "bootstrap_unknown",
+            "reason": "P0001: 127.0.0.1:18733 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: cannot durably stage local replica: Input/output error",
+            "shard_id": 102012,
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+          }
+        ]
+      ]
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "state": "staging",
+            "status": "present",
+            "node_id": 2,
+            "group_id": 102012,
+            "sequence": 3,
+            "request_id": "75a48217-7d4a-4147-8d92-4c672600935c",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102013,
+            "local_incarnation": 1,
+            "system_identifier": "7703647070037064057",
+            "authorization_term": 96,
+            "authorization_index": 100,
+            "authorization_group_id": 0
+          }
+        ]
+      ]
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_resume(%s::uuid)",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "result": [
+        [
+          {
+            "hint": "Retry to prepare remaining shards. Member promotion and routing remain gated.",
+            "state": "placement_prepared_nonvoting",
+            "shard_id": 102012,
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+            "control_index": 100
+          }
+        ]
+      ]
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_resume(%s::uuid)",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "result": [
+        [
+          {
+            "hint": "Reconcile the target control journal/projection and retry the same UUID.",
+            "state": "allocation_unknown",
+            "reason": "committed_projection_pending",
+            "shard_id": 102013,
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+          }
+        ]
+      ]
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_resume(%s::uuid)",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "result": [
+        [
+          {
+            "hint": "Retry to prepare remaining shards. Member promotion and routing remain gated.",
+            "state": "placement_prepared_nonvoting",
+            "shard_id": 102013,
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+            "control_index": 101
+          }
+        ]
+      ]
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_resume(%s::uuid)",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "result": [
+        [
+          {
+            "state": "awaiting_membership",
+            "reason": "all initial placements prepared without voting; learner and final CONFIG protocol remain gated",
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+          }
+        ]
+      ]
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "state": "active",
+            "status": "present",
+            "node_id": 2,
+            "group_id": 102012,
+            "sequence": 4,
+            "request_id": "34aad0a6-9fa2-5152-f39a-e6270e3832c1",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102013,
+            "local_incarnation": 1,
+            "system_identifier": "7703647070037064057",
+            "authorization_term": 96,
+            "authorization_index": 100,
+            "authorization_group_id": 0
+          }
+        ]
+      ]
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "state": "active",
+            "status": "present",
+            "node_id": 2,
+            "group_id": 102010,
+            "sequence": 2,
+            "request_id": "8824dd16-4d54-2e0a-050b-633172610976",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102011,
+            "local_incarnation": 1,
+            "system_identifier": "7703647070037064057",
+            "authorization_term": 90,
+            "authorization_index": 93,
+            "authorization_group_id": 0
+          }
+        ]
+      ]
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_bootstrap_allocated(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "state": "prepared_nonvoting",
+            "group_id": 102012,
+            "local_oid": 18060,
+            "already_prepared": true,
+            "local_incarnation": 1
+          }
+        ]
+      ]
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "state": "active",
+            "status": "present",
+            "node_id": 2,
+            "group_id": 102012,
+            "sequence": 4,
+            "request_id": "34aad0a6-9fa2-5152-f39a-e6270e3832c1",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102013,
+            "local_incarnation": 1,
+            "system_identifier": "7703647070037064057",
+            "authorization_term": 96,
+            "authorization_index": 100,
+            "authorization_group_id": 0
+          }
+        ]
+      ]
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "state": "active",
+            "status": "present",
+            "node_id": 2,
+            "group_id": 102010,
+            "sequence": 2,
+            "request_id": "8824dd16-4d54-2e0a-050b-633172610976",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102011,
+            "local_incarnation": 1,
+            "system_identifier": "7703647070037064057",
+            "authorization_term": 90,
+            "authorization_index": 93,
+            "authorization_group_id": 0
+          }
+        ]
+      ]
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_resume(%s::uuid)",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "result": [
+        [
+          {
+            "state": "awaiting_membership",
+            "reason": "all initial placements prepared without voting; learner and final CONFIG protocol remain gated",
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+          }
+        ]
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "step": "build-injector",
+      "code": 0
+    },
+    {
+      "step": "01-stop",
+      "code": 0
+    },
+    {
+      "step": "02-start",
+      "code": 0
+    },
+    {
+      "step": "03-stop",
+      "code": 0
+    },
+    {
+      "step": "04-start",
+      "code": 0
+    }
+  ],
+  "attempts": [
+    {
+      "hint": "Reconcile the target control journal/projection and retry the same UUID.",
+      "state": "allocation_unknown",
+      "reason": "durable_uncommitted",
+      "shard_id": 102012,
+      "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+    },
+    {
+      "hint": "Wait for control RDL commit/projection reconciliation, then retry unchanged.",
+      "state": "committed_projection_pending",
+      "shard_id": 102012,
+      "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+    },
+    {
+      "hint": "Check local RLI, initial baseline, RDL and hardstate; retry this same operation without deleting files.",
+      "state": "bootstrap_unknown",
+      "reason": "P0001: 127.0.0.1:18733 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: cannot durably stage local replica: Input/output error",
+      "shard_id": 102012,
+      "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+    },
+    {
+      "hint": "Retry to prepare remaining shards. Member promotion and routing remain gated.",
+      "state": "placement_prepared_nonvoting",
+      "shard_id": 102012,
+      "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+      "control_index": 100
+    },
+    {
+      "hint": "Reconcile the target control journal/projection and retry the same UUID.",
+      "state": "allocation_unknown",
+      "reason": "committed_projection_pending",
+      "shard_id": 102013,
+      "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+    },
+    {
+      "hint": "Retry to prepare remaining shards. Member promotion and routing remain gated.",
+      "state": "placement_prepared_nonvoting",
+      "shard_id": 102013,
+      "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+      "control_index": 101
+    },
+    {
+      "state": "awaiting_membership",
+      "reason": "all initial placements prepared without voting; learner and final CONFIG protocol remain gated",
+      "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+    }
+  ],
+  "original_identity": {
+    "state": "active",
+    "status": "present",
+    "node_id": 2,
+    "group_id": 102010,
+    "sequence": 2,
+    "request_id": "8824dd16-4d54-2e0a-050b-633172610976",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "group_generation": 102011,
+    "local_incarnation": 1,
+    "system_identifier": "7703647070037064057",
+    "authorization_term": 90,
+    "authorization_index": 93,
+    "authorization_group_id": 0
+  },
+  "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+  "schema_committed": true,
+  "shards": [
+    {
+      "stage": "schema_ready",
+      "detail": null,
+      "outcome": "pending",
+      "attempts": 0,
+      "shard_id": 102012,
+      "control_index": null,
+      "placement_node": 2,
+      "allocation_request": "75a48217-7d4a-4147-8d92-4c672600935c"
+    },
+    {
+      "stage": "schema_ready",
+      "detail": null,
+      "outcome": "pending",
+      "attempts": 0,
+      "shard_id": 102013,
+      "control_index": null,
+      "placement_node": 3,
+      "allocation_request": "bf2fb468-f373-4646-9c7f-6a3ba4c898b3"
+    }
+  ],
+  "target": {
+    "stage": "schema_ready",
+    "detail": null,
+    "outcome": "pending",
+    "attempts": 0,
+    "shard_id": 102012,
+    "control_index": null,
+    "placement_node": 2,
+    "allocation_request": "75a48217-7d4a-4147-8d92-4c672600935c"
+  },
+  "witness_before": "d809fc5c46ff61b28227792aecb5e3aebca3b13be1f860be432faf99f75d4d17",
+  "history_before": "559d1acb3136e11c942b74e2dc17f30f2d4f8f41467b63a1202f02e0c2c5b3c0",
+  "failure": {
+    "hint": "Check local RLI, initial baseline, RDL and hardstate; retry this same operation without deleting files.",
+    "state": "bootstrap_unknown",
+    "reason": "P0001: 127.0.0.1:18733 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: cannot durably stage local replica: Input/output error",
+    "shard_id": 102012,
+    "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+  },
+  "hit": "dirty_fsync pid=285552\ndirty_fsync pid=285480\n",
+  "durable_history_ahead_of_witness": true,
+  "retry_during_fault": {
+    "sqlstate": "XX001",
+    "message": "pg_raft: local replica identity is unavailable: Input/output error"
+  },
+  "recovered_staging": {
+    "state": "staging",
+    "status": "present",
+    "node_id": 2,
+    "group_id": 102012,
+    "sequence": 3,
+    "request_id": "75a48217-7d4a-4147-8d92-4c672600935c",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "group_generation": 102013,
+    "local_incarnation": 1,
+    "system_identifier": "7703647070037064057",
+    "authorization_term": 96,
+    "authorization_index": 100,
+    "authorization_group_id": 0
+  },
+  "active": {
+    "state": "active",
+    "status": "present",
+    "node_id": 2,
+    "group_id": 102012,
+    "sequence": 4,
+    "request_id": "34aad0a6-9fa2-5152-f39a-e6270e3832c1",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "group_generation": 102013,
+    "local_incarnation": 1,
+    "system_identifier": "7703647070037064057",
+    "authorization_term": 96,
+    "authorization_index": 100,
+    "authorization_group_id": 0
+  },
+  "passed": true
+}

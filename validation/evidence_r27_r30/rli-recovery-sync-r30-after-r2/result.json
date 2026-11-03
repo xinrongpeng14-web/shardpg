@@ -1,0 +1,99 @@
+{
+  "expected": "after",
+  "steps": [
+    {
+      "step": "build-injector",
+      "code": 0
+    },
+    {
+      "step": "01-stop",
+      "code": 0
+    },
+    {
+      "step": "02-start",
+      "code": 0
+    },
+    {
+      "step": "03-stop",
+      "code": 0
+    },
+    {
+      "step": "04-start",
+      "code": 0
+    },
+    {
+      "step": "05-stop",
+      "code": 0
+    },
+    {
+      "step": "06-start",
+      "code": 0
+    },
+    {
+      "step": "07-stop",
+      "code": 0
+    },
+    {
+      "step": "08-start",
+      "code": 0
+    }
+  ],
+  "cases": [
+    {
+      "mode": "fsync",
+      "status": {
+        "sqlstate": "58030",
+        "message": "local replica incarnation history cannot be trusted for group 102010: Input/output error",
+        "pid": 288639,
+        "own_hits": [
+          "fsync pid=288639"
+        ]
+      },
+      "bootstrap": {
+        "sqlstate": "58030",
+        "message": "pg_raft: local replica identity is unavailable: Input/output error",
+        "pid": 288641,
+        "own_hits": [
+          "fsync pid=288641"
+        ]
+      },
+      "hit": "fsync pid=288638\nfsync pid=288631\nfsync pid=288631\nfsync pid=288639\nfsync pid=288625\nfsync pid=288629\nfsync pid=288624\nfsync pid=288633\nfsync pid=288641\n"
+    },
+    {
+      "mode": "dir_fsync_existing",
+      "status": {
+        "sqlstate": "58030",
+        "message": "local replica incarnation history cannot be trusted for group 102010: Input/output error",
+        "pid": 288729,
+        "own_hits": [
+          "dir_fsync_existing pid=288729"
+        ]
+      },
+      "bootstrap": {
+        "sqlstate": "58030",
+        "message": "pg_raft: local replica identity is unavailable: Input/output error",
+        "pid": 288735,
+        "own_hits": [
+          "dir_fsync_existing pid=288735"
+        ]
+      },
+      "hit": "dir_fsync_existing pid=288723\ndir_fsync_existing pid=288729\ndir_fsync_existing pid=288733\ndir_fsync_existing pid=288718\ndir_fsync_existing pid=288728\ndir_fsync_existing pid=288717\ndir_fsync_existing pid=288735\n"
+    }
+  ],
+  "identity_before": {
+    "state": "active",
+    "status": "present",
+    "node_id": 2,
+    "group_id": 102010,
+    "sequence": 2,
+    "request_id": "8824dd16-4d54-2e0a-050b-633172610976",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "group_generation": 102011,
+    "local_incarnation": 1,
+    "system_identifier": "7703647070037064057",
+    "authorization_term": 90,
+    "authorization_index": 93,
+    "authorization_group_id": 0
+  },
+  "passed": true
+}

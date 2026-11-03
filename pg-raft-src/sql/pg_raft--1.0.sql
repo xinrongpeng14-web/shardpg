@@ -63,6 +63,14 @@ CREATE OR REPLACE FUNCTION pg_raft_version()
     RETURNS text LANGUAGE c STRICT STABLE
     AS 'MODULE_PATHNAME', 'pg_raft_version';
 
+CREATE OR REPLACE FUNCTION pg_raft_cluster_uuid()
+    RETURNS text LANGUAGE c STRICT STABLE
+    AS 'MODULE_PATHNAME', 'pg_raft_cluster_uuid';
+
+CREATE OR REPLACE FUNCTION pg_raft_bootstrap_voters()
+    RETURNS text LANGUAGE c STRICT STABLE
+    AS 'MODULE_PATHNAME', 'pg_raft_bootstrap_voters_sql';
+
 CREATE OR REPLACE FUNCTION pg_raft_is_leader()
     RETURNS boolean LANGUAGE c STRICT STABLE
     AS 'MODULE_PATHNAME', 'pg_raft_is_leader';
@@ -226,6 +234,21 @@ COMMENT ON FUNCTION pg_raft_propose_partition_primary(oid, integer, integer[]) I
 
 -- 纯 C Raft 节点间 RPC 端点（RequestVote / AppendEntries）。
 -- 由对端 BGWorker 经 libpq 调用，在普通 backend 中执行，仅读写共享内存。
+-- Peer sessions must first prove the same immutable cluster UUID and genesis
+-- voter list. Shared postgres credentials do not authenticate malicious peers.
+CREATE OR REPLACE FUNCTION pg_raft_peer_hello(p_cluster_uuid bytea, p_genesis integer[],
+                                              p_sender integer, p_target integer)
+    RETURNS boolean LANGUAGE c VOLATILE
+    AS 'MODULE_PATHNAME', 'pg_raft_peer_hello';
+REVOKE ALL ON FUNCTION pg_raft_peer_hello(bytea, integer[], integer, integer) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION pg_raft_peer_hello_v2(
+    p_cluster_uuid bytea, p_genesis integer[], p_sender integer, p_target integer,
+    p_node_certificate bytea, p_sender_system_identifier text, p_sender_incarnation bytea)
+    RETURNS text LANGUAGE c VOLATILE
+    AS 'MODULE_PATHNAME', 'pg_raft_peer_hello_v2';
+REVOKE ALL ON FUNCTION pg_raft_peer_hello_v2(bytea, integer[], integer, integer, bytea, text, bytea) FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION pg_raft_rpc(p_msg text)
     RETURNS text LANGUAGE c STRICT VOLATILE
     AS 'MODULE_PATHNAME', 'pg_raft_rpc';
@@ -271,6 +294,12 @@ CREATE OR REPLACE FUNCTION pg_raft_append_entries_batch(
 COMMENT ON FUNCTION pg_raft_append_entries_batch(bigint, integer, bigint, bigint, bigint, bigint, bigint[], bigint, text[], text[]) IS
     'P7-N41 批量 AppendEntries：数据组一批 parwal 记录一条 RPC、对端一次 fsync。';
 
+REVOKE ALL ON FUNCTION pg_raft_rpc(text),
+    pg_raft_append_entries(bigint, integer, bigint, bigint, bigint, bigint, bigint, text, text, bigint, bytea),
+    pg_raft_heartbeat_multi(integer, text),
+    pg_raft_append_entries_batch(bigint, integer, bigint, bigint, bigint, bigint, bigint[], bigint, text[], text[])
+    FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION pg_raft_apply_committed()
     RETURNS boolean LANGUAGE c STRICT VOLATILE
     AS 'MODULE_PATHNAME', 'pg_raft_apply_committed';
@@ -303,20 +332,23 @@ CREATE OR REPLACE FUNCTION pg_raft_group_transfer_leader(
 ) RETURNS text LANGUAGE c VOLATILE
     AS 'MODULE_PATHNAME', 'pg_raft_group_transfer_leader';
 
--- T7.20（P7-R1）：成员变更的**安全路径**。
--- 在此之前唯一的办法是在每个节点上各自重调 pg_raft_group_create(gid, 新成员集) ——
--- 那是没有协调的：变更期间不同节点持有不同成员集，同一个组因此有两套不相交的
--- 多数派定义。现在走日志：一条 CONFIG 条目复制到多数派，各节点在 append 那一刻
--- 同步切到新成员集（Raft 论文 §4.1 的单节点变更；不做 joint consensus）。
--- 四道门禁：必须是 leader / 成员集必须已知 / 同时只允许一个未提交的变更 /
--- 一次只加或减一个。要"三换三"就调三次。
+-- Capability is backed by the loaded C library, not an extension version
+-- string. It currently returns false for both control and data groups.
+CREATE OR REPLACE FUNCTION pg_raft_group_membership_change_supported(p_group_id bigint)
+    RETURNS boolean LANGUAGE c STRICT STABLE PARALLEL SAFE
+    AS 'MODULE_PATHNAME', 'pg_raft_group_membership_change_supported';
+
+COMMENT ON FUNCTION pg_raft_group_membership_change_supported(bigint) IS
+    'False until the loaded Raft build has safe, tested membership reconfiguration; NULL/absent/error must be treated as unsupported.';
+
+-- Fail closed while CONFIG quorum accounting and recovery are unsafe.
 CREATE OR REPLACE FUNCTION pg_raft_group_change_member(
     p_group_id bigint, p_node_id integer, p_add boolean DEFAULT true
 ) RETURNS text LANGUAGE c STRICT VOLATILE
     AS 'MODULE_PATHNAME', 'pg_raft_group_change_member';
 
 COMMENT ON FUNCTION pg_raft_group_change_member(bigint, integer, boolean) IS
-    'T7.20/P7-R1：经 Raft 日志做成员变更（一次一个节点）。只能在该组 leader 上发起；成员集未知、已有未提交变更、一次动多个、把成员减到空，四种情形一律 ERROR。';
+    'Currently disabled with SQLSTATE 0A000 for valid membership changes; quorum accounting and crash recovery require repair.';
 
 CREATE OR REPLACE FUNCTION pg_raft_group_propose(
     p_group_id bigint, p_op_type text, p_payload text
@@ -344,11 +376,40 @@ CREATE OR REPLACE FUNCTION pg_raft_group_create(
 ) RETURNS boolean LANGUAGE plpgsql VOLATILE
     SET search_path = partdist, pg_catalog
 AS $fn$
+DECLARE
+    v_members integer[] := p_members;
+    v_existing integer[];
 BEGIN
+    IF p_group_id IS NULL OR p_group_id <= 0 THEN
+        RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='pg_raft: group_id must be positive';
+    END IF;
+    IF v_members IS NULL OR cardinality(v_members)=0 THEN
+        SELECT ARRAY[m.primary_node] || coalesce(m.secondary_nodes, ARRAY[]::integer[])
+          INTO v_members FROM partdist.partition_map m
+         WHERE m.partition_id::bigint=p_group_id AND m.primary_node > 0;
+    END IF;
+    IF v_members IS NULL OR cardinality(v_members)=0 OR cardinality(v_members)>32 OR
+       array_position(v_members, NULL) IS NOT NULL OR
+       EXISTS (SELECT 1 FROM unnest(v_members) AS x WHERE x <= 0 OR x >= 65535) OR
+       cardinality(v_members) <> (SELECT count(DISTINCT x) FROM unnest(v_members) AS x) THEN
+        RAISE EXCEPTION USING ERRCODE='22023',
+            MESSAGE='pg_raft: group members must be 1..32 unique valid node IDs',
+            HINT='For implicit membership, partition_map must already contain a valid, complete voter set.';
+    END IF;
     INSERT INTO partdist.raft_group (group_id, members)
-    VALUES (p_group_id, coalesce(p_members, '{}'::integer[]))
-    ON CONFLICT (group_id) DO UPDATE SET members = EXCLUDED.members;
-    RETURN partdist.pg_raft_group_create_internal(p_group_id, p_members);
+    VALUES (p_group_id, v_members) ON CONFLICT (group_id) DO NOTHING;
+    SELECT members INTO v_existing FROM partdist.raft_group WHERE group_id=p_group_id FOR UPDATE;
+    IF v_existing IS NULL OR cardinality(v_existing)=0 OR
+       cardinality(v_existing)<>cardinality(v_members) OR
+       NOT (v_existing @> v_members AND v_members @> v_existing) THEN
+        RAISE EXCEPTION USING ERRCODE='0A000',
+            MESSAGE=format('pg_raft: cannot replace or infer members of existing group %s',p_group_id),
+            HINT='Only the same known voter set can be re-registered; membership changes are disabled.';
+    END IF;
+    IF NOT partdist.pg_raft_group_create_internal(p_group_id, v_members) THEN
+        RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='pg_raft: could not create or restore group';
+    END IF;
+    RETURN true;
 END;
 $fn$;
 
@@ -439,6 +500,7 @@ CREATE OR REPLACE FUNCTION pg_raft_install_snapshot(
     p_node_map text, p_partition_map text
 ) RETURNS text LANGUAGE c STRICT VOLATILE
     AS 'MODULE_PATHNAME', 'pg_raft_install_snapshot';
+REVOKE ALL ON FUNCTION pg_raft_install_snapshot(bigint, integer, bigint, bigint, text, text) FROM PUBLIC;
 
 COMMENT ON FUNCTION pg_raft_install_snapshot(bigint, integer, bigint, bigint, text, text) IS
     'InstallSnapshot RPC（仅控制面/组 0）：用快照整体替换 node_map/partition_map、同步路由层、'
@@ -458,23 +520,20 @@ CREATE OR REPLACE FUNCTION pg_raft_group_reset_internal()
     RETURNS integer LANGUAGE c VOLATILE
     AS 'MODULE_PATHNAME', 'pg_raft_group_reset';
 
--- 丢弃本节点全部数据组(含注册表与日志);group 0 保留。
+-- Bulk reset is fenced before touching transactional rows or local files.
 CREATE OR REPLACE FUNCTION pg_raft_group_reset()
     RETURNS integer LANGUAGE plpgsql VOLATILE
     SET search_path = partdist, pg_catalog
 AS $fn$
-DECLARE
-    n integer;
 BEGIN
-    DELETE FROM partdist.raft_group;
-    DELETE FROM partdist.raft_log WHERE group_id <> 0;
-    n := partdist.pg_raft_group_reset_internal();
-    RETURN n;
+    RAISE EXCEPTION USING ERRCODE='0A000',
+        MESSAGE='pg_raft: bulk group reset is disabled',
+        HINT='Preserve existing groups and files; safe group lifecycle and recovery are not yet implemented.';
 END;
 $fn$;
 
 COMMENT ON FUNCTION pg_raft_group_reset() IS
-    '清空本节点全部数据面 Raft 组(shmem 状态 + HardState 文件 + 注册表 + 日志);控制面 group 0 不受影响。';
+    'Temporarily disabled: bulk reset cannot safely coordinate transactional registry and nontransactional group files.';
 
 -- ------------------------------------------------------------------
 -- 升主前置：与惰性回放 promotion 路径合流（DTX_2PC_DESIGN.md §0.0 第 6 步 a）
@@ -1026,3 +1085,394 @@ REVOKE ALL ON FUNCTION partdist.dtx_refresh(bigint) FROM PUBLIC;
 REVOKE ALL ON FUNCTION partdist.dtx_choose_commit(bigint,bigint,bigint[]) FROM PUBLIC;
 COMMENT ON FUNCTION partdist.dtx_choose_commit(bigint,bigint,bigint[]) IS
     'Replicate irrevocable COMMIT before requesting commit_ts. Returns 1 for COMMIT, 2 for an existing ABORT, NULL on a non-leader. No visibility is published until the timestamped decision is replicated.';
+-- Projection of committed control-group allocation entries. This SQL table
+-- does not itself grant a vote: group creation must revalidate the exact
+-- index/term against the independent, committed control journal.
+CREATE TABLE IF NOT EXISTS partdist.raft_group_genesis (
+    group_id bigint PRIMARY KEY CHECK (group_id > 0),
+    cluster_uuid uuid NOT NULL,
+    generation numeric(20,0) NOT NULL CHECK (generation > 0),
+    placement_node integer NOT NULL CHECK (placement_node BETWEEN 1 AND 65534),
+    change_id uuid NOT NULL UNIQUE,
+    control_index bigint NOT NULL UNIQUE CHECK (control_index > 0),
+    control_term bigint NOT NULL CHECK (control_term > 0),
+    state text NOT NULL DEFAULT 'allocated' CHECK (state IN ('allocated','deleted')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    deleted_at timestamptz,
+    tombstone_index bigint,
+    tombstone_term bigint,
+    CHECK (generation = group_id::numeric + 1),
+    CHECK ((state='allocated' AND deleted_at IS NULL AND tombstone_index IS NULL AND tombstone_term IS NULL)
+        OR (state='deleted' AND deleted_at IS NOT NULL AND tombstone_index > control_index AND tombstone_term > 0))
+);
+
+COMMENT ON TABLE partdist.raft_group_genesis IS
+    'Committed control-group allocation projection; verify independent Raft journal before voter/learner bootstrap.';
+
+CREATE OR REPLACE FUNCTION partdist.raft_apply_group_allocate(
+    p_payload jsonb, p_index bigint, p_term bigint)
+RETURNS boolean LANGUAGE plpgsql AS $fn$
+DECLARE
+    v_keys integer;
+    v_allowed boolean;
+    v_gid bigint;
+    v_uuid uuid;
+    v_generation numeric(20,0);
+    v_placement integer;
+    v_change uuid;
+    v_seen integer;
+BEGIN
+    IF p_index <= 0 OR p_term <= 0 OR jsonb_typeof(p_payload) IS DISTINCT FROM 'object' THEN
+        RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='invalid committed group allocation envelope';
+    END IF;
+    SELECT count(*), bool_and(k=ANY(ARRAY['group_id','cluster_uuid','generation','placement_node','change_id']))
+      INTO v_keys,v_allowed FROM jsonb_object_keys(p_payload) AS keys(k);
+    IF v_keys<>5 OR v_allowed IS DISTINCT FROM true OR
+       (p_payload->>'group_id') !~ '^[1-9][0-9]*$' OR
+       (p_payload->>'generation') !~ '^[1-9][0-9]*$' OR
+       (p_payload->>'placement_node') !~ '^[1-9][0-9]*$' OR
+       (p_payload->>'cluster_uuid') IS NULL OR
+       (p_payload->>'change_id') IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='group allocation has missing or extra fields';
+    END IF;
+    v_gid := (p_payload->>'group_id')::bigint;
+    v_generation := (p_payload->>'generation')::numeric(20,0);
+    v_uuid := (p_payload->>'cluster_uuid')::uuid;
+    v_placement := (p_payload->>'placement_node')::integer;
+    v_change := (p_payload->>'change_id')::uuid;
+    -- A historical allocation must replay even if its placement is now down
+    -- or removed. Liveness/eligibility belongs to the proposer and later
+    -- membership state, not to this deterministic state-machine projection.
+    IF v_gid <= 0 OR v_generation <> v_gid::numeric+1 OR
+       v_uuid::text <> partdist.pg_raft_cluster_uuid() OR
+       v_change = '00000000-0000-0000-0000-000000000000'::uuid OR
+       v_placement NOT BETWEEN 1 AND 65534 THEN
+        RAISE EXCEPTION USING ERRCODE='22023',
+            MESSAGE='group allocation identity, placement, or generation is invalid';
+    END IF;
+    -- Reconciliation scans the committed journal repeatedly. An exact
+    -- projection needs no UPDATE, WAL traffic, or row lock each round.
+    IF EXISTS (
+        SELECT 1 FROM partdist.raft_group_genesis g
+        WHERE g.group_id=v_gid AND g.cluster_uuid=v_uuid
+          AND g.generation=v_generation AND g.placement_node=v_placement
+          AND g.change_id=v_change AND g.control_index=p_index
+          AND g.control_term=p_term AND g.state='allocated'
+    ) THEN
+        RETURN true;
+    END IF;
+    INSERT INTO partdist.raft_group_genesis
+        (group_id,cluster_uuid,generation,placement_node,change_id,control_index,control_term)
+    VALUES (v_gid,v_uuid,v_generation,v_placement,v_change,p_index,p_term)
+    ON CONFLICT (group_id) DO UPDATE SET group_id=EXCLUDED.group_id
+    WHERE raft_group_genesis.cluster_uuid=EXCLUDED.cluster_uuid
+      AND raft_group_genesis.generation=EXCLUDED.generation
+      AND raft_group_genesis.placement_node=EXCLUDED.placement_node
+      AND raft_group_genesis.change_id=EXCLUDED.change_id
+      AND raft_group_genesis.control_index=EXCLUDED.control_index
+      AND raft_group_genesis.control_term=EXCLUDED.control_term
+      AND raft_group_genesis.state='allocated';
+    GET DIAGNOSTICS v_seen=ROW_COUNT;
+    IF v_seen<>1 THEN
+        RAISE EXCEPTION USING ERRCODE='55000',
+            MESSAGE='conflicting committed group allocation; refusing to replace genesis';
+    END IF;
+    RETURN true;
+END $fn$;
+
+REVOKE ALL ON FUNCTION partdist.raft_apply_group_allocate(jsonb,bigint,bigint) FROM PUBLIC;
+
+-- Evidence only: this does not authorize group bootstrap or voting.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_verify_group_allocation(p_group_id bigint)
+RETURNS boolean AS '$libdir/pg_raft', 'pg_raft_verify_group_allocation'
+LANGUAGE C STRICT;
+REVOKE ALL ON FUNCTION partdist.pg_raft_verify_group_allocation(bigint) FROM PUBLIC;
+
+-- Leader request and worker-local status for a committed allocation. The
+-- client owns the UUID and must reuse it after a timeout or unknown result.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_request_group_allocation(
+    p_group_id bigint, p_placement_node integer, p_request uuid)
+RETURNS jsonb AS '$libdir/pg_raft', 'pg_raft_request_group_allocation'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_allocation_status(
+    p_group_id bigint, p_placement_node integer, p_request uuid)
+RETURNS jsonb AS '$libdir/pg_raft', 'pg_raft_group_allocation_status'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_request_group_allocation(bigint,integer,uuid),
+              partdist.pg_raft_group_allocation_status(bigint,integer,uuid) FROM PUBLIC;
+
+-- Standalone worker-local setup for the placement named by an exact committed
+-- control allocation. It verifies an initially empty physical shard and
+-- creates RLI, baseline, descriptor and hardstate evidence. The result is
+-- deliberately nonvoting; learners, member promotion and DDL remain gated.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_bootstrap_allocated(p_group_id bigint)
+RETURNS jsonb AS '$libdir/pg_raft', 'pg_raft_group_bootstrap_allocated'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_bootstrap_allocated(bigint) FROM PUBLIC;
+COMMENT ON FUNCTION partdist.pg_raft_group_bootstrap_allocated(bigint) IS
+    'Prepare only the allocation-designated empty local placement durably; no voting or route admission.';
+
+-- Run in a separate autocommit maintenance session; this does not grant votes.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_reconcile_group_allocations(p_limit integer)
+RETURNS integer AS '$libdir/pg_raft', 'pg_raft_reconcile_group_allocations'
+LANGUAGE C STRICT VOLATILE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_reconcile_group_allocations(integer) FROM PUBLIC;
+
+-- Local durable-file evidence only. Committed configuration and physical
+-- baseline are separate prerequisites; this function grants no membership.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_local_incarnation_status(p_group_id bigint)
+RETURNS jsonb AS '$libdir/pg_raft', 'pg_raft_local_incarnation_status'
+LANGUAGE C STRICT STABLE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_local_incarnation_status(bigint) FROM PUBLIC;
+-- Read-only control genesis evidence; no learner readiness or vote grant.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_membership_status(p_group_id bigint)
+RETURNS jsonb AS '$libdir/pg_raft', 'pg_raft_membership_status'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_membership_status(bigint) FROM PUBLIC;
+-- Returns the locally durable CONFIG index; commitment/readiness must be
+-- observed separately. A retry must reuse the same request UUID.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_control_add_learner(p_node integer, p_request uuid)
+RETURNS bigint AS '$libdir/pg_raft', 'pg_raft_control_add_learner'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_control_add_learner(integer,uuid) FROM PUBLIC;
+-- Diagnostic/rebuildable projection only. A vote must NEVER be granted from
+-- these rows: authorization requires the same identity transition from the
+-- durably committed control RDL and a validated common genesis certificate.
+CREATE TABLE IF NOT EXISTS partdist.raft_node_identity_meta (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    cluster_uuid uuid NOT NULL,
+    genesis jsonb NOT NULL,
+    last_index bigint NOT NULL DEFAULT 0 CHECK (last_index >= 0),
+    last_term bigint NOT NULL DEFAULT 0 CHECK (last_term >= 0),
+    CHECK ((last_index = 0) = (last_term = 0))
+);
+CREATE TABLE IF NOT EXISTS partdist.raft_node_identity_current (
+    node_id integer PRIMARY KEY CHECK (node_id BETWEEN 1 AND 65534),
+    cluster_uuid uuid NOT NULL,
+    system_identifier numeric(20,0) NOT NULL CHECK (system_identifier BETWEEN 1 AND 18446744073709551615),
+    incarnation uuid NOT NULL CHECK (incarnation <> '00000000-0000-0000-0000-000000000000'::uuid),
+    state text NOT NULL CHECK (state IN ('staging','active','retired')),
+    last_index bigint NOT NULL CHECK (last_index >= 0),
+    last_term bigint NOT NULL CHECK (last_term >= 0),
+    CHECK ((last_index = 0) = (last_term = 0))
+);
+CREATE TABLE IF NOT EXISTS partdist.raft_node_identity_used (
+    incarnation uuid PRIMARY KEY,
+    system_identifier numeric(20,0) NOT NULL UNIQUE,
+    node_id integer NOT NULL,
+    first_index bigint NOT NULL CHECK (first_index >= 0)
+);
+CREATE TABLE IF NOT EXISTS partdist.raft_node_identity_events (
+    request_id uuid PRIMARY KEY,
+    control_index bigint NOT NULL UNIQUE CHECK (control_index > 0),
+    control_term bigint NOT NULL CHECK (control_term > 0),
+    payload jsonb NOT NULL
+);
+REVOKE ALL ON partdist.raft_node_identity_meta, partdist.raft_node_identity_current,
+              partdist.raft_node_identity_used, partdist.raft_node_identity_events FROM PUBLIC;
+
+-- Invoker must derive p_nodes from a separately verified common certificate.
+-- This function cannot verify that certificate or authorize a peer.
+CREATE OR REPLACE FUNCTION partdist.raft_seed_node_identity_projection(p_cluster uuid, p_nodes jsonb)
+RETURNS boolean LANGUAGE plpgsql AS $fn$
+DECLARE
+    item jsonb;
+    node integer;
+    sid numeric;
+    incarnation_id uuid;
+    previous integer := 0;
+    ids text := '';
+    existing partdist.raft_node_identity_meta%ROWTYPE;
+BEGIN
+    IF p_cluster IS NULL OR p_cluster::text <> partdist.pg_raft_cluster_uuid()
+       OR jsonb_typeof(p_nodes) <> 'array' OR jsonb_array_length(p_nodes) NOT BETWEEN 1 AND 32 THEN
+        RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='invalid node-identity genesis projection';
+    END IF;
+    SELECT * INTO existing FROM partdist.raft_node_identity_meta WHERE singleton FOR UPDATE;
+    IF FOUND THEN
+        IF existing.cluster_uuid=p_cluster AND existing.genesis=p_nodes THEN RETURN true; END IF;
+        RAISE EXCEPTION USING ERRCODE='23505', MESSAGE='conflicting node-identity genesis projection';
+    END IF;
+    INSERT INTO partdist.raft_node_identity_meta(singleton,cluster_uuid,genesis)
+    VALUES(true,p_cluster,p_nodes);
+    FOR item IN SELECT value FROM jsonb_array_elements(p_nodes) LOOP
+        IF jsonb_typeof(item) <> 'object' OR (SELECT count(*) FROM jsonb_object_keys(item)) <> 3
+           OR coalesce(item->>'node_id','') !~ '^[1-9][0-9]{0,4}$'
+           OR coalesce(item->>'system_identifier','') !~ '^[1-9][0-9]{0,19}$' THEN
+            RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='invalid genesis node identity';
+        END IF;
+        node := (item->>'node_id')::integer;
+        sid := (item->>'system_identifier')::numeric;
+        incarnation_id := (item->>'incarnation')::uuid;
+        IF node NOT BETWEEN 1 AND 65534 OR node <= previous OR sid > 18446744073709551615
+           OR incarnation_id IS NULL OR incarnation_id='00000000-0000-0000-0000-000000000000'::uuid THEN
+            RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='invalid, duplicate or unordered genesis node identity';
+        END IF;
+        previous:=node; ids:=ids || CASE WHEN ids='' THEN '' ELSE ',' END || node::text;
+        INSERT INTO partdist.raft_node_identity_used VALUES (incarnation_id,sid,node,0);
+        INSERT INTO partdist.raft_node_identity_current(node_id,cluster_uuid,system_identifier,incarnation,state,last_index,last_term) VALUES (node,p_cluster,sid,incarnation_id,'active',0,0);
+    END LOOP;
+    IF ids <> partdist.pg_raft_bootstrap_voters() THEN
+        RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='genesis identities do not match immutable bootstrap voter IDs';
+    END IF;
+    RETURN true;
+END $fn$;
+REVOKE ALL ON FUNCTION partdist.raft_seed_node_identity_projection(uuid,jsonb) FROM PUBLIC;
+
+ALTER TABLE partdist.raft_node_identity_current ADD COLUMN IF NOT EXISTS hostname text;
+ALTER TABLE partdist.raft_node_identity_current ADD COLUMN IF NOT EXISTS port integer;
+
+-- Called only for committed OP_NODE_IDENTITY entries with exact RDL index and
+-- term. Authorization and event ordering must be proved against the journal;
+-- transactional visibility of this projection is never a quorum certificate.
+CREATE OR REPLACE FUNCTION partdist.raft_apply_node_identity(p jsonb, p_index bigint, p_term bigint)
+RETURNS boolean LANGUAGE plpgsql AS $fn$
+DECLARE
+    meta partdist.raft_node_identity_meta%ROWTYPE;
+    current_node partdist.raft_node_identity_current%ROWTYPE;
+    previous partdist.raft_node_identity_events%ROWTYPE;
+    node integer;
+    sid numeric;
+    incarnation_id uuid;
+    v_request_id uuid;
+    cluster_id uuid;
+    event_kind text;
+    active_count integer;
+BEGIN
+    IF p IS NULL OR p_index IS NULL OR p_term IS NULL OR p_index<=0 OR p_term<=0 OR jsonb_typeof(p)<>'object'
+       OR (SELECT count(*) FROM jsonb_object_keys(p))<>(CASE WHEN p->>'kind'='address' THEN 8 ELSE 6 END)
+       OR coalesce(p->>'node_id','') !~ '^[1-9][0-9]{0,4}$'
+       OR coalesce(p->>'system_identifier','') !~ '^[1-9][0-9]{0,19}$' THEN
+        RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='invalid node-identity event';
+    END IF;
+    node:=(p->>'node_id')::integer;sid:=(p->>'system_identifier')::numeric;
+    cluster_id:=(p->>'cluster_uuid')::uuid;incarnation_id:=(p->>'incarnation')::uuid;
+    v_request_id:=(p->>'request_id')::uuid;event_kind:=p->>'kind';
+    IF node NOT BETWEEN 1 AND 65534 OR sid>18446744073709551615 OR cluster_id IS NULL
+       OR incarnation_id IS NULL OR v_request_id IS NULL
+       OR incarnation_id='00000000-0000-0000-0000-000000000000'::uuid
+       OR v_request_id='00000000-0000-0000-0000-000000000000'::uuid
+       OR event_kind NOT IN ('stage','activate','retire','address') OR event_kind IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='invalid node-identity event fields';
+    END IF;
+    SELECT * INTO meta FROM partdist.raft_node_identity_meta WHERE singleton FOR UPDATE;
+    IF NOT FOUND OR meta.cluster_uuid<>cluster_id OR cluster_id::text<>partdist.pg_raft_cluster_uuid() THEN
+        RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='verified node-identity genesis projection is unavailable';
+    END IF;
+    SELECT * INTO previous FROM partdist.raft_node_identity_events e WHERE e.request_id=v_request_id;
+    IF FOUND THEN
+        IF previous.control_index=p_index AND previous.control_term=p_term AND previous.payload=p THEN RETURN true; END IF;
+        RAISE EXCEPTION USING ERRCODE='23505', MESSAGE='node-identity request UUID was reused';
+    END IF;
+    IF p_index<=meta.last_index OR p_term<meta.last_term THEN
+        RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='node-identity event is out of committed-log order';
+    END IF;
+    SELECT * INTO current_node FROM partdist.raft_node_identity_current WHERE node_id=node FOR UPDATE;
+    IF event_kind='stage' THEN
+        IF FOUND AND current_node.state<>'retired' THEN
+            RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='node ID is not retired';
+        END IF;
+        SELECT count(*) INTO active_count FROM partdist.raft_node_identity_current WHERE state<>'retired';
+        IF active_count>=32 THEN
+            RAISE EXCEPTION USING ERRCODE='54000', MESSAGE='node identity capacity exhausted';
+        END IF;
+        INSERT INTO partdist.raft_node_identity_used VALUES (incarnation_id,sid,node,p_index);
+        INSERT INTO partdist.raft_node_identity_current(node_id,cluster_uuid,system_identifier,incarnation,state,last_index,last_term) VALUES (node,cluster_id,sid,incarnation_id,'staging',p_index,p_term)
+        ON CONFLICT (node_id) DO UPDATE SET cluster_uuid=EXCLUDED.cluster_uuid,
+            system_identifier=EXCLUDED.system_identifier,incarnation=EXCLUDED.incarnation,
+            state=EXCLUDED.state,last_index=EXCLUDED.last_index,last_term=EXCLUDED.last_term,
+            hostname=NULL,port=NULL;
+    ELSIF event_kind='address' THEN
+        IF NOT FOUND OR current_node.state<>'staging' OR current_node.cluster_uuid<>cluster_id
+           OR current_node.system_identifier<>sid OR current_node.incarnation<>incarnation_id
+           OR current_node.hostname IS NOT NULL OR current_node.port IS NOT NULL
+           OR coalesce(p->>'hostname','') !~ '^[A-Za-z0-9][A-Za-z0-9_.-]{0,126}$'
+           OR coalesce(p->>'port','') !~ '^[1-9][0-9]{0,4}$'
+           OR (p->>'port')::integer>65535 THEN
+            RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='node address does not match an unaddressed staged identity';
+        END IF;
+        IF EXISTS (SELECT 1 FROM partdist.raft_node_identity_current n
+                   WHERE n.hostname=p->>'hostname' AND n.port=(p->>'port')::integer) THEN
+            RAISE EXCEPTION USING ERRCODE='23505', MESSAGE='node endpoint is already reserved';
+        END IF;
+        UPDATE partdist.raft_node_identity_current
+        SET hostname=p->>'hostname',port=(p->>'port')::integer,last_index=p_index,last_term=p_term
+        WHERE node_id=node;
+    ELSE
+        IF NOT FOUND OR current_node.cluster_uuid<>cluster_id OR current_node.system_identifier<>sid
+           OR current_node.incarnation<>incarnation_id OR current_node.state='retired'
+           OR (event_kind='activate' AND current_node.state<>'staging') THEN
+            RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='node-identity transition does not match the current incarnation';
+        END IF;
+        UPDATE partdist.raft_node_identity_current SET state=CASE WHEN event_kind='activate' THEN 'active' ELSE 'retired' END,
+            last_index=p_index,last_term=p_term WHERE node_id=node;
+    END IF;
+    INSERT INTO partdist.raft_node_identity_events VALUES(v_request_id,p_index,p_term,p);
+    UPDATE partdist.raft_node_identity_meta SET last_index=p_index,last_term=p_term WHERE singleton;
+    RETURN true;
+END $fn$;
+REVOKE ALL ON FUNCTION partdist.raft_apply_node_identity(jsonb,bigint,bigint) FROM PUBLIC;
+
+-- Install only with the matching binary and explicitly initialized local identity.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_node_identity_status()
+RETURNS jsonb AS 'MODULE_PATHNAME', 'pg_raft_node_identity_status'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_node_identity_status() FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_stage_node_identity(integer,text,uuid,uuid)
+RETURNS jsonb AS 'MODULE_PATHNAME', 'pg_raft_stage_node_identity'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_stage_node_identity(integer,text,uuid,uuid) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_register_node_address(integer,text,uuid,text,integer,uuid)
+RETURNS jsonb AS 'MODULE_PATHNAME', 'pg_raft_register_node_address'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_register_node_address(integer,text,uuid,text,integer,uuid) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_activate_node_identity(integer,text,uuid,uuid)
+RETURNS jsonb AS 'MODULE_PATHNAME', 'pg_raft_activate_node_identity'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_activate_node_identity(integer,text,uuid,uuid) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_control_promote_learner(p_node integer, p_request uuid)
+RETURNS bigint AS 'MODULE_PATHNAME', 'pg_raft_control_promote_learner'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_control_promote_learner(integer,uuid) FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.pg_raft_control_remove_voter(p_node integer, p_request uuid)
+RETURNS bigint AS 'MODULE_PATHNAME', 'pg_raft_control_remove_voter'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_control_remove_voter(integer,uuid) FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.pg_raft_control_finalize(p_request uuid)
+RETURNS bigint AS 'MODULE_PATHNAME', 'pg_raft_control_finalize'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_control_finalize(uuid) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_control_membership_request_status(p_request uuid)
+RETURNS jsonb AS 'MODULE_PATHNAME', 'pg_raft_control_membership_request_status'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_control_membership_request_status(uuid) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_service_connectivity()
+RETURNS jsonb AS 'MODULE_PATHNAME', 'pg_raft_service_connectivity'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_service_connectivity() FROM PUBLIC;
+
+-- Install with the matching binary. This discovers existing, authorized
+-- local replica slots; the result is not voter admission or data readiness.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_restore_local_replicas()
+RETURNS integer AS '$libdir/pg_raft', 'pg_raft_restore_local_replicas'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_restore_local_replicas() FROM PUBLIC;
+
+-- Read-only lifetime diagnostics, installed with the matching binary.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_lifetime_status(bigint)
+RETURNS jsonb AS '$libdir/pg_raft', 'pg_raft_group_lifetime_status'
+LANGUAGE C VOLATILE STRICT PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_lifetime_status(bigint) FROM PUBLIC;
+
+-- Expected-term retry: positive means committed; zero means unconfirmed.
+-- This NOOP barrier does not grant membership or prove fresh quorum liveness.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_control_term_barrier(bigint)
+RETURNS bigint AS '$libdir/pg_raft', 'pg_raft_control_term_barrier'
+LANGUAGE C VOLATILE STRICT PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_control_term_barrier(bigint) FROM PUBLIC;

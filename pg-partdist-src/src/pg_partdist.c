@@ -12,6 +12,7 @@
 #include "partition_wal.h"
 #include "partwal_sync.h"
 #include "partition_wal_writer.h"	/* P7-N41：PartWALDeferSyncReset */
+#include "partwal_conflict.h"
 #include "demux_worker.h"
 #include "shard_replay.h"
 #include "shard_fileset.h"   /* P7-N25：auto_reprovision_demoted GUC */
@@ -874,6 +875,71 @@ _PG_init(void)
         0,
         NULL, NULL, NULL
     );
+    DefineCustomIntVariable(
+        "pg_partdist.fileset_exclusive_baseline_max_blocks",
+        "Maximum physical blocks scanned while an exclusive baseline lock is held.",
+        "The default 131072 blocks is 1 GiB with 8 KiB blocks. Raise only in a planned maintenance window; the lock pauses readers and writers until the transaction ends.",
+        &fileset_exclusive_baseline_max_blocks,
+        131072, 1, INT_MAX,
+        PGC_SUSET,
+        0,
+        NULL, NULL, NULL
+    );
+
+#ifdef SHARDPG_FAULT_TESTING
+    /* Only the disposable-container fault build exposes these SUSET knobs.
+     * A regular build has no implementation or GUC entry for either hook. */
+    DefineCustomBoolVariable(
+        "shardpg.test_baseline_capture_loss",
+        "Simulate a ParWAL capture loss immediately before baseline END.",
+        NULL,
+        &shardpg_test_baseline_capture_loss,
+        false,
+        PGC_SUSET,
+        GUC_NOT_IN_SAMPLE,
+        NULL, NULL, NULL
+    );
+    DefineCustomIntVariable(
+        "shardpg.test_baseline_pause_before_end_ms",
+        "Pause before baseline END to test concurrent writer fencing.",
+        NULL,
+        &shardpg_test_baseline_pause_before_end_ms,
+        0, 0, 5000,
+        PGC_SUSET,
+        GUC_NOT_IN_SAMPLE | GUC_UNIT_MS,
+        NULL, NULL, NULL
+    );
+    DefineCustomIntVariable(
+        "shardpg.test_partwal_checkpoint_fault",
+        "Simulate a ParWAL checkpoint durability failure in a disposable test build.",
+        "1=write, 2=file sync, 3=directory sync; all fail before a caller may acknowledge.",
+        &shardpg_test_partwal_checkpoint_fault,
+        0, 0, 3,
+        PGC_SUSET,
+        GUC_NOT_IN_SAMPLE,
+        NULL, NULL, NULL
+    );
+    DefineCustomBoolVariable(
+        "shardpg.test_partwal_segment_switch_sync_fail",
+        "Simulate failure to sync the old ParWAL segment during a segment switch.",
+        NULL,
+        &shardpg_test_partwal_segment_switch_sync_fail,
+        false,
+        PGC_SUSET,
+        GUC_NOT_IN_SAMPLE,
+        NULL, NULL, NULL
+    );
+    DefineCustomIntVariable(
+        "shardpg.test_partwal_conflict_fault",
+        "Simulate a staged ParWAL conflict failure in a disposable test build.",
+        "1=after intent, 2=after cutoff checkpoint, 3=after first physical change, 4=after trim.",
+        &shardpg_test_partwal_conflict_fault,
+        0, 0, 4,
+        PGC_SUSET,
+        GUC_NOT_IN_SAMPLE,
+        NULL, NULL, NULL
+    );
+#endif
 
     /*
      * GUC: 两次冻结账目检查的最小间隔（§13 约束 5）。relfrozenxid 是以千万
@@ -920,6 +986,10 @@ _PG_init(void)
     /* P7-N91：跨分片事务自动加入全局事务（Citus 已先于本扩展加载） */
     TsoClientInstallRemoteBeginHook();
     DtxCoordinatorInit();
+    /* Reserve only after every shardpg.* GUC has consumed its config-file
+     * placeholder. Reserving in DDL initialization discarded VACU settings
+     * before DtxCoordinatorInit could register them. */
+    MarkGUCPrefixReserved("shardpg");
 
     /* Chain ProcessUtility hook */
     prev_ProcessUtility_hook = ProcessUtility_hook;

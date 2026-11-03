@@ -1,0 +1,1226 @@
+{
+  "scope": "actual PostgreSQL resource cleanup for a nonvoting data group; no retirement/reuse acceptance",
+  "steps": [
+    {
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "state": "active",
+            "status": "present",
+            "node_id": 2,
+            "group_id": 102010,
+            "sequence": 2,
+            "request_id": "8824dd16-4d54-2e0a-050b-633172610976",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102011,
+            "local_incarnation": 1,
+            "system_identifier": "7703647070037064057",
+            "authorization_term": 90,
+            "authorization_index": 93,
+            "authorization_group_id": 0
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SHOW shardpg.first_shard_coordinator",
+      "args": [],
+      "result": [
+        [
+          "on"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 0,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": false
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 0,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": false
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "BEGIN",
+      "args": [],
+      "result": []
+    },
+    {
+      "sql": "SELECT group_id,state FROM partdist.pg_raft_group_status()",
+      "args": [],
+      "result": [
+        [
+          0,
+          "follower"
+        ],
+        [
+          102010,
+          "membership_unavailable"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 1,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT group_id,state FROM partdist.pg_raft_group_status()",
+      "args": [],
+      "result": [
+        [
+          0,
+          "follower"
+        ],
+        [
+          102010,
+          "membership_unavailable"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 1,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT group_id,state FROM partdist.pg_raft_group_status()",
+      "args": [],
+      "result": [
+        [
+          0,
+          "follower"
+        ],
+        [
+          102010,
+          "membership_unavailable"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 1,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT group_id,state FROM partdist.pg_raft_group_status()",
+      "args": [],
+      "result": [
+        [
+          0,
+          "follower"
+        ],
+        [
+          102010,
+          "membership_unavailable"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 1,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT group_id,state FROM partdist.pg_raft_group_status()",
+      "args": [],
+      "result": [
+        [
+          0,
+          "follower"
+        ],
+        [
+          102010,
+          "membership_unavailable"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 1,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT group_id,state FROM partdist.pg_raft_group_status()",
+      "args": [],
+      "result": [
+        [
+          0,
+          "follower"
+        ],
+        [
+          102010,
+          "membership_unavailable"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 1,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT group_id,state FROM partdist.pg_raft_group_status()",
+      "args": [],
+      "result": [
+        [
+          0,
+          "follower"
+        ],
+        [
+          102010,
+          "membership_unavailable"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 1,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT group_id,state FROM partdist.pg_raft_group_status()",
+      "args": [],
+      "result": [
+        [
+          0,
+          "follower"
+        ],
+        [
+          102010,
+          "membership_unavailable"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 1,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT group_id,state FROM partdist.pg_raft_group_status()",
+      "args": [],
+      "result": [
+        [
+          0,
+          "follower"
+        ],
+        [
+          102010,
+          "membership_unavailable"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 1,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT group_id,state FROM partdist.pg_raft_group_status()",
+      "args": [],
+      "result": [
+        [
+          0,
+          "follower"
+        ],
+        [
+          102010,
+          "membership_unavailable"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 1,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT group_id,state FROM partdist.pg_raft_group_status()",
+      "args": [],
+      "result": [
+        [
+          0,
+          "follower"
+        ],
+        [
+          102010,
+          "membership_unavailable"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 1,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT group_id,state FROM partdist.pg_raft_group_status()",
+      "args": [],
+      "result": [
+        [
+          0,
+          "follower"
+        ],
+        [
+          102010,
+          "membership_unavailable"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 1,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT group_id,state FROM partdist.pg_raft_group_status()",
+      "args": [],
+      "result": [
+        [
+          0,
+          "follower"
+        ],
+        [
+          102010,
+          "membership_unavailable"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 1,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 1,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SAVEPOINT inner_pin",
+      "args": [],
+      "result": []
+    },
+    {
+      "sql": "SELECT group_id,state FROM partdist.pg_raft_group_status()",
+      "args": [],
+      "result": [
+        [
+          0,
+          "follower"
+        ],
+        [
+          102010,
+          "membership_unavailable"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 1,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "ROLLBACK TO SAVEPOINT inner_pin",
+      "args": [],
+      "result": []
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 1,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "COMMIT",
+      "args": [],
+      "result": []
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 1,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": false
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 0,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": false
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "BEGIN",
+      "args": [],
+      "result": []
+    },
+    {
+      "sql": "SELECT group_id,state FROM partdist.pg_raft_group_status()",
+      "args": [],
+      "result": [
+        [
+          0,
+          "follower"
+        ],
+        [
+          102010,
+          "membership_unavailable"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 1,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "ROLLBACK",
+      "args": [],
+      "result": []
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 0,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": false
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 0,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": false
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "BEGIN",
+      "args": [],
+      "result": []
+    },
+    {
+      "sql": "SELECT group_id,state FROM partdist.pg_raft_group_status()",
+      "args": [],
+      "result": [
+        [
+          0,
+          "follower"
+        ],
+        [
+          102010,
+          "membership_unavailable"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 1,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT pg_current_xact_id()",
+      "args": [],
+      "result": [
+        [
+          "57598"
+        ]
+      ]
+    },
+    {
+      "sql": "PREPARE TRANSACTION %s",
+      "args": [
+        "r28-lifetime-896aa505-f092-4216-8da1-fba90460c11c"
+      ],
+      "result": []
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 0,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": false
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 0,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": false
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT gid FROM pg_prepared_xacts WHERE gid=%s",
+      "args": [
+        "r28-lifetime-896aa505-f092-4216-8da1-fba90460c11c"
+      ],
+      "result": [
+        [
+          "r28-lifetime-896aa505-f092-4216-8da1-fba90460c11c"
+        ]
+      ]
+    },
+    {
+      "sql": "COMMIT PREPARED %s",
+      "args": [
+        "r28-lifetime-896aa505-f092-4216-8da1-fba90460c11c"
+      ],
+      "result": []
+    },
+    {
+      "sql": "BEGIN",
+      "args": [],
+      "result": []
+    },
+    {
+      "sql": "SELECT group_id,state FROM partdist.pg_raft_group_status()",
+      "args": [],
+      "result": [
+        [
+          0,
+          "follower"
+        ],
+        [
+          102010,
+          "membership_unavailable"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 1,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT pg_current_xact_id()",
+      "args": [],
+      "result": [
+        [
+          "57599"
+        ]
+      ]
+    },
+    {
+      "sql": "PREPARE TRANSACTION %s",
+      "args": [
+        "r28-lifetime-34b72589-da9f-4d64-89ee-80a2f1002284"
+      ],
+      "result": []
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 0,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": false
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 0,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": false
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT gid FROM pg_prepared_xacts WHERE gid=%s",
+      "args": [
+        "r28-lifetime-34b72589-da9f-4d64-89ee-80a2f1002284"
+      ],
+      "result": [
+        [
+          "r28-lifetime-34b72589-da9f-4d64-89ee-80a2f1002284"
+        ]
+      ]
+    },
+    {
+      "sql": "ROLLBACK PREPARED %s",
+      "args": [
+        "r28-lifetime-34b72589-da9f-4d64-89ee-80a2f1002284"
+      ],
+      "result": []
+    },
+    {
+      "sql": "BEGIN",
+      "args": [],
+      "result": []
+    },
+    {
+      "sql": "SELECT group_id,state FROM partdist.pg_raft_group_status()",
+      "args": [],
+      "result": [
+        [
+          0,
+          "follower"
+        ],
+        [
+          102010,
+          "membership_unavailable"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 1,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SET LOCAL statement_timeout=150",
+      "args": [],
+      "result": []
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 0,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": false
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "ROLLBACK",
+      "args": [],
+      "result": []
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 0,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": false
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "BEGIN",
+      "args": [],
+      "result": []
+    },
+    {
+      "sql": "SELECT group_id,state FROM partdist.pg_raft_group_status()",
+      "args": [],
+      "result": [
+        [
+          0,
+          "follower"
+        ],
+        [
+          102010,
+          "membership_unavailable"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 1,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT pg_backend_pid()",
+      "args": [],
+      "result": [
+        [
+          284363
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT pg_terminate_backend(%s)",
+      "args": [
+        284363
+      ],
+      "result": [
+        [
+          true
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 0,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": false
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "BEGIN",
+      "args": [],
+      "result": []
+    },
+    {
+      "sql": "SELECT group_id,state FROM partdist.pg_raft_group_status()",
+      "args": [],
+      "result": [
+        [
+          0,
+          "follower"
+        ],
+        [
+          102010,
+          "membership_unavailable"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 1,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 0,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": false
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "state": "active",
+            "status": "present",
+            "node_id": 2,
+            "group_id": 102010,
+            "sequence": 2,
+            "request_id": "8824dd16-4d54-2e0a-050b-633172610976",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102011,
+            "local_incarnation": 1,
+            "system_identifier": "7703647070037064057",
+            "authorization_term": 90,
+            "authorization_index": 93,
+            "authorization_group_id": 0
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_bootstrap_allocated(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "state": "prepared_nonvoting",
+            "group_id": 102010,
+            "local_oid": 18038,
+            "already_prepared": true,
+            "local_incarnation": 1
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102010)",
+      "args": [],
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 0,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": false
+          }
+        ]
+      ]
+    }
+  ],
+  "identity_before": {
+    "state": "active",
+    "status": "present",
+    "node_id": 2,
+    "group_id": 102010,
+    "sequence": 2,
+    "request_id": "8824dd16-4d54-2e0a-050b-633172610976",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "group_generation": 102011,
+    "local_incarnation": 1,
+    "system_identifier": "7703647070037064057",
+    "authorization_term": 90,
+    "authorization_index": 93,
+    "authorization_group_id": 0
+  },
+  "initial": {
+    "closing": false,
+    "holders": 0,
+    "present": true,
+    "group_id": 102010,
+    "local_scope_pin": false,
+    "slot_generation": 1,
+    "retirement_supported": false,
+    "local_transaction_pin": false
+  },
+  "cancel_elapsed": 0.16758807003498077,
+  "identity_after": {
+    "state": "active",
+    "status": "present",
+    "node_id": 2,
+    "group_id": 102010,
+    "sequence": 2,
+    "request_id": "8824dd16-4d54-2e0a-050b-633172610976",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "group_generation": 102011,
+    "local_incarnation": 1,
+    "system_identifier": "7703647070037064057",
+    "authorization_term": 90,
+    "authorization_index": 93,
+    "authorization_group_id": 0
+  },
+  "final": {
+    "closing": false,
+    "holders": 0,
+    "present": true,
+    "group_id": 102010,
+    "local_scope_pin": false,
+    "slot_generation": 1,
+    "retirement_supported": false,
+    "local_transaction_pin": false
+  },
+  "passed": true
+}

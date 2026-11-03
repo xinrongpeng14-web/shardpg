@@ -1,0 +1,169 @@
+2026-11-03 06:54:18.591 UTC [292824] LOG:  database system is ready to accept connections
+2026-11-03 06:54:18.592 UTC [292838] LOG:  pg_partdist demux: crash recovery for partition 17834 from LSN 0/025A6CF0 (relfilenode=17834)
+2026-11-03 06:54:18.603 UTC [292838] LOG:  pg_partdist demux: crash recovery for partition 913808858 from LSN 0/00000000 (relfilenode=913808858)
+2026-11-03 06:54:18.605 UTC [292838] LOG:  pg_partdist demux: crash recovery for partition 17827 from LSN 0/025A6CF0 (relfilenode=17827)
+2026-11-03 06:54:18.605 UTC [292835] LOG:  pg_raft: maintenance worker started (node_id=1)
+2026-11-03 06:54:18.608 UTC [292838] LOG:  pg_partdist demux: crash recovery for partition 919533809 from LSN 0/00000000 (relfilenode=919533809)
+2026-11-03 06:54:18.618 UTC [292838] LOG:  pg_partdist: crash recovery complete, synchronous write path now active
+2026-11-03 06:54:18.637 UTC [292839] LOG:  pg_partdist replay launcher 启动（池上限 1 worker）
+2026-11-03 06:54:18.647 UTC [292843] LOG:  starting maintenance daemon on database 5 user 10
+2026-11-03 06:54:18.647 UTC [292843] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-03 06:54:18.659 UTC [292836] LOG:  pg_raft: topology monitor started (node_id=1, raft=on)
+2026-11-03 06:54:20.089 UTC [292842] ERROR:  canceling statement due to lock timeout
+2026-11-03 06:54:20.089 UTC [292842] STATEMENT:  SELECT commit_index,last_applied FROM partdist.pg_raft_group_status() WHERE group_id=0 AND state NOT IN ('hardstate_error','identity_unavailable','membership_unavailable')
+2026-11-03 06:54:30.667 UTC [292869] LOG:  could not receive data from client: Connection reset by peer
+2026-11-03 06:54:32.399 UTC [292874] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 97..104，补入或修正 1 条
+2026-11-03 06:54:32.399 UTC [292874] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-03 06:54:51.076 UTC [292836] WARNING:  pg_raft: 共识 tick 耗时 4950 ms（选举超时 3000 ms）：最慢的组 0 占 4950 ms，合并心跳往返 0 ms；期间本节点作为 leader 的各组心跳断档，follower 可能超时改选（P7-N17：同步 RPC 被慢 peer 拖住 / CPU 饱和）
+2026-11-03 06:54:52.426 UTC [292921] LOG:  could not receive data from client: Connection reset by peer
+2026-11-03 06:55:09.155 UTC [293006] LOG:  could not receive data from client: Connection reset by peer
+2026-11-03 06:55:13.315 UTC [292836] WARNING:  pg_raft: 共识 tick 耗时 1911 ms（选举超时 3000 ms）：最慢的组 0 占 1911 ms，合并心跳往返 0 ms；期间本节点作为 leader 的各组心跳断档，follower 可能超时改选（P7-N17：同步 RPC 被慢 peer 拖住 / CPU 饱和）
+2026-11-03 06:55:15.087 UTC [292998] LOG:  could not receive data from client: Connection reset by peer
+2026-11-03 06:55:15.418 UTC [292843] WARNING:  terminating connection due to administrator command
+2026-11-03 06:55:15.418 UTC [292843] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:15.418 UTC [292843] WARNING:  could not issue cancel request
+2026-11-03 06:55:15.418 UTC [292843] DETAIL:  Client error: PQcancel() -- connect() failed: error 111
+	
+2026-11-03 06:55:15.418 UTC [292843] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:17.423 UTC [292843] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:17.423 UTC [292843] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:17.423 UTC [292843] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:17.423 UTC [292843] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:19.426 UTC [292843] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:19.426 UTC [292843] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:19.427 UTC [292843] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:19.427 UTC [292843] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:21.433 UTC [292843] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:21.433 UTC [292843] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:21.434 UTC [292843] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:21.434 UTC [292843] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:23.437 UTC [292843] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:23.437 UTC [292843] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:23.445 UTC [292843] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:23.445 UTC [292843] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:25.603 UTC [292843] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:25.603 UTC [292843] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:25.616 UTC [292843] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:25.616 UTC [292843] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:27.627 UTC [292843] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:27.627 UTC [292843] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:27.630 UTC [292843] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:27.630 UTC [292843] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:29.659 UTC [292843] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:29.659 UTC [292843] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:29.663 UTC [292843] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:29.663 UTC [292843] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:30.368 UTC [293109] LOG:  could not receive data from client: Connection reset by peer
+2026-11-03 06:55:31.666 UTC [292843] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:31.666 UTC [292843] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:31.828 UTC [292843] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:31.828 UTC [292843] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:33.830 UTC [292843] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:33.830 UTC [292843] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:33.831 UTC [292843] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:33.831 UTC [292843] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:35.833 UTC [292843] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:35.833 UTC [292843] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:35.834 UTC [292843] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:35.834 UTC [292843] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:37.838 UTC [292843] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:37.838 UTC [292843] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:37.843 UTC [292843] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:37.843 UTC [292843] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:39.848 UTC [292843] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:39.848 UTC [292843] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:39.849 UTC [292843] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:39.849 UTC [292843] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:41.626 UTC [293178] LOG:  could not receive data from client: Connection reset by peer
+2026-11-03 06:55:41.859 UTC [292843] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:41.859 UTC [292843] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:41.859 UTC [292843] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:41.859 UTC [292843] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:43.861 UTC [292843] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:43.861 UTC [292843] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:43.870 UTC [292843] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:43.870 UTC [292843] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:45.910 UTC [292843] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:45.910 UTC [292843] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:45.914 UTC [292843] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:45.914 UTC [292843] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:47.320 UTC [292836] WARNING:  pg_raft: 共识 tick 耗时 1662 ms（选举超时 3000 ms）：最慢的组 0 占 1662 ms，合并心跳往返 0 ms；期间本节点作为 leader 的各组心跳断档，follower 可能超时改选（P7-N17：同步 RPC 被慢 peer 拖住 / CPU 饱和）
+2026-11-03 06:55:47.917 UTC [292843] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:47.917 UTC [292843] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:47.917 UTC [292843] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:47.917 UTC [292843] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:49.921 UTC [292843] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:49.921 UTC [292843] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:49.923 UTC [292843] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:49.923 UTC [292843] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:52.081 UTC [292843] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:52.081 UTC [292843] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:52.081 UTC [292843] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-03 06:55:52.081 UTC [292843] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-03 06:55:52.638 UTC [292874] LOG:  request to flush past end of generated WAL; request 0/52B4018, current position 0/52B4000
+2026-11-03 06:55:52.638 UTC [292874] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-03 06:55:52.638 UTC [292874] WARNING:  pg_raft: committed control apply lost its ownership or cursor boundary; fencing
+WARNING:  pg_raft: committed control apply lost its ownership or cursor boundary; fencing
+2026-11-03 06:55:52.648 UTC [292874] WARNING:  pg_raft: control node identity certificate or committed ledger is untrusted: Invalid or incomplete multibyte or wide character
+WARNING:  pg_raft: control node identity certificate or committed ledger is untrusted: Invalid or incomplete multibyte or wide character
+2026-11-03 06:55:52.657 UTC [292835] WARNING:  pg_raft: control node identity certificate or committed ledger is untrusted: Invalid or incomplete multibyte or wide character
+2026-11-03 06:55:52.687 UTC [293247] WARNING:  pg_raft: control node identity certificate or committed ledger is untrusted: Invalid or incomplete multibyte or wide character
+2026-11-03 06:55:52.687 UTC [293247] LOG:  could not send data to client: Broken pipe
+2026-11-03 06:55:52.687 UTC [293247] FATAL:  connection to client lost
+2026-11-03 06:55:52.844 UTC [292840] WARNING:  pg_raft: control node identity certificate or committed ledger is untrusted: Invalid or incomplete multibyte or wide character
+2026-11-03 06:55:52.844 UTC [292840] CONTEXT:  PL/pgSQL function dtx_dispatch() line 8 at FOR over SELECT rows

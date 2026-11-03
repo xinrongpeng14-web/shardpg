@@ -1,0 +1,134 @@
+{
+  "mode": "after",
+  "scope": "control NOOP current-term barrier; no membership changes or business writes",
+  "steps": [
+    {
+      "node": 3,
+      "action": "stop",
+      "code": 0
+    },
+    {
+      "node": 2,
+      "action": "stop",
+      "code": 0
+    },
+    {
+      "node": 2,
+      "action": "start",
+      "code": 0
+    },
+    {
+      "node": 3,
+      "action": "start",
+      "code": 0
+    }
+  ],
+  "before": {
+    "1": [
+      "follower",
+      104,
+      104,
+      104,
+      104
+    ],
+    "2": [
+      "follower",
+      104,
+      104,
+      104,
+      104
+    ],
+    "3": [
+      "leader",
+      104,
+      104,
+      104,
+      104
+    ]
+  },
+  "old_leader": 3,
+  "new_leader": 2,
+  "elected": {
+    "1": [
+      "follower",
+      105,
+      104,
+      104,
+      104
+    ],
+    "2": [
+      "leader",
+      105,
+      104,
+      104,
+      104
+    ]
+  },
+  "latest": [
+    "leader",
+    105,
+    105,
+    104,
+    105
+  ],
+  "index": 105,
+  "term": 105,
+  "parallel_retries": [
+    105,
+    105,
+    105,
+    105,
+    105,
+    105,
+    105,
+    105
+  ],
+  "stale": 0,
+  "follower": 0,
+  "committed_term": 105,
+  "recovered": {
+    "1": [
+      "hardstate_error",
+      105,
+      105,
+      104,
+      105
+    ],
+    "2": [
+      "leader",
+      106,
+      106,
+      106,
+      106
+    ],
+    "3": [
+      "follower",
+      106,
+      106,
+      106,
+      106
+    ],
+    "49": [
+      "follower",
+      106,
+      106,
+      106,
+      106
+    ],
+    "51": [
+      "follower",
+      106,
+      106,
+      106,
+      106
+    ],
+    "57": [
+      "follower",
+      106,
+      106,
+      106,
+      106
+    ]
+  },
+  "error": "AssertionError()"
+}

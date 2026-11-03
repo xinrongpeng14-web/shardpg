@@ -1,0 +1,12 @@
+{
+  "scope": "real PG WAL page-boundary primitive; not alone proof of Raft apply or VACU",
+  "resumes": "/work/scale-e2e-v8/evidence/wal-boundary-r32-r2",
+  "legacy_attempts": [
+    {
+      "sqlstate": "XX000",
+      "error": "xlog flush request 0/45AE018 is not satisfied --- flushed only to 0/45AE000\n"
+    }
+  ],
+  "record_end_result": "legacy=0 end=0/45B8000 next=0/45B8018",
+  "passed": true
+}
