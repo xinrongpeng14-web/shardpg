@@ -567,13 +567,10 @@ DECLARE
     cur_app BIGINT;              -- P7-N70：这一片追完之后的实际回放进度
     ndiv    BIGINT;
     caught_up BOOLEAN := true;   -- P7-N30：本次升主是否真的追平（兜底放行时为假）
-    has_tail  BOOLEAN;           -- P7-N35：日志里还有上一任期继承来、尚未提交的尾巴
     noop_idx  BIGINT;
-    cplsn     BIGINT;            -- P7-N35：raft 里已提交的最大数据位点
 BEGIN
-    -- 返回值三态：1 = 可以上报；0 = 还没好，稍后重试；**-1 = 分叉，永不上报**。
-    -- 三态而不是布尔，是因为"还没追平"可以被 deadline 兜底放行（可用性优先），
-    -- 而"检测到分叉"绝不能放行 —— 放行等于让一个已知与组分叉的副本当上主库。
+    -- 1 = 物理恢复和事务收尾已验证；0 = 等待重试；-1 = 需要恢复并让位。
+    -- p_force 只能促使没有进展的节点让位，不能代替任何持久化或回放证据。
     loid := partdist.local_partition_for_shard(p_group_id);
     IF loid IS NULL OR loid = 0 THEN
         -- ★★ R-P7-1（批次 #9）：这里原本无条件 RETURN 1，注释写"本节点没有该
@@ -626,120 +623,35 @@ BEGIN
         RETURN -1;
     END IF;
 --
+    -- The independent committed journal is the only replay boundary. The
+    -- SQL follower projection can be empty or stale after restart/rollback;
+    -- zero there is never evidence that this replica has no foreign history.
+    BEGIN
+        noop_idx := partdist.pg_raft_group_propose(p_group_id, 'OP_NOOP', '{}');
+    EXCEPTION WHEN OTHERS THEN
+        RAISE WARNING 'pg_raft: group % current-term barrier is pending: %', p_group_id, SQLERRM;
+        RETURN 0;
+    END;
+    IF coalesce(noop_idx,0)<=0 THEN RETURN 0; END IF;
+    bound := partdist.pg_raft_group_committed_plsn(p_group_id);
+    IF bound IS NULL OR bound<0 THEN RETURN 0; END IF;
+
     SELECT s.armed, s.applied INTO is_armed, app
       FROM partdist.replay_status() s WHERE s.shard = loid;
     IF NOT FOUND OR is_armed IS NOT TRUE THEN
-        -- ★★ R-P4-15（2026-08-17，解冻批次 #5）★★
-        --
-        -- 原逻辑在此无条件 RETURN 1，理由是"没槽位 ⇒ 没什么要追的"。它漏掉
-        -- 了第三种情形：**曾是主、崩溃、带着陈旧数据回来的节点**。这种节点
-        -- 持有的是真表而不是副本壳表，从没被 replay_enable 过，因此天然没有
-        -- 槽位 —— 恰好走这条捷径被放行，其陈旧副本随即成为 Citus 路由目标，
-        -- 已提交的行从读取结果里消失（M5 腿实测 count 4 → 3，两次复现指纹
-        -- 逐项吻合）。
-        --
-        -- 判据取 follower_partition_map.applied_part_lsn（本节点作为 follower
-        -- **已收到并落盘**的分区 WAL 位点）。它 > 0 就意味着有记录躺在
-        -- pg_parwal 里；而"无槽位"意味着这些记录一条都没 redo 进堆 ——
-        -- 收到了却没回放，堆必然落后。实测快照（M4 每轮必现的场景）：
-        --   :5433 raft=follower 12/12/12 收=12 放=无槽位 物理行数=1
-        --   :5435 raft=leader   12/12/12 收=12 放=true/12 物理行数=2
-        -- 收的位点一样，物理行数差一行，差别全在"放"。
-        --
-        -- 为什么是 -1（永不放行）而不是 0（重试）：这种节点**没有 locmap**
-        -- （实测 pg_parwal/<oid>/ 下只有 checkpoint/fileset/freeze，正常
-        -- follower 才有 locmap），装不了槽位、追不上去。返回 0 只会空转到
-        -- pg_raft.promote_catchup_deadline_ms 的"可用性优先"兜底，然后照样
-        -- 被放行 —— 缺陷原样回来，只是晚了一分钟。它与快路径分叉同类：
-        -- 须重做物理基线才能重新参选。
-        --
-        -- 可用性：只排除这一个节点，同组其余带 locmap 的正常副本照常可当选。
-        bound := partdist.get_follower_applied_part_lsn(loid);
-        -- ★ 2026-10-12：例外 —— 本节点**从没交出主权**（仍持"已升主"记号，切主 apply 会删它），
-        --   且升主以来没落过他人写的 DATA/MARKER（foreign 记号）。那它收到的分区 WAL 全是
-        --   自己当主时写的、早就在堆里，堆不落后，可以再当主。
-        --   实测（演示二 P059）：原始 placement 主 w3 在给两个副本发全量基线的半程被改选
-        --   拉下台，两个副本都成了索引 0 字节的残缺副本、拒绝升主；w3 自己又按这条一刀切被拒 ——
-        --   三个成员全拒，整组永久无主、数据不可读写。
-        IF coalesce(bound, 0) > 0 AND partdist.shard_promoted_selfheld(loid) THEN
-            RAISE LOG 'pg_raft: 分片 % (组 %) 无回放槽位但本节点从未交出主权、收到的分区 WAL '
-                      '（到位点 %）全是自己当主时写的，放行再次升主', loid, p_group_id, bound;
-            RETURN 1;
-        END IF;
-        IF coalesce(bound, 0) > 0 THEN
-            RAISE WARNING 'pg_raft: 分片 % (组 %) 拒绝升主：本节点已收到分区 WAL 到位点 %，'
-                          '却没有回放槽位（这些记录一条都没 redo 进堆），堆数据必然落后。'
-                          '典型成因：本节点曾是该分片的主，崩溃后带着陈旧数据回归。'
-                          '该分片须重做物理基线（建立 locmap 并追平）后才能重新参选。',
-                          loid, p_group_id, bound;
+        IF partdist.pg_raft_group_local_primary_ready(p_group_id,loid,bound) IS DISTINCT FROM true THEN
+            RAISE WARNING 'pg_raft: shard % (group %) cannot promote without a replay slot or verified local physical history at committed PLSN %', loid,p_group_id,bound;
             RETURN -1;
         END IF;
-        -- 确实没收到过分区 WAL：本节点一直是该组 leader，或压根没有该分片的
-        -- 副本。分叉检查已在上面做过，这里放行是安全的。
-        RETURN 1;
+        -- Native initial replicas still execute WAL/transaction/allocator
+        -- recovery below. A missing slot must not skip that cleanup either.
+        app := bound;
     END IF;
---
-    -- ★★ P7-N35（2026-09-20，P0：会丢已确认的提交）：先把上一任期继承来的尾巴**提交掉**，
-    --   再算追平上界。
-    --
-    --   缺陷链：旧主提交最后一笔时，数据与提交标记都已达多数派、客户端已收到成功；但从节点
-    --   要等旧主的**下一次心跳**才知道"这条已提交"。恰在这一拍里旧主宕机 ⇒ 新主日志里有这条
-    --   （Raft 领导人完备性保证），可它的"已知已提交位点"还停在前一条，于是下面的追平只追到
-    --   那里，提交标记不被回放；紧接着 ShardXidClaimOnPromote 按"流里没有提交标记 ⇒ 从未提交"
-    --   把这个分片 xid 改判 ABORTED —— **已确认的提交就此丢失**（实测：切主后那行先可见，
-    --   新主上第一次写触发认领后消失；新主流里 plsn 64 的提交标记带的正是那个 xid）。
-    --
-    --   修法用 Raft 的标准动作：新 leader 上任先提交一条**本任期**的空条目。它一提交，
-    --   上一任期的尾巴全部随之提交、被 apply，已知已提交位点自然推到尾巴末端，上界不再短。
-    --   "绝不回放未提交条目"这条不变式**没有放松** —— 是把它们变成已提交，而不是去读未提交的。
-    --   凑不齐多数派就 RETURN 0（下个 tick 重试），绝不带着短上界往下走去认领。
-    SELECT last_log_index > commit_index INTO has_tail
-      FROM partdist.pg_raft_group_status()
-     WHERE group_id = p_group_id
-     ORDER BY (state = 'leader') DESC LIMIT 1;
-    IF coalesce(has_tail, false) THEN
-        BEGIN
-            noop_idx := partdist.pg_raft_group_propose(p_group_id, 'OP_NOOP', '{}');
-        EXCEPTION WHEN OTHERS THEN
-            RAISE WARNING 'pg_raft: 分片 % (组 %) 提交本任期空条目失败: %', loid, p_group_id, SQLERRM;
-            noop_idx := 0;
-        END;
-        IF coalesce(noop_idx, 0) <= 0 THEN
-            -- ★ P7-N70（2026-10-05）：兜底也不放行。原来 p_force 时这里"兜底放行"，注释自己就写着
-            --   "继承来的尾巴若含提交标记，可能被认领改判" —— 那就是丢已确认的提交（N35 的同一机制）。
-            RAISE LOG 'pg_raft: 分片 % (组 %) 本任期空条目还没提交（上一任期的尾巴尚未确认提交），'
-                      '本轮不升主，下个 tick 重试（P7-N35/N70：兜底也不放行）', loid, p_group_id;
-            RETURN 0;
-        END IF;
-    END IF;
+    IF app IS NULL OR app<0 THEN RETURN 0; END IF;
 
-    -- 追平上界取 Raft 已提交位点，绝不碰未提交条目（惰性回放的核心不变式）。
-    bound := partdist.get_follower_applied_part_lsn(loid);
-    IF bound IS NULL THEN bound := 0; END IF;
-    -- ★ P7-N35 之二：applied_part_lsn 是"本地 apply 到哪"，会落后于"已提交到哪"
-    --   （CPU 忙、事务内复制跳过推进、apply 卡锁）。落后的那截里若有提交标记，
-    --   升主不回放它 ⇒ 认领把那笔**已确认的提交**判成 ABORTED。取两者的大者：
-    --   已提交的条目按定义已被多数派持久化，回放它们不违反"不碰未提交条目"。
-    cplsn := partdist.pg_raft_group_committed_plsn(p_group_id);
-    IF coalesce(cplsn, 0) > bound THEN
-        RAISE LOG 'pg_raft: 分片 % (组 %) 追平上界按已提交位点抬高：applied=% → committed=%（P7-N35）',
-                  loid, p_group_id, bound, cplsn;
-        bound := cplsn;
-    END IF;
---
-    -- ★ P7-N4/N6（2026-09-17）：p_force = BGW 判定已过 pg_raft.promote_catchup_deadline_ms。
-    --   兜底**仍尽力追一片**，但不再以追平为前提，并且**照做下面的全部升主步骤**。
-    --   原实现的兜底是：tick 拿到 0 就直接放行上报 —— 推进 WAL 位点、闭合 in-doubt、修分叉、
-    --   认领一步都没做（放行那一轮这里 RETURN 0 了）。可分叉/无副本的 -1 检查在上面，兜底绕不过去。
-    -- ★ P7-N23（2026-09-18）：本节点仍是该分片"已升主"的前任主（主权没交出去——
-    --   中间当选的节点还没登记就丢了领导权），且升主以来没收到过他人写的 DATA/MARKER
-    --   ⇒ (app, bound] 全是本节点自己当主时写的、早已在堆里。已升主的槽位
-    --   replay_catchup 一律拒（"已升主，不再回放别人的流"），原逻辑在这里每轮 RETURN 0、
-    --   空转满 promote_catchup_deadline_ms（60 s）才走兜底 force——等待毫无收益，
-    --   却让该组 60 s 无主（扩展验收 [9] 第 2 轮实测）。收到过他人记录则照旧走追平/兜底。
-    IF bound > app AND partdist.shard_promoted_selfheld(loid) THEN
-        RAISE LOG 'pg_raft: 分片 % (组 %) 本节点仍持已升主身份且未收到他人写的记录，'
-                  '(%, %] 均为本节点当主时自写、已在堆中，跳过追平',
+    IF bound > app AND partdist.pg_raft_group_local_primary_ready(p_group_id,loid,bound) THEN
+        RAISE LOG 'pg_raft: 分片 % (组 %) 已验证持久物理检查点与本机写入历史，'
+                  '无需按外部流重复回放 (%, %]',
                   loid, p_group_id, app, bound;
         app := bound;
     END IF;
@@ -818,6 +730,14 @@ BEGIN
         RETURN 0;
     END IF;
 --
+    -- Recheck baseline provenance and the committed physical prefix after
+    -- catchup. Neither an armed shared slot nor reaching a numeric cursor
+    -- replaces the RLI/FULL/END/mapping/checkpoint evidence.
+    IF partdist.pg_raft_group_local_primary_ready(p_group_id,loid,bound) IS DISTINCT FROM true THEN
+        RAISE WARNING 'pg_raft: shard % (group %) physical recovery proof is pending at committed PLSN %',loid,p_group_id,bound;
+        RETURN 0;
+    END IF;
+
     -- ★★ T6.3b（解冻批次 #6）：推进本地 WAL 插入位点，越过 max_orig_lsn。
     --
     -- 必须排在追平**之后**（max_orig_lsn 这时才是终值），也必须排在下面任何
@@ -826,24 +746,23 @@ BEGIN
     -- 插入位点若还低于页面现有 LSN，新记录的 LSN 就小于页 LSN，本地崩溃恢复
     -- 时 `lsn <= PageGetLSN(page)` 会把新记录当成"页面已经更新过"直接跳过。
     --
-    -- 尽力而为：位点没推成不该把一个已追平的副本挡在升主之外（那等于用一次
-    -- 可用性事故换一个可以重试的动作），但要留下 WARNING —— 这条日志是事后
-    -- 判断"该节点升主时位点到底推没推"的唯一证词。
+    -- 失败必须等待下次恢复：小于外来页 LSN 的新 PG WAL 不能保护这些页。
     BEGIN
         PERFORM partdist.advance_wal_past_shard(loid::regclass);
     EXCEPTION WHEN OTHERS THEN
         RAISE WARNING 'pg_raft: 升主推进 WAL 插入位点 shard % (组 %) 失败: %',
                       loid, p_group_id, SQLERRM;
+        RETURN 0;
     END;
 --
     -- 追平之后才闭合 in-doubt：判决要按已回放到位的流来求，顺序不能反。
-    -- 尽力而为 —— 闭合失败不该把一个已经追平的副本挡在升主之外，
-    -- 恢复守护（dtx_recover_prepared）随后仍会周期性重试。
+    -- 闭合失败保留原决议/事务，恢复守护与后续升主检查继续重试。
     BEGIN
         PERFORM partdist.dtx_close_indoubt(loid::oid);
     EXCEPTION WHEN OTHERS THEN
         RAISE WARNING 'pg_raft: 升主闭合 in-doubt shard % (组 %) 失败: %',
                       loid, p_group_id, SQLERRM;
+        RETURN 0;
     END;
 --
     -- ★ 批次 #9：升主顺带修一次分叉标记。
@@ -880,13 +799,12 @@ BEGIN
     -- 剩下的才交给认领兜底。反过来做，语义上仍不会误伤（PREPARED 受保护），
     -- 但会把本可立刻定案的事务多晾一轮。
     --
-    -- 同样尽力而为：认领失败不挡升主，但留 WARNING。未认领的后果是那些
-    -- 无主 RUNNING 继续挂着（未决即不可见，方向安全），下轮仍有机会。
+    -- 吸收和认领失败时不发布服务路由，下轮按同一持久历史续做。
     BEGIN
         -- ★ P7-N18（之二）：认领之前先把"已复制、未 apply 的尾巴"里出现过的分片 xid 吸收进水位。
         -- 双重快切 + 可用性放行时 applied 远落后于 flush，那截 DATA 记录的分片 xid 既不在水位、
         -- 也不在影子（还没 redo）⇒ 不吸收就会重发旧号、老元组复活成重复行（N18 实测账户被复读）。
-        -- 从本节点回放 applied 游标扫到 flush；下界以下的号 redo 时已进影子。认领紧随其后，把这些
+        -- 仅扫描已提交边界；本地 flush 不能授权消费未提交尾部。认领紧随其后，把这些
         -- 号里没有提交标记的一并改判 ABORTED。
         BEGIN
             PERFORM partdist.shard_absorb_tail_xids(
@@ -894,22 +812,24 @@ BEGIN
                         LEAST(partdist.get_follower_applied_part_lsn(loid),
                               coalesce((SELECT s.applied FROM partdist.replay_status() s
                                           WHERE s.shard = loid), 0)),
-                        partdist.get_partition_flush_lsn(loid));
+                        bound);
         EXCEPTION WHEN OTHERS THEN
             RAISE WARNING 'pg_raft: 升主吸收尾巴分片 xid shard % (组 %) 失败: %',
                           loid, p_group_id, SQLERRM;
+        RETURN 0;
         END;
         PERFORM partdist.shard_claim_on_promote(loid::oid);
     EXCEPTION WHEN OTHERS THEN
         RAISE WARNING 'pg_raft: 升主认领无主 RUNNING shard % (组 %) 失败: %',
                       loid, p_group_id, SQLERRM;
+        RETURN 0;
     END;
 --
     -- ★ P7-N31：即将上报登记。标记"升主在途"，让读闸门在本地登记 apply 之前等一等而不是拒读。
     BEGIN
         PERFORM partdist.shard_mark_promotion_pending(loid::oid);
     EXCEPTION WHEN OTHERS THEN
-        NULL;
+        RETURN 0;
     END;
     RETURN 1;
 END
@@ -1082,6 +1002,11 @@ CREATE OR REPLACE FUNCTION partdist.dtx_refresh(bigint)
 RETURNS boolean LANGUAGE c STRICT VOLATILE
 AS '$libdir/pg_raft', 'pg_raft_dtx_refresh';
 REVOKE ALL ON FUNCTION partdist.dtx_refresh(bigint) FROM PUBLIC;
+-- Foreground callers must not accept the best-effort refresh's false/busy result.
+CREATE OR REPLACE FUNCTION partdist.dtx_refresh_required(bigint)
+RETURNS boolean LANGUAGE c STRICT VOLATILE
+AS '$libdir/pg_raft', 'pg_raft_dtx_refresh_required';
+REVOKE ALL ON FUNCTION partdist.dtx_refresh_required(bigint) FROM PUBLIC;
 REVOKE ALL ON FUNCTION partdist.dtx_choose_commit(bigint,bigint,bigint[]) FROM PUBLIC;
 COMMENT ON FUNCTION partdist.dtx_choose_commit(bigint,bigint,bigint[]) IS
     'Replicate irrevocable COMMIT before requesting commit_ts. Returns 1 for COMMIT, 2 for an existing ABORT, NULL on a non-leader. No visibility is published until the timestamped decision is replicated.';
@@ -1383,13 +1308,15 @@ BEGIN
             state=EXCLUDED.state,last_index=EXCLUDED.last_index,last_term=EXCLUDED.last_term,
             hostname=NULL,port=NULL;
     ELSIF event_kind='address' THEN
-        IF NOT FOUND OR current_node.state<>'staging' OR current_node.cluster_uuid<>cluster_id
+        IF NOT FOUND OR (current_node.state<>'staging' AND NOT
+               (current_node.state='active' AND current_node.last_index=0 AND current_node.last_term=0))
+           OR current_node.cluster_uuid<>cluster_id
            OR current_node.system_identifier<>sid OR current_node.incarnation<>incarnation_id
            OR current_node.hostname IS NOT NULL OR current_node.port IS NOT NULL
            OR coalesce(p->>'hostname','') !~ '^[A-Za-z0-9][A-Za-z0-9_.-]{0,126}$'
            OR coalesce(p->>'port','') !~ '^[1-9][0-9]{0,4}$'
            OR (p->>'port')::integer>65535 THEN
-            RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='node address does not match an unaddressed staged identity';
+            RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='node address does not match an unaddressed staged or initial genesis identity';
         END IF;
         IF EXISTS (SELECT 1 FROM partdist.raft_node_identity_current n
                    WHERE n.hostname=p->>'hostname' AND n.port=(p->>'port')::integer) THEN
@@ -1451,6 +1378,14 @@ CREATE OR REPLACE FUNCTION partdist.pg_raft_control_membership_request_status(p_
 RETURNS jsonb AS 'MODULE_PATHNAME', 'pg_raft_control_membership_request_status'
 LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
 REVOKE ALL ON FUNCTION partdist.pg_raft_control_membership_request_status(uuid) FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_membership_request_status(p_group_id bigint, p_request uuid)
+RETURNS jsonb AS 'MODULE_PATHNAME', 'pg_raft_group_membership_request_status'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_membership_request_status(bigint,uuid) FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_add_learner(p_group_id bigint, p_node integer, p_request uuid)
+RETURNS bigint AS 'MODULE_PATHNAME', 'pg_raft_group_add_learner'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_add_learner(bigint,integer,uuid) FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION partdist.pg_raft_service_connectivity()
 RETURNS jsonb AS 'MODULE_PATHNAME', 'pg_raft_service_connectivity'
@@ -1476,3 +1411,204 @@ CREATE OR REPLACE FUNCTION partdist.pg_raft_control_term_barrier(bigint)
 RETURNS bigint AS '$libdir/pg_raft', 'pg_raft_control_term_barrier'
 LANGUAGE C VOLATILE STRICT PARALLEL UNSAFE;
 REVOKE ALL ON FUNCTION partdist.pg_raft_control_term_barrier(bigint) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_control_accept_prefix(
+    certificate bytea, sender integer, target integer, term bigint, prefix bytea)
+RETURNS text LANGUAGE c VOLATILE
+AS '$libdir/pg_raft', 'pg_raft_control_accept_prefix';
+CREATE OR REPLACE FUNCTION partdist.pg_raft_control_prefix_evidence()
+RETURNS bytea LANGUAGE c VOLATILE
+AS '$libdir/pg_raft', 'pg_raft_control_prefix_evidence';
+REVOKE ALL ON FUNCTION partdist.pg_raft_control_accept_prefix(bytea, integer, integer, bigint, bytea),
+    partdist.pg_raft_control_prefix_evidence() FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_admit_initial(p_group_id bigint)
+RETURNS jsonb AS '$libdir/pg_raft', 'pg_raft_group_admit_initial'
+LANGUAGE C STRICT VOLATILE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_admit_initial(bigint) FROM PUBLIC;
+COMMENT ON FUNCTION partdist.pg_raft_group_admit_initial(bigint) IS
+'Explicit, idempotent admission of the allocated never-voted empty initial placement; verifies physical baseline/RLI/allocation and independently persists admission before voting. Not a learner-rejoin API.';
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_data_prefix_evidence(p_group_id bigint, p_target integer, p_invitation uuid)
+RETURNS bytea AS '$libdir/pg_raft', 'pg_raft_data_prefix_evidence'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_data_prefix_evidence(bigint,integer,uuid) FROM PUBLIC;
+COMMENT ON FUNCTION partdist.pg_raft_data_prefix_evidence(bigint,integer,uuid) IS
+'Exact committed retained data-log prefix for the latest learner invitation, bound to group generation/source/target/current term. Includes captured ParWAL bytes only; not PG WAL or a physical snapshot. Does not activate target storage or grant voting rights. Maximum 16 MiB and 65536 entries.';
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_stage_learner(p_group_id bigint, p_source integer, p_invitation uuid)
+RETURNS jsonb AS '$libdir/pg_raft', 'pg_raft_group_stage_learner'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_stage_learner(bigint,integer,uuid) FROM PUBLIC;
+COMMENT ON FUNCTION partdist.pg_raft_group_stage_learner(bigint,integer,uuid) IS
+'Authenticated target-side pull of the exact committed learner invitation and RDL/ParWAL prefix. Durably records STAGING intent and immutable prefix receipt with idempotent retry. Does not create or activate a physical replica, vote, route, or authorize cleanup.';
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_import_learner(bigint,integer,uuid)
+RETURNS jsonb AS '$libdir/pg_raft', 'pg_raft_group_import_learner'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_import_learner(bigint,integer,uuid) FROM PUBLIC;
+COMMENT ON FUNCTION partdist.pg_raft_group_import_learner(bigint,integer,uuid) IS
+'Import an authenticated committed source prefix into a never-voted STAGING learner with previously committed schema origin; independently persists RDL and exact physical ParWAL bytes. No physical baseline/apply, activation, voting or cleanup claim. Retry the same invitation after an unknown result.';
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_prepare_learner_baseline(bigint,integer,uuid)
+RETURNS jsonb AS '$libdir/pg_raft', 'pg_raft_group_prepare_learner_baseline'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_prepare_learner_baseline(bigint,integer,uuid) FROM PUBLIC;
+COMMENT ON FUNCTION partdist.pg_raft_group_prepare_learner_baseline(bigint,integer,uuid) IS
+'On the current data leader, verify the exact learner invitation and emit a targeted maintenance-lock physical baseline if its first complete FULL/END is not yet committed. Repeat alone with the same UUID to verify completion; lost replies require status/retry, not cleanup. Source emission alone grants no target admission or voting.';
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_learner_admission_status(bigint,integer,uuid)
+RETURNS jsonb AS '$libdir/pg_raft','pg_raft_group_learner_admission_status'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_learner_admission_status(bigint,integer,uuid) FROM PUBLIC;
+COMMENT ON FUNCTION partdist.pg_raft_group_learner_admission_status(bigint,integer,uuid) IS
+'Observe the independently persisted admission receipt under the original incarnation and invitation. A recorded receipt requires resuming admission, not reimporting a baseline. This observation alone grants no activation, vote, route or cleanup authority.';
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_admit_learner(bigint,integer,uuid)
+RETURNS jsonb AS '$libdir/pg_raft','pg_raft_group_admit_learner'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_admit_learner(bigint,integer,uuid) FROM PUBLIC;
+COMMENT ON FUNCTION partdist.pg_raft_group_admit_learner(bigint,integer,uuid) IS
+'Admit the exact never-voted learner only after its independently durable descriptor/ParWAL prefix, physical FULL/END baseline, replay checkpoint and relation mapping agree. Persist activation receipt, historical participation and initial nonvoting hardstate before ACTIVE publication; same-invitation retry preserves unknown outcomes. This does not promote membership, change routing or permit source cleanup.';
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_learner_readiness(bigint,integer,bigint,bigint,bigint,bigint,bigint)
+RETURNS jsonb AS 'MODULE_PATHNAME','pg_raft_group_learner_readiness'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_learner_readiness(bigint,integer,bigint,bigint,bigint,bigint,bigint) FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_verify_learner(bigint,integer)
+RETURNS jsonb AS 'MODULE_PATHNAME','pg_raft_group_verify_learner'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_verify_learner(bigint,integer) FROM PUBLIC;
+COMMENT ON FUNCTION partdist.pg_raft_group_verify_learner(bigint,integer) IS
+'Fresh authenticated fixed-prefix ACK plus target baseline, ParWAL, RDL, configuration, SQL apply and durable physical replay verification; source term/configuration/prefix are rechecked after the remote call. This observation grants no votes or cleanup authority and must be repeated by an actual membership transition.';
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_promote_learner(bigint,integer,uuid)
+RETURNS bigint AS 'MODULE_PATHNAME','pg_raft_group_promote_learner'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_promote_learner(bigint,integer,uuid) FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_remove_voter(bigint,integer,uuid)
+RETURNS bigint AS 'MODULE_PATHNAME','pg_raft_group_remove_voter'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_remove_voter(bigint,integer,uuid) FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_finalize(bigint,uuid)
+RETURNS bigint AS 'MODULE_PATHNAME','pg_raft_group_finalize'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_finalize(bigint,uuid) FROM PUBLIC;
+COMMENT ON FUNCTION partdist.pg_raft_group_promote_learner(bigint,integer,uuid) IS
+'Append a request-bound JOINT only after fresh authenticated fixed-prefix learner ACK, baseline/ParWAL/RDL/replay proof, and unchanged source term/configuration/target incarnation. Positive index is committed; zero is unknown. Finalize with the same UUID. Does not change business routing or authorize source deletion.';
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_local_primary_ready(bigint,oid,bigint)
+RETURNS boolean AS '$libdir/pg_raft','pg_raft_group_local_primary_ready'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_local_primary_ready(bigint,oid,bigint) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_registered_node_identity(integer)
+RETURNS jsonb AS '$libdir/pg_raft', 'pg_raft_registered_node_identity'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_registered_node_identity(integer) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_replica_readiness(bigint,integer,bigint,bigint,bigint,bigint,bigint)
+RETURNS jsonb AS '$libdir/pg_raft','pg_raft_group_replica_readiness'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_replica_readiness(bigint,integer,bigint,bigint,bigint,bigint,bigint) FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_verify_replicas(bigint)
+RETURNS jsonb AS '$libdir/pg_raft','pg_raft_group_verify_replicas'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_verify_replicas(bigint) FROM PUBLIC;
+COMMENT ON FUNCTION partdist.pg_raft_group_verify_replicas(bigint) IS
+'Fresh fixed-prefix physical recovery verification for all committed voting replicas. This observation changes no membership, routing or source storage; callers must serialize and revalidate before subsequent transitions.';
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_prepare_original_baseline(bigint,integer,uuid)
+RETURNS jsonb AS '$libdir/pg_raft','pg_raft_group_prepare_original_baseline'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_prepare_original_baseline(bigint,integer,uuid) FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_original_replay_plan(bigint,uuid)
+RETURNS jsonb AS '$libdir/pg_raft','pg_raft_group_original_replay_plan'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_original_replay_plan(bigint,uuid) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_original_replay_status(bigint,uuid)
+RETURNS jsonb AS '$libdir/pg_raft','pg_raft_group_original_replay_status'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_original_replay_status(bigint,uuid) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_local_recovery_status(bigint)
+RETURNS jsonb AS '$libdir/pg_raft','pg_raft_group_local_recovery_status'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_local_recovery_status(bigint) FROM PUBLIC;
+COMMENT ON FUNCTION partdist.pg_raft_group_local_recovery_status(bigint) IS
+'Local recovery observation using the actual voting-admission physical verifier: committed incarnation/baseline, RDL/ParWAL, configuration and durable replay or local leader epoch. Requires standalone autocommit; removed replicas cannot certify readiness. Grants neither membership nor cleanup authorization.';
+
+-- Runtime fence only: committed FINAL removal, durable incarnation retirement,
+-- holder drain and slot release. Physical files and history remain intact.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_retire_removed(bigint,uuid)
+RETURNS jsonb AS '$libdir/pg_raft','pg_raft_group_retire_removed'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_retire_removed(bigint,uuid) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_node_retirement_status()
+RETURNS jsonb AS '$libdir/pg_raft','pg_raft_node_retirement_status'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_node_retirement_status() FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.pg_raft_control_retire_removed(uuid)
+RETURNS jsonb AS '$libdir/pg_raft','pg_raft_control_retire_removed'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_control_retire_removed(uuid) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_reconcile_handover_warning(bigint)
+RETURNS jsonb AS '$libdir/pg_raft','pg_raft_group_reconcile_handover_warning'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_reconcile_handover_warning(bigint) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_retire_node_identity(integer,text,uuid,uuid)
+RETURNS jsonb AS '$libdir/pg_raft','pg_raft_retire_node_identity'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_retire_node_identity(integer,text,uuid,uuid) FROM PUBLIC;
+
+-- Read only the identity-validated, CRC-checked committed RDL prefix.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_committed_data(bigint,bigint,bigint)
+RETURNS TABLE(plsn bigint,info integer,flags integer,record_hex text)
+AS '$libdir/pg_raft','pg_raft_group_committed_data'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_committed_data(bigint,bigint,bigint) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_committed_records(bigint,bigint,bigint)
+RETURNS TABLE(plsn bigint,info integer,flags integer,record_hex text,descriptor jsonb)
+AS '$libdir/pg_raft','pg_raft_group_committed_records'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_committed_records(bigint,bigint,bigint) FROM PUBLIC;
+
+-- Exact original physical writer; full durable-prefix validation is retained.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_committed_writer_records(bigint,bigint,bigint,bigint)
+RETURNS TABLE(plsn bigint,info integer,flags integer,record_hex text,descriptor jsonb)
+AS '$libdir/pg_raft','pg_raft_group_committed_writer_records'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_committed_writer_records(bigint,bigint,bigint,bigint) FROM PUBLIC;
+
+-- Read-only observation or proof-bearing warning archival; never grants membership.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_reconcile_handover_warning_from_peer(bigint)
+RETURNS jsonb AS '$libdir/pg_raft','pg_raft_group_reconcile_handover_warning_from_peer'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_reconcile_handover_warning_from_peer(bigint) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_repair_abort_metadata(bigint)
+RETURNS jsonb AS '$libdir/pg_raft','pg_raft_group_repair_abort_metadata'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_repair_abort_metadata(bigint) FROM PUBLIC;
+
+-- Complete node inventory from one verified committed identity prefix.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_registered_node_identities()
+RETURNS jsonb AS '$libdir/pg_raft', 'pg_raft_registered_node_identities'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_registered_node_identities() FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_service_ready(bigint)
+RETURNS boolean AS '$libdir/pg_raft','pg_raft_group_service_ready'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_service_ready(bigint) FROM PUBLIC;
+
+-- Re-enable only an established follower whose physical state can be derived
+-- from its authenticated retained log. Keeps the old checkpoint and warning.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_resume_verified_replay(bigint)
+RETURNS jsonb AS '$libdir/pg_raft','pg_raft_group_resume_verified_replay'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_resume_verified_replay(bigint) FROM PUBLIC;

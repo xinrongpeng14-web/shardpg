@@ -1,0 +1,233 @@
+{
+  "scope": "Normally stop two already-retired dedicated instances after restart proof.\nAll five current members stay running. No active voter, learner, business\nreplica, container or other data directory is stopped or modified here.\n",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT partdist.pg_raft_membership_status(0)",
+      "args": [],
+      "rows": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 0,
+            "learners": [],
+            "generation": 1,
+            "local_node": 1,
+            "config_term": 368,
+            "leader_node": 1,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 778,
+            "current_term": 370,
+            "last_applied": 788,
+            "last_log_index": 788,
+            "committed_voters": [
+              1,
+              2,
+              3,
+              47,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              1,
+              2,
+              3,
+              47,
+              51
+            ],
+            "journal_commit_index": 788,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 368,
+            "membership_change_supported": true,
+            "configuration_snapshot_index": 778
+          }
+        ]
+      ]
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.pg_raft_registered_node_identity(%s)",
+      "args": [
+        49
+      ],
+      "rows": [
+        [
+          {
+            "port": 18749,
+            "state": "retired",
+            "node_id": 49,
+            "hostname": "127.0.0.1",
+            "last_term": 343,
+            "last_index": 672,
+            "incarnation": "41a9f045-2f7e-4ab4-82a6-4d7bf48689ef",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703663248650136432",
+            "ledger_commit_index": 775
+          }
+        ]
+      ]
+    },
+    {
+      "node": 1,
+      "sql": "SELECT count(*) FROM pg_dist_node WHERE nodename=%s AND nodeport=%s",
+      "args": [
+        "127.0.0.1",
+        18749
+      ],
+      "rows": [
+        [
+          0
+        ]
+      ]
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_node_retirement_status()",
+      "args": [],
+      "rows": [
+        [
+          {
+            "state": "retired",
+            "node_id": 49,
+            "final_term": 343,
+            "final_index": 671,
+            "incarnation": "41a9f045-2f7e-4ab4-82a6-4d7bf48689ef",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "removal_request": "fde12bf8-73f9-45a2-baed-fc8f26912ddc",
+            "history_retained": true,
+            "history_sequence": 7,
+            "system_identifier": "7703663248650136432"
+          }
+        ]
+      ]
+    },
+    {
+      "node": 49,
+      "sql": "SELECT (SELECT count(*) FROM partdist.shard_identity),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count()",
+      "args": [],
+      "rows": [
+        [
+          0,
+          0,
+          0
+        ]
+      ]
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.pg_raft_registered_node_identity(%s)",
+      "args": [
+        57
+      ],
+      "rows": [
+        [
+          {
+            "port": 18757,
+            "state": "retired",
+            "node_id": 57,
+            "hostname": "127.0.0.1",
+            "last_term": 354,
+            "last_index": 689,
+            "incarnation": "fea4aa25-dee0-4ea3-83d1-25b546cf4126",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703796048602213863",
+            "ledger_commit_index": 775
+          }
+        ]
+      ]
+    },
+    {
+      "node": 1,
+      "sql": "SELECT count(*) FROM pg_dist_node WHERE nodename=%s AND nodeport=%s",
+      "args": [
+        "127.0.0.1",
+        18757
+      ],
+      "rows": [
+        [
+          0
+        ]
+      ]
+    },
+    {
+      "node": 57,
+      "sql": "SELECT partdist.pg_raft_node_retirement_status()",
+      "args": [],
+      "rows": [
+        [
+          {
+            "state": "retired",
+            "node_id": 57,
+            "final_term": 354,
+            "final_index": 688,
+            "incarnation": "fea4aa25-dee0-4ea3-83d1-25b546cf4126",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "removal_request": "ef6dfc6e-c9a2-4d92-b928-2ddfe41a2d1d",
+            "history_retained": true,
+            "history_sequence": 1,
+            "system_identifier": "7703796048602213863"
+          }
+        ]
+      ]
+    },
+    {
+      "node": 57,
+      "sql": "SELECT (SELECT count(*) FROM partdist.shard_identity),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count()",
+      "args": [],
+      "rows": [
+        [
+          0,
+          0,
+          0
+        ]
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "command": [
+        "runuser",
+        "-u",
+        "postgres",
+        "--",
+        "/work/pg-install/bin/pg_ctl",
+        "-D",
+        "/work/scale-e2e-v8/node49",
+        "-w",
+        "-t",
+        "60",
+        "-m",
+        "fast",
+        "stop"
+      ],
+      "at": 1793813748.0153213,
+      "code": 0
+    },
+    {
+      "command": [
+        "runuser",
+        "-u",
+        "postgres",
+        "--",
+        "/work/pg-install/bin/pg_ctl",
+        "-D",
+        "/work/scale-e2e-v8/node57",
+        "-w",
+        "-t",
+        "60",
+        "-m",
+        "fast",
+        "stop"
+      ],
+      "at": 1793813754.5079036,
+      "code": 0
+    }
+  ],
+  "passed": true
+}

@@ -1,0 +1,6 @@
+{
+ "kind": "diagnostic_fixture_link_error",
+ "reason": "Installed pg_partdist internal symbols have local ELF visibility; a separately linked DSO cannot invoke them.",
+ "production_verifier_executed": false,
+ "disposition": "Diagnostic-only DSO approach abandoned. Continue through full production build and normal restart; no visibility or capability changes."
+}

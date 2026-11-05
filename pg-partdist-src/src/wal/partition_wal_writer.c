@@ -19,6 +19,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -32,6 +33,15 @@
 #include "miscadmin.h"
 #include "storage/fd.h"
 #include "utils/memutils.h"
+
+void
+PartWALPrepareCaptureContext(void)
+{
+    typedef void (*PrepareCaptureFn)(void);
+    void **rv = find_rendezvous_variable("partdist_partwal_prepare_capture_v1");
+    if (*rv != NULL)
+        ((PrepareCaptureFn)*rv)();
+}
 
 /* ================================================================== */
 /* P7-N41 group commit：批内延迟 fsync                                  */
@@ -68,6 +78,7 @@ static int  n_defer_ents = 0;
 static uint64 checkpoint_tmp_seq = 0;
 #ifdef SHARDPG_FAULT_TESTING
 int shardpg_test_partwal_checkpoint_fault = 0;
+int shardpg_test_partwal_after_capture = 0;
 bool shardpg_test_partwal_segment_switch_sync_fail = false;
 #endif
 
@@ -697,6 +708,39 @@ AppendPartWALRecordAt(PartitionWALWriter *writer,
                         writer->partition_id,
                         (unsigned long long) expected_partition_lsn,
                         (unsigned long long) writer->last_partition_lsn)));
+
+    /* Local capture must outlive the SQL transaction BEFORE any physical
+     * record bytes or writer cursor can advance. Explicit-position follower
+     * and recovery writes already have their independently durable descriptor.
+     * The callback must not use SPI or wait for a group transition lock: most
+     * callers own PartWALCtl->lock. ABI uses only PostgreSQL scalar types. */
+    if (expected_partition_lsn == 0)
+    {
+        typedef void (*CaptureFn)(Oid, uint64, uint64, uint8, uint8,
+                                  uint8, uint64, const char *, uint32);
+        void **rv = find_rendezvous_variable("partdist_partwal_capture_v1");
+
+        if (*rv != NULL)
+        {
+            ((CaptureFn)*rv)(writer->partition_id, assigned_plsn, orig_lsn,
+                             rmid, info, flags, gxid, raw_data, data_len);
+#ifdef SHARDPG_FAULT_TESTING
+            if (shardpg_test_partwal_after_capture == 1)
+            {
+                errno = ENOSPC;
+                ereport(ERROR, (errcode_for_file_access(),
+                                errmsg("disposable fault: after durable capture before physical append: %m")));
+            }
+            if (shardpg_test_partwal_after_capture == 2)
+            {
+                elog(LOG, "disposable fault: SIGKILL after durable capture, partition %u PLSN %llu",
+                     writer->partition_id, (unsigned long long)assigned_plsn);
+                (void)kill(getpid(), SIGKILL);
+                _exit(1);
+            }
+#endif
+        }
+    }
 
     /*
      * 段文件号：DATA 记录按 orig_lsn 映射；**非 WAL 记录（DTX / 标记，

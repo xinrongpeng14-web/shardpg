@@ -1,0 +1,31 @@
+{
+  "user_instruction": "finish current remove-node then stop; cancel admission and fault queues",
+  "at": 1793856463.3287072,
+  "events": [
+    {
+      "pid": 1128030,
+      "script": "/source/validation/finish_migrations_resume_r395.py",
+      "signal": "SIGSTOP",
+      "reason": "pause_active_controller"
+    },
+    {
+      "pid": 1128166,
+      "script": "/source/validation/continue_phase2_r396.py",
+      "signal": "SIGINT",
+      "reason": "cancel_wait_queue"
+    },
+    {
+      "pid": 1128175,
+      "script": "/source/validation/prepare_fault_replicas_r398.py",
+      "signal": "SIGINT",
+      "reason": "cancel_wait_queue"
+    },
+    {
+      "pid": 1133920,
+      "script": "/source/validation/continue_native_fault_r403.py",
+      "signal": "SIGINT",
+      "reason": "cancel_wait_queue"
+    }
+  ],
+  "active_controller_cancelled_between_commands": true
+}

@@ -1,0 +1,58 @@
+{
+  "scope": "Exercise the installed C orphan reader using real self-connections and the\nretained 114689 branch (data group102013, original coordinator102012).\nr362 stopped before calling the C reader because its fixture incorrectly\nqueried the data group as coordinator; its empty result is preserved. A committed answer must match the original CTS; a\nmissing branch must remain unknown. This does not manufacture a CLOG slot.\n",
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('unix_socket_directories'),current_setting('shardpg.first_shard_coordinator'),(SELECT setting FROM pg_settings WHERE name='shardpg.prepare_timeout_ms')",
+      "args": [],
+      "at": 1793852122.5736022,
+      "rows": [
+        [
+          "/work/scale-e2e-v8/socket",
+          "on",
+          "120000"
+        ]
+      ],
+      "seconds": 0.149932861328125
+    },
+    {
+      "node": 3,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off; CREATE FUNCTION public.r371_orphan_read(oid,bigint,bigint) RETURNS jsonb AS '$libdir/pg_partdist','pg_partdist_test_orphan_read' LANGUAGE c STRICT VOLATILE; REVOKE ALL ON FUNCTION public.r371_orphan_read(oid,bigint,bigint) FROM PUBLIC; COMMIT;",
+      "args": [],
+      "at": 1793852122.7243586,
+      "rows": null,
+      "seconds": 0.1267247200012207
+    },
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793852122.8531528,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 3.0227153301239014
+    },
+    {
+      "node": 3,
+      "sql": "SELECT public.r371_orphan_read(%s::oid,65536,3400008)",
+      "args": [
+        26233
+      ],
+      "at": 1793852125.8767674,
+      "rows": [
+        [
+          {
+            "verdict": 4,
+            "commit_ts": 0
+          }
+        ]
+      ],
+      "seconds": 6.687066316604614
+    }
+  ],
+  "error": "AssertionError(('exact branch proof did not return original decision', 3, {'verdict': 4, 'commit_ts': 0}))"
+}

@@ -1,0 +1,1335 @@
+/0'::pg_lsn)"
+2026-11-04 16:21:15.266 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:21:15.559 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=49 new_primary=49 primary_term=65 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:21:15.559 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:21:15.559 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 49 -> 49 at 0/0
+2026-11-04 16:21:15.559 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 49, 49, '0/0'::pg_lsn)"
+2026-11-04 16:21:15.559 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:21:19.995 UTC [914310] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:21:31.216 UTC [916000] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:21:37.987 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=67 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:21:37.987 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:21:37.987 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:21:37.987 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:21:37.987 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:21:38.990 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=65 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:21:38.990 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:21:38.991 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:21:38.991 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:21:38.991 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:21:41.237 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=49 new_primary=49 primary_term=59 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:21:41.237 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:21:41.241 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 49 -> 49 at 0/0
+2026-11-04 16:21:41.241 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 49, 49, '0/0'::pg_lsn)"
+2026-11-04 16:21:41.241 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:21:45.969 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=49 new_primary=49 primary_term=66 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:21:45.969 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:21:45.969 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 49 -> 49 at 0/0
+2026-11-04 16:21:45.969 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 49, 49, '0/0'::pg_lsn)"
+2026-11-04 16:21:45.969 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:21:55.205 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=66 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:21:55.205 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:21:55.205 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:21:55.205 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:21:55.205 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:21:58.976 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=68 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:21:58.976 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:21:58.976 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:21:58.976 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:21:58.976 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:21:59.945 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=49 new_primary=49 primary_term=60 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:21:59.945 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:21:59.945 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 49 -> 49 at 0/0
+2026-11-04 16:21:59.945 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 49, 49, '0/0'::pg_lsn)"
+2026-11-04 16:21:59.945 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:03.020 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=49 new_primary=49 primary_term=67 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:03.020 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:03.020 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 49 -> 49 at 0/0
+2026-11-04 16:22:03.020 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 49, 49, '0/0'::pg_lsn)"
+2026-11-04 16:22:03.020 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:04.009 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=49 new_primary=3 primary_term=61 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:04.009 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:04.009 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 49 -> 3 at 0/0
+2026-11-04 16:22:04.009 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 49, 3, '0/0'::pg_lsn)"
+2026-11-04 16:22:04.009 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:07.487 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=67 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:07.487 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:07.487 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:22:07.487 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:22:07.487 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:08.028 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=69 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:08.028 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:08.028 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:22:08.028 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:22:08.028 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:08.550 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=3 primary_term=62 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:08.550 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:08.551 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 3 at 0/0
+2026-11-04 16:22:08.551 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:22:08.551 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:08.969 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=49 new_primary=3 primary_term=68 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:08.969 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:08.969 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 49 -> 3 at 0/0
+2026-11-04 16:22:08.969 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 49, 3, '0/0'::pg_lsn)"
+2026-11-04 16:22:08.969 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:09.704 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=49 primary_term=63 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:09.704 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:09.704 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 49 at 0/0
+2026-11-04 16:22:09.704 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 49, '0/0'::pg_lsn)"
+2026-11-04 16:22:09.704 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:15.276 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=70 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:15.276 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:15.276 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:22:15.276 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:22:15.276 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:17.189 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=68 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:17.189 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:17.189 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:22:17.189 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:22:17.189 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:18.515 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=49 new_primary=49 primary_term=64 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:18.515 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:18.515 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 49 -> 49 at 0/0
+2026-11-04 16:22:18.515 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 49, 49, '0/0'::pg_lsn)"
+2026-11-04 16:22:18.515 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:19.016 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=3 new_primary=49 primary_term=69 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:19.016 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:19.016 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 3 -> 49 at 0/0
+2026-11-04 16:22:19.016 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 3, 49, '0/0'::pg_lsn)"
+2026-11-04 16:22:19.016 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:19.231 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=49 new_primary=3 primary_term=65 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:19.231 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:19.231 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 49 -> 3 at 0/0
+2026-11-04 16:22:19.231 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 49, 3, '0/0'::pg_lsn)"
+2026-11-04 16:22:19.231 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:22.280 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=71 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:22.280 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:22.280 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:22:22.280 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:22:22.280 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:23.484 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=49 primary_term=66 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:23.484 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:23.484 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 49 at 0/0
+2026-11-04 16:22:23.484 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 49, '0/0'::pg_lsn)"
+2026-11-04 16:22:23.484 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:24.196 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=69 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:24.196 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:24.196 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:22:24.196 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:22:24.196 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:24.303 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=49 new_primary=3 primary_term=70 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:24.303 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:24.303 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 49 -> 3 at 0/0
+2026-11-04 16:22:24.303 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 49, 3, '0/0'::pg_lsn)"
+2026-11-04 16:22:24.303 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:25.801 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=72 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:25.801 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:25.801 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:22:25.801 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:22:25.801 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:26.487 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=70 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:26.487 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:26.487 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:22:26.487 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:22:26.487 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:28.211 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=49 new_primary=49 primary_term=67 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:28.211 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:28.213 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 49 -> 49 at 0/0
+2026-11-04 16:22:28.213 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 49, 49, '0/0'::pg_lsn)"
+2026-11-04 16:22:28.213 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:28.713 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=3 new_primary=49 primary_term=71 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:28.713 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:28.714 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 3 -> 49 at 0/0
+2026-11-04 16:22:28.714 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 3, 49, '0/0'::pg_lsn)"
+2026-11-04 16:22:28.714 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:29.264 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=49 new_primary=3 primary_term=68 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:29.264 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:29.264 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 49 -> 3 at 0/0
+2026-11-04 16:22:29.264 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 49, 3, '0/0'::pg_lsn)"
+2026-11-04 16:22:29.264 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:30.485 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=3 primary_term=69 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:30.485 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:30.486 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 3 at 0/0
+2026-11-04 16:22:30.486 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:22:30.486 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:31.241 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=73 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:31.241 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:31.241 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:22:31.241 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:22:31.241 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:31.527 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=71 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:31.527 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:31.527 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:22:31.527 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:22:31.527 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:32.056 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=49 primary_term=70 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:32.056 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:32.056 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 49 at 0/0
+2026-11-04 16:22:32.056 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 49, '0/0'::pg_lsn)"
+2026-11-04 16:22:32.056 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:34.037 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=49 new_primary=49 primary_term=72 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:34.037 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:34.037 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 49 -> 49 at 0/0
+2026-11-04 16:22:34.037 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 49, 49, '0/0'::pg_lsn)"
+2026-11-04 16:22:34.037 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:34.534 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=72 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:34.534 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:34.534 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:22:34.534 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:22:34.534 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:34.959 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=74 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:34.959 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:34.959 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:22:34.959 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:22:34.959 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:37.009 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=49 new_primary=49 primary_term=72 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:37.009 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:37.010 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 49 -> 49 at 0/0
+2026-11-04 16:22:37.010 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 49, 49, '0/0'::pg_lsn)"
+2026-11-04 16:22:37.010 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:37.769 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=49 new_primary=49 primary_term=73 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:37.769 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:37.769 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 49 -> 49 at 0/0
+2026-11-04 16:22:37.769 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 49, 49, '0/0'::pg_lsn)"
+2026-11-04 16:22:37.769 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:38.457 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=49 new_primary=3 primary_term=73 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:38.457 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:38.457 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 49 -> 3 at 0/0
+2026-11-04 16:22:38.457 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 49, 3, '0/0'::pg_lsn)"
+2026-11-04 16:22:38.457 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:41.218 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=75 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:41.218 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:41.218 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:22:41.218 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:22:41.218 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:42.262 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=73 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:42.262 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:42.262 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:22:42.262 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:22:42.262 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:42.808 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=49 primary_term=74 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:42.808 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:42.963 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 49 at 0/0
+2026-11-04 16:22:42.963 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 49, '0/0'::pg_lsn)"
+2026-11-04 16:22:42.963 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:43.213 UTC [911966] LOG:  checkpoint starting: time
+2026-11-04 16:22:44.794 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=49 new_primary=49 primary_term=74 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:44.794 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:44.795 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 49 -> 49 at 0/0
+2026-11-04 16:22:44.795 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 49, 49, '0/0'::pg_lsn)"
+2026-11-04 16:22:44.795 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:46.741 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=49 new_primary=3 primary_term=75 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:46.741 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:46.742 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 49 -> 3 at 0/0
+2026-11-04 16:22:46.742 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 49, 3, '0/0'::pg_lsn)"
+2026-11-04 16:22:46.742 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:52.290 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=76 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:52.290 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:52.290 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:22:52.290 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:22:52.290 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:52.455 UTC [911966] LOG:  checkpoint complete: wrote 64 buffers (0.4%); 0 WAL file(s) added, 0 removed, 1 recycled; write=8.999 s, sync=0.016 s, total=9.243 s; sync files=24, longest=0.002 s, average=0.001 s; distance=411 kB, estimate=411 kB; lsn=0/300BA90, redo lsn=0/3001708
+2026-11-04 16:22:59.784 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=74 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:22:59.784 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:22:59.784 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:22:59.784 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:22:59.784 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:03.468 UTC [912014] ERROR:  canceling statement due to statement timeout
+2026-11-04 16:23:03.468 UTC [912014] CONTEXT:  SQL statement "SELECT partdist.raft_apply_group_allocate('{"group_id":"102010","generation":"102011","placement_node":2,"cluster_uuid":"1dd4d518-2667-43e5-848c-a9fed74262ae","change_id":"f01bdf88-3c9c-4382-bf8e-bc40a254f279"}'::jsonb, 93::bigint, 90::bigint)"
+2026-11-04 16:23:03.468 UTC [912014] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-04 16:23:11.029 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=49 primary_term=76 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:11.029 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:11.193 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 49 at 0/0
+2026-11-04 16:23:11.193 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 49, '0/0'::pg_lsn)"
+2026-11-04 16:23:11.193 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:11.736 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=49 new_primary=3 primary_term=75 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:11.736 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:11.736 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 49 -> 3 at 0/0
+2026-11-04 16:23:11.736 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 49, 3, '0/0'::pg_lsn)"
+2026-11-04 16:23:11.736 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:15.247 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=77 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:15.247 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:15.247 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:23:15.247 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:23:15.247 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:15.309 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=75 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:15.309 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:15.310 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:23:15.310 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:23:15.310 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:18.049 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=49 new_primary=49 primary_term=77 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:18.049 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:18.051 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 49 -> 49 at 0/0
+2026-11-04 16:23:18.051 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 49, 49, '0/0'::pg_lsn)"
+2026-11-04 16:23:18.051 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:18.767 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=3 new_primary=3 primary_term=76 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:18.767 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:18.767 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 3 -> 3 at 0/0
+2026-11-04 16:23:18.767 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:23:18.767 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:20.702 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=78 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:20.702 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:20.703 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:23:20.703 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:23:20.703 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:22.757 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=79 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:22.757 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:22.757 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:23:22.757 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:23:22.757 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:23.269 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=76 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:23.269 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:23.269 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:23:23.269 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:23:23.269 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:23.743 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=49 new_primary=49 primary_term=78 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:23.743 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:23.746 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 49 -> 49 at 0/0
+2026-11-04 16:23:23.746 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 49, 49, '0/0'::pg_lsn)"
+2026-11-04 16:23:23.746 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:24.790 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=3 new_primary=3 primary_term=77 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:24.790 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:24.790 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 3 -> 3 at 0/0
+2026-11-04 16:23:24.790 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:23:24.790 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:26.743 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=80 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:26.743 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:26.743 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:23:26.743 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:23:26.743 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:27.282 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=77 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:27.282 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:27.282 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:23:27.282 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:23:27.282 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:27.996 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=49 new_primary=49 primary_term=79 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:27.996 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:27.996 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 49 -> 49 at 0/0
+2026-11-04 16:23:27.996 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 49, 49, '0/0'::pg_lsn)"
+2026-11-04 16:23:27.996 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:28.516 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=3 new_primary=3 primary_term=78 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:28.516 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:28.516 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 3 -> 3 at 0/0
+2026-11-04 16:23:28.516 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:23:28.516 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:30.791 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=3 new_primary=51 primary_term=79 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:30.791 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:30.792 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 3 -> 51 at 0/0
+2026-11-04 16:23:30.792 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 3, 51, '0/0'::pg_lsn)"
+2026-11-04 16:23:30.792 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:32.013 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=78 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:32.013 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:32.013 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:23:32.013 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:23:32.013 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:32.461 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=81 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:32.461 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:32.462 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:23:32.462 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:23:32.462 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:33.547 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=49 new_primary=49 primary_term=80 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:33.547 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:33.760 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 49 -> 49 at 0/0
+2026-11-04 16:23:33.760 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 49, 49, '0/0'::pg_lsn)"
+2026-11-04 16:23:33.760 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:34.486 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=49 primary_term=80 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:34.486 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:34.486 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 49 at 0/0
+2026-11-04 16:23:34.486 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 49, '0/0'::pg_lsn)"
+2026-11-04 16:23:34.486 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:35.062 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=49 new_primary=51 primary_term=81 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:35.062 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:35.062 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 49 -> 51 at 0/0
+2026-11-04 16:23:35.062 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 49, 51, '0/0'::pg_lsn)"
+2026-11-04 16:23:35.062 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:37.965 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=82 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:37.965 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:37.965 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:23:37.965 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:23:37.965 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:38.255 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=79 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:38.255 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:38.256 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:23:38.256 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:23:38.256 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:39.982 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=49 new_primary=49 primary_term=81 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:39.982 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:39.983 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 49 -> 49 at 0/0
+2026-11-04 16:23:39.983 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 49, 49, '0/0'::pg_lsn)"
+2026-11-04 16:23:39.983 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:46.727 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=51 primary_term=82 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:46.727 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:46.728 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 51 at 0/0
+2026-11-04 16:23:46.728 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 51, '0/0'::pg_lsn)"
+2026-11-04 16:23:46.728 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:47.750 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=83 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:47.750 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:47.751 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:23:47.751 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:23:47.751 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:51.520 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=80 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:51.520 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:51.521 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:23:51.521 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:23:51.521 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:54.442 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=49 new_primary=49 primary_term=82 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:54.442 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:54.443 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 49 -> 49 at 0/0
+2026-11-04 16:23:54.443 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 49, 49, '0/0'::pg_lsn)"
+2026-11-04 16:23:54.443 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:54.999 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=51 primary_term=83 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:54.999 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:55.001 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 51 at 0/0
+2026-11-04 16:23:55.001 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 51, '0/0'::pg_lsn)"
+2026-11-04 16:23:55.001 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:55.942 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=84 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:55.942 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:55.942 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:23:55.942 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:23:55.942 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:57.031 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=81 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:57.031 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:57.031 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:23:57.031 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:23:57.031 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:59.250 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=49 new_primary=3 primary_term=83 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:59.250 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:59.250 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 49 -> 3 at 0/0
+2026-11-04 16:23:59.250 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 49, 3, '0/0'::pg_lsn)"
+2026-11-04 16:23:59.250 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:59.522 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=3 primary_term=84 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:23:59.522 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:23:59.522 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 3 at 0/0
+2026-11-04 16:23:59.522 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 3, '0/0'::pg_lsn)"
+2026-11-04 16:23:59.522 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:00.019 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=82 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:00.019 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:00.019 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:24:00.019 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:24:00.019 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:00.701 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=85 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:00.701 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:00.701 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:24:00.701 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:24:00.701 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:01.239 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=49 primary_term=84 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:01.239 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:01.239 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 49 at 0/0
+2026-11-04 16:24:01.239 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 49, '0/0'::pg_lsn)"
+2026-11-04 16:24:01.239 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:01.751 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=3 new_primary=3 primary_term=85 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:01.751 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:01.751 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 3 -> 3 at 0/0
+2026-11-04 16:24:01.751 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:24:01.751 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:04.503 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=86 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:04.503 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:04.503 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:24:04.503 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:24:04.503 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:05.992 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=83 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:05.992 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:05.993 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:24:05.993 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:24:05.993 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:06.301 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=49 new_primary=49 primary_term=85 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:06.301 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:06.301 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 49 -> 49 at 0/0
+2026-11-04 16:24:06.301 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 49, 49, '0/0'::pg_lsn)"
+2026-11-04 16:24:06.301 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:07.037 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=3 new_primary=51 primary_term=86 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:07.037 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:07.038 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 3 -> 51 at 0/0
+2026-11-04 16:24:07.038 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 3, 51, '0/0'::pg_lsn)"
+2026-11-04 16:24:07.038 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:09.495 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=84 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:09.495 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:09.495 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:24:09.495 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:24:09.495 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:10.012 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=87 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:10.012 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:10.013 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:24:10.013 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:24:10.013 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:11.294 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=49 new_primary=49 primary_term=86 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:11.294 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:11.294 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 49 -> 49 at 0/0
+2026-11-04 16:24:11.294 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 49, 49, '0/0'::pg_lsn)"
+2026-11-04 16:24:11.294 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:12.038 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=51 primary_term=87 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:12.038 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:12.038 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 51 at 0/0
+2026-11-04 16:24:12.038 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 51, '0/0'::pg_lsn)"
+2026-11-04 16:24:12.038 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:12.561 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=49 new_primary=3 primary_term=87 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:12.561 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:12.562 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 49 -> 3 at 0/0
+2026-11-04 16:24:12.562 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 49, 3, '0/0'::pg_lsn)"
+2026-11-04 16:24:12.562 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:14.211 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=88 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:14.211 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:14.212 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:24:14.212 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:24:14.212 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:14.551 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=85 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:14.551 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:14.551 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:24:14.551 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:24:14.551 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:16.784 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=3 primary_term=88 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:16.784 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:16.786 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 3 at 0/0
+2026-11-04 16:24:16.786 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 3, '0/0'::pg_lsn)"
+2026-11-04 16:24:16.786 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:17.039 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=49 primary_term=88 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:17.039 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:17.039 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 49 at 0/0
+2026-11-04 16:24:17.039 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 49, '0/0'::pg_lsn)"
+2026-11-04 16:24:17.039 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:17.444 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=49 new_primary=3 primary_term=89 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:17.444 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:17.444 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 49 -> 3 at 0/0
+2026-11-04 16:24:17.444 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 49, 3, '0/0'::pg_lsn)"
+2026-11-04 16:24:17.444 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:18.441 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=3 new_primary=51 primary_term=89 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:18.441 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:18.441 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 3 -> 51 at 0/0
+2026-11-04 16:24:18.441 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 3, 51, '0/0'::pg_lsn)"
+2026-11-04 16:24:18.441 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:19.047 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=51 primary_term=90 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:19.047 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:19.047 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 51 at 0/0
+2026-11-04 16:24:19.047 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 51, '0/0'::pg_lsn)"
+2026-11-04 16:24:19.047 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:23.049 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=86 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:23.049 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:23.053 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:24:23.053 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:24:23.053 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:23.297 UTC [917202] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:24:24.714 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=89 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:24.714 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:24.714 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:24:24.714 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:24:24.714 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:25.236 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=3 primary_term=90 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:25.236 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:25.236 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 3 at 0/0
+2026-11-04 16:24:25.236 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:24:25.236 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:25.713 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=51 primary_term=91 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:25.713 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:25.714 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 51 at 0/0
+2026-11-04 16:24:25.714 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 51, '0/0'::pg_lsn)"
+2026-11-04 16:24:25.714 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:26.030 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=51 primary_term=91 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:26.030 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:26.030 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 51 at 0/0
+2026-11-04 16:24:26.030 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 51, '0/0'::pg_lsn)"
+2026-11-04 16:24:26.030 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:27.061 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=51 new_primary=3 primary_term=92 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:27.061 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:27.061 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 51 -> 3 at 0/0
+2026-11-04 16:24:27.061 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 51, 3, '0/0'::pg_lsn)"
+2026-11-04 16:24:27.061 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:27.542 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=51 primary_term=92 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:27.542 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:27.542 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 51 at 0/0
+2026-11-04 16:24:27.542 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 51, '0/0'::pg_lsn)"
+2026-11-04 16:24:27.542 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:32.293 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=90 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:32.293 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:32.293 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:24:32.293 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:24:32.293 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:33.742 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=87 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:33.742 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:33.742 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:24:33.742 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:24:33.742 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:34.942 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=91 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:34.942 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:34.942 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:24:34.942 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:24:34.942 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:35.524 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=88 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:35.524 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:35.524 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:24:35.524 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:24:35.524 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:35.756 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=3 primary_term=94 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:35.756 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:35.756 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 3 at 0/0
+2026-11-04 16:24:35.756 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:24:35.756 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:36.736 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=3 primary_term=94 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:36.736 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:36.739 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 3 at 0/0
+2026-11-04 16:24:36.739 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 3, '0/0'::pg_lsn)"
+2026-11-04 16:24:36.739 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:40.472 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=89 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:40.472 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:40.484 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:24:40.484 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:24:40.484 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:45.942 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=92 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:45.942 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:45.942 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:24:45.942 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:24:45.942 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:48.005 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=51 primary_term=95 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:48.005 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:48.005 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 51 at 0/0
+2026-11-04 16:24:48.005 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 51, '0/0'::pg_lsn)"
+2026-11-04 16:24:48.005 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:50.236 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=3 new_primary=51 primary_term=95 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:24:50.236 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:24:50.237 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 3 -> 51 at 0/0
+2026-11-04 16:24:50.237 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 3, 51, '0/0'::pg_lsn)"
+2026-11-04 16:24:50.237 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:25:05.266 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=93 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:25:05.266 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:25:05.266 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:25:05.266 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:25:05.266 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:25:08.751 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=90 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:25:08.751 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:25:08.751 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:25:08.751 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:25:08.751 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:25:14.800 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=51 new_primary=51 primary_term=96 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:25:14.800 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:25:14.800 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 51 -> 51 at 0/0
+2026-11-04 16:25:14.800 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 51, 51, '0/0'::pg_lsn)"
+2026-11-04 16:25:14.800 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:25:17.055 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=3 primary_term=96 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:25:17.055 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:25:17.203 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 3 at 0/0
+2026-11-04 16:25:17.203 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 3, '0/0'::pg_lsn)"
+2026-11-04 16:25:17.203 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:25:26.020 UTC [912005] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 257..288，补入或修正 31 条
+2026-11-04 16:25:26.020 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:25:29.728 UTC [917596] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:25:29.953 UTC [912005] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 289..320，补入或修正 32 条
+2026-11-04 16:25:29.953 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:25:33.739 UTC [912005] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 321..352，补入或修正 32 条
+2026-11-04 16:25:33.739 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:25:39.774 UTC [912005] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 353..384，补入或修正 32 条
+2026-11-04 16:25:39.774 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:25:46.461 UTC [912005] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 385..416，补入或修正 32 条
+2026-11-04 16:25:46.461 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:26:01.271 UTC [917739] LOG:  could not accept SSL connection: EOF detected
+2026-11-04 16:26:03.751 UTC [912005] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 417..448，补入或修正 32 条
+2026-11-04 16:26:03.751 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:26:13.782 UTC [912005] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 449..480，补入或修正 32 条
+2026-11-04 16:26:13.782 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:26:21.307 UTC [912005] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 481..512，补入或修正 32 条
+2026-11-04 16:26:21.307 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:26:29.245 UTC [912005] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 513..544，补入或修正 32 条
+2026-11-04 16:26:29.245 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:26:31.777 UTC [917841] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:26:56.207 UTC [912005] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 545..576，补入或修正 32 条
+2026-11-04 16:26:56.207 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:27:09.946 UTC [912005] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 577..608，补入或修正 32 条
+2026-11-04 16:27:09.946 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:27:18.953 UTC [912005] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 609..640，补入或修正 32 条
+2026-11-04 16:27:18.953 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:27:28.945 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=94 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:27:28.945 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:27:28.945 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:27:28.945 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:27:28.945 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:27:38.022 UTC [912005] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 641..672，补入或修正 32 条
+2026-11-04 16:27:38.022 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:27:43.555 UTC [911966] LOG:  checkpoint starting: time
+2026-11-04 16:27:47.017 UTC [912014] ERROR:  canceling statement due to statement timeout
+2026-11-04 16:27:47.017 UTC [912014] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-04 16:27:55.203 UTC [912005] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 673..696，补入或修正 24 条
+2026-11-04 16:27:55.203 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:27:58.806 UTC [911966] LOG:  checkpoint complete: wrote 80 buffers (0.5%); 0 WAL file(s) added, 0 removed, 0 recycled; write=14.841 s, sync=0.218 s, total=15.251 s; sync files=28, longest=0.138 s, average=0.008 s; distance=448 kB, estimate=448 kB; lsn=0/3086808, redo lsn=0/3071A60
+2026-11-04 16:28:38.261 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=91 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:28:38.261 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:28:38.264 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:28:38.264 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:28:38.264 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:28:39.253 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=51 new_primary=3 primary_term=97 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:28:39.253 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:28:39.253 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 51 -> 3 at 0/0
+2026-11-04 16:28:39.253 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 51, 3, '0/0'::pg_lsn)"
+2026-11-04 16:28:39.253 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:28:48.809 UTC [912014] ERROR:  canceling statement due to statement timeout
+2026-11-04 16:28:48.809 UTC [912014] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-04 16:28:49.044 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=3 new_primary=3 primary_term=97 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:28:49.044 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:28:49.044 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 3 -> 3 at 0/0
+2026-11-04 16:28:49.044 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:28:49.044 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:00.014 UTC [918408] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:29:20.048 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=92 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:29:20.048 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:20.051 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:29:20.051 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:29:20.051 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:21.543 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=95 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:29:21.543 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:21.546 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:29:21.546 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:29:21.546 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:24.207 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=3 primary_term=98 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:29:24.207 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:24.207 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 3 at 0/0
+2026-11-04 16:29:24.207 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:29:24.207 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:24.973 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=3 new_primary=51 primary_term=98 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:29:24.973 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:24.976 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 3 -> 51 at 0/0
+2026-11-04 16:29:24.976 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 3, 51, '0/0'::pg_lsn)"
+2026-11-04 16:29:24.976 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:28.264 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=93 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:29:28.264 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:28.265 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:29:28.265 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:29:28.265 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:29.204 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=96 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:29:29.204 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:29.204 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:29:29.204 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:29:29.204 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:29.977 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=51 primary_term=99 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:29:29.977 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:29.979 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 51 at 0/0
+2026-11-04 16:29:29.979 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 51, '0/0'::pg_lsn)"
+2026-11-04 16:29:29.979 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:31.032 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=3 primary_term=99 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:29:31.032 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:31.032 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 3 at 0/0
+2026-11-04 16:29:31.032 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 3, '0/0'::pg_lsn)"
+2026-11-04 16:29:31.032 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:36.797 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=97 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:29:36.797 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:36.797 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:29:36.797 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:29:36.797 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:37.968 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=94 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:29:37.968 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:37.968 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:29:37.968 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:29:37.968 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:43.545 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=51 new_primary=3 primary_term=100 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:29:43.545 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:43.545 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 51 -> 3 at 0/0
+2026-11-04 16:29:43.545 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 51, 3, '0/0'::pg_lsn)"
+2026-11-04 16:29:43.545 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:45.504 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=3 new_primary=3 primary_term=101 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:29:45.504 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:45.504 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 3 -> 3 at 0/0
+2026-11-04 16:29:45.504 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:29:45.504 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:48.522 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=51 primary_term=101 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:29:48.522 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:48.522 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 51 at 0/0
+2026-11-04 16:29:48.522 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 51, '0/0'::pg_lsn)"
+2026-11-04 16:29:48.522 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:55.266 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=98 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:29:55.266 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:55.266 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:29:55.266 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:29:55.266 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:57.229 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=95 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:29:57.229 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:29:57.230 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:29:57.230 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:29:57.230 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:00.732 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=51 new_primary=3 primary_term=102 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:00.732 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:00.732 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 51 -> 3 at 0/0
+2026-11-04 16:30:00.732 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 51, 3, '0/0'::pg_lsn)"
+2026-11-04 16:30:00.732 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:01.504 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=3 new_primary=3 primary_term=102 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:01.504 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:01.504 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 3 -> 3 at 0/0
+2026-11-04 16:30:01.504 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:30:01.504 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:01.990 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=99 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:01.990 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:01.990 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:30:01.990 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:30:01.990 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:02.713 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=96 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:02.713 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:02.714 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:30:02.714 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:30:02.714 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:04.729 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=3 primary_term=103 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:04.729 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:04.745 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 3 at 0/0
+2026-11-04 16:30:04.745 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:30:04.745 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:05.517 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=3 new_primary=51 primary_term=103 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:05.517 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:05.518 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 3 -> 51 at 0/0
+2026-11-04 16:30:05.518 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 3, 51, '0/0'::pg_lsn)"
+2026-11-04 16:30:05.518 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:09.042 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=100 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:09.042 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:09.042 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:30:09.042 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:30:09.042 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:10.738 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=97 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:10.738 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:10.740 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:30:10.740 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:30:10.740 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:12.196 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=3 primary_term=104 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:12.196 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:12.196 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 3 at 0/0
+2026-11-04 16:30:12.196 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:30:12.196 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:12.779 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=3 primary_term=104 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:12.779 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:12.780 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 3 at 0/0
+2026-11-04 16:30:12.780 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 3, '0/0'::pg_lsn)"
+2026-11-04 16:30:12.780 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:15.221 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=3 new_primary=51 primary_term=105 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:15.221 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:15.221 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 3 -> 51 at 0/0
+2026-11-04 16:30:15.221 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 3, 51, '0/0'::pg_lsn)"
+2026-11-04 16:30:15.221 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:18.264 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=101 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:18.264 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:18.264 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:30:18.264 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:30:18.264 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:19.287 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=98 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:19.287 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:19.287 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:30:19.287 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:30:19.287 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:20.696 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=3 primary_term=105 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:20.696 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:20.696 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 3 at 0/0
+2026-11-04 16:30:20.696 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:30:20.696 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:22.481 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=3 primary_term=106 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:22.481 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:22.481 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 3 at 0/0
+2026-11-04 16:30:22.481 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 3, '0/0'::pg_lsn)"
+2026-11-04 16:30:22.481 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:25.800 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=102 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:25.800 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:25.800 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:30:25.800 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:30:25.800 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:27.008 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=99 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:27.008 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:27.008 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:30:27.008 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:30:27.008 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:28.041 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=3 primary_term=106 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:28.041 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:28.042 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 3 at 0/0
+2026-11-04 16:30:28.042 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:30:28.042 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:30.522 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=3 new_primary=51 primary_term=107 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:30.522 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:30.522 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 3 -> 51 at 0/0
+2026-11-04 16:30:30.522 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 3, 51, '0/0'::pg_lsn)"
+2026-11-04 16:30:30.522 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:33.742 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=100 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:33.742 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:33.742 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:30:33.742 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:30:33.742 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:36.017 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=103 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:36.017 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:36.018 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:30:36.018 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:30:36.018 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:37.967 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=3 primary_term=107 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:37.967 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:37.973 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 3 at 0/0
+2026-11-04 16:30:37.973 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:30:37.973 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:39.519 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=51 primary_term=108 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:39.519 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:39.519 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 51 at 0/0
+2026-11-04 16:30:39.519 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 51, '0/0'::pg_lsn)"
+2026-11-04 16:30:39.519 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:42.235 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=104 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:42.235 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:42.235 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:30:42.235 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:30:42.235 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:47.233 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=101 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:47.233 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:47.233 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:30:47.233 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:30:47.233 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:57.237 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=3 primary_term=108 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:57.237 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:57.237 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 3 at 0/0
+2026-11-04 16:30:57.237 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:30:57.237 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:58.011 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=3 primary_term=109 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:30:58.011 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:30:58.011 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 3 at 0/0
+2026-11-04 16:30:58.011 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 3, '0/0'::pg_lsn)"
+2026-11-04 16:30:58.011 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:31:07.236 UTC [919117] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:31:18.799 UTC [912005] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 673..704，补入或修正 8 条
+2026-11-04 16:31:18.799 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:31:22.714 UTC [912005] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 705..736，补入或修正 32 条
+2026-11-04 16:31:22.714 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:31:24.734 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=3 new_primary=51 primary_term=110 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:31:24.734 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:31:24.734 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 3 -> 51 at 0/0
+2026-11-04 16:31:24.734 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 3, 51, '0/0'::pg_lsn)"
+2026-11-04 16:31:24.734 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:31:45.015 UTC [912005] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 737..760，补入或修正 24 条
+2026-11-04 16:31:45.015 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:31:54.273 UTC [919353] LOG:  could not accept SSL connection: EOF detected
+2026-11-04 16:32:01.813 UTC [912014] ERROR:  canceling statement due to statement timeout
+2026-11-04 16:32:01.813 UTC [912014] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-04 16:32:32.474 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=105 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:32:32.474 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:32:32.483 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:32:32.483 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:32:32.483 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:32:35.200 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=102 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:32:35.200 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:32:35.200 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:32:35.200 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:32:35.200 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:32:37.311 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=3 primary_term=109 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:32:37.311 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:32:37.311 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 3 at 0/0
+2026-11-04 16:32:37.311 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:32:37.311 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:32:38.446 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=51 primary_term=111 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:32:38.446 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:32:38.446 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 51 at 0/0
+2026-11-04 16:32:38.446 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 51, '0/0'::pg_lsn)"
+2026-11-04 16:32:38.446 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:32:44.190 UTC [911966] LOG:  checkpoint starting: time
+2026-11-04 16:33:00.782 UTC [911966] LOG:  checkpoint complete: wrote 91 buffers (0.6%); 0 WAL file(s) added, 0 removed, 0 recycled; write=16.250 s, sync=0.063 s, total=16.592 s; sync files=23, longest=0.027 s, average=0.003 s; distance=270 kB, estimate=431 kB; lsn=0/30B67D0, redo lsn=0/30B5448
+2026-11-04 16:33:05.279 UTC [919667] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:33:19.270 UTC [912014] ERROR:  canceling statement due to statement timeout
+2026-11-04 16:33:19.270 UTC [912014] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-04 16:34:01.255 UTC [919943] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:34:23.713 UTC [912005] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=103 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:34:23.713 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:34:23.713 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:34:23.713 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:34:23.713 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:34:24.750 UTC [912005] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=106 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:34:24.750 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:34:24.751 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:34:24.751 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:34:24.751 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:34:27.463 UTC [912005] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=3 primary_term=110 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:34:27.463 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:34:27.463 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 3 at 0/0
+2026-11-04 16:34:27.463 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:34:27.463 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:34:28.547 UTC [912005] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=51 primary_term=112 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:34:28.547 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:34:28.548 UTC [912005] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 51 at 0/0
+2026-11-04 16:34:28.548 UTC [912005] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 51, '0/0'::pg_lsn)"
+2026-11-04 16:34:28.548 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:34:36.514 UTC [912005] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 737..768，补入或修正 8 条
+2026-11-04 16:34:36.514 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:34:40.299 UTC [912005] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 769..774，补入或修正 6 条
+2026-11-04 16:34:40.299 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:35:24.794 UTC [920416] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:36:03.496 UTC [920702] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:36:04.290 UTC [920616] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:36:40.257 UTC [912005] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 769..776，补入或修正 2 条
+2026-11-04 16:36:40.257 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:37:31.452 UTC [921136] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:37:44.954 UTC [911966] LOG:  checkpoint starting: time
+2026-11-04 16:37:51.474 UTC [911966] LOG:  checkpoint complete: wrote 29 buffers (0.2%); 0 WAL file(s) added, 0 removed, 0 recycled; write=6.452 s, sync=0.033 s, total=6.520 s; sync files=22, longest=0.010 s, average=0.002 s; distance=87 kB, estimate=396 kB; lsn=0/30CB1A8, redo lsn=0/30CB170
+2026-11-04 16:38:06.204 UTC [921359] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:38:29.972 UTC [921568] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:38:58.719 UTC [921711] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:39:24.770 UTC [921879] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:39:28.999 UTC [921903] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:39:53.776 UTC [912005] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 769..778，补入或修正 2 条
+2026-11-04 16:39:53.776 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:40:01.525 UTC [922097] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:40:29.224 UTC [922195] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-04 16:40:30.000 UTC [922357] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:40:58.537 UTC [922510] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:41:12.459 UTC [922525] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:41:23.488 UTC [912005] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 769..779，补入或修正 1 条
+2026-11-04 16:41:23.488 UTC [912005] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:41:40.949 UTC [922754] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-04 16:41:40.950 UTC [922754] LOG:  could not send data to client: Broken pipe
+2026-11-04 16:41:40.950 UTC [922754] FATAL:  connection to client lost
+2026-11-04 16:42:36.034 UTC [922952] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:42:44.752 UTC [911966] LOG:  checkpoint starting: time
+2026-11-04 16:43:01.540 UTC [923161] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:43:02.002 UTC [912013] WARNING:  terminating connection due to administrator command
+2026-11-04 16:43:02.002 UTC [912013] CONTEXT:  while executing command on 127.0.0.1:18732
+	Citus maintenance daemon for database 5 user 10
+2026-11-04 16:43:04.487 UTC [912013] WARNING:  connection to the remote node postgres@127.0.0.1:18732 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-04 16:43:04.487 UTC [912013] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-04 16:43:04.495 UTC [912013] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-04 16:43:04.495 UTC [912013] CONTEXT:  while executing command on 127.0.0.1:18732
+	Citus maintenance daemon for database 5 user 10
+2026-11-04 16:43:04.496 UTC [912013] WARNING:  terminating connection due to administrator command
+2026-11-04 16:43:04.496 UTC [912013] CONTEXT:  while executing command on 127.0.0.1:18733
+	Citus maintenance daemon for database 5 user 10
+2026-11-04 16:43:06.734 UTC [912013] WARNING:  connection to the remote node postgres@127.0.0.1:18732 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-04 16:43:06.734 UTC [912013] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-04 16:43:06.734 UTC [912013] WARNING:  connection to the remote node postgres@127.0.0.1:18733 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-04 16:43:06.734 UTC [912013] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-04 16:43:06.734 UTC [912013] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-04 16:43:06.734 UTC [912013] CONTEXT:  while executing command on 127.0.0.1:18732
+	Citus maintenance daemon for database 5 user 10
+2026-11-04 16:43:06.738 UTC [912013] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-04 16:43:06.738 UTC [912013] CONTEXT:  while executing command on 127.0.0.1:18733
+	Citus maintenance daemon for database 5 user 10
+2026-11-04 16:43:06.738 UTC [912013] WARNING:  terminating connection due to administrator command
+2026-11-04 16:43:06.738 UTC [912013] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-04 16:43:07.563 UTC [911946] LOG:  received fast shutdown request
+2026-11-04 16:43:07.565 UTC [911946] LOG:  aborting any active transactions
+2026-11-04 16:43:07.566 UTC [912014] FATAL:  terminating connection due to administrator command
+2026-11-04 16:43:07.566 UTC [922310] FATAL:  terminating connection due to administrator command
+2026-11-04 16:43:07.568 UTC [922183] FATAL:  terminating connection due to administrator command
+2026-11-04 16:43:07.569 UTC [912005] FATAL:  terminating connection due to administrator command
+2026-11-04 16:43:07.570 UTC [911982] FATAL:  terminating background worker "pg_raft" due to administrator command
+2026-11-04 16:43:07.571 UTC [911980] FATAL:  terminating background worker "pg_raft apply" due to administrator command
+2026-11-04 16:43:07.573 UTC [911991] FATAL:  terminating background worker "pg_partdist asynchronous commit" due to administrator command
+2026-11-04 16:43:07.587 UTC [912009] FATAL:  terminating connection due to administrator command
+2026-11-04 16:43:07.704 UTC [911983] FATAL:  terminating background worker "pg_raft" due to administrator command
+2026-11-04 16:43:07.763 UTC [911946] LOG:  background worker "pg_raft" (PID 911982) exited with exit code 1
+2026-11-04 16:43:07.773 UTC [911946] LOG:  background worker "logical replication launcher" (PID 911993) exited with exit code 1
+2026-11-04 16:43:07.780 UTC [911946] LOG:  background worker "pg_partdist asynchronous commit" (PID 911991) exited with exit code 1
+2026-11-04 16:43:07.786 UTC [911946] LOG:  background worker "pg_raft apply" (PID 911980) exited with exit code 1
+2026-11-04 16:43:07.790 UTC [911946] LOG:  background worker "pg_raft" (PID 911983) exited with exit code 1
+2026-11-04 16:43:07.956 UTC [911966] LOG:  checkpoint complete: wrote 160 buffers (1.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=23.026 s, sync=0.163 s, total=23.205 s; sync files=88, longest=0.111 s, average=0.002 s; distance=563 kB, estimate=563 kB; lsn=0/3157E80, redo lsn=0/3157E48
+2026-11-04 16:43:07.957 UTC [911966] LOG:  shutting down
+2026-11-04 16:43:07.959 UTC [911966] LOG:  checkpoint starting: shutdown immediate
+2026-11-04 16:43:07.967 UTC [911966] LOG:  checkpoint complete: wrote 0 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.011 s; sync files=0, longest=0.000 s, average=0.000 s; distance=0 kB, estimate=506 kB; lsn=0/3157EF8, redo lsn=0/3157EF8
+2026-11-04 16:43:08.270 UTC [911946] LOG:  database system is shut down
+2026-11-04 16:44:47.208 UTC [923677] LOG:  There is no designated Main database.
+2026-11-04 16:44:49.255 UTC [923677] LOG:  starting PostgreSQL 16.14 on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0, 64-bit
+2026-11-04 16:44:49.255 UTC [923677] LOG:  listening on IPv4 address "127.0.0.1", port 18747
+2026-11-04 16:44:49.483 UTC [923677] LOG:  listening on Unix socket "/tmp/.s.PGSQL.18747"
+2026-11-04 16:44:49.705 UTC [923687] LOG:  database system was shut down at 2026-11-04 16:43:07 UTC
+2026-11-04 16:44:50.234 UTC [923689] FATAL:  the database system is starting up
+2026-11-04 16:44:50.252 UTC [923688] FATAL:  the database system is starting up
+2026-11-04 16:44:51.248 UTC [923701] LOG:  pg_partdist replay launcher 启动（池上限 1 worker）
+2026-11-04 16:44:51.248 UTC [923677] LOG:  database system is ready to accept connections
+2026-11-04 16:44:51.273 UTC [923699] WARNING:  ParWAL recovery for shard 927380162 requires its retained fileset; checkpoint alone has no database identity
+2026-11-04 16:44:51.274 UTC [923699] WARNING:  ParWAL recovery for shard 17915 requires its retained fileset; checkpoint alone has no database identity
+2026-11-04 16:44:51.275 UTC [923699] WARNING:  ParWAL recovery for shard 905499182 requires its retained fileset; checkpoint alone has no database identity
+2026-11-04 16:44:51.275 UTC [923699] WARNING:  ParWAL recovery for shard 916648180 requires its retained fileset; checkpoint alone has no database identity
+2026-11-04 16:44:51.276 UTC [923699] WARNING:  ParWAL recovery for shard 17903 requires its retained fileset; checkpoint alone has no database identity
+2026-11-04 16:44:51.276 UTC [923699] WARNING:  ParWAL recovery for shard 958979378 requires its retained fileset; checkpoint alone has no database identity
+2026-11-04 16:44:51.277 UTC [923699] LOG:  pg_partdist: crash recovery complete, synchronous write path now active
+2026-11-04 16:44:51.775 UTC [923695] LOG:  pg_raft: maintenance worker started (node_id=47)
+2026-11-04 16:44:52.003 UTC [923697] LOG:  pg_raft: topology monitor started (node_id=47, raft=on)
+2026-11-04 16:44:52.054 UTC [923693] LOG:  pg_raft: apply worker started (node_id=47)
+2026-11-04 16:44:52.963 UTC [923710] LOG:  starting maintenance daemon on database 5 user 10
+2026-11-04 16:44:52.963 UTC [923710] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-04 16:46:10.473 UTC [923708] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=107 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:46:10.473 UTC [923708] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:46:10.496 UTC [923708] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 16:46:10.496 UTC [923708] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 16:46:10.496 UTC [923708] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:46:16.975 UTC [923708] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=104 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:46:16.975 UTC [923708] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:46:16.975 UTC [923708] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 16:46:16.975 UTC [923708] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:46:16.975 UTC [923708] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:46:25.509 UTC [924079] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:46:40.510 UTC [923708] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 769..781，补入或修正 2 条
+2026-11-04 16:46:40.510 UTC [923708] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:47:06.991 UTC [924255] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:47:31.256 UTC [924297] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-04 16:47:31.473 UTC [923708] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=3 primary_term=111 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:47:31.473 UTC [923708] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:47:31.473 UTC [923708] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 3 at 0/0
+2026-11-04 16:47:31.473 UTC [923708] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 16:47:31.473 UTC [923708] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:47:39.061 UTC [923708] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 769..782，补入或修正 1 条
+2026-11-04 16:47:39.061 UTC [923708] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:47:45.532 UTC [924297] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-04 16:48:17.456 UTC [924621] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:49:23.300 UTC [924923] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-04 16:49:24.967 UTC [924942] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:49:49.966 UTC [923685] LOG:  checkpoint starting: time
+2026-11-04 16:49:52.948 UTC [923685] LOG:  checkpoint complete: wrote 14 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=2.513 s, sync=0.235 s, total=2.983 s; sync files=12, longest=0.182 s, average=0.020 s; distance=30 kB, estimate=30 kB; lsn=0/315F840, redo lsn=0/315F808
+2026-11-04 16:50:03.552 UTC [925190] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-04 16:50:03.552 UTC [925190] LOG:  could not send data to client: Broken pipe
+2026-11-04 16:50:03.552 UTC [925190] FATAL:  connection to client lost
+2026-11-04 16:50:05.979 UTC [923708] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=51 primary_term=113 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 16:50:05.979 UTC [923708] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:50:05.979 UTC [923708] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 51 at 0/0
+2026-11-04 16:50:05.979 UTC [923708] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 51, '0/0'::pg_lsn)"
+2026-11-04 16:50:05.979 UTC [923708] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:50:07.276 UTC [925216] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-04 16:50:07.793 UTC [925168] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:50:17.508 UTC [923708] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 769..783，补入或修正 1 条
+2026-11-04 16:50:17.508 UTC [923708] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 16:50:35.992 UTC [925344] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:51:05.744 UTC [925542] ERROR:  canceling statement due to lock timeout
+2026-11-04 16:51:05.744 UTC [925542] STATEMENT:  SELECT partdist.pg_raft_append_entries(369::bigint, 1, 783::bigint, 369::bigint, 783::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)
+2026-11-04 16:51:06.025 UTC [925542] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:51:25.753 UTC [925636] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:52:29.508 UTC [923697] WARNING:  pg_raft: 共识 tick 耗时 21033 ms（选举超时 30000 ms）：最慢的组 0 占 21033 ms，合并心跳往返 0 ms；期间本节点作为 leader 的各组心跳断档，follower 可能超时改选（P7-N17：同步 RPC 被慢 peer 拖住 / CPU 饱和）
+2026-11-04 16:52:57.250 UTC [926005] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:53:25.286 UTC [926192] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:53:57.993 UTC [926404] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:54:18.290 UTC [926509] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:54:45.698 UTC [926709] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:54:50.204 UTC [923685] LOG:  checkpoint starting: time
+2026-11-04 16:54:51.705 UTC [923714] ERROR:  canceling statement due to statement timeout
+2026-11-04 16:54:51.705 UTC [923714] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-04 16:54:51.992 UTC [923685] LOG:  checkpoint complete: wrote 9 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=1.144 s, sync=0.031 s, total=1.788 s; sync files=8, longest=0.014 s, average=0.004 s; distance=24 kB, estimate=29 kB; lsn=0/3165BC0, redo lsn=0/3165B88
+2026-11-04 16:55:19.039 UTC [926938] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:55:44.762 UTC [927111] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:56:16.017 UTC [927315] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:56:52.525 UTC [927493] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:57:16.953 UTC [927686] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:57:40.524 UTC [927609] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-04 16:57:41.760 UTC [927834] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:58:11.265 UTC [928029] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:58:35.704 UTC [928074] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-04 16:58:35.950 UTC [928197] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:59:04.756 UTC [928382] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:59:28.216 UTC [928558] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 16:59:51.254 UTC [923685] LOG:  checkpoint starting: time
+2026-11-04 16:59:51.977 UTC [923685] LOG:  checkpoint complete: wrote 3 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.426 s, sync=0.012 s, total=0.724 s; sync files=3, longest=0.006 s, average=0.004 s; distance=1 kB, estimate=26 kB; lsn=0/3165FC8, redo lsn=0/3165F90
+2026-11-04 17:00:05.538 UTC [928786] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-04 17:00:05.538 UTC [928786] LOG:  could not send data to client: Broken pipe
+2026-11-04 17:00:05.538 UTC [928786] FATAL:  connection to client lost
+2026-11-04 17:00:05.984 UTC [928730] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:00:30.747 UTC [928924] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:01:02.444 UTC [929092] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:01:26.478 UTC [929300] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:02:20.738 UTC [929614] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:02:56.756 UTC [929824] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:03:20.224 UTC [929901] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-04 17:03:20.765 UTC [929961] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:03:43.700 UTC [930111] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:04:16.810 UTC [930332] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:04:37.257 UTC [930501] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:04:52.237 UTC [923685] LOG:  checkpoint starting: time
+2026-11-04 17:04:53.216 UTC [923685] LOG:  checkpoint complete: wrote 2 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.247 s, sync=0.008 s, total=0.980 s; sync files=2, longest=0.005 s, average=0.004 s; distance=1 kB, estimate=24 kB; lsn=0/3166448, redo lsn=0/3166410
+2026-11-04 17:05:11.995 UTC [930719] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:05:33.057 UTC [930897] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:06:05.798 UTC [931057] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:06:29.200 UTC [931213] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:06:59.468 UTC [931432] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:07:20.295 UTC [931581] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:07:38.750 UTC [931714] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:08:10.244 UTC [931908] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:08:30.966 UTC [932065] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:09:01.017 UTC [932244] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:09:26.243 UTC [932405] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:09:52.488 UTC [923685] LOG:  checkpoint starting: time
+2026-11-04 17:09:52.972 UTC [923685] LOG:  checkpoint complete: wrote 2 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.218 s, sync=0.059 s, total=0.484 s; sync files=2, longest=0.038 s, average=0.030 s; distance=1 kB, estimate=21 kB; lsn=0/31668B0, redo lsn=0/3166878
+2026-11-04 17:09:57.477 UTC [932574] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:10:22.237 UTC [932798] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:10:53.216 UTC [932967] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:11:16.478 UTC [933156] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:12:32.231 UTC [933525] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:12:50.000 UTC [923714] ERROR:  canceling statement due to statement timeout
+2026-11-04 17:12:50.000 UTC [923714] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-04 17:13:04.777 UTC [933711] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:13:34.801 UTC [933893] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:14:09.780 UTC [934124] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:14:34.940 UTC [934133] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-04 17:14:35.521 UTC [934310] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:14:53.290 UTC [923685] LOG:  checkpoint starting: time
+2026-11-04 17:14:54.231 UTC [923685] LOG:  checkpoint complete: wrote 2 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.214 s, sync=0.013 s, total=0.942 s; sync files=2, longest=0.012 s, average=0.007 s; distance=0 kB, estimate=19 kB; lsn=0/3166C80, redo lsn=0/3166C48
+2026-11-04 17:15:11.446 UTC [934547] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:15:35.789 UTC [934730] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:16:06.259 UTC [934919] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:16:20.248 UTC [925193] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:16:20.955 UTC [924008] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:16:21.264 UTC [923710] WARNING:  terminating connection due to administrator command
+2026-11-04 17:16:21.264 UTC [923710] CONTEXT:  while executing command on 127.0.0.1:18732
+	Citus maintenance daemon for database 5 user 10
+2026-11-04 17:16:21.290 UTC [924049] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:16:24.776 UTC [923710] WARNING:  connection to the remote node postgres@127.0.0.1:18732 failed with the following error: FATAL:  the database system is shutting down
+2026-11-04 17:16:24.776 UTC [923710] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-04 17:16:24.777 UTC [923710] WARNING:  FATAL:  the database system is shutting down
+2026-11-04 17:16:24.777 UTC [923710] CONTEXT:  while executing command on 127.0.0.1:18732
+	Citus maintenance daemon for database 5 user 10
+2026-11-04 17:16:25.739 UTC [934913] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:16:26.939 UTC [923710] WARNING:  transaction recovery cannot connect to 127.0.0.1:18732
+2026-11-04 17:16:26.939 UTC [923710] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-04 17:16:27.252 UTC [923710] ERROR:  terminating connection due to administrator command
+2026-11-04 17:16:27.252 UTC [923710] CONTEXT:  while executing command on 127.0.0.1:18733
+	Citus maintenance daemon for database 5 user 10
+2026-11-04 17:16:27.724 UTC [923677] LOG:  background worker "Citus Maintenance Daemon: 5/10" (PID 923710) exited with exit code 1
+2026-11-04 17:16:28.249 UTC [935107] LOG:  starting maintenance daemon on database 5 user 10
+2026-11-04 17:16:28.249 UTC [935107] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-04 17:16:38.514 UTC [923714] ERROR:  canceling statement due to statement timeout
+2026-11-04 17:16:38.514 UTC [923714] CONTEXT:  SQL statement "SELECT partdist.raft_apply_group_allocate('{"group_id":"102012","generation":"102013","placement_node":2,"cluster_uuid":"1dd4d518-2667-43e5-848c-a9fed74262ae","change_id":"75a48217-7d4a-4147-8d92-4c672600935c"}'::jsonb, 100::bigint, 96::bigint)"
+2026-11-04 17:16:38.514 UTC [923714] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-04 17:16:45.040 UTC [935107] WARNING:  transaction recovery cannot connect to 127.0.0.1:18732
+2026-11-04 17:16:45.040 UTC [935107] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-04 17:16:45.690 UTC [935107] WARNING:  transaction recovery cannot connect to 127.0.0.1:18733
+2026-11-04 17:16:45.690 UTC [935107] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-04 17:16:45.690 UTC [935107] WARNING:  transaction recovery cannot connect to 127.0.0.1:18734
+2026-11-04 17:16:45.690 UTC [935107] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-04 17:16:46.239 UTC [935107] WARNING:  connection to the remote node postgres@127.0.0.1:18732 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-04 17:16:46.239 UTC [935107] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-04 17:16:46.240 UTC [935107] WARNING:  connection to the remote node postgres@127.0.0.1:18733 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-04 17:16:46.240 UTC [935107] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-04 17:16:46.240 UTC [935107] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: FATAL:  the database system is shutting down
+2026-11-04 17:16:46.240 UTC [935107] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-04 17:16:46.240 UTC [935107] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-04 17:16:46.240 UTC [935107] CONTEXT:  while executing command on 127.0.0.1:18732
+	Citus maintenance daemon for database 5 user 10
+2026-11-04 17:16:46.274 UTC [935107] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-04 17:16:46.274 UTC [935107] CONTEXT:  while executing command on 127.0.0.1:18733
+	Citus maintenance daemon for database 5 user 10
+2026-11-04 17:16:46.274 UTC [935107] WARNING:  FATAL:  the database system is shutting down
+2026-11-04 17:16:46.274 UTC [935107] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-04 17:16:47.467 UTC [923677] LOG:  received fast shutdown request
+2026-11-04 17:16:47.471 UTC [923677] LOG:  aborting any active transactions
+2026-11-04 17:16:47.471 UTC [935118] FATAL:  terminating connection due to administrator command
+2026-11-04 17:16:47.475 UTC [933482] FATAL:  terminating connection due to administrator command
+2026-11-04 17:16:47.485 UTC [923708] FATAL:  terminating connection due to administrator command
+2026-11-04 17:16:47.487 UTC [923693] FATAL:  terminating background worker "pg_raft apply" due to administrator command
+2026-11-04 17:16:47.499 UTC [923702] FATAL:  terminating background worker "pg_partdist asynchronous commit" due to administrator command
+2026-11-04 17:16:47.502 UTC [923714] FATAL:  terminating connection due to administrator command
+2026-11-04 17:16:47.497 UTC [923712] FATAL:  terminating connection due to administrator command
+2026-11-04 17:16:47.510 UTC [934529] FATAL:  terminating connection due to administrator command
+2026-11-04 17:16:47.512 UTC [923697] FATAL:  terminating background worker "pg_raft" due to administrator command
+2026-11-04 17:16:47.539 UTC [923695] FATAL:  terminating background worker "pg_raft" due to administrator command
+2026-11-04 17:16:47.787 UTC [923677] LOG:  background worker "pg_raft apply" (PID 923693) exited with exit code 1
+2026-11-04 17:16:47.787 UTC [923677] LOG:  background worker "logical replication launcher" (PID 923704) exited with exit code 1
+2026-11-04 17:16:47.964 UTC [923677] LOG:  background worker "pg_partdist asynchronous commit" (PID 923702) exited with exit code 1
+2026-11-04 17:16:47.971 UTC [923677] LOG:  background worker "pg_raft" (PID 923695) exited with exit code 1
+2026-11-04 17:16:47.991 UTC [923677] LOG:  background worker "pg_raft" (PID 923697) exited with exit code 1
+2026-11-04 17:16:48.048 UTC [923685] LOG:  shutting down
+2026-11-04 17:16:48.063 UTC [923685] LOG:  checkpoint starting: shutdown immediate
+2026-11-04 17:16:48.207 UTC [923685] LOG:  checkpoint complete: wrote 2 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.002 s, sync=0.003 s, total=0.159 s; sync files=2, longest=0.002 s, average=0.002 s; distance=0 kB, estimate=17 kB; lsn=0/3167018, redo lsn=0/3167018
+2026-11-04 17:16:49.025 UTC [923677] LOG:  database system is shut down
+2026-11-04 17:18:34.035 UTC [935659] LOG:  There is no designated Main database.
+2026-11-04 17:18:34.552 UTC [935659] LOG:  starting PostgreSQL 16.14 on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0, 64-bit
+2026-11-04 17:18:34.552 UTC [935659] LOG:  listening on IPv4 address "127.0.0.1", port 18747
+2026-11-04 17:18:34.563 UTC [935659] LOG:  listening on Unix socket "/tmp/.s.PGSQL.18747"
+2026-11-04 17:18:34.733 UTC [935665] LOG:  database system was shut down at 2026-11-04 17:16:48 UTC
+2026-11-04 17:18:35.206 UTC [935659] LOG:  database system is ready to accept connections
+2026-11-04 17:18:35.226 UTC [935674] WARNING:  ParWAL recovery for shard 927380162 requires its retained fileset; checkpoint alone has no database identity
+2026-11-04 17:18:35.229 UTC [935675] LOG:  pg_partdist replay launcher 启动（池上限 1 worker）
+2026-11-04 17:18:35.231 UTC [935674] WARNING:  ParWAL recovery for shard 17915 requires its retained fileset; checkpoint alone has no database identity
+2026-11-04 17:18:35.234 UTC [935674] WARNING:  ParWAL recovery for shard 905499182 requires its retained fileset; checkpoint alone has no database identity
+2026-11-04 17:18:35.236 UTC [935674] WARNING:  ParWAL recovery for shard 916648180 requires its retained fileset; checkpoint alone has no database identity
+2026-11-04 17:18:35.240 UTC [935674] WARNING:  ParWAL recovery for shard 17903 requires its retained fileset; checkpoint alone has no database identity
+2026-11-04 17:18:35.241 UTC [935674] WARNING:  ParWAL recovery for shard 958979378 requires its retained fileset; checkpoint alone has no database identity
+2026-11-04 17:18:35.241 UTC [935674] LOG:  pg_partdist: crash recovery complete, synchronous write path now active
+2026-11-04 17:18:35.700 UTC [935680] LOG:  starting maintenance daemon on database 5 user 10
+2026-11-04 17:18:35.700 UTC [935680] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-04 17:18:35.726 UTC [935669] LOG:  pg_raft: apply worker started (node_id=47)
+2026-11-04 17:18:35.730 UTC [935672] LOG:  pg_raft: topology monitor started (node_id=47, raft=on)
+2026-11-04 17:18:35.779 UTC [935671] LOG:  pg_raft: maintenance worker started (node_id=47)
+2026-11-04 17:19:08.712 UTC [935824] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:19:28.982 UTC [935905] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:20:07.502 UTC [935692] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=108 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 17:20:07.502 UTC [935692] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 17:20:07.510 UTC [935692] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-04 17:20:07.510 UTC [935692] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-04 17:20:07.510 UTC [935692] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 17:20:09.480 UTC [935692] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=105 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 17:20:09.480 UTC [935692] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 17:20:09.488 UTC [935692] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-04 17:20:09.488 UTC [935692] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 17:20:09.488 UTC [935692] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 17:20:15.263 UTC [935692] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 769..786，补入或修正 3 条
+2026-11-04 17:20:15.263 UTC [935692] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 17:20:25.054 UTC [936137] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:21:06.545 UTC [936445] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:21:11.562 UTC [936465] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-04 17:21:14.459 UTC [935692] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=3 primary_term=112 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 17:21:14.459 UTC [935692] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 17:21:14.460 UTC [935692] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 3 at 0/0
+2026-11-04 17:21:14.460 UTC [935692] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 3, '0/0'::pg_lsn)"
+2026-11-04 17:21:14.460 UTC [935692] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 17:22:20.982 UTC [935692] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 769..787，补入或修正 1 条
+2026-11-04 17:22:20.982 UTC [935692] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 17:22:28.478 UTC [936802] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:22:54.041 UTC [936978] ERROR:  canceling statement due to lock timeout
+2026-11-04 17:22:54.041 UTC [936978] STATEMENT:  SELECT partdist.pg_raft_append_entries(370::bigint, 1, 787::bigint, 370::bigint, 788::bigint, 788::bigint, 370::bigint, 'OP_PARTITION_PRIMARY', '{"partition_id": 102013, "primary_node": 51, "old_primary_node": 51, "secondary_nodes": [3], "primary_term": 114, "switch_partition_lsn": 0, "switch_orig_lsn": "0/0"}', 0::bigint, NULL)
+2026-11-04 17:22:57.480 UTC [935692] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=51 primary_term=114 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-04 17:22:57.480 UTC [935692] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 17:22:57.480 UTC [935692] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 51 at 0/0
+2026-11-04 17:22:57.480 UTC [935692] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 51, '0/0'::pg_lsn)"
+2026-11-04 17:22:57.480 UTC [935692] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 17:23:01.782 UTC [936978] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:23:09.043 UTC [935692] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 769..788，补入或修正 1 条
+2026-11-04 17:23:09.043 UTC [935692] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-04 17:23:25.196 UTC [937133] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:23:34.966 UTC [935663] LOG:  checkpoint starting: time
+2026-11-04 17:23:36.964 UTC [935663] LOG:  checkpoint complete: wrote 14 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=1.716 s, sync=0.247 s, total=1.999 s; sync files=12, longest=0.227 s, average=0.021 s; distance=24 kB, estimate=24 kB; lsn=0/316D2C0, redo lsn=0/316D288
+2026-11-04 17:23:53.775 UTC [937273] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:24:19.447 UTC [937421] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:24:50.500 UTC [937569] ERROR:  canceling statement due to lock timeout
+2026-11-04 17:24:50.500 UTC [937569] STATEMENT:  SELECT partdist.pg_raft_append_entries(370::bigint, 1, 788::bigint, 370::bigint, 788::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)
+2026-11-04 17:24:51.799 UTC [937569] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:25:57.002 UTC [937933] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:26:23.469 UTC [938094] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:26:54.540 UTC [938251] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:27:15.044 UTC [938411] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:27:37.806 UTC [938558] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:28:10.971 UTC [938744] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:28:33.031 UTC [938906] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:28:35.259 UTC [935663] LOG:  checkpoint starting: time
+2026-11-04 17:28:36.727 UTC [935663] LOG:  checkpoint complete: wrote 10 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=1.433 s, sync=0.010 s, total=1.469 s; sync files=7, longest=0.004 s, average=0.002 s; distance=52 kB, estimate=52 kB; lsn=0/317A490, redo lsn=0/317A458
+2026-11-04 17:29:06.035 UTC [939132] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:29:30.051 UTC [939315] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:30:02.501 UTC [939563] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:30:22.254 UTC [939664] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:30:56.026 UTC [939820] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:31:18.442 UTC [939927] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-04 17:31:19.012 UTC [940007] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:32:10.812 UTC [940278] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:32:40.494 UTC [940367] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-04 17:32:41.530 UTC [940494] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:33:04.791 UTC [940630] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:33:32.301 UTC [940758] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:33:35.957 UTC [935663] LOG:  checkpoint starting: time
+2026-11-04 17:33:36.244 UTC [935663] LOG:  checkpoint complete: wrote 2 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.204 s, sync=0.005 s, total=0.287 s; sync files=2, longest=0.004 s, average=0.003 s; distance=1 kB, estimate=47 kB; lsn=0/317A898, redo lsn=0/317A860
+2026-11-04 17:33:57.771 UTC [940878] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:34:16.227 UTC [941023] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:34:31.505 UTC [941125] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:34:58.199 UTC [941268] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:35:15.532 UTC [941341] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-04 17:35:15.779 UTC [941401] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:35:37.265 UTC [941341] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-04 17:35:38.794 UTC [941548] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:36:02.443 UTC [941683] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-04 17:36:02.505 UTC [941702] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:36:20.281 UTC [941817] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:36:44.522 UTC [941942] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:37:07.212 UTC [942089] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:37:25.049 UTC [942229] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:37:47.195 UTC [942360] ERROR:  canceling statement due to lock timeout
+2026-11-04 17:37:47.195 UTC [942360] STATEMENT:  SELECT partdist.pg_raft_append_entries(370::bigint, 1, 788::bigint, 370::bigint, 788::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)
+2026-11-04 17:37:47.459 UTC [942360] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:38:03.558 UTC [942482] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:38:19.215 UTC [942585] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:38:35.466 UTC [935663] LOG:  checkpoint starting: time
+2026-11-04 17:38:36.976 UTC [942706] LOG:  could not receive data from client: Connection reset by peer
+2026-11-04 17:38:37.270 UTC [935663] LOG:  checkpoint complete: wrote 10 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=1.520 s, sync=0.207 s, total=1.804 s; sync files=7, longest=0.151 s, average=0.030 s; distance=38 kB, estimate=46 kB; lsn=0/31842F0, redo lsn=0/31842B8
+2026-11-04 17:39:05.734 UTC [942864] LOG:  could not receive data from client: Connection reset by peer

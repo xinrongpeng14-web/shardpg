@@ -1,0 +1,767 @@
+/* Read-only physical evidence for an uncompacted, quiescent ParWAL prefix.
+ *
+ * This deliberately supports a bounded subset: an immutable fileset, no
+ * SMGR create/truncate history, and a completed full-image baseline with no
+ * later changes covered by complete post-images and canonical 2PC outcomes.
+ * Incremental redo and unlogged side effects are not inferred. Historical block references are never erased
+ * by a later FULL record: an unlogged physical truncation cannot hide behind
+ * a newer, shorter baseline. Every present block must equal its logged image
+ * and every referenced CLOG slot must equal the baseline's logged slot.
+ *
+ * This function does NOT authenticate the log. Its Raft caller must bind the
+ * entire prefix to independently committed RDL bytes before using the proof.
+ * It neither modifies pages nor removes warnings nor grants voting rights.
+ */
+#include "postgres.h"
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "access/detoast.h"
+#include "access/htup_details.h"
+#include "access/heapam_xlog.h"
+#include "access/nbtxlog.h"
+#include "access/relation.h"
+#include "access/rmgr.h"
+#include "access/xact.h"
+#include "access/xlogreader.h"
+#include "access/xlog_internal.h"
+#include "catalog/pg_control.h"
+#include "common/cryptohash.h"
+#include "common/sha2.h"
+#include "executor/spi.h"
+#include "miscadmin.h"
+#include "port/pg_crc32c.h"
+#include "storage/bufmgr.h"
+#include "storage/fd.h"
+#include "storage/lmgr.h"
+#include "storage/smgr.h"
+#include "utils/builtins.h"
+#include "utils/hsearch.h"
+#include "utils/jsonb.h"
+#include "utils/memutils.h"
+#include "utils/rel.h"
+#include "partition_wal.h"
+#include "partwal_conflict.h"
+#include "replica_fingerprint.h"
+#include "replay_schema.h"
+#include "shard_clog.h"
+#include "dtx_record.h"
+
+typedef struct ImageKey { uint32 relation, fork, block; } ImageKey;
+typedef struct ImagePage
+{
+    ImageKey key;
+    uint64 image_at, changed_at;
+    unsigned char digest[PG_SHA256_DIGEST_LENGTH];
+} ImagePage;
+typedef struct ImageOutcome
+{
+    TransactionId xid;
+    bool known;
+    ShardClogSlot actual, expected;
+    uint64 prepared_writer, prepared_sts;
+    bool terminal_verified, unresolved_terminal;
+} ImageOutcome;
+typedef struct ImageProof
+{
+    Oid shard;
+    ShardFileSet local;
+    Relation relations[SHARD_FILESET_MAX_RELS];
+    RelFileLocator remote[SHARD_FILESET_MAX_RELS];
+    BlockNumber actual[SHARD_FILESET_MAX_RELS][MAX_FORKNUM+1];
+    BlockNumber historical[SHARD_FILESET_MAX_RELS][MAX_FORKNUM+1];
+    HTAB *pages, *outcomes;
+    XLogReaderState *reader;
+    bool mapped;
+    uint64 base, end, selected_base, after_outcome, unsupported_effect, blocks, zero_holes, limit;
+} ImageProof;
+
+/* Segment names contain the original writer's PG WAL address. That address
+ * can go backwards across leaders, and new records can append to an earlier
+ * named segment. Only partition_lsn orders the replicated history. Build a
+ * bounded location index, reject duplicates/gaps, and reread each exact header
+ * before consuming its payload. Nothing here rewrites or repairs the log. */
+typedef struct ImageHistoryEntry
+{
+    PartWALRecord header;
+    off_t offset;
+    int segment;
+} ImageHistoryEntry;
+typedef struct ImageHistory
+{
+    Oid shard;
+    PartWALSegName *segments;
+    ImageHistoryEntry *entries;
+    int count, capacity;
+} ImageHistory;
+
+static int
+image_history_cmp(const void *a,const void *b)
+{
+    uint64 x=((const ImageHistoryEntry *)a)->header.partition_lsn;
+    uint64 y=((const ImageHistoryEntry *)b)->header.partition_lsn;
+    return x<y?-1:x>y?1:0;
+}
+
+static void
+image_history_order(ImageHistory *history)
+{
+    int i;
+    if(history->count>1)
+        qsort(history->entries,history->count,sizeof(ImageHistoryEntry),image_history_cmp);
+    for(i=0;i<history->count;i++)
+        if(history->entries[i].header.partition_lsn!=(uint64)i+1)
+            ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),
+                errmsg("physical image history has a missing or duplicate partition LSN"),
+                errdetail("shard=%u expected_plsn=%llu found_plsn=%llu",history->shard,
+                    (unsigned long long)i+1,
+                    (unsigned long long)history->entries[i].header.partition_lsn)));
+}
+
+static ImageHistory *
+image_history_index(Oid shard)
+{
+    ImageHistory *history=palloc0(sizeof(*history));
+    int nsegments,i;
+    int maximum=(int)(Min((uint64)MaxAllocSize,(uint64)work_mem*1024)/sizeof(ImageHistoryEntry));
+    history->shard=shard;
+    history->capacity=Min(1024,maximum);
+    if(history->capacity<1)elog(ERROR,"insufficient memory for physical image history");
+    history->entries=palloc(history->capacity*sizeof(ImageHistoryEntry));
+    history->segments=PartWALListSegments(shard,&nsegments);
+    for(i=0;i<nsegments;i++)
+    {
+        char path[MAXPGPATH];struct stat st;off_t offset=0;volatile int fd=-1;
+        snprintf(path,sizeof(path),"%s/%s/%u/%s",DataDir,PARTITION_WAL_DIR,shard,history->segments[i]);
+        fd=OpenTransientFile(path,O_RDONLY|PG_BINARY);
+        if(fd<0)ereport(ERROR,(errcode_for_file_access(),errmsg("cannot open physical image history segment: %m")));
+        PG_TRY();
+        {
+            if(fstat(fd,&st) || !S_ISREG(st.st_mode))elog(ERROR,"invalid physical image history segment");
+            while(offset<st.st_size)
+            {
+                PartWALRecord h;
+                CHECK_FOR_INTERRUPTS();
+                if(pg_pread(fd,&h,sizeof(h),offset)!=sizeof(h) ||
+                   h.magic!=PARTWAL_MAGIC || h.partition_id!=shard ||
+                   h.version!=PARTWAL_RECORD_VERSION_3 || !h.partition_lsn ||
+                   h.data_len>MaxAllocSize ||
+                   (uint64)sizeof(h)+h.data_len>(uint64)(st.st_size-offset))
+                    ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("physical image history contains an incomplete or incompatible record"),
+                        errdetail("shard=%u segment=%s offset=%lld",shard,history->segments[i],(long long)offset)));
+                if(history->count==history->capacity)
+                {
+                    if(history->count==maximum)
+                        ereport(ERROR,(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                            errmsg("physical image history index exceeds work_mem"),
+                            errhint("Retry this management proof with sufficient work_mem; preserve the original history and warning.")));
+                    history->capacity=Min(maximum,history->capacity*2);
+                    history->entries=repalloc(history->entries,history->capacity*sizeof(ImageHistoryEntry));
+                }
+                history->entries[history->count++]=(ImageHistoryEntry){h,offset,i};
+                offset+=sizeof(h)+h.data_len;
+            }
+        }
+        PG_FINALLY();{CloseTransientFile(fd);}PG_END_TRY();
+    }
+    image_history_order(history);
+    return history;
+}
+
+static void
+image_history_read(ImageHistory *history,const ImageHistoryEntry *entry,void *body,Size length)
+{
+    char path[MAXPGPATH];volatile int fd=-1;PartWALRecord h;
+    if(length>entry->header.data_len)elog(ERROR,"short physical image control record");
+    snprintf(path,sizeof(path),"%s/%s/%u/%s",DataDir,PARTITION_WAL_DIR,history->shard,history->segments[entry->segment]);
+    fd=OpenTransientFile(path,O_RDONLY|PG_BINARY);
+    if(fd<0)ereport(ERROR,(errcode_for_file_access(),errmsg("cannot reopen physical image history segment: %m")));
+    PG_TRY();
+    {
+        if(pg_pread(fd,&h,sizeof(h),entry->offset)!=sizeof(h) ||
+           memcmp(&h,&entry->header,sizeof(h)) ||
+           (length && pg_pread(fd,body,length,entry->offset+sizeof(h))!=(ssize_t)length))
+            ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),
+                errmsg("physical image history changed while reading its indexed record"),
+                errdetail("shard=%u partition_lsn=%llu",history->shard,(unsigned long long)entry->header.partition_lsn)));
+    }
+    PG_FINALLY();{CloseTransientFile(fd);}PG_END_TRY();
+}
+
+static void
+image_history_free(ImageHistory *history)
+{
+    if(history->segments)pfree(history->segments);
+    pfree(history->entries);pfree(history);
+}
+
+/* Cheap rejection is NOT recovery evidence. Concurrent change can only
+ * reject this preflight; the real proof rebuilds the index under the physical
+ * stream lock and still authenticates the complete prefix against Raft. */
+static uint64
+image_latest_baseline(ImageHistory *history)
+{
+    uint64 base=0,end=0,outcome=0;
+    int i;
+    for(i=0;i<history->count;i++)
+    {
+        ImageHistoryEntry *entry=&history->entries[i];PartWALRecord *h=&entry->header;
+        if(PartWALRecordIsCtrl(h) && h->info==PARTWAL_CTRL_FILESET_UPDATE)
+        {
+            PartWALCtrlFilesetUpdate u;
+            image_history_read(history,entry,&u,sizeof(u));
+            if(u.flags==PARTWAL_FSUPD_FULL_BASELINE){base=h->partition_lsn;end=0;}
+        }
+        else if(PartWALRecordIsCtrl(h) && h->info==PARTWAL_CTRL_BASELINE_END)
+        {
+            PartWALCtrlBaselineEnd e;
+            image_history_read(history,entry,&e,sizeof(e));
+            if(h->data_len!=sizeof(e) || !base || end || e.base_plsn!=base)
+                elog(ERROR,"invalid baseline END in image preflight");
+            end=h->partition_lsn;
+        }
+        else if(PartWALRecordIsCtrl(h) && h->info==PARTWAL_CTRL_ABORT_METADATA)outcome=h->partition_lsn;
+    }
+    if(!base || end<=base || outcome>end)
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+            errmsg("logged-image history requires a different verified recovery proof"),
+            errdetail("shard=%u baseline_full=%llu baseline_end=%llu last_outcome=%llu",
+                history->shard,(unsigned long long)base,(unsigned long long)end,(unsigned long long)outcome),
+            errhint("This preflight cannot authorize warning removal. Use a fully recovered clean follower or a verified baseline recovery; preserve the original warning.")));
+    return base;
+}
+
+void
+PartDistLogImagePreflight(Oid shard)
+{
+    ImageHistory *history=image_history_index(shard);
+    (void)image_latest_baseline(history);
+    image_history_free(history);
+}
+
+static void
+image_hash(const void *bytes, size_t size, unsigned char *out)
+{
+    pg_cryptohash_ctx *hash=pg_cryptohash_create(PG_SHA256);
+    if (!hash) elog(ERROR,"cannot initialize image evidence digest");
+    if (pg_cryptohash_init(hash)<0 || pg_cryptohash_update(hash,bytes,size)<0 ||
+        pg_cryptohash_final(hash,out,PG_SHA256_DIGEST_LENGTH)<0)
+    { pg_cryptohash_free(hash);elog(ERROR,"cannot compute image evidence digest"); }
+    pg_cryptohash_free(hash);
+}
+
+static void
+image_outcomes(ImageProof *proof, Page page)
+{
+    OffsetNumber off;
+    if (PageIsNew(page)) return;
+    for (off=FirstOffsetNumber;off<=PageGetMaxOffsetNumber(page);off++)
+    {
+        ItemId item=PageGetItemId(page,off);
+        HeapTupleHeader tuple;
+        int which;
+        if (!ItemIdIsNormal(item))continue;
+        /* CanonicalHeap has already checked tuple/page geometry. */
+        tuple=(HeapTupleHeader)PageGetItem(page,item);
+        if (tuple->t_infomask & HEAP_XMAX_IS_MULTI)
+            ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),errmsg("logged-image recovery does not yet support MultiXact tuple outcomes")));
+        for(which=0;which<2;which++)
+        {
+            TransactionId xid=which?HeapTupleHeaderGetRawXmax(tuple):HeapTupleHeaderGetRawXmin(tuple);
+            int depth=0;
+            while(TransactionIdIsNormal(xid))
+            {
+                ImageOutcome *entry;bool found;
+                if(++depth>64)elog(ERROR,"invalid outcome parent chain in image evidence");
+                entry=hash_search(proof->outcomes,&xid,HASH_ENTER,&found);
+                if(!found)
+                {
+                    if(hash_get_num_entries(proof->outcomes)>proof->limit*2)
+                        elog(ERROR,"logged-image outcome evidence exceeds maintenance memory bound");
+                    memset((char *)entry+sizeof(entry->xid),0,sizeof(*entry)-sizeof(entry->xid));
+                    (void)ShardClogReadSlotRaw(proof->shard,xid,&entry->actual);
+                }
+                xid=entry->actual.parent_xid;
+            }
+        }
+    }
+}
+
+static int
+image_role(ImageProof *proof, uint8 role, uint8 ord)
+{
+    int i;
+    for(i=0;i<proof->local.nrels;i++)
+        if(proof->local.rels[i].role==role && proof->local.rels[i].ord==ord)return i;
+    elog(ERROR,"logged-image fileset role differs from immutable local schema");
+    return -1;
+}
+
+static void
+image_marker(ImageProof *proof,const PartWALRecord *header,const TxnMarkerPayload *m)
+{
+    ImageOutcome *entry;
+    TransactionId sxid;
+    uint8 op=header->info & XLOG_XACT_OPMASK;
+    uint64 writer=PartWALRecordGxid(header);
+
+    if(header->data_len<sizeof(*m) || (m->flags & ~PARTWAL_MARKER_KNOWN_FLAGS) ||
+       m->nsubxacts>(MaxAllocSize-sizeof(*m)-8)/sizeof(TransactionId) ||
+       header->data_len!=TxnMarkerPayloadSizeEx(m->nsubxacts,m->flags) ||
+       (op!=XLOG_XACT_PREPARE && op!=XLOG_XACT_COMMIT && op!=XLOG_XACT_ABORT))
+        elog(ERROR,"invalid transaction marker in logged-image evidence");
+    if(!(m->flags & PARTWAL_MARKER_HAS_SHARD_XID) || !proof->end ||
+       header->partition_lsn<=proof->selected_base)return;
+    sxid=*TxnMarkerShardXidPtr(m);
+    /* Native transaction completion also emits a watermark-only marker with
+     * sxid=0. ApplyMarkerRecord does not change shard CLOG for it. In
+     * particular, it CANNOT close a previously observed prepared shard xid,
+     * even when its physical writer and CTS happen to match that branch. */
+    if(sxid==InvalidTransactionId && m->nsubxacts==0)return;
+    if(!TransactionIdIsNormal(sxid))elog(ERROR,"invalid shard xid in logged-image marker");
+    entry=hash_search(proof->outcomes,&sxid,HASH_FIND,NULL);
+    if(!entry)return; /* No current tuple or outcome parent references it. */
+    if(!(m->flags & PARTWAL_MARKER_STS_IS_TSO) || !m->start_ts || !writer ||
+       m->nsubxacts || (entry->known && entry->expected.parent_xid))
+        ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+            errmsg("post-baseline image evidence requires a top-level TSO branch")));
+    if(op==XLOG_XACT_PREPARE)
+    {
+        if(m->commit_ts || (entry->prepared_writer &&
+           (entry->prepared_writer!=writer || entry->prepared_sts!=m->start_ts)))
+            elog(ERROR,"post-baseline PREPARE changes its physical identity");
+        if(entry->known && entry->expected.status!=TXN_RUNNING &&
+           (entry->expected.global_xid!=writer || entry->expected.start_ts!=m->start_ts))
+            elog(ERROR,"post-baseline PREPARE reuses a decided shard xid");
+        entry->prepared_writer=writer;entry->prepared_sts=m->start_ts;
+        if(!entry->terminal_verified)
+        {
+            memset(&entry->expected,0,sizeof(entry->expected));
+            entry->expected.global_xid=writer;entry->expected.start_ts=m->start_ts;
+            entry->expected.status=TXN_RUNNING;entry->known=true;
+        }
+        return;
+    }
+    if(!entry->prepared_writer || entry->prepared_sts!=m->start_ts)
+        ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+            errmsg("post-baseline terminal marker lacks its original PREPARE")));
+    /* An old malformed terminal can remain in immutable committed history.
+     * It supplies no proof: require a LATER exact-original-writer terminal,
+     * then independently compare that result with the coordinator decision.
+     * A bad terminal after the correction invalidates the proof again. */
+    entry->unresolved_terminal=true;
+    if(writer!=entry->prepared_writer ||
+       (op==XLOG_XACT_COMMIT && (!(m->flags & PARTWAL_MARKER_CTS_IS_TSO) || !m->commit_ts)) ||
+       (op==XLOG_XACT_ABORT && m->commit_ts))return;
+    entry->expected.status=op==XLOG_XACT_COMMIT?TXN_COMMITTED:TXN_ABORTED;
+    entry->expected.commit_ts=op==XLOG_XACT_COMMIT?m->commit_ts:0;
+    entry->terminal_verified=true;entry->unresolved_terminal=false;
+}
+
+/* These two insertion redo routines skip page modification after restoring
+ * an APPLY image. Heap insertion can also clear a VM bit, so reject that
+ * case (and initialization/speculative/frozen/unknown flags) rather than
+ * inventing an image for an unreferenced VM page. Other rmgr operations
+ * remain unsupported even when they happen to contain a backup image. */
+static bool
+image_complete_postimage(XLogReaderState *reader, XLogRecord *record)
+{
+    uint8 info=record->xl_info & ~XLR_INFO_MASK;
+    if(record->xl_rmid==RM_XLOG_ID)
+        return info==XLOG_FPI || info==XLOG_FPI_FOR_HINT;
+    if(reader->record->max_block_id!=0 || !reader->record->blocks[0].in_use ||
+       reader->record->blocks[0].forknum!=MAIN_FORKNUM ||
+       !reader->record->blocks[0].has_image || !reader->record->blocks[0].apply_image)return false;
+    if(record->xl_rmid==RM_HEAP_ID && info==XLOG_HEAP_INSERT &&
+       XLogRecGetDataLen(reader)>=SizeOfHeapInsert)
+    {
+        xl_heap_insert *insert=(void *)XLogRecGetData(reader);
+        Size expected=SizeOfHeapInsert;
+        /* Patch 0005 appends the shard xid to main data; its redo uses that
+         * xid only in BLK_NEEDS_REDO. An APPLY image is already stamped. */
+        if(insert->flags & XLH_INSERT_SHARD_XID)
+        {
+            TransactionId sxid;
+            expected+=sizeof(sxid);
+            if(XLogRecGetDataLen(reader)!=expected)return false;
+            memcpy(&sxid,XLogRecGetData(reader)+SizeOfHeapInsert,sizeof(sxid));
+            if(!TransactionIdIsNormal(sxid))return false;
+        }
+        return XLogRecGetDataLen(reader)==expected &&
+               !(insert->flags & ~(XLH_INSERT_ON_TOAST_RELATION|XLH_INSERT_SHARD_XID));
+    }
+    return record->xl_rmid==RM_BTREE_ID && info==XLOG_BTREE_INSERT_LEAF &&
+           XLogRecGetDataLen(reader)==SizeOfBtreeInsert;
+}
+
+static bool
+image_dtx_valid(const PartWALRecord *header,const DtxRecordPayload *d,uint64 selected_base)
+{
+    if(header->data_len<sizeof(*d) || !DtxRecordKindIsValid(header->info) ||
+       d->nparticipants>(MaxAllocSize-sizeof(*d))/sizeof(int64) ||
+       header->data_len!=DtxPayloadSize(d->nparticipants) || !d->dtxid || d->coord_gsid<0)
+        return false;
+    if(d->coord_gsid>0)return true;
+    /* Historical local abort cleanup could emit a coordinator-free DTX
+     * ABORT. Physical replay never applies DTX to pages or shard CLOG. Only
+     * accept this exact metadata-only shape BEFORE the selected complete
+     * baseline; its outcomes are not inferred here or used as authority.
+     * Current referenced branches still require their original PREPARE and
+     * independent positive canonical decision below. */
+    return header->partition_lsn<selected_base && header->info==DTX_ABORT &&
+        PartWALRecordGxid(header)==0 && d->commit_ts==0 &&
+        d->verdict==0 && d->nparticipants==0;
+}
+
+static bool
+image_prior_abort_metadata_valid(const PartWALRecord *header,
+                                const PartWALCtrlAbortMetadata *p,uint64 selected_base)
+{
+    const PartWALAbortMetadataEntry *entries=(const void *)((const char *)p+sizeof(*p));
+    uint32 i;
+    if(header->data_len<sizeof(*p) || p->version!=1 || !p->count ||
+       p->count>PARTWAL_ABORT_METADATA_LIMIT ||
+       header->data_len!=sizeof(*p)+(Size)p->count*sizeof(*entries) ||
+       header->partition_lsn>=selected_base)return false;
+    for(i=0;i<p->count;i++)
+        if(!TransactionIdIsNormal(entries[i].sxid) || entries[i].reserved ||
+           !entries[i].start_ts || (i && entries[i].sxid<=entries[i-1].sxid))return false;
+    return true;
+}
+
+static void
+image_record(ImageProof *proof,const PartWALRecord *header,char *body)
+{
+    uint64 plsn=header->partition_lsn;
+    if(PartWALRecordIsCtrl(header))
+    {
+        if(header->info==PARTWAL_CTRL_ABORT_METADATA)proof->after_outcome=plsn;
+        if(header->info==PARTWAL_CTRL_FILESET_UPDATE)
+        {
+            PartWALCtrlFilesetUpdate *u=(void *)body;
+            bool seen[SHARD_FILESET_MAX_RELS]={false};int k;
+            if(header->data_len<sizeof(*u) || u->nrels!=proof->local.nrels ||
+               (u->flags==PARTWAL_FSUPD_PRIMARY_HANDOVER && u->reserved) ||
+               (u->flags==PARTWAL_FSUPD_FULL_BASELINE && u->reserved==PG_UINT16_MAX) ||
+               header->data_len!=PartWALCtrlFilesetUpdateSize(u->nrels) ||
+               (u->flags!=PARTWAL_FSUPD_FULL_BASELINE && u->flags!=PARTWAL_FSUPD_PRIMARY_HANDOVER))
+                ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                    errmsg("logged-image recovery requires a complete immutable fileset and supported baseline/handover history"),
+                    errdetail("plsn=%llu payload_size=%u local_relations=%d",(unsigned long long)plsn,header->data_len,proof->local.nrels)));
+            for(k=0;k<u->nrels;k++)
+            {
+                ShardFileSetRel *rel=&PartWALCtrlFilesetRels(u)[k];
+                int slot=image_role(proof,rel->role,rel->ord);
+                if(seen[slot])elog(ERROR,"duplicate role in logged-image mapping");
+                seen[slot]=true;proof->remote[slot]=rel->loc;
+            }
+            proof->mapped=true;
+            if(u->flags==PARTWAL_FSUPD_FULL_BASELINE)
+            {
+                HASH_SEQ_STATUS scan;ImageOutcome *outcome;
+                proof->base=plsn;proof->end=0;
+                hash_seq_init(&scan,proof->outcomes);
+                while((outcome=hash_seq_search(&scan)))
+                {
+                    outcome->known=false;outcome->prepared_writer=outcome->prepared_sts=0;
+                    outcome->terminal_verified=outcome->unresolved_terminal=false;
+                    memset(&outcome->expected,0,sizeof(outcome->expected));
+                }
+            }
+        }
+        else if(header->info==PARTWAL_CTRL_BASELINE_END)
+        {
+            PartWALCtrlBaselineEnd *end=(void *)body;
+            if(header->data_len!=sizeof(*end) || !proof->base || proof->end || end->base_plsn!=proof->base)
+                elog(ERROR,"logged-image baseline END does not match its FULL");
+            proof->end=plsn;
+        }
+        else if(header->info==PARTWAL_CTRL_SHARD_CLOG)
+        {
+            PartWALCtrlShardClog *clog=(void *)body;HASH_SEQ_STATUS scan;ImageOutcome *outcome;
+            if(header->data_len<sizeof(*clog) || !proof->base || proof->end ||
+               clog->nslots>(MaxAllocSize-sizeof(*clog))/sizeof(ShardClogSlot) ||
+               header->data_len!=PartWALCtrlShardClogSize(clog->nslots) ||
+               (uint64)clog->first_sxid+clog->nslots>UINT64CONST(0x100000000))
+                elog(ERROR,"logged-image outcome baseline is incomplete or malformed");
+            hash_seq_init(&scan,proof->outcomes);
+            while((outcome=hash_seq_search(&scan)))
+                if(outcome->xid>=clog->first_sxid && (uint64)outcome->xid-clog->first_sxid<clog->nslots)
+                {
+                    if(outcome->known)elog(ERROR,"overlapping logged outcome baseline ranges");
+                    memcpy(&outcome->expected,PartWALCtrlShardClogSlots(clog)+
+                           ((uint64)outcome->xid-clog->first_sxid)*sizeof(ShardClogSlot),sizeof(ShardClogSlot));
+                    outcome->known=true;
+                }
+        }
+        else if(header->info==PARTWAL_CTRL_ABORT_METADATA)
+        {
+            /* The later complete baseline carries the exact referenced CLOG
+             * slots after this committed metadata repair. Never synthesize
+             * an outcome from a repair inside/after the selected baseline. */
+            if(!image_prior_abort_metadata_valid(header,(void *)body,proof->selected_base))
+                ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                    errmsg("logged-image abort metadata requires a valid later complete baseline"),
+                    errdetail("partition_lsn=%llu selected_baseline=%llu",
+                        (unsigned long long)plsn,(unsigned long long)proof->selected_base)));
+        }
+        else if(header->info!=PARTWAL_CTRL_FREEZE_UPDATE && header->info!=PARTWAL_CTRL_SHARD_MVCC &&
+                header->info!=PARTWAL_CTRL_SHARD_XID_STATE)
+            elog(ERROR,"unsupported control record in logged-image recovery: %u",header->info);
+        return;
+    }
+    if(PartWALRecordIsMarker(header))
+    {
+        image_marker(proof,header,(void *)body);
+        return;
+    }
+    if(PartWALRecordIsDtx(header))
+    {
+        DtxRecordPayload *d=(void *)body;
+        if(!image_dtx_valid(header,d,proof->selected_base))
+            ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),
+                errmsg("invalid or unsupported DTX record in logged-image evidence"),
+                errdetail("partition_lsn=%llu kind=%u length=%u selected_baseline=%llu",
+                    (unsigned long long)plsn,header->info,header->data_len,
+                    (unsigned long long)proof->selected_base)));
+        /* DTX describes the logical decision, never a heap page or shard
+         * CLOG mutation by itself. Referenced prepared branches are bound to
+         * canonical decisions after releasing the physical stream lock. */
+        return;
+    }
+    if(PartWALRecordIsData(header))
+    {
+        XLogRecord *record=(void *)body;DecodedXLogRecord *decoded;char *error=NULL;
+        pg_crc32c crc;int id;
+        if(header->data_len<SizeOfXLogRecord || record->xl_tot_len!=header->data_len ||
+           record->xl_rmid!=header->rmid || record->xl_info!=header->info || !proof->mapped)
+            elog(ERROR,"invalid or unmapped physical record in logged-image recovery");
+        INIT_CRC32C(crc);COMP_CRC32C(crc,body+SizeOfXLogRecord,header->data_len-SizeOfXLogRecord);
+        COMP_CRC32C(crc,body,offsetof(XLogRecord,xl_crc));FIN_CRC32C(crc);
+        if(!EQ_CRC32C(crc,record->xl_crc))elog(ERROR,"physical image record checksum differs");
+        if(record->xl_rmid==RM_SMGR_ID)
+            ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),errmsg("logged-image recovery requires explicit recovery for SMGR create/truncate history")));
+        if(record->xl_rmid!=RM_HEAP_ID && record->xl_rmid!=RM_HEAP2_ID &&
+           record->xl_rmid!=RM_BTREE_ID && record->xl_rmid!=RM_XLOG_ID)
+            elog(ERROR,"unsupported resource manager in logged-image recovery: %u",record->xl_rmid);
+        decoded=palloc(DecodeXLogRecordRequiredSpace(record->xl_tot_len));
+        if(!DecodeXLogRecord(proof->reader,decoded,record,header->orig_lsn,&error))
+            elog(ERROR,"cannot decode logged physical image: %s",error?error:"unknown");
+        proof->reader->record=decoded;
+        /* A later image for the heap alone cannot account for an earlier
+         * operation's unreferenced VM/FSM or structural side effects. Require
+         * supported complete operations throughout the post-baseline tail,
+         * not merely an image for each final visible heap page. */
+        if(!image_complete_postimage(proof->reader,record))proof->unsupported_effect=plsn;
+        for(id=0;id<=decoded->max_block_id;id++)
+        {
+            DecodedBkpBlock *block=&decoded->blocks[id];int slot;ImageKey key;ImagePage *page;bool found;
+            if(!block->in_use)continue;
+            for(slot=0;slot<proof->local.nrels;slot++)
+                if(RelFileLocatorEquals(proof->remote[slot],block->rlocator))break;
+            if(slot==proof->local.nrels || block->forknum<MAIN_FORKNUM || block->forknum>MAX_FORKNUM || block->blkno==InvalidBlockNumber)
+                elog(ERROR,"logged image references a foreign file or invalid block");
+            proof->historical[slot][block->forknum]=Max(proof->historical[slot][block->forknum],block->blkno+1);
+            key=(ImageKey){slot,block->forknum,block->blkno};
+            page=hash_search(proof->pages,&key,HASH_ENTER,&found);
+            if(!found){memset((char *)page+sizeof(key),0,sizeof(*page)-sizeof(key));}
+            if(hash_get_num_entries(proof->pages)>proof->limit)elog(ERROR,"logged-image history exceeds maintenance memory bound");
+            page->changed_at=plsn;
+            if(block->has_image && block->apply_image && image_complete_postimage(proof->reader,record))
+            {
+                PGAlignedBlock scratch;Relation rel=proof->relations[slot];
+                if(!RestoreBlockImage(proof->reader,id,scratch.data))elog(ERROR,"cannot restore logged physical image");
+                if(!PageIsNew(scratch.data))PageSetLSN(scratch.data,header->orig_lsn);
+                if(block->forknum==MAIN_FORKNUM && (proof->local.rels[slot].role==SHARD_REL_MAIN || proof->local.rels[slot].role==SHARD_REL_TOAST))
+                    PartDistReplicaCanonicalHeap(scratch.data,RelationGetDescr(rel),rel->rd_rel->reltoastrelid,proof->shard,false,NULL);
+                ((PageHeader)scratch.data)->pd_checksum=0;
+                image_hash(scratch.data,BLCKSZ,page->digest);page->image_at=plsn;
+            }
+        }
+        proof->reader->record=NULL;pfree(decoded);
+    }
+}
+
+PG_FUNCTION_INFO_V1(partdist_shard_log_image_status);
+Datum
+partdist_shard_log_image_status(PG_FUNCTION_ARGS)
+{
+    Oid shard=PG_GETARG_OID(0),relids[SHARD_FILESET_MAX_RELS];
+    int64 boundary=PG_GETARG_INT64(1);ImageProof *proof;HASHCTL ctl={0};
+    ImageHistory *history;int i;uint64 next=1;char *answer;
+    void **permit=find_rendezvous_variable("partdist_verified_handover_reconciliation_v1");
+    if(!superuser() || IsTransactionBlock() || IsSubTransaction() ||
+       (TransactionIdIsValid(GetTopTransactionIdIfAny()) && !*permit && !PartDistReplicaObservationActive()) || !enableFsync || boundary<=0)
+        ereport(ERROR,(errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),errmsg("logged-image comparison requires durable standalone superuser autocommit")));
+    proof=palloc0(sizeof(*proof));proof->shard=shard;
+    proof->limit=Min((uint64)fileset_exclusive_baseline_max_blocks,(uint64)work_mem*1024/256);
+    if(!ConditionalLockRelationOid(shard,AccessExclusiveLock))
+        ereport(ERROR,(errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+            errmsg("logged-image comparison requires an idle replica"),
+            errhint("Retry the same management request after concurrent relation access finishes.")));
+    proof->relations[0]=relation_open(shard,NoLock);
+    if(!PartDistReplaySchemaPresent(shard) || BuildShardFileSetEx(shard,&proof->local,relids)<1 || relids[0]!=shard)
+        elog(ERROR,"logged-image comparison requires the durable immutable replica schema");
+    ctl.keysize=sizeof(ImageKey);ctl.entrysize=sizeof(ImagePage);
+    proof->pages=hash_create("replica logged pages",128,&ctl,HASH_ELEM|HASH_BLOBS);
+    ctl.keysize=sizeof(TransactionId);ctl.entrysize=sizeof(ImageOutcome);
+    proof->outcomes=hash_create("replica logged outcomes",128,&ctl,HASH_ELEM|HASH_BLOBS);
+    proof->reader=XLogReaderAllocate(wal_segment_size,NULL,XL_ROUTINE(),NULL);
+    if(!proof->reader)elog(ERROR,"cannot allocate logged-image reader");
+    PartWALConflictReplayLock(shard,true);
+    PG_TRY();
+    {
+        /* Choose the final complete baseline while holding the stream lock.
+         * Earlier physical records still contribute EOF/history evidence,
+         * but superseded transaction states are represented by this baseline
+         * rather than replayed into its final referenced CLOG slots. */
+        history=image_history_index(shard);
+        proof->selected_base=image_latest_baseline(history);
+        for(i=0;i<proof->local.nrels;i++)
+        {
+            Relation rel=i?relation_open(relids[i],AccessShareLock):proof->relations[0];ForkNumber fork;
+            proof->relations[i]=rel;FlushRelationBuffers(rel);
+            for(fork=MAIN_FORKNUM;fork<=MAX_FORKNUM;fork++)
+            {
+                BlockNumber n,b;SMgrRelation smgr=RelationGetSmgr(rel);
+                if(!smgrexists(smgr,fork))continue;
+                n=smgrnblocks(smgr,fork);proof->actual[i][fork]=n;proof->blocks+=n;
+                if(proof->blocks>proof->limit)elog(ERROR,"logged-image comparison exceeds maintenance memory bound");
+                smgrimmedsync(smgr,fork);
+                if(fork!=MAIN_FORKNUM || (proof->local.rels[i].role!=SHARD_REL_MAIN && proof->local.rels[i].role!=SHARD_REL_TOAST))continue;
+                for(b=0;b<n;b++)
+                {
+                    PGAlignedBlock page;smgrread(smgr,fork,b,page.data);
+                    if(!PageIsVerifiedExtended(page.data,b,0))elog(ERROR,"invalid current page in logged-image evidence");
+                    PartDistReplicaCanonicalHeap(page.data,RelationGetDescr(rel),rel->rd_rel->reltoastrelid,shard,true,NULL);
+                    image_outcomes(proof,page.data);
+                }
+            }
+        }
+        if((uint64)history->count!=(uint64)boundary)
+            ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                errmsg("physical image history is beyond or short of its verified boundary"),
+                errdetail("shard=%u records=%d verified_boundary=%lld",shard,history->count,(long long)boundary)));
+        for(i=0;i<history->count;i++)
+        {
+            ImageHistoryEntry *entry=&history->entries[i];
+            char *body=palloc(Max(entry->header.data_len,1));
+            CHECK_FOR_INTERRUPTS();
+            image_history_read(history,entry,body,entry->header.data_len);
+            image_record(proof,&entry->header,body);pfree(body);next++;
+        }
+        image_history_free(history);
+        if(next!=(uint64)boundary+1 || !proof->base || proof->end<=proof->base ||
+           proof->after_outcome>proof->end || proof->unsupported_effect>proof->end)
+            ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                errmsg("logged-image evidence requires an intact baseline and supported outcome history"),
+                errdetail("shard=%u next_plsn=%llu verified_boundary=%lld baseline_full=%llu baseline_end=%llu last_outcome=%llu",
+                    shard,(unsigned long long)next,(long long)boundary,
+                    (unsigned long long)proof->base,(unsigned long long)proof->end,
+                    (unsigned long long)proof->after_outcome),
+                errhint("Keep the original warning, pages and retained logs. Unsupported physical or outcome history requires another verified recovery; never remove the marker manually.")));
+        for(i=0;i<proof->local.nrels;i++)
+        {
+            ForkNumber fork;Relation rel=proof->relations[i];SMgrRelation smgr=RelationGetSmgr(rel);
+            for(fork=MAIN_FORKNUM;fork<=MAX_FORKNUM;fork++)
+            {
+                BlockNumber block;
+                PartDistReplicaObservationFault(2);
+                if(proof->actual[i][fork]!=proof->historical[i][fork])
+                    ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("current physical length differs from retained log history"),
+                        errdetail("role=%u ordinal=%u fork=%d current=%u logged=%u",proof->local.rels[i].role,proof->local.rels[i].ord,fork,proof->actual[i][fork],proof->historical[i][fork])));
+                for(block=0;block<proof->actual[i][fork];block++)
+                {
+                    ImageKey key={i,fork,block};ImagePage *expected=hash_search(proof->pages,&key,HASH_FIND,NULL);
+                    PGAlignedBlock page;unsigned char digest[PG_SHA256_DIGEST_LENGTH];
+                    CHECK_FOR_INTERRUPTS();
+                    smgrread(smgr,fork,block,page.data);
+                    /* PG log_newpage_range omits PageIsNew blocks. Extension
+                     * to a later logged block creates zero-filled sparse
+                     * holes. Accept only bytes that were NEVER referenced in
+                     * the complete retained history and are entirely zero;
+                     * an earlier page reset to zero is not such a hole. The
+                     * enclosing length check still binds the exact EOF. */
+                    if (!expected)
+                    {
+                        static const char zero[BLCKSZ]={0};
+                        if (memcmp(page.data,zero,BLCKSZ)==0)
+                        {
+                            proof->zero_holes++;
+                            continue;
+                        }
+                    }
+                    PartDistReplicaObservationFault(4);
+                    if(!expected || expected->image_at<=proof->base || expected->image_at>(uint64)boundary || expected->changed_at!=expected->image_at)
+                        ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),errmsg("physical page lacks a complete final logged image"),
+                            errdetail("role=%u ordinal=%u fork=%d block=%u image_plsn=%llu last_change=%llu baseline=(%llu,%llu)",
+                                proof->local.rels[i].role,proof->local.rels[i].ord,fork,block,
+                                (unsigned long long)(expected?expected->image_at:0),
+                                (unsigned long long)(expected?expected->changed_at:0),
+                                (unsigned long long)proof->base,(unsigned long long)proof->end)));
+                    if(!PageIsVerifiedExtended(page.data,block,0))elog(ERROR,"current page failed image checksum verification");
+                    if(fork==MAIN_FORKNUM && (proof->local.rels[i].role==SHARD_REL_MAIN || proof->local.rels[i].role==SHARD_REL_TOAST))
+                        PartDistReplicaCanonicalHeap(page.data,RelationGetDescr(rel),rel->rd_rel->reltoastrelid,shard,true,NULL);
+                    ((PageHeader)page.data)->pd_checksum=0;image_hash(page.data,BLCKSZ,digest);
+                    PartDistReplicaObservationFault(1);
+                    if(memcmp(digest,expected->digest,sizeof(digest)))
+                        ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("physical page differs from committed full-page image"),
+                            errdetail("role=%u ordinal=%u fork=%d block=%u image_plsn=%llu",proof->local.rels[i].role,proof->local.rels[i].ord,fork,block,(unsigned long long)expected->image_at)));
+                }
+            }
+        }
+        {
+            HASH_SEQ_STATUS scan;ImageOutcome *outcome;
+            hash_seq_init(&scan,proof->outcomes);
+            while((outcome=hash_seq_search(&scan)))
+            {
+                PartDistReplicaObservationFault(3);
+                if(!outcome->known || outcome->unresolved_terminal ||
+                   (outcome->prepared_writer && !outcome->terminal_verified) ||
+                   memcmp(&outcome->actual,&outcome->expected,sizeof(ShardClogSlot)) ||
+                   !ShardClogVerifyAndSyncSlot(shard,outcome->xid,&outcome->expected))
+                    ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("referenced transaction outcome differs from its complete logged history"),errdetail("shard_xid=%u",outcome->xid)));
+            }
+        }
+        answer=psprintf("{\"format\":\"retained_full_images_v2\",\"verified_from_plsn\":1,\"verified_through_plsn\":%lld,\"baseline_full\":%llu,\"baseline_end\":%llu,\"blocks\":%llu,\"referenced_outcomes\":%ld,\"implicit_zero_holes\":%llu,\"physical_images_verified\":true,\"warning_archival_authorized\":false}",
+            (long long)boundary,(unsigned long long)proof->base,(unsigned long long)proof->end,(unsigned long long)proof->blocks,hash_get_num_entries(proof->outcomes),(unsigned long long)proof->zero_holes);
+    }
+    PG_FINALLY();
+    {
+        PartWALConflictReplayUnlock(shard,true);
+        if(proof->reader)XLogReaderFree(proof->reader);
+    }
+    PG_END_TRY();
+    /* Do not enter SQL/Raft while holding PartWALConflictReplayLock: the
+     * canonical decision lookup validates and synchronizes physical records
+     * itself. The outer Raft caller must still recheck the immutable prefix,
+     * term, configuration and physical fingerprint before any mutation. */
+    {
+        HASH_SEQ_STATUS scan;ImageOutcome *outcome;
+        if(SPI_connect()!=SPI_OK_CONNECT)elog(ERROR,"cannot verify image branch decisions");
+        hash_seq_init(&scan,proof->outcomes);
+        while((outcome=hash_seq_search(&scan)))
+        {
+            bool isnull;Datum value;bool valid;
+            if(!outcome->prepared_writer)continue;
+            if(SPI_execute_with_args(
+                "SELECT dtxid>0 AND coord_gsid>0 AND transport_gxid=$4 AND verdict=$5 AND commit_ts=$6 "
+                "FROM partdist.prepared_branch_decision($1,$2,$3)",6,
+                (Oid[]){OIDOID,INT8OID,INT8OID,INT8OID,INT4OID,INT8OID},
+                (Datum[]){ObjectIdGetDatum(shard),Int64GetDatum(outcome->xid),Int64GetDatum(outcome->prepared_sts),
+                    Int64GetDatum(outcome->prepared_writer),Int32GetDatum(outcome->expected.status==TXN_COMMITTED?1:2),
+                    Int64GetDatum(outcome->expected.commit_ts)},NULL,false,2)!=SPI_OK_SELECT || SPI_processed!=1)
+                elog(ERROR,"logged-image branch has no unique canonical decision");
+            value=SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull);
+            valid=!isnull && DatumGetBool(value);
+            if(!valid)ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),
+                errmsg("logged-image terminal differs from its canonical VACU decision"),
+                errdetail("shard_xid=%u original_writer=%llu",outcome->xid,(unsigned long long)outcome->prepared_writer)));
+        }
+        SPI_finish();
+    }
+    for(i=0;i<proof->local.nrels;i++)relation_close(proof->relations[i],NoLock);
+    hash_destroy(proof->pages);hash_destroy(proof->outcomes);
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in,CStringGetDatum(answer)));
+}

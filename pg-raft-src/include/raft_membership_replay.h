@@ -39,6 +39,15 @@ int raft_membership_replay_begin_control(RaftMembershipReplay *r,
                                          uint64_t last_index, uint64_t commit_index);
 int raft_membership_replay_entry(RaftMembershipReplay *r, uint64_t index,
                                  uint64_t term, const char *config_payload);
+/* Restore a configuration-only checkpoint after replay has independently
+ * verified the complete prefix through that exact committed boundary. This
+ * compares canonical configuration bytes, identity and term, then starts the
+ * remaining replay from the checkpoint (including a committed JOINT state).
+ * It cannot be used to skip provenance or install a physical/control snapshot.
+ * On error the replay state is unchanged. */
+int raft_membership_replay_checkpoint(RaftMembershipReplay *r,
+                                      const RaftMembershipConfig *checkpoint,
+                                      uint64_t index, uint64_t term);
 int raft_membership_replay_finish(const RaftMembershipReplay *r,
                                   RaftMembershipMachine *out);
 #endif

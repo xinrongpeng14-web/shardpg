@@ -1,0 +1,71 @@
+{
+  "scope": "Archive the targeted SQL change, retained short-budget helper failure, real VACU post-rollback success, CLI profile tests and actual probe. Target-restart/migration closure is separate and not claimed by this archive.",
+  "directories": [
+    "business-resume-r360",
+    "continue-closure-r372",
+    "cli-timing-r375",
+    "cli-timing-probe-r376",
+    "install-branch-lookup-r370",
+    "orphan-read-live-r371",
+    "phase2-admission-r378"
+  ],
+  "redacted": [],
+  "files": {
+    "business-resume-r360/result.json": {
+      "bytes": 2116073,
+      "sha256": "a32a26f16d813e5bdc8bdbf6fa2e3b2e3d7aef3911443204339d37f6f261581b"
+    },
+    "cli-timing-probe-r376/result.json": {
+      "bytes": 519,
+      "sha256": "7e48114d489c3b9c72992e28b5ba50eb20b3b9711f3d16f90a0f4ab3e4f10403"
+    },
+    "cli-timing-r375/result.json": {
+      "bytes": 484,
+      "sha256": "f670d5bfd6c692245db9e3aff42f2299f5bc6094c2cfaacf41f235ae3e9203a3"
+    },
+    "cli-timing-r375/tests.log": {
+      "bytes": 12252,
+      "sha256": "2bb5177021d8345699c75ef613eec06ddebab2ae0af01d4ef801bc34ba47fcfd"
+    },
+    "continue-closure-r372/install_branch_lookup_r370.log": {
+      "bytes": 87,
+      "sha256": "1196d0f7bb6f9ef75e0c1a8b092bebf4b5110052572b194512d0e89914975c65"
+    },
+    "continue-closure-r372/orphan_read_live_r371.log": {
+      "bytes": 333,
+      "sha256": "3f96c71661b9f7fbbbf8184e4324239fa7e44898cc6d646c23399dc49b5e283b"
+    },
+    "continue-closure-r372/result.json": {
+      "bytes": 716,
+      "sha256": "6f86a89231b38337c7903bf406d3f38977301df452181118cf5ba55c2f1ec3e0"
+    },
+    "install-branch-lookup-r370/result.json": {
+      "bytes": 75855,
+      "sha256": "2365a2d52486771131aa4045b3159b0da0e818d575ed5ecaa4f13b0175c4a756"
+    },
+    "orphan-read-live-r371/failure-node3.log": {
+      "bytes": 200000,
+      "sha256": "11be01b46eef9ff056595a8b2c889a8b0a27f59be82a86f9379dc67380b4d1ed"
+    },
+    "orphan-read-live-r371/failure-node47.log": {
+      "bytes": 200000,
+      "sha256": "094824fd54f4a49e7ba6b777b3b630eee85a4818446cffd5f89ce4a709473d36"
+    },
+    "orphan-read-live-r371/failure-node51.log": {
+      "bytes": 200000,
+      "sha256": "6de88780e306b4e811df0b8cf08cfb47ed9327548b2b1e051d74264d11dc0540"
+    },
+    "orphan-read-live-r371/result.json": {
+      "bytes": 2029,
+      "sha256": "bd00d9038fbb408bd5c112a6549c5571a8d9a3cbd36ff905735382b2bb94b94e"
+    },
+    "phase2-admission-r378/canceled-before-product-work.json": {
+      "bytes": 248,
+      "sha256": "a921147ce137b9c593933ab5691177eb8fca9e21420b510075777ed5dc8fed96"
+    },
+    "phase2-admission-r378/result.json": {
+      "bytes": 355,
+      "sha256": "5679653987168afa757dff16e8eaaa2b21860f95d0fa3bf34fdba208d00c9a2a"
+    }
+  }
+}

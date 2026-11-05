@@ -1,0 +1,24 @@
+{
+  "scope": "Wait for original-directory recovery, verify the already-committed r316 write,\nthen resume original migration requests. Never rerun the failed write workload.\nOnly the dedicated disposable fixture is authorized.\n",
+  "steps": [
+    {
+      "command": [
+        "python3",
+        "/source/validation/install_branch_lookup_r370.py"
+      ],
+      "started": 1793852111.0526888,
+      "code": 0,
+      "finished": 1793852121.316089
+    },
+    {
+      "command": [
+        "python3",
+        "/source/validation/orphan_read_live_r371.py"
+      ],
+      "started": 1793852121.316905,
+      "code": 1,
+      "finished": 1793852134.2284584
+    }
+  ],
+  "error": "AssertionError('orphan_read_live_r371')"
+}

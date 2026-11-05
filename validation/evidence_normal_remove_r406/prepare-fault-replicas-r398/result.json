@@ -1,0 +1,7 @@
+{
+  "scope": "Admit real populated data replicas on fresh node63 after normal closure.\n\nUse only product preparation, restart observation and immutable JOINT/FINAL\nrequests. Keep source47 in both configurations for later one-follower faults.\nNo cleanup, route mutation, business write or fault injection occurs here.\n",
+  "calls": [],
+  "commands": [],
+  "groups": {},
+  "error": "KeyboardInterrupt()"
+}

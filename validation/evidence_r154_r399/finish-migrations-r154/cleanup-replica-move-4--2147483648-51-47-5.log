@@ -1,0 +1,2 @@
+{"stage": "source_draining", "detail": {"group_id": 102012, "progress": {"state": "draining", "node_id": 51, "group_id": 102012, "history_retained": true, "local_incarnation": 1, "authorization_term": 87, "authorization_index": 579, "source_cleanup_allowed": false, "holders_including_request": 3, "physical_storage_retained": true}, "operation_key": "move:4:-2147483648:51:47", "retry_same_request": true}}
+该阶段仍在进行。使用原操作键 move:4:-2147483648:51:47 重试 cleanup-replica。

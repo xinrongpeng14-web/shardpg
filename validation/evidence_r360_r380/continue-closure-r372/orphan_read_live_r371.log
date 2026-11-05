@@ -1,0 +1,4 @@
+Traceback (most recent call last):
+  File "/source/validation/orphan_read_live_r371.py", line 33, in <module>
+    assert value=={'verdict':1,'commit_ts':3400009},('exact branch proof did not return original decision',n,value)
+AssertionError: ('exact branch proof did not return original decision', 3, {'verdict': 4, 'commit_ts': 0})

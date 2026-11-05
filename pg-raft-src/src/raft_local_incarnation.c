@@ -389,6 +389,22 @@ static bool records_valid(const unsigned char *history, uint32_t count)
         if (get32(raw + 36) != 0 || get32(raw + 84) != 0 ||
             get32(raw + 80) != crc32(raw, 80)) { valid = false; break; }
         decode_record(raw, &now);
+        if (now.group_id == 0 && now.state == RLI_STATE_NODE_RETIRED)
+        {
+            size_t j;
+            /* One terminal node seal, including the empty-node case. The
+             * same history lock serializes the inventory and publication.
+             * There can be no later data admission or rejoin in this store. */
+            if (i + 1 != count || now.group_generation != 1 || now.local_incarnation != 1 ||
+                now.sequence != i + 1 || now.authorization_group_id != 0 ||
+                !now.authorization_index || !now.authorization_term || !nonzero_uuid(now.request_id))
+            { valid = false; break; }
+            for (j = 0; j < cap; j++)
+                if (slots[j].gid && slots[j].last.state != RLI_STATE_RETIRED)
+                { valid = false; break; }
+            if (!valid) break;
+            continue;
+        }
         if (!now.group_id || !now.group_generation ||
             !now.local_incarnation || now.sequence != i + 1 ||
             (now.authorization_group_id != 0 &&
@@ -795,12 +811,45 @@ static bool retry_same(const RliRecord *old, uint64_t gen,
              expected == old->local_incarnation - 1));
 }
 
+int rli_node_retirement(const char *directory, const RliIdentity *id, RliRecord *out)
+{
+    RliRecord *rows = NULL;
+    size_t count = 0;
+    int found;
+    if (!out) { errno = EINVAL; return -1; }
+    if (rli_list(directory, id, &rows, &count) < 0) return -1;
+    found = count > 0 && rows[0].group_id == 0 && rows[0].state == RLI_STATE_NODE_RETIRED;
+    if (found) *out = rows[0];
+    free(rows);
+    return found;
+}
+
+static int history_is_drained(const unsigned char *history, uint32_t count)
+{
+    RliRecord *rows;
+    uint32_t i;
+    int drained = 1;
+    if (!count) return 1;
+    rows = calloc(count, sizeof(*rows));
+    if (!rows) return -1;
+    for (i = 0; i < count; i++)
+        decode_record(history + RLI_HEADER + (size_t)i * RLI_RECORD, &rows[i]);
+    qsort(rows, count, sizeof(*rows), compare_latest);
+    for (i = 0; i < count; i++)
+        if ((i == 0 || rows[i].group_id != rows[i - 1].group_id) &&
+            rows[i].state != RLI_STATE_RETIRED)
+        { drained = 0; break; }
+    free(rows);
+    return drained;
+}
+
 static int rli_transition_internal(const char *directory, const RliIdentity *id,
                    uint64_t group_id, uint64_t group_generation,
                    uint64_t expected_incarnation, uint32_t new_state,
                    uint64_t authorization_group_id,
                    uint64_t authorization_index, uint64_t authorization_term,
-                   const unsigned char request_id[16], RliRecord *out, bool wait)
+                   const unsigned char request_id[16], RliRecord *out, bool wait,
+                   bool retire_node)
 {
     int dirfd = -1, lockfd = -1, e, found;
     unsigned char *history = NULL, witness[RLI_WITNESS_LEN], raw[RLI_RECORD];
@@ -808,12 +857,14 @@ static int rli_transition_internal(const char *directory, const RliIdentity *id,
     size_t new_len;
     struct stat history_stat, witness_stat;
     RliRecord old, next;
-    if (!valid_identity(id) || !group_id || !group_generation ||
+    if (!valid_identity(id) || (!group_id && !retire_node) || !group_generation ||
         (authorization_group_id != 0 && authorization_group_id != group_id) ||
         !authorization_index || !authorization_term || !request_id ||
         !nonzero_uuid(request_id) || !out ||
-        (new_state != RLI_STATE_ACTIVE && new_state != RLI_STATE_RETIRED &&
-         new_state != RLI_STATE_STAGING))
+        (retire_node ? (group_id != 0 || group_generation != 1 || expected_incarnation != 0 ||
+                        authorization_group_id != 0 || new_state != RLI_STATE_NODE_RETIRED) :
+         (new_state != RLI_STATE_ACTIVE && new_state != RLI_STATE_RETIRED &&
+          new_state != RLI_STATE_STAGING)))
     { errno = EINVAL; return -1; }
     dirfd = open_directory(directory);
     if (dirfd < 0) return -1;
@@ -822,6 +873,26 @@ static int rli_transition_internal(const char *directory, const RliIdentity *id,
     if (load_locked(dirfd, id, &history, &count,
                     &history_stat, &witness_stat, true) < 0) goto error;
     rli_test_pause_after_load();
+    {
+        RliRecord seal;
+        if (find_latest(history, count, 0, &seal))
+        {
+            if (retire_node && seal.authorization_index == authorization_index &&
+                seal.authorization_term == authorization_term &&
+                memcmp(seal.request_id, request_id, 16) == 0)
+            {
+                if (lock_path_current(dirfd, lockfd) < 0) goto error;
+                *out = seal; free(history); close(lockfd); close(dirfd); return 0;
+            }
+            errno = ESTALE; goto error;
+        }
+        if (retire_node)
+        {
+            int drained = history_is_drained(history, count);
+            if (drained < 0) goto error;
+            if (!drained) { errno = EBUSY; goto error; }
+        }
+    }
     found = find_latest(history, count, group_id, &old);
     if (found && retry_same(&old, group_generation, expected_incarnation,
                             new_state, authorization_group_id, authorization_index,
@@ -860,7 +931,7 @@ static int rli_transition_internal(const char *directory, const RliIdentity *id,
     if (!found)
     {
         if (expected_incarnation != 0 ||
-            (new_state != RLI_STATE_STAGING &&
+            (!retire_node && new_state != RLI_STATE_STAGING &&
              (new_state != RLI_STATE_ACTIVE || authorization_group_id != 0)))
         { errno = ESTALE; goto error; }
         next.local_incarnation = 1;
@@ -938,7 +1009,7 @@ int rli_transition(const char *directory, const RliIdentity *id,
     return rli_transition_internal(directory, id, group_id, group_generation,
                                     expected_incarnation, new_state,
                                     authorization_group_id, authorization_index,
-                                    authorization_term, request_id, out, true);
+                                    authorization_term, request_id, out, true, false);
 }
 
 int rli_try_transition(const char *directory, const RliIdentity *id,
@@ -951,7 +1022,15 @@ int rli_try_transition(const char *directory, const RliIdentity *id,
     return rli_transition_internal(directory, id, group_id, group_generation,
                                     expected_incarnation, new_state,
                                     authorization_group_id, authorization_index,
-                                    authorization_term, request_id, out, false);
+                                    authorization_term, request_id, out, false, false);
+}
+
+int rli_try_retire_node(const char *directory, const RliIdentity *id,
+                         uint64_t index, uint64_t term,
+                         const unsigned char request[16], RliRecord *out)
+{
+    return rli_transition_internal(directory, id, 0, 1, 0, RLI_STATE_NODE_RETIRED,
+                                    0, index, term, request, out, false, true);
 }
 
 int rli_validate_active(const char *directory, const RliIdentity *id,

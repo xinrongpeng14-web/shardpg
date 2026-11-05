@@ -1,0 +1,2 @@
+{"stage": "await_target_restart", "detail": {"instruction": "Stop and start the target with pg_ctl during its maintenance window, then repeat the identical preparation request.", "target_node": 47, "operation_key": "move:4:-2147483648:51:47", "voting_granted": false, "source_cleanup_allowed": false}}
+目标节点 47 须在其维护窗口内使用 pg_ctl 正常停止、启动，然后重复 prepare-replica；当前尚未授予投票权或清理源副本。

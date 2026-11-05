@@ -7,6 +7,9 @@
  * 新协议：首个分片的协调者封闭参与者集合并发布 PREPARE，Worker 在原任务
  * backend 的 dtx_handoff 中读取命令，调用 PrepareTransactionBlock。native
  * prepare 完成后直接向分片协调者投票。详见 dtx_coordinator.h。
+ * Registered VACU branches durably drain DATA before appending PREPARE, then
+ * replicate the complete ordered prefix together. The local DATA drain is
+ * not a quorum acknowledgement or a vote. Both still precede native PREPARE.
  *
  * 兼容路径（关闭 shardpg.first_shard_coordinator 时）：Citus 在 master 的
  * XACT_EVENT_PRE_COMMIT 里对每个参与节点发
@@ -50,13 +53,18 @@ extern bool DtxidFromGid(const char *gid, int64 *dtxid);
 extern void PartDistDtxNotePrepareGid(const char *gid);
 
 /*
- * XACT_EVENT_PRE_PREPARE 回调里的两个挂点，**必须夹住** PartWALFlush()：
- *   Capture 在 flush 之前取触达集合快照（flush 末尾会把集合清空）；
- *   Finish  在 flush 之后追加 DTX_PREPARE 标记、再复制一轮、并自治登记。
+ * Internal stages of PartDistDtxPrePrepare. Capture snapshots the touched set
+ * before the DATA drain; Finish appends PREPARE, confirms the complete prefix
+ * by the normal quorum path and autonomously registers the participant.
  * 无待处理 gid 时两者都是空操作。
  */
 extern void PartDistDtxPrePrepareCapture(void);
 extern void PartDistDtxPrePrepareFinish(void);
+
+/* Complete PRE_PREPARE ordering. Registered VACU branches batch DATA and their
+ * PREPARE markers into one mandatory quorum flush; legacy/unregistered paths
+ * retain their previous ordering. No vote is emitted until native EndPrepare. */
+extern void PartDistDtxPrePrepare(void);
 
 /* GUC：整条 2PC 接线的总开关（默认 on） */
 extern bool pg_partdist_dtx_2pc_enabled;

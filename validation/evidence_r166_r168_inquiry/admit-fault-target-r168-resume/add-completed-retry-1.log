@@ -1,0 +1,16 @@
+协调者视图已登记：目标控制组角色=投票成员，配置阶段=stable。登记状态不等于扩容完成；add-node 将按持久请求核验并续做，check 不发起变更。
+基础连接和配置预检通过：目标 127.0.0.1:18747，节点号 47（协调者视图已登记，成员结果仍需核验）
+已检查控制组存在唯一 Leader 且近期多数派有应答；该结果只是当前观测，不保证后续期间没有故障。
+已检查当前 Citus 节点间双向连接；无法保证未来角色同步、凭据或网络变化后仍可连接。
+版本号与 SQL 对象检查通过；相同版本号不证明各节点二进制和内核补丁逐字节相同，仍需核对构建产物。
+TSO 已配置，但以上检查不证明 TSO 可用，也不证明当前有足够空闲后台工作进程。
+正在执行入簇；如失败，远程变更可能已提交，可检查实际状态后以相同参数续做。
+citus_coordinator|{"state": "observed_committed", "operation_key": "add:1dd4d518-2667-43e5-848c-a9fed74262ae:47:fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9", "reply_lost_or_error": false}|60
+citus_register|{"state": "observed_committed", "operation_key": "add:1dd4d518-2667-43e5-848c-a9fed74262ae:47:fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9", "reply_lost_or_error": false}|60
+citus_sync|{"state": "observed_committed", "operation_key": "add:1dd4d518-2667-43e5-848c-a9fed74262ae:47:fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9", "reply_lost_or_error": false}|60
+metadata_verified|{"state": "metadata_verified", "node_id": 47, "operation_key": "add:1dd4d518-2667-43e5-848c-a9fed74262ae:47:fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9", "replicas_moved": false}|60
+complete|{"host": "127.0.0.1", "port": 18747, "state": "joined", "node_id": 47, "shards_moved": false, "operation_key": "add:1dd4d518-2667-43e5-848c-a9fed74262ae:47:fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9"}|60
+node 47 (127.0.0.1:18747) is named edge47 at control index 779
+服务端已核验控制组配置、目标身份及 Citus 元数据；入簇不会自动迁移已有分片。
+正在读取持久控制组配置与身份；查询可能触发恢复或隔离损坏组，请保留原有文件和服务日志。该预检不会主动修改 pg_raft.peers 或发起成员变更。
+正在请求服务端扩容。地址登记、非投票副本追平、联合配置和最终配置须由服务端逐步验证；重复请求会核验并续做原持久意图；peers 只用于发现地址。

@@ -260,7 +260,13 @@ int rni_ledger_apply(RniNodeLedger *ledger,const RniNodeEvent *event,uint64_t co
         if(event->kind==RNI_RETIRE && ledger->nodes[slot].state!=RNI_STAGING &&
                                      ledger->nodes[slot].state!=RNI_ACTIVE)goto bad;
         if(event->kind==RNI_ADDRESS) {
-            if(ledger->nodes[slot].state!=RNI_STAGING || ledger->nodes[slot].port ||
+            /* Only genesis starts ACTIVE at index/term zero. Its first address
+             * is learned through the same committed journal as new nodes.
+             * Neither an activated dynamic identity nor an already bound
+             * genesis identity may silently replace its endpoint. */
+            int initial_genesis = ledger->nodes[slot].state==RNI_ACTIVE &&
+                                  !ledger->nodes[slot].last_index && !ledger->nodes[slot].last_term;
+            if((ledger->nodes[slot].state!=RNI_STAGING && !initial_genesis) || ledger->nodes[slot].port ||
                !rni_hostname_valid(event->hostname) || !event->port || event->port>65535)goto bad;
             for(i=0;i<ledger->node_count;i++)
                 if(ledger->nodes[i].port==event->port &&

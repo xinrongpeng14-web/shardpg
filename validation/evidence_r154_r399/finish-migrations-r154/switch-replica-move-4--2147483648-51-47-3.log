@@ -1,0 +1,2 @@
+{"stage": "route_committed", "detail": {"shards": [102012], "target_node": 47, "operation_key": "move:4:-2147483648:51:47", "removed_source": 51, "source_cleanup_allowed": false, "source_storage_retained": true}}
+成员与路由切换已确认，源存储仍保留；下一步：cleanup-replica --operation-key move:4:-2147483648:51:47

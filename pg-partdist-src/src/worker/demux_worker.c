@@ -339,7 +339,17 @@ DemuxCrashRecovery(void)
          * 注意主堆 rfn 之外的成员（索引/TOAST）由启动时的
          * LoadAllShardFileSets() 从持久化 fileset 文件补齐注册。
          */
-        PartWALSyncRegister(partition_id, chk.relfilenode);
+        {
+            ShardFileSet fs;
+            /* The old checkpoint contains only a file number. It cannot
+             * establish a database/tablespace mapping; the retained fileset
+             * supplies the complete, persisted physical locators. */
+            if (!LoadShardFileSet(partition_id, &fs))
+            {
+                ereport(WARNING, (errmsg("ParWAL recovery for shard %u requires its retained fileset; checkpoint alone has no database identity", partition_id)));
+                continue;
+            }
+        }
 
         /* If already up to date, skip WAL scan */
         if (chk.last_wal_lsn != InvalidXLogRecPtr &&

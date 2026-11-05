@@ -1,0 +1,2 @@
+{"stage": "baseline_pending", "detail": {"group_id": 102013, "progress": {"state": "baseline_emitted_verify_on_retry", "target": 47, "group_id": 102013, "baseline_plan": null, "emitted_base_plsn": 838, "target_recovery_verified": false}, "operation_key": "move:4:0:51:47", "retry_same_request": true, "source_cleanup_allowed": false}}
+该阶段仍在进行。使用完全相同的分片及源、目标地址重试 prepare-replica；不要重新初始化目标。

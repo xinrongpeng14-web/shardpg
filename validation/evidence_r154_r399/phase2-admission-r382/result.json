@@ -1,0 +1,6 @@
+{
+  "scope": "After the real normal migration/cleanup/removal closure has passed, prepare\nand admit a fresh nondefault node63 for the next three-voter fault topology.\nDo not reuse a retired incarnation. Only this disposable fixture is touched.\nThis does not itself grant data-group votes or claim fault acceptance.\n",
+  "commands": [],
+  "calls": [],
+  "error": "AssertionError(\"AssertionError('finish_migrations_r154')\")"
+}

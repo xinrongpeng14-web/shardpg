@@ -27,6 +27,11 @@
 #define RDL_COMMIT UINT32_C(3)
 #define RDL_SNAPSHOT UINT32_C(4)
 #define RDL_CHECKPOINT UINT32_C(5)
+#define RDL_CONFIG_SNAPSHOT UINT32_C(6)
+#define RDL_INITIAL_CONTEXT UINT32_C(7)
+#define RDL_LOCAL_INGRESS UINT32_C(8)
+#define RDL_RESOLVE_INGRESS UINT32_C(9)
+#define RDL_CONFIG_MAX 4096U
 #define RDL_CHECKPOINT_EVENTS UINT64_C(256)
 
 typedef struct RdlEntry
@@ -35,6 +40,14 @@ typedef struct RdlEntry
     size_t len;
     unsigned char *payload;
 } RdlEntry;
+
+typedef struct RdlIngress
+{
+    uint64_t plsn;
+    uint64_t term;
+    size_t len;
+    unsigned char *payload;
+} RdlIngress;
 
 struct RaftDurableLog
 {
@@ -56,9 +69,18 @@ struct RaftDurableLog
     uint64_t committed;
     unsigned char *snapshot;
     size_t snapshot_len;
+    uint64_t config_index;
+    uint64_t config_term;
+    unsigned char *config_snapshot;
+    size_t config_len;
+    unsigned char *initial_context;
+    size_t initial_context_len;
     off_t offset;
     size_t capacity;
     RdlEntry *entries;
+    RdlIngress *ingress;
+    size_t ingress_count;
+    size_t ingress_capacity;
 };
 
 static void
@@ -93,18 +115,28 @@ get64(const unsigned char *p)
     return v;
 }
 
-/* CRC-32/IEEE over the fixed header prefix, then the payload. */
+/* CRC-32/IEEE over every retained byte. Slicing by eight preserves the
+ * original polynomial, arbitrary initial state and final complement. It only
+ * shortens the dependent CPU chain; full recovery and all syncs remain. */
+#include "raft_crc32_tables.h"
+
 static uint32_t
 crc_step(uint32_t crc, const unsigned char *p, size_t n)
 {
-    size_t i;
-    for (i = 0; i < n; i++)
+    while (n >= 8)
     {
-        int bit;
-        crc ^= p[i];
-        for (bit = 0; bit < 8; bit++)
-            crc = (crc >> 1) ^ (UINT32_C(0xedb88320) & (uint32_t) -(int32_t)(crc & 1));
+        /* get32 is byte-wise little-endian, valid for unaligned buffers and
+         * on big-endian hosts too. Never read beyond the supplied extent. */
+        uint32_t first = crc ^ get32(p);
+        crc = crc_tables[7][first & 255] ^ crc_tables[6][(first >> 8) & 255] ^
+              crc_tables[5][(first >> 16) & 255] ^ crc_tables[4][first >> 24] ^
+              crc_tables[3][p[4]] ^ crc_tables[2][p[5]] ^
+              crc_tables[1][p[6]] ^ crc_tables[0][p[7]];
+        p += 8;
+        n -= 8;
     }
+    while (n--)
+        crc = (crc >> 8) ^ crc_tables[0][(crc ^ *p++) & 255];
     return crc;
 }
 
@@ -149,10 +181,13 @@ checkpoint_due(const RaftDurableLog *log)
     uint64_t minimal, events, obsolete;
 
     if (log->events_since_checkpoint < RDL_CHECKPOINT_EVENTS ||
-        live > UINT64_MAX - 3)
+        live > UINT64_MAX - 5 || log->ingress_count > UINT64_MAX - live - 5)
         return false;
     minimal = live + (log->base > 0 ? 1 : 0) +
-              (log->committed > log->base ? 1 : 0) + 1;
+              (log->committed > log->base ? 1 : 0) +
+              (log->config_index > 0 ? 1 : 0) + 1;
+    minimal += log->initial_context_len > 0 ? 1 : 0;
+    minimal += log->ingress_count;
     events = log->next_seq - 1;
     obsolete = events > minimal ? events - minimal : 0;
     return obsolete >= RDL_CHECKPOINT_EVENTS && obsolete >= live / 2;
@@ -225,13 +260,66 @@ free_entries_after(RaftDurableLog *log, uint64_t index)
     }
 }
 
+static size_t
+ingress_position(const RaftDurableLog *log, uint64_t plsn)
+{
+    size_t lo = 0, hi = log->ingress_count;
+    while (lo < hi)
+    {
+        size_t mid = lo + (hi - lo) / 2;
+        if (log->ingress[mid].plsn < plsn) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+static int
+ingress_reserve(RaftDurableLog *log)
+{
+    size_t cap;
+    RdlIngress *p;
+    if (log->ingress_count < log->ingress_capacity) return 0;
+    if (log->ingress_capacity > SIZE_MAX / 2 / sizeof(*p))
+    { errno = EOVERFLOW; return -1; }
+    cap = log->ingress_capacity ? log->ingress_capacity * 2 : 16;
+    p = realloc(log->ingress, cap * sizeof(*p));
+    if (!p) return -1;
+    log->ingress = p;
+    log->ingress_capacity = cap;
+    return 0;
+}
+
+static void
+ingress_insert_owned(RaftDurableLog *log, size_t at, uint64_t plsn,
+                       uint64_t term, unsigned char *payload, size_t len)
+{
+    memmove(log->ingress + at + 1, log->ingress + at,
+            (log->ingress_count - at) * sizeof(*log->ingress));
+    log->ingress[at] = (RdlIngress){plsn, term, len, payload};
+    log->ingress_count++;
+}
+
+static void
+ingress_remove(RaftDurableLog *log, size_t at)
+{
+    free(log->ingress[at].payload);
+    memmove(log->ingress + at, log->ingress + at + 1,
+            (log->ingress_count - at - 1) * sizeof(*log->ingress));
+    log->ingress_count--;
+}
+
 void
 rdl_close(RaftDurableLog *log)
 {
+    size_t i;
     if (!log) return;
     free_entries_after(log, log->base);
     free(log->entries);
     free(log->snapshot);
+    free(log->config_snapshot);
+    free(log->initial_context);
+    for (i = 0; i < log->ingress_count; i++) free(log->ingress[i].payload);
+    free(log->ingress);
     if (log->fd >= 0) close(log->fd);
     if (log->lock_fd >= 0) close(log->lock_fd);
     if (log->dir_fd >= 0) close(log->dir_fd);
@@ -244,6 +332,36 @@ static int
 apply_recovered(RaftDurableLog *log, uint32_t type, uint64_t index,
                 uint64_t term, unsigned char *payload, size_t len, uint32_t flags)
 {
+    if (type == RDL_LOCAL_INGRESS || type == RDL_RESOLVE_INGRESS)
+    {
+        size_t at = ingress_position(log, index);
+        bool found = at < log->ingress_count && log->ingress[at].plsn == index;
+        if (!log->identity.group || !index || !term || flags)
+            goto corrupt;
+        if (type == RDL_LOCAL_INGRESS)
+        {
+            if (found || !payload || !len) goto corrupt;
+            if (ingress_reserve(log) < 0) return -1;
+            ingress_insert_owned(log, at, index, term, payload, len);
+        }
+        else
+        {
+            if (!found || len || log->ingress[at].term != term) goto corrupt;
+            ingress_remove(log, at);
+            free(payload);
+        }
+        return 0;
+    }
+    if (type == RDL_INITIAL_CONTEXT)
+    {
+        if (log->identity.group == 0 || index || term || flags || !len ||
+            len > RDL_CONFIG_MAX || log->base || log->last || log->committed ||
+            log->initial_context_len)
+            goto corrupt;
+        log->initial_context = payload;
+        log->initial_context_len = len;
+        return 0;
+    }
     if (type == RDL_APPEND)
     {
         RdlEntry *e;
@@ -257,11 +375,29 @@ apply_recovered(RaftDurableLog *log, uint32_t type, uint64_t index,
         log->last = index;
         return 0;
     }
+    if (type == RDL_CONFIG_SNAPSHOT)
+    {
+        if (!index || index < log->base || index > log->committed ||
+            index < log->config_index || !term || flags || !len ||
+            len > RDL_CONFIG_MAX ||
+            (index == log->base ? log->base_term :
+             log->entries[index - log->base - 1].term) != term ||
+            (index == log->config_index &&
+             (term != log->config_term || len != log->config_len ||
+              memcmp(payload, log->config_snapshot, len))))
+            goto corrupt;
+        free(log->config_snapshot);
+        log->config_snapshot = payload;
+        log->config_len = len;
+        log->config_index = index;
+        log->config_term = term;
+        return 0;
+    }
     if (type == RDL_SNAPSHOT)
     {
         size_t nretain;
 
-        if (index == 0 || term == 0 || index < log->base ||
+        if (log->ingress_count || index == 0 || term == 0 || index < log->base ||
             (!flags && index < log->committed) || flags > 1 ||
             (flags && (index > log->last ||
                        (index == log->base ? log->base_term :
@@ -293,6 +429,10 @@ apply_recovered(RaftDurableLog *log, uint32_t type, uint64_t index,
         free(log->snapshot);
         log->snapshot = payload;
         log->snapshot_len = len;
+        free(log->config_snapshot);
+        log->config_snapshot = NULL;
+        log->config_len = 0;
+        log->config_index = log->config_term = 0;
         return 0;
     }
     if (type == RDL_CHECKPOINT && len == 0 && flags == 0 &&
@@ -314,8 +454,53 @@ corrupt:
     return -1;
 }
 
+/* Recovery reads a bounded window from the locked file, never a persistent
+ * memory cache. Every event still passes the same sequence, CRC, identity and
+ * transition checks, and open_impl still syncs the complete recovered image
+ * before exposing it. Batching reads avoids two syscalls per small descriptor
+ * on every identity/ACK validation of the retained prefix. */
+#define RDL_READ_WINDOW (64U * 1024U)
+typedef struct RdlReadWindow
+{
+    off_t offset;
+    size_t length;
+    unsigned char bytes[RDL_READ_WINDOW];
+} RdlReadWindow;
+
 static int
-recover(RaftDurableLog *log, off_t size)
+read_window(int fd, off_t size, RdlReadWindow *window,
+             void *buffer, size_t length, off_t offset)
+{
+    unsigned char *out = buffer;
+
+    if (offset < 0 || offset > size || (uint64_t)length > (uint64_t)(size - offset))
+    { errno = EILSEQ; return -1; }
+    while (length)
+    {
+        size_t available, take;
+
+        if (offset < window->offset ||
+            (uint64_t)(offset - window->offset) >= window->length)
+        {
+            available = (uint64_t)(size - offset) < RDL_READ_WINDOW ?
+                        (size_t)(size - offset) : RDL_READ_WINDOW;
+            if (!available || read_full(fd, window->bytes, available, offset) < 0)
+                return -1;
+            window->offset = offset;
+            window->length = available;
+        }
+        available = window->length - (size_t)(offset - window->offset);
+        take = length < available ? length : available;
+        memcpy(out, window->bytes + (offset - window->offset), take);
+        out += take;
+        length -= take;
+        offset += (off_t)take;
+    }
+    return 0;
+}
+
+static int
+recover_window(RaftDurableLog *log, off_t size, RdlReadWindow *window)
 {
     unsigned char h[RDL_REC_HEADER];
     off_t off = (off_t) log->header_size;
@@ -325,11 +510,12 @@ recover(RaftDurableLog *log, off_t size)
         uint32_t len, type;
         unsigned char *payload = NULL;
         uint64_t index, term;
-        if (size - off < (off_t)sizeof(h) || read_full(log->fd, h, sizeof(h), off) < 0)
+        if (size - off < (off_t)sizeof(h) || read_window(log->fd, size, window, h, sizeof(h), off) < 0)
         { errno = EILSEQ; return -1; }
         type = get32(h + 4); index = get64(h + 16); term = get64(h + 24);
         len = get32(h + 32);
         if (get32(h) != RDL_MAGIC || get64(h + 8) != seq || seq == UINT64_MAX ||
+            (type == RDL_INITIAL_CONTEXT && seq != 1) ||
             (type != RDL_SNAPSHOT && get32(h + 36) != 0) || len > RDL_MAX_PAYLOAD ||
             size - off - (off_t)sizeof(h) < (off_t)len)
         { errno = EILSEQ; return -1; }
@@ -337,7 +523,7 @@ recover(RaftDurableLog *log, off_t size)
         {
             payload = malloc(len);
             if (!payload) return -1;
-            if (read_full(log->fd, payload, len, off + (off_t)sizeof(h)) < 0)
+            if (read_window(log->fd, size, window, payload, len, off + (off_t)sizeof(h)) < 0)
             { free(payload); return -1; }
         }
         if (get32(h + 40) != record_checksum(log, h, payload, len))
@@ -348,13 +534,27 @@ recover(RaftDurableLog *log, off_t size)
             log->events_since_checkpoint = 0;
         else if (log->events_since_checkpoint < UINT64_MAX)
             log->events_since_checkpoint++;
-        /* APPEND and SNAPSHOT take ownership; other events are empty. */
+        /* APPEND, SNAPSHOT, CONFIG_SNAPSHOT and INITIAL_CONTEXT take ownership. */
         off += (off_t)sizeof(h) + (off_t)len;
         seq++;
     }
     log->next_seq = seq;
     log->offset = off;
     return 0;
+}
+
+static int
+recover(RaftDurableLog *log, off_t size)
+{
+    RdlReadWindow *window = calloc(1, sizeof(*window));
+    int result, saved;
+
+    if (!window) return -1;
+    result = recover_window(log, size, window);
+    saved = errno;
+    free(window);
+    errno = saved;
+    return result;
 }
 
 static int
@@ -454,7 +654,7 @@ manifest_check(RaftDurableLog *log)
 static RaftDurableLog *
 open_impl(const char *path, const RdlIdentity *identity,
           uint64_t required_commit_floor, bool create_new,
-          bool staged_resume)
+          bool staged_resume, int *lock_busy)
 {
     unsigned char h[RDL_V4_HEADER] = {0};
     RaftDurableLog *log;
@@ -465,6 +665,7 @@ open_impl(const char *path, const RdlIdentity *identity,
     bool short_data = false;
     bool nonzero_uuid = false;
     unsigned i;
+    if (lock_busy) *lock_busy = 0;
     if (!path || !*path || !identity || identity->generation == 0 ||
         (staged_resume && (!create_new || identity->group == 0)) ||
         (identity->group == 0 &&
@@ -532,8 +733,14 @@ open_impl(const char *path, const RdlIdentity *identity,
     }
     else
         log->lock_fd = openat(log->dir_fd, log->lock_name, O_RDWR | O_CLOEXEC | O_NOFOLLOW);
-    if (log->lock_fd < 0 || flock(log->lock_fd, LOCK_EX | LOCK_NB) < 0 ||
-        same_named_inode(log->dir_fd, log->lock_name, log->lock_fd) < 0)
+    if (log->lock_fd < 0) goto fail;
+    if (flock(log->lock_fd, LOCK_EX | LOCK_NB) < 0)
+    {
+        if (lock_busy && (errno == EAGAIN || errno == EWOULDBLOCK))
+            *lock_busy = 1;
+        goto fail;
+    }
+    if (same_named_inode(log->dir_fd, log->lock_name, log->lock_fd) < 0)
         goto fail;
     if (create_new && !fresh_lock && !staged_resume)
     { errno = EEXIST; goto fail; }
@@ -569,8 +776,14 @@ open_impl(const char *path, const RdlIdentity *identity,
                                  O_RDWR | O_CREAT | (short_data ? 0 : O_EXCL) |
                                  O_CLOEXEC | O_NOFOLLOW, 0600)
                          : openat(log->dir_fd, log->filename, O_RDWR | O_CLOEXEC | O_NOFOLLOW);
-    if (log->fd < 0 || flock(log->fd, LOCK_EX | LOCK_NB) < 0 ||
-        check_ownership(log) < 0 || fstat(log->fd, &st) < 0) goto fail;
+    if (log->fd < 0) goto fail;
+    if (flock(log->fd, LOCK_EX | LOCK_NB) < 0)
+    {
+        if (lock_busy && (errno == EAGAIN || errno == EWOULDBLOCK))
+            *lock_busy = 1;
+        goto fail;
+    }
+    if (check_ownership(log) < 0 || fstat(log->fd, &st) < 0) goto fail;
     if (create_new)
     {
         if (short_data)
@@ -635,20 +848,27 @@ fail:
 RaftDurableLog *
 rdl_create(const char *path, const RdlIdentity *identity)
 {
-    return open_impl(path, identity, 0, true, false);
+    return open_impl(path, identity, 0, true, false, NULL);
 }
 
 RaftDurableLog *
 rdl_create_staged_resume(const char *path, const RdlIdentity *identity)
 {
-    return open_impl(path, identity, 0, true, true);
+    return open_impl(path, identity, 0, true, true, NULL);
 }
 
 RaftDurableLog *
 rdl_open(const char *path, const RdlIdentity *identity,
          uint64_t required_commit_floor)
 {
-    return open_impl(path, identity, required_commit_floor, false, false);
+    return open_impl(path, identity, required_commit_floor, false, false, NULL);
+}
+
+RaftDurableLog *
+rdl_open_status(const char *path, const RdlIdentity *identity,
+                uint64_t required_commit_floor, int *lock_busy)
+{
+    return open_impl(path, identity, required_commit_floor, false, false, lock_busy);
 }
 
 /* Emit an event into a private replacement image without publishing any
@@ -718,6 +938,10 @@ rdl_checkpoint(RaftDurableLog *log)
           checksum(header, log->header_size - 4, NULL, 0));
     if (write_full(tmpfd, header, log->header_size, 0) < 0)
         goto fail;
+    if (log->initial_context_len &&
+        image_event(log, tmpfd, &offset, &seq, RDL_INITIAL_CONTEXT,
+                    0, 0, log->initial_context, log->initial_context_len, 0) < 0)
+        goto fail;
     if (log->base > 0 &&
         image_event(log, tmpfd, &offset, &seq, RDL_SNAPSHOT,
                     log->base, log->base_term, log->snapshot,
@@ -736,6 +960,19 @@ rdl_checkpoint(RaftDurableLog *log)
         image_event(log, tmpfd, &offset, &seq, RDL_COMMIT,
                     log->committed, 0, NULL, 0, 0) < 0)
         goto fail;
+    if (log->config_index &&
+        image_event(log, tmpfd, &offset, &seq, RDL_CONFIG_SNAPSHOT,
+                    log->config_index, log->config_term, log->config_snapshot,
+                    log->config_len, 0) < 0)
+        goto fail;
+    for (i = 0; i < log->ingress_count; i++)
+    {
+        const RdlIngress *capture = &log->ingress[i];
+        if (image_event(log, tmpfd, &offset, &seq, RDL_LOCAL_INGRESS,
+                        capture->plsn, capture->term, capture->payload,
+                        capture->len, 0) < 0)
+            goto fail;
+    }
     if (image_event(log, tmpfd, &offset, &seq, RDL_CHECKPOINT,
                     log->last, log->committed, NULL, 0, 0) < 0 ||
         fsync(tmpfd) < 0 || check_ownership(log) < 0)
@@ -867,6 +1104,86 @@ rdl_commit(RaftDurableLog *log, uint64_t index)
 }
 
 int
+rdl_stage_ingress(RaftDurableLog *log, uint64_t plsn, uint64_t origin_term,
+                   const void *payload, size_t len)
+{
+    size_t at;
+    unsigned char *copy;
+    if (!log || log->poisoned) { errno = EIO; return -1; }
+    if (check_ownership(log) < 0) return -1;
+    if (!log->identity.group || !plsn || !origin_term || !payload || !len || len > RDL_MAX_PAYLOAD)
+    { errno = EINVAL; return -1; }
+    at = ingress_position(log, plsn);
+    if (at < log->ingress_count && log->ingress[at].plsn == plsn)
+    {
+        const RdlIngress *prior = &log->ingress[at];
+        if (prior->term == origin_term && prior->len == len && !memcmp(prior->payload, payload, len))
+            return 0;
+        errno = EEXIST;
+        return -1;
+    }
+    if (ingress_reserve(log) < 0) return -1;
+    copy = malloc(len);
+    if (!copy) return -1;
+    memcpy(copy, payload, len);
+    if (write_event(log, RDL_LOCAL_INGRESS, plsn, origin_term, copy, len, 0) < 0)
+    { int saved = errno; free(copy); errno = saved; return -1; }
+    ingress_insert_owned(log, at, plsn, origin_term, copy, len);
+    return 0;
+}
+
+int
+rdl_get_ingress(RaftDurableLog *log, uint64_t plsn, uint64_t *origin_term,
+                 const void **payload, size_t *len)
+{
+    size_t at;
+    if (!log || log->poisoned) { errno = EIO; return -1; }
+    if (check_ownership(log) < 0) return -1;
+    at = ingress_position(log, plsn);
+    if (!plsn || at == log->ingress_count || log->ingress[at].plsn != plsn)
+    { errno = ENOENT; return -1; }
+    if (origin_term) *origin_term = log->ingress[at].term;
+    if (payload) *payload = log->ingress[at].payload;
+    if (len) *len = log->ingress[at].len;
+    return 0;
+}
+
+int
+rdl_first_ingress(RaftDurableLog *log, uint64_t *plsn)
+{
+    if (!log || log->poisoned) { errno = EIO; return -1; }
+    if (!plsn) { errno = EINVAL; return -1; }
+    if (check_ownership(log) < 0) return -1;
+    *plsn = log->ingress_count ? log->ingress[0].plsn : 0;
+    return 0;
+}
+
+int
+rdl_ingress_count(RaftDurableLog *log, size_t *count)
+{
+    if (log == NULL || count == NULL) { errno = EINVAL; return -1; }
+    if (log->poisoned) { errno = EIO; return -1; }
+    if (check_ownership(log) < 0) return -1;
+    *count = log->ingress_count;
+    return 0;
+}
+
+int
+rdl_resolve_ingress(RaftDurableLog *log, uint64_t plsn, uint64_t origin_term)
+{
+    size_t at;
+    if (!log || log->poisoned) { errno = EIO; return -1; }
+    if (check_ownership(log) < 0) return -1;
+    if (!plsn || !origin_term) { errno = EINVAL; return -1; }
+    at = ingress_position(log, plsn);
+    if (at == log->ingress_count || log->ingress[at].plsn != plsn) return 0;
+    if (log->ingress[at].term != origin_term) { errno = EINVAL; return -1; }
+    if (write_event(log, RDL_RESOLVE_INGRESS, plsn, origin_term, NULL, 0, 0) < 0) return -1;
+    ingress_remove(log, at);
+    return 0;
+}
+
+int
 rdl_truncate(RaftDurableLog *log, uint64_t last_index)
 {
     uint64_t removed;
@@ -894,6 +1211,7 @@ rdl_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
 
     if (!log || log->poisoned) { errno = EIO; return -1; }
     if (check_ownership(log) < 0) return -1;
+    if (log->ingress_count) { errno = EBUSY; return -1; }
     if (!index || !term || index < log->base ||
         (index == log->base && term != log->base_term) ||
         (!keep_tail && index < log->committed) ||
@@ -939,6 +1257,10 @@ rdl_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
     free(log->snapshot);
     log->snapshot = copy;
     log->snapshot_len = payload_len;
+    free(log->config_snapshot);
+    log->config_snapshot = NULL;
+    log->config_len = 0;
+    log->config_index = log->config_term = 0;
     if ((index > old_base && index - old_base >= RDL_CHECKPOINT_EVENTS) ||
         (!keep_tail && old_last > index &&
          old_last - index >= RDL_CHECKPOINT_EVENTS))
@@ -959,6 +1281,90 @@ rdl_get_snapshot(RaftDurableLog *log, uint64_t *index, uint64_t *term,
     if (term) *term = log->base_term;
     if (payload) *payload = log->snapshot;
     if (payload_len) *payload_len = log->snapshot_len;
+    return 0;
+}
+
+int
+rdl_initial_context(RaftDurableLog *log, const void *payload, size_t len)
+{
+    unsigned char *copy;
+    if (!log || log->poisoned) { errno = EIO; return -1; }
+    if (check_ownership(log) < 0) return -1;
+    if (!log->identity.group || !payload || !len || len > RDL_CONFIG_MAX)
+    { errno = EINVAL; return -1; }
+    if (log->initial_context_len)
+    {
+        if (len != log->initial_context_len || memcmp(payload, log->initial_context, len))
+        { errno = EEXIST; return -1; }
+        return 0;
+    }
+    /* Even a truncated journal had history: it cannot be newly admitted. */
+    if (log->base || log->last || log->committed || log->next_seq != 1)
+    { errno = EINVAL; return -1; }
+    copy = malloc(len);
+    if (!copy) return -1;
+    memcpy(copy, payload, len);
+    if (write_event(log, RDL_INITIAL_CONTEXT, 0, 0, copy, len, 0) < 0)
+    { int saved = errno; free(copy); errno = saved; return -1; }
+    log->initial_context = copy;
+    log->initial_context_len = len;
+    return 0;
+}
+
+int
+rdl_get_initial_context(RaftDurableLog *log, const void **payload, size_t *len)
+{
+    if (!log || log->poisoned) { errno = EIO; return -1; }
+    if (check_ownership(log) < 0) return -1;
+    if (payload) *payload = log->initial_context;
+    if (len) *len = log->initial_context_len;
+    return 0;
+}
+
+int
+rdl_config_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
+                     const void *payload, size_t payload_len)
+{
+    unsigned char *copy;
+
+    if (!log || log->poisoned) { errno = EIO; return -1; }
+    if (check_ownership(log) < 0) return -1;
+    if (!index || index < log->base || index > log->committed ||
+        index < log->config_index || !term || !payload || !payload_len ||
+        payload_len > RDL_CONFIG_MAX ||
+        (index == log->base ? log->base_term :
+         log->entries[index - log->base - 1].term) != term)
+    { errno = EINVAL; return -1; }
+    if (index == log->config_index)
+    {
+        if (term != log->config_term || payload_len != log->config_len ||
+            memcmp(payload, log->config_snapshot, payload_len))
+        { errno = EEXIST; return -1; }
+        return 0;
+    }
+    copy = malloc(payload_len);
+    if (!copy) return -1;
+    memcpy(copy, payload, payload_len);
+    if (write_event(log, RDL_CONFIG_SNAPSHOT, index, term, copy, payload_len, 0) < 0)
+    { int saved = errno; free(copy); errno = saved; return -1; }
+    free(log->config_snapshot);
+    log->config_snapshot = copy;
+    log->config_len = payload_len;
+    log->config_index = index;
+    log->config_term = term;
+    return 0;
+}
+
+int
+rdl_get_config_snapshot(RaftDurableLog *log, uint64_t *index, uint64_t *term,
+                         const void **payload, size_t *payload_len)
+{
+    if (!log || log->poisoned) { errno = EIO; return -1; }
+    if (check_ownership(log) < 0) return -1;
+    if (index) *index = log->config_index;
+    if (term) *term = log->config_term;
+    if (payload) *payload = log->config_snapshot;
+    if (payload_len) *payload_len = log->config_len;
     return 0;
 }
 
@@ -1007,25 +1413,24 @@ rdl_get(RaftDurableLog *log, uint64_t index, uint64_t *term,
     return 0;
 }
 
-int
-rdl_visit_committed(RaftDurableLog *log, uint64_t first,
-                    size_t max_entries, RdlCommittedVisitor visit,
-                    void *arg, uint64_t *last_visited)
+static int
+visit_range(RaftDurableLog *log, uint64_t first, uint64_t limit,
+            size_t max_entries, RdlCommittedVisitor visit,
+            void *arg, uint64_t *last_visited)
 {
     uint64_t end, index;
 
     if (!log || log->poisoned) { errno = EIO; return -1; }
     if (!visit || !last_visited || max_entries == 0 || first == 0 ||
         first <= log->base ||
-        (first > log->committed &&
-         (log->committed == UINT64_MAX || first != log->committed + 1)))
+        (first > limit && (limit == UINT64_MAX || first != limit + 1)))
     { errno = EINVAL; return -1; }
     if (check_ownership(log) < 0) return -1;
     *last_visited = first - 1;
-    if (first > log->committed) return 0;
+    if (first > limit) return 0;
     end = (uint64_t)(max_entries - 1) > UINT64_MAX - first ?
-          log->committed : first + (uint64_t)(max_entries - 1);
-    if (end > log->committed) end = log->committed;
+          limit : first + (uint64_t)(max_entries - 1);
+    if (end > limit) end = limit;
     for (index = first;; index++)
     {
         const RdlEntry *entry = &log->entries[index - log->base - 1];
@@ -1042,4 +1447,22 @@ rdl_visit_committed(RaftDurableLog *log, uint64_t first,
         if (rc > 0 || index == end) break;
     }
     return check_ownership(log);
+}
+
+int
+rdl_visit_committed(RaftDurableLog *log, uint64_t first,
+                    size_t max_entries, RdlCommittedVisitor visit,
+                    void *arg, uint64_t *last_visited)
+{
+    return visit_range(log, first, log ? log->committed : 0,
+                       max_entries, visit, arg, last_visited);
+}
+
+int
+rdl_visit_entries(RaftDurableLog *log, uint64_t first,
+                  size_t max_entries, RdlCommittedVisitor visit,
+                  void *arg, uint64_t *last_visited)
+{
+    return visit_range(log, first, log ? log->last : 0,
+                       max_entries, visit, arg, last_visited);
 }

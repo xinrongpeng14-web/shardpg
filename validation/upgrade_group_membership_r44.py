@@ -1,0 +1,116 @@
+"""Install shared membership identity checks; recover the four normally admitted data groups."""
+import hashlib, json, pathlib, socket, subprocess, time
+import psycopg2
+
+root = pathlib.Path('/work/scale-e2e-v8'); pg = '/work/pg-install/bin'
+assert socket.gethostname() == '118ac2a4668c'
+assert (root / 'DISPOSABLE-SCALE-FIXTURE').read_text() == 'SHARDPG DISPOSABLE SCALE TEST ONLY\n'
+assert json.loads((root / 'evidence/onboarding-admission-r44/result.json').read_text())['passed']
+out = root / 'evidence/upgrade-group-membership-r44'; out.mkdir(exist_ok=False)
+ports = {1:18732, 2:18733, 3:18734, 47:18747, 49:18749, 51:18751, 57:18757}
+admitted = [1, 2, 3, 49, 51, 57]
+groups = {2:[102010,102012], 3:[102011,102013]}
+source = pathlib.Path('/work/pg-raft-src-r44-group-membership')
+r = {'scope': __doc__, 'steps': []}
+
+def save():
+    (out / 'result.json').write_text(json.dumps(r, indent=2, default=str))
+
+def sql(n, query, args=(), autocommit=True):
+    c = psycopg2.connect(host='127.0.0.1', port=ports[n], user='postgres', dbname='postgres',
+        passfile=str(root / ('node47.pgpass' if n == 47 else 'pgpass')), connect_timeout=15,
+        options='-c statement_timeout=45000 -c lock_timeout=2000', application_name='r44-upgrade-verifier')
+    c.autocommit = autocommit
+    try:
+        with c.cursor() as q:
+            q.execute(query, args)
+            return q.fetchall() if q.description else None
+    finally:
+        c.close()
+
+def run(args, label, postgres=False):
+    start = time.monotonic()
+    p = subprocess.run((['runuser','-u','postgres','--'] if postgres else []) + args,
+                       capture_output=True, text=True, timeout=180)
+    (out / (label + '.log')).write_text(p.stdout + p.stderr)
+    r['steps'].append({'label':label,'code':p.returncode,'seconds':time.monotonic()-start}); save()
+    assert p.returncode == 0, label
+    return p.stdout
+
+def ctl(n, action):
+    run(['env','PGPASSFILE='+str(root / ('node47.pgpass' if n == 47 else 'pgpass')),
+         pg+'/pg_ctl','-D',str(root / f'node{n}'),'-w','-t','60'] +
+        (['-m','fast','stop'] if action == 'stop' else ['-l',str(root / f'node{n}/server.log'),'start']),
+        action+'-'+str(n), True)
+
+try:
+    r['prepared_before'] = {n:sql(n,'SELECT gid FROM pg_prepared_xacts',autocommit=False) for n in ports}
+    assert all(not v for v in r['prepared_before'].values())
+    r['before'] = {n:sql(n,'SELECT group_id,state,current_term,commit_index,last_applied,last_log_index FROM partdist.pg_raft_group_status()') for n in admitted}
+    r['source_hashes'] = {}
+    for name in ['src/raft_consensus.c','src/raft_control_membership.c','include/raft_control_membership.h',
+                 'sql/pg_raft--1.0.sql','sql/data_group_admission.sql']:
+        data = (pathlib.Path('/source/pg-raft-src') / name).read_bytes()
+        assert data == (source / name).read_bytes(), name
+        r['source_hashes'][name] = hashlib.sha256(data).hexdigest()
+    save()
+    for n in ports:
+        ctl(n,'stop')
+    r['offline_control'] = {n:json.loads(run(['/work/inspect-control-config-r40',str(root / f'node{n}'),'153'],
+                                            'offline-control-'+str(n))) for n in admitted}
+    assert all(v['phase'] == 1 and v['config_index'] == 153 for v in r['offline_control'].values())
+    run(['make','-C',str(source),'install','PG_CONFIG='+pg+'/pg_config'],'install-r44')
+    for n in ports:
+        ctl(n,'start')
+    code = pathlib.Path('/source/pg-raft-src/sql/data_group_admission.sql').read_text()
+    for n in ports:
+        # Extension function definitions only; settings local to the fixed SQL.
+        sql(n,code)
+    deadline = time.monotonic() + 300
+    stable_since = None
+    while True:
+        try:
+            m = {str(n)+':'+str(g):sql(n,'SELECT partdist.pg_raft_membership_status(%s)',(g,))[0][0]
+                 for n in admitted for g in [0]+groups.get(n,[])}
+            control = [m[str(n)+':0'] for n in admitted]
+            good = all(x and x['role'] in ('leader','follower') and
+                       x['journal_commit_index'] == x['last_applied'] == x['last_log_index'] for x in m.values())
+            good = good and sum(x['role'] == 'leader' for x in control) == 1
+            good = good and len({x['journal_commit_index'] for x in control}) == 1
+            good = good and all(x['committed_voters'] == [1,2,3] for x in control)
+            good = good and all(m[f'{n}:{g}']['committed_voters'] == [n] and
+                               m[f'{n}:{g}']['role'] == 'leader' for n,gs in groups.items() for g in gs)
+            r['memberships'] = m; r.pop('transient_error',None)
+        except psycopg2.Error as e:
+            good = False; r['transient_error'] = {'code':e.pgcode,'message':e.diag.message_primary}
+        save()
+        if good:
+            if stable_since is None:
+                stable_since = time.monotonic()
+            if time.monotonic() - stable_since >= 20:
+                break
+        else:
+            stable_since = None
+        assert time.monotonic() < deadline, r
+        time.sleep(3)
+    old = json.loads((root / 'evidence/control-membership-r36/result.json').read_text())
+    request = old['requests']['promote']
+    legacy = sql(1,'SELECT partdist.pg_raft_control_membership_request_status(%s::uuid)',(request,))[0][0]
+    generic = sql(1,'SELECT partdist.pg_raft_group_membership_request_status(0,%s::uuid)',(request,))[0][0]
+    assert legacy == generic and generic['state'] == 'final_committed'
+    r['control_request'] = generic
+    r['data_requests'] = {}
+    for n,gs in groups.items():
+        for g in gs:
+            value = sql(n,'SELECT partdist.pg_raft_group_membership_request_status(%s,%s::uuid)',(g,request))[0][0]
+            assert value['group_id'] == g and value['generation'] == g+1 and value['state'] == 'not_observed_locally'
+            r['data_requests'][str(g)] = value
+    r['vacu_prepared'] = {n:sql(n,"SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",autocommit=False)[0] for n in ports}
+    assert all(v == ('on',0) for v in r['vacu_prepared'].values())
+    r['passed'] = True; save()
+    print(json.dumps({'passed':True,'groups':groups,'evidence':str(out)}))
+except BaseException as e:
+    r['error'] = repr(e); save()
+    for n in ports:
+        (out / f'failure-node{n}.log').write_bytes((root / f'node{n}/server.log').read_bytes()[-100000:])
+    raise

@@ -15,6 +15,7 @@
 #include "dtx_participant.h"
 #include "dtx_pending.h"
 #include "dtx_record.h"
+#include "global_mvcc.h"
 #include "partwal_sync.h"
 #include "tso.h"
 
@@ -36,7 +37,10 @@
 #include "postmaster/interrupt.h"
 #include "storage/ipc.h"
 #include "storage/latch.h"
+#include "storage/lock.h"
+#include "storage/proc.h"
 #include "tcop/tcopprot.h"
+#include "utils/backend_status.h"
 #include "utils/builtins.h"
 #include "utils/guc.h"
 #include "utils/lsyscache.h"
@@ -50,7 +54,12 @@ static bool hooks_installed = false;
 static bool router_started = false;
 static bool inside_enlist = false;
 static bool handing_off = false;
+/* Granted only by the parsed, standalone fixed metadata command. Unlike a
+ * function-local GUC this survives its return until the native commit hook,
+ * and is cleared at every transaction end. It is never a session switch. */
+static bool metadata_native_commit = false;
 static int prepare_timeout_ms = 30000;
+static int coordinate_timeout_ms = 180000;
 static char branch_gid[NAMEDATALEN];
 static int64 branch_xid;
 static uint64 branch_connection;
@@ -58,7 +67,8 @@ static int64 coordinator;
 static int64 branch_shards[DTX_PENDING_MAX_PAIRS];
 static Oid branch_partitions[DTX_PENDING_MAX_PAIRS];
 static int branch_nshards;
-static char coord_host[NAMEDATALEN];
+#define DTX_NODE_HOST_LEN 128
+static char coord_host[DTX_NODE_HOST_LEN];
 static int coord_port;
 static char rpc_database[NAMEDATALEN];
 
@@ -67,21 +77,44 @@ typedef bool (*DelegateHook)(void);
 
 PGDLLEXPORT void DtxDispatchWorkerMain(Datum arg);
 
-static const char *
-rpc_host(const char *host)
+static void
+copy_node_host(char *destination, const char *host)
 {
-    /* Same single-host aliases as pg_raft_format_conninfo. */
-    if (strcmp(host, "master") == 0 || strcmp(host, "coordinator") == 0 ||
-        (strncmp(host, "worker", 6) == 0 && strspn(host + 6, "0123456789") == strlen(host + 6)))
-        return "127.0.0.1";
-    return host;
+    /* Node addresses are not PostgreSQL identifiers. Match the registered
+     * endpoint's 127-byte limit and never truncate or rewrite DNS names. */
+    if (!host || !host[0] || strlen(host) >= DTX_NODE_HOST_LEN)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("DTX node address must contain 1..127 bytes"),
+                        errhint("Check the registered node endpoint; hostnames are used exactly as configured.")));
+    strlcpy(destination, host, DTX_NODE_HOST_LEN);
 }
 
-/* Always an independent, synchronous transaction. Never interpolate connection
- * options or credentials into SQL or error messages. Caller owns returned text.
- */
-static char *
-rpc(const char *host, int port, const char *base, const char *sql)
+/* Wait with the caller's original deadline. Once SQL has been sent, timeout
+ * is an unknown outcome, never permission to send the request a second time. */
+static void
+rpc_wait(PGconn *conn, int events, TimestampTz started, int timeout_ms,
+         const char *stage)
+{
+    CHECK_FOR_INTERRUPTS();
+    if (TimestampDifferenceExceeds(started, GetCurrentTimestamp(), timeout_ms))
+        ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
+                        errmsg("DTX control %s timed out", stage),
+                        errhint("A sent request may already have committed. Inspect the original transaction before retrying.")));
+    if (PQsocket(conn) < 0)
+        ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
+                        errmsg("DTX control %s lost its connection", stage)));
+    (void) WaitLatchOrSocket(MyLatch,
+        WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH | events,
+        PQsocket(conn), 50L, PG_WAIT_EXTENSION);
+    ResetLatch(MyLatch);
+    CHECK_FOR_INTERRUPTS();
+}
+
+/* A connection is private to one call/poll loop. Each command must finish an
+ * independent transaction before this socket can be reused. Never share it
+ * across callers or reconnect/reissue after an ambiguous response. */
+static PGconn *
+rpc_connect(const char *host, int port, const char *base, int timeout_ms)
 {
     char portstr[16];
     char options[96];
@@ -89,51 +122,191 @@ rpc(const char *host, int port, const char *base, const char *sql)
                           "connect_timeout", "options", NULL};
     const char *values[8];
     PGconn *conn;
-    PGresult *res;
-    char *answer;
+    TimestampTz started = GetCurrentTimestamp();
 
     snprintf(portstr, sizeof(portstr), "%d", port);
     snprintf(options, sizeof(options), "-c synchronous_commit=on -c statement_timeout=%d",
-             prepare_timeout_ms + 10000);
+             timeout_ms);
     if (!rpc_database[0] && OidIsValid(MyDatabaseId) && IsTransactionState())
         strlcpy(rpc_database, get_database_name(MyDatabaseId), sizeof(rpc_database));
     values[0] = base ? base : (rpc_database[0] ? rpc_database : "postgres");
-    values[1] = base ? NULL : rpc_host(host);
+    values[1] = base ? NULL : host;
     values[2] = base ? NULL : portstr;
     values[3] = base ? NULL : "postgres";
     values[4] = "shardpg_dtx_internal";
     values[5] = "5";
     values[6] = options;
     values[7] = NULL;
-    conn = PQconnectdbParams(keys, values, base != NULL);
-    if (PQstatus(conn) != CONNECTION_OK)
+    conn = PQconnectStartParams(keys, values, base != NULL);
+    if (conn == NULL)
+        ereport(ERROR, (errcode(ERRCODE_OUT_OF_MEMORY),
+                        errmsg("DTX control connection allocation failed")));
+    PG_TRY();
     {
-        /* A malformed TSO conninfo can contain credentials in libpq's parse
-         * error. Never expose that string; the node-address form has no
-         * caller-supplied conninfo and can retain its useful error detail. */
-        char *detail = base ? pstrdup("Check the configured TSO endpoint, authentication, and server logs.")
-                            : pstrdup(PQerrorMessage(conn));
-        PQfinish(conn);
-        ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
-                        errmsg("DTX control connection failed"),
-                        errdetail_internal("%s", detail)));
+        PostgresPollingStatusType status;
+
+        while ((status = PQconnectPoll(conn)) != PGRES_POLLING_OK)
+        {
+            if (status == PGRES_POLLING_FAILED)
+            {
+                /* Conninfo parse errors can contain credentials. */
+                const char *detail = base ? "Check the configured TSO endpoint, authentication, and server logs."
+                                          : PQerrorMessage(conn);
+                ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
+                                errmsg("DTX control connection failed"),
+                                errdetail_internal("%s", detail)));
+            }
+            rpc_wait(conn, status == PGRES_POLLING_WRITING ?
+                     WL_SOCKET_WRITEABLE : WL_SOCKET_READABLE,
+                     started, Min(timeout_ms, 5000), "connection establishment");
+        }
+        if (PQsetnonblocking(conn, 1) != 0)
+            ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
+                            errmsg("DTX control cannot enable bounded socket I/O")));
     }
-    res = PQexec(conn, sql);
-    if (res == NULL ||
-        (PQresultStatus(res) != PGRES_COMMAND_OK &&
-         (PQresultStatus(res) != PGRES_TUPLES_OK || PQntuples(res) != 1 ||
-          PQnfields(res) != 1 || PQgetisnull(res, 0, 0))))
+    PG_CATCH();
     {
-        char *detail = pstrdup(res ? PQresultErrorMessage(res) : "no result");
-        if (res) PQclear(res);
         PQfinish(conn);
-        ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
-                        errmsg("DTX control request failed"), errdetail_internal("%s", detail)));
+        PG_RE_THROW();
     }
-    answer = pstrdup(PQresultStatus(res) == PGRES_COMMAND_OK ? "t" : PQgetvalue(res, 0, 0));
-    PQclear(res);
-    PQfinish(conn);
+    PG_END_TRY();
+    return conn;
+}
+
+static char *
+rpc_execute(PGconn *conn, const char *sql, TimestampTz started, int timeout_ms)
+{
+    char *answer = NULL;
+    char *error = NULL;
+    int count = 0;
+    int flush;
+
+    if (PQtransactionStatus(conn) != PQTRANS_IDLE || !PQsendQuery(conn, sql))
+        ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
+                        errmsg("DTX control request could not be sent on an idle connection")));
+    while ((flush = PQflush(conn)) == 1)
+        rpc_wait(conn, WL_SOCKET_WRITEABLE, started, timeout_ms, "request send");
+    if (flush < 0)
+        ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
+                        errmsg("DTX control request send failed; outcome is unknown")));
+    for (;;)
+    {
+        PGresult *res;
+        ExecStatusType status;
+
+        if (!PQconsumeInput(conn))
+            ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
+                            errmsg("DTX control response connection failed; outcome is unknown")));
+        if (PQisBusy(conn))
+        {
+            rpc_wait(conn, WL_SOCKET_READABLE, started, timeout_ms, "response wait");
+            continue;
+        }
+        res = PQgetResult(conn);
+        if (res == NULL)
+            break;
+        count++;
+        status = PQresultStatus(res);
+        if (status == PGRES_COMMAND_OK ||
+            (status == PGRES_TUPLES_OK && PQntuples(res) == 1 &&
+             PQnfields(res) == 1 && !PQgetisnull(res, 0, 0)))
+        {
+            if (answer == NULL)
+                answer = pstrdup(status == PGRES_COMMAND_OK ? "t" : PQgetvalue(res, 0, 0));
+        }
+        else if (error == NULL)
+            error = pstrdup(PQresultErrorMessage(res)[0] ? PQresultErrorMessage(res) :
+                            "Expected exactly one scalar result or command completion.");
+        PQclear(res);
+        /* COPY would require a different protocol to reach ReadyForQuery. */
+        if (status == PGRES_COPY_IN || status == PGRES_COPY_OUT || status == PGRES_COPY_BOTH)
+            ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
+                            errmsg("DTX control request cannot use COPY")));
+    }
+    /* A SELECT row is not a commit acknowledgement. Preserve errors arriving
+     * after that row and require the complete ReadyForQuery transaction end. */
+    if (error != NULL || answer == NULL || count != 1 ||
+        PQstatus(conn) != CONNECTION_OK || PQtransactionStatus(conn) != PQTRANS_IDLE)
+        ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
+                        errmsg("DTX control request failed"),
+                        errdetail_internal("%s", error ? error :
+                            "The single independent transaction did not finish; outcome is unknown.")));
     return answer;
+}
+
+/* Always an independent, synchronously committed transaction. */
+static char *
+rpc_with_budget(const char *host, int port, const char *base, const char *sql,
+                int timeout_ms)
+{
+    TimestampTz started = GetCurrentTimestamp();
+    PGconn *conn = rpc_connect(host, port, base, timeout_ms);
+    char *answer = NULL;
+
+    PG_TRY();
+    {
+        answer = rpc_execute(conn, sql, started, timeout_ms);
+    }
+    PG_FINALLY();
+    {
+        PQfinish(conn);
+    }
+    PG_END_TRY();
+    return answer;
+}
+
+/* Repeated reads use fresh autonomous transactions on one scoped connection.
+ * The fixed SQL is generated internally, never an arbitrary session script. */
+static char *
+rpc_poll(const char *host, int port, const char *sql, int timeout_ms,
+         const char *waiting)
+{
+    TimestampTz started = GetCurrentTimestamp();
+    PGconn *conn = rpc_connect(host, port, NULL, timeout_ms);
+    char *answer = NULL;
+
+    PG_TRY();
+    {
+        for (;;)
+        {
+            answer = rpc_execute(conn, sql, started, timeout_ms);
+            if (strcmp(answer, waiting) != 0)
+                break;
+            pfree(answer);
+            answer = NULL;
+            if (TimestampDifferenceExceeds(started, GetCurrentTimestamp(), timeout_ms))
+            {
+                answer = pstrdup("TIMEOUT");
+                break;
+            }
+            (void) WaitLatch(MyLatch,
+                WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH, 10L, PG_WAIT_EXTENSION);
+            ResetLatch(MyLatch);
+            CHECK_FOR_INTERRUPTS();
+        }
+    }
+    PG_FINALLY();
+    {
+        PQfinish(conn);
+    }
+    PG_END_TRY();
+    return answer;
+}
+
+static char *
+rpc(const char *host, int port, const char *base, const char *sql)
+{
+    return rpc_with_budget(host, port, base, sql, prepare_timeout_ms + 10000);
+}
+
+static void
+coordinate_error_context(void *arg)
+{
+    int64 *ids = (int64 *) arg;
+
+    errcontext("VACU transaction " INT64_FORMAT ", coordinator shard " INT64_FORMAT
+               ": the decision may already be durable; determine the original transaction outcome before retrying business writes",
+               ids[0], ids[1]);
 }
 
 static char *
@@ -157,9 +330,9 @@ coordinator_address(int64 gsid, char *host, int *port)
     PushActiveSnapshot(GetTransactionSnapshot());
     if (SPI_execute(sql, true, 1) != SPI_OK_SELECT || SPI_processed != 1)
         ereport(ERROR, (errmsg("DTX coordinator shard has no current leader")));
-    strlcpy(host, SPI_getvalue(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1), NAMEDATALEN);
+    copy_node_host(host, SPI_getvalue(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1));
     *port = DatumGetInt32(SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 2, &isnull));
-    if (isnull || *port <= 0)
+    if (isnull || *port <= 0 || *port > 65535)
         elog(ERROR, "DTX coordinator has no port");
     PopActiveSnapshot();
     SPI_finish();
@@ -171,7 +344,7 @@ enlist(void)
 {
     StringInfoData q;
     char *result;
-    char self_host[NAMEDATALEN];
+    char self_host[DTX_NODE_HOST_LEN];
     int self_port;
     int i;
 
@@ -204,9 +377,10 @@ enlist(void)
         PushActiveSnapshot(GetTransactionSnapshot());
         if (SPI_execute(sql, true, 1) != SPI_OK_SELECT || SPI_processed != 1)
             elog(ERROR, "DTX participant has no node address");
-        strlcpy(self_host, SPI_getvalue(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1), NAMEDATALEN);
+        copy_node_host(self_host, SPI_getvalue(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1));
         self_port = DatumGetInt32(SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 2, &isnull));
-        if (isnull) elog(ERROR, "DTX participant has no port");
+        if (isnull || self_port <= 0 || self_port > 65535)
+            elog(ERROR, "DTX participant has no valid port");
         PopActiveSnapshot();
         SPI_finish();
         pfree(sql);
@@ -327,8 +501,10 @@ bool
 DtxHandoffUtility(Node *stmt, ProcessUtilityContext context, QueryCompletion *qc)
 {
     CallStmt *call;
-    TimestampTz started;
     char *sql;
+    char *command;
+    bool prepare;
+    bool abort;
     if (!IsA(stmt, CallStmt)) return false;
     call = (CallStmt *) stmt;
     if (!call->funcexpr ||
@@ -339,21 +515,13 @@ DtxHandoffUtility(Node *stmt, ProcessUtilityContext context, QueryCompletion *qc
         elog(ERROR, "DTX handoff requires a registered top-level branch");
     sql = psprintf("SELECT partdist.dtx_branch_command(" INT64_FORMAT ",%s)",
                    branch_xid, quote_literal_cstr(branch_gid));
-    started = GetCurrentTimestamp();
-    for (;;)
-    {
-        char *command = rpc(coord_host, coord_port, NULL, sql);
-        bool prepare = strcmp(command, "PREPARE") == 0;
-        bool abort = strcmp(command, "ABORT") == 0;
-        pfree(command);
-        if (abort) elog(ERROR, "DTX coordinator aborted the transaction");
-        if (prepare) break;
-        if (TimestampDifferenceExceeds(started, GetCurrentTimestamp(), prepare_timeout_ms))
-            elog(ERROR, "DTX coordinator prepare command timed out");
-        CHECK_FOR_INTERRUPTS();
-        pg_usleep(10000L);
-    }
+    command = rpc_poll(coord_host, coord_port, sql, prepare_timeout_ms, "OPEN");
+    prepare = strcmp(command, "PREPARE") == 0;
+    abort = strcmp(command, "ABORT") == 0;
+    pfree(command);
     pfree(sql);
+    if (abort) elog(ERROR, "DTX coordinator aborted the transaction");
+    if (!prepare) elog(ERROR, "DTX coordinator prepare command timed out or was invalid");
     handing_off = true;
     (void) GetTopTransactionId();
     PartDistDtxNotePrepareGid(branch_gid);
@@ -367,6 +535,10 @@ static void
 branch_callback(XactEvent event, void *arg)
 {
     MemoryContext saved = CurrentMemoryContext;
+    if (event == XACT_EVENT_PREPARE || event == XACT_EVENT_ABORT ||
+        event == XACT_EVENT_COMMIT || event == XACT_EVENT_PARALLEL_ABORT ||
+        event == XACT_EVENT_PARALLEL_COMMIT)
+        metadata_native_commit = false;
     if (event != XACT_EVENT_PREPARE && event != XACT_EVENT_ABORT &&
         event != XACT_EVENT_COMMIT) return;
     if (branch_gid[0] && coordinator &&
@@ -415,6 +587,10 @@ partdist_dtx_router_hooks_ready(PG_FUNCTION_ARGS)
  * Node addition has autonomous, independently committed administrative
  * effects.  The one management statement is deliberately a narrow API:
  *     SELECT * FROM shardpg.add_node(<literal or parameter>, <literal or parameter>)
+ * or the fixed metadata reconciliation step shardpg.sync_node_metadata with
+ * the same two endpoint arguments, or replica preparation with a shard and
+ * two fixed endpoints. None accepts arbitrary SQL. This parser only enforces
+ * a fresh top-level management call; it does not enable native commit.
  *
  * Parsing the original SQL prevents a caller from hiding it in a writable
  * CTE, wrapper function, COPY, join, multiple statements, or an expression
@@ -423,7 +599,7 @@ partdist_dtx_router_hooks_ready(PG_FUNCTION_ARGS)
  * against a malicious superuser or an untrusted native extension.
  */
 static bool
-standalone_add_node_query(const char *query)
+standalone_add_node_query(const char *query, bool metadata_command)
 {
     List       *stmts;
     RawStmt    *raw;
@@ -434,6 +610,7 @@ standalone_add_node_query(const char *query)
     List       *pair;
     FuncCall   *call;
     ListCell   *lc;
+    int         expected_args;
 
     if (query == NULL || query[0] == '\0')
         return false;
@@ -450,33 +627,74 @@ standalone_add_node_query(const char *query)
         sel->valuesLists || sel->sortClause || sel->limitOffset ||
         sel->limitCount || sel->lockingClause || sel->withClause ||
         sel->larg || sel->rarg || list_length(sel->targetList) != 1 ||
-        list_length(sel->fromClause) != 1)
+        list_length(sel->fromClause) != (metadata_command ? 0 : 1))
         return false;
     target = linitial_node(ResTarget, sel->targetList);
-    if (target->name || target->indirection || !IsA(target->val, ColumnRef))
+    if (target->name || target->indirection)
         return false;
-    column = castNode(ColumnRef, target->val);
-    if (list_length(column->fields) != 1 || !IsA(linitial(column->fields), A_Star))
-        return false;
-    if (!IsA(linitial(sel->fromClause), RangeFunction))
-        return false;
-    range = linitial_node(RangeFunction, sel->fromClause);
-    if (range->lateral || range->ordinality || range->is_rowsfrom ||
-        range->alias || range->coldeflist || list_length(range->functions) != 1)
-        return false;
-    pair = (List *) linitial(range->functions);
-    if (list_length(pair) != 2 || lsecond(pair) != NULL ||
-        !IsA(linitial(pair), FuncCall))
-        return false;
-    call = linitial_node(FuncCall, pair);
+    if (metadata_command)
+    {
+        if (!IsA(target->val, FuncCall))
+            return false;
+        call = castNode(FuncCall, target->val);
+    }
+    else
+    {
+        if (!IsA(target->val, ColumnRef))
+            return false;
+        column = castNode(ColumnRef, target->val);
+        /* The fixed maintenance RPC transports one column. Selecting the
+         * management result's detail field is as restrictive as SELECT *:
+         * no expressions, user functions, aliases, joins or extra clauses. */
+        if (list_length(column->fields) != 1 ||
+            !(IsA(linitial(column->fields), A_Star) ||
+              (IsA(linitial(column->fields), String) &&
+               strcmp(strVal(linitial(column->fields)), "detail") == 0)))
+            return false;
+        if (!IsA(linitial(sel->fromClause), RangeFunction))
+            return false;
+        range = linitial_node(RangeFunction, sel->fromClause);
+        if (range->lateral || range->ordinality || range->is_rowsfrom ||
+            range->alias || range->coldeflist || list_length(range->functions) != 1)
+            return false;
+        pair = (List *) linitial(range->functions);
+        if (list_length(pair) != 2 || lsecond(pair) != NULL ||
+            !IsA(linitial(pair), FuncCall))
+            return false;
+        call = linitial_node(FuncCall, pair);
+    }
     if (list_length(call->funcname) != 2 ||
         !IsA(linitial(call->funcname), String) ||
         !IsA(lsecond(call->funcname), String) ||
-        strcmp(strVal(linitial(call->funcname)), "shardpg") != 0 ||
-        strcmp(strVal(lsecond(call->funcname)), "add_node") != 0 ||
-        list_length(call->args) != 2 || call->agg_order || call->agg_filter ||
+        strcmp(strVal(linitial(call->funcname)), metadata_command ? "partdist" : "shardpg") != 0 ||
+        (metadata_command ? strcmp(strVal(lsecond(call->funcname)), "node_metadata_command") != 0 :
+            (strcmp(strVal(lsecond(call->funcname)), "add_node") != 0 &&
+             strcmp(strVal(lsecond(call->funcname)), "remove_node") != 0 &&
+             strcmp(strVal(lsecond(call->funcname)), "set_node_name") != 0 &&
+             strcmp(strVal(lsecond(call->funcname)), "sync_node_metadata") != 0 &&
+             strcmp(strVal(lsecond(call->funcname)), "sync_replica_route") != 0 &&
+             strcmp(strVal(lsecond(call->funcname)), "prepare_replica_move") != 0 &&
+             strcmp(strVal(lsecond(call->funcname)), "switch_replica_move") != 0 &&
+             strcmp(strVal(lsecond(call->funcname)), "cleanup_replica_move") != 0 &&
+             strcmp(strVal(lsecond(call->funcname)), "activate_table") != 0)) ||
+        call->agg_order || call->agg_filter ||
         call->over || call->agg_within_group || call->agg_star ||
         call->agg_distinct || call->func_variadic)
+        return false;
+    if (metadata_command)
+        expected_args = 6;
+    else if (!strcmp(strVal(lsecond(call->funcname)), "prepare_replica_move"))
+        expected_args = 5;
+    else if (!strcmp(strVal(lsecond(call->funcname)), "set_node_name"))
+        expected_args = 3;
+    else if (!strcmp(strVal(lsecond(call->funcname)), "sync_replica_route") ||
+             !strcmp(strVal(lsecond(call->funcname)), "switch_replica_move") ||
+             !strcmp(strVal(lsecond(call->funcname)), "cleanup_replica_move") ||
+             !strcmp(strVal(lsecond(call->funcname)), "activate_table"))
+        expected_args = 1;
+    else
+        expected_args = 2;
+    if (list_length(call->args) != expected_args)
         return false;
     foreach(lc, call->args)
     {
@@ -497,12 +715,80 @@ partdist_dtx_assert_standalone_add(PG_FUNCTION_ARGS)
     if (IsTransactionBlock() || IsSubTransaction() ||
         TransactionIdIsValid(GetTopTransactionIdIfAny()) || router_started ||
         branch_gid[0] || PartWALTouchedCount() > 0 ||
-        !standalone_add_node_query(debug_query_string))
+        !standalone_add_node_query(debug_query_string, false))
         ereport(ERROR,
                 (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
-                 errmsg("node addition requires a standalone top-level management statement"),
-                 errhint("Use a single SELECT * FROM shardpg.add_node(host, port) with literal or bound values, outside any transaction block; do not combine it with other statements or data operations.")));
+                 errmsg("cluster management requires a standalone top-level statement"),
+                 errhint("Use a single SELECT * FROM shardpg.add_node(host, port), shardpg.remove_node(host, port), shardpg.set_node_name(host, port, name), shardpg.sync_node_metadata(host, port), shardpg.sync_replica_route(group_id), shardpg.activate_table(table_name), shardpg.prepare_replica_move(shard, source_host, source_port, target_host, target_port), shardpg.switch_replica_move(operation_key), or shardpg.cleanup_replica_move(operation_key) with literal or bound values, outside any transaction block; do not combine it with other statements or data operations.")));
     PG_RETURN_VOID();
+}
+
+/* Physical branch repair still uses ordinary VACU/Raft decision history.
+ * This guard grants no native-Citus metadata exception or routing bypass. */
+PG_FUNCTION_INFO_V1(partdist_dtx_assert_standalone_recovery);
+Datum
+partdist_dtx_assert_standalone_recovery(PG_FUNCTION_ARGS)
+{
+    if(!superuser())
+        ereport(ERROR,(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),errmsg("branch recovery requires superuser")));
+    if(IsTransactionBlock() || IsSubTransaction() ||
+       TransactionIdIsValid(GetTopTransactionIdIfAny()) || router_started ||
+       branch_gid[0] || PartWALTouchedCount()>0)
+        ereport(ERROR,(errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+            errmsg("branch recovery requires a fresh standalone transaction")));
+    if (PG_NARGS() == 1)
+    {
+        int64 group = PG_ARGISNULL(0) ? 0 : PG_GETARG_INT64(0);
+        LOCKTAG repair_lock;
+
+        if (group <= 0)
+            ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                errmsg("branch recovery requires a positive data group")));
+        /* Serialize verification through append and final confirmation, not
+         * merely the CLOG update. Otherwise two callers can both observe a
+         * missing terminal and append it twice. Share the existing group
+         * recovery namespace with reprovision_demoted; no network wait takes
+         * a consensus transition lock, and PostgreSQL releases this lock on
+         * error, cancellation, transaction end or backend exit. */
+        SET_LOCKTAG_ADVISORY(repair_lock, MyDatabaseId,
+            (uint32) ((uint64) group >> 32), (uint32) group, 0x5352);
+        if (LockAcquire(&repair_lock, ExclusiveLock, false, true) == LOCKACQUIRE_NOT_AVAIL)
+            ereport(ERROR,(errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                errmsg("another replica recovery is active for data group %lld", (long long) group),
+                errhint("Retry the same branch identity after the active recovery finishes; do not repeat business writes.")));
+    }
+    PG_RETURN_VOID();
+}
+
+/* Independent metadata exceptions cannot be embedded into a business
+ * transaction or followed by arbitrary SQL in the same statement batch. */
+PG_FUNCTION_INFO_V1(partdist_dtx_assert_metadata_command);
+Datum
+partdist_dtx_assert_metadata_command(PG_FUNCTION_ARGS)
+{
+    if (!superuser() || IsTransactionBlock() || IsSubTransaction() ||
+        TransactionIdIsValid(GetTopTransactionIdIfAny()) || router_started ||
+        branch_gid[0] || PartWALTouchedCount() > 0 ||
+        !standalone_add_node_query(debug_query_string, true))
+        ereport(ERROR,
+                (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                 errmsg("fixed metadata command requires its own standalone fresh connection"),
+                 errhint("Use shardpg.sync_node_metadata through the coordinator; do not call its internal command from business transactions, wrappers or multi-statement batches.")));
+    metadata_native_commit = true;
+    PG_RETURN_VOID();
+}
+
+static bool
+metadata_native_commit_allowed(void)
+{
+    if (!metadata_native_commit)
+        return false;
+    if (!superuser() || router_started || branch_gid[0] || PartWALTouchedCount() > 0)
+        ereport(ERROR,
+                (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                 errmsg("fixed metadata command unexpectedly enlisted business data"),
+                 errhint("Keep the operation pending; this exception cannot commit managed shard data outside VACU.")));
+    return true;
 }
 
 static void
@@ -523,7 +809,7 @@ static bool
 router_commit(void)
 {
     dlist_iter it;
-    char host[NAMEDATALEN];
+    char host[DTX_NODE_HOST_LEN];
     int port;
     char *sql;
     char *result;
@@ -593,7 +879,34 @@ router_commit(void)
             }
         }
         sql = psprintf("SELECT partdist.dtx_coordinate(" INT64_FORMAT ")", TsoCurrentGxid());
-        result = rpc(host, port, NULL, sql);
+        {
+            ErrorContextCallback callback;
+            int64 ids[2] = {TsoCurrentGxid(), gsid};
+            int budget = Max(coordinate_timeout_ms,
+                             prepare_timeout_ms + 3 * (prepare_timeout_ms + 10000) + 10000);
+
+            /* This parent spans PREPARE, irrevocable COMMIT selection, TSO
+             * allocation and timestamp attachment. Giving it the same
+             * prepare+10s timeout as ONE child request cancels normal work
+             * after COMMIT was selected. Keep the prepare/vote deadline and
+             * each child's bounded request unchanged; allocate a separate
+             * outer budget. Expiry remains UNKNOWN, never an ABORT verdict.
+             * The minimum accommodates the nested normal-path requests;
+             * slower deployments can explicitly size the outer budget. */
+            callback.callback = coordinate_error_context;
+            callback.arg = ids;
+            callback.previous = error_context_stack;
+            error_context_stack = &callback;
+            PG_TRY(coordinate_request);
+            {
+                result = rpc_with_budget(host, port, NULL, sql, budget);
+            }
+            PG_FINALLY(coordinate_request);
+            {
+                error_context_stack = callback.previous;
+            }
+            PG_END_TRY(coordinate_request);
+        }
         if (pg_strtoint64(result) <= 0) elog(ERROR, "DTX coordinator returned no commit timestamp");
         pfree(result);
         pfree(sql);
@@ -633,6 +946,23 @@ Datum partdist_dtx_self(PG_FUNCTION_ARGS)
     PG_RETURN_TEXT_P(cstring_to_text(rpc("127.0.0.1", PostPortNumber, NULL,
         text_to_cstring(PG_GETARG_TEXT_PP(0)))));
 }
+PG_FUNCTION_INFO_V1(partdist_dtx_wait_votes);
+Datum partdist_dtx_wait_votes(PG_FUNCTION_ARGS)
+{
+    int64 xid = PG_GETARG_INT64(0);
+    int timeout_ms = PG_GETARG_INT32(1);
+    char *sql;
+    char *answer;
+
+    if (!superuser()) elog(ERROR, "DTX vote wait requires superuser");
+    if (xid <= 0 || timeout_ms < 1 || timeout_ms > prepare_timeout_ms)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("DTX vote wait requires the original transaction and remaining prepare budget")));
+    sql = psprintf("SELECT partdist.dtx_votes(" INT64_FORMAT ")", xid);
+    answer = rpc_poll("127.0.0.1", PostPortNumber, sql, timeout_ms, "WAIT");
+    pfree(sql);
+    PG_RETURN_TEXT_P(cstring_to_text(answer));
+}
 PG_FUNCTION_INFO_V1(partdist_dtx_commit_ts);
 Datum partdist_dtx_commit_ts(PG_FUNCTION_ARGS)
 {
@@ -653,76 +983,55 @@ DtxScheduleDecision(int64 dtxid, int verdict, int64 commit_ts)
      * survives process/node failure; never do participant RPCs on this path. */
 }
 
-/* Close every branch stream, including read-only participants. No new TSO
- * timestamp is allocated here. Shard clog slots were already finalized by
- * dtx_apply_decision; these markers close the native parent/subtransaction tree
- * and the DTX in-doubt records using the SAME authoritative commit timestamp. */
+/* The shard verdict is replicated before native completion. Its marker also
+ * closes the physical parent's enhanced-clog tree (prepared children resolve
+ * through that parent). Re-appending here would use a stale route/leadership
+ * and create a second, possibly untimestamped terminal after the real verdict.
+ * Check the original native branch against committed RDL + exact ParWAL +
+ * its fsynced clog slot; then let PostgreSQL finish its original PREPARE.
+ * A read-only branch has no clog slot: its fixed helper asks the identity-bound
+ * current leader to close that same physical parent and verifies the result. */
 void
 DtxFinishPrepared(const char *gid, bool committed)
 {
-    long long xid64, coord64;
-    unsigned long long branch;
-    char host[NAMEDATALEN];
-    int port;
-    char *q, *result, *marker;
-    int64 cts;
-    TransactionId native_xid;
-    uint32 len;
-    Oid parts[DTX_PENDING_MAX_PAIRS];
-    int n, i;
-    bool isnull;
+    Oid types[3] = {TEXTOID, INT8OID, BOOLOID};
+    Datum args[3];
+    volatile bool pushed = false;
+    volatile bool verified = false;
 
-    if (sscanf(gid, "shardpg_fc_%lld_%lld_%llu", &xid64, &coord64, &branch) != 3)
-        elog(ERROR, "invalid first-shard prepared identifier");
-    if (DtxPendingContainsDtxid(xid64))
-        elog(ERROR, "DTX verdict has not reached all local shard quorums");
-    coordinator_address(coord64, host, &port);
-    q = psprintf("SELECT commit_ts FROM partdist.dtx_decision WHERE dtxid=%lld AND verdict=%d",
-                 xid64, committed ? 1 : 2);
-    result = rpc(host, port, NULL, q);
-    cts = pg_strtoint64(result);
-    pfree(q);
-    pfree(result);
-    if (committed && cts <= 0) elog(ERROR, "DTX commit has no authoritative timestamp");
-    SPI_connect();
-    PushActiveSnapshot(GetTransactionSnapshot());
-    q = psprintf("SELECT transaction::text::bigint FROM pg_prepared_xacts WHERE gid=%s "
-                 "AND database=current_database()", quote_literal_cstr(gid));
-    if (SPI_execute(q, true, 1) != SPI_OK_SELECT || SPI_processed != 1)
-        ereport(ERROR, (errcode(ERRCODE_UNDEFINED_OBJECT), errmsg("prepared transaction no longer exists")));
-    native_xid = (TransactionId) DatumGetInt64(SPI_getbinval(SPI_tuptable->vals[0],
-                                             SPI_tuptable->tupdesc, 1, &isnull));
-    pfree(q);
-    q = psprintf("SELECT si.local_oid FROM partdist.dtx_participant p "
-                 "CROSS JOIN LATERAL unnest(p.gsids) g "
-                 "JOIN partdist.shard_identity si ON si.global_shard_id=g "
-                 "JOIN partdist.partition_map pm ON pm.partition_id=g "
-                 "WHERE p.gid=%s AND pm.primary_node=current_setting('pg_raft.node_id')::integer",
-                 quote_literal_cstr(gid));
-    /* After ownership transfer, promotion closes in-doubt records before it
-     * publishes the route. The fenced former leader must release its native
-     * prepared transaction without proposing more data into the moved group. */
-    if (SPI_execute(q, true, 0) != SPI_OK_SELECT ||
-        SPI_processed > DTX_PENDING_MAX_PAIRS)
-        elog(ERROR, "invalid DTX participant partition set");
-    n = (int) SPI_processed;
-    for (i = 0; i < n; i++)
-        parts[i] = DatumGetObjectId(SPI_getbinval(SPI_tuptable->vals[i],
-                                                SPI_tuptable->tupdesc, 1, &isnull));
-    pfree(q);
-    PopActiveSnapshot();
-    SPI_finish();
-    marker = PartWALBuildVerdictMarker(0, committed ? cts : 0, &len);
-    for (i = 0; i < n; i++)
+    args[0] = CStringGetTextDatum(gid);
+    args[1] = Int64GetDatum((int64) PartDistLocalNodeId());
+    args[2] = BoolGetDatum(committed);
+    if (SPI_connect() != SPI_OK_CONNECT)
+        elog(ERROR, "cannot verify native prepared branch completion");
+    PG_TRY();
     {
-        AppendDtxRecord(parts[i], committed ? DTX_COMMIT : DTX_ABORT,
-                        xid64, coord64, committed ? cts : 0, 0, NULL, 0, native_xid);
-        PartWALAppendMarkerFor(parts[i], native_xid,
-                               committed ? XLOG_XACT_COMMIT : XLOG_XACT_ABORT, marker, len);
-        PartWALNoteTouchedPartition(parts[i]);
+        bool isnull;
+        if (!ActiveSnapshotSet())
+        {
+            PushActiveSnapshot(GetTransactionSnapshot());
+            pushed = true;
+        }
+        if (SPI_execute_with_args(
+                "SELECT partdist.native_prepared_verdict_verified($1,$2,$3)",
+                3, types, args, NULL, false, 1) == SPI_OK_SELECT && SPI_processed == 1)
+        {
+            Datum value = SPI_getbinval(SPI_tuptable->vals[0],
+                                       SPI_tuptable->tupdesc, 1, &isnull);
+            verified = !isnull && DatumGetBool(value);
+        }
     }
-    pfree(marker);
-    PartWALFlush(InvalidXLogRecPtr, false);
+    PG_FINALLY();
+    {
+        if (pushed) PopActiveSnapshot();
+        SPI_finish();
+    }
+    PG_END_TRY();
+    if (!verified)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+            errmsg("native prepared branch lacks a verified durable terminal verdict"),
+            errdetail("The canonical VACU decision, original physical PREPARE and every local shard terminal must agree before native completion."),
+            errhint("Retain this prepared transaction and retry ordinary decision delivery/recovery after its shard replicas catch up.")));
 }
 
 /* Separate from the TSO lease heartbeat: an unavailable participant must never
@@ -730,7 +1039,12 @@ DtxFinishPrepared(const char *gid, bool committed)
 void
 DtxDispatchWorkerMain(Datum arg)
 {
-    pqsignal(SIGTERM, SignalHandlerForShutdownRequest);
+    /* This worker executes SQL and can wait on locks retained by PREPARE.
+     * A loop-only shutdown flag cannot interrupt such a wait, making fast
+     * shutdown wait forever. Use the ordinary database-backend SIGTERM path:
+     * abort only the in-flight delivery transaction; the replicated decision
+     * and durable pending journal remain available for restart/retry. */
+    pqsignal(SIGTERM, die);
     pqsignal(SIGHUP, SignalHandlerForConfigReload);
     BackgroundWorkerUnblockSignals();
     BackgroundWorkerInitializeConnection("postgres", NULL, 0);
@@ -745,23 +1059,36 @@ DtxDispatchWorkerMain(Datum arg)
         }
         PG_TRY();
         {
+            pgstat_report_activity(STATE_RUNNING, "SELECT partdist.dtx_dispatch()");
             StartTransactionCommand();
+            if (LockTimeout <= 0 || LockTimeout > 1000)
+                (void) set_config_option("lock_timeout", "1000", PGC_USERSET,
+                                         PGC_S_SESSION, GUC_ACTION_LOCAL, true, 0, false);
             PushActiveSnapshot(GetTransactionSnapshot());
             SPI_connect();
             (void) SPI_execute("SELECT partdist.dtx_dispatch()", false, 0);
             SPI_finish();
             PopActiveSnapshot();
             CommitTransactionCommand();
+            pgstat_report_activity(STATE_IDLE, NULL);
         }
         PG_CATCH();
         {
+            ErrorData *error;
             MemoryContextSwitchTo(TopMemoryContext);
+            error = CopyErrorData();
             FlushErrorState();
             AbortCurrentTransaction();
+            pgstat_report_activity(STATE_IDLE, NULL);
+            /* Retain the original durable decision for retry, but do not
+             * silently hide an unavailable proof, endpoint or SQL failure. */
+            ereport(LOG, (errmsg("VACU asynchronous decision delivery awaits retry (SQLSTATE %s): %s",
+                                 unpack_sql_state(error->sqlerrcode), error->message)));
+            FreeErrorData(error);
         }
         PG_END_TRY();
         (void) WaitLatch(MyLatch, WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
-                         250L, PG_WAIT_EXTENSION);
+                         1000L, PG_WAIT_EXTENSION);
         ResetLatch(MyLatch);
     }
 }
@@ -772,11 +1099,17 @@ DtxCoordinatorInit(void)
     BranchHook *begin = (BranchHook *) dlsym(RTLD_DEFAULT, "remote_transaction_branch_hook");
     DelegateHook *delegate = (DelegateHook *) dlsym(RTLD_DEFAULT, "remote_transaction_delegate_hook");
     BackgroundWorker worker;
+    void **metadata_rv = find_rendezvous_variable("partdist_metadata_native_commit_v1");
+    *metadata_rv = (void *) metadata_native_commit_allowed;
     DefineCustomBoolVariable("shardpg.first_shard_coordinator",
         "First-arrival shard drives prepare and asynchronous commit.", NULL,
         &shardpg_first_shard_coordinator, true, PGC_SUSET, 0, NULL, NULL, NULL);
     DefineCustomIntVariable("shardpg.prepare_timeout_ms", "Coordinator prepare timeout.", NULL,
         &prepare_timeout_ms, 30000, 100, 600000, PGC_SIGHUP, GUC_UNIT_MS, NULL, NULL, NULL);
+    DefineCustomIntVariable("shardpg.coordinate_timeout_ms",
+        "Outer VACU coordination request budget, including prepare and durable decision completion.",
+        "Does not extend the prepare vote deadline or turn an unknown result into an abort. The effective budget also covers the nested control requests.",
+        &coordinate_timeout_ms, 180000, 1000, 3600000, PGC_SIGHUP, GUC_UNIT_MS, NULL, NULL, NULL);
     if (begin && delegate)
     {
         *begin = router_begin;

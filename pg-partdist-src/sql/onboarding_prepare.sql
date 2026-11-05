@@ -1,7 +1,7 @@
--- Source/upgrade script for the upstream, nonvoting SHARD KEY onboarding
+-- Source/upgrade script for SHARD KEY preparation and initial-voter admission
 -- stages. Install on each node/database with the matching pg_partdist and
 -- pg_raft binaries. This script deliberately leaves protocol version 0: the
--- initial voter, learner promotion, route and cleanup protocols are separate.
+-- learner promotion, route and cleanup protocols must also be complete.
 
 CREATE TABLE IF NOT EXISTS partdist.shardpg_onboarding_operation (
     operation_id uuid PRIMARY KEY DEFAULT pg_catalog.gen_random_uuid(),
@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS partdist.shardpg_onboarding_shard (
     placement_port integer NOT NULL CHECK (placement_port BETWEEN 1 AND 65535),
     stage text NOT NULL DEFAULT 'schema_ready'
         CHECK (stage IN ('schema_ready','allocation_unknown','allocation_projected',
-                        'identity_unknown','bootstrap_unknown','placement_prepared')),
+                        'identity_unknown','bootstrap_unknown','placement_prepared',
+                        'admission_unknown','placement_admitted')),
     outcome text NOT NULL DEFAULT 'pending'
         CHECK (outcome IN ('pending','confirmed','unknown')),
     control_index bigint CHECK (control_index > 0),
@@ -38,6 +39,15 @@ CREATE TABLE IF NOT EXISTS partdist.shardpg_onboarding_shard (
     CHECK (allocation_request <> '00000000-0000-0000-0000-000000000000'::uuid),
     CHECK (placement_host <> '')
 );
+-- Upgrade the extension-owned state constraint without rewriting existing
+-- operation rows. Legacy placement_prepared rows resume at explicit admission.
+ALTER TABLE partdist.shardpg_onboarding_shard
+    DROP CONSTRAINT IF EXISTS shardpg_onboarding_shard_stage_check;
+ALTER TABLE partdist.shardpg_onboarding_shard
+    ADD CONSTRAINT shardpg_onboarding_shard_stage_check
+    CHECK (stage IN ('schema_ready','allocation_unknown','allocation_projected',
+                    'identity_unknown','bootstrap_unknown','placement_prepared',
+                    'admission_unknown','placement_admitted'));
 CREATE INDEX IF NOT EXISTS shardpg_onboarding_shard_operation_idx
     ON partdist.shardpg_onboarding_shard(operation_id,shard_id);
 REVOKE ALL ON partdist.shardpg_onboarding_operation,
@@ -252,6 +262,9 @@ BEGIN
             MESSAGE='onboarding operation belongs to a different durable Raft cluster',
             HINT='Stop the retry and verify cluster identity on every node; never reuse this allocation UUID in a new cluster.';
     END IF;
+    IF op.state IN ('activation_authorized','active') THEN
+        RETURN partdist.shardpg_onboarding_status(p_tbl);
+    END IF;
     SELECT c.relfilenode,n.nspname,c.relname
       INTO v_relfilenode,v_schema,v_table_name
       FROM pg_catalog.pg_class c
@@ -274,7 +287,7 @@ BEGIN
             HINT='Preserve the operation and inspect table, Citus metadata and shard IDs; do not start a new allocation.';
     END IF;
     SELECT * INTO shard FROM partdist.shardpg_onboarding_shard
-      WHERE operation_id=op.operation_id AND stage<>'placement_prepared'
+      WHERE operation_id=op.operation_id AND stage<>'placement_admitted'
       ORDER BY shard_id LIMIT 1 FOR UPDATE;
     IF NOT FOUND THEN
         UPDATE partdist.shardpg_onboarding_operation
@@ -282,7 +295,7 @@ BEGIN
          WHERE operation_id=op.operation_id;
         RETURN pg_catalog.jsonb_build_object('state','awaiting_membership',
             'operation_id',op.operation_id,
-            'reason','all initial placements prepared without voting; learner and final CONFIG protocol remain gated');
+            'reason','all original placements have durable initial-voter admission; requested follower membership and route readiness are still pending');
     END IF;
     IF NOT EXISTS (
         SELECT 1 FROM pg_catalog.pg_dist_shard s
@@ -461,7 +474,7 @@ BEGIN
         v_bootstrap_gid:=NULL;
         v_bootstrap_oid:=NULL;
     END;
-    IF v_doc->>'state' IS DISTINCT FROM 'prepared_nonvoting' OR
+    IF coalesce(v_doc->>'state','') NOT IN ('prepared_nonvoting','initial_admitted') OR
        v_bootstrap_gid IS DISTINCT FROM shard.shard_id OR
        v_bootstrap_oid IS NULL THEN
         UPDATE partdist.shardpg_onboarding_shard
@@ -474,17 +487,50 @@ BEGIN
             'reason',coalesce(v_error,v_raw,'local bootstrap outcome unknown'),
             'hint','Check local RLI, initial baseline, RDL and hardstate; retry this same operation without deleting files.');
     END IF;
+    -- Each node_exec is its own standalone transaction. The initial voter is
+    -- admitted only after the original allocation, local incarnation and empty
+    -- physical baseline have been independently validated and persisted. A lost
+    -- reply is UNKNOWN; retry the same immutable allocation, never reinitialize.
+    v_doc:=NULL;
+    v_error:=NULL;
+    BEGIN
+        v_raw:=partdist.node_exec(shard.placement_node,
+            format('SELECT partdist.pg_raft_group_admit_initial(%s)::text',
+                   shard.shard_id),true);
+        v_doc:=v_raw::jsonb;
+        IF coalesce(v_doc->>'state','') <> 'initial_admitted' OR
+           (v_doc->>'group_id')::bigint IS DISTINCT FROM shard.shard_id OR
+           (v_doc->>'initial_voter')::integer IS DISTINCT FROM shard.placement_node OR
+           (v_doc->>'local_incarnation')::bigint IS DISTINCT FROM 1::bigint THEN
+            RAISE EXCEPTION USING ERRCODE='55000',
+                MESSAGE='initial admission response does not match the original placement identity';
+        END IF;
+    EXCEPTION WHEN OTHERS THEN
+        v_error:=SQLSTATE || ': ' || SQLERRM;
+        v_doc:=NULL;
+    END;
+    IF v_doc IS NULL THEN
+        UPDATE partdist.shardpg_onboarding_shard
+           SET stage='admission_unknown',outcome='unknown',
+               detail=left(coalesce(v_error,'initial voter admission outcome unknown'),400),
+               updated_at=clock_timestamp()
+         WHERE shard_id=shard.shard_id;
+        RETURN pg_catalog.jsonb_build_object('state','admission_unknown',
+            'operation_id',op.operation_id,'shard_id',shard.shard_id,
+            'reason',coalesce(v_error,'initial voter admission outcome unknown'),
+            'hint','Restore target connectivity or repair the reported RLI/baseline/RDL error, then resume this exact operation. Admission may already be durable.');
+    END IF;
     UPDATE partdist.shardpg_onboarding_shard
-       SET stage='placement_prepared',outcome='confirmed',detail=NULL,
+       SET stage='placement_admitted',outcome='confirmed',detail=NULL,
            updated_at=clock_timestamp()
      WHERE shard_id=shard.shard_id;
     UPDATE partdist.shardpg_onboarding_operation
        SET state='partial',updated_at=clock_timestamp()
      WHERE operation_id=op.operation_id;
-    RETURN pg_catalog.jsonb_build_object('state','placement_prepared_nonvoting',
+    RETURN pg_catalog.jsonb_build_object('state','initial_voter_admitted',
         'operation_id',op.operation_id,'shard_id',shard.shard_id,
         'control_index',v_index,
-        'hint','Retry to prepare remaining shards. Member promotion and routing remain gated.');
+        'hint','Resume remaining shards, then complete learner catch-up, voter promotion and route verification. The business write fence remains until those steps are verified.');
 END $fn$;
 REVOKE ALL ON FUNCTION partdist.shardpg_onboarding_resume(regclass) FROM PUBLIC;
 

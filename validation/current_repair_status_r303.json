@@ -1,0 +1,62 @@
+{
+  "checkpoint_commit": "47195c5",
+  "branch": "shardpg-vacu",
+  "goal_complete": false,
+  "deployment_ready": false,
+  "container": "shardpg-complete-repair-20261102",
+  "fixture": "/work/scale-e2e-v8",
+  "latest_runtime_build": "r295 (awaiting original directory recovery r297)",
+  "current_source_changes": [
+    "ordered bounded image-history index, exact header reread, duplicate/gap rejection",
+    "canonical original terminal repair verified at PLSN1166 and repeat no append",
+    "bounded pre-baseline coordinator-free DTX_ABORT classification",
+    "validated pre-baseline committed ABORT_METADATA classification"
+  ],
+  "passed": [
+    "r268 recovery",
+    "r270 original terminal repair and sequential idempotence only",
+    "r273 build/components",
+    "r275 recovery",
+    "r284 build/components",
+    "r286 recovery",
+    "r295 build/components",
+    "r296 normal stop"
+  ],
+  "failed_or_incomplete": [
+    "r270 image proof original filename-order error; reader stopped by r278 after 46 repetitions",
+    "r277 image proof legacy DTX_ABORT",
+    "r287 image proof CTRL_ABORT_METADATA",
+    "r293/r294 diagnostic DSO link failures; no production verifier executed",
+    "r297 recovery in progress",
+    "r298 full image/resume/reconcile queued",
+    "r301 original business/physical/restart queued",
+    "r153 one follower offline real VACU queued",
+    "r154 migration/cleanup/remove51 queued"
+  ],
+  "running_sessions": {
+    "40163": "continue_recovery_r299.py waits then runs r297 and r298",
+    "40265": "continue_closure_r300.py waits r299 then r301, r153, r154"
+  },
+  "archive_verified": {
+    "evidence_r268_r278": {
+      "files": 23,
+      "bytes": 3674583
+    },
+    "evidence_r274_r284": {
+      "files": 29,
+      "bytes": 2565231
+    },
+    "evidence_r285_r296": {
+      "files": 42,
+      "bytes": 2714533
+    }
+  },
+  "do_not_do": [
+    "Do not finalize or claim stage one passed",
+    "Do not reset workspace or delete evidence",
+    "Do not modify other containers or old runtime",
+    "Do not raw-enable replay, manually clear warnings, edit peers or fabricate metadata",
+    "Do not repeat original business INSERT"
+  ],
+  "new_diagnostic_note": "Private DSO approach abandoned because installed internal symbols are local ELF symbols. Use full production builds and restart. Corrected full classifier is built in r295."
+}

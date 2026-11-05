@@ -1,0 +1,6 @@
+错误：失败阶段：switch-replica。远程结果可能已持久化；保留现有副本和请求记录。使用原操作键 move:4:-2147483648:51:47 重试 switch-replica。
+数据库返回错误；请结合下方原始详情及各节点日志检查。
+数据库详情：ERROR:  127.0.0.1:18747 上执行失败：ERROR:  pg_raft: replica verification requires a stable applied source prefix
+CONTEXT:  PL/pgSQL function addr_exec(text,integer,text,boolean) line 10 at RAISE
+PL/pgSQL function node_exec(integer,text,boolean) line 13 at RETURN
+PL/pgSQL function shardpg.switch_replica_move(text) line 93 at assignment

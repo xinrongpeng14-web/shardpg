@@ -167,6 +167,32 @@ bad:
 }
 
 int
+raft_membership_replay_checkpoint(RaftMembershipReplay *r,
+                                  const RaftMembershipConfig *checkpoint,
+                                  uint64_t index, uint64_t term)
+{
+    RaftMembershipReplay tmp;
+    unsigned char a[RAFT_MEMBERSHIP_MAX_BLOB], b[RAFT_MEMBERSHIP_MAX_BLOB];
+    size_t na, nb;
+
+    if (!r || !checkpoint || !index || index > r->commit_index ||
+        index > r->end_index || r->next_index != index + 1 ||
+        term != r->previous_term || r->machine.has_pending ||
+        r->machine.log_commit_index != index ||
+        raft_membership_validate_snapshot_context(checkpoint,
+            &r->machine.committed.identity, index, term) < 0 ||
+        raft_membership_encode_snapshot(checkpoint, a, sizeof(a), &na) < 0 ||
+        raft_membership_encode_snapshot(&r->machine.committed, b, sizeof(b), &nb) < 0 ||
+        na != nb || memcmp(a, b, na))
+    { errno = EILSEQ; return -1; }
+    tmp = *r;
+    if (raft_membership_machine_init(&tmp.machine, checkpoint, index) < 0)
+        return -1;
+    *r = tmp;
+    return 0;
+}
+
+int
 raft_membership_replay_finish(const RaftMembershipReplay *r, RaftMembershipMachine *out)
 {
     if (!r || !out || r->next_index != r->end_index + 1 ||

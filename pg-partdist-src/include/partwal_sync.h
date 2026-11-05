@@ -32,6 +32,10 @@
 #include "storage/lwlock.h"
 #include "partition_wal_writer.h"
 
+/* Preserve scalar abort identity before the earlier LIFO callback clears the
+ * shard xid map and TSO cache. No allocation, catalog access or I/O. */
+extern void PartWALPreserveAbortIdentity(Oid shard, TransactionId sxid, int64 start_ts);
+
 /* ------------------------------------------------------------------ */
 /* Tunables                                                             */
 /* ------------------------------------------------------------------ */
@@ -39,7 +43,7 @@
 /* Ring buffer capacity.  Each slot ~28 bytes; 8192 slots ~224 KB. */
 #define PARTWAL_BUFFER_SLOTS    8192
 
-/* Relfilenode -> partition_id shmem hash capacity */
+/* Complete RelFileLocator -> partition_id shmem hash capacity */
 #define PARTWAL_RELFHASH_SIZE   1024
 
 /* ------------------------------------------------------------------ */
@@ -149,10 +153,10 @@ extern void PartWALInjectCaptureLossForTest(void);
 /* Partition registration                                               */
 /* ------------------------------------------------------------------ */
 
-extern void  PartWALSyncRegister(Oid partition_id, RelFileNumber relfilenode);
+extern void  PartWALSyncRegister(Oid partition_id, const RelFileLocator *locator);
 
-/* 探测 relfilenode 是否已注册（backend 自动注册路径的低成本去重用） */
-extern bool  PartWALSyncIsRegistered(RelFileNumber relfilenode);
+/* Full physical identity probe; file numbers alone are not cluster-unique. */
+extern bool  PartWALSyncIsRegistered(const RelFileLocator *locator);
 
 /*
  * 枚举本节点当前捕获的全部分区 OID（去重）。DDL 之后的 fileset diff 用；
@@ -203,6 +207,13 @@ extern bool  PartWALDivergedRepairDue(int interval_ms);
  */
 extern uint64 PartWALAppendCtrl(Oid partition_id, uint8 opcode,
                                 const char *payload, uint32 payload_len);
+
+/* Internal exclusive-baseline batching. Local durability is retained for
+ * every chunk; its returned PLSN is not quorum confirmation. The caller must
+ * confirm bounded batches and the final tail before emitting BASELINE_END. */
+extern uint64 PartWALAppendBaselineClogUnconfirmed(Oid partition_id, uint8 opcode,
+                                                const char *payload, uint32 payload_len);
+extern void PartWALConfirmBaselineClog(void);
 
 /* ------------------------------------------------------------------ */
 /* Per-backend WAL content capture (for full-body pg_parwal records)   */
@@ -270,6 +281,13 @@ extern void  PartWALInsert(XLogRecPtr end_lsn,
  */
 extern void  PartWALFlush(XLogRecPtr upto_lsn, bool write_marker);
 
+/* PRE_PREPARE's local DATA drain only. Retains touched partitions and captures
+ * every byte in independent ingress before ParWAL sync. It does not acknowledge
+ * a prepare: the caller must append its PREPARE records and then invoke the
+ * ordinary mandatory quorum flush before native EndPrepare or a positive vote.
+ * No session flag or SQL interface can defer a later transaction's replication. */
+extern void  PartWALFlushPrepareData(void);
+
 /*
  * PartWALAbort -- invalidate this backend's pending ring-buffer slots, and —
  * 若本事务的字节已经落进段文件（group commit，或 PRE_COMMIT 之后才失败）——
@@ -308,6 +326,9 @@ extern void PartWALSetBestEffortCtrl(bool on);
 extern int   PartWALSetNoDivergeFrom(int idx);
 extern int   PartWALTouchedCount(void);
 extern void  PartWALNoteTouchedPartition(Oid partition_id);
+/* A metadata-only recovery request still requires normal quorum flushing.
+ * It cannot erase an earlier/later DATA touch or existing divergence evidence. */
+extern void  PartWALNoteMetadataPartition(Oid partition_id);
 
 /* ------------------------------------------------------------------ */
 /* 2PC 事务标记（DTX_2PC_DESIGN.md §3.3 阶段 3）                        */
@@ -355,6 +376,11 @@ extern void  PartWALAppendMarkerForShardXid(Oid partition_id, TransactionId xid,
                                             const char *payload,
                                             uint32 payload_len,
                                             TransactionId shard_xid);
+/* Recovery retains the original physical writer/native-xid identity instead
+ * of relabeling that xid with the successor's node number. */
+extern void PartWALAppendMarkerForOriginShardXid(Oid partition_id, uint64 origin_gxid,
+                                               uint8 op, const char *payload,
+                                               uint32 payload_len, TransactionId shard_xid);
 
 /* ------------------------------------------------------------------ */
 /* WAL range scan (used by DemuxCrashRecovery)                         */

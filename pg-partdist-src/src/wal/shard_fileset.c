@@ -20,6 +20,7 @@
 #include "shard_fileset.h"
 #include "partition_wal.h"
 #include "partwal_sync.h"
+#include "partwal_conflict.h"
 #include "utils/ruleutils.h"		/* T7.25：pg_get_indexdef_string */
 #include "shard_xid.h"	/* 批次 #10：路由层角色切换 */
 #include "shard_replay.h"	/* 批次 #10：路由层角色切换 */
@@ -32,6 +33,7 @@
 #include "catalog/pg_class.h"
 #include "catalog/storage_xlog.h"
 #include "miscadmin.h"
+#include "mb/pg_wchar.h"
 #include "storage/fd.h"
 #include "storage/lmgr.h"
 #include "utils/resowner.h"
@@ -366,9 +368,10 @@ FileSetLogRelationPagesChunked(Oid relid, uint64 *pending)
  * （`RegisterShardFileSet`），否则新主自己后续的写入进不了流。
  * `PartDistRoutePromote` 已经做过一次，这里靠它幂等。
  *
- * 失败不上抛：交接的其余部分（角色、捕获、打标身份）已经完成，广播失败只是让
- * 其余副本晚一点才能跟上（运维动作 = 从新主重新供给）。把 ERROR 抛出去会让
- * 整个 OP_PARTITION_PRIMARY 的 apply 失败，那才是真的坏。
+ * A failed handover must retain the control apply cursor. The caller's apply
+ * subtransaction rolls back SQL state and retries the durable entry. Swallowing
+ * a SPI ERROR here leaves an unusable transaction/SPI stack and could publish
+ * a route before its physical handover is confirmed.
  */
 void
 PartDistEmitFilesetHandover(Oid shard_oid)
@@ -376,6 +379,11 @@ PartDistEmitFilesetHandover(Oid shard_oid)
     ShardFileSet             fs;
     PartWALCtrlFilesetUpdate *payload;
     uint32                   payload_len;
+    void                   **status_rv;
+    int                    (*status_hook)(Oid,const char *,uint32);
+    int                      status;
+    int                      previous_no_diverge;
+    int                      touched_before;
 
     if (!OidIsValid(shard_oid))
         return;
@@ -392,29 +400,39 @@ PartDistEmitFilesetHandover(Oid shard_oid)
     memcpy(PartWALCtrlFilesetRels(payload), fs.rels,
            (size_t) fs.nrels * sizeof(ShardFileSetRel));
 
+    status_rv = find_rendezvous_variable("partdist_partwal_handover_status_v1");
+    status_hook = (int (*)(Oid,const char *,uint32)) *status_rv;
+    if (status_hook == NULL)
+        ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                       errmsg("fileset handover requires matching durable Raft verification support")));
+    status = status_hook(shard_oid,(const char *)payload,payload_len);
+    if (status < 0)
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                       errmsg("fileset handover is awaiting the original durable data prefix"),
+                       errhint("Keep the current replica and retry after Raft catchup; do not emit a replacement handover.")));
+    if (status > 0)
+    {
+        pfree(payload);
+        elog(LOG,"pg_partdist: shard %u reuses its exact committed fileset handover in the current leader epoch",shard_oid);
+        return;
+    }
+    /* This command changes locators only; an unknown quorum response is not
+     * evidence of unreplicated page modifications. Still propagate ERROR and
+     * keep the promoted/read gate closed until the exact RDL is committed. */
+    touched_before=PartWALTouchedCount();
+    previous_no_diverge=PartWALSetNoDivergeFrom(touched_before);
     PG_TRY();
     {
         PartWALAppendCtrl(shard_oid, PARTWAL_CTRL_FILESET_UPDATE,
                           (const char *) payload, payload_len);
-        elog(LOG, "pg_partdist: 分片 %u 升主后广播 fileset 交接（%d 个成员）",
-             shard_oid, fs.nrels);
     }
-    PG_CATCH();
+    PG_FINALLY();
     {
-        ErrorData *ed;
-
-        MemoryContextSwitchTo(TopMemoryContext);
-        ed = CopyErrorData();
-        FlushErrorState();
-        ereport(WARNING,
-                (errmsg("pg_partdist: 分片 %u 的 fileset 交接广播失败：%s",
-                        shard_oid, ed->message),
-                 errdetail("其余副本的 locmap 仍指向旧主的文件号，"
-                           "它们放不了新主的流，也就暂时失去当选资格。"),
-                 errhint("运维动作：从新主重新供给这些副本。")));
-        FreeErrorData(ed);
+        PartWALSetNoDivergeFrom(previous_no_diverge);
     }
     PG_END_TRY();
+    elog(LOG, "pg_partdist: 分片 %u 升主后广播 fileset 交接（%d 个成员）",
+         shard_oid, fs.nrels);
 
     pfree(payload);
 }
@@ -472,6 +490,7 @@ EmitShardDropNotice(Oid shard_oid)
         Oid          new_relids[SHARD_FILESET_MAX_RELS];
 
         if (!LoadShardFileSet(shard_oid, &old_fs) ||          /* 不归本节点维护 */
+            old_fs.nrels < 1 || old_fs.rels[0].loc.dbOid != MyDatabaseId ||
             BuildShardFileSetEx(shard_oid, &new_fs, new_relids) >= 1)   /* 表还在 */
         {
             ReleaseCurrentSubTransaction();
@@ -1332,6 +1351,18 @@ ShardFreezeEmitOne(Oid shard_oid)
     uint32                   payload_len;
     MemoryContext            oldcxt;
     int                      touched_before;
+    void                   **ready_rv;
+    bool                   (*ready_hook)(Oid);
+
+    /* This optional maintenance record must not create physical ingress
+     * while its group is still recovering, nonvoting, or following another
+     * leader. Checking only after AppendCtrl has already synced bytes makes
+     * every read-only recovery transaction manufacture another orphan. The
+     * actual proposal still rechecks authority under its transition lock. */
+    ready_rv = find_rendezvous_variable("partdist_partwal_maintenance_ready");
+    ready_hook = (bool (*)(Oid)) *ready_rv;
+    if (ready_hook != NULL && !ready_hook(shard_oid))
+        return false;
 
     /* 只走 syscache —— 见 BuildShardFreeze 头部关于"提交回调里不许取锁"的说明 */
     n = BuildShardFreeze(shard_oid, cur);
@@ -1682,9 +1713,9 @@ RegisterShardFileSet(const ShardFileSet *fs)
     ssize_t nb;
     int     i;
 
-    /* 1) shmem 反向哈希：fileset 全体成员 relNumber → shard_oid */
+    /* 1) Complete physical locators, including database and tablespace. */
     for (i = 0; i < fs->nrels; i++)
-        PartWALSyncRegister(fs->shard_oid, fs->rels[i].loc.relNumber);
+        PartWALSyncRegister(fs->shard_oid, &fs->rels[i].loc);
 
     /* 2) 原子持久化（tmp + fsync + rename），bgworker 启动时重建注册用 */
     InitPartitionWALDirectory(fs->shard_oid);
@@ -1929,7 +1960,7 @@ LoadAllShardFileSets(void)
             continue;
 
         for (i = 0; i < fs.nrels; i++)
-            PartWALSyncRegister(shard_oid, fs.rels[i].loc.relNumber);
+            PartWALSyncRegister(shard_oid, &fs.rels[i].loc);
 
         ereport(DEBUG1,
                 (errmsg("pg_partdist: 从持久化 fileset 重建 shard %u 的 "
@@ -2533,8 +2564,9 @@ partdist_provision_shard_replica(PG_FUNCTION_ARGS)
  *   - 本节点已不是该组 leader ⇒ 'not_leader'，工作者退出（后来的主会拉起它自己的）；
  *   - 旧主已有 armed 回放槽位（它本来就是由副本升上去的，交接后照常是副本）⇒
  *     'not_needed'，什么都不做；
- *   - 否则调 provision_shard_replica(gsid, 旧主) —— 截断它本地文件、按新主的基线重建、
- *     配 locmap、arm，正是 R-P4-15 提示里要人手做的那件事。
+ *   - 若已有持久基线与完整历史，调用 pg_raft_group_resume_verified_replay 校验后恢复
+ *     回放；保留原检查点、映射和分叉标记，再由下一轮检查追平及标记归档。
+ *   - 基线或历史无法证明时保留原副本，报告具体恢复失败；不得直接截空投票成员。
  *
  * ★ 为什么不挂在 pg_raft 的 TopologyMonitor 周期自连上：那条路用**阻塞** PQexec，
  *   跑在同一个 BGW 循环里、与 pg_raft_consensus_tick 串行；一次供给要发整片物理基线，
@@ -2543,6 +2575,9 @@ partdist_provision_shard_replica(PG_FUNCTION_ARGS)
  * ★ 为什么不在 apply 里当场做：apply 跑在控制面条目的应用路径上，长操作会拖住控制面。
  */
 bool        partdist_auto_reprovision_demoted = true;   /* GUC，见 pg_partdist.c */
+#ifdef SHARDPG_FAULT_TESTING
+int         shardpg_test_reprovision_pause_ms = 0;
+#endif
 
 typedef struct ReprovisionArgs
 {
@@ -2570,22 +2605,104 @@ reprovision_held(int64 gsid)
     return prov_query_text(sql) != NULL;
 }
 
+/* Read exactly one complete SQL reply. A partial result, disconnect or
+ * timeout is UNKNOWN, including after warning archival has become durable.
+ * The caller always closes this dedicated connection before retrying. */
+static PGresult *
+reprovision_query(PGconn *conn, const char *sql, int timeout_ms)
+{
+    PGresult *volatile reply = NULL;
+    TimestampTz started = GetCurrentTimestamp();
+    bool complete = false;
+
+    PG_TRY();
+    {
+        if (PQstatus(conn) == CONNECTION_OK && PQtransactionStatus(conn) == PQTRANS_IDLE &&
+            PQsetnonblocking(conn, 1) == 0 && PQsendQuery(conn, sql))
+        {
+            for (;;)
+            {
+                int flush = PQflush(conn);
+
+                CHECK_FOR_INTERRUPTS();
+                if (flush < 0 || !PQconsumeInput(conn) ||
+                    TimestampDifferenceExceeds(started, GetCurrentTimestamp(), timeout_ms))
+                    break;
+                if (flush == 0 && !PQisBusy(conn))
+                {
+                    PGresult *next = PQgetResult(conn);
+
+                    if (next == NULL)
+                    {
+                        complete = reply != NULL && PQstatus(conn) == CONNECTION_OK &&
+                                   PQtransactionStatus(conn) == PQTRANS_IDLE;
+                        break;
+                    }
+                    if (reply != NULL || (PQresultStatus(next) != PGRES_TUPLES_OK &&
+                                          PQresultStatus(next) != PGRES_FATAL_ERROR))
+                    {
+                        PQclear(next);
+                        break;
+                    }
+                    reply = next;
+                    continue;
+                }
+                (void) WaitLatchOrSocket(MyLatch,
+                    WL_LATCH_SET | WL_SOCKET_READABLE | (flush ? WL_SOCKET_WRITEABLE : 0) |
+                    WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
+                    PQsocket(conn), 50L, PG_WAIT_EXTENSION);
+                ResetLatch(MyLatch);
+            }
+        }
+    }
+    PG_CATCH();
+    {
+        if (reply) PQclear(reply);
+        PQfinish(conn);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    if (!complete)
+    {
+        if (reply) PQclear(reply);
+        return NULL;
+    }
+    return reply;
+}
+
+/* A failed transaction's old warning is not proof that its replica must be
+ * overwritten. Only this exact legacy reason can use full retained-image
+ * reconciliation; other reasons require their explicit recovery procedure. */
+static bool
+reprovision_handover_warning(const char *warning)
+{
+    const char *reason = warning ? strchr(warning, '|') : NULL;
+
+    return reason != NULL && !strcmp(reason + 1,
+        "复制挂钩失败：本事务已中止，但 leader 侧的物理截断不随回滚撤销，副本可能已分叉（§13 约束 13）");
+}
+
 /*
- * 检查一个成员：有 armed 回放槽位 ⇒ "not_needed"；连不上 / 查不到 ⇒ "retry: …"；
- * 否则 provision_shard_replica 替它重供 ⇒ "done: …"。返回调用方上下文里的串。
- * 调用前本节点须已确认是该组 leader（provision 自己也会再查一遍）。
+ * Check an established voter through its committed identity. A disabled
+ * existing replica may resume only through the complete retained-history
+ * recovery proof. An absent/unverifiable baseline is not permission to
+ * truncate and reprovision a voting member. Return retry after resuming so
+ * the next observation runs after the worker has had a chance to catch up.
  */
 static char *
 reprovision_check_one(int64 gsid, int32 target, MemoryContext caller_cxt)
 {
-    char        sql[512];
+    char        sql[1536];
     char       *host = NULL;
+    char       *identity = NULL;
+    char       *membership;
+    char       *warning = NULL;
     char       *portstr;
-    char        conninfo[256];
+    char        conninfo[512];
     char        armed[16] = "";
+    bool        replay_enabled = false;
     PGconn     *conn;
     PGresult   *res;
-    Datum       prov;
 
     if (SPI_connect() != SPI_OK_CONNECT)
         return MemoryContextStrdup(caller_cxt, "retry: SPI_connect 失败");
@@ -2597,12 +2714,22 @@ reprovision_check_one(int64 gsid, int32 target, MemoryContext caller_cxt)
      * 导出）时不据此下结论，照旧往下查。
      */
     snprintf(sql, sizeof(sql),
-             "SELECT CASE WHEN cardinality(members) > 0 AND NOT (%d = ANY (members)) THEN 'not_member' END "
-             "FROM partdist.raft_group WHERE group_id = %lld", target, (long long) gsid);
-    if (prov_query_text(sql) != NULL)
+             "SELECT CASE WHEN j->>'phase'='stable' AND j->>'role'='leader' "
+             "THEN CASE WHEN j->'committed_voters' @> to_jsonb(ARRAY[%d]) "
+             "THEN 'voter' ELSE 'not_member' END ELSE 'unknown' END "
+             "FROM (SELECT partdist.pg_raft_membership_status(%lld) j) s",
+             target, (long long) gsid);
+    membership = prov_query_text(sql);
+    if (membership != NULL && !strcmp(membership, "not_member"))
     {
         SPI_finish();
         return psprintf("not_needed(%d 已不是本组成员)", target);
+    }
+    if (membership == NULL || strcmp(membership, "voter"))
+    {
+        SPI_finish();
+        return psprintf("retry: group %lld has no stable current leader configuration",
+                        (long long) gsid);
     }
     if (reprovision_held(gsid))
     {
@@ -2615,15 +2742,24 @@ reprovision_check_one(int64 gsid, int32 target, MemoryContext caller_cxt)
     host = prov_query_text(sql);
     if (host != NULL)
         host = MemoryContextStrdup(caller_cxt, host);
+    snprintf(sql, sizeof(sql),
+             "SELECT CASE WHEN j->>'state'='active' THEN jsonb_build_object("
+             "'cluster_uuid',j->>'cluster_uuid','node_id',(j->>'node_id')::integer,"
+             "'system_identifier',j->>'system_identifier','incarnation',j->>'incarnation')::text END "
+             "FROM (SELECT partdist.pg_raft_registered_node_identity(%d) j) s", target);
+    identity = prov_query_text(sql);
+    if (identity != NULL)
+        identity = MemoryContextStrdup(caller_cxt, identity);
     SPI_finish();
-    if (host == NULL)
-        return psprintf("retry: node_map 里没有节点 %d", target);
+    if (host == NULL || identity == NULL)
+        return psprintf("retry: node %d lacks an active address and committed identity", target);
 
     portstr = strchr(host, ':');
     if (portstr != NULL)
         *portstr++ = '\0';
     snprintf(conninfo, sizeof(conninfo),
              "host=%s port=%s dbname=postgres user=postgres connect_timeout=5 "
+             "options='-c statement_timeout=240000 -c lock_timeout=2000' "
              "application_name=pg_partdist_reprovision",
              host, portstr ? portstr : "5432");
 
@@ -2636,6 +2772,19 @@ reprovision_check_one(int64 gsid, int32 target, MemoryContext caller_cxt)
         PQfinish(conn);
         return msg;
     }
+    snprintf(sql, sizeof(sql),
+             "SELECT coalesce(j->>'state'='active' AND j @> %s::jsonb,false)::text "
+             "FROM (SELECT partdist.pg_raft_node_identity_status() j) s",
+             quote_literal_cstr(identity));
+    res = reprovision_query(conn, sql, 30000);
+    if (res == NULL || PQresultStatus(res) != PGRES_TUPLES_OK || PQntuples(res) != 1 ||
+        PQnfields(res) != 1 || PQgetisnull(res, 0, 0) || strcmp(PQgetvalue(res, 0, 0), "true"))
+    {
+        if (res) PQclear(res);
+        PQfinish(conn);
+        return psprintf("retry: node %d identity could not be confirmed; replica retained", target);
+    }
+    PQclear(res);
     /*
      * ★ P7-N72（2026-10-05）：还要不带分叉标记。标记打在**当时的 leader** 上（复制挂钩失败、
      * 本地堆有没进流的物理改动）；它一旦被取代、降为 follower，本地堆就和新主的流对不上，
@@ -2657,11 +2806,19 @@ reprovision_check_one(int64 gsid, int32 target, MemoryContext caller_cxt)
              "                         OR NOT partdist.shard_local_copy_broken(shard)) "
              "                    AND partdist.shard_divergence(shard) IS NULL "
              "                 FROM partdist.replay_status() "
-             "WHERE shard = partdist.local_partition_for_shard(%lld)), false)::text",
-             (long long) gsid);
-    res = PQexec(conn, sql);
-    if (PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) == 1)
+             "WHERE shard = partdist.local_partition_for_shard(%lld)), false)::text, "
+             "partdist.shard_divergence(partdist.local_partition_for_shard(%lld)), "
+             "coalesce((SELECT armed FROM partdist.replay_status() "
+             "WHERE shard=partdist.local_partition_for_shard(%lld)),false)::text",
+             (long long) gsid, (long long) gsid, (long long) gsid);
+    res = reprovision_query(conn, sql, 30000);
+    if (res && PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) == 1 &&
+        PQnfields(res) == 3 && !PQgetisnull(res, 0, 0) && !PQgetisnull(res, 0, 2))
+    {
         strlcpy(armed, PQgetvalue(res, 0, 0), sizeof(armed));
+        if (!PQgetisnull(res, 0, 1)) warning = pstrdup(PQgetvalue(res, 0, 1));
+        replay_enabled = !strcmp(PQgetvalue(res, 0, 2), "true");
+    }
     else
     {
         char   *msg = psprintf("retry: 查节点 %d 的回放槽位失败: %s", target, PQerrorMessage(conn));
@@ -2671,40 +2828,86 @@ reprovision_check_one(int64 gsid, int32 target, MemoryContext caller_cxt)
         return msg;
     }
     PQclear(res);
+    if (!replay_enabled && (warning == NULL || reprovision_handover_warning(warning)))
+    {
+        char query[192];
+        bool resumed;
+
+        /* This endpoint rechecks the target's own current membership,
+         * incarnation, FULL/END receipt, committed RDL/ParWAL and physical
+         * images before publishing the durable enable instruction. It does
+         * not reset a checkpoint, clear a warning or grant cleanup rights.
+         * A lost reply is UNKNOWN; retry observes the existing slot first. */
+        snprintf(query, sizeof(query),
+                 "SELECT partdist.pg_raft_group_resume_verified_replay(%lld)->>'state'",
+                 (long long) gsid);
+        res = reprovision_query(conn, query, 240000);
+        resumed = res && PQresultStatus(res) == PGRES_TUPLES_OK &&
+                  PQntuples(res) == 1 && PQnfields(res) == 1 && !PQgetisnull(res, 0, 0) &&
+                  (!strcmp(PQgetvalue(res, 0, 0), "replay_resumed_verified_images") ||
+                   !strcmp(PQgetvalue(res, 0, 0), "replay_already_enabled"));
+        if (!resumed)
+        {
+            char *why = res ? pstrdup(PQresultErrorMessage(res)) :
+                             pstrdup("reply missing or timed out; outcome unknown");
+            char *msg = psprintf("retry: node %d verified replay resume unconfirmed: %.600s; "
+                                "preserve original baseline, checkpoint and warning", target, why);
+            if (res) PQclear(res);
+            PQfinish(conn);
+            return msg;
+        }
+        PQclear(res);
+        PQfinish(conn);
+        return psprintf("retry: node %d verified replay enabled; observe catch-up and warning reconciliation on the next attempt", target);
+    }
+    if (reprovision_handover_warning(warning))
+    {
+        char query[192];
+        bool reconciled;
+
+        snprintf(query, sizeof(query),
+                 "SELECT partdist.pg_raft_group_reconcile_handover_warning(%lld)->>'state'",
+                 (long long) gsid);
+        res = reprovision_query(conn, query, 240000);
+        reconciled = res && PQresultStatus(res) == PGRES_TUPLES_OK &&
+                     PQntuples(res) == 1 && PQnfields(res) == 1 && !PQgetisnull(res, 0, 0) &&
+                     (!strcmp(PQgetvalue(res, 0, 0), "warning_reconciled") ||
+                      !strcmp(PQgetvalue(res, 0, 0), "no_warning"));
+        if (!reconciled)
+        {
+            char *why = res ? pstrdup(PQresultErrorMessage(res)) :
+                             pstrdup("reply missing or timed out; outcome unknown");
+            char *msg = psprintf("retry: node %d retained-image reconciliation unconfirmed: %.600s; "
+                                "preserve original warning and replicas", target, why);
+            if (res) PQclear(res);
+            PQfinish(conn);
+            return msg;
+        }
+        PQclear(res);
+        /* The proof archives only this warning. It does not imply that a
+         * replay slot is armed or that every other health check now passes. */
+        res = reprovision_query(conn, sql, 30000);
+        if (res && PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) == 1 &&
+            PQnfields(res) == 3 && !PQgetisnull(res, 0, 0) &&
+            !strcmp(PQgetvalue(res, 0, 0), "true") && PQgetisnull(res, 0, 1))
+        {
+            PQclear(res);
+            PQfinish(conn);
+            return psprintf("not_needed(%d: retained log images and current voters verified; original warning archived)", target);
+        }
+        if (res) PQclear(res);
+        PQfinish(conn);
+        return psprintf("retry: node %d reconciliation completed but replay health remains unconfirmed", target);
+    }
     PQfinish(conn);
 
     if (strcmp(armed, "true") == 0)
         return psprintf("not_needed(%d)", target);
 
-    /*
-     * ★ 2026-10-12：除目标以外凑不齐多数派就先不重供，回 retry（归队工作者 15 s 后再来）。
-     * 基线条目要靠"除目标以外"的成员拿多数派（目标正被截空重建）；凑不齐还硬发，基线提案一直
-     * 拿不到票、期间独占该组复制认领位，用户写入全部排队到超时
-     * （实测 commit_survives_failover_p7n35：4 成员组一台宕机一台被锁，写入卡 60 s）。
-     * pg_raft 还没有这个函数（老版本 SQL）时照旧放行。
-     */
-    if (SPI_connect() == SPI_OK_CONNECT)
-    {
-        char   *q;
-
-        snprintf(sql, sizeof(sql),
-                 "SELECT CASE WHEN to_regprocedure('partdist.pg_raft_group_quorum_alive_excl(bigint,integer)') IS NULL "
-                 "THEN 'true' ELSE partdist.pg_raft_group_quorum_alive_excl(%lld, %d)::text END",
-                 (long long) gsid, target);
-        q = prov_query_text(sql);
-        q = (q != NULL) ? MemoryContextStrdup(caller_cxt, q) : NULL;
-        SPI_finish();
-        if (q != NULL && strcmp(q, "false") == 0)
-            return psprintf("retry: 除节点 %d 以外存活成员不足多数派，暂不重供（否则基线拿不到票、占着复制认领位挡写入）",
-                            target);
-    }
-
-    ereport(LOG,
-            (errmsg("pg_partdist: 分片 %lld 的成员节点 %d 没有可用回放槽位（未 armed 或回放 failed），"
-                    "自动重供物理基线让它归队（P7-N25/N32）", (long long) gsid, target)));
-    prov = DirectFunctionCall2(partdist_provision_shard_replica,
-                               Int64GetDatum(gsid), Int32GetDatum(target));
-    return psprintf("done(%d): %s", target, text_to_cstring(DatumGetTextPP(prov)));
+    return psprintf("retry: node %d existing voter recovery is not verified (enabled=%s, warning=%s); "
+                    "inspect replay_status and pg_raft_group_local_recovery_status, preserve history, "
+                    "and use the membership-controlled replica replacement if its retained baseline cannot recover",
+                    target, replay_enabled ? "true" : "false", warning ? "present" : "absent");
 }
 
 PG_FUNCTION_INFO_V1(partdist_reprovision_demoted);
@@ -2720,11 +2923,39 @@ partdist_reprovision_demoted(PG_FUNCTION_ARGS)
     StringInfoData  out;
     bool            any_retry = false;
     int             me = -1;
+    LOCKTAG         repair_lock;
 
     if (!superuser())
         ereport(ERROR,
                 (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
                  errmsg("reprovision_demoted() 限超级用户")));
+
+    /* A sweep can enqueue both target=0 and individual targets for the same
+     * group. They all validate/repair the SAME source before touching a peer.
+     * Running them concurrently multiplies full-history scans and may race
+     * two baseline preparations. Serialize the complete attempt, including
+     * target=0, with a transaction-owned, nonblocking group lock. PostgreSQL
+     * releases it on every commit, error, cancellation and backend exit.
+     * This is scheduling only: the existing identity, term, physical proof,
+     * quorum and baseline guards below remain authoritative. */
+    if (gsid <= 0 || IsTransactionBlock() || IsSubTransaction())
+        ereport(ERROR,
+                (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                 errmsg("reprovision_demoted requires a positive group and standalone autocommit")));
+    SET_LOCKTAG_ADVISORY(repair_lock, MyDatabaseId,
+                        (uint32) ((uint64) gsid >> 32), (uint32) gsid, 0x5352);
+    if (LockAcquire(&repair_lock, ExclusiveLock, false, true) == LOCKACQUIRE_NOT_AVAIL)
+        PG_RETURN_TEXT_P(cstring_to_text("retry: another recovery attempt is active for this group; preserve the original request"));
+#ifdef SHARDPG_FAULT_TESTING
+    {
+        int remaining=shardpg_test_reprovision_pause_ms;
+        while(remaining>0)
+        {
+            int step=Min(remaining,10);
+            CHECK_FOR_INTERRUPTS();pg_usleep(step*1000L);remaining-=step;
+        }
+    }
+#endif
 
     if (SPI_connect() != SPI_OK_CONNECT)
         ereport(ERROR, (errmsg("reprovision_demoted: SPI_connect 失败")));
@@ -2752,6 +2983,33 @@ partdist_reprovision_demoted(PG_FUNCTION_ARGS)
         {
             SPI_finish();
             PG_RETURN_TEXT_P(cstring_to_text("not_leader（raft leader 但不是在册主）"));
+        }
+        /* Restart/election can make the replica carrying the warning the
+         * current leader. A peer-only sweep would then leave this warning
+         * forever while every peer already looks healthy. Use the SAME
+         * complete immutable-history and physical-image proof locally, before
+         * doing anything to another replica. The statement has made no SQL
+         * writes; reconciliation enforces its standalone/idle/identity gates.
+         * End this attempt after archival so the next one starts without the
+         * relation-lock XID allocated by the physical proof. */
+        if (reprovision_handover_warning(ShardDivergedReason((Oid) strtoul(lo, NULL, 10))))
+        {
+            char *state;
+
+            snprintf(sql, sizeof(sql),
+                     "SELECT partdist.pg_raft_group_repair_abort_metadata(%lld)->>'state'",
+                     (long long) gsid);
+            state = prov_query_text(sql);
+            if (state && !strcmp(state,"abort_metadata_repair_replicated_verify_on_retry"))
+            {
+                SPI_finish();
+                PG_RETURN_TEXT_P(cstring_to_text("retry: abort metadata repair replicated; original warning retained until full replica verification"));
+            }
+            if (state == NULL || (strcmp(state, "warning_reconciled") && strcmp(state, "no_warning")))
+                ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                                errmsg("local retained-image reconciliation remains unconfirmed")));
+            SPI_finish();
+            PG_RETURN_TEXT_P(cstring_to_text("retry: local retained-image proof completed; verify original peers on the next attempt"));
         }
     }
     /*
@@ -2890,6 +3148,35 @@ partdist_reprovision_sweep(PG_FUNCTION_ARGS)
           "                    WHERE h.group_id = s.group_id AND h.until > now()) "
         : "";
     initStringInfo(&sweep_sql);
+    /* A warning may stay on the elected leader itself, including a restart
+     * that does not change routing. Such a group has no unhealthy remote
+     * target to trigger the old sweep. Queue its ordinary recovery worker;
+     * that worker must prove and archive the local warning before peers. */
+    appendStringInfo(&sweep_sql,
+            "SELECT s.group_id,partdist.local_partition_for_shard(s.group_id)::text "
+            "FROM partdist.pg_raft_group_status() s "
+            "WHERE s.group_id>0 AND s.state='leader' %s ORDER BY s.group_id", hold_filter);
+    if (SPI_execute(sweep_sql.data, true, 0) == SPI_OK_SELECT)
+    {
+        uint64 row;
+
+        for (row = 0; row < SPI_processed; row++)
+        {
+            char *group = SPI_getvalue(SPI_tuptable->vals[row], SPI_tuptable->tupdesc, 1);
+            char *oid = SPI_getvalue(SPI_tuptable->vals[row], SPI_tuptable->tupdesc, 2);
+            Oid local = oid ? (Oid) strtoul(oid, NULL, 10) : InvalidOid;
+
+            if (group != NULL && OidIsValid(local) && ShardPromotedMarkRead(local) &&
+                reprovision_handover_warning(ShardDivergedReason(local)))
+            {
+                PartDistLaunchReprovision(strtoll(group, NULL, 10), 0);
+                launched++;
+            }
+        }
+    }
+    /* A local warning can require explicit baseline recovery. It must not
+     * suppress inspection of every other group's remote replicas forever. */
+    resetStringInfo(&sweep_sql);
     appendStringInfo(&sweep_sql,
             "SELECT s.group_id, m.node_id, n.hostname, n.port::text, "
             "       partdist.local_partition_for_shard(s.group_id)::text "
@@ -2944,7 +3231,7 @@ partdist_reprovision_sweep(PG_FUNCTION_ARGS)
     {
         int             j = i;
         StringInfoData  q;
-        char            conninfo[256];
+        char            conninfo[384];
         PGconn         *conn;
         PGresult       *res;
 
@@ -2968,13 +3255,14 @@ partdist_reprovision_sweep(PG_FUNCTION_ARGS)
 
         snprintf(conninfo, sizeof(conninfo),
                  "host=%s port=%s dbname=postgres user=postgres connect_timeout=5 "
+                 "options='-c statement_timeout=30000 -c lock_timeout=2000' "
                  "application_name=pg_partdist_reprovision_sweep",
                  hosts[i], ports[i]);
         conn = PQconnectdb(conninfo);
         if (PQstatus(conn) == CONNECTION_OK)
         {
-            res = PQexec(conn, q.data);
-            if (PQresultStatus(res) == PGRES_TUPLES_OK)
+            res = reprovision_query(conn, q.data, 30000);
+            if (res && PQresultStatus(res) == PGRES_TUPLES_OK && PQnfields(res) == 1)
             {
                 int r;
 
@@ -3077,9 +3365,13 @@ reprovision_one(ReprovisionArgs a)
      * 之后每 15 s 重试，最多约 5 分钟 —— 旧主可能正是因为崩溃才被换下，
      * 要等它重启回来（[10] 崩溃恢复就是这种）。
      */
-    for (attempt = 0; attempt < 21; attempt++)
+    /* One bounded attempt per queued job. The maintenance sweep rediscovers
+     * unresolved work, including local warnings. Holding a worker through
+     * 21 long scans of an unsupported history starved unrelated replicas;
+     * timeout/unknown remains unresolved, never permission to reinitialize. */
+    for (attempt = 0; attempt < 1; attempt++)
     {
-        char        conninfo[160];
+        char        conninfo[256];
         char        qry[128];
         PGconn     *conn;
         PGresult   *res;
@@ -3092,7 +3384,8 @@ reprovision_one(ReprovisionArgs a)
 
         snprintf(conninfo, sizeof(conninfo),
                  "host=127.0.0.1 port=%d dbname=postgres user=postgres "
-                 "connect_timeout=5 application_name=pg_partdist_reprovision",
+                 "connect_timeout=5 options='-c statement_timeout=240000 -c lock_timeout=2000' "
+                 "application_name=pg_partdist_reprovision",
                  PostPortNumber);
         conn = PQconnectdb(conninfo);
         if (PQstatus(conn) != CONNECTION_OK)
@@ -3104,8 +3397,9 @@ reprovision_one(ReprovisionArgs a)
         }
         snprintf(qry, sizeof(qry), "SELECT partdist.reprovision_demoted(%lld, %d)",
                  (long long) a.gsid, a.target);
-        res = PQexec(conn, qry);
-        if (PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) == 1)
+        res = reprovision_query(conn, qry, 245000);
+        if (res && PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) == 1 &&
+            PQnfields(res) == 1 && !PQgetisnull(res, 0, 0))
         {
             const char *v = PQgetvalue(res, 0, 0);
 
@@ -3154,7 +3448,7 @@ PartDistLaunchReprovision(int64 gsid, int32 target)
             ereport(WARNING,
                     (errmsg("pg_partdist: 自动归队等待队列已满，分片 %lld → 节点 %d 的请求丢弃",
                             (long long) gsid, target),
-                     errhint("在当前主上手工执行 SELECT partdist.provision_shard_replica(%lld, %d)。",
+                     errhint("在当前主上重试 SELECT partdist.reprovision_demoted(%lld, %d)，保留原副本与恢复记录。",
                              (long long) gsid, target)));
         return;
     }
@@ -3184,13 +3478,13 @@ PartDistLaunchReprovision(int64 gsid, int32 target)
             ereport(WARNING,
                     (errmsg("pg_partdist: 拉不起自动归队工作者（分片 %lld → 节点 %d），"
                             "后台工作者槽位已满且等待队列已满", (long long) gsid, target),
-                     errhint("在当前主上手工执行 SELECT partdist.provision_shard_replica(%lld, %d)。",
+                     errhint("在当前主上重试 SELECT partdist.reprovision_demoted(%lld, %d)，保留原副本与恢复记录。",
                              (long long) gsid, target)));
     }
     else
         ereport(LOG,
                 (errmsg("pg_partdist: 已拉起自动归队工作者：分片 %lld（%s；没有 armed 回放槽位的成员"
-                        "重供基线，P7-N25）", (long long) gsid,
+                        "经持久历史与物理基线校验后恢复回放）", (long long) gsid,
                         target > 0 ? psprintf("节点 %d", target) : "逐个检查全部从副本")));
 }
 
@@ -3225,8 +3519,8 @@ shard_diverged_path(char *path, size_t len, Oid shard_oid)
              DataDir, PARTITION_WAL_DIR, shard_oid, SHARD_DIVERGED_FILENAME);
 }
 
-void
-ShardMarkDiverged(Oid shard_oid, const char *reason)
+static void
+ShardMarkDivergedUnlocked(Oid shard_oid, const char *reason)
 {
     char    path[MAXPGPATH];
     char    buf[512];
@@ -3240,6 +3534,19 @@ ShardMarkDiverged(Oid shard_oid, const char *reason)
     n = snprintf(buf, sizeof(buf), "%s|%s\n",
                  timestamptz_to_str(GetCurrentTimestamp()),
                  reason ? reason : "(无)");
+    /* snprintf returns the required length, not the bytes stored. A long
+     * error detail used to make write() read beyond this stack buffer. Keep
+     * the legacy bounded marker, including a complete character and newline.
+     * This bounds diagnostic bytes only; it does not repair the separate
+     * capture-intent / marker-durability protocol. */
+    if (n < 0)
+        ereport(ERROR, (errmsg("pg_partdist: cannot format shard divergence marker")));
+    if (n >= (int) sizeof(buf))
+    {
+        n = pg_mbcliplen(buf, strlen(buf), sizeof(buf) - 2);
+        buf[n++] = '\n';
+        buf[n] = '\0';
+    }
 
     fd = OpenTransientFile(path, O_CREAT | O_WRONLY | O_TRUNC | PG_BINARY);
     if (fd < 0)
@@ -3258,6 +3565,17 @@ ShardMarkDiverged(Oid shard_oid, const char *reason)
 
     /* T7.27：通知心跳工作者有新标记待自动修复 */
     PartWALNoteDivergedPending();
+}
+
+void
+ShardMarkDiverged(Oid shard_oid, const char *reason)
+{
+    if (!OidIsValid(shard_oid)) return;
+    /* The same lock protects proof-bearing warning archival. A new warning
+     * cannot be mistaken for the one that was independently reconciled. */
+    PartWALConflictReplayLock(shard_oid,true);
+    PG_TRY(); { ShardMarkDivergedUnlocked(shard_oid,reason); }
+    PG_FINALLY(); { PartWALConflictReplayUnlock(shard_oid,true); } PG_END_TRY();
 }
 
 /* 返回标记内容（palloc），没有标记返回 NULL */
@@ -3731,9 +4049,6 @@ PartDistRoutePromoteEx(Oid shard_oid, bool emit_handover)
              shard_oid);
     }
 
-    /* ① 角色 */
-    ShardReplicaSetPromoted(shard_oid, true);
-
     /* ② 捕获 */
     if (BuildShardFileSet(shard_oid, &fs) > 0)
         RegisterShardFileSet(&fs);
@@ -3781,6 +4096,10 @@ PartDistRoutePromoteEx(Oid shard_oid, bool emit_handover)
     else
         elog(LOG, "pg_partdist: 分片 %u 首次登记为主、本节点即 fileset 源头，"
              "副本已按本节点文件号配对，跳过交接广播", shard_oid);
+
+    /* Publish the promoted role only after capture/MVCC and the required
+     * durable handover succeed. An ERROR leaves the read gate closed. */
+    ShardReplicaSetPromoted(shard_oid, true);
 }
 
 /*
@@ -3803,7 +4122,7 @@ partdist_route_status(PG_FUNCTION_ARGS)
 
     nrel = BuildShardFileSet(shard, &fs);
     if (nrel > 0)
-        captured = PartWALSyncIsRegistered(fs.rels[0].loc.relNumber);
+        captured = PartWALSyncIsRegistered(&fs.rels[0].loc);
 
     appendStringInfo(&s, "role=%s captured=%s members=%d xid_watermark=%u",
                      ShardPromotedMarkRead(shard) ? "promoted" : "replica_or_plain",

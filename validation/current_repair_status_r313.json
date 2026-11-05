@@ -1,0 +1,159 @@
+{
+  "checkpoint_commit": "47195c5",
+  "branch": "shardpg-vacu",
+  "goal_complete": false,
+  "deployment_ready": false,
+  "container": "shardpg-complete-repair-20261102",
+  "fixture": "/work/scale-e2e-v8",
+  "runtime": "r357 C, r359+r365 original-directory recovery PASS, r370 exact branch locator SQL installed",
+  "source_after_runtime": "Runtime remains r357 C + r370 SQL. CLI numeric new-directory timing inherited (unit/probe PASS; fresh63 pending). New shard_fileset.c divergence-marker snprintf bounds fix is source-only, not built/installed/tested; full warning durability remains unresolved.",
+  "passed": [
+    "r297 original-directory restart",
+    "r298 all-three actual retained full images through1169",
+    "r298 original terminal idempotence at1166",
+    "r298 corrupt observation refusal preservesdisabledcheckpoint1112",
+    "r298 verified resume preservedcheckpoint/warning; duplicate alreadyenabled",
+    "r304 actual follower recovery through1169 without manual mutation",
+    "r305 build",
+    "r306 normal stop",
+    "r314 build only",
+    "r307 exact original identities/configuration/committed prefixes, pending0 and service recovery",
+    "r308 three actual images through1171; actual local recovery on now-leader51",
+    "r308 node47 warning proof archived; automatic normal recovery later archived51",
+    "r320 all three warning archives and actual 3-voter g13 verification at commit1467/PLSN1171",
+    "r324 legacy and current proof archives copied and SHA256 verified",
+    "r311 both 3-voter physical proofs before READ",
+    "r326 build only",
+    "r331 both extensions build; r332 all five normal stop",
+    "r333 identities/configurations/committed prefix retained; 143361 and 143362 ABORT verified; pending0 and service ready",
+    "r318 same-group contention 55P03, other-group permitted, cancel/terminate releases lock, exact repair idempotent; explicit BEGIN rejected",
+    "r336 actual batch scheduling component tests (not cluster durability proof)",
+    "r337 PASS: original data checksums via real VACU reads before/after normal node3 restart; original log prefix retained; all three physical replicas verified again",
+    "r340 both actual C heartbeat deadline and full-prefix component tests PASS (not a real-cluster durability proof)",
+    "r342 raft build PASS; partdist production unchanged from r331",
+    "r346 all five original directories normally stopped, original147459 COMMIT CTS4200008 verified on all three voters",
+    "r347 PASS: identities/configuration/committed history retained; original147459 COMMIT CTS4200008 on3/47/51; timed-out read147468 COMMIT CTS4200021; reads147462/147463/147466/147469 ABORT, pending0 and service ready",
+    "r355 actual immutable outcomes on3/47/51:147459 COMMIT4200008,151553 COMMIT4300002,151554 ABORT,151555 ABORT; all observed prepared/coord registrations clear",
+    "r359+r365 original identities/configuration/committed prefixes preserved; exact original outcomes and pending0 verified; current-term service recovered; prepare profile120000ms,coordinate180000ms",
+    "r370 targeted SQL lookup definition installed on all5; VACU on and original pending0 checked, no DSO/profile change",
+    "r360 PASS: actual VACU READ after original r349 rollback preserves both147459 row checksums; all5 native/pending/coord0 and original committed RDL prefix retained; explicit120000ms prepare profile",
+    "r375 CLI regression suite PASS: new-node profile inheritance and immutable prepared retry checks; unit fixtures, not voting admission",
+    "r376 actual delivered BASE_PROBE and numeric coordinator profile validation PASS",
+    "r343 PASS: populated target47 normal stop/start; exact identity, all shard inventory, memberships and config checkpoints retained; local and all3 physical proofs; actual business rows unchanged after restart; all5 prepared/pending/coord0",
+    "r222 PASS: missing original endpoint identity rejects terminal delivery; explicit rollback leaves no coordinator/branch/outcome fixture rows",
+    "r385 observation: g102012 stable FINAL config1396 term139 voters[3,47] on3/47/51, source51 nonvoter and follower, all applied1397",
+    "r154 first g102012 switch returned route_committed; source retained, exact-request repeat and cleanup still running",
+    "r154 g102012 identical switch repeat route_committed with unchanged invitation/promotion/removal UUIDs; source relation18689 still present before cleanup",
+    "r391 PASS read-only actual node3 control/g12/g13 header and every event CRC, sequence, identity and committed prefix evidence; not a new product/fault acceptance",
+    "r154 g102012 cleanup and identical cleanup retry returned complete; source relation/identity absent, RLI retired exact1396/removalUUID, group absent holders0; target full identity inventory and both business datasets preserved",
+    "r394 read-only: all four dropped main forks are zero bytes and zero allocated blocks, no catalog references or pending PREPARE. PostgreSQL mdunlink postpones file-name unlink to checkpoint.",
+    "r400 actual g102013 FINAL stable config1527 term152 on3/47/51, commit/applied1527, voters[3,47], source51 nonvoter/follower; route/cleanup still in r395",
+    "r395 g102013 switch returned route_committed after preserving stale-primary-route and transient local-recovery failures; exact request repeat underway",
+    "r395 g102013 cleanup and identical retry complete; source51 normal stop/start removes all old physical relation filenames for both groups; storage idle=true blockers=[]",
+    "r402 host archive verified: actual second-group FINAL and normal route recovery evidence",
+    "r405 PASS original remove51 CLI resumed same UUID, stable control FINAL913 term392 voters[1,2,3,47], RNI51 retired on4survivors, all source address/Citus/route counts0 and native/pending/coord0, VACUon; source retirementseal exactsameUUID"
+  ],
+  "failed_or_incomplete": [
+    "r311 real READ143361 failed control wait; build overlap recorded; canonical ABORT and pending0 verified",
+    "r321 archive fixture KeyError on legacy mode fixed in r324; first failure retained",
+    "full state snapshot/InstallSnapshot, controlled old upgrade/rejoin and full faultmatrix incomplete",
+    "r329 real READ143362 failed without concurrent build; r333 subsequently verified canonical ABORT",
+    "r326 automatic resume call chain installed but not yet separately accepted",
+    "r316 real two-leader INSERT and COMMIT returned successfully (147459 CTS4200008); follow-up reads failed and produced unresolved transactions. Rollback and final closure were not executed. Never repeat original write.",
+    "r349 first READ151553 COMMIT returned correct checksums; explicit rollback151554 ABORT returned; post-rollback READ151555 timed out in vote wait and later normal recovery ABORT on all3. No r343/r154 execution.",
+    "r359 fixture compared human-readable2min with120000; preserved; r365 normalized pg_settings units and completed remaining checks without restart",
+    "r362 fixture queried original114689 coordinator as102013 instead of102012; stopped before C read; preserved",
+    "r367 actual C reader node3 COMMIT3400009 and unknown wrong branch PASS; node47 lookup timeout returned unknown; r369 direct exact query confirmed original decision in56.30s (node51 7.03s). No false ABORT; no business closure executed.",
+    "r371 actual C lookup still exceeded5000ms onnode3 while verifying canonical outcome. No false verdict returned. Kept separately from normal real-table read, which remains subject to strict visibility and all physical recovery gates.",
+    "r374 did not enter r154 operations: pending negative-input fixture r222 still required failed original r316 overall PASS. Fixed prerequisite to completed r360+r343, retained traceback; no repeated business write/read or restart.",
+    "r154 cleanup first attempts refused retained_replica_verification: node3 exact committed-prefix ACK got55P03. r392 actual blocker is ordinary same-group heartbeat transition lock. Original request retries, no source cleanup PASS yet.",
+    "r154 fixture asserted immediate disappearance of dropped main-fork filenames before PostgreSQL checkpoint. Preserved AssertionError and zero-block evidence. r395 accepts only zero-block bare main-fork placeholders at this point and requires complete filename removal after the originally planned source normal restart; no manual CHECKPOINT/unlink. No overall normal-closure PASS yet."
+  ],
+  "sessions": {},
+  "archive_verified": {
+    "evidence_r297_r304": {
+      "files": 17,
+      "bytes": 2466704
+    },
+    "evidence_r305_r319": {
+      "files": 32,
+      "bytes": 2536209
+    },
+    "evidence_reconciled_r324": {
+      "files": 13,
+      "proofs": 6
+    },
+    "evidence_r311_r330": {
+      "files": 28,
+      "bytes": 2693325
+    },
+    "evidence_r318_r336": {
+      "files": 25,
+      "bytes": 1848725
+    },
+    "evidence_r337_r341": {
+      "files": 4,
+      "bytes": 135265
+    },
+    "evidence_r316_r350": {
+      "files": 19,
+      "bytes": 3878455
+    },
+    "evidence_r346_r353": {
+      "files": 18,
+      "bytes": 1855576
+    },
+    "evidence_r349_r364": {
+      "files": 25,
+      "bytes": 5071348
+    },
+    "evidence_r359_r373": {
+      "files": 34,
+      "bytes": 4233120
+    },
+    "evidence_r360_r380": {
+      "files": 14,
+      "bytes": 2808951
+    },
+    "evidence_r343_r383": {
+      "files": 7,
+      "bytes": 410392
+    },
+    "evidence_r222_r388": {
+      "files": 7,
+      "bytes": 152259
+    },
+    "evidence_r390_r393": {
+      "files": 3,
+      "bytes": 464643
+    },
+    "evidence_r154_r399": {
+      "files": 22,
+      "bytes": 946323
+    },
+    "evidence_r400_r402": {
+      "files": 3,
+      "bytes": 63040
+    },
+    "evidence_normal_remove_r406": {
+      "files": 31,
+      "bytes": 1892308
+    }
+  },
+  "warnings": [
+    "No manual replay_enable, metadata/peer edits, warning deletion or original business write repetition",
+    "Only designated disposablecontainer allowed; no deployment",
+    "No compilation during real business acceptance"
+  ],
+  "ordering": "r310 waiting orchestrator was SIGTERM before product steps by r315; preserve its evidence. r153 one-follower-offline test no longer runs before normal closure.",
+  "test_profile": "r358 explicitly changed only dedicated-fixture shardpg.prepare_timeout_ms from30000 to120000; coordinate_timeout_ms unchanged. Default-profile r349 READ failure retained; a 120-second result must be reported separately.",
+  "not_started_fault_scenario": "r396/r398/r403 cancelled before any product command/call; r389 never started; node63 not created",
+  "latest_summary": "User narrowed scope. Both real 51→47 migrations, member/route switches, source cleanup and normal source restart passed; original remove51 finished via CLI in r405 with all survivor metadata/identity/pending checks. Stop after removal. No node63, no new fault, no post-removal business transaction.",
+  "requested_scope": "Finish current normal removal and record remaining issues, then stop; do not continue broader repair/fault plan.",
+  "stopped_by_user": true,
+  "normal_management_flow_passed": true,
+  "new_business_after_removal_verified": false,
+  "stop_evidence": "validation/evidence_normal_remove_r406/user-scope-stop-r404/signals.json",
+  "normal_completion_evidence": "validation/evidence_normal_remove_r406/finish-remove-only-r405/result.json",
+  "remaining_issues_document": "pg-partdist-src/docs/VACU_REPAIR_20261103.md (user scope reduction and final closure sections)"
+}

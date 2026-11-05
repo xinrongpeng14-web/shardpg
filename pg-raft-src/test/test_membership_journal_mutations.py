@@ -13,6 +13,7 @@ def extract(name, rettype):
     return m.group(0)
 c=r'''
 #include "raft_membership_replay.h"
+#include "raft_replica_delivery.h"
 #include "raft_durable_log.h"
 #include <assert.h>
 #include <stdbool.h>
@@ -34,7 +35,7 @@ typedef int64_t int64;typedef uint64_t uint64;typedef uint32_t uint32;
 #define SpinLockAcquire(x) ((void)(x))
 #define SpinLockRelease(x) ((void)(x))
 typedef struct {int mutex;int64 last_log_index,last_applied,commit_index,base_index;uint64 mutation_epoch;} Log;
-typedef struct {bool membership_replayed,hs_failed;uint64 membership_replayed_epoch;RaftMembershipMachine recovered_membership;} Group;
+typedef struct {bool membership_replayed,hs_failed;uint64 membership_replayed_epoch;RaftMembershipMachine recovered_membership;unsigned char replica_delivery[RAFT_REPLICA_DELIVERY_BYTES];} Group;
 typedef struct {int64 group_id;Log *log;Group *g;} RaftGroupCtx;
 typedef struct {RaftDurableLog *journal;} RaftJournalGuard;
 static RdlIdentity ident;static const char *path;static bool enabled=true;
@@ -56,6 +57,11 @@ static unsigned char *raft_journal_encode(const char *op,const char *payload,con
     (void)op;(void)hex;*len=strlen(payload)+1;unsigned char *p=malloc(*len);if(p)memcpy(p,payload,*len);return p;
 }
 static bool data_entry_size_matches_hex(const char *p,const char *h) {(void)p;(void)h;return true;}
+/* This config-mutation fixture never fills the ring. Full-window barriers
+ * exercise the production capacity predicate in test_full_window_barrier.py. */
+static bool log_append_has_room_locked(RaftGroupCtx *ctx,int64 term,const char *op) {
+    (void)term;(void)op;return ctx->log->last_log_index-ctx->log->commit_index<RAFT_LOG_CAPACITY-1;
+}
 static int64 log_append_locked(RaftGroupCtx *ctx,int64 term,const char *op,const char *payload) {
     (void)term;(void)op;(void)payload;ctx->log->last_log_index++;ctx->log->mutation_epoch++;return ctx->log->last_log_index;
 }
@@ -65,6 +71,7 @@ static bool log_truncate_after_locked(RaftGroupCtx *ctx,int64 index) {
 }
 '''
 for name,typ in [('membership_preview_locked','bool'),('membership_publish_locked','void'),
+                 ('raft_journal_config_snapshot','bool'),
                  ('raft_journal_append_new','int64'),('raft_journal_truncate','bool'),('raft_journal_commit','bool')]:
     c+='\n'+extract(name,typ)+'\n'
 c+=r'''

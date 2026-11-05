@@ -1,0 +1,6 @@
+{
+  "kind": "test_orchestrator_failure",
+  "reason": "The prerequisite runner had not yet created result.json; r281 incorrectly read it unconditionally.",
+  "product_commands_executed": false,
+  "fix": "r282 waits for the prerequisite file and its explicit passed state; r281 evidence is retained."
+}

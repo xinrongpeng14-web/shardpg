@@ -121,6 +121,7 @@ extern int  fileset_exclusive_baseline_max_blocks;
 #ifdef SHARDPG_FAULT_TESTING
 extern bool shardpg_test_baseline_capture_loss;
 extern int  shardpg_test_baseline_pause_before_end_ms;
+extern int  shardpg_test_reprovision_pause_ms;
 #endif
 
 /* ------------------------------------------------------------------ */

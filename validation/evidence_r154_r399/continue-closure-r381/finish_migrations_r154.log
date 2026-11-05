@@ -1,0 +1,5 @@
+{"passed": true, "evidence": "/work/scale-e2e-v8/evidence/identity-delivery-negative-r222"}
+Traceback (most recent call last):
+  File "/source/validation/finish_migrations_r154.py", line 176, in <module>
+    assert not left;item['physical_files'].append({'relation':rel,'remaining':left})
+AssertionError

@@ -1,0 +1,61 @@
+{
+  "scope": "Read-only inspect first physical-file assertion failure; no CHECKPOINT or file removal",
+  "remaining": {
+    "18689": [
+      {
+        "name": "18689",
+        "bytes": 0,
+        "blocks": 0,
+        "mtime": 1793854835.2397213
+      }
+    ],
+    "18694": [
+      {
+        "name": "18694",
+        "bytes": 0,
+        "blocks": 0,
+        "mtime": 1793854835.2517223
+      }
+    ],
+    "18692": [
+      {
+        "name": "18692",
+        "bytes": 0,
+        "blocks": 0,
+        "mtime": 1793854835.2447217
+      }
+    ],
+    "18693": [
+      {
+        "name": "18693",
+        "bytes": 0,
+        "blocks": 0,
+        "mtime": 1793854835.2507224
+      }
+    ]
+  },
+  "catalog": [],
+  "config": [
+    [
+      "checkpoint_timeout",
+      "300"
+    ],
+    [
+      "fsync",
+      "on"
+    ],
+    [
+      "full_page_writes",
+      "on"
+    ],
+    [
+      "synchronous_commit",
+      "on"
+    ]
+  ],
+  "pending": [
+    [
+      0
+    ]
+  ]
+}

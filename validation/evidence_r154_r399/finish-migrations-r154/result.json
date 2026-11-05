@@ -1,0 +1,1388 @@
+{
+  "scope": "Finish the original 51-to-47 business migrations through public CLI stages.\nVerify unchanged request UUIDs, route/configuration, retained target data, source\nphysical cleanup, actual node drain/removal, offline retries and retired restart.\nOnly the exact disposable cluster is authorized. No direct metadata edits.\n",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT partdist.group_leader_now(%s,ARRAY[3,47,51])",
+      "args": [
+        102012
+      ],
+      "at": 1793853478.2439988,
+      "rows": [
+        [
+          51
+        ]
+      ],
+      "seconds": 2.3254010677337646
+    },
+    {
+      "node": 51,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe_102012 ORDER BY id",
+      "args": [],
+      "at": 1793853480.575624,
+      "rows": [
+        [
+          1160005,
+          256,
+          "b5c41c5619dc395038dd79abc789087d"
+        ],
+        [
+          1290001,
+          256,
+          "36d891cf528510148a57ef01241bd076"
+        ],
+        [
+          1430003,
+          256,
+          "7cf19aae04ec0a2b6e58866a48abe791"
+        ],
+        [
+          1510001,
+          256,
+          "5053dda5c781dc2c1e14bf309fce566d"
+        ],
+        [
+          1600001,
+          256,
+          "52a12ff044c05bbaf585b517f3556c80"
+        ],
+        [
+          1610007,
+          256,
+          "540d190aa8c97e6fadd5005e9b26c244"
+        ],
+        [
+          3160003,
+          256,
+          "464e49eb5c4bddb1fcd9ded3a8ace3c8"
+        ]
+      ],
+      "seconds": 1.923520803451538
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.group_leader_now(%s,ARRAY[3,47,51])",
+      "args": [
+        102013
+      ],
+      "at": 1793853482.501141,
+      "rows": [
+        [
+          51
+        ]
+      ],
+      "seconds": 1.3263437747955322
+    },
+    {
+      "node": 51,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe_102013 ORDER BY id",
+      "args": [],
+      "at": 1793853483.9695694,
+      "rows": [
+        [
+          1160001,
+          256,
+          "574dad855b32bfa22524df8afdc57097"
+        ],
+        [
+          1290004,
+          256,
+          "cf310cf464f3c031ddd0649a615dffd4"
+        ],
+        [
+          1430001,
+          256,
+          "e87cafa4f064fcc14ab478d7d10a0c63"
+        ],
+        [
+          1510003,
+          256,
+          "c6c0ba32559689eefa2104dd91c52428"
+        ],
+        [
+          1600003,
+          256,
+          "d5d7d3e3220ed5244ea421ff19621459"
+        ],
+        [
+          1610001,
+          256,
+          "c450560647725c882fbed447aceda450"
+        ],
+        [
+          3160001,
+          256,
+          "afc438ce3a90f2a740192c5c2560bf5f"
+        ]
+      ],
+      "seconds": 0.280961275100708
+    },
+    {
+      "node": 47,
+      "sql": "SELECT to_jsonb(i) FROM partdist.shard_identity i ORDER BY global_shard_id",
+      "args": [],
+      "at": 1793853484.2522151,
+      "rows": [
+        [
+          {
+            "local_oid": "27042",
+            "relfilenode": "27042",
+            "local_relname": "r29_witness_probe_102012",
+            "logical_relid": "27026",
+            "registered_at": "2026-11-04T17:43:01.80457+00:00",
+            "global_shard_id": 102012
+          }
+        ],
+        [
+          {
+            "local_oid": "27054",
+            "relfilenode": "27054",
+            "local_relname": "r29_witness_probe_102013",
+            "logical_relid": "27026",
+            "registered_at": "2026-11-04T18:14:18.061218+00:00",
+            "global_shard_id": 102013
+          }
+        ]
+      ],
+      "seconds": 0.7509570121765137
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(i) FROM partdist.shard_identity i WHERE global_shard_id NOT IN (102012,102013) ORDER BY global_shard_id",
+      "args": [],
+      "at": 1793853485.0045567,
+      "rows": [],
+      "seconds": 0.018068790435791016
+    },
+    {
+      "node": 51,
+      "sql": "SELECT local_oid::bigint FROM partdist.shard_identity WHERE global_shard_id=%s",
+      "args": [
+        102012
+      ],
+      "at": 1793853485.0240293,
+      "rows": [
+        [
+          18689
+        ]
+      ],
+      "seconds": 0.02598428726196289
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.replay_mapping_status(%s::oid)",
+      "args": [
+        18689
+      ],
+      "at": 1793853485.0569637,
+      "rows": [
+        [
+          {
+            "state": "present",
+            "fileset": [
+              {
+                "db": 5,
+                "ord": 0,
+                "spc": 1663,
+                "role": 0,
+                "relnum": 26300,
+                "local_db": 5,
+                "local_spc": 1663,
+                "local_relnum": 18689
+              },
+              {
+                "db": 5,
+                "ord": 0,
+                "spc": 1663,
+                "role": 1,
+                "relnum": 26306,
+                "local_db": 5,
+                "local_spc": 1663,
+                "local_relnum": 18694
+              },
+              {
+                "db": 5,
+                "ord": 0,
+                "spc": 1663,
+                "role": 2,
+                "relnum": 26303,
+                "local_db": 5,
+                "local_spc": 1663,
+                "local_relnum": 18692
+              },
+              {
+                "db": 5,
+                "ord": 0,
+                "spc": 1663,
+                "role": 3,
+                "relnum": 26304,
+                "local_db": 5,
+                "local_spc": 1663,
+                "local_relnum": 18693
+              }
+            ],
+            "base_plsn": 479,
+            "durable_verified": true
+          }
+        ]
+      ],
+      "seconds": 0.16454792022705078
+    },
+    {
+      "node": 1,
+      "sql": "SELECT group_id,change_action,change_id FROM partdist.scale_operation_change WHERE operation_key=%s ORDER BY group_id,change_action",
+      "args": [
+        "move:4:-2147483648:51:47"
+      ],
+      "at": 1793854193.3324966,
+      "rows": [
+        [
+          102012,
+          "learner_add",
+          "d456a562-752b-40fb-8ca5-13fdac3fee1d"
+        ],
+        [
+          102012,
+          "learner_promote",
+          "3a9dbc64-fee0-401a-92f5-58d3da9e3e35"
+        ],
+        [
+          102012,
+          "member_remove",
+          "061f57f8-39e0-433f-9b8e-ce0956caec05"
+        ]
+      ],
+      "seconds": 0.16326498985290527
+    },
+    {
+      "node": 1,
+      "sql": "SELECT group_id,change_action,change_id FROM partdist.scale_operation_change WHERE operation_key=%s ORDER BY group_id,change_action",
+      "args": [
+        "move:4:-2147483648:51:47"
+      ],
+      "at": 1793854414.3079236,
+      "rows": [
+        [
+          102012,
+          "learner_add",
+          "d456a562-752b-40fb-8ca5-13fdac3fee1d"
+        ],
+        [
+          102012,
+          "learner_promote",
+          "3a9dbc64-fee0-401a-92f5-58d3da9e3e35"
+        ],
+        [
+          102012,
+          "member_remove",
+          "061f57f8-39e0-433f-9b8e-ce0956caec05"
+        ]
+      ],
+      "seconds": 0.005255699157714844
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793854414.3198233,
+      "rows": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [],
+            "generation": 102013,
+            "local_node": 3,
+            "config_term": 139,
+            "leader_node": 47,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 1396,
+            "current_term": 139,
+            "last_applied": 1397,
+            "last_log_index": 1397,
+            "committed_voters": [
+              3,
+              47
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              47
+            ],
+            "journal_commit_index": 1397,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 139,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 1396
+          }
+        ]
+      ],
+      "seconds": 1.9614322185516357
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793854416.3002746,
+      "rows": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [],
+            "generation": 102013,
+            "local_node": 47,
+            "config_term": 139,
+            "leader_node": 47,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 1396,
+            "current_term": 139,
+            "last_applied": 1397,
+            "last_log_index": 1397,
+            "committed_voters": [
+              3,
+              47
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              47
+            ],
+            "journal_commit_index": 1397,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 139,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 1396
+          }
+        ]
+      ],
+      "seconds": 1.247734785079956
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793854417.5758095,
+      "rows": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [],
+            "generation": 102013,
+            "local_node": 51,
+            "config_term": 139,
+            "leader_node": 47,
+            "local_voter": false,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 1396,
+            "current_term": 139,
+            "last_applied": 1397,
+            "last_log_index": 1397,
+            "committed_voters": [
+              3,
+              47
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              47
+            ],
+            "journal_commit_index": 1397,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 139,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 1396
+          }
+        ]
+      ],
+      "seconds": 10.155247449874878
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.group_leader_now(%s,ARRAY[3,47,51])",
+      "args": [
+        102012
+      ],
+      "at": 1793854428.0354478,
+      "rows": [
+        [
+          47
+        ]
+      ],
+      "seconds": 4.302801609039307
+    },
+    {
+      "node": 47,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe_102012 ORDER BY id",
+      "args": [],
+      "at": 1793854432.5773747,
+      "rows": [
+        [
+          1160005,
+          256,
+          "b5c41c5619dc395038dd79abc789087d"
+        ],
+        [
+          1290001,
+          256,
+          "36d891cf528510148a57ef01241bd076"
+        ],
+        [
+          1430003,
+          256,
+          "7cf19aae04ec0a2b6e58866a48abe791"
+        ],
+        [
+          1510001,
+          256,
+          "5053dda5c781dc2c1e14bf309fce566d"
+        ],
+        [
+          1600001,
+          256,
+          "52a12ff044c05bbaf585b517f3556c80"
+        ],
+        [
+          1610007,
+          256,
+          "540d190aa8c97e6fadd5005e9b26c244"
+        ],
+        [
+          3160003,
+          256,
+          "464e49eb5c4bddb1fcd9ded3a8ace3c8"
+        ]
+      ],
+      "seconds": 1.5085265636444092
+    },
+    {
+      "node": 51,
+      "sql": "SELECT EXISTS(SELECT 1 FROM pg_class WHERE oid=%s::oid)",
+      "args": [
+        18689
+      ],
+      "at": 1793854434.3187706,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.4196896553039551
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(x) FROM partdist.replica_cleanup_receipt x WHERE operation_key=%s AND group_id=%s",
+      "args": [
+        "move:4:-2147483648:51:47",
+        102012
+      ],
+      "at": 1793854846.2997417,
+      "rows": [
+        [
+          {
+            "evidence": {
+              "group_id": 102012,
+              "generation": 102013,
+              "source_node": 51,
+              "target_node": 47,
+              "config_index": 1396,
+              "operation_key": "move:4:-2147483648:51:47",
+              "removal_index": 1396,
+              "removal_request": "061f57f8-39e0-433f-9b8e-ce0956caec05",
+              "target_identity": {
+                "port": 18747,
+                "state": "active",
+                "node_id": 47,
+                "hostname": "127.0.0.1",
+                "last_term": 368,
+                "last_index": 775,
+                "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "system_identifier": "7703653417874925446",
+                "ledger_commit_index": 775
+              },
+              "target_physical_plsn": 1235,
+              "verified_commit_index": 1397
+            },
+            "group_id": 102012,
+            "local_oid": "18689",
+            "cleaned_at": "2026-11-05T05:00:35.036911+00:00",
+            "relfilenode": "18689",
+            "operation_key": "move:4:-2147483648:51:47",
+            "removal_request": "061f57f8-39e0-433f-9b8e-ce0956caec05",
+            "local_incarnation": {
+              "state": "retired",
+              "status": "present",
+              "node_id": 51,
+              "group_id": 102012,
+              "sequence": 5,
+              "request_id": "061f57f8-39e0-433f-9b8e-ce0956caec05",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "group_generation": 102013,
+              "local_incarnation": 1,
+              "system_identifier": "7703775174982876909",
+              "authorization_term": 139,
+              "authorization_index": 1396,
+              "authorization_group_id": 102012
+            }
+          }
+        ]
+      ],
+      "seconds": 0.2836494445800781
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(x) FROM partdist.replica_cleanup_receipt x WHERE operation_key=%s AND group_id=%s",
+      "args": [
+        "move:4:-2147483648:51:47",
+        102012
+      ],
+      "at": 1793854859.4704175,
+      "rows": [
+        [
+          {
+            "evidence": {
+              "group_id": 102012,
+              "generation": 102013,
+              "source_node": 51,
+              "target_node": 47,
+              "config_index": 1396,
+              "operation_key": "move:4:-2147483648:51:47",
+              "removal_index": 1396,
+              "removal_request": "061f57f8-39e0-433f-9b8e-ce0956caec05",
+              "target_identity": {
+                "port": 18747,
+                "state": "active",
+                "node_id": 47,
+                "hostname": "127.0.0.1",
+                "last_term": 368,
+                "last_index": 775,
+                "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "system_identifier": "7703653417874925446",
+                "ledger_commit_index": 775
+              },
+              "target_physical_plsn": 1235,
+              "verified_commit_index": 1397
+            },
+            "group_id": 102012,
+            "local_oid": "18689",
+            "cleaned_at": "2026-11-05T05:00:35.036911+00:00",
+            "relfilenode": "18689",
+            "operation_key": "move:4:-2147483648:51:47",
+            "removal_request": "061f57f8-39e0-433f-9b8e-ce0956caec05",
+            "local_incarnation": {
+              "state": "retired",
+              "status": "present",
+              "node_id": 51,
+              "group_id": 102012,
+              "sequence": 5,
+              "request_id": "061f57f8-39e0-433f-9b8e-ce0956caec05",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "group_generation": 102013,
+              "local_incarnation": 1,
+              "system_identifier": "7703775174982876909",
+              "authorization_term": 139,
+              "authorization_index": 1396,
+              "authorization_group_id": 102012
+            }
+          }
+        ]
+      ],
+      "seconds": 0.011652708053588867
+    },
+    {
+      "node": 51,
+      "sql": "SELECT EXISTS(SELECT 1 FROM pg_class WHERE oid=%s::oid),EXISTS(SELECT 1 FROM partdist.shard_identity WHERE global_shard_id=%s)",
+      "args": [
+        18689,
+        102012
+      ],
+      "at": 1793854859.505358,
+      "rows": [
+        [
+          false,
+          false
+        ]
+      ],
+      "seconds": 0.02382349967956543
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793854859.5494943,
+      "rows": [
+        [
+          {
+            "closing": false,
+            "holders": 0,
+            "present": false,
+            "group_id": 102012,
+            "local_scope_pin": false,
+            "slot_generation": 0,
+            "retirement_supported": false,
+            "local_transaction_pin": false
+          }
+        ]
+      ],
+      "seconds": 0.16553807258605957
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793854859.724849,
+      "rows": [
+        [
+          {
+            "state": "retired",
+            "status": "present",
+            "node_id": 51,
+            "group_id": 102012,
+            "sequence": 5,
+            "request_id": "061f57f8-39e0-433f-9b8e-ce0956caec05",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102013,
+            "local_incarnation": 1,
+            "system_identifier": "7703775174982876909",
+            "authorization_term": 139,
+            "authorization_index": 1396,
+            "authorization_group_id": 102012
+          }
+        ]
+      ],
+      "seconds": 0.04049396514892578
+    },
+    {
+      "node": 47,
+      "sql": "SELECT to_jsonb(i) FROM partdist.shard_identity i ORDER BY global_shard_id",
+      "args": [],
+      "at": 1793854859.771834,
+      "rows": [
+        [
+          {
+            "local_oid": "27042",
+            "relfilenode": "27042",
+            "local_relname": "r29_witness_probe_102012",
+            "logical_relid": "27026",
+            "registered_at": "2026-11-04T17:43:01.80457+00:00",
+            "global_shard_id": 102012
+          }
+        ],
+        [
+          {
+            "local_oid": "27054",
+            "relfilenode": "27054",
+            "local_relname": "r29_witness_probe_102013",
+            "logical_relid": "27026",
+            "registered_at": "2026-11-04T18:14:18.061218+00:00",
+            "global_shard_id": 102013
+          }
+        ]
+      ],
+      "seconds": 0.021144390106201172
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.group_leader_now(%s,ARRAY[3,47,51])",
+      "args": [
+        102012
+      ],
+      "at": 1793854859.9740186,
+      "rows": [
+        [
+          47
+        ]
+      ],
+      "seconds": 2.0987629890441895
+    },
+    {
+      "node": 47,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe_102012 ORDER BY id",
+      "args": [],
+      "at": 1793854862.3190317,
+      "rows": [
+        [
+          1160005,
+          256,
+          "b5c41c5619dc395038dd79abc789087d"
+        ],
+        [
+          1290001,
+          256,
+          "36d891cf528510148a57ef01241bd076"
+        ],
+        [
+          1430003,
+          256,
+          "7cf19aae04ec0a2b6e58866a48abe791"
+        ],
+        [
+          1510001,
+          256,
+          "5053dda5c781dc2c1e14bf309fce566d"
+        ],
+        [
+          1600001,
+          256,
+          "52a12ff044c05bbaf585b517f3556c80"
+        ],
+        [
+          1610007,
+          256,
+          "540d190aa8c97e6fadd5005e9b26c244"
+        ],
+        [
+          3160003,
+          256,
+          "464e49eb5c4bddb1fcd9ded3a8ace3c8"
+        ]
+      ],
+      "seconds": 0.19051647186279297
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.group_leader_now(%s,ARRAY[3,47,51])",
+      "args": [
+        102013
+      ],
+      "at": 1793854862.5200183,
+      "rows": [
+        [
+          51
+        ]
+      ],
+      "seconds": 2.7909023761749268
+    },
+    {
+      "node": 51,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe_102013 ORDER BY id",
+      "args": [],
+      "at": 1793854865.3292754,
+      "rows": [
+        [
+          1160001,
+          256,
+          "574dad855b32bfa22524df8afdc57097"
+        ],
+        [
+          1290004,
+          256,
+          "cf310cf464f3c031ddd0649a615dffd4"
+        ],
+        [
+          1430001,
+          256,
+          "e87cafa4f064fcc14ab478d7d10a0c63"
+        ],
+        [
+          1510003,
+          256,
+          "c6c0ba32559689eefa2104dd91c52428"
+        ],
+        [
+          1600003,
+          256,
+          "d5d7d3e3220ed5244ea421ff19621459"
+        ],
+        [
+          1610001,
+          256,
+          "c450560647725c882fbed447aceda450"
+        ],
+        [
+          3160001,
+          256,
+          "afc438ce3a90f2a740192c5c2560bf5f"
+        ]
+      ],
+      "seconds": 0.20920491218566895
+    }
+  ],
+  "commands": [
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "--connect-timeout",
+        "30",
+        "switch-replica",
+        "--operation-key",
+        "move:4:-2147483648:51:47"
+      ],
+      "label": "switch-replica-move-4--2147483648-51-47-0",
+      "at": 1793853485.2242427,
+      "code": 1,
+      "seconds": 221.3148639202118
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "--connect-timeout",
+        "30",
+        "switch-replica",
+        "--operation-key",
+        "move:4:-2147483648:51:47"
+      ],
+      "label": "switch-replica-move-4--2147483648-51-47-1",
+      "at": 1793853711.824475,
+      "code": 1,
+      "seconds": 212.23925185203552
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "--connect-timeout",
+        "30",
+        "switch-replica",
+        "--operation-key",
+        "move:4:-2147483648:51:47"
+      ],
+      "label": "switch-replica-move-4--2147483648-51-47-2",
+      "at": 1793853929.312875,
+      "code": 1,
+      "seconds": 48.25773096084595
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "--connect-timeout",
+        "30",
+        "switch-replica",
+        "--operation-key",
+        "move:4:-2147483648:51:47"
+      ],
+      "label": "switch-replica-move-4--2147483648-51-47-3",
+      "at": 1793853982.8355596,
+      "code": 0,
+      "seconds": 210.47966408729553
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "--connect-timeout",
+        "30",
+        "switch-replica",
+        "--operation-key",
+        "move:4:-2147483648:51:47"
+      ],
+      "label": "switch-replica-move-4--2147483648-51-47-4",
+      "at": 1793854193.5172398,
+      "code": 0,
+      "seconds": 220.78848123550415
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "--connect-timeout",
+        "30",
+        "cleanup-replica",
+        "--operation-key",
+        "move:4:-2147483648:51:47"
+      ],
+      "label": "cleanup-replica-move-4--2147483648-51-47-5",
+      "at": 1793854434.7547534,
+      "code": 2,
+      "seconds": 79.31040406227112
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "--connect-timeout",
+        "30",
+        "cleanup-replica",
+        "--operation-key",
+        "move:4:-2147483648:51:47"
+      ],
+      "label": "cleanup-replica-move-4--2147483648-51-47-6",
+      "at": 1793854519.2233555,
+      "code": 1,
+      "seconds": 32.09309220314026
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "--connect-timeout",
+        "30",
+        "cleanup-replica",
+        "--operation-key",
+        "move:4:-2147483648:51:47"
+      ],
+      "label": "cleanup-replica-move-4--2147483648-51-47-7",
+      "at": 1793854556.568505,
+      "code": 1,
+      "seconds": 31.761680364608765
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "--connect-timeout",
+        "30",
+        "cleanup-replica",
+        "--operation-key",
+        "move:4:-2147483648:51:47"
+      ],
+      "label": "cleanup-replica-move-4--2147483648-51-47-8",
+      "at": 1793854593.507158,
+      "code": 2,
+      "seconds": 152.3247036933899
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "--connect-timeout",
+        "30",
+        "cleanup-replica",
+        "--operation-key",
+        "move:4:-2147483648:51:47"
+      ],
+      "label": "cleanup-replica-move-4--2147483648-51-47-9",
+      "at": 1793854750.842377,
+      "code": 0,
+      "seconds": 95.44584918022156
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "--connect-timeout",
+        "30",
+        "cleanup-replica",
+        "--operation-key",
+        "move:4:-2147483648:51:47"
+      ],
+      "label": "cleanup-replica-move-4--2147483648-51-47-10",
+      "at": 1793854846.7211983,
+      "code": 0,
+      "seconds": 12.643774271011353
+    }
+  ],
+  "groups": {
+    "102012": {
+      "key": "move:4:-2147483648:51:47",
+      "source_oid": 18689,
+      "source_mapping": {
+        "state": "present",
+        "fileset": [
+          {
+            "db": 5,
+            "ord": 0,
+            "spc": 1663,
+            "role": 0,
+            "relnum": 26300,
+            "local_db": 5,
+            "local_spc": 1663,
+            "local_relnum": 18689
+          },
+          {
+            "db": 5,
+            "ord": 0,
+            "spc": 1663,
+            "role": 1,
+            "relnum": 26306,
+            "local_db": 5,
+            "local_spc": 1663,
+            "local_relnum": 18694
+          },
+          {
+            "db": 5,
+            "ord": 0,
+            "spc": 1663,
+            "role": 2,
+            "relnum": 26303,
+            "local_db": 5,
+            "local_spc": 1663,
+            "local_relnum": 18692
+          },
+          {
+            "db": 5,
+            "ord": 0,
+            "spc": 1663,
+            "role": 3,
+            "relnum": 26304,
+            "local_db": 5,
+            "local_spc": 1663,
+            "local_relnum": 18693
+          }
+        ],
+        "base_plsn": 479,
+        "durable_verified": true
+      },
+      "switch": {
+        "stage": "route_committed",
+        "detail": {
+          "shards": [
+            102012
+          ],
+          "target_node": 47,
+          "operation_key": "move:4:-2147483648:51:47",
+          "removed_source": 51,
+          "source_cleanup_allowed": false,
+          "source_storage_retained": true
+        }
+      },
+      "switch_retry": {
+        "stage": "route_committed",
+        "detail": {
+          "shards": [
+            102012
+          ],
+          "target_node": 47,
+          "operation_key": "move:4:-2147483648:51:47",
+          "removed_source": 51,
+          "source_cleanup_allowed": false,
+          "source_storage_retained": true
+        }
+      },
+      "changes": [
+        [
+          102012,
+          "learner_add",
+          "d456a562-752b-40fb-8ca5-13fdac3fee1d"
+        ],
+        [
+          102012,
+          "learner_promote",
+          "3a9dbc64-fee0-401a-92f5-58d3da9e3e35"
+        ],
+        [
+          102012,
+          "member_remove",
+          "061f57f8-39e0-433f-9b8e-ce0956caec05"
+        ]
+      ],
+      "cleanup": {
+        "stage": "complete",
+        "detail": {
+          "shards": [
+            102012
+          ],
+          "source_node": 51,
+          "target_node": 47,
+          "operation_key": "move:4:-2147483648:51:47",
+          "archival_parwal_retained": true,
+          "source_relations_removed": true,
+          "consensus_history_retained": true
+        }
+      },
+      "receipt": [
+        [
+          {
+            "evidence": {
+              "group_id": 102012,
+              "generation": 102013,
+              "source_node": 51,
+              "target_node": 47,
+              "config_index": 1396,
+              "operation_key": "move:4:-2147483648:51:47",
+              "removal_index": 1396,
+              "removal_request": "061f57f8-39e0-433f-9b8e-ce0956caec05",
+              "target_identity": {
+                "port": 18747,
+                "state": "active",
+                "node_id": 47,
+                "hostname": "127.0.0.1",
+                "last_term": 368,
+                "last_index": 775,
+                "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "system_identifier": "7703653417874925446",
+                "ledger_commit_index": 775
+              },
+              "target_physical_plsn": 1235,
+              "verified_commit_index": 1397
+            },
+            "group_id": 102012,
+            "local_oid": "18689",
+            "cleaned_at": "2026-11-05T05:00:35.036911+00:00",
+            "relfilenode": "18689",
+            "operation_key": "move:4:-2147483648:51:47",
+            "removal_request": "061f57f8-39e0-433f-9b8e-ce0956caec05",
+            "local_incarnation": {
+              "state": "retired",
+              "status": "present",
+              "node_id": 51,
+              "group_id": 102012,
+              "sequence": 5,
+              "request_id": "061f57f8-39e0-433f-9b8e-ce0956caec05",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "group_generation": 102013,
+              "local_incarnation": 1,
+              "system_identifier": "7703775174982876909",
+              "authorization_term": 139,
+              "authorization_index": 1396,
+              "authorization_group_id": 102012
+            }
+          }
+        ]
+      ],
+      "cleanup_retry": {
+        "stage": "complete",
+        "detail": {
+          "shards": [
+            102012
+          ],
+          "source_node": 51,
+          "target_node": 47,
+          "operation_key": "move:4:-2147483648:51:47",
+          "completed_retry": true,
+          "historical_completion": true,
+          "source_probe_required": false,
+          "archival_parwal_retained": true,
+          "source_relations_removed": true,
+          "consensus_history_retained": true,
+          "current_target_health_checked": false
+        }
+      },
+      "physical_files": []
+    }
+  },
+  "before_business": {
+    "102012": [
+      [
+        1160005,
+        256,
+        "b5c41c5619dc395038dd79abc789087d"
+      ],
+      [
+        1290001,
+        256,
+        "36d891cf528510148a57ef01241bd076"
+      ],
+      [
+        1430003,
+        256,
+        "7cf19aae04ec0a2b6e58866a48abe791"
+      ],
+      [
+        1510001,
+        256,
+        "5053dda5c781dc2c1e14bf309fce566d"
+      ],
+      [
+        1600001,
+        256,
+        "52a12ff044c05bbaf585b517f3556c80"
+      ],
+      [
+        1610007,
+        256,
+        "540d190aa8c97e6fadd5005e9b26c244"
+      ],
+      [
+        3160003,
+        256,
+        "464e49eb5c4bddb1fcd9ded3a8ace3c8"
+      ]
+    ],
+    "102013": [
+      [
+        1160001,
+        256,
+        "574dad855b32bfa22524df8afdc57097"
+      ],
+      [
+        1290004,
+        256,
+        "cf310cf464f3c031ddd0649a615dffd4"
+      ],
+      [
+        1430001,
+        256,
+        "e87cafa4f064fcc14ab478d7d10a0c63"
+      ],
+      [
+        1510003,
+        256,
+        "c6c0ba32559689eefa2104dd91c52428"
+      ],
+      [
+        1600003,
+        256,
+        "d5d7d3e3220ed5244ea421ff19621459"
+      ],
+      [
+        1610001,
+        256,
+        "c450560647725c882fbed447aceda450"
+      ],
+      [
+        3160001,
+        256,
+        "afc438ce3a90f2a740192c5c2560bf5f"
+      ]
+    ]
+  },
+  "target_identity": [
+    [
+      {
+        "local_oid": "27042",
+        "relfilenode": "27042",
+        "local_relname": "r29_witness_probe_102012",
+        "logical_relid": "27026",
+        "registered_at": "2026-11-04T17:43:01.80457+00:00",
+        "global_shard_id": 102012
+      }
+    ],
+    [
+      {
+        "local_oid": "27054",
+        "relfilenode": "27054",
+        "local_relname": "r29_witness_probe_102013",
+        "logical_relid": "27026",
+        "registered_at": "2026-11-04T18:14:18.061218+00:00",
+        "global_shard_id": 102013
+      }
+    ]
+  ],
+  "source_other_identity": [],
+  "error": "AssertionError()"
+}

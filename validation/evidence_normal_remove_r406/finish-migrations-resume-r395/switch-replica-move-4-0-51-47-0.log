@@ -1,0 +1,5 @@
+错误：失败阶段：switch-replica。远程结果可能已持久化；保留现有副本和请求记录。使用原操作键 move:4:0:51:47 重试 switch-replica。
+数据库返回错误；请结合下方原始详情及各节点日志检查。
+数据库详情：ERROR:  127.0.0.1:18732 上执行失败：ERROR:  127.0.0.1:18751 上执行失败：ERROR:  replica route requires the stable committed data leader configuration
+CONTEXT:  PL/pgSQL function addr_exec(text,integer,text,boolean) line 10 at RAISE
+PL/pgSQL function shardpg.switch_replica_move(text) line 111 at assignment

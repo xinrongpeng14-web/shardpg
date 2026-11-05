@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Control config, fixed-barrier learner proof and request scan primitives.
+"""Control/data config, fixed-barrier learner proof and request scan primitives.
 
 These checks cannot authenticate peers or prove real Raft/physical durability.
 """
@@ -13,12 +13,14 @@ c=r'''
 #include <string.h>
 #include <stdio.h>
 int main(void) {
+  for (unsigned group_case=0; group_case<2; group_case++) {
     RaftMembershipConfig g={0}, learner, joint, final, removed, removed_final;
     RaftMembershipMachine m;RaftControlCatchupEvidence e,bad;
     RaftControlDurableAck ack={0}, saved;
     RaftControlRequestScan scan;uint64_t index;int committed;
     unsigned char a[16]={1},b[16]={2},c[16]={3};
     g.identity.cluster_uuid[0]=9;g.identity.group_generation=1;
+    if (group_case) { g.identity.group_id=102012; g.identity.group_generation=102013; }
     g.phase=RAFT_MEMBERSHIP_STABLE;g.old_count=3;g.old_voters[0]=1;g.old_voters[1]=2;g.old_voters[2]=3;
     assert(!raft_membership_machine_init(&m,&g,0));
     assert(!raft_control_build_change(&m,RAFT_MEMBERSHIP_EVENT_LEARNER_ADD,4,a,1,1,&learner));
@@ -38,6 +40,8 @@ int main(void) {
     e.leader_match_index=4;e.remote_last_index=4;e.remote_commit_index=4;e.remote_applied_index=4;
     e.remote_committed=m.committed;e.remote_effective=m.committed;
     assert(!raft_control_validate_catchup(&m,5,&e,&ack));
+    saved=ack;ack.group_id++;assert(raft_control_validate_catchup(&m,5,&e,&ack)<0);
+    assert(raft_control_ack_update(&ack,&m,1,5,&m.effective,5,4,5,4,4,1)<0);ack=saved;
     bad=e;bad.target_node=3;assert(raft_control_validate_catchup(&m,5,&bad,&ack)<0);
     bad=e;bad.ack_term=4;assert(raft_control_validate_catchup(&m,5,&bad,&ack)<0);
     bad=e;bad.ack_config_index=0;assert(raft_control_validate_catchup(&m,5,&bad,&ack)<0);
@@ -100,6 +104,19 @@ int main(void) {
     assert(raft_control_request_scan_result(&scan,RAFT_MEMBERSHIP_EVENT_FINAL,0,6,&index,&committed)==1 && index==6 && committed);
     assert(raft_control_request_scan_observe(&scan,6,RAFT_MEMBERSHIP_EVENT_FINAL,0,&final)<0);
     assert(raft_control_request_scan_result(&scan,RAFT_MEMBERSHIP_EVENT_FINAL,0,6,&index,&committed)<0);
+    /* Group and generation are both bound even when a foreign entry has a
+     * different UUID. A later matching FINAL cannot borrow another journal. */
+    for (unsigned mismatch=0; mismatch<3; mismatch++) {
+        RaftMembershipConfig foreign=joint;
+        assert(!raft_control_request_scan_begin(&scan,b));
+        assert(!raft_control_request_scan_observe(&scan,1,RAFT_MEMBERSHIP_EVENT_LEARNER_ADD,4,&learner));
+        if (mismatch==0) foreign.identity.group_id++;
+        if (mismatch==1) foreign.identity.group_generation++;
+        if (mismatch==2) foreign.identity.cluster_uuid[0]++;
+        foreign.change_id[0]=77;
+        assert(raft_control_request_scan_observe(&scan,5,RAFT_MEMBERSHIP_EVENT_PROMOTE_JOINT,4,&foreign)<0);
+    }
+  }
     return 0;
 }
 '''
@@ -109,4 +126,4 @@ with tempfile.TemporaryDirectory() as d:
                     str(p/'test.c'),str(root/'src/raft_membership.c'),str(root/'src/raft_control_membership.c'),str(root/'src/raft_membership_replay.c'),
                     '-o',str(p/'test')],check=True)
     subprocess.run([str(p/'test')],check=True)
-    print('control change, catch-up evidence and idempotent request scan tests passed')
+    print('control/data changes, catch-up evidence, cross-group rejection and idempotent request scan passed')

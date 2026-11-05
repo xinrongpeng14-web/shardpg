@@ -1,0 +1,17 @@
+"""Normal stop of only the seven marked disposable r46 fixture nodes."""
+import json,pathlib,socket,subprocess,time
+import psycopg2
+root=pathlib.Path('/work/scale-e2e-v8');pg='/work/pg-install/bin'
+assert socket.gethostname()=='118ac2a4668c' and (root/'DISPOSABLE-SCALE-FIXTURE').read_text()=='SHARDPG DISPOSABLE SCALE TEST ONLY\n'
+assert 'error' in json.loads((root/'evidence'/'upgrade-data-learner-r45'/'result.json').read_text())
+out=root/'evidence'/'quiesce-r46';out.mkdir(exist_ok=False);r={'steps':[]}
+c=psycopg2.connect(host='127.0.0.1',port=18733,user='postgres',dbname='postgres',passfile=str(root/'pgpass'),connect_timeout=10,options='-c statement_timeout=15000 -c lock_timeout=1000')
+with c.cursor() as q:q.execute('SELECT gid,transaction FROM pg_prepared_xacts');r['prepared']=q.fetchall()
+c.close();assert r['prepared']==[]
+try:
+ for n in [1,2,3,47,49,51,57]:
+  start=time.monotonic();p=subprocess.run(['runuser','-u','postgres','--','env','PGPASSFILE='+str(root/('node47.pgpass' if n==47 else 'pgpass')),pg+'/pg_ctl','-D',str(root/f'node{n}'),'-w','-t','60','-m','fast','stop'],capture_output=True,text=True,timeout=70)
+  (out/f'stop-{n}.log').write_text(p.stdout+p.stderr);r['steps'].append({'node':n,'code':p.returncode,'seconds':time.monotonic()-start});(out/'result.json').write_text(json.dumps(r,indent=2));assert p.returncode==0,n
+  print('stopped',n,flush=True)
+ r['passed']=True
+finally:(out/'result.json').write_text(json.dumps(r,indent=2,default=str))

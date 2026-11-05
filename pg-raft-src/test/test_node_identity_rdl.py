@@ -21,6 +21,8 @@ c=r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
+#include <errno.h>
 typedef uint32_t uint32;typedef uint64_t uint64;typedef int64_t int64;
 #define PG_INT64_MAX INT64_MAX
 #define RAFT_JOURNAL_ENTRY_HEADER 16
@@ -29,7 +31,7 @@ typedef uint32_t uint32;typedef uint64_t uint64;typedef int64_t int64;
 #define RAFT_OP_PARWAL "OP_PARWAL"
 #define palloc(n) malloc(n)
 typedef struct {int64 index,term;char op_type[32],payload[768];} RaftLogEntry;
-''' + extract('raft_journal_get32','uint32') + '\n' + extract('raft_journal_decode','bool') + r'''
+''' + extract('data_entry_size_matches_hex','bool') + '\n' + extract('raft_journal_get32','uint32') + '\n' + extract('raft_journal_decode','bool') + r'''
 static void put32(unsigned char *p,uint32 x){for(int i=0;i<4;i++)p[i]=(x>>(8*i))&255;}
 static void append(RaftDurableLog *log,uint64 index,uint64 term,const char *op,const char *payload) {
     unsigned char r[1024]={0};size_t opn=strlen(op),n=strlen(payload);
@@ -91,7 +93,26 @@ int main(int argc,char **argv) {
     assert(rni_management_request_lookup(log,p,&found)==2 && found==4);rdl_close(log);
     log=rdl_open(path,&id,3);assert(log);inspect(log,&g,&event.identity,0); /* pending activate ignored */
     assert(!rdl_commit(log,4));rdl_close(log);log=rdl_open(path,&id,4);assert(log);
-    inspect(log,&g,&event.identity,1);assert(rni_management_request_lookup(log,p,&found)==1 && found==4);assert(rdl_truncate(log,3)<0);rdl_close(log);
+    inspect(log,&g,&event.identity,1);assert(rni_management_request_lookup(log,p,&found)==1 && found==4);assert(rdl_truncate(log,3)<0);
+    event.kind=RNI_ADDRESS;event.request_id[0]=8;event.log_index=5;
+    assert(!rni_event_encode(&event,p,sizeof p));
+    assert(rni_management_validate_append(log,&g,5,1,p)<0); /* ACTIVE dynamic cannot rebind */
+    event.identity=g.voters[0];event.port=18751;
+    assert(!rni_event_encode(&event,p,sizeof p));
+    assert(rni_management_validate_append(log,&g,5,1,p)<0); /* genesis cannot steal another address */
+    strcpy(event.hostname,"genesis-one");event.port=18732;event.identity.incarnation[0]=99;
+    assert(!rni_event_encode(&event,p,sizeof p));
+    assert(rni_management_validate_append(log,&g,5,1,p)<0); /* exact certified incarnation required */
+    event.identity=g.voters[0];assert(!rni_event_encode(&event,p,sizeof p));
+    assert(!rni_management_validate_append(log,&g,5,1,p));
+    append(log,5,1,"OP_NODE_IDENTITY",p);assert(rni_management_request_lookup(log,p,&found)==2 && found==5);
+    assert(!rdl_commit(log,5));rdl_close(log);log=rdl_open(path,&id,5);assert(log);
+    inspect(log,&g,&event.identity,1); /* address does not change identity/voting membership */
+    assert(rni_management_request_lookup(log,p,&found)==1 && found==5);
+    event.request_id[0]=9;event.port=18733;event.log_index=6;
+    assert(!rni_event_encode(&event,p,sizeof p));
+    assert(rni_management_validate_append(log,&g,6,1,p)<0); /* genesis cannot rebind either */
+    rdl_close(log);
     return 0;
 }
 '''
@@ -99,6 +120,7 @@ with tempfile.TemporaryDirectory() as d:
     p=Path(d);(p/'test.c').write_text(c)
     subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),
                     str(p/'test.c'),str(root/'src/raft_node_identity.c'),str(root/'src/raft_node_identity_rdl.c'),str(root/'src/raft_durable_log.c'),
+                    str(root/'src/raft_membership.c'),str(root/'src/raft_membership_replay.c'),str(root/'src/raft_control_membership.c'),
                     '-o',str(p/'test')],check=True)
     subprocess.run([str(p/'test'),str(p)],check=True)
     print('node identity recovered only from committed full RLE1/RDL prefix')

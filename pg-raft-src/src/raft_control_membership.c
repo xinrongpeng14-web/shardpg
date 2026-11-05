@@ -15,9 +15,7 @@ raft_control_build_change(const RaftMembershipMachine *machine,
     int i, position = -1, n = 0;
 
     if (!machine || !request || !out || machine->has_pending || !index || !term ||
-        raft_membership_config_validate(machine ? &machine->committed : NULL) < 0 ||
-        machine->committed.identity.group_id != 0 ||
-        machine->committed.identity.group_generation != 1)
+        raft_membership_config_validate(machine ? &machine->committed : NULL) < 0)
         goto bad;
     next = machine->committed;
     preview = *machine;
@@ -176,14 +174,14 @@ raft_control_ack_update(RaftControlDurableAck *slot, const RaftMembershipMachine
         raft_membership_machine_quorum(current,NULL,0) < 0 ||
         !same_config(&current->effective,sent_config)) goto bad;
     cfg = &current->effective;
-    if (cfg->identity.group_id != 0 || cfg->identity.group_generation != 1 ||
-        raft_membership_is_voter(cfg,leader_node) != 1 || match_index < cfg->config_index)
+    if (raft_membership_is_voter(cfg,leader_node) != 1 || match_index < cfg->config_index)
         goto bad;
     replica = raft_membership_is_voter(cfg,peer_node) == 1;
     for (i=0; i<cfg->learner_count; i++)
         if (cfg->learners[i]==peer_node) replica=1;
     if (!replica) goto bad;
     if (slot->valid && (slot->peer_node != peer_node || slot->leader_term > leader_term ||
+                        slot->group_id != cfg->identity.group_id ||
                         slot->group_generation != cfg->identity.group_generation ||
                         memcmp(slot->cluster_uuid,cfg->identity.cluster_uuid,16) != 0))
         goto bad;
@@ -193,6 +191,7 @@ raft_control_ack_update(RaftControlDurableAck *slot, const RaftMembershipMachine
     if (same_generation && slot->match_index > leader_last_index) goto bad;
     memset(&next,0,sizeof(next));
     memcpy(next.cluster_uuid,cfg->identity.cluster_uuid,16);
+    next.group_id=cfg->identity.group_id;
     next.group_generation=cfg->identity.group_generation;
     next.leader_term=leader_term;
     next.config_index=cfg->config_index;
@@ -221,12 +220,12 @@ raft_control_validate_catchup(const RaftMembershipMachine *local, uint64_t term,
         raft_membership_machine_quorum(local,NULL,0) < 0 ||
         !same_config(&local->committed,&local->effective)) goto bad;
     cfg = &local->committed;
-    if (cfg->identity.group_id != 0 || cfg->identity.group_generation != 1 ||
-        cfg->phase != RAFT_MEMBERSHIP_STABLE || !e->target_node ||
+    if (cfg->phase != RAFT_MEMBERSHIP_STABLE || !e->target_node ||
         e->target_node >= UINT16_MAX) goto bad;
     for (i=0; i<cfg->learner_count; i++) if (cfg->learners[i]==e->target_node) learner=1;
     if (!learner || raft_membership_is_voter(cfg,e->target_node) != 0 ||
         ack->valid != 1 || ack->peer_node != e->target_node || ack->leader_term != term ||
+        ack->group_id != cfg->identity.group_id ||
         ack->group_generation != cfg->identity.group_generation ||
         memcmp(ack->cluster_uuid,cfg->identity.cluster_uuid,16) != 0 ||
         ack->config_index != cfg->config_index || ack->config_term != cfg->config_term ||
@@ -272,12 +271,21 @@ raft_control_request_scan_observe(RaftControlRequestScan *scan, uint64_t index,
 {
     if (!scan || scan->failed || !config || !index || index <= scan->previous_index ||
         index != config->config_index || raft_membership_config_validate(config) < 0 ||
-        config->identity.group_id != 0 || config->identity.group_generation != 1 ||
         event < RAFT_MEMBERSHIP_EVENT_LEARNER_ADD || event > RAFT_MEMBERSHIP_EVENT_FINAL ||
         ((event == RAFT_MEMBERSHIP_EVENT_PROMOTE_JOINT || event == RAFT_MEMBERSHIP_EVENT_REMOVE_JOINT) ?
          config->phase != RAFT_MEMBERSHIP_JOINT : config->phase != RAFT_MEMBERSHIP_STABLE) ||
         (event == RAFT_MEMBERSHIP_EVENT_FINAL ? target != 0 : (!target || target >= UINT16_MAX)))
         goto bad;
+    /* A scan covers exactly one durable group incarnation, including entries
+     * with another request UUID. Otherwise a foreign group could supply a
+     * matching UUID/FINAL at the same index and masquerade as this outcome. */
+    if (scan->identity_bound &&
+        (scan->identity.group_id != config->identity.group_id ||
+         scan->identity.group_generation != config->identity.group_generation ||
+         memcmp(scan->identity.cluster_uuid, config->identity.cluster_uuid, 16)))
+        goto bad;
+    scan->identity = config->identity;
+    scan->identity_bound = 1;
     scan->previous_index=index;
     if (memcmp(scan->request,config->change_id,16) != 0)
         return 0;

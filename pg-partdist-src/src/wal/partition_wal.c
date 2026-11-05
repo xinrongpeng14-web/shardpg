@@ -166,19 +166,17 @@ InitPartitionWALDirectory(Oid partition_id)
     }
 }
 
-static RelFileNumber GetRelFileNumberSafe(Oid relid);
+static bool GetRelFileLocatorSafe(Oid relid, RelFileLocator *locator);
 
 void
 InitPartitionWALAndRegister(Oid partition_id)
 {
-    RelFileNumber rfn;
+    RelFileLocator locator;
 
-    InitPartitionWALDirectory(partition_id);
-
-    rfn = GetRelFileNumberSafe(partition_id);
-    if (RelFileNumberIsValid(rfn))
+    if (GetRelFileLocatorSafe(partition_id, &locator))
     {
-        PartWALSyncRegister(partition_id, rfn);
+        PartWALSyncRegister(partition_id, &locator);
+        InitPartitionWALDirectory(partition_id);
 
         /*
          * fileset 化捕获（FRD §5）：主堆之外，索引 / TOAST 堆 / TOAST 索引
@@ -519,32 +517,33 @@ EnsurePartWALRegistered(Oid relid)
 }
 
 /*
- * GetRelFileNumberSafe — open a relation and return its relfilenode.
+ * GetRelFileLocatorSafe — open a relation and return its full physical identity.
  * Returns InvalidRelFileNumber if the relation cannot be opened.
  * Extracted as a standalone function to avoid nested PG_TRY() blocks
  * (which trigger -Wshadow=compatible-local warnings from PostgreSQL's
  * PG_TRY macro expansion).
  */
-static RelFileNumber
-GetRelFileNumberSafe(Oid relid)
+static bool
+GetRelFileLocatorSafe(Oid relid, RelFileLocator *locator)
 {
-    Relation      rel;
-    RelFileNumber rfn;
+    Relation rel;
+    volatile bool found = false;
 
     PG_TRY();
     {
         rel = table_open(relid, NoLock);
-        rfn = rel->rd_locator.relNumber;
+        *locator = rel->rd_locator;
+        found = RelFileNumberIsValid(locator->relNumber);
         table_close(rel, NoLock);
     }
     PG_CATCH();
     {
         FlushErrorState();
-        rfn = InvalidRelFileNumber;
+        found = false;
     }
     PG_END_TRY();
 
-    return rfn;
+    return found;
 }
 
 /* ================================================================== */
@@ -800,6 +799,7 @@ pg_partdist_write_partition_wal_record(PG_FUNCTION_ARGS)
     if (XLogRecPtrIsInvalid(lsn))
         PG_RETURN_NULL();
 
+    PartWALPrepareCaptureContext();
     InitPartitionWALDirectory(partition_id);
 
     PG_TRY();

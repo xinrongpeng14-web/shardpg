@@ -163,6 +163,27 @@ PartDistDtxNotePrepareGid(const char *gid)
 /* ------------------------------------------------------------------ */
 
 void
+PartDistDtxPrePrepare(void)
+{
+    const Oid *parts;
+    bool batch;
+
+    PartDistDtxPrePrepareCapture();
+    batch = shardpg_first_shard_coordinator && dtx_pending_gid != NULL &&
+            strncmp(dtx_pending_gid, "shardpg_fc_", 11) == 0 &&
+            dtx_touched_count > 0 && DtxBranchPartitions(&parts) > 0;
+    /* DATA must receive its physical LSNs and be synchronized before the
+     * PREPARE records are appended. A quorum is required for the COMPLETE
+     * ordered prefix, not independently for each of those two local drains.
+     * The capture journal and rollback history remain unchanged. */
+    if (batch)
+        PartWALFlushPrepareData();
+    else
+        PartWALFlush(InvalidXLogRecPtr, false);
+    PartDistDtxPrePrepareFinish();
+}
+
+void
 PartDistDtxPrePrepareCapture(void)
 {
     int n;
@@ -322,7 +343,11 @@ PartDistDtxPrePrepareFinish(void)
                 PartWALAppendMarkerFor(touched[i], xid, XLOG_XACT_PREPARE,
                                        prep_marker, prep_marker_len);
 
-            PartWALNoteTouchedPartition(touched[i]);
+            /* This call adds only PREPARE metadata. Captured DATA already
+             * marked the shard as physically modified; the touched set ORs
+             * that property, so a read-only vote cannot invent page damage
+             * and a real writer cannot lose its divergence protection. */
+            PartWALNoteMetadataPartition(touched[i]);
             gsids[ngsids++] = gsid;
         }
         PopActiveSnapshot();
@@ -348,8 +373,11 @@ PartDistDtxPrePrepareFinish(void)
         pfree(prep_marker);
     }
 
-    /* 2) 再复制一轮，把 PREPARE 标记也推到多数派（失败即 ERROR，事务中止） */
-    if (ngsids > 0)
+    /* Confirm the entire DATA -> DTX_PREPARE -> marker prefix before native
+     * PREPARE and its vote. VACU retains the first drain's touched set. Even
+     * if identity lookup failed to find any group, never silently omit the
+     * mandatory flush after a local-only DATA drain. */
+    if (ngsids > 0 || strncmp(dtx_pending_gid, "shardpg_fc_", 11) == 0)
         PartWALFlush(InvalidXLogRecPtr, false);
 
     /*
@@ -639,7 +667,7 @@ PartDistDtxOnFinishPrepared(const char *gid, bool committed)
             }
         }
 
-        PartWALNoteTouchedPartition(local_oid);
+        PartWALNoteMetadataPartition(local_oid);
     }
 
     if (fin_marker != NULL)

@@ -16,6 +16,7 @@
 #include "shard_guard.h"
 #include "partwal_sync.h"		/* T7.27：写路径背压 */
 #include "dtx_pending.h"
+#include "global_mvcc.h"
 #include "tso.h"
 #include "shard_visibility.h"
 #include "funcapi.h"			/* T5.1 SQL 包装：复合类型返回 */
@@ -804,6 +805,7 @@ static void
 shard_xid_receive_alloc(Oid shard, TransactionId wm, uint64 plsn)
 {
     ShardXidDiskState state;
+    TransactionId merged;
     int i;
     if (!TransactionIdIsNormal(wm) || wm > SHARD_XID_MASK)
         ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("invalid replicated shard xid watermark %u", wm)));
@@ -815,14 +817,19 @@ shard_xid_receive_alloc(Oid shard, TransactionId wm, uint64 plsn)
         LWLockRelease(ShardXidCtl->lock);
         return;
     }
-    state.alloc = wm;
+    if (!ShardXidMergeAlloc(state.tb, state.alloc, state.claim, wm, &merged))
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                       errmsg("shard %u replicated allocation is outside the trusted live xid interval", shard),
+                       errdetail("reclaim=%u allocation=%u claim=%u received=%u ParWAL=%llu",
+                                 state.tb, state.alloc, state.claim, wm, (unsigned long long) plsn)));
+    state.alloc = merged;
     if (plsn) state.alloc_plsn = plsn;
     shard_xid_write_state(shard, &state);
     for (i = 0; i < SHARD_XID_MAX_SLOTS; i++)
         if (ShardXidCtl->slots[i].shard_relid == shard)
         {
-            ShardXidCtl->slots[i].watermark = wm;
-            ShardXidCtl->slots[i].next_xid = wm;
+            ShardXidCtl->slots[i].watermark = merged;
+            ShardXidCtl->slots[i].next_xid = merged;
             break;
         }
     LWLockRelease(ShardXidCtl->lock);
@@ -1018,6 +1025,7 @@ shard_xid_slot_attach(Oid shard, int *nclaimed)
 	TransactionId slot_trunc_before;	/* T5.1：从文件载入，落盘时原样带回 */
 	TransactionId slot_vacuum_xid;
 	TransactionId ceiling;
+	bool repaired_alloc = false;
 	int			i;
 
 	if (nclaimed)
@@ -1046,7 +1054,15 @@ shard_xid_slot_attach(Oid shard, int *nclaimed)
             ShardClogSetRedoFenceRange(shard, disk.tb ? disk.tb : FIRST_SHARD_XID,
                                       alloc_wm, InvalidXLogRecPtr);
     }
-	ceiling = alloc_wm ? alloc_wm : FIRST_SHARD_XID;
+	/* Older replay code replaced alloc with a lower watermark carried by a
+	 * later decision record. The CRC-valid, durable claim frontier proves
+	 * those local numbers were already consumed. Preserve that upper bound;
+	 * never rewind claim or allow their reuse. Both must lie in the same
+	 * trusted half-circle. A missing/corrupt state still cannot supply proof. */
+	if (!ShardXidMergeAlloc(slot_trunc_before, alloc_wm, claim_wm, 0, &ceiling))
+		ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+						errmsg("shard %u allocation/claim history is outside the trusted live xid interval", shard)));
+	repaired_alloc = alloc_wm != 0 && ceiling != alloc_wm;
 	claim_wm = claim_wm ? claim_wm : FIRST_SHARD_XID;
 	if (slot_trunc_before && !ShardXidInRange(claim_wm, slot_trunc_before, ceiling))
 		claim_wm = slot_trunc_before;
@@ -1076,6 +1092,13 @@ shard_xid_slot_attach(Oid shard, int *nclaimed)
 									slot_trunc_before, slot_vacuum_xid);
 		if (nclaimed)
 			*nclaimed = n;
+	}
+	else if (repaired_alloc)
+	{
+		shard_xid_persist_watermark(shard, ceiling, claim_wm,
+									 slot_trunc_before, slot_vacuum_xid);
+		elog(LOG, "pg_partdist: shard %u retained durable claim frontier %u over older replicated allocation %u",
+			 shard, claim_wm, alloc_wm);
 	}
 
 	free_slot->next_xid = ceiling;
@@ -1654,6 +1677,12 @@ shard_xid_xact_callback(XactEvent event, void *arg)
 
 		case XACT_EVENT_ABORT:
 		case XACT_EVENT_PARALLEL_ABORT:
+			/* PartWAL's later LIFO callback still needs this identity to emit
+			 * the durable ABORT marker. Preserve it before clearing either map
+			 * or TSO; changing callback registration would break PRE_COMMIT and
+			 * PRE_PREPARE ordering. This copy is not a durable recovery source. */
+			for (i = 0; i < xact_map_n; i++)
+				PartWALPreserveAbortIdentity(xact_map[i].shard, xact_map[i].sxid, TsoPeekStartTs());
 			for (i = 0; i < xact_map_n; i++)
 				ShardCommitMarkEnded(xact_map[i].shard, xact_map[i].sxid, false);
 			xact_map_n = 0;
@@ -2281,11 +2310,21 @@ shard_twophase_recover_impl(TransactionId xid, uint16 info,
 		memcpy(pv, pairs_base + (Size) i * 2 * sizeof(uint32), sizeof(pv));
         {
             ShardClogSlot slot;
-            if (!ShardClogReadSlot(pv[0], pv[1], &slot) || slot.global_xid != (uint64) hdr.gxid)
-                continue;
-            if (slot.status == TXN_RUNNING)
-                ShardTwoPhaseRemember(pv[0], pv[1], (uint64) hdr.gxid);
+            /* The native WAL payload owns this branch even if its separate
+             * clog is missing or inconsistent. Do not make that corruption
+             * remove the native transaction's xid-recycling blocker. */
             ShardCommitSetPrepared(pv[0], pv[1], xid);
+            if (!ShardClogReadSlot(pv[0], pv[1], &slot) ||
+                slot.start_ts!=(uint64)hdr.start_ts ||
+                (slot.global_xid!=(uint64)hdr.gxid &&
+                 slot.global_xid!=MakeGlobalXid(PartDistLocalNodeId(),xid)))
+                continue;
+            /* Native PREPARE retains its logical VACU identity; replay may
+             * restore the same branch with its original physical writer id.
+             * The native WAL payload, exact sxid/STS and own native xid bind
+             * those two representations. Keep its recycling pin either way. */
+            if (slot.status == TXN_RUNNING)
+                ShardTwoPhaseRemember(pv[0], pv[1], slot.global_xid);
             if (ShardTwoPhaseIsPrepared(pv[0], pv[1]) && nlive < DTX_PENDING_MAX_PAIRS)
             {
                 pairs[2 * nlive] = pv[0];
@@ -2367,8 +2406,22 @@ shard_twophase_postabort_impl(TransactionId xid, uint16 info,
         }
 		ShardCommitClosePrepared(pv[0], pv[1], xid);
 	}
-	/* T4.5：中止即终局，注销未决登记 */
-	DtxPendingFinalized(hdr.gxid);
+	/* A gxid may span multiple native PREPARE branches on this worker. This
+	 * callback owns only the pairs in its own WAL payload. */
+	{
+		DtxPendingEntry completed;
+		if (hdr.nxids <= 0) return;
+		if (hdr.nxids > DTX_PENDING_MAX_PAIRS)
+			elog(ERROR, "pg_partdist: prepared transaction has too many pending branches");
+		memset(&completed, 0, sizeof(completed));
+		completed.gxid = hdr.gxid;
+		completed.coord_gsid = hdr.coord_gsid;
+		completed.dtxid = hdr.dtxid;
+		completed.start_ts = hdr.start_ts;
+		completed.nxids = hdr.nxids;
+		memcpy(completed.pairs, pairs_base, hdr.nxids * 2 * sizeof(uint32));
+		DtxPendingFinalizePairs(&completed);
+	}
 }
 
 void

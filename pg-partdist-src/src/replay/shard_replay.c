@@ -24,6 +24,7 @@
 #include <unistd.h>
 
 #include "shard_replay.h"
+#include "replay_schema.h"
 #include "shard_fileset.h"
 #include "partition_wal.h"
 #include "partition_wal_header.h"
@@ -46,6 +47,8 @@
 #include "access/visibilitymap.h"
 #include "access/xact.h"            /* XLOG_XACT_COMMIT / XLOG_XACT_OPMASK */
 #include "access/xlog.h"
+#include <sys/stat.h>
+
 #include "access/xlog_internal.h"
 #include "access/xlogrecord.h"
 #include "access/xlogutils.h"
@@ -122,6 +125,55 @@ ShardReplayReadLocMap(Oid shard_oid, ReplayLocMapFile *lm, const char **reason)
     }
 
     return true;
+}
+
+/* Recovery certification must bind the validated bytes to a synchronized
+ * regular inode and its directory. A rename during the observation makes
+ * this attempt inconclusive; it must not certify the old mapping. Ordinary
+ * replay reads keep their inexpensive path above. */
+bool
+ShardReplayReadLocMapForRecovery(Oid shard_oid, ReplayLocMapFile *lm,
+                                const char **reason)
+{
+    ReplayLocMapFile current;
+    char path[MAXPGPATH], dir[MAXPGPATH];
+    struct stat before, after, named;
+    int flags = O_RDONLY | PG_BINARY;
+    int fd;
+    bool valid = false;
+
+    if (!ShardReplayReadLocMap(shard_oid, lm, reason))
+        return false;
+    if (reason)
+        *reason = "replay mapping could not be durably verified; inspect storage errors or retry after concurrent replay finishes";
+    snprintf(dir, sizeof(dir), "%s/%s/%u", DataDir, PARTITION_WAL_DIR, shard_oid);
+    snprintf(path, sizeof(path), "%s/%s", dir, REPLAY_LOCMAP_FILENAME);
+#ifdef O_NOFOLLOW
+    flags |= O_NOFOLLOW;
+#endif
+    fd = OpenTransientFile(path, flags);
+    if (fd < 0)
+        return false;
+    if (fstat(fd, &before) != 0 || !S_ISREG(before.st_mode) ||
+        before.st_nlink != 1 || before.st_size != sizeof(current) ||
+        read(fd, &current, sizeof(current)) != sizeof(current) ||
+        memcmp(lm, &current, sizeof(current)) != 0 || !enableFsync ||
+        pg_fsync(fd) != 0)
+        goto done;
+    fsync_fname(dir, true);
+    if (fstat(fd, &after) != 0 || lstat(path, &named) != 0 ||
+        !S_ISREG(named.st_mode) || named.st_nlink != 1 ||
+        before.st_dev != after.st_dev || before.st_ino != after.st_ino ||
+        before.st_size != after.st_size || before.st_dev != named.st_dev ||
+        before.st_ino != named.st_ino || before.st_size != named.st_size)
+        goto done;
+    valid = true;
+done:
+    if (CloseTransientFile(fd) != 0)
+        valid = false;
+    if (valid && reason)
+        *reason = NULL;
+    return valid;
 }
 
 void
@@ -924,8 +976,8 @@ ApplyDataRecord(ShardReplayCtx *ctx, const PartWALRecord *hdr, char *body)
      * `PANIC: invalid max offset number` → 不可捕获 → 整节点重置 → 再选举
      * → 再认领 → 再 PANIC，反复自噬。故必须逐条守。
      *
-     * 目标不存在时**跳过该条**（返回让调用方推进游标）：数据都没了，重放
-     * 无意义；继续往下反而是唯一会炸的路。smgrexists 走本地文件系统，
+     * 目标不存在时拒绝该条并停止该分片，不能将缺页误报为已应用。
+     * smgrexists 走本地文件系统，
      * 无 catalog 依赖（回放 worker 无 DB 连接，R-P4-6 的教训）。
      */
     for (id = 0; id <= decoded->max_block_id; id++)
@@ -958,8 +1010,8 @@ ApplyDataRecord(ShardReplayCtx *ctx, const PartWALRecord *hdr, char *body)
          */
         if (!smgrexists(smgr, MAIN_FORKNUM))
         {
-            ereport(WARNING,
-                    (errmsg("pg_partdist replay: 目标关系已不存在，跳过该记录"
+            ereport(ERROR,
+                    (errcode(ERRCODE_DATA_CORRUPTED), errmsg("pg_partdist replay: 目标关系已不存在，拒绝推进回放游标"
                             "（shard %u，plsn=%llu，relNumber=%u fork=%d）",
                             ctx->shard_oid,
                             (unsigned long long) hdr->partition_lsn,
@@ -969,11 +1021,11 @@ ApplyDataRecord(ShardReplayCtx *ctx, const PartWALRecord *hdr, char *body)
                                "不可捕获的 PANIC（R-P4-8）。判据取主 fork —— "
                                "次级 fork（_vm/_fsm）缺失是正常的，由 redo 自建"
                                "（R-P6-6）。")));
-            return;             /* 跳过本条，游标由调用方推进 */
+            return;             /* unreachable after ERROR; progress is unchanged */
         }
 
         /*
-         * 块号边界检查：记录要落的块号若已超出本地关系的实际大小就跳过。
+         * 块号边界检查：记录要落的块号若已超出本地关系的实际大小就报错停下。
          * 只对"不会自建页"的记录生效 —— 带整页镜像（has_image）或标了
          * WILL_INIT 的记录本就会把页建出来，拦它们反而破坏正常回放。
          *
@@ -1006,8 +1058,8 @@ ApplyDataRecord(ShardReplayCtx *ctx, const PartWALRecord *hdr, char *body)
 
             if (blk->blkno >= nblocks)
             {
-                ereport(WARNING,
-                        (errmsg("pg_partdist replay: 记录越出本地关系边界，跳过该记录"
+                ereport(ERROR,
+                        (errcode(ERRCODE_DATA_CORRUPTED), errmsg("pg_partdist replay: 记录越出本地关系边界，拒绝推进回放游标"
                                 "（shard %u，plsn=%llu，relNumber=%u fork=%d "
                                 "blkno=%u 实际块数=%u）",
                                 ctx->shard_oid,
@@ -1019,7 +1071,7 @@ ApplyDataRecord(ShardReplayCtx *ctx, const PartWALRecord *hdr, char *body)
                          errdetail("本地关系比记录所设想的短 —— 多为新建的空壳表"
                                    "被灌入上一代的段流。继续 redo 会触发不可捕获的"
                                    "PANIC: invalid max offset number（R-P4-20）。")));
-                return;         /* 跳过本条，游标由调用方推进 */
+                return;         /* unreachable after ERROR; progress is unchanged */
             }
         }
     }
@@ -1049,8 +1101,8 @@ ApplyDataRecord(ShardReplayCtx *ctx, const PartWALRecord *hdr, char *body)
 
         if (!EQ_CRC32C(record->xl_crc, crc))
         {
-            ereport(WARNING,
-                    (errmsg("pg_partdist replay [R-P4-20]: 记录 CRC 校验失败，跳过"
+            ereport(ERROR,
+                    (errcode(ERRCODE_DATA_CORRUPTED), errmsg("pg_partdist replay [R-P4-20]: 记录 CRC 校验失败，拒绝推进回放游标"
                             "（shard %u plsn=%llu rmid=%u info=0x%02x tot_len=%u）",
                             ctx->shard_oid,
                             (unsigned long long) hdr->partition_lsn,
@@ -1059,7 +1111,7 @@ ApplyDataRecord(ShardReplayCtx *ctx, const PartWALRecord *hdr, char *body)
                             (unsigned) record->xl_tot_len),
                      errdetail("段流字节与其自带校验和不符：字节损坏或读取定位错误。"
                                "继续 redo 会把损坏内容写进本地关系。")));
-            return;             /* 跳过本条，游标由调用方推进 */
+            return;             /* unreachable after ERROR; progress is unchanged */
         }
     }
 
@@ -1068,14 +1120,35 @@ ApplyDataRecord(ShardReplayCtx *ctx, const PartWALRecord *hdr, char *body)
      *
      * 取代了此前那个只覆盖"带 INIT_PAGE 的 INSERT"的特例陷阱 —— 那是本检查的
      * 一个子集。现在 INSERT / UPDATE / MULTI_INSERT 三类一并查，判据与内核
-     * 完全一致（maxoff + 1 < offnum），跳闸即 WARNING + 跳过本条，
+     * 完全一致（maxoff + 1 < offnum），跳闸记录诊断并抛 ERROR，进度不推进，
      * **绝不让内核 elog(PANIC) 把整节点带走**。
      */
     if (!ShardReplayOffnumPrecheck(ctx, ctx->reader, record, hdr))
-        return;                 /* 跳过本条，游标由调用方推进 */
+        return;                 /* precheck ERROR leaves progress unchanged */
 
     /* 4) 派发原生 redo */
     GetRmgr(record->xl_rmid).rm_redo(ctx->reader);
+
+    /* Relation locators and tuple-internal TOAST identities are different
+     * namespaces. Normalize heap external pointers before replay progress can
+     * be checkpointed, including retries where native redo returned BLK_DONE.
+     * The tuple-layout file supplies catalog-free background decoding. */
+    {
+        HASH_SEQ_STATUS scan;
+        LocMapEntry *mapping;
+        RelFileLocator heap = {0};
+        bool found=false;
+        hash_seq_init(&scan,ctx->loc_map);
+        while ((mapping=hash_seq_search(&scan))!=NULL)
+            if (mapping->role==SHARD_REL_MAIN && mapping->ord==0)
+            {
+                heap=mapping->local_loc;
+                found=true;
+            }
+        if (!found)
+            ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("replay mapping has no local main heap")));
+        PartDistReplayRemapToast(ctx->shard_oid,&heap,decoded);
+    }
 
     REPLAY_TRACE("TRACE data: rm_redo done plsn=%llu",
                  (unsigned long long) hdr->partition_lsn);
@@ -1489,11 +1562,15 @@ ApplyMarkerRecord(ShardReplayCtx *ctx, const PartWALRecord *hdr, char *body)
              *   本地的账在遗留模式下存的就是 0（TsoStashedCommitTs），落 0 是与 leader
              *   同一本账；落墙钟则中途配上 TSO 的读者拿它比快照，已提交的行永久不可见。
              */
-            ShardClogSetVerdict(ctx->shard_oid, sxid, true,
+            ShardClogReplayVerdict(ctx->shard_oid, sxid, true,
+                                (m->flags & PARTWAL_MARKER_STS_IS_TSO)
+                                    ? (int64) m->start_ts : 0,
                                 (m->flags & PARTWAL_MARKER_CTS_IS_TSO)
                                     ? (int64) m->commit_ts : 0);
         else if (op == XLOG_XACT_ABORT)
-            ShardClogSetVerdict(ctx->shard_oid, sxid, false, 0);
+            ShardClogReplayVerdict(ctx->shard_oid, sxid, false,
+                                  (m->flags & PARTWAL_MARKER_STS_IS_TSO)
+                                      ? (int64) m->start_ts : 0, 0);
         else                    /* XLOG_XACT_PREPARE */
             /*
              * ★ T7.11：只有标了 STS_IS_TSO 的值才配进分片 clog 的 start_ts 列，
@@ -2065,6 +2142,26 @@ ApplyCtrlRecord(ShardReplayCtx *ctx, const PartWALRecord *hdr,
         ShardReplayDoCheckpoint(ctx);
         ShardXidInstallBaseline(ctx->shard_oid, xs->alloc_wm,
                                 xs->trunc_before, xs->vacuum_xid, hdr->partition_lsn);
+        return true;
+    }
+
+    if (hdr->info == PARTWAL_CTRL_ABORT_METADATA)
+    {
+        const PartWALCtrlAbortMetadata *p=(const void *)body;
+        const PartWALAbortMetadataEntry *entries=(const void *)(body+sizeof(*p));
+        if (hdr->data_len<sizeof(*p) || p->version!=1 || !p->count ||
+            p->count>PARTWAL_ABORT_METADATA_LIMIT ||
+            hdr->data_len!=sizeof(*p)+(size_t)p->count*sizeof(*entries))
+            ereport(ERROR,(errmsg("invalid committed abort metadata repair")));
+        if (!ShardXidStreamIsNew(ctx->shard_oid,hdr->partition_lsn,false))
+            return true;
+        for (i=0;i<p->count;i++)
+        {
+            if (entries[i].reserved || (i && entries[i].sxid<=entries[i-1].sxid))
+                ereport(ERROR,(errmsg("unordered committed abort metadata repair")));
+            ShardClogRestoreAbortedStart(ctx->shard_oid,entries[i].sxid,entries[i].start_ts);
+        }
+        ShardXidStreamApplied(ctx->shard_oid,hdr->partition_lsn,false);
         return true;
     }
 

@@ -28,8 +28,10 @@ def node(nid, peers):
         'bootstrap_voters': '1,2',
         'peers': peers, 'coordinator_id': '1', 'raft_enabled': 'on',
         'first_shard': 'on', 'preload': 'citus, pg_partdist, pg_raft',
-        'prepared': 200, 'workers': 64, 'tso_configured': True,
-        'max_groups': 192, 'group_rows': 1, 'native_pending': 0, 'vacu_pending': 0,
+        'protocol_timeouts': {'pg_raft.election_timeout_ms': 1500, 'pg_raft.heartbeat_ms': 400,
+                              'shardpg.prepare_timeout_ms': 30000, 'shardpg.coordinate_timeout_ms': 180000},
+        'prepared': 200, 'workers': 64, 'raft_apply_workers': 1, 'tso_configured': True,
+        'max_groups': 192, 'group_rows': 1, 'native_pending': 0, 'vacu_pending': 0, 'coordinator_pending': 0,
         'extensions': {'citus': '13.1', 'pg_partdist': '1.0', 'pg_raft': '1.0'},
         'node_map': True, 'dist_node': True, 'local_group': True,
         'coordinate_fn': True, 'reindex_fn': True, 'hooks_ready_fn': True, 'hooks_ready': True, 'add_fn': True,
@@ -54,6 +56,31 @@ def identity_db(coord):
     return Mock(json=Mock(return_value=certificate_info(coord)))
 
 
+def control_fixture(count=2, leader=1, quorum=True):
+    seeds = '1@node1:5432,2@node2:5433'
+    nodes = {i: node(i, seeds) for i in range(1, count+1)}
+    for n in nodes.values(): n['node_identity']['state'] = 'active'
+    state = dict(group_id=0, cluster_uuid=nodes[1]['cluster_uuid'], generation=1,
+                 config_index=40, config_term=4, phase='stable', committed_voters=list(nodes),
+                 committed_new_voters=[], effective_old_voters=list(nodes), effective_new_voters=[],
+                 learners=[], effective_learners=[])
+    identities = [dict(n['node_identity'], hostname=f'node{i}', port=5431+i) for i,n in nodes.items()]
+    identities = [{k:v for k,v in n.items() if k != 'genesis'} for n in identities]
+    statuses = {i: dict(state, local_node=i, local_voter=True,
+                        role='leader' if i==leader else 'follower') for i in nodes}
+    def respond(host, port, query):
+        i = int(host[4:])
+        if query == cli.CONTROL_IDENTITIES_PROBE: return dict(membership=state, identities=identities)
+        if query == cli.CONTROL_MEMBERSHIP_PROBE: return statuses[i]
+        if query == cli.BASE_PROBE: return nodes[i]
+        if query == cli.HOOK_PROBE: return {'ready': True}
+        if query == cli.NODE_IDENTITY_PROBE: return nodes[i]['node_identity']
+        if query == cli.SERVICE_PROBE: return service_info(i)
+        if query == cli.QUORUM_PROBE: return dict(leader=i==leader, quorum=quorum)
+        raise AssertionError(query)
+    return Mock(json=Mock(side_effect=respond)), state, identities, nodes, statuses
+
+
 class PreflightTests(unittest.TestCase):
     def setUp(self):
         self.old = '1@node1:5432,2@node2:5433'
@@ -64,6 +91,14 @@ class PreflightTests(unittest.TestCase):
             {'id': 1, 'host': 'node1', 'port': 5432, 'status': 'active'},
             {'id': 2, 'host': 'node2', 'port': 5433, 'status': 'active'}],
             'citus': [{'host': 'node2', 'port': 5433, 'active': True, 'role': 'primary'}]}
+
+    def test_apply_worker_capacity_and_live_process(self):
+        for workers, running in ((2, 1), (64, 0), (64, 2), (64, None)):
+            with self.subTest(workers=workers, running=running):
+                info = dict(self.target, workers=workers, raft_apply_workers=running)
+                with self.assertRaises(cli.ScaleError):
+                    cli.basic_check(info, '目标节点')
+        cli.basic_check(dict(self.target, workers=64, raft_apply_workers=1), '目标节点')
 
     def test_service_credentials_are_separate_from_client_credentials(self):
         self.target['service_connectivity'].update(ok=False,reason='password_missing',stage='service_self_connect')
@@ -177,8 +212,7 @@ class PreflightTests(unittest.TestCase):
         self.members['citus'].append({'host': 'node3', 'port': 5434, 'active': True, 'role': 'primary'})
         self.assertEqual(cli.check_add(self.coord, self.target, self.members, 'node3', 5434), (3, True))
         self.target['peers'] = self.new
-        with self.assertRaisesRegex(cli.ScaleError, '已登记.*peers'):
-            cli.check_add(self.coord, self.target, self.members, 'node3', 5434)
+        self.assertEqual(cli.check_add(self.coord, self.target, self.members, 'node3', 5434),(3,True))
 
     def test_version_and_protocol_mismatch_give_specific_error(self):
         self.target['extensions']['pg_raft'] = 'broken'
@@ -198,10 +232,33 @@ class PreflightTests(unittest.TestCase):
         with self.assertRaisesRegex(cli.ScaleError, '目标节点 存在 2 个 VACU 未决事务'):
             cli.check_add(self.coord, self.target, self.members, 'node3', 5434)
 
+    def test_coordinator_registration_blocks_add_even_without_prepared_or_pending(self):
+        self.target['coordinator_pending'] = 1
+        with self.assertRaisesRegex(cli.ScaleError, '目标节点 存在 1 个 VACU 协调登记 未决事务'):
+            cli.check_add(self.coord, self.target, self.members, 'node3', 5434)
+        self.target['coordinator_pending'] = 0
+        self.coord['coordinator_pending'] = 1
+        with self.assertRaisesRegex(cli.ScaleError, '协调者 存在 1 个 VACU 协调登记 未决事务'):
+            cli.check_add(self.coord, self.target, self.members, 'node3', 5434)
+
     def test_target_requires_spare_raft_group_slot(self):
         self.target['group_rows'] = self.target['max_groups']
         with self.assertRaisesRegex(cli.ScaleError, 'Raft 组槽位已满'):
             cli.check_add(self.coord, self.target, self.members, 'node3', 5434)
+
+    def test_completed_add_retry_does_not_reserve_another_slot(self):
+        self.target['group_rows'] = self.target['max_groups']
+        self.members['nodes'].append(dict(id=3,host='node3',port=5434,status='active'))
+        self.members['citus'].append(dict(host='node3',port=5434,active=True,role='primary'))
+        self.assertEqual(cli.check_add(self.coord,self.target,self.members,'node3',5434),(3,True))
+        # Actual over-capacity or an unrelated unsafe condition still fails.
+        self.target['group_rows'] += 1
+        with self.assertRaisesRegex(cli.ScaleError, '实际占用及预留组数'):
+            cli.check_add(self.coord,self.target,self.members,'node3',5434)
+        self.target['group_rows'] = self.target['max_groups']
+        self.target['native_pending'] = 1
+        with self.assertRaisesRegex(cli.ScaleError, '未决事务'):
+            cli.check_add(self.coord,self.target,self.members,'node3',5434)
 
     def test_cluster_uuid_mismatch_and_noncanonical_identity_are_rejected(self):
         self.target['cluster_uuid'] = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -274,10 +331,11 @@ class PreflightTests(unittest.TestCase):
         with self.assertRaisesRegex(cli.ScaleError, '无法检查控制组成员变更能力.*permission denied'):
             cli.check_group0_change_supported(db, 'node1', 5432)
 
-    def test_registered_node_skips_group0_change_capability(self):
-        db = Mock()
-        cli.check_group0_change_supported(db, 'node1', 5432, already=True)
-        db.json.assert_not_called()
+    def test_registered_node_still_requires_safe_protocol(self):
+        db = Mock(json=Mock(side_effect=[{'present': True}, {'supported': False}]))
+        with self.assertRaisesRegex(cli.ScaleError, '不支持安全'):
+            cli.check_group0_change_supported(db, 'node1', 5432, already=True)
+        self.assertEqual(db.json.call_count, 2)
 
     def test_cross_host_port_reuse_and_endpoint_collision(self):
         self.members['nodes'].append({'id': 4, 'host': 'elsewhere', 'port': 5434, 'status': 'active'})
@@ -288,102 +346,86 @@ class PreflightTests(unittest.TestCase):
             cli.check_add(self.coord, self.target, self.members, 'node3', 5434)
         self.members['nodes'].pop()
         self.target['peers'] = self.old
-        with self.assertRaisesRegex(cli.ScaleError, '目标 pg_raft.peers 不匹配'):
-            cli.check_add(self.coord, self.target, self.members, 'node3', 5434)
+        self.assertEqual(cli.check_add(self.coord,self.target,self.members,'node3',5434),(3,False))
+        self.target['peers']='1@imposter:5432'
+        with self.assertRaisesRegex(cli.ScaleError,'发现地址.*同号地址冲突'):
+            cli.check_add(self.coord,self.target,self.members,'node3',5434)
 
     def test_all_existing_nodes_must_be_healthy_and_agree(self):
-        db = Mock()
-        db.json.side_effect = [node(1, self.old), {'ready': True}, node(1, self.old)['node_identity'], service_info(1), [{'state': 'leader'}],
-                               node(2, self.old), {'ready': True}, node(2, self.old)['node_identity'], service_info(2), [{'state': 'follower'}],
-                               {'leader': True, 'quorum': True}]
+        db, state, identities, nodes, statuses = control_fixture()
         cli.check_existing(db, self.coord, self.members, 'node3', 5434, 3, False)
-        self.assertEqual(db.json.call_count, 11)
-        bad = node(2, '1@node1:5432,2@node2:5433,9@wrong:9999')
-        db.json.side_effect = [node(1, self.old), {'ready': True}, node(1, self.old)['node_identity'], service_info(1), [{'state': 'leader'}], bad, {'ready': True}, bad['node_identity'], service_info(bad['node_id'])]
-        with self.assertRaisesRegex(cli.ScaleError, '已有节点 node2:5433 的 peers'):
+        nodes[2]['peers'] = '1@node1:5432,2@imposter:5433'
+        with self.assertRaisesRegex(cli.ScaleError, '发现地址.*持久地址登记冲突'):
+            cli.check_existing(db, self.coord, self.members, 'node3', 5434, 3, False)
+        nodes[2]['peers'] = self.old
+        nodes[2]['node_identity']['incarnation'] = '00000000-0000-4000-8000-000000000099'
+        with self.assertRaisesRegex(cli.ScaleError, '持久身份与控制组登记不同'):
             cli.check_existing(db, self.coord, self.members, 'node3', 5434, 3, False)
 
     def test_group_status_recovery_notice_precedes_even_a_failed_probe(self):
         notice = io.StringIO()
-        db = Mock()
-
-        def probe_response(host, port, sql):
-            if sql == cli.BASE_PROBE:
-                return node(1, self.old)
-            if sql == cli.HOOK_PROBE:
-                return {'ready': True}
-            if sql == cli.NODE_IDENTITY_PROBE:
-                return node(1, self.old)['node_identity']
-            if sql == cli.SERVICE_PROBE:
-                return service_info(1)
-            if sql == cli.GROUP_PROBE:
-                self.assertIn('所有已知组的恢复', notice.getvalue())
-                self.assertIn('隔离组并使其退主', notice.getvalue())
-                self.assertIn('保留原有文件和服务日志', notice.getvalue())
-                raise cli.ScaleError('fixture group probe error')
-            self.fail(f'unexpected SQL for {host}:{port}')
-
-        db.json.side_effect = probe_response
-        with contextlib.redirect_stderr(notice):
-            with self.assertRaisesRegex(cli.ScaleError, 'fixture group probe error'):
-                cli.check_existing(db, self.coord, self.members, 'node3', 5434, 3, False)
+        def response(host, port, query):
+            self.assertEqual(query, cli.CONTROL_IDENTITIES_PROBE)
+            self.assertIn('恢复或隔离损坏组', notice.getvalue())
+            raise cli.ScaleError('fixture group probe error')
+        with contextlib.redirect_stderr(notice), self.assertRaisesRegex(cli.ScaleError, 'fixture group probe error'):
+            cli.check_existing(Mock(json=Mock(side_effect=response)), self.coord, self.members, 'node3', 5434, 3, False)
         self.assertIn('不会主动修改 pg_raft.peers', notice.getvalue())
 
-    def test_partial_retry_accepts_only_old_and_new_peers(self):
-        self.coord['peers'] = self.new
-        db = Mock()
-        db.json.side_effect = [node(1, self.new), {'ready': True}, node(1, self.new)['node_identity'], service_info(1), [{'state': 'leader'}],
-                               node(2, self.old), {'ready': True}, node(2, self.old)['node_identity'], service_info(2), [{'state': 'follower'}],
-                               {'leader': True, 'quorum': True}]
+    def test_discovery_order_and_subset_do_not_define_voters(self):
+        db, state, identities, nodes, statuses = control_fixture()
+        nodes[2]['peers'] = '2@node2:5433,1@node1:5432,9@discovery:5999'
         cli.check_existing(db, self.coord, self.members, 'node3', 5434, 3, False)
+        self.assertEqual(self.members['control_membership']['committed_voters'], [1,2])
 
-    def test_new_data_directory_cannot_start_while_another_node_has_new_peers(self):
-        db = Mock()
-        db.json.side_effect = [node(1, self.old), {'ready': True}, node(1, self.old)['node_identity'], service_info(1), [{'state': 'leader'}], node(2, self.new), {'ready': True}, node(2, self.new)['node_identity'], service_info(2)]
+    def test_new_data_directory_waits_for_joint_transition(self):
+        db, state, identities, nodes, statuses = control_fixture()
+        state.update(phase='joint', effective_new_voters=[2])
         with self.assertRaisesRegex(cli.ScaleError, '初始化新数据目录前须先处理未完成的成员变更'):
             cli.check_existing(db, self.coord, self.members, 'node3', 5434, 3, False, allow_resume=False)
 
     def test_preflight_rejects_missing_leader_or_quorum(self):
-        db = Mock()
-        db.json.side_effect = [node(1, self.old), {'ready': True}, node(1, self.old)['node_identity'], service_info(1), [{'state': 'follower'}],
-                               node(2, self.old), {'ready': True}, node(2, self.old)['node_identity'], service_info(2), [{'state': 'follower'}]]
-        with self.assertRaisesRegex(cli.ScaleError, '检测到 0 个 Leader'):
-            cli.check_existing(db, self.coord, self.members, 'node3', 5434, 3, False)
-        db.json.side_effect = [node(1, self.old), {'ready': True}, node(1, self.old)['node_identity'], service_info(1), [{'state': 'leader'}],
-                               node(2, self.old), {'ready': True}, node(2, self.old)['node_identity'], service_info(2), [{'state': 'follower'}],
-                               {'leader': True, 'quorum': False}]
-        with self.assertRaisesRegex(cli.ScaleError, '没有观察到多数派'):
-            cli.check_existing(db, self.coord, self.members, 'node3', 5434, 3, False)
+        for leader,quorum,why in [(0,True,'检测到 0 个 Leader'),(1,False,'没有观察到多数派')]:
+            db,*_ = control_fixture(leader=leader,quorum=quorum)
+            with self.assertRaisesRegex(cli.ScaleError, why):
+                cli.check_existing(db,self.coord,self.members,'node3',5434,3,False)
+
+    def test_quorum_failure_identifies_phase_and_target_without_mutation(self):
+        db,*_ = control_fixture(leader=1,quorum=False)
+        with self.assertRaises(cli.ScaleError) as error:
+            cli.check_existing(db,self.coord,self.members,'node3',5434,3,False)
+        text=str(error.exception)
+        self.assertIn('control_quorum',text)
+        self.assertIn('node1:5432',text)
+        self.assertIn('quorum=False',text)
+        self.assertIn('未发起新的成员变更',text)
+        self.assertIn('持久应答恢复后按原参数重试',text)
+
+    def test_malformed_quorum_reply_is_rejected_as_protocol_error(self):
+        db,*_ = control_fixture(leader=1)
+        original=db.json.side_effect
+        for invalid in ([],None,{'leader':True,'quorum':'true'},{'quorum':True}):
+            def reply(host,port,query):
+                return invalid if query==cli.QUORUM_PROBE else original(host,port,query)
+            db.json.side_effect=reply
+            with self.subTest(invalid=invalid),self.assertRaisesRegex(cli.ScaleError,'control_quorum.*无效'):
+                cli.check_existing(db,self.coord,self.members,'node3',5434,3,False)
 
     def test_registered_target_can_be_control_group_leader(self):
-        # An idempotent add can target a registered member that became leader.
-        self.coord['peers'] = self.new
-        self.target['peers'] = self.new
-        self.members['nodes'].append({'id': 3, 'host': 'node3', 'port': 5434, 'status': 'active'})
-        self.members['citus'].append({'host': 'node3', 'port': 5434, 'active': True, 'role': 'primary'})
-        nid, already = cli.check_add(self.coord, self.target, self.members, 'node3', 5434)
+        self.members['nodes'].append(dict(id=3,host='node3',port=5434,status='active'))
+        self.members['citus'].append(dict(host='node3',port=5434,active=True,role='primary'))
+        nid, already = cli.check_add(self.coord,self.target,self.members,'node3',5434)
         self.assertTrue(already)
-        db = Mock()
-        db.json.side_effect = [node(1, self.new), {'ready': True}, node(1, self.new)['node_identity'], service_info(1), [{'state': 'follower'}],
-                               node(2, self.new), {'ready': True}, node(2, self.new)['node_identity'], service_info(2), [{'state': 'follower'}],
-                               node(3, self.new), {'ready': True}, node(3, self.new)['node_identity'], service_info(3), [{'state': 'leader'}],
-                               {'leader': True, 'quorum': True}]
-        cli.check_existing(db, self.coord, self.members, 'node3', 5434, nid, already)
-        self.assertEqual(db.json.call_args.args[:2], ('node3', 5434))
+        db,*_ = control_fixture(count=3,leader=3)
+        cli.check_existing(db,self.coord,self.members,'node3',5434,nid,already)
+        self.assertEqual(db.json.call_args.args[:2],('node3',5434))
 
-    def test_partially_registered_target_can_be_control_group_leader(self):
-        # After a crash node_map may contain the target even before Citus does.
-        self.coord['peers'] = self.new
-        self.members['nodes'].append({'id': 3, 'host': 'node3', 'port': 5434, 'status': 'active'})
-        nid, already = cli.check_add(self.coord, self.target, self.members, 'node3', 5434)
-        self.assertFalse(already)
-        db = Mock()
-        db.json.side_effect = [node(1, self.new), {'ready': True}, node(1, self.new)['node_identity'], service_info(1), [{'state': 'follower'}],
-                               node(2, self.old), {'ready': True}, node(2, self.old)['node_identity'], service_info(2), [{'state': 'follower'}],
-                               node(3, self.new), {'ready': True}, node(3, self.new)['node_identity'], service_info(3), [{'state': 'leader'}],
-                               {'leader': True, 'quorum': True}]
-        cli.check_existing(db, self.coord, self.members, 'node3', 5434, nid, already)
-        self.assertEqual(db.json.call_args.args[:2], ('node3', 5434))
+    def test_committed_join_missing_from_node_map_is_still_checked(self):
+        db,*_ = control_fixture(count=3,leader=3)
+        cli.check_existing(db,self.coord,self.members,'node3',5434,3,False)
+        self.assertEqual(db.json.call_args.args[:2],('node3',5434))
+        self.assertEqual([x['id'] for x in self.members['control_nodes']],[1,2,3])
+        self.assertEqual([x['id'] for x in self.members['nodes']],[1,2])
 
     def test_host_and_sql_quoting(self):
         self.assertEqual(cli.sql_literal("a'b\\c"), "E'a''b\\\\c'")
@@ -402,34 +444,29 @@ class PreflightTests(unittest.TestCase):
         self.assertIn('inode', cli.explain_failure('ERROR: no space left on device'))
         self.assertIn('相同参数续做', cli.explain_failure('ERROR: outcome is unknown'))
 
-    def test_partial_registration_is_explicit_and_only_last_peer_may_be_missing(self):
-        self.coord['peers'] = self.new
-        self.members['nodes'].append({'id': 3, 'host': 'node3', 'port': 5434, 'status': 'active'})
-        self.assertIn('部分加入', cli.join_state(self.coord, self.members, 'node3', 5434, 3, False))
-        self.assertIn('尚未在 Citus 中完成登记', cli.join_state(self.coord, self.members, 'node3', 5434, 3, False))
-        cli.assert_peer_node_map(cli.peer_entries(self.new), self.members, '3@node3:5434', False)
-        # The target can be missing before group-0 has applied registration.
-        self.members['nodes'].pop()
-        cli.assert_peer_node_map(cli.peer_entries(self.new), self.members, '3@node3:5434', False)
-        self.members['nodes'].pop()
-        with self.assertRaisesRegex(cli.ScaleError, 'peers 与 node_map 成员不一致'):
-            cli.assert_peer_node_map(cli.peer_entries(self.new), self.members, '3@node3:5434', False)
+    def test_partial_registration_reports_voting_role_separately(self):
+        self.members['control_membership'] = dict(committed_voters=[1,2,3],learners=[],phase='stable')
+        text=cli.join_state(self.coord,self.members,'node3',5434,3,False)
+        self.assertIn('尚未完成 Citus 登记',text)
+        self.assertIn('投票成员',text)
+        self.assertIn('登记状态不等于扩容完成',text)
 
-    def test_peer_node_map_mismatch_blocks_existing_member_before_rpc(self):
-        self.members['nodes'].pop()
-        db = Mock()
-        with self.assertRaisesRegex(cli.ScaleError, 'node_map 成员不一致'):
-            cli.check_existing(db, self.coord, self.members, 'node3', 5434, 3, False)
-        db.json.assert_not_called()
+    def test_missing_or_conflicting_authoritative_identity_is_rejected(self):
+        db,state,identities,*_ = control_fixture()
+        identities.pop()
+        with self.assertRaisesRegex(cli.ScaleError,'成员与持久身份清单不对应'):
+            cli.check_existing(db,self.coord,self.members,'node3',5434,3,False)
+        db,*_ = control_fixture()
+        self.members['nodes'][1]['host']='imposter'
+        with self.assertRaisesRegex(cli.ScaleError,'node_map.*地址与持久成员身份冲突'):
+            cli.check_existing(db,self.coord,self.members,'node3',5434,3,False)
 
-    def test_peer_duplicates_and_extra_map_member_fail_closed(self):
-        self.assertEqual(cli.peer_entries('1@node1:5432,9@other:5432'),
-                         ['1@node1:5432', '9@other:5432'])
-        with self.assertRaisesRegex(cli.ScaleError, '节点号或主机端口组合重复'):
+    def test_duplicate_discovery_and_missing_authority_fail_closed(self):
+        self.assertEqual(cli.peer_entries('1@node1:5432,9@other:5432'),['1@node1:5432','9@other:5432'])
+        with self.assertRaisesRegex(cli.ScaleError,'节点号或主机端口组合重复'):
             cli.peer_entries('1@node1:5432,9@node1:5432')
-        self.members['nodes'].append({'id': 9, 'host': 'other', 'port': 9999, 'status': 'active'})
-        with self.assertRaisesRegex(cli.ScaleError, 'node_map 成员不一致'):
-            cli.assert_peer_node_map(cli.peer_entries(self.old), self.members, '3@node3:5434', False)
+        with self.assertRaisesRegex(cli.ScaleError,'配置或身份清单缺失'):
+            cli.check_existing(Mock(json=Mock(return_value={})),self.coord,self.members,'node3',5434,3,False)
 
     def test_inactive_citus_target_is_not_reported_as_joined(self):
         self.coord['peers'] = self.new
@@ -539,6 +576,13 @@ class NoOverwriteTests(unittest.TestCase):
             self.assertNotIn('test-secret', repr(command))
             self.assertEqual(run.call_args.kwargs['env']['PGPASSWORD'], 'test-secret')
 
+    def test_connection_timeout_is_distinct_from_nested_operation_timeout(self):
+        initial = 'psql: error: connection to server at "node1", port 5432 failed: timeout expired'
+        self.assertIn('本次 SQL 尚未发送', cli.explain_failure(initial))
+        self.assertIn('--connect-timeout', cli.explain_failure(initial))
+        nested = 'ERROR: DTX control request failed\nDETAIL: connection to server at "node1" failed: timeout expired'
+        self.assertNotIn('SQL 尚未发送', cli.explain_failure(nested))
+
     def test_node_certificate_rejects_invalid_or_reused_identity(self):
         coord = node(1, '1@node1:5432,2@node2:5433')
         info = certificate_info(coord)
@@ -559,6 +603,19 @@ class NoOverwriteTests(unittest.TestCase):
         with self.assertRaisesRegex(cli.ScaleError, '不会新建 PGDATA'):
             cli.load_node_certificate(db,args,node(1,'1@node1:5432,2@node2:5433'))
 
+    def test_preparation_timeout_profile_rejects_missing_malformed_and_conflicting_values(self):
+        info = node(1, '1@node1:5432')
+        profile = cli.preparation_timeouts(info, 'coordinator')
+        self.assertEqual(profile, info['protocol_timeouts'])
+        self.assertIsNot(profile, info['protocol_timeouts'])
+        for invalid in (None, {}, {**profile, 'unknown': 1},
+                        {**profile, 'shardpg.prepare_timeout_ms': '2min'},
+                        {**profile, 'pg_raft.heartbeat_ms': True},
+                        {**profile, 'pg_raft.election_timeout_ms': 199},
+                        {**profile, 'pg_raft.heartbeat_ms': 1500}):
+            with self.subTest(profile=invalid), self.assertRaises(cli.ScaleError):
+                cli.preparation_timeouts({'protocol_timeouts': invalid}, 'coordinator')
+
     def test_prepare_writes_explicit_network_and_never_exposes_password_in_argv(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -577,6 +634,8 @@ class NoOverwriteTests(unittest.TestCase):
                         max_worker_processes=64, max_groups=192, tso_host='node1', tso_port=5432,
                         database='postgres', connect_timeout=2)
             coord = node(1, '1@node1:5432,2@node2:5433')
+            coord['protocol_timeouts'].update({'pg_raft.election_timeout_ms': 30000,
+                                               'shardpg.prepare_timeout_ms': 120000})
             members = {'nodes': [{'id': 1, 'host': 'node1', 'port': 5432, 'status': 'active'}]}
             calls = []
             def fake_run(command, timeout, env=None):
@@ -594,6 +653,10 @@ class NoOverwriteTests(unittest.TestCase):
                 cli.prepare_local(identity_db(coord), args, coord, members)
             gate.assert_not_called()
             config = (data / 'postgresql.conf').read_text()
+            for name, value in coord['protocol_timeouts'].items():
+                self.assertIn(f'{name} = {value}\n', config)
+            self.assertEqual(json.loads((data / cli.PREPARE_MARKER).read_text())['protocol_timeouts'],
+                             coord['protocol_timeouts'])
             self.assertIn("pg_raft.peers = '1@node1:5432,2@node2:5433,3@node3:5434'", config)
             self.assertIn('host all all 10.0.0.0/24 scram-sha-256', (data / 'pg_hba.conf').read_text())
             self.assertNotIn('private-secret', config)
@@ -673,6 +736,21 @@ class NoOverwriteTests(unittest.TestCase):
                 cli.prepare_local(identity_db(coord), args, coord, members)
             self.assertIn('already_prepared', output.getvalue())
             self.assertEqual({p.name: p.read_bytes() for p in data.iterdir()}, before)
+            # New markers record the inherited numeric profile. A later
+            # ALTER SYSTEM override is detected even if the hashed files
+            # and node identity still match; retry never rewrites PGDATA.
+            marker.write_text(json.dumps(cli.prepare_identity(args, coord['cluster_uuid'],
+                coord['bootstrap_voters'], args.allow_cidr, data, coord['protocol_timeouts'])))
+            profile_before = {p.name: p.read_bytes() for p in data.iterdir()}
+            with patch.object(cli, 'run_local', side_effect=fake_run):
+                cli.prepare_local(identity_db(coord), args, coord, members)
+            info['protocol_timeouts']['shardpg.prepare_timeout_ms'] = 120000
+            with patch.object(cli, 'run_local', side_effect=fake_run), \
+                 self.assertRaisesRegex(cli.ScaleError, 'protocol_timeouts'):
+                cli.prepare_local(identity_db(coord), args, coord, members)
+            self.assertEqual({p.name: p.read_bytes() for p in data.iterdir()}, profile_before)
+            info['protocol_timeouts']['shardpg.prepare_timeout_ms'] = 30000
+            marker.write_bytes(before[cli.PREPARE_MARKER])
             args.node_name = 'different'
             with patch.object(cli, 'run_local') as run, self.assertRaisesRegex(cli.ScaleError, 'node_name'):
                 cli.prepare_local(identity_db(coord), args, coord, members)
@@ -853,9 +931,9 @@ class CommandTests(unittest.TestCase):
              patch.object(cli, 'check_group0_change_supported'), \
              contextlib.redirect_stdout(output):
             self.assertEqual(cli.main(self.base + ['add-node', '--host', 'node3', '--port', '5434', '--check']), 0)
-        self.assertIn('部分加入', output.getvalue())
-        self.assertIn('尚未在 Citus 中完成登记', output.getvalue())
-        self.assertIn('控制组成员变更能力可用且检查通过后才能评估续做', output.getvalue())
+        self.assertIn('尚未完成 Citus 登记', output.getvalue())
+        self.assertIn('尚未完成 Citus 登记', output.getvalue())
+        self.assertIn('add-node 将按持久请求核验并续做，check 不发起变更', output.getvalue())
         fake.run.assert_not_called()
 
     def test_add_and_check_do_not_invoke_registration_when_group0_unsupported(self):
@@ -875,39 +953,22 @@ class CommandTests(unittest.TestCase):
                 fake.run.assert_not_called()
                 links.assert_not_called()
 
-    def test_registered_add_does_not_claim_unproved_membership(self):
-        fake = Mock()
-        fake.json.return_value = {'password_kind': 'scram'}
-        fake.run.return_value = 'done|identity checked|0'
-        output = io.StringIO()
-        warning = io.StringIO()
-        with patch.object(cli, 'Psql', return_value=fake), \
-             patch.object(cli, 'coordinator', return_value=(self.info, self.members)), \
-             patch.object(cli, 'probe', return_value=node(3, 'unused')), \
-             patch.object(cli, 'check_add', return_value=(3, True)), \
-             patch.object(cli, 'check_existing'), patch.object(cli, 'check_citus_links'), \
-             contextlib.redirect_stdout(output), contextlib.redirect_stderr(warning):
-            self.assertEqual(cli.main(self.base + ['add-node', '--host', 'node3', '--port', '5434']), 1)
-        self.assertIn('成员结果仍需核验', output.getvalue())
-        self.assertIn('不是已提交的控制组成员配置', warning.getvalue())
-        fake.run.assert_not_called()
-        self.assertEqual(fake.json.call_count, 1)  # verifier kind only; no group-0 capability query
-
-    def test_registered_add_check_does_not_rebuild_identity(self):
-        fake = Mock()
-        fake.json.return_value = {'password_kind': 'scram'}
-        output = io.StringIO()
-        with patch.object(cli, 'Psql', return_value=fake), \
-             patch.object(cli, 'coordinator', return_value=(self.info, self.members)), \
-             patch.object(cli, 'probe', return_value=node(3, 'unused')), \
-             patch.object(cli, 'check_add', return_value=(3, True)), \
-             patch.object(cli, 'check_existing'), patch.object(cli, 'check_citus_links'), \
-             contextlib.redirect_stdout(output):
-            self.assertEqual(cli.main(self.base + ['add-node', '--host', 'node3', '--port', '5434', '--check']), 1)
-        self.assertIn('协调者视图已登记', output.getvalue())
-        self.assertIn('尚需核验各 metadata 节点和未完成事务', output.getvalue())
-        self.assertNotIn('已完成：', output.getvalue())
-        fake.run.assert_not_called()
+    def test_registered_add_resumes_and_check_remains_observational(self):
+        for check in (False, True):
+            fake=Mock();fake.json.return_value={'password_kind':'scram'};fake.run.return_value='complete|joined|0'
+            output=io.StringIO()
+            with patch.object(cli,'Psql',return_value=fake), \
+                 patch.object(cli,'coordinator',return_value=(self.info,self.members)), \
+                 patch.object(cli,'probe',return_value=node(3,'unused')), \
+                 patch.object(cli,'check_add',return_value=(3,True)), \
+                 patch.object(cli,'check_existing'),patch.object(cli,'check_citus_links'), \
+                 patch.object(cli,'check_group0_change_supported') as gate, \
+                 contextlib.redirect_stdout(output),contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(cli.main(self.base+['add-node','--host','node3','--port','5434']+(['--check'] if check else [])),0)
+            gate.assert_called_once()
+            self.assertIn('登记状态不等于扩容完成',output.getvalue())
+            if check:fake.run.assert_not_called()
+            else:self.assertIn('shardpg.add_node',fake.run.call_args.args[2])
 
     def test_remove_cannot_bypass_failed_control_group_check(self):
         fake = Mock()
@@ -918,6 +979,31 @@ class CommandTests(unittest.TestCase):
              contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(cli.main(self.base + ['remove-node', '--host', 'node2', '--port', '5433']), 1)
         fake.run.assert_not_called()
+
+    def test_remove_completed_endpoint_observation_needs_no_live_target(self):
+        self.info['remove_completed_fn']=True
+        fake=Mock();fake.json.return_value=dict(state='complete',completed_retry=True,
+            target_probe_required=False,history_retained=True,retired_endpoint_sealed=True,
+            hostname='gone49',port=5499,operation_key='remove:cluster:49:incarnation')
+        with patch.object(cli,'Psql',return_value=fake), \
+             patch.object(cli,'coordinator',return_value=(self.info,self.members)), \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(cli.main(self.base+['remove-node','--host','gone49','--port','5499']),0)
+        fake.run.assert_not_called()
+        self.assertIn('node_removal_completed_endpoint',fake.json.call_args.args[2])
+        self.assertIn('未重新连接',output.getvalue())
+
+    def test_remove_incomplete_or_wrong_endpoint_completion_is_not_success(self):
+        self.info['remove_completed_fn']=True
+        for result in ({'state':'complete'},dict(state='complete',completed_retry=True,
+                target_probe_required=False,history_retained=True,retired_endpoint_sealed=True,
+                hostname='wrong49',port=5499,operation_key='remove:cluster:49:incarnation')):
+            fake=Mock();fake.json.return_value=result
+            with patch.object(cli,'Psql',return_value=fake), \
+                 patch.object(cli,'coordinator',return_value=(self.info,self.members)), \
+                 contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(cli.main(self.base+['remove-node','--host','gone49','--port','5499']),1)
+            fake.run.assert_not_called()
 
     def test_remove_requires_precheck_even_for_mutation(self):
         self.info['remove_check_fn'] = False
@@ -957,7 +1043,7 @@ class CommandTests(unittest.TestCase):
              contextlib.redirect_stderr(warning):
             self.assertEqual(cli.main(self.base + ['add-node', '--host', 'node3', '--port', '5434']), 0)
         self.assertIn('非投票副本追平、联合配置和最终配置', warning.getvalue())
-        self.assertIn('遗留的 peers 顺序追加路径在执行修改前会被拒绝', warning.getvalue())
+        self.assertIn('peers 只用于发现地址', warning.getvalue())
         self.assertIn('shardpg.add_node', fake.run.call_args.args[2])
         self.assertNotIn('first_shard_coordinator=off', fake.run.call_args.args[2])
 
@@ -966,6 +1052,126 @@ class CommandTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as raised:
                 cli.main(self.base + ['add-node', '--host', 'node3', '--port', '5434', '--bootstrap-legacy'])
         self.assertEqual(raised.exception.code, 2)
+
+
+class OperationStatusCliTests(unittest.TestCase):
+    key = 'move:4:0:51:47'
+
+    def reply(self):
+        return dict(version=1, state='recorded', operation_key=self.key,
+            scope='coordinator_management_journal', current_consensus_checked=False,
+            source_cleanup_authorized=False, changes=[], recent_events=[], restart_observations=[],
+            operation=dict(operation_key=self.key, operation_kind='move_replica',
+                confirmed_stage='learner_ready', attempted_stage='membership_committed', outcome='unknown'))
+
+    def invoke(self, reply, key=None):
+        db = Mock(json=Mock(return_value=reply))
+        args = type('Args', (), dict(coordinator_host='master', coordinator_port=5432,
+                                    operation_key=key or self.key))()
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            result = cli.operation_status_command(db, args)
+        return result, output.getvalue(), db
+
+    def test_unknown_stage_is_observed_without_retry_or_cleanup(self):
+        code, output, db = self.invoke(self.reply())
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output.splitlines()[0])['operation']['outcome'], 'unknown')
+        self.assertIn('返回码 0 只表示查询成功', output)
+        db.json.assert_called_once_with('master', 5432,
+            "SELECT partdist.scale_operation_status(E'move:4:0:51:47');")
+        db.run.assert_not_called()
+
+    def test_absence_is_not_proof_of_nonexecution(self):
+        reply = self.reply()
+        reply.update(state='not_observed', operation=None)
+        code, output, _ = self.invoke(reply)
+        self.assertEqual(code, 2)
+        self.assertIn('不表示远程操作从未执行', output)
+
+    def test_rejects_changed_identity_or_authorization_claims(self):
+        for key, bad in (('operation_key', 'move:4:0:51:57'), ('version', True),
+                         ('source_cleanup_authorized', True), ('current_consensus_checked', True),
+                         ('changes', None), ('scope', 'current_raft_proof')):
+            reply = self.reply()
+            reply[key] = bad
+            with self.subTest(key=key), self.assertRaises(cli.ScaleError):
+                self.invoke(reply)
+
+    def test_absence_with_rows_is_rejected(self):
+        reply = self.reply()
+        reply['state'] = 'not_observed'
+        with self.assertRaises(cli.ScaleError):
+            self.invoke(reply)
+
+    def test_command_does_not_depend_on_mutation_health_preflight(self):
+        args = ['--coordinator-host', 'master', '--coordinator-port', '5432',
+                'operation-status', '--operation-key', self.key]
+        with patch.object(cli, 'Psql') as factory, patch.object(cli, 'coordinator') as check:
+            factory.return_value.json.return_value = self.reply()
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cli.main(args), 0)
+            check.assert_not_called()
+            factory.return_value.json.assert_called_once()
+
+
+class StagedReplicaCliTests(unittest.TestCase):
+    def args(self, action):
+        from types import SimpleNamespace
+        return SimpleNamespace(action=action, coordinator_host='node1', coordinator_port=5432,
+            shard="public.a'quoted_102013", from_host='edge49', from_port=5432,
+            to_host='edge51', to_port=5432, operation_key='move:4:0:49:51')
+
+    def test_pending_is_not_completion_and_preserves_single_statement(self):
+        db=Mock(run=Mock(return_value='await_target_restart|'+json.dumps(dict(
+            operation_key='move:4:0:49:51', target_node=51,
+            voting_granted=False, source_cleanup_allowed=False))))
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(cli.staged_replica_command(db,self.args('prepare-replica')),2)
+        self.assertIn('pg_ctl',output.getvalue())
+        db.run.assert_called_once()
+        sql=db.run.call_args.args[2]
+        self.assertTrue(sql.startswith('SELECT * FROM shardpg.prepare_replica_move('))
+        self.assertIn("a''quoted",sql)
+        self.assertNotIn('first_shard_coordinator',sql)
+
+    def test_source_retained_after_switch_and_no_automatic_cleanup(self):
+        db=Mock(run=Mock(return_value='route_committed|'+json.dumps(dict(
+            operation_key='move:4:0:49:51',source_storage_retained=True,source_cleanup_allowed=False))))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.staged_replica_command(db,self.args('switch-replica')),0)
+        db.run.assert_called_once()
+        self.assertNotIn('cleanup_replica_move',db.run.call_args.args[2])
+
+    def test_missing_cleanup_evidence_is_unknown(self):
+        db=Mock(run=Mock(return_value='complete|'+json.dumps(dict(operation_key='move:4:0:49:51'))))
+        with self.assertRaisesRegex(cli.ScaleError,'证据缺失'):
+            cli.staged_replica_command(db,self.args('cleanup-replica'))
+
+    def test_completed_history_finishes_any_original_stage_without_extra_request(self):
+        for action in ('prepare-replica','switch-replica','cleanup-replica'):
+            db=Mock(run=Mock(return_value='complete|'+json.dumps(dict(
+                operation_key='move:4:0:49:51',source_relations_removed=True,
+                consensus_history_retained=True,archival_parwal_retained=True,
+                historical_completion=True,source_probe_required=False,
+                current_target_health_checked=False))))
+            with self.subTest(action=action), contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(cli.staged_replica_command(db,self.args(action)),0)
+                self.assertIn('未重新检查目标当前健康状态',output.getvalue())
+                self.assertNotIn('该阶段仍在进行',output.getvalue())
+                db.run.assert_called_once()
+
+    def test_changed_operation_reply_cannot_finish(self):
+        db=Mock(run=Mock(return_value='complete|'+json.dumps(dict(
+            operation_key='move:4:0:49:57',source_relations_removed=True,
+            consensus_history_retained=True,archival_parwal_retained=True))))
+        with self.assertRaisesRegex(cli.ScaleError,'操作键'):
+            cli.staged_replica_command(db,self.args('cleanup-replica'))
+
+    def test_unknown_response_retries_original_stage_only(self):
+        db=Mock(run=Mock(side_effect=cli.ScaleError('connection lost')))
+        with self.assertRaisesRegex(cli.ScaleError,'move:4:0:49:51'):
+            cli.staged_replica_command(db,self.args('switch-replica'))
+        db.run.assert_called_once()
 
 
 if __name__ == '__main__':

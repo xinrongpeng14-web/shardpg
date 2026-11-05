@@ -24,6 +24,7 @@
 #include "shard_visibility.h"
 #include "tso.h"
 #include "shardpg_ddl.h"     /* P7-N87/N88：SHARD KEY 建表、分片表 DROP */
+#include "replay_schema.h"
 
 #include "storage/bufmgr.h"
 
@@ -177,20 +178,18 @@ PartWALXactCallback(XactEvent event, void *arg)
 
         case XACT_EVENT_PRE_PREPARE:
             /*
-             * DTX-2PC 参与者接线（DTX_2PC_DESIGN.md §3.3）：两个挂点必须
-             * 夹住 PartWALFlush() —— Capture 在 flush 之前取触达集合快照，
-             * Finish 在 flush 之后追加 DTX_PREPARE 标记、再复制一轮、并把
-             * 本节点的写集自治登记出去。无 2PC 语境（gid 不认识 / 只读
-             * 参与者）时两者都是空操作。
+             * Capture the branch set, durably drain DATA, append its ordered
+             * PREPARE records, then confirm the complete prefix by quorum.
+             * Registered VACU branches batch those records in one replication
+             * round; legacy/unregistered paths keep their previous flushes.
+             * Native EndPrepare and the positive vote follow this callback.
              *
              * write_marker=false：prepared 事务还可能 ROLLBACK PREPARED，
              * 此刻不能写 COMMITTED 标记（详见 partwal_sync.h 中 write_marker
              * 的说明）。字节照常落盘并复制 —— 物理回放本就不是事务性的，
              * 可见性由标记决定。
              */
-            PartDistDtxPrePrepareCapture();
-            PartWALFlush(InvalidXLogRecPtr, false);
-            PartDistDtxPrePrepareFinish();
+            PartDistDtxPrePrepare();
             break;
 
         case XACT_EVENT_ABORT:
@@ -358,6 +357,11 @@ partdist_object_access(ObjectAccessType access,
                         int subId,
                         void *arg)
 {
+    /* Resolve actual cascading relation deletion too; a DROP SCHEMA/OWNED
+     * request need not name the protected physical heap in its parse tree. */
+    if (access == OAT_DROP && classId == RelationRelationId)
+        PartDistReplaySchemaDropGuard(objectId);
+
     if (prev_object_access_hook)
         prev_object_access_hook(access, classId, objectId, subId, arg);
 
@@ -494,6 +498,8 @@ partdist_process_utility(PlannedStmt *pstmt,
      * 原生 clog 会误判分片 xid，回收/重写路径会删活元组（P1_PRECHECK 结论 D）。
      * 白名单为空时一次指针比较即返回。
      */
+    if (pstmt->utilityStmt != NULL)
+        PartDistReplaySchemaUtilityGuard(pstmt->utilityStmt);
     if (pstmt->utilityStmt != NULL)
         ShardXidUtilityGuard(pstmt->utilityStmt);
 
@@ -887,6 +893,23 @@ _PG_init(void)
     );
 
 #ifdef SHARDPG_FAULT_TESTING
+    DefineCustomIntVariable("shardpg.test_reprovision_pause_ms",
+        "Disposable-build-only pause after acquiring a group recovery lock.",
+        NULL,&shardpg_test_reprovision_pause_ms,0,0,10000,PGC_SUSET,0,NULL,NULL,NULL);
+    DefineCustomIntVariable(
+        "shardpg.test_dtx_delivery_fault",
+        "Fail real transaction verdict delivery in a disposable test build.",
+        "1=unconfirmed delivery; 2=simulated ENOSPC before delivery. Neither is a power-loss test.",
+        &shardpg_test_dtx_delivery_fault,
+        0, 0, 2, PGC_SUSET, GUC_NOT_IN_SAMPLE, NULL, NULL, NULL
+    );
+    DefineCustomIntVariable(
+        "shardpg.test_partwal_after_capture",
+        "Interrupt local capture before physical ParWAL append in disposable tests.",
+        "1=simulated ENOSPC; 2=SIGKILL the backend (process crash, not power loss).",
+        &shardpg_test_partwal_after_capture,
+        0, 0, 2, PGC_SUSET, GUC_NOT_IN_SAMPLE, NULL, NULL, NULL
+    );
     /* Only the disposable-container fault build exposes these SUSET knobs.
      * A regular build has no implementation or GUC entry for either hook. */
     DefineCustomBoolVariable(
@@ -983,6 +1006,7 @@ _PG_init(void)
 
     /* P7-N87：shardpg.shard_count / shardpg.replicas / shardpg.drop_cleanup */
     ShardpgDdlDefineGucs();
+    PartDistReplicaCleanupDefineGucs();
     /* P7-N91：跨分片事务自动加入全局事务（Citus 已先于本扩展加载） */
     TsoClientInstallRemoteBeginHook();
     DtxCoordinatorInit();

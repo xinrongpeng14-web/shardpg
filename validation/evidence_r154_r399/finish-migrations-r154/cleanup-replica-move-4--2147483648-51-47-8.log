@@ -1,0 +1,2 @@
+{"stage": "source_draining", "detail": {"group_id": 102012, "progress": {"state": "replay_draining", "group_id": 102012, "local_oid": 18689, "source_storage_retained": true}, "operation_key": "move:4:-2147483648:51:47", "retry_same_request": true}}
+该阶段仍在进行。使用原操作键 move:4:-2147483648:51:47 重试 cleanup-replica。

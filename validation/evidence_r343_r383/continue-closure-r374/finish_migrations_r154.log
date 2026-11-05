@@ -1,0 +1,11 @@
+{"passed": true, "evidence": "/work/scale-e2e-v8/evidence/migration-target-restart-r343"}
+Traceback (most recent call last):
+  File "/source/validation/identity_delivery_negative_r222.py", line 12, in <module>
+    assert json.loads((root/'evidence/business-normal-r316/result.json').read_text())['passed']
+KeyError: 'passed'
+Traceback (most recent call last):
+  File "/source/validation/finish_migrations_r154.py", line 20, in <module>
+    subprocess.run(['python3','/source/validation/identity_delivery_negative_r222.py'],check=True)
+  File "/usr/lib/python3.10/subprocess.py", line 526, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['python3', '/source/validation/identity_delivery_negative_r222.py']' returned non-zero exit status 1.

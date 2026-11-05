@@ -16,17 +16,22 @@
 #include "partition_wal_header.h"	/* T7.1：XLOG_XACT_* / MARKER 载荷 */
 
 #include "access/htup_details.h"
+#include "access/transam.h"
+#include "commands/dbcommands.h"
 #include "executor/spi.h"
 #include "funcapi.h"
 #include "libpq-fe.h"
 #include "miscadmin.h"
 #include "postmaster/postmaster.h"	/* PostPortNumber */
 #include "storage/fd.h"
+#include "storage/lwlock.h"
 #include "storage/shmem.h"
 #include "storage/spin.h"
 #include "utils/builtins.h"
 #include "utils/hsearch.h"
 #include "utils/memutils.h"
+#include "utils/resowner.h"
+#include "catalog/pg_type.h"
 #include "utils/guc.h"			/* P7-N12：GetConfigOption 读 pg_raft.node_id */
 #include "access/xact.h"
 
@@ -56,24 +61,33 @@ typedef struct DtxPendingCtl
 {
 	slock_t		mutex;
 	int			nused;
+	/* Protected by PendingJournalLock, not the spinlock. An uncertain append
+	 * must be re-read and synced before another writer can use this cache. */
+	bool        journal_dirty;
+	bool        journal_known;
 	DtxPendingEntry e[DTX_PENDING_MAX];
 	int			recent_next;
 	DtxRecentEnt recent[DTX_RECENT_MAX];
 } DtxPendingCtl;
 
 static DtxPendingCtl *PendingCtl = NULL;
+static LWLock *PendingJournalLock = NULL;
+#ifdef SHARDPG_FAULT_TESTING
+int shardpg_test_dtx_delivery_fault = 0;
+#endif
 
 /* ---- 持久日志 ---- */
 
 #define DTX_JRNL_MAGIC	0x44545850	/* 'DTXP' */
 #define DTX_JRNL_OPEN	1
 #define DTX_JRNL_CLOSE	2
+#define DTX_JRNL_CLOSE_PAIRS 3
 
 typedef struct DtxJrnlRec
 {
 	uint32		magic;
 	uint32		kind;
-	DtxPendingEntry ent;		/* CLOSE 只有 gxid 有意义 */
+	DtxPendingEntry ent;		/* Legacy CLOSE only used gxid; new CLOSE_PAIRS binds identity and pairs. */
 } DtxJrnlRec;
 
 static void
@@ -88,7 +102,9 @@ dtx_jrnl_ensure_dir(void)
 	char		path[MAXPGPATH];
 
 	snprintf(path, MAXPGPATH, "%s/pg_shard_clog", DataDir);
-	if (MakePGDirectory(path) != 0 && errno != EEXIST)
+	if (MakePGDirectory(path) == 0)
+		fsync_fname(DataDir, true);
+	else if (errno != EEXIST)
 		ereport(ERROR,
 				(errcode_for_file_access(),
 				 errmsg("pg_partdist: 无法创建目录 \"%s\": %m", path)));
@@ -135,37 +151,84 @@ dtx_jrnl_append(uint32 kind, const DtxPendingEntry *ent, bool do_fsync)
 				(errcode_for_file_access(),
 				 errmsg("pg_partdist: 未决 2PC 日志 fsync 失败: %m")));
 	}
-	close(fd);
+	if (close(fd) != 0)
+		ereport(ERROR, (errcode_for_file_access(),
+						errmsg("pg_partdist: pending journal close failed: %m")));
+	/* O_CREAT must not become an acknowledged but unlinked journal after a
+	 * crash. This is separate from syncing the file's contents. */
+	if (do_fsync)
+	{
+		char dir[MAXPGPATH];
+		snprintf(dir, sizeof(dir), "%s/pg_shard_clog", DataDir);
+		fsync_fname(dir, true);
+	}
 }
 
 /* ---- shmem 内部操作（调用方持 mutex） ---- */
 
 static DtxPendingEntry *
-pending_find_locked(int64 gxid)
+pending_find_in(DtxPendingEntry *entries, int64 gxid)
 {
 	int			i;
 
 	for (i = 0; i < DTX_PENDING_MAX; i++)
-		if (PendingCtl->e[i].gxid == gxid)
-			return &PendingCtl->e[i];
+		if (entries[i].gxid == gxid)
+			return &entries[i];
 	return NULL;
 }
 
-/* pending_insert_locked 的结果（自旋锁里不能 elog，告警由调用方放锁后打） */
+static DtxPendingEntry *
+pending_find_locked(int64 gxid)
+{
+	return pending_find_in(PendingCtl->e, gxid);
+}
+
+/* Pure reducer results; callers raise only after releasing the spinlock. */
 #define PENDING_INS_OK			0
 #define PENDING_INS_FULL		1	/* 登记表满，整条没登上 */
 #define PENDING_INS_PAIRS_FULL	2	/* 合并后分片数超上限，超出的没登上 */
+#define PENDING_INS_IDENTITY 3
+#define PENDING_INS_INVALID 4
+
+static bool
+pending_identity_equal(const DtxPendingEntry *a, const DtxPendingEntry *b)
+{
+	return a->gxid == b->gxid && a->coord_gsid == b->coord_gsid &&
+		a->dtxid == b->dtxid && a->start_ts == b->start_ts;
+}
+
+/* Validate before indexing pairs. Old journal bytes are never trusted as an
+ * array bound, including during postmaster recovery. */
+static bool
+pending_entry_valid(const DtxPendingEntry *ent)
+{
+	int i, j;
+	if (ent->gxid == 0 || ent->nxids <= 0 || ent->nxids > DTX_PENDING_MAX_PAIRS)
+		return false;
+	for (i = 0; i < ent->nxids; i++)
+	{
+		if (ent->pairs[2*i] == 0 || ent->pairs[2*i+1] < FirstNormalTransactionId)
+			return false;
+		for (j = 0; j < i; j++)
+			if (ent->pairs[2*i] == ent->pairs[2*j] && ent->pairs[2*i+1] == ent->pairs[2*j+1])
+				return false;
+	}
+	return true;
+}
 
 static int
-pending_insert_locked(const DtxPendingEntry *ent)
+pending_insert_into(DtxPendingEntry *entries, int *nused, const DtxPendingEntry *ent)
 {
-	DtxPendingEntry *slot = pending_find_locked(ent->gxid);
+	DtxPendingEntry *slot = pending_find_in(entries, ent->gxid);
+	DtxPendingEntry merged;
 	int			i,
 				j;
-	int			rc = PENDING_INS_OK;
+	if (!pending_entry_valid(ent)) return PENDING_INS_INVALID;
 
 	if (slot != NULL)
 	{
+		if (!pending_identity_equal(slot, ent)) return PENDING_INS_IDENTITY;
+		merged = *slot;
 		/*
 		 * ★ P7-N82（2026-10-13）：同一 gxid 在本节点**多次** PREPARE —— Citus 一笔事务
 		 * 在同一台 worker 上可以开多条连接（每条连接各自 PREPARE 一个本地事务、带着
@@ -179,122 +242,158 @@ pending_insert_locked(const DtxPendingEntry *ent)
 		{
 			bool		have = false;
 
-			for (j = 0; j < slot->nxids; j++)
-				if (slot->pairs[2 * j] == ent->pairs[2 * i] &&
-					slot->pairs[2 * j + 1] == ent->pairs[2 * i + 1])
+			for (j = 0; j < merged.nxids; j++)
+				if (merged.pairs[2 * j] == ent->pairs[2 * i] &&
+					merged.pairs[2 * j + 1] == ent->pairs[2 * i + 1])
 				{
 					have = true;
 					break;
 				}
 			if (have)
 				continue;
-			if (slot->nxids >= DTX_PENDING_MAX_PAIRS)
-			{
-				rc = PENDING_INS_PAIRS_FULL;
-				break;
-			}
-			slot->pairs[2 * slot->nxids] = ent->pairs[2 * i];
-			slot->pairs[2 * slot->nxids + 1] = ent->pairs[2 * i + 1];
-			slot->nxids++;
+			if (merged.nxids >= DTX_PENDING_MAX_PAIRS)
+				return PENDING_INS_PAIRS_FULL;
+			merged.pairs[2 * merged.nxids] = ent->pairs[2 * i];
+			merged.pairs[2 * merged.nxids + 1] = ent->pairs[2 * i + 1];
+			merged.nxids++;
 		}
-		return rc;
+		*slot = merged;
+		return PENDING_INS_OK;
 	}
 
-	slot = pending_find_locked(0);
+	slot = pending_find_in(entries, 0);
 	if (slot == NULL)
 		return PENDING_INS_FULL;	/* 满了：不覆盖别人（覆盖 = 那笔事务永失收敛通道） */
-	PendingCtl->nused++;
+	(*nused)++;
 	*slot = *ent;
 	return PENDING_INS_OK;
 }
 
 static void
-pending_insert_warn(int rc, int64 gxid)
+pending_insert_check(int rc, int64 gxid)
 {
-	/* 128 槽 × 节点级在测试与常规负载下到不了；到了先解决泄漏源 */
+	/* Refuse before appending OPEN, without partially merging another branch. */
 	if (rc == PENDING_INS_FULL)
-		elog(WARNING,
+		elog(ERROR,
 			 "pg_partdist: 未决 2PC 登记表已满（%d），gxid=" INT64_FORMAT
-			 " 未登记——该事务只能靠恢复守护收敛", DTX_PENDING_MAX, gxid);
+			 " cannot register another prepared transaction", DTX_PENDING_MAX, gxid);
 	else if (rc == PENDING_INS_PAIRS_FULL)
-		elog(WARNING,
+		elog(ERROR,
 			 "pg_partdist: 未决 2PC 登记 gxid=" INT64_FORMAT " 合并后分片数超出上限 %d，"
-			 "超出部分未登记——只能靠读者就地闭合收敛", gxid, DTX_PENDING_MAX_PAIRS);
+			 " registration refused without changing existing branches", gxid, DTX_PENDING_MAX_PAIRS);
+	else if (rc == PENDING_INS_IDENTITY)
+		elog(ERROR, "pg_partdist: pending transaction identity conflicts for gxid=" INT64_FORMAT, gxid);
+	else if (rc != PENDING_INS_OK)
+		elog(ERROR, "pg_partdist: invalid pending transaction registration for gxid=" INT64_FORMAT, gxid);
 }
 
 static void
-pending_remove_locked(int64 gxid)
+pending_remove_from(DtxPendingEntry *entries, int *nused, int64 gxid)
 {
-	DtxPendingEntry *slot = pending_find_locked(gxid);
+	DtxPendingEntry *slot = pending_find_in(entries, gxid);
 
 	if (slot != NULL)
 	{
 		memset(slot, 0, sizeof(*slot));
-		PendingCtl->nused--;
+		(*nused)--;
 	}
 }
 
-/* ---- 启动重放（shmem startup hook 语境，postmaster/单进程） ---- */
+/* A worker can have several native prepared branches with the same gxid.
+ * Completing a snapshot removes only its exact pairs. A concurrently added
+ * branch survives both live execution and replay of the CLOSE_PAIRS record. */
+static int
+pending_remove_pairs_from(DtxPendingEntry *entries, int *nused, const DtxPendingEntry *ent)
+{
+	DtxPendingEntry *slot = pending_find_in(entries, ent->gxid);
+	int i, j, kept = 0;
+	if (!pending_entry_valid(ent)) return PENDING_INS_INVALID;
+	if (!slot) return PENDING_INS_OK;
+	if (!pending_identity_equal(slot, ent)) return PENDING_INS_IDENTITY;
+	for (i = 0; i < slot->nxids; i++)
+	{
+		for (j = 0; j < ent->nxids; j++)
+			if (slot->pairs[2*i] == ent->pairs[2*j] && slot->pairs[2*i+1] == ent->pairs[2*j+1]) break;
+		if (j == ent->nxids)
+		{
+			slot->pairs[2*kept] = slot->pairs[2*i];
+			slot->pairs[2*kept+1] = slot->pairs[2*i+1];
+			kept++;
+		}
+	}
+	memset(slot->pairs + 2*kept, 0, (2*DTX_PENDING_MAX_PAIRS - 2*kept)*sizeof(uint32));
+	slot->nxids = kept;
+	if (kept == 0) pending_remove_from(entries, nused, ent->gxid);
+	return PENDING_INS_OK;
+}
+
+/* Startup, or recovery of a complete append whose fsync/close reply failed.
+ * Never compact an unreadable, partial or semantically inconsistent journal.
+ * The existing legacy format still lacks CRC/history witnesses; this routine
+ * does not claim to detect a self-consistent loss of an entire old file. */
 
 static void
-dtx_jrnl_load_and_compact(void)
+dtx_jrnl_load(void)
 {
 	char		path[MAXPGPATH];
+	char        dir[MAXPGPATH];
 	FILE	   *fp;
 	DtxJrnlRec	rec;
+	DtxPendingEntry *entries;
 	int			nopen = 0;
 	int			nrec = 0;
+	Size        got;
+	bool        malformed = false;
 
 	dtx_jrnl_path(path, sizeof(path));
 	fp = AllocateFile(path, PG_BINARY_R);
 	if (fp == NULL)
-		return;					/* 没有日志 = 没有未决 */
-
-	while (fread(&rec, sizeof(rec), 1, fp) == 1)
 	{
+		if (errno == ENOENT && !PendingCtl->journal_known)
+			return;
+		ereport(ERROR, (errcode_for_file_access(),
+						errmsg("pg_partdist: pending journal cannot be recovered \"%s\": %m", path)));
+	}
+	entries = palloc0(sizeof(PendingCtl->e));
+
+	while ((got = fread(&rec, 1, sizeof(rec), fp)) != 0)
+	{
+		int rc = PENDING_INS_OK;
 		nrec++;
-		if (rec.magic != DTX_JRNL_MAGIC)
-			break;				/* 尾部半条/损坏：后面的不可信，止步 */
+		if (got != sizeof(rec) || rec.magic != DTX_JRNL_MAGIC)
+		{ malformed = true; break; }
 		if (rec.kind == DTX_JRNL_OPEN)
-			pending_insert_warn(pending_insert_locked(&rec.ent), rec.ent.gxid);
-		else if (rec.kind == DTX_JRNL_CLOSE)
-			pending_remove_locked(rec.ent.gxid);
-	}
-	FreeFile(fp);
-	nopen = PendingCtl->nused;
-
-	/* 压实：只留 OPEN 项重写（临时文件 + durable_rename） */
-	if (nrec > nopen)
-	{
-		char		tmp[MAXPGPATH];
-		int			fd;
-		int			i;
-		bool		ok = true;
-
-		snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-		fd = BasicOpenFile(tmp, O_WRONLY | O_CREAT | O_TRUNC | PG_BINARY);
-		if (fd < 0)
-			return;				/* 压不动就不压，功能不受影响 */
-		for (i = 0; i < DTX_PENDING_MAX && ok; i++)
-		{
-			if (PendingCtl->e[i].gxid == 0)
-				continue;
-			memset(&rec, 0, sizeof(rec));
-			rec.magic = DTX_JRNL_MAGIC;
-			rec.kind = DTX_JRNL_OPEN;
-			rec.ent = PendingCtl->e[i];
-			if (write(fd, &rec, sizeof(rec)) != sizeof(rec))
-				ok = false;
-		}
-		if (ok && pg_fsync(fd) != 0)
-			ok = false;
-		close(fd);
-		if (ok)
-			durable_rename(tmp, path, WARNING);
+			rc = pending_insert_into(entries, &nopen, &rec.ent);
+		else if (rec.kind == DTX_JRNL_CLOSE && rec.ent.gxid != 0)
+			pending_remove_from(entries, &nopen, rec.ent.gxid);
+		else if (rec.kind == DTX_JRNL_CLOSE_PAIRS)
+			rc = pending_remove_pairs_from(entries, &nopen, &rec.ent);
 		else
-			unlink(tmp);
+			rc = PENDING_INS_INVALID;
+		if (rc != PENDING_INS_OK) { malformed = true; break; }
 	}
-
+	if (ferror(fp)) malformed = true;
+	if (FreeFile(fp) != 0) malformed = true;
+	if (malformed)
+	{
+		pfree(entries);
+		ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+			 errmsg("pg_partdist: pending journal has unreadable or inconsistent history near record %d", nrec),
+			 errdetail("File: %s. No partial replay or compaction was published.", path),
+			 errhint("Preserve the journal and native prepared/decision evidence; do not delete or truncate the file.")));
+	}
+	/* A prior writer may have received an uncertain sync error. Certify the
+	 * re-read file and directory before publishing its recovered registration. */
+	fsync_fname(path, false);
+	snprintf(dir, sizeof(dir), "%s/pg_shard_clog", DataDir);
+	fsync_fname(dir, true);
+	SpinLockAcquire(&PendingCtl->mutex);
+	memcpy(PendingCtl->e, entries, sizeof(PendingCtl->e));
+	PendingCtl->nused = nopen;
+	SpinLockRelease(&PendingCtl->mutex);
+	pfree(entries);
+	PendingCtl->journal_known = true;
+	PendingCtl->journal_dirty = false;
 	if (nopen > 0)
 		elog(LOG, "pg_partdist: 未决 2PC 日志重放：%d 条待收敛（共 %d 条记录）",
 			 nopen, nrec);
@@ -306,6 +405,7 @@ void
 RequestDtxPendingShmem(void)
 {
 	RequestAddinShmemSpace(MAXALIGN(sizeof(DtxPendingCtl)));
+	RequestNamedLWLockTranche("pg_partdist_pending_journal", 1);
 }
 
 void
@@ -315,11 +415,12 @@ DtxPendingShmemInit(void)
 
 	PendingCtl = ShmemInitStruct("pg_partdist_dtx_pending",
 								 sizeof(DtxPendingCtl), &found);
+	PendingJournalLock = &GetNamedLWLockTranche("pg_partdist_pending_journal")[0].lock;
 	if (!found)
 	{
 		memset(PendingCtl, 0, sizeof(DtxPendingCtl));
 		SpinLockInit(&PendingCtl->mutex);
-		dtx_jrnl_load_and_compact();
+		dtx_jrnl_load();
 	}
 }
 
@@ -330,7 +431,10 @@ DtxPendingRegister(int64 gxid, int64 coord_gsid, int64 dtxid,
 				   int64 start_ts, int nxids, const uint32 *pairs)
 {
 	DtxPendingEntry ent;
+	DtxPendingEntry *prospective;
 	int			rc;
+	int         nused;
+	bool        same;
 
 	if (gxid == 0 || nxids <= 0 || PendingCtl == NULL)
 		return;
@@ -347,13 +451,35 @@ DtxPendingRegister(int64 gxid, int64 coord_gsid, int64 dtxid,
 	ent.nxids = nxids;
 	memcpy(ent.pairs, pairs, (Size) nxids * 2 * sizeof(uint32));
 
-	/* 持久化点：OPEN fsync 先于 shmem 登记（也先于 PREPARE 的 WAL 刷盘） */
-	dtx_jrnl_append(DTX_JRNL_OPEN, &ent, true);
-
-	SpinLockAcquire(&PendingCtl->mutex);
-	rc = pending_insert_locked(&ent);
-	SpinLockRelease(&PendingCtl->mutex);
-	pending_insert_warn(rc, gxid);
+	/* OPEN, CLOSE_PAIRS and recovery share one interprocess writer lock.
+	 * Do not hold the spinlock while allocating or performing file I/O. */
+	prospective = palloc(sizeof(PendingCtl->e));
+	LWLockAcquire(PendingJournalLock, LW_EXCLUSIVE);
+	PG_TRY();
+	{
+		if (PendingCtl->journal_dirty) dtx_jrnl_load();
+		SpinLockAcquire(&PendingCtl->mutex);
+		memcpy(prospective, PendingCtl->e, sizeof(PendingCtl->e));
+		nused = PendingCtl->nused;
+		SpinLockRelease(&PendingCtl->mutex);
+		rc = pending_insert_into(prospective, &nused, &ent);
+		pending_insert_check(rc, gxid);
+		SpinLockAcquire(&PendingCtl->mutex);
+		same = memcmp(PendingCtl->e, prospective, sizeof(PendingCtl->e)) == 0;
+		SpinLockRelease(&PendingCtl->mutex);
+		if (!same)
+		{
+			PendingCtl->journal_dirty = true;
+			dtx_jrnl_append(DTX_JRNL_OPEN, &ent, true);
+			SpinLockAcquire(&PendingCtl->mutex);
+			memcpy(PendingCtl->e, prospective, sizeof(PendingCtl->e));
+			PendingCtl->nused = nused;
+			SpinLockRelease(&PendingCtl->mutex);
+			PendingCtl->journal_known = true;
+			PendingCtl->journal_dirty = false;
+		}
+	}
+	PG_FINALLY(); { LWLockRelease(PendingJournalLock); pfree(prospective); } PG_END_TRY();
 }
 
 /* 崩溃恢复的 2PC 段重放路径：日志里通常已有，缺了才补（幂等） */
@@ -361,60 +487,45 @@ void
 DtxPendingReRegister(int64 gxid, int64 coord_gsid, int64 dtxid,
 					 int64 start_ts, int nxids, const uint32 *pairs)
 {
-	bool		have = true;
-	DtxPendingEntry *slot;
-	int			i,
-				j;
-
-	if (gxid == 0 || PendingCtl == NULL)
-		return;
-	/*
-	 * P7-N82：同一 gxid 的多个 2PC 段（多条连接各 PREPARE 一次）各带一份分片清单 ——
-	 * 登记在、但没覆盖本段全部 (shard, sxid) 时也要补（Register 按并集合并）。
-	 */
-	SpinLockAcquire(&PendingCtl->mutex);
-	slot = pending_find_locked(gxid);
-	if (slot == NULL)
-		have = false;
-	else
-		for (i = 0; i < nxids && have; i++)
-		{
-			have = false;
-			for (j = 0; j < slot->nxids; j++)
-				if (slot->pairs[2 * j] == pairs[2 * i] &&
-					slot->pairs[2 * j + 1] == pairs[2 * i + 1])
-				{
-					have = true;
-					break;
-				}
-		}
-	SpinLockRelease(&PendingCtl->mutex);
-	if (!have)
-		DtxPendingRegister(gxid, coord_gsid, dtxid, start_ts, nxids, pairs);
+	/* The original pre-check raced CLOSE and ignored coordinator identity.
+	 * Register now validates and deduplicates under the journal writer lock. */
+	DtxPendingRegister(gxid, coord_gsid, dtxid, start_ts, nxids, pairs);
 }
 
 void
-DtxPendingFinalized(int64 gxid)
+DtxPendingFinalizePairs(const DtxPendingEntry *completed)
 {
-	DtxPendingEntry ent;
-	bool		have;
-
-	if (gxid == 0 || PendingCtl == NULL)
-		return;
-    SpinLockAcquire(&PendingCtl->mutex);
-    have = (pending_find_locked(gxid) != NULL);
-    SpinLockRelease(&PendingCtl->mutex);
-    if (have)
-    {
-        memset(&ent, 0, sizeof(ent));
-        ent.gxid = gxid;
-        /* Do not let a closed registration reappear after its 32-bit numbers
-         * have been recycled. Durable CLOSE must precede releasing the pin. */
-        dtx_jrnl_append(DTX_JRNL_CLOSE, &ent, true);
-        SpinLockAcquire(&PendingCtl->mutex);
-        pending_remove_locked(gxid);
-        SpinLockRelease(&PendingCtl->mutex);
-    }
+	DtxPendingEntry *prospective;
+	int nused, rc;
+	bool same;
+	if (PendingCtl == NULL || completed == NULL) return;
+	prospective = palloc(sizeof(PendingCtl->e));
+	LWLockAcquire(PendingJournalLock, LW_EXCLUSIVE);
+	PG_TRY();
+	{
+		if (PendingCtl->journal_dirty) dtx_jrnl_load();
+		SpinLockAcquire(&PendingCtl->mutex);
+		memcpy(prospective, PendingCtl->e, sizeof(PendingCtl->e));
+		nused = PendingCtl->nused;
+		SpinLockRelease(&PendingCtl->mutex);
+		rc = pending_remove_pairs_from(prospective, &nused, completed);
+		pending_insert_check(rc, completed->gxid);
+		SpinLockAcquire(&PendingCtl->mutex);
+		same = memcmp(PendingCtl->e, prospective, sizeof(PendingCtl->e)) == 0;
+		SpinLockRelease(&PendingCtl->mutex);
+		if (!same)
+		{
+			/* Preserve the pin until this exact subset's CLOSE is durable. */
+			PendingCtl->journal_dirty = true;
+			dtx_jrnl_append(DTX_JRNL_CLOSE_PAIRS, completed, true);
+			SpinLockAcquire(&PendingCtl->mutex);
+			memcpy(PendingCtl->e, prospective, sizeof(PendingCtl->e));
+			PendingCtl->nused = nused;
+			SpinLockRelease(&PendingCtl->mutex);
+			PendingCtl->journal_dirty = false;
+		}
+	}
+	PG_FINALLY(); { LWLockRelease(PendingJournalLock); pfree(prospective); } PG_END_TRY();
 }
 
 bool
@@ -495,9 +606,10 @@ dtx_inquire_core(int64 coord_gsid, int64 dtxid, int64 *cts_out)
 static int
 dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answered)
 {
-	char		sql[1024];
-#define DTX_INQ_MAX_CAND 8
-	char		hosts[DTX_INQ_MAX_CAND][NAMEDATALEN];
+	char		sql[2048];
+#define DTX_INQ_MAX_CAND 32
+	char		hosts[DTX_INQ_MAX_CAND][128];
+	char       *identities[DTX_INQ_MAX_CAND];
 	int			ports[DTX_INQ_MAX_CAND];
 	int			ncand = 0;
 	int			ci;
@@ -562,7 +674,10 @@ dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answere
 	 * 全部返 0 时语义不变（保持未决），不引入推定中止。
 	 */
 	snprintf(sql, sizeof(sql),
-			 "SELECT g.gsid, n.hostname, n.port FROM ("
+			 "SELECT g.gsid, n.hostname, n.port, jsonb_build_object("
+             "'cluster_uuid',i.j->>'cluster_uuid','node_id',n.node_id,"
+             "'system_identifier',i.j->>'system_identifier',"
+             "'incarnation',i.j->>'incarnation')::text FROM ("
 			 "  SELECT x.gsid FROM ("
 			 "    SELECT 1 AS pri, dp.coord_gsid AS gsid "
 			 "      FROM partdist.dtx_participant dp "
@@ -575,7 +690,10 @@ dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answere
 			 "                SELECT 1, s.nid FROM unnest(p.secondary_nodes) AS s(nid)"
 			 "               ) c ON true "
 			 "  JOIN partdist.node_map n ON n.node_id = c.nid "
-			 " ORDER BY c.pri, n.node_id LIMIT %d",
+			 " CROSS JOIN LATERAL (SELECT partdist.pg_raft_registered_node_identity(n.node_id) j) i "
+             " WHERE i.j->>'state'='active' AND i.j->>'hostname'=n.hostname "
+             " AND (i.j->>'port')::integer=n.port "
+             " ORDER BY c.pri, n.node_id LIMIT %d",
 			 (long long) dtxid, (long long) coord_gsid, (long long) coord_gsid,
 			 DTX_INQ_MAX_CAND);
 	if (SPI_execute(sql, true, DTX_INQ_MAX_CAND) == SPI_OK_SELECT)
@@ -592,14 +710,20 @@ dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answere
 			Datum		pd;
 			bool		pnull;
 
-			if (isnull || h == NULL)
+			if (isnull || h == NULL || strlen(h) >= sizeof(hosts[ncand]))
 				continue;
 			pd = SPI_getbinval(SPI_tuptable->vals[r],
 							   SPI_tuptable->tupdesc, 3, &pnull);
 			if (pnull || DatumGetInt32(pd) <= 0)
 				continue;
 			coord_gsid = DatumGetInt64(gd);
-			strlcpy(hosts[ncand], h, NAMEDATALEN);
+            {
+                char *identity = SPI_getvalue(SPI_tuptable->vals[r],SPI_tuptable->tupdesc,4);
+                if (identity == NULL) continue;
+                identities[ncand] = SPI_palloc(strlen(identity)+1);
+                strcpy(identities[ncand], identity);
+            }
+			strlcpy(hosts[ncand], h, sizeof(hosts[ncand]));
 			ports[ncand] = DatumGetInt32(pd);
 			ncand++;
 			spi_ok = true;
@@ -616,33 +740,36 @@ dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answere
 	 */
 	for (ci = 0; ci < ncand && verdict != 1 && verdict != 2; ci++)
 	{
-		char		conninfo[256];
+        char portstr[16];
+        const char *keys[] = {"host","port","dbname","user","connect_timeout","options",NULL};
+        const char *values[] = {hosts[ci],portstr,"postgres","postgres","2","-c statement_timeout=2000",NULL};
 		PGconn	   *conn;
 		PGresult   *res;
 
-		snprintf(conninfo, sizeof(conninfo),
-				 "host=%s port=%d dbname=postgres user=postgres "
-				 "connect_timeout=2 options='-c statement_timeout=2000'",
-				 hosts[ci], ports[ci]);
-		conn = PQconnectdb(conninfo);
+        snprintf(portstr,sizeof(portstr),"%d",ports[ci]);
+        conn = PQconnectdbParams(keys,values,0);
 		if (PQstatus(conn) != CONNECTION_OK)
 		{
 			PQfinish(conn);
 			continue;
 		}
 		snprintf(sql, sizeof(sql),
-				 "SELECT verdict, commit_ts FROM partdist.dtx_peek(%lld, %lld)",
-				 (long long) coord_gsid, (long long) dtxid);
+				 "SELECT verdict, commit_ts FROM partdist.dtx_peek_identity(%s::jsonb,%lld,%lld)",
+                 quote_literal_cstr(identities[ci]), (long long) coord_gsid, (long long) dtxid);
 		res = PQexec(conn, sql);
-		if (PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) > 0)
+		if (PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) == 1 &&
+            PQnfields(res) == 2 && !PQgetisnull(res,0,0) && !PQgetisnull(res,0,1))
 		{
 			verdict = atoi(PQgetvalue(res, 0, 0));
 			*cts_out = strtoll(PQgetvalue(res, 0, 1), NULL, 10);
-			*answered = true;
+            if ((verdict==1 && *cts_out>0) || (verdict==2 && *cts_out==0))
+                *answered = true;
+            else {verdict=0;*cts_out=0;}
 		}
 		PQclear(res);
 		PQfinish(conn);
 	}
+    for(ci=0;ci<ncand;ci++) pfree(identities[ci]);
 	if (verdict != 1 && verdict != 2)
 		return 0;
 	return verdict;
@@ -685,45 +812,84 @@ dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answere
  */
 static int replicate_fail_streak = 0;	/* 本 backend 连续复制失败次数（成功即清零） */
 
+/* The pending gxid is a VACU logical transaction id. Its low bits are not
+ * the original PostgreSQL xid. Resolve the physical writer from the committed
+ * PREPARE chain and bind it to this exact pending branch and canonical CTS. */
 static bool
-dtx_replicate_verdict(const DtxPendingEntry *ent, int verdict, int64 cts)
+dtx_pending_original_gxid(const DtxPendingEntry *ent, int pair,
+                         int verdict, int64 cts, uint64 *origin)
 {
-	TransactionId	xid;
+    Oid types[7]={OIDOID,INT8OID,INT8OID,INT8OID,INT8OID,INT4OID,INT8OID};
+    Datum args[7]={ObjectIdGetDatum(ent->pairs[2*pair]),
+        Int64GetDatum(ent->pairs[2*pair+1]),Int64GetDatum(ent->start_ts),
+        Int64GetDatum(ent->dtxid),Int64GetDatum(ent->coord_gsid),
+        Int32GetDatum(verdict),Int64GetDatum(cts)};
+    volatile bool found=false;
+    *origin=0;
+    if(SPI_connect()!=SPI_OK_CONNECT) return false;
+    PG_TRY();
+    {
+        if(SPI_execute_with_args(
+            "SELECT transport_gxid FROM partdist.prepared_branch_decision($1,$2,$3) "
+            "WHERE dtxid=$4 AND coord_gsid=$5 AND verdict=$6 AND commit_ts=$7",
+            7,types,args,NULL,false,1)==SPI_OK_SELECT && SPI_processed==1)
+        {
+            bool isnull;
+            Datum v=SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull);
+            if(!isnull) {*origin=(uint64)DatumGetInt64(v);found=(*origin!=0);}
+        }
+    }
+    PG_FINALLY(); {SPI_finish();} PG_END_TRY();
+    return found;
+}
+
+static bool
+dtx_replicate_verdict(const DtxPendingEntry *ent, int verdict, int64 cts, uint64 *clog_identity)
+{
 	char		   *payload = NULL;
 	uint32			payload_len = 0;
 	uint8			op;
 	int				i;
 	bool			appended = false;
-	bool			ok = true;
+	volatile bool	ok = true;
 	int				touched_before;
 	volatile int	prev_no_diverge = -1;
+	MemoryContext oldcxt = CurrentMemoryContext;
+	ResourceOwner oldowner = CurrentResourceOwner;
 
-	if (ent->nxids <= 0 || (verdict != 1 && verdict != 2))
-		return true;
-
-	/* 被标记的是那笔 prepared 事务的本地 xid，不是当前语句的 */
-	xid = GxidLocalXid(ent->gxid);
-	if (!TransactionIdIsValid(xid))
-		return true;
+	if (ent->nxids != 1 || (verdict != 1 && verdict != 2) ||
+        (verdict == 1 ? cts <= 0 : cts != 0))
+		return false;
 
 	op = (verdict == 1) ? XLOG_XACT_COMMIT : XLOG_XACT_ABORT;
 	touched_before = PartWALTouchedCount();
 
-	PG_TRY();
-	{
-		payload = PartWALBuildVerdictMarker(ent->start_ts,
+	payload = PartWALBuildVerdictMarker(ent->start_ts,
 											verdict == 1 ? cts : 0,
 											&payload_len);
+	BeginInternalSubTransaction(NULL);
+	PG_TRY();
+	{
 
 		for (i = 0; i < ent->nxids; i++)
 		{
 			Oid				shard = (Oid) ent->pairs[2 * i];
 			TransactionId	sxid = (TransactionId) ent->pairs[2 * i + 1];
+            uint64 origin;
+            ShardClogSlot slot;
 
 			if (!OidIsValid(shard) || !TransactionIdIsNormal(sxid))
-				continue;
+				ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("invalid pending branch identity")));
+            if (!dtx_pending_original_gxid(ent,i,verdict,cts,&origin))
+                ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                    errmsg("original prepared branch and canonical verdict are not yet verified")));
+            if (!ShardClogReadSlot(shard,sxid,&slot) || slot.start_ts!=(uint64)ent->start_ts ||
+                (slot.global_xid!=(uint64)ent->gxid && slot.global_xid!=origin))
+                ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),
+                    errmsg("pending branch clog identity differs from its committed PREPARE")));
+            *clog_identity=slot.global_xid;
 
-			PartWALAppendMarkerForShardXid(shard, xid, op,
+			PartWALAppendMarkerForOriginShardXid(shard, origin, op,
 										   payload, payload_len, sxid);
 
 			/*
@@ -736,7 +902,7 @@ dtx_replicate_verdict(const DtxPendingEntry *ent, int verdict, int64 cts)
 			 * 与没修之前一模一样，但原因完全不同。
 			 * `dtx_participant.c` 的阶段 3 也是这么配对写的。
 			 */
-			PartWALNoteTouchedPartition(shard);
+			PartWALNoteMetadataPartition(shard);
 			appended = true;
 		}
 
@@ -752,6 +918,9 @@ dtx_replicate_verdict(const DtxPendingEntry *ent, int verdict, int64 cts)
 			PartWALFlush(InvalidXLogRecPtr, false);
 			PartWALSetNoDivergeFrom(prev_no_diverge);
 		}
+		ReleaseCurrentSubTransaction();
+		MemoryContextSwitchTo(oldcxt);
+		CurrentResourceOwner = oldowner;
 		replicate_fail_streak = 0;
 	}
 	PG_CATCH();
@@ -759,9 +928,12 @@ dtx_replicate_verdict(const DtxPendingEntry *ent, int verdict, int64 cts)
 		ErrorData  *ed;
 
 		PartWALSetNoDivergeFrom(prev_no_diverge);
-		MemoryContextSwitchTo(TopMemoryContext);
+		MemoryContextSwitchTo(oldcxt);
 		ed = CopyErrorData();
 		FlushErrorState();
+		RollbackAndReleaseCurrentSubTransaction();
+		MemoryContextSwitchTo(oldcxt);
+		CurrentResourceOwner = oldowner;
 
 		/*
 		 * ★ P7-N51（2026-10-03）：撤回本次登进 touched 表的分区。不撤的话，调用方（常常是
@@ -770,6 +942,7 @@ dtx_replicate_verdict(const DtxPendingEntry *ent, int verdict, int64 cts)
 		 * 之后对 wallet 的每一次查询都 ERROR）。标记字节留在本地流里当孤儿，清扫时重试。
 		 */
 		PartWALTouchedTruncate(touched_before);
+        if (ed->sqlerrcode == ERRCODE_QUERY_CANCELED) ReThrowError(ed);
 
 		/*
 		 * ★ P7-N12（2026-09-17）：这里原先只告警、调用方照样注销未决登记。
@@ -787,7 +960,7 @@ dtx_replicate_verdict(const DtxPendingEntry *ent, int verdict, int64 cts)
 				(errmsg("pg_partdist: 判决标记未能复制给副本（gxid=%lld，连续第 %d 次）：%s",
 						(long long) ent->gxid, replicate_fail_streak, ed->message),
 				 errdetail("本地终局等待多数派复制；未决登记保留（挡住回执与决议 FORGET），"
-						   "清扫时重试复制；本节点若已不是该分片的主，待主权登记转到新主后自动注销。"),
+						   "清扫时重试复制；本节点若已不是该分片的主，待已提交终局在本地持久回放并核验后再注销。"),
 				 errhint("本节点若已不是该分片的主，这是写栅栏的正常拒绝。")));
 		FreeErrorData(ed);
 		ok = false;
@@ -799,57 +972,57 @@ dtx_replicate_verdict(const DtxPendingEntry *ent, int verdict, int64 cts)
 	return ok;
 }
 
-/*
- * P7-N12：本节点对这笔登记的责任是否已经转走 —— 登记里每个分片的**当前主**
- * （partition_map.primary_node）都不是本节点。
- *
- * 为什么这个判据够用：新主的升主序列在**登记 partition_map 之前**跑
- * dtx_close_indoubt（pg_raft_promote_prepare_ex），而只要本登记还在，
- * 回执就被挡住、决议就还在 ⇒ 新主那一步一定问得到判决并把闭合记录写进它的流
- * （它是 leader，写得进）。partition_map 已经指向别人 = 那一步已经跑过。
- * 任一分片查不到映射或仍指向本节点 ⇒ 不放行（宁可多留一轮）。
- * 只在清扫（普通 backend、可开 SPI）里调用。
- */
+/* The route can lag an election. Only the actual local consensus leader may
+ * propose; every other role must adopt the independently committed terminal.
+ * This is a dispatch choice, not a permission to close: the append fence or
+ * exact replay proof still decides, including a leadership race after here. */
 static bool
-dtx_pending_responsibility_moved(const DtxPendingEntry *ent)
+dtx_pending_branch_moved(Oid shard)
 {
-	const char *v = GetConfigOption("pg_raft.node_id", true, false);
-	int			me = (v != NULL) ? atoi(v) : 0;
-	bool		moved = true;
-	int			i;
+    Oid types[1] = {OIDOID};
+    Datum args[1] = {ObjectIdGetDatum(shard)};
+    volatile bool moved = true;
 
-	if (me <= 0 || ent->nxids <= 0)
-		return false;
-	if (SPI_connect() != SPI_OK_CONNECT)
-		return false;
+    if (!OidIsValid(shard) || SPI_connect() != SPI_OK_CONNECT) return true;
+    PG_TRY();
+    {
+        if (SPI_execute_with_args(
+                "SELECT EXISTS (SELECT FROM partdist.shard_identity si "
+                "JOIN partdist.pg_raft_group_status() s ON s.group_id=si.global_shard_id "
+                "WHERE si.local_oid=$1 AND s.state='leader')",
+                1,types,args,NULL,false,1)==SPI_OK_SELECT && SPI_processed==1)
+        {
+            bool isnull;
+            Datum value=SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull);
+            moved=isnull || !DatumGetBool(value);
+        }
+    }
+    PG_FINALLY(); { SPI_finish(); }
+    PG_END_TRY();
+    return moved;
+}
+
+static bool
+dtx_pending_branch_replayed(const DtxPendingEntry *ent, int pair, int verdict, int64 cts)
+{
+	char q[320];
+	volatile bool proved = false;
+	if (SPI_connect() != SPI_OK_CONNECT) return false;
 	PG_TRY();
 	{
-		for (i = 0; i < ent->nxids && moved; i++)
+		bool isnull;
+		snprintf(q,sizeof(q),"SELECT partdist.pending_verdict_replayed(%u::oid,%lld::bigint,"
+			"%u::bigint,%lld::bigint,%d,%lld::bigint,%lld::bigint,%lld::bigint)",ent->pairs[2*pair],
+			(long long)ent->gxid,ent->pairs[2*pair+1],(long long)ent->start_ts,verdict,(long long)cts,
+			(long long)ent->dtxid,(long long)ent->coord_gsid);
+		if (SPI_execute(q,false,1)==SPI_OK_SELECT && SPI_processed==1)
 		{
-			char		q[256];
-			bool		isnull = true;
-			int32		pn = 0;
-
-			snprintf(q, sizeof(q),
-					 "SELECT pm.primary_node FROM partdist.shard_identity si "
-					 "  JOIN partdist.partition_map pm ON pm.partition_id = si.global_shard_id::oid "
-					 " WHERE si.local_oid = %u LIMIT 1",
-					 (unsigned) ent->pairs[2 * i]);
-			if (SPI_execute(q, true, 1) == SPI_OK_SELECT && SPI_processed == 1)
-				pn = DatumGetInt32(SPI_getbinval(SPI_tuptable->vals[0],
-												 SPI_tuptable->tupdesc, 1, &isnull));
-			if (isnull || pn <= 0 || pn == me)
-				moved = false;
+			Datum d=SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull);
+			proved=!isnull && DatumGetBool(d);
 		}
 	}
-	PG_CATCH();
-	{
-		FlushErrorState();
-		moved = false;
-	}
-	PG_END_TRY();
-	SPI_finish();
-	return moved;
+	PG_FINALLY(); { SPI_finish(); } PG_END_TRY();
+	return proved;
 }
 
 /*
@@ -921,24 +1094,49 @@ dtx_pending_apply_verdict(const DtxPendingEntry *ent, int verdict, int64 cts)
 {
 	int			i;
 	int			nbad = 0;
+    bool replayed[DTX_PENDING_MAX_PAIRS]={false};
+    uint64 clog_identity[DTX_PENDING_MAX_PAIRS]={0};
+    if (!pending_entry_valid(ent) || (verdict!=1 && verdict!=2) ||
+        (verdict==1 ? cts<=0 : cts!=0)) return false;
 
-    for (i = 0; i < ent->nxids; i++)
+#ifdef SHARDPG_FAULT_TESTING
+    /* Only the disposable fault build exposes this boundary. No synthetic
+     * decision is accepted: the original coordinator decision and native
+     * prepared state remain available for the ordinary recovery retry. */
+    if (shardpg_test_dtx_delivery_fault == 1)
+        return false;
+    if (shardpg_test_dtx_delivery_fault == 2)
     {
-        ShardClogSlot slot;
-        if (!ShardClogReadSlot(ent->pairs[2*i], ent->pairs[2*i+1], &slot) ||
-            slot.global_xid != (uint64) ent->gxid)
-            return false;
+        errno = ENOSPC;
+        ereport(ERROR, (errcode_for_file_access(),
+                       errmsg("disposable test: transaction verdict write failed: %m")));
     }
+#endif
+
     /* A terminal clog slot is published only after the verdict reaches each
      * affected shard's own quorum. Failed delivery keeps the pending entry. */
-    if (!dtx_replicate_verdict(ent, verdict, cts))
-        return false;
+    for (i = 0; i < ent->nxids; i++)
+    {
+        if (dtx_pending_branch_moved(ent->pairs[2*i]))
+        {
+            if (!dtx_pending_branch_replayed(ent,i,verdict,cts)) return false;
+            replayed[i]=true;
+        }
+        else
+        {
+            DtxPendingEntry branch = *ent;
+            branch.nxids = 1;
+            memset(branch.pairs,0,sizeof(branch.pairs));
+            branch.pairs[0] = ent->pairs[2*i];
+            branch.pairs[1] = ent->pairs[2*i+1];
+            if (!dtx_replicate_verdict(&branch,verdict,cts,&clog_identity[i])) return false;
+        }
+    }
 
 	for (i = 0; i < ent->nxids; i++)
-        if (!ShardXidDecisionWrite(ent->pairs[2*i], ent->pairs[2*i+1],
-                                   (uint64) ent->gxid, verdict == 1, verdict == 1 ? cts : 0))
+        if (!replayed[i] && !ShardXidDecisionWrite(ent->pairs[2*i], ent->pairs[2*i+1],
+                                   clog_identity[i], verdict == 1, verdict == 1 ? cts : 0))
             return false;
-	dtx_recent_remember(ent->gxid, verdict, cts);	/* P7-N86 */
 
 	/* P7-N86 诊断：落完立刻回读，槽位没变成终局就说出来 */
 	for (i = 0; i < ent->nxids; i++)
@@ -947,10 +1145,14 @@ dtx_pending_apply_verdict(const DtxPendingEntry *ent, int verdict, int64 cts)
 			!= (verdict == 1 ? TXN_COMMITTED : TXN_ABORTED))
 			nbad++;
 	if (nbad > 0)
+	{
 		elog(WARNING, "pg_partdist: gxid=%lld 判决落分片 clog 后回读，%d/%d 个槽位不是终局（P7-N86）",
 			 (long long) ent->gxid, nbad, ent->nxids);
+		return false;
+	}
 
-	DtxPendingFinalized(ent->gxid);
+	dtx_recent_remember(ent->gxid, verdict, cts);
+	DtxPendingFinalizePairs(ent);
 	return true;
 }
 
@@ -959,124 +1161,25 @@ dtx_pending_apply_verdict(const DtxPendingEntry *ent, int verdict, int64 cts)
 int
 DtxPendingSweep(void)
 {
-	DtxPendingEntry snap[DTX_PENDING_MAX];
-	int			nsnap = 0;
-	int			ndone = 0;
-	int			i;
-
-	if (PendingCtl == NULL)
-		return 0;
-
-	SpinLockAcquire(&PendingCtl->mutex);
-	for (i = 0; i < DTX_PENDING_MAX; i++)
-		if (PendingCtl->e[i].gxid != 0)
-			snap[nsnap++] = PendingCtl->e[i];
-	SpinLockRelease(&PendingCtl->mutex);
-
-	for (i = 0; i < nsnap; i++)
-	{
-		int64		cts = 0;
-		int			verdict = dtx_inquire_core(snap[i].coord_gsid,
-											   snap[i].dtxid, &cts);
-
-		CHECK_FOR_INTERRUPTS();
-		if (verdict != 0)
-		{
-			if (dtx_pending_apply_verdict(&snap[i], verdict, cts))
-				ndone++;
-			else if (dtx_pending_responsibility_moved(&snap[i]))
-			{
-				/* P7-N12：本节点已不是这些分片的主，新主升主时已闭合 in-doubt */
-				elog(LOG, "pg_partdist: 未决登记 gxid=%lld 的判决未能由本节点复制，"
-					 "但分片主权已登记到别的节点，视为已交接，注销",
-					 (long long) snap[i].gxid);
-				DtxPendingFinalized(snap[i].gxid);
-				ndone++;
-			}
-			continue;
-		}
-
-		/*
-		 * 自愈一：pairs 里已无任何 PREPARED 槽 ⇒ 终局已由别的通道写过
-		 * （postabort、或人为清理），登记是残渣——注销。活的 prepared
-		 * 事务必然带着 PREPARED 槽（at-prepare 同刻写入），不会误伤。
-		 *
-		 * 自愈二（2026-08-14 实测边界）：槽还是 PREPARED，但 pairs 的分片
-		 * 表已整体不存在（表被 DROP 而 clog 目录残留——白名单撤除后 DROP
-		 * 不走 RememberDrop GC 的路径）⇒ 数据都没了，终局无意义，同样是
-		 * 残渣。判据取"全部 pairs 的 shard oid 均查无 relation"，任一存在
-		 * 即不动（绝不误杀活账）。
-		 */
-		{
-			bool		any_prepared = false;
-			int			j;
-
-			for (j = 0; j < snap[i].nxids; j++)
-			{
-				if (ShardTwoPhaseIsPrepared((Oid) snap[i].pairs[2 * j],
-                                            (TransactionId) snap[i].pairs[2 * j + 1]))
-				{
-					any_prepared = true;
-					break;
-				}
-			}
-			if (any_prepared && SPI_connect() == SPI_OK_CONNECT)
-			{
-				bool		any_rel = false;
-
-				for (j = 0; j < snap[i].nxids; j++)
-				{
-					char		q[96];
-
-					snprintf(q, sizeof(q),
-							 "SELECT 1 FROM pg_catalog.pg_class WHERE oid = %u",
-							 (unsigned) snap[i].pairs[2 * j]);
-					if (SPI_execute(q, true, 1) == SPI_OK_SELECT &&
-						SPI_processed > 0)
-					{
-						any_rel = true;
-						break;
-					}
-				}
-				SPI_finish();
-				if (!any_rel)
-					any_prepared = false;	/* 表全没了：按残渣注销 */
-			}
-			/*
-			 * ★ 防误杀（2026-08-14 三点追踪抓获）：崩溃重启后 PREPARED 槽的
-			 * 重建（2PC 段 recover）与登记重建（journal 重放）不在同一时刻，
-			 * 清扫若插在"登记已回来、槽还没回来"的空窗里，上面两条自愈判据
-			 * 都会把**活账**当残渣注销——随后守护补取到 commit_ts 想落账时
-			 * 登记已不在，判决永久落不上（实测：16:02:14 清扫注销 →
-			 * 16:02:46 守护补到 dcts=23 却落账返回 0 → 行永久不可见）。
-			 *
-			 * 兜底判据：原生 prepared 事务还在 ⇒ 这笔账**一定是活的**，
-			 * 无论槽/表此刻看起来如何，一律不注销。gid 前缀按 §5.4 两种形态
-			 * 匹配（citus_… 与 shardpg_dtx_…），dtxid 为 0 时退化为不兜底。
-			 */
-			if (!any_prepared && snap[i].dtxid != 0 &&
-				SPI_connect() == SPI_OK_CONNECT)
-			{
-				char		q[192];
-
-				snprintf(q, sizeof(q),
-						 "SELECT 1 FROM pg_prepared_xacts WHERE gid LIKE 'citus\\_%%'"
-						 "    OR gid LIKE 'shardpg\\_dtx\\_%%' LIMIT 1");
-				if (SPI_execute(q, true, 1) == SPI_OK_SELECT && SPI_processed > 0)
-					any_prepared = true;	/* 还有活的 prepared：不敢注销 */
-				SPI_finish();
-			}
-
-			if (!any_prepared)
-			{
-				elog(LOG, "pg_partdist: 未决登记 gxid=%lld 判决未知、槽位已无 PREPARED，按残渣注销（P7-N86 诊断）",
-					 (long long) snap[i].gxid);
-				DtxPendingFinalized(snap[i].gxid);
-				ndone++;
-			}
-		}
-	}
-	return ndone;
+    DtxPendingEntry snap[DTX_PENDING_MAX];
+    int nsnap = 0, ndone = 0, i;
+    if (PendingCtl == NULL) return 0;
+    SpinLockAcquire(&PendingCtl->mutex);
+    for (i = 0; i < DTX_PENDING_MAX; i++)
+        if (PendingCtl->e[i].gxid != 0) snap[nsnap++] = PendingCtl->e[i];
+    SpinLockRelease(&PendingCtl->mutex);
+    for (i = 0; i < nsnap; i++)
+    {
+        int64 cts = 0;
+        int verdict = dtx_inquire_core(snap[i].coord_gsid,snap[i].dtxid,&cts);
+        CHECK_FOR_INTERRUPTS();
+        if ((verdict == 1 || verdict == 2) &&
+            dtx_pending_apply_verdict(&snap[i],verdict,cts)) ndone++;
+        /* Missing native PREPARE, a changed route or a missing relation is
+         * not proof of branch completion. Retain the original registration
+         * until canonical delivery or committed physical replay succeeds. */
+    }
+    return ndone;
 }
 
 /* ---- 读者 ③（可见性挂钩内；memo 保同快照一致 + 限流） ---- */
@@ -1091,14 +1194,24 @@ typedef struct DtxReaderMemo
 } DtxReaderMemo;
 
 static HTAB *reader_memo = NULL;
+static HTAB *orphan_memo = NULL;
 static uint64 xact_epoch = 1;
 static bool epoch_cb_registered = false;
 
 static void
 dtx_pending_xact_cb(XactEvent event, void *arg)
 {
-	if (event == XACT_EVENT_COMMIT || event == XACT_EVENT_ABORT)
+	if (event == XACT_EVENT_COMMIT || event == XACT_EVENT_ABORT ||
+        event == XACT_EVENT_PREPARE || event == XACT_EVENT_PARALLEL_COMMIT ||
+        event == XACT_EVENT_PARALLEL_ABORT)
+    {
 		xact_epoch++;
+        if (orphan_memo != NULL)
+        {
+            hash_destroy(orphan_memo);
+            orphan_memo = NULL;
+        }
+    }
 }
 
 static DtxReaderMemo *
@@ -1134,19 +1247,27 @@ dtx_reader_selfconn(void)
 
 	if (selfconn == NULL || PQstatus(selfconn) != CONNECTION_OK)
 	{
-		char		conninfo[256];
+		char portstr[16];
+        char *database = get_database_name(MyDatabaseId);
+        const char *keys[] = {"host", "port", "dbname", "user",
+                             "connect_timeout", "options", NULL};
+        const char *values[] = {"127.0.0.1", portstr, database, "postgres", "2",
+                               "-c statement_timeout=5000", NULL};
 
 		if (selfconn != NULL)
 		{
 			PQfinish(selfconn);
 			selfconn = NULL;
 		}
-		snprintf(conninfo, sizeof(conninfo),
-				 "host=/tmp port=%d dbname=postgres user=postgres "
-				 "connect_timeout=2 options='-c statement_timeout=5000'",
-				 PostPortNumber);
-		selfconn = PQconnectdb(conninfo);
-		if (PQstatus(selfconn) != CONNECTION_OK)
+        /* A custom unix_socket_directories setting must not break decision
+         * recovery. Use the same loopback endpoint as VACU control RPCs and
+         * parameterize the actual database name, including spaces/quotes. */
+        if (database == NULL)
+            return NULL;
+        snprintf(portstr, sizeof(portstr), "%d", PostPortNumber);
+		selfconn = PQconnectdbParams(keys, values, 0);
+        pfree(database);
+		if (selfconn != NULL && PQstatus(selfconn) != CONNECTION_OK)
 		{
 			PQfinish(selfconn);
 			selfconn = NULL;
@@ -1234,87 +1355,120 @@ DtxReaderResolve(int64 gxid, int64 *cts_out)
 	return noanswer ? 4 : 0;
 }
 
-/*
- * ★ P7-N52：DtxReaderCloseOrphan — 快照读撞上"判决定不下来的 PREPARED"时的就地补救。
- *
- * 未决登记只在执行 PREPARE 的那台节点上；切主后新主上的 PREPARED 槽位没有登记，
- * DtxReaderResolve 无从问起。这里经自连对该分片跑一次 partdist.dtx_close_indoubt
- * （升主序列用的同一段代码：从流里映射 dtxid → 分片 xid、全网求决议、落分片 clog），
- * 调用方随后重读槽位。每个分片每个事务纪元最多跑一次（限流：同一次读不反复闭合）。
- * 返回 true = 闭合调用本身成功（不代表一定定下来了）。
+/* Resolve only this physical branch. Reachable nodes, an empty SQL result or
+ * successful best-effort cleanup cannot prove that a decision does not exist.
+ * prepared_branch_decision binds the exact PREPARE marker to committed RDL,
+ * verifies its ParWAL bytes, then queries the canonical coordinator outcome.
+ * This read path does not append a verdict, finish native PREPARE or change
+ * clog/replay state. Normal decision delivery remains responsible for that.
  */
-typedef struct DtxCloseMemo
+typedef struct DtxOrphanKey
 {
-	Oid			shard;
-	uint64		epoch;
-	bool		complete;		/* 本纪元那次闭合时全部数据节点可达（P7-N52 之四） */
-} DtxCloseMemo;
+    Oid shard;
+    TransactionId sxid;
+    int64 start_ts;
+} DtxOrphanKey;
 
-static HTAB *close_memo = NULL;
-
-bool
-DtxReaderCloseOrphan(Oid shard, bool *search_complete)
+typedef struct DtxOrphanMemo
 {
-	DtxCloseMemo *m;
-	bool		found;
-	PGconn	   *conn;
-	PGresult   *res;
-	char		sql[128];
-	bool		ok = false;
+    DtxOrphanKey key;
+    int verdict;
+    int64 cts;
+} DtxOrphanMemo;
 
-	if (close_memo == NULL)
-	{
-		HASHCTL		ctl;
+int
+DtxReaderResolveOrphan(Oid shard, TransactionId sxid, int64 start_ts,
+                      int64 *cts_out)
+{
+    DtxOrphanKey key;
+    DtxOrphanMemo *memo;
+    bool found;
+    PGconn *conn;
+    PGresult *res;
+    char sql[256];
 
-		memset(&ctl, 0, sizeof(ctl));
-		ctl.keysize = sizeof(Oid);
-		ctl.entrysize = sizeof(DtxCloseMemo);
-		ctl.hcxt = TopMemoryContext;
-		close_memo = hash_create("pg_partdist dtx close memo", 16, &ctl,
-								 HASH_ELEM | HASH_BLOBS | HASH_CONTEXT);
-	}
-	(void) reader_memo_get(0, false);	/* 确保纪元回调已挂 */
-	*search_complete = false;
-	m = (DtxCloseMemo *) hash_search(close_memo, &shard, HASH_ENTER, &found);
-	if (found && m->epoch == xact_epoch)
-	{
-		*search_complete = m->complete;
-		return false;
-	}
-	m->epoch = xact_epoch;
-	m->complete = false;
+    *cts_out = 0;
+    if (!OidIsValid(shard) || !TransactionIdIsNormal(sxid) || start_ts <= 0)
+        return 4;
+    (void) reader_memo_get(0, false); /* register end-of-transaction cleanup */
+    if (orphan_memo == NULL)
+    {
+        HASHCTL ctl;
+        memset(&ctl, 0, sizeof(ctl));
+        ctl.keysize = sizeof(DtxOrphanKey);
+        ctl.entrysize = sizeof(DtxOrphanMemo);
+        ctl.hcxt = TopMemoryContext;
+        orphan_memo = hash_create("pg_partdist exact orphan decision", 16, &ctl,
+                                  HASH_ELEM | HASH_BLOBS | HASH_CONTEXT);
+    }
+    memset(&key, 0, sizeof(key));
+    key.shard = shard;
+    key.sxid = sxid;
+    key.start_ts = start_ts;
+    memo = hash_search(orphan_memo, &key, HASH_ENTER, &found);
+    if (found)
+    {
+        *cts_out = memo->cts;
+        return memo->verdict;
+    }
+    memo->verdict = 4;
+    memo->cts = 0;
+    conn = dtx_reader_selfconn();
+    if (conn == NULL)
+        return 4;
+    snprintf(sql, sizeof(sql),
+             "SELECT verdict,commit_ts FROM partdist.prepared_branch_decision(%u::oid,%u::bigint,%lld::bigint)",
+             (unsigned) shard, (unsigned) sxid, (long long) start_ts);
+    res = PQexec(conn, sql);
+    if (res != NULL && PQresultStatus(res) == PGRES_TUPLES_OK &&
+        PQntuples(res) == 1 && PQnfields(res) == 2 &&
+        !PQgetisnull(res, 0, 0) && !PQgetisnull(res, 0, 1) &&
+        PQstatus(conn) == CONNECTION_OK && PQtransactionStatus(conn) == PQTRANS_IDLE)
+    {
+        const char *verdict = PQgetvalue(res, 0, 0);
+        const char *value = PQgetvalue(res, 0, 1);
+        char *end = NULL;
+        long long timestamp;
 
-	conn = dtx_reader_selfconn();
-	if (conn == NULL)
-		return false;
-	/*
-	 * ★ P7-N52（之四）：可达性要在闭合**之后**量 —— 闭合期间问过的节点此刻仍可达，
-	 * 才能说"全网都问到了"。
-	 */
-	snprintf(sql, sizeof(sql),
-			 "SELECT partdist.dtx_close_indoubt(%u::oid), "
-			 "partdist.pg_raft_all_data_peers_reachable()",
-			 (unsigned) shard);
-	res = PQexec(conn, sql);
-	ok = (PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) == 1);
-	if (ok)
-		m->complete = (strcmp(PQgetvalue(res, 0, 1), "t") == 0);
-	*search_complete = m->complete;
-	PQclear(res);
-
-	/* 闭合可能刚学到判决：清掉本纪元的失败标记，让后续元组能再问一次 */
-	if (ok && reader_memo != NULL)
-	{
-		HASH_SEQ_STATUS hs;
-		DtxReaderMemo *rm;
-
-		hash_seq_init(&hs, reader_memo);
-		while ((rm = (DtxReaderMemo *) hash_seq_search(&hs)) != NULL)
-			if (rm->verdict == 0)
-				rm->fail_epoch = 0;
-	}
-	return ok;
+        errno = 0;
+        timestamp = strtoll(value, &end, 10);
+        if (value[0] >= '0' && value[0] <= '9' && end != value &&
+            *end == '\0' && errno == 0 &&
+            ((!strcmp(verdict, "1") && timestamp > 0) ||
+             (!strcmp(verdict, "2") && timestamp == 0)))
+        {
+            memo->verdict = verdict[0] - '0';
+            memo->cts = (int64) timestamp;
+        }
+    }
+    if (res != NULL)
+        PQclear(res);
+    *cts_out = memo->cts;
+    return memo->verdict;
 }
+
+#ifdef SHARDPG_FAULT_TESTING
+/* Disposable runtime tests use the exact reader path and its real libpq/SQL
+ * proof. Not installed by extension SQL and absent from production builds. */
+PG_FUNCTION_INFO_V1(pg_partdist_test_orphan_read);
+Datum
+pg_partdist_test_orphan_read(PG_FUNCTION_ARGS)
+{
+    Oid shard = PG_GETARG_OID(0);
+    int64 sxid = PG_GETARG_INT64(1);
+    int64 sts = PG_GETARG_INT64(2);
+    int64 cts = 0;
+    int verdict;
+    char result[128];
+
+    if (!superuser() || sxid < FirstNormalTransactionId || sxid > PG_UINT32_MAX)
+        elog(ERROR, "disposable orphan reader test requires superuser and a valid original shard xid");
+    verdict = DtxReaderResolveOrphan(shard, (TransactionId) sxid, sts, &cts);
+    snprintf(result, sizeof(result), "{\"verdict\":%d,\"commit_ts\":%lld}",
+             verdict, (long long) cts);
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(result)));
+}
+#endif
 
 /* ---- T4.5②：决议主动广播（推送通道；拉取仍是兜底真相源） ---- */
 
@@ -1423,7 +1577,8 @@ DtxBroadcastDecision(int64 dtxid, int verdict, int64 commit_ts)
  * 反过来"先落账、后闭合"：落账失败可整轮重来（登记还在），闭合失败也
  * 只是下一轮再闭合一次（落账幂等）。
  *
- * 返回落账笔数（0 = 本节点没参与 / 已收敛）。
+ * 返回落账笔数（0 = 本节点没参与 / 已收敛），-1 表示至少一份仍未送达。
+ * 已完成的分片保持其持久终局；调用者必须保留原生 prepared 并重试余项。
  */
 int
 DtxApplyDecisionByDtxid(int64 dtxid, int verdict, int64 commit_ts)
@@ -1432,9 +1587,11 @@ DtxApplyDecisionByDtxid(int64 dtxid, int verdict, int64 commit_ts)
 	int			nsnap = 0;
 	int			ndone = 0;
 	int			i;
+	bool        complete = true;
 
-	if (PendingCtl == NULL || dtxid == 0 || (verdict != 1 && verdict != 2))
-		return 0;
+	if (PendingCtl == NULL || dtxid <= 0 || (verdict != 1 && verdict != 2) ||
+        (verdict == 1 && commit_ts <= 0))
+		return -1;
 
 	SpinLockAcquire(&PendingCtl->mutex);
 	for (i = 0; i < DTX_PENDING_MAX; i++)
@@ -1444,10 +1601,12 @@ DtxApplyDecisionByDtxid(int64 dtxid, int verdict, int64 commit_ts)
 
 	for (i = 0; i < nsnap; i++)
 	{
-		(void) dtx_pending_apply_verdict(&snap[i], verdict, commit_ts);	/* 落账即算送达；复制失败由清扫接手 */
-		ndone++;
+		if (dtx_pending_apply_verdict(&snap[i], verdict, commit_ts))
+			ndone++;
+		else
+			complete = false;
 	}
-	return ndone;
+	return complete ? ndone : -1;
 }
 
 /*
@@ -1461,8 +1620,17 @@ partdist_dtx_apply_decision(PG_FUNCTION_ARGS)
 	int64		dtxid = PG_GETARG_INT64(0);
 	int32		verdict = PG_GETARG_INT32(1);
 	int64		cts = PG_GETARG_INT64(2);
+	int         applied;
 
-	PG_RETURN_INT32(DtxApplyDecisionByDtxid(dtxid, (int) verdict, cts));
+	applied = DtxApplyDecisionByDtxid(dtxid, (int) verdict, cts);
+    if (applied < 0)
+        ereport(ERROR,
+                (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                 errmsg("transaction decision delivery is incomplete"),
+                 errdetail("Transaction %lld still has an unconfirmed shard verdict.",
+                           (long long) dtxid),
+                 errhint("Preserve the prepared transaction and retry the same decision after restoring the shard quorum and durable storage.")));
+	PG_RETURN_INT32(applied);
 }
 
 /* ---- 心跳工作者的自连触发（无 DB 语境，纯 libpq） ---- */

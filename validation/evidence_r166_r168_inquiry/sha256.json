@@ -1,0 +1,63 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "Normal stop only of already retired dedicated49/57 after original-directory recovery. Single-read outcome SQL installed on five current members; actual replay-row lock, wrong timestamp and out-of-range committed-prefix rejection/rollback tests passed. Three 2s inquiry rounds each had a healthy replica answer, but one of six samples timed out and remains recorded. Original node47 completed-state CLI repeat passed with immutable admission identity and configuration preserved. No data migration or comprehensive latency-safety claim.",
+  "redacted": [],
+  "files": {
+    "admit-fault-target-r168-resume/node1.log": {
+      "sha256": "3d4c5f2c010a6bce47f7f992c557b3258e29f9787b78192b098a920dc4a25e80",
+      "bytes": 160000
+    },
+    "admit-fault-target-r168-resume/node3.log": {
+      "sha256": "8b753bba720efa951220fdb4a3b08f1242765dcad6b8337176321fbddf0dd8eb",
+      "bytes": 160000
+    },
+    "admit-fault-target-r168-resume/node47.log": {
+      "sha256": "5e604f0cbaa386def5f53ac21f36b6c9ee8a565efe1fad9f52088e51653d1d6b",
+      "bytes": 160000
+    },
+    "admit-fault-target-r168-resume/node2.log": {
+      "sha256": "be5b9a6a8ef8c2795f2b04d8ce9001fa4df5b9cbd2a88170afb31dffaa7081e2",
+      "bytes": 160000
+    },
+    "admit-fault-target-r168-resume/add-completed-retry-1.log": {
+      "sha256": "68f768ec844341607a7e5df5662c2a11ffd9f48e6fcdec2e741f9252b3349565",
+      "bytes": 2455
+    },
+    "admit-fault-target-r168-resume/result.json": {
+      "sha256": "ed4045f650ef37b0d56e20c5b03813eedcc560cd607b0222a9c2549f4e35c29d",
+      "bytes": 28181
+    },
+    "admit-fault-target-r168-resume/node51.log": {
+      "sha256": "b64ca7aac54479ff34fa8b072acd9607e643a97a939e090b04aeeb534935ac3d",
+      "bytes": 160000
+    },
+    "inquiry-latency-r166/result.json": {
+      "sha256": "d50518da40c2d547513dd8cffcf3e9dda2ba045593fe6911b1cf336e18558274",
+      "bytes": 1769
+    },
+    "outcome-read-lock-r166/node3.log": {
+      "sha256": "0e29d376030204947522790684f5c8e90f7925a378b090ee28263984f0efdbf6",
+      "bytes": 160137
+    },
+    "outcome-read-lock-r166/result.json": {
+      "sha256": "8af882c170067857d7b022592d7fa61fbe895b477bebc0ab291ce9779ceceac0",
+      "bytes": 42052
+    },
+    "outcome-read-lock-r166/node51.log": {
+      "sha256": "285f51a7b2aae3f68389be48d59696e215361beeff4b433624d067e7f1e56fd9",
+      "bytes": 160000
+    },
+    "park-retired-r165/stop-57.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "park-retired-r165/stop-49.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "park-retired-r165/result.json": {
+      "sha256": "167f5a1a7d262b09a881ea12d268eac3a1b3e7626aff613313e13f0ba956d711",
+      "bytes": 5869
+    }
+  }
+}

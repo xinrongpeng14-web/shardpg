@@ -20,7 +20,8 @@ typedef int64_t int64;typedef uint64_t uint64;typedef uint32_t uint32;typedef in
 #define Max(a,b) ((a)>(b)?(a):(b))
 #define SpinLockAcquire(p) ((void)(p))
 #define SpinLockRelease(p) ((void)(p))
-#define GetCurrentTimestamp() 100000
+static TimestampTz clock_now=100000;
+#define GetCurrentTimestamp() clock_now
 #define TimestampDifferenceExceeds(a,b,t) ((b)-(a)>(t)*1000)
 typedef struct {int mutex,state;int64 current_term;} Cons;
 typedef struct {int mutex;int64 peer_durable_ack_at[32],peer_durable_ack_term[32],peer_match_index[32],peer_last_fail[32];} Log;
@@ -31,7 +32,8 @@ static int pg_raft_node_id=1,pg_raft_election_timeout_ms=3,n_peers=3;
 static struct {int node_id;} peers[32]={{2},{3},{4}};
 static Cons cons={.state=RAFT_LEADER,.current_term=5};static Log logdata;static Group group;
 static RaftMembershipMachine machine;
-static void parse_peers(void) {}
+static int advance_during_parse;
+static void parse_peers(void) { if(advance_during_parse){clock_now+=1000;for(int i=0;i<3;i++)logdata.peer_durable_ack_at[i]=clock_now;} }
 static bool raft_group_ctx(int64 gid,RaftGroupCtx *c) {(void)gid;c->cons=&cons;c->log=&logdata;c->g=&group;return true;}
 static bool raft_log_is_restored(RaftGroupCtx *c) {(void)c;return true;}
 static bool group_has_member(RaftGroupCtx *c,int n) {(void)c;return raft_membership_is_voter(&machine.effective,n)==1;}
@@ -61,6 +63,8 @@ int main(void) {
  assert(!group_quorum_alive_excl(0,4));assert(!group_quorum_alive_excl(0,2));
  group.hs_failed=true;assert(!group_quorum_alive_excl(0,0));group.hs_failed=false;
  group.physical_conflict_pending=true;assert(!group_quorum_alive_excl(0,0));group.physical_conflict_pending=false;
+ /* A positive ACK can arrive while disk-backed identity lookup runs. */
+ advance_during_parse=1;assert(group_quorum_alive_excl(0,0));advance_during_parse=0;
  cons.state=0;assert(!group_quorum_alive_excl(0,0));
  return 0;
 }

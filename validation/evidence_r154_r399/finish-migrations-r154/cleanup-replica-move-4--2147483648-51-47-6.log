@@ -1,0 +1,6 @@
+错误：失败阶段：cleanup-replica。远程结果可能已持久化；保留现有副本和请求记录。使用原操作键 move:4:-2147483648:51:47 重试 cleanup-replica。
+数据库返回错误；请结合下方原始详情及各节点日志检查。
+数据库详情：ERROR:  replica cleanup stopped at retained_replica_verification: 127.0.0.1:18747 上执行失败：ERROR:  pg_raft: voting replica 3 is not physically ready: target 3 committed-prefix acknowledgement failed (55P03): canceling statement due to lock timeout
+DETAIL:  {"phase": "retained_replica_verification", "group_id": 102012, "operation_key": "move:4:-2147483648:51:47", "remote_detail": "", "removal_request": "061f57f8-39e0-433f-9b8e-ce0956caec05", "wrapper_SQLSTATE": "P0001", "remote_outcome_may_be_committed": true}
+HINT:  Retain both replicas and all original request IDs. Restore the reported prerequisite and retry the same cleanup key; a timeout or lost reply does not prove rollback.
+CONTEXT:  PL/pgSQL function shardpg.cleanup_replica_move(text) line 82 at RAISE

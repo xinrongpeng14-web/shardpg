@@ -230,6 +230,7 @@ pg_raft_topology_monitor_main(Datum main_arg)
  * 与 topology monitor 一起注册（见 pg_raft.c register_topology_worker）；Raft 关着时空转。
  */
 PGDLLEXPORT void pg_raft_maintenance_main(Datum main_arg);
+PGDLLEXPORT void pg_raft_apply_main(Datum main_arg);
 
 /*
  * ★ 2026-10-12：自动归队扫尾（partdist.reprovision_sweep）。用**常驻**连接调：扫尾要"连续两轮
@@ -303,35 +304,6 @@ static PGconn *allocation_conn = NULL;
  * cursor/transaction protocol. */
 static PGconn *control_apply_conn = NULL;
 
-static bool
-pg_raft_control_apply_position(int64 *committed, int64 *applied)
-{
-    PGresult *res;
-    long long commit_value;
-    long long apply_value;
-
-    res = PQexec(control_apply_conn,
-                 "SELECT commit_index,last_applied "
-                 "FROM partdist.pg_raft_group_status() "
-                 "WHERE group_id=0 AND state NOT IN "
-                 "('hardstate_error','identity_unavailable','membership_unavailable')");
-    if (res == NULL || PQresultStatus(res) != PGRES_TUPLES_OK ||
-        PQntuples(res) != 1 || PQgetisnull(res, 0, 0) ||
-        PQgetisnull(res, 0, 1) ||
-        sscanf(PQgetvalue(res, 0, 0), "%lld", &commit_value) != 1 ||
-        sscanf(PQgetvalue(res, 0, 1), "%lld", &apply_value) != 1 ||
-        commit_value < 0 || apply_value < 0 || apply_value > commit_value)
-    {
-        if (res != NULL)
-            PQclear(res);
-        return false;
-    }
-    *committed = (int64) commit_value;
-    *applied = (int64) apply_value;
-    PQclear(res);
-    return true;
-}
-
 static void
 pg_raft_self_apply_control_committed(void)
 {
@@ -356,7 +328,11 @@ pg_raft_self_apply_control_committed(void)
         if (PQstatus(control_apply_conn) != CONNECTION_OK)
             goto fail;
         res = PQexec(control_apply_conn,
-                     "SET lock_timeout='200ms'; SET statement_timeout='3s'");
+                     /* This dedicated applier does not drive heartbeats. A physical
+                      * handover may need several bounded quorum RPCs; 3s was
+                      * shorter than one 5s RPC and cancelled every successful
+                      * persistence attempt before its SQL projection committed. */
+                     "SET lock_timeout='200ms'; SET statement_timeout='30s'");
         if (res == NULL || PQresultStatus(res) != PGRES_COMMAND_OK)
         {
             if (res != NULL)
@@ -366,8 +342,11 @@ pg_raft_self_apply_control_committed(void)
         PQclear(res);
     }
 
-    if (!pg_raft_control_apply_position(&committed, &applied))
-        goto fail;
+    /* A missing or stale hint must still schedule the first real SQL pass.
+     * Its production recovery/apply checks are authoritative; the hint only
+     * avoids repeated full identity/membership scans for loop bookkeeping. */
+    if (!pg_raft_control_apply_position_hint(&committed, &applied))
+        committed = applied = 0;
     /* Always run one short autocommit pass so the bounded RDL-to-SQL
      * diagnostic projection heals even when the applied cursor is current.
      * Additional passes drain a real state-machine gap. */
@@ -387,8 +366,8 @@ pg_raft_self_apply_control_committed(void)
             goto fail;
         }
         PQclear(res);
-        if (!pg_raft_control_apply_position(&next_committed, &next_applied))
-            goto fail;
+        if (!pg_raft_control_apply_position_hint(&next_committed, &next_applied))
+            break; /* Retry through the real SQL applier on the next tick. */
         if (next_applied <= applied)
             break;
         committed = next_committed;
@@ -515,12 +494,24 @@ pg_raft_self_reconcile_group_allocations(void)
         return;
     }
     PQclear(res);
+    /* Full physical/RDL replay can exceed a short control-apply deadline.
+     * It is now separate from that worker, with a bounded 30s work budget.
+     * Relation/SQL lock waits retain their existing 200ms bound. */
+    res = PQexec(allocation_conn, "SET statement_timeout='30s'");
+    if (res == NULL || PQresultStatus(res) != PGRES_COMMAND_OK)
+    {
+        if (res != NULL) PQclear(res);
+        return;
+    }
+    PQclear(res);
     res = PQexec(allocation_conn, "SELECT partdist.pg_raft_restore_local_replicas()");
     if (res == NULL || PQresultStatus(res) != PGRES_TUPLES_OK)
         elog(DEBUG1, "pg_raft: local replica discovery deferred: %s",
              PQerrorMessage(allocation_conn));
     if (res != NULL)
         PQclear(res);
+    res = PQexec(allocation_conn, "SET statement_timeout='3s'");
+    if (res != NULL) PQclear(res);
 }
 
 static void
@@ -562,6 +553,36 @@ pg_raft_self_trigger_colocation_align(void)
     PQclear(res);
 }
 
+/* Consensus progress must not depend on the maintenance worker completing
+ * network catch-up, DTX recovery or routing. In particular a slow/offline
+ * learner previously delayed local SQL apply for minutes. This worker only
+ * drives bounded standalone application/projection transactions; it grants
+ * neither votes nor acknowledgements and never advances a cursor itself. */
+void
+pg_raft_apply_main(Datum main_arg)
+{
+    (void) main_arg;
+    pqsignal(SIGTERM, die);
+    pqsignal(SIGHUP, SignalHandlerForConfigReload);
+    BackgroundWorkerUnblockSignals();
+    BackgroundWorkerInitializeConnection("postgres", NULL, 0);
+    elog(LOG, "pg_raft: apply worker started (node_id=%d)", pg_raft_node_id);
+    for (;;)
+    {
+        (void) WaitLatch(MyLatch, WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
+                         1000L, PG_WAIT_EXTENSION);
+        ResetLatch(MyLatch);
+        CHECK_FOR_INTERRUPTS();
+        if (ConfigReloadPending)
+        {
+            ConfigReloadPending = false;
+            ProcessConfigFile(PGC_SIGHUP);
+        }
+        if (pg_raft_raft_enabled)
+            pg_raft_self_apply_control_committed();
+    }
+}
+
 void
 pg_raft_maintenance_main(Datum main_arg)
 {
@@ -571,7 +592,6 @@ pg_raft_maintenance_main(Datum main_arg)
     TimestampTz last_sweep = 0;
     TimestampTz last_align = 0;
     TimestampTz last_allocation_reconcile = 0;
-    TimestampTz last_control_apply = 0;
 
     (void) main_arg;
 
@@ -605,20 +625,6 @@ pg_raft_maintenance_main(Datum main_arg)
 
         if (!pg_raft_raft_enabled)
             continue;
-
-        /* Run on every voter: a follower also needs its local committed
-         * control projection. Each PQexec above is a separate autocommit
-         * transaction, with a bounded catch-up budget per maintenance tick. */
-        {
-            TimestampTz now = GetCurrentTimestamp();
-
-            if (last_control_apply == 0 ||
-                now - last_control_apply >= 1000000L)
-            {
-                pg_raft_self_apply_control_committed();
-                last_control_apply = GetCurrentTimestamp();
-            }
-        }
 
         /*
          * 仅当本节点是 Leader 才触发控制面探测。探测较重（查 node_map + 连各

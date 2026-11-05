@@ -77,6 +77,14 @@ extern void ShardClogSetRunning(Oid shard, TransactionId sxid, int64 start_ts);
  * P2 语义）；ABORTED 恒 0。读改写保留既有 start_ts 列（§5.3 行五列）。 */
 extern void ShardClogSetVerdict(Oid shard, TransactionId sxid, bool committed,
 								int64 commit_ts);
+/* Replay has the original start timestamp even when no PREPARE was emitted. */
+extern void ShardClogReplayVerdict(Oid shard, TransactionId sxid, bool committed,
+                                  int64 start_ts, int64 commit_ts);
+extern void ShardClogRestoreAbortedStart(Oid shard, TransactionId sxid, uint64 start_ts);
+#ifdef SHARDPG_FAULT_TESTING
+extern int shardpg_test_abort_metadata_fault;
+#endif
+
 
 /* Prepare membership is maintained by shard_twophase.h. The clog status
  * remains TXN_RUNNING (IN_PROGRESS) until a terminal verdict is installed. */
@@ -86,6 +94,14 @@ extern TxnStatus ShardClogReadStatus(Oid shard, TransactionId sxid);
 
 /* 读整槽（T3.3 可见性要 commit_ts）。空洞/不存在返回 false（=RUNNING 全 0）。 */
 extern bool ShardClogReadSlot(Oid shard, TransactionId sxid, ShardClogSlot *out);
+/* Diagnostic byte read: no legacy PREPARED conversion or two-phase writes. */
+extern bool ShardClogReadSlotRaw(Oid shard, TransactionId sxid, ShardClogSlot *out);
+/* Exact read-only recovery proof, including parent and original writer. */
+extern bool ShardClogVerifyAndSyncSlot(Oid shard, TransactionId sxid,
+                                      const ShardClogSlot *expected);
+extern bool ShardClogVerifyAndSyncVerdict(Oid shard, TransactionId sxid,
+                                        uint64 logical_xid, uint64 physical_xid,
+                                        uint64 sts, bool committed, uint64 cts);
 
 /*
  * T2.4 认领原语：把 [from, to) 里所有 RUNNING（含全零洞）改判 ABORTED，

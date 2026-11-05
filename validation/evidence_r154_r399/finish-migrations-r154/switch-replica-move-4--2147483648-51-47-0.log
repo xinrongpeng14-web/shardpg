@@ -1,0 +1,7 @@
+错误：失败阶段：switch-replica。远程结果可能已持久化；保留现有副本和请求记录。使用原操作键 move:4:-2147483648:51:47 重试 switch-replica。
+结果未知：远程操作可能已提交；查询操作阶段记录和各节点实际状态，使用相同参数续做。
+数据库详情：ERROR:  replica membership transition remains pending or its result is unknown: final configuration is durable at index 1396; observed commit index is 1395
+DETAIL:  {"hint": null, "action": "remove_final", "detail": null, "leader": 47, "message": null, "SQLSTATE": null, "group_id": 102012, "observed": {"state": "final_durable_uncommitted", "group_id": 102012, "generation": 102013, "final_index": 1396, "target_node": 51, "origin_event": 3, "origin_index": 1395, "local_last_index": 1396, "local_commit_index": 1395, "local_observation_only": true}, "request_id": "061f57f8-39e0-433f-9b8e-ce0956caec05", "operation_key": "move:4:-2147483648:51:47", "returned_index": "0", "observation_error": null}
+HINT:  Keep the same operation and request UUIDs. Check leader term, both voter sets, durable replication and the reported connection or lock error, then retry; do not remove replicas after a timeout.
+CONTEXT:  PL/pgSQL function replica_move_member_request(text,bigint,text) line 75 at RAISE
+PL/pgSQL function shardpg.switch_replica_move(text) line 90 at assignment

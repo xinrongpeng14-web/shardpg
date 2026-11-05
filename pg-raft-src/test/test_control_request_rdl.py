@@ -20,6 +20,8 @@ c=r'''
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
+#include <errno.h>
 typedef uint32_t uint32;typedef uint64_t uint64;typedef int64_t int64;
 #define PG_INT64_MAX INT64_MAX
 #define RAFT_JOURNAL_ENTRY_HEADER 16
@@ -28,7 +30,7 @@ typedef uint32_t uint32;typedef uint64_t uint64;typedef int64_t int64;
 #define RAFT_OP_PARWAL "OP_PARWAL"
 #define palloc(n) malloc(n)
 typedef struct {int64 index,term;char op_type[32],payload[768];} RaftLogEntry;
-''' + extract('raft_journal_get32','uint32') + '\n' + extract('raft_journal_decode','bool') + r'''
+''' + extract('data_entry_size_matches_hex','bool') + '\n' + extract('raft_journal_get32','uint32') + '\n' + extract('raft_journal_decode','bool') + r'''
 static void put32(unsigned char *p,uint32 x){for(int i=0;i<4;i++)p[i]=(x>>(8*i))&255;}
 static void append(RaftDurableLog *log,RaftMembershipEvent event,uint32 target,const RaftMembershipConfig *cfg) {
     unsigned char r[1024]={0};char payload[768];size_t n;

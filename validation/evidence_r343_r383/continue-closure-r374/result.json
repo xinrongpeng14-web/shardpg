@@ -1,0 +1,24 @@
+{
+  "scope": "Wait for original-directory recovery, verify the already-committed r316 write,\nthen resume original migration requests. Never rerun the failed write workload.\nOnly the dedicated disposable fixture is authorized.\n",
+  "steps": [
+    {
+      "command": [
+        "python3",
+        "/source/validation/resume_business_r360.py"
+      ],
+      "started": 1793852247.5341146,
+      "code": 0,
+      "finished": 1793852788.487832
+    },
+    {
+      "command": [
+        "python3",
+        "/source/validation/finish_migrations_r154.py"
+      ],
+      "started": 1793852788.4890573,
+      "code": 1,
+      "finished": 1793853300.7758143
+    }
+  ],
+  "error": "AssertionError('finish_migrations_r154')"
+}

@@ -209,6 +209,92 @@ ShardClogSetRunning(Oid shard, TransactionId sxid, int64 start_ts)
 	ShardClogWriteSlot(shard, sxid, &slot, false);
 }
 
+/* A previous terminal write may have reached the page cache but failed its
+ * fsync. Native close must confirm and sync the exact original slot again,
+ * after the caller has proved its committed descriptor and ParWAL marker.
+ * The original native PREPARE pin prevents recycling/drop of this branch. */
+bool
+ShardClogVerifyAndSyncVerdict(Oid shard, TransactionId sxid,
+                            uint64 logical_xid, uint64 physical_xid,
+                            uint64 sts, bool committed, uint64 cts)
+{
+    ShardClogSlot slot;
+    uint32 segno = sxid / SHARD_CLOG_XIDS_PER_SEGMENT;
+    off_t off = (off_t)(sxid % SHARD_CLOG_XIDS_PER_SEGMENT) * SHARD_CLOG_SLOT_SIZE;
+    int fd;
+    ssize_t n;
+    bool matches;
+
+    if (!OidIsValid(shard) || !TransactionIdIsNormal(sxid) ||
+        !logical_xid || !physical_xid || !sts || (committed ? !cts : cts != 0))
+        return false;
+    fd=ShardClogOpenSegFile(shard,segno,false);
+    if (fd<0) return false;
+    do {n=pg_pread(fd,&slot,sizeof(slot),off);} while(n<0 && errno==EINTR);
+    if (n<0)
+    {
+        int saved_errno=errno;
+        CloseTransientFile(fd); errno=saved_errno;
+        ereport(ERROR,(errcode_for_file_access(),errmsg("cannot verify native branch clog: %m")));
+    }
+    matches=n==(ssize_t)sizeof(slot) &&
+        (slot.global_xid==logical_xid || slot.global_xid==physical_xid) &&
+        slot.start_ts==sts && slot.commit_ts==cts &&
+        slot.status==(committed ? TXN_COMMITTED : TXN_ABORTED);
+    if (matches && pg_fsync(fd)!=0)
+    {
+        int saved_errno=errno;
+        CloseTransientFile(fd); errno=saved_errno;
+        ereport(ERROR,(errcode_for_file_access(),errmsg("cannot sync native branch clog: %m")));
+    }
+    if (CloseTransientFile(fd)!=0)
+        ereport(ERROR,(errcode_for_file_access(),errmsg("cannot close native branch clog: %m")));
+    if (matches)
+    {
+        ShardClogFsyncDir(shard);
+        fsync_fname("pg_shard_clog",true);
+    }
+    return matches;
+}
+
+/* A matching read from the page cache is insufficient recovery evidence.
+ * Sync the exact referenced slot's file and both directory levels without
+ * creating a missing file or rewriting an outcome. The caller holds the
+ * physical replay/relationship locks and authenticates expected from RDL. */
+bool
+ShardClogVerifyAndSyncSlot(Oid shard, TransactionId sxid,
+                          const ShardClogSlot *expected)
+{
+    ShardClogSlot actual;
+    uint32 segno=sxid/SHARD_CLOG_XIDS_PER_SEGMENT;
+    off_t offset=(off_t)(sxid%SHARD_CLOG_XIDS_PER_SEGMENT)*SHARD_CLOG_SLOT_SIZE;
+    volatile int fd=-1;
+    ssize_t got;
+    bool matches=false;
+    if(!OidIsValid(shard) || !TransactionIdIsNormal(sxid) || !expected)return false;
+    fd=ShardClogOpenSegFile(shard,segno,false);
+    if(fd<0)return false;
+    PG_TRY();
+    {
+        do {got=pg_pread(fd,&actual,sizeof(actual),offset);}while(got<0 && errno==EINTR);
+        if(got<0)ereport(ERROR,(errcode_for_file_access(),errmsg("cannot read image evidence outcome: %m")));
+        matches=got==sizeof(actual) && !memcmp(&actual,expected,sizeof(actual));
+        if(matches)
+        {
+            if(pg_fsync(fd)!=0)ereport(ERROR,(errcode_for_file_access(),errmsg("cannot sync image evidence outcome: %m")));
+            ShardClogFsyncDir(shard);fsync_fname("pg_shard_clog",true);
+            do {got=pg_pread(fd,&actual,sizeof(actual),offset);}while(got<0 && errno==EINTR);
+            if(got<0)ereport(ERROR,(errcode_for_file_access(),errmsg("cannot recheck image evidence outcome: %m")));
+            matches=got==sizeof(actual) && !memcmp(&actual,expected,sizeof(actual));
+        }
+        if(CloseTransientFile(fd)!=0)
+        {fd=-1;ereport(ERROR,(errcode_for_file_access(),errmsg("cannot close image evidence outcome: %m")));}
+        fd=-1;
+    }
+    PG_FINALLY();{if(fd>=0)CloseTransientFile(fd);}PG_END_TRY();
+    return matches;
+}
+
 void
 ShardClogSetVerdict(Oid shard, TransactionId sxid, bool committed,
 					int64 commit_ts)
@@ -222,6 +308,57 @@ ShardClogSetVerdict(Oid shard, TransactionId sxid, bool committed,
 	slot.commit_ts = committed ? (uint64) commit_ts : 0;
 	ShardClogWriteSlot(shard, sxid, &slot, true);
     ShardTwoPhaseForget(shard, sxid);
+}
+
+void
+ShardClogReplayVerdict(Oid shard, TransactionId sxid, bool committed,
+                      int64 start_ts, int64 commit_ts)
+{
+    ShardClogSlot slot;
+
+    if (!ShardClogReadSlot(shard, sxid, &slot))
+        memset(&slot, 0, sizeof(slot));
+    if (slot.start_ts && slot.start_ts != (uint64) start_ts)
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+            errmsg("terminal marker start timestamp conflicts with shard %u xid %u", shard, sxid)));
+    /* Do not manufacture a PREPARE/global_xid for a one-phase abort/commit.
+     * Preserve the actual parent and prepared identity, exactly as on origin. */
+    slot.start_ts = (uint64) start_ts;
+    slot.status = committed ? TXN_COMMITTED : TXN_ABORTED;
+    slot.commit_ts = committed ? (uint64) commit_ts : 0;
+    ShardClogWriteSlot(shard, sxid, &slot, true);
+    ShardTwoPhaseForget(shard, sxid);
+}
+
+/* Only called by replay of a committed repair record. A leader may propose
+ * this record only after all current voters agree on every page and outcome
+ * field except a zero/matching plain-abort start timestamp. A later ordinary
+ * full fingerprint (without this exception) is still required for migration. */
+#ifdef SHARDPG_FAULT_TESTING
+int shardpg_test_abort_metadata_fault = 0;
+#endif
+
+void
+ShardClogRestoreAbortedStart(Oid shard, TransactionId sxid, uint64 start_ts)
+{
+    ShardClogSlot slot;
+    if (!TransactionIdIsNormal(sxid) || !start_ts ||
+        !ShardClogReadSlotRaw(shard,sxid,&slot) ||
+        slot.status!=TXN_ABORTED || slot.global_xid || slot.parent_xid || slot.commit_ts ||
+        (slot.start_ts && slot.start_ts!=start_ts) || ShardTwoPhaseIsPrepared(shard,sxid))
+        ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),
+            errmsg("committed abort metadata repair conflicts with shard %u xid %u",shard,sxid)));
+    slot.start_ts=start_ts;
+#ifdef SHARDPG_FAULT_TESTING
+    if(shardpg_test_abort_metadata_fault==1)
+        ereport(ERROR,(errcode_for_file_access(),errmsg("test-only abort metadata write failure")));
+#endif
+    /* Identical retry re-syncs: an earlier write/fsync may have lost its reply. */
+    ShardClogWriteSlot(shard,sxid,&slot,true);
+#ifdef SHARDPG_FAULT_TESTING
+    if(shardpg_test_abort_metadata_fault==2)
+        ereport(ERROR,(errcode(ERRCODE_CONNECTION_FAILURE),errmsg("test-only error after durable abort metadata write")));
+#endif
 }
 
 void
@@ -264,6 +401,12 @@ ShardClogEmitBaseline(Oid shard, TransactionId upto)
 {
 	TransactionId	x;
 	int				nblocks = 0;
+	int				unconfirmed = 0;
+    /* At most 32 independently durable 8 KiB CLOG chunks (about 256 KiB).
+     * Match the ordinary Raft batching window instead of forcing four RPC
+     * rounds per window. A returned PLSN is still not a quorum confirmation;
+     * every full batch and final tail must confirm before BASELINE_END. */
+    const int confirmation_batch = 32;
 	char		   *buf;
 	uint32			buflen;
 	PartWALCtrlShardClog *hdr;
@@ -305,8 +448,13 @@ ShardClogEmitBaseline(Oid shard, TransactionId upto)
                     prepared.sxid = x + i;
                     prepared.gxid = slot.global_xid;
                     prepared.start_ts = slot.start_ts;
-                    PartWALAppendCtrl(shard, PARTWAL_CTRL_SHARD_PREPARED,
-                                      (char *) &prepared, sizeof(prepared));
+                    PartWALAppendBaselineClogUnconfirmed(shard, PARTWAL_CTRL_SHARD_PREPARED,
+                                                        (char *) &prepared, sizeof(prepared));
+                    if (++unconfirmed == confirmation_batch)
+                    {
+                        PartWALConfirmBaselineClog();
+                        unconfirmed = 0;
+                    }
                 }
             }
         }
@@ -314,20 +462,30 @@ ShardClogEmitBaseline(Oid shard, TransactionId upto)
         {
             hdr->first_sxid = x;
             hdr->nslots = n;
-            PartWALAppendCtrl(shard, PARTWAL_CTRL_SHARD_CLOG, buf,
-                              (uint32) PartWALCtrlShardClogSize(n));
+            PartWALAppendBaselineClogUnconfirmed(shard, PARTWAL_CTRL_SHARD_CLOG, buf,
+                                                (uint32) PartWALCtrlShardClogSize(n));
+            if (++unconfirmed == confirmation_batch)
+            {
+                PartWALConfirmBaselineClog();
+                unconfirmed = 0;
+            }
             nblocks++;
         }
         x = ShardXidAdvance(x, n);
         CHECK_FOR_INTERRUPTS();
     }
 
-	pfree(buf);
-	if (nblocks > 0)
-		ereport(LOG,
-				(errmsg("pg_partdist: shard %u 的分片 clog 随基线发射 %d 块"
-						"（上界 sxid=%u）", shard, nblocks, upto)));
-	return nblocks;
+    /* The caller can emit END only after this succeeds. Interrupted batches
+     * remain independently durable, unconfirmed history for normal Raft
+     * reconciliation; retry never erases or assumes their outcome. */
+    if (unconfirmed)
+        PartWALConfirmBaselineClog();
+    pfree(buf);
+    if (nblocks > 0)
+        ereport(LOG,
+                (errmsg("pg_partdist: shard %u 的分片 clog 随基线发射 %d 块"
+                        "（上界 sxid=%u）", shard, nblocks, upto)));
+    return nblocks;
 }
 
 /*
@@ -375,7 +533,7 @@ ShardClogApplyBaselineChunk(Oid shard, TransactionId first_sxid,
 }
 
 bool
-ShardClogReadSlot(Oid shard, TransactionId sxid, ShardClogSlot *out)
+ShardClogReadSlotRaw(Oid shard, TransactionId sxid, ShardClogSlot *out)
 {
 	uint32		segno = sxid / SHARD_CLOG_XIDS_PER_SEGMENT;
 	off_t		off = (off_t) (sxid % SHARD_CLOG_XIDS_PER_SEGMENT)
@@ -413,12 +571,19 @@ ShardClogReadSlot(Oid shard, TransactionId sxid, ShardClogSlot *out)
 		memset(out, 0, sizeof(*out));	/* 文件尾之外 = 洞 */
 		return false;
 	}
-    if (out->status == 1) /* legacy PREPARED, read compatibility only */
+    return true;
+}
+
+bool
+ShardClogReadSlot(Oid shard, TransactionId sxid, ShardClogSlot *out)
+{
+    bool found=ShardClogReadSlotRaw(shard,sxid,out);
+    if (found && out->status == 1) /* legacy PREPARED, read compatibility only */
     {
         ShardTwoPhaseRemember(shard, sxid, out->global_xid);
         out->status = TXN_RUNNING;
     }
-	return true;
+    return found;
 }
 
 TxnStatus

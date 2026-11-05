@@ -50,8 +50,8 @@ static bool refresh_control_genesis(void){return true;}
 static void reset_election_deadline_locked(RaftGroupCtx *c){(void)c;}
 static bool persist_hard_state_unlocked(RaftGroupCtx *c){(void)c;return true;}
 static bool handle_append_entries_inner(RaftGroupCtx *c,int64 term,int leader,int64 prev,int64 pt,
- int64 commit,int64 idx,int64 et,const char *op,const char *payload,const char *hex,int64 *out,int *success) {
- (void)leader;(void)prev;(void)pt;(void)commit;(void)idx;(void)et;(void)op;(void)payload;(void)hex;
+ int64 commit,int64 idx,int64 et,const char *op,const char *payload,const char *hex,int64 *out,int *success,bool prefix_verified) {
+ (void)prefix_verified;(void)leader;(void)prev;(void)pt;(void)commit;(void)idx;(void)et;(void)op;(void)payload;(void)hex;
  pthread_mutex_lock(&c->cons->mutex);*out=c->cons->current_term;
  if(term<c->cons->current_term){*success=0;pthread_mutex_unlock(&c->cons->mutex);return true;}
  pthread_mutex_unlock(&c->cons->mutex);

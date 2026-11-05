@@ -1,0 +1,3 @@
+{"stage": "complete", "detail": {"shards": [102013], "source_node": 51, "target_node": 47, "operation_key": "move:4:0:51:47", "completed_retry": true, "historical_completion": true, "source_probe_required": false, "archival_parwal_retained": true, "source_relations_removed": true, "consensus_history_retained": true, "current_target_health_checked": false}}
+该迁移的源关系已清理，恢复历史保留；节点其他分片仍需逐个排空后才能缩容。
+这是原操作的持久完成记录；未访问已退出的源节点，也未重新检查目标当前健康状态。

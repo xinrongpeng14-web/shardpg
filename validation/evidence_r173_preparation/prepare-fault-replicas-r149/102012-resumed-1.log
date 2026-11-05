@@ -1,0 +1,2 @@
+{"stage": "learner_ready", "detail": {"shards": [102012], "target_node": 47, "operation_key": "move:4:-2147483648:51:47", "voting_granted": false, "source_cleanup_allowed": false}}
+非投票副本的准备和重启观察已确认；下一步：switch-replica --operation-key move:4:-2147483648:51:47

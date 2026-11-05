@@ -1,0 +1,130 @@
+[
+  {
+    "node": 1,
+    "at": 1793817800.806277,
+    "activity": [
+      [
+        960906,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:08.033858",
+        "SELECT partdist.pg_raft_catchup()"
+      ],
+      [
+        959953,
+        "client backend",
+        "active",
+        "Extension",
+        "Extension",
+        [],
+        "0:03:45.583504",
+        "SELECT * FROM shardpg.prepare_replica_move(E'102013', E'127.0.0.1', 18751, E'127.0.0.1', 18747);"
+      ],
+      [
+        960817,
+        "client backend",
+        "active",
+        "Extension",
+        "Extension",
+        [],
+        "0:00:24.833997",
+        "SELECT partdist.replica_restart_record('move:4:0:51:47',102013,'post')::text"
+      ]
+    ]
+  },
+  {
+    "node": 3,
+    "at": 1793817802.2996774,
+    "activity": [
+      [
+        960787,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.651019",
+        "SELECT partdist.pg_raft_heartbeat_multi(51, '102012 113 1187 113 1187')"
+      ],
+      [
+        955064,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:02.388208",
+        "SELECT partdist.pg_raft_apply_committed()"
+      ],
+      [
+        960946,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:01.721212",
+        "SELECT partdist.pg_raft_catchup()"
+      ],
+      [
+        960947,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:01.419539",
+        "SELECT (partdist.pg_raft_membership_status(102012)->>'last_log_index')::bigint"
+      ],
+      [
+        960955,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.204700",
+        "SELECT partdist.dtx_finish_decision(94209,102012,2,0)"
+      ]
+    ]
+  },
+  {
+    "node": 47,
+    "at": 1793817803.7388587,
+    "activity": [
+      [
+        960853,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:01.049486",
+        "SELECT partdist.pg_raft_heartbeat_multi(51, '102012 113 1187 113 1187')"
+      ],
+      [
+        959882,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.260334",
+        "SELECT partdist.pg_raft_restore_local_replicas()"
+      ],
+      [
+        960823,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:26.019738",
+        "SELECT partdist.replica_physical_status(102013)::text"
+      ]
+    ]
+  }
+]

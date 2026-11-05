@@ -1,0 +1,19 @@
+{
+  "scope": "r168 CLI management validation unit tests; database/client effects are mocked, not cluster proof",
+  "command": [
+    "docker",
+    "exec",
+    "shardpg-complete-repair-20261102",
+    "python3",
+    "/source/pg-partdist-src/tools/shardpgctl/tests/test_shardpgctl.py"
+  ],
+  "exit_code": 0,
+  "test_count": 75,
+  "reported_seconds": 5.77,
+  "reported_summary": "OK",
+  "raw_output_location": "tool transcript exec session 7710, chunk f4098c; no separate raw output file was created",
+  "source_sha256": {
+    "pg-partdist-src/tools/shardpgctl/shardpgctl.py": "5d96b9245978b21a2153908e6eeaddad7be43aabbcc6c8b463df89c115e1e0e4",
+    "pg-partdist-src/tools/shardpgctl/tests/test_shardpgctl.py": "4776bd1a9c07483f566b934f8149e14310650a9c932f277748b46ff06bf64631"
+  }
+}

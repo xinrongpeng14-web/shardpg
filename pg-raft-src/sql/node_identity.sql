@@ -146,13 +146,15 @@ BEGIN
             state=EXCLUDED.state,last_index=EXCLUDED.last_index,last_term=EXCLUDED.last_term,
             hostname=NULL,port=NULL;
     ELSIF event_kind='address' THEN
-        IF NOT FOUND OR current_node.state<>'staging' OR current_node.cluster_uuid<>cluster_id
+        IF NOT FOUND OR (current_node.state<>'staging' AND NOT
+               (current_node.state='active' AND current_node.last_index=0 AND current_node.last_term=0))
+           OR current_node.cluster_uuid<>cluster_id
            OR current_node.system_identifier<>sid OR current_node.incarnation<>incarnation_id
            OR current_node.hostname IS NOT NULL OR current_node.port IS NOT NULL
            OR coalesce(p->>'hostname','') !~ '^[A-Za-z0-9][A-Za-z0-9_.-]{0,126}$'
            OR coalesce(p->>'port','') !~ '^[1-9][0-9]{0,4}$'
            OR (p->>'port')::integer>65535 THEN
-            RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='node address does not match an unaddressed staged identity';
+            RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='node address does not match an unaddressed staged or initial genesis identity';
         END IF;
         IF EXISTS (SELECT 1 FROM partdist.raft_node_identity_current n
                    WHERE n.hostname=p->>'hostname' AND n.port=(p->>'port')::integer) THEN

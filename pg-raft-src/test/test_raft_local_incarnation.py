@@ -62,6 +62,13 @@ class LocalIncarnationTest(unittest.TestCase):
                                  ctypes.POINTER(ctypes.POINTER(Record)),
                                  ctypes.POINTER(ctypes.c_size_t)]
         lib.rli_list.restype = ctypes.c_int
+        lib.rli_node_retirement.argtypes = [ctypes.c_char_p, ctypes.POINTER(Identity),
+                                             ctypes.POINTER(Record)]
+        lib.rli_node_retirement.restype = ctypes.c_int
+        lib.rli_try_retire_node.argtypes = [ctypes.c_char_p, ctypes.POINTER(Identity),
+                                             ctypes.c_uint64, ctypes.c_uint64,
+                                             ctypes.c_void_p, ctypes.POINTER(Record)]
+        lib.rli_try_retire_node.restype = ctypes.c_int
         lib.rli_transition.argtypes = [ctypes.c_char_p, ctypes.POINTER(Identity),
                                        ctypes.c_uint64, ctypes.c_uint64,
                                        ctypes.c_uint64, ctypes.c_uint32,
@@ -130,6 +137,116 @@ class LocalIncarnationTest(unittest.TestCase):
             libc.free.argtypes = [ctypes.c_void_p]
             libc.free(rows)
         return rc, values, saved_errno
+
+    def seal_node(self, request, index=5000, term=9):
+        row = Record()
+        rc = self.lib.rli_try_retire_node(self.dirname, ctypes.byref(self.id),
+                                          index, term, raw_uuid(request), ctypes.byref(row))
+        return rc, row
+
+    def node_seal(self):
+        row = Record()
+        rc = self.lib.rli_node_retirement(self.dirname, ctypes.byref(self.id), ctypes.byref(row))
+        return rc, row
+
+    def test_node_seal_is_terminal_idempotent_and_does_not_invent_identity(self):
+        request = str(uuid.uuid4())
+        self.assertEqual(self.node_seal()[0], 0)
+        self.assertEqual(self.seal_node(request, index=0)[0], -1)
+        self.assertEqual(self.seal_node(request, term=0)[0], -1)
+        rc, seal = self.seal_node(request)
+        self.assertEqual(rc, 0)
+        self.assertEqual((seal.group_id, seal.state, seal.sequence), (0, 4, 1))
+        saved = {p.name: p.read_bytes() for p in self.path.glob('pg_raft_local*')}
+        self.assertEqual(self.node_seal()[0], 1)
+        self.assertEqual(self.inventory()[:2], (0, [(0, 4, 1, 1)]))
+        self.assertEqual(self.seal_node(request)[1].sequence, 1)
+        self.assertEqual(self.seal_node(str(uuid.uuid4()))[0], -1)
+        self.assertEqual(ctypes.get_errno(), errno.ESTALE)
+        self.assertEqual(self.seal_node(request, index=5001)[0], -1)
+        for state in (1, 3):
+            self.assertEqual(self.transition(991, 992, 0, state, 5010, 10,
+                                             str(uuid.uuid4()))[0], -1)
+            self.assertEqual(ctypes.get_errno(), errno.ESTALE)
+        self.assertEqual({p.name: p.read_bytes() for p in self.path.glob('pg_raft_local*')}, saved)
+        for component in ('lock', 'history', 'witness'):
+            path = self.path / ('pg_raft_local_incarnation.' + component)
+            contents = path.read_bytes(); path.unlink()
+            self.assertEqual(self.node_seal()[0], -1)
+            self.assertEqual(self.seal_node(request)[0], -1)
+            self.assertFalse(path.exists())
+            path.write_bytes(contents)
+        foreign = Identity(self.id.system_identifier, 48, self.id.cluster_uuid)
+        self.assertEqual(self.lib.rli_node_retirement(self.dirname, ctypes.byref(foreign),
+                                                      ctypes.byref(Record())), -1)
+
+    def test_node_seal_requires_every_current_data_incarnation_retired(self):
+        request = str(uuid.uuid4())
+        for gid, state in ((101, 1), (102, 3)):
+            self.assertEqual(self.transition(gid, gid+1, 0, state, 10, 2, str(uuid.uuid4()))[0], 0)
+        for gid in (101, 102):
+            self.assertEqual(self.seal_node(request)[0], -1)
+            self.assertEqual(ctypes.get_errno(), errno.EBUSY)
+            self.assertEqual(self.transition(gid, gid+1, 1, 2, 20, 3, str(uuid.uuid4()))[0], 0)
+        self.assertEqual(self.seal_node(request)[0], 0)
+        self.assertEqual(self.node_seal()[1].sequence, 5)
+        self.assertEqual(self.transition(101, 102, 1, 3, 30, 4, str(uuid.uuid4()))[0], -1)
+        self.assertEqual(ctypes.get_errno(), errno.ESTALE)
+        self.assertEqual(self.get(101)[1].state, 2)
+
+    def test_node_seal_process_exit_and_lost_reply_recover_same_request(self):
+        for stage in (1, 2, 3, 4):
+            with self.subTest(stage=stage), tempfile.TemporaryDirectory(dir=self.path) as directory:
+                old = self.dirname; self.dirname = os.fsencode(directory)
+                try:
+                    self.assertEqual(self.lib.rli_create(self.dirname, ctypes.byref(self.id)), 0)
+                    request = str(uuid.uuid4()); child = os.fork()
+                    if child == 0:
+                        self.lib.rli_test_set_exit_stage(stage)
+                        self.seal_node(request)
+                        os._exit(99)
+                    status = os.waitpid(child, 0)[1]
+                    self.assertTrue(os.WIFEXITED(status))
+                    self.assertEqual(os.WEXITSTATUS(status), 80 + stage)
+                    self.assertEqual(self.node_seal()[0], int(stage != 1))
+                    self.assertEqual(self.seal_node(request)[0], 0)
+                    self.assertEqual(self.node_seal()[1].sequence, 1)
+                    self.assertEqual(self.transition(991, 992, 0, 1, 6000, 10, str(uuid.uuid4()))[0], -1)
+                finally:
+                    self.dirname = old
+
+    def test_node_seal_and_new_admission_share_one_exclusive_publication_lock(self):
+        for seal_first in (False, True):
+            with self.subTest(seal_first=seal_first), tempfile.TemporaryDirectory(dir=self.path) as directory:
+                old = self.dirname; self.dirname = os.fsencode(directory)
+                try:
+                    self.assertEqual(self.lib.rli_create(self.dirname, ctypes.byref(self.id)), 0)
+                    request = str(uuid.uuid4()); admission = str(uuid.uuid4())
+                    read_fd, write_fd = os.pipe(); child = os.fork()
+                    if child == 0:
+                        os.close(read_fd)
+                        self.lib.rli_test_set_pause_after_load_ms(400)
+                        self.lib.rli_test_set_pause_notify_fd(write_fd)
+                        rc = self.seal_node(request)[0] if seal_first else self.transition(991, 992, 0, 3, 10, 2, admission)[0]
+                        os._exit(0 if rc == 0 else 99)
+                    os.close(write_fd)
+                    try:
+                        self.assertEqual(os.read(read_fd, 1), b'R')
+                        if seal_first:
+                            rc = self.lib.rli_try_transition(self.dirname, ctypes.byref(self.id),
+                                991, 992, 0, 3, 0, 10, 2, raw_uuid(admission), ctypes.byref(Record()))
+                        else: rc = self.seal_node(request)[0]
+                        self.assertEqual((rc, ctypes.get_errno()), (-1, errno.EAGAIN))
+                    finally:
+                        os.close(read_fd); self.assertEqual(os.waitpid(child, 0)[1], 0)
+                    if seal_first:
+                        self.assertEqual(self.transition(991, 992, 0, 3, 10, 2, admission)[0], -1)
+                        self.assertEqual(ctypes.get_errno(), errno.ESTALE)
+                    else:
+                        self.assertEqual(self.seal_node(request)[0], -1)
+                        self.assertEqual(ctypes.get_errno(), errno.EBUSY)
+                finally:
+                    self.dirname = old
 
     def test_inventory_returns_latest_state_and_refuses_partial_history(self):
         self.assertEqual(self.inventory()[:2], (0, []))

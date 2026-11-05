@@ -1,0 +1,101 @@
+{
+  "scope": "Preserve first-group CLI completion and exact retry, the immediate-unlink fixture failure, zero-byte delayed-unlink evidence, and stopped prerequisite queues. Normal closure is still incomplete.",
+  "directories": [
+    "phase2-admission-r382",
+    "source-cleanup-files-r394",
+    "prepare-fault-replicas-r386",
+    "finish-migrations-r154",
+    "continue-closure-r381"
+  ],
+  "redacted": [],
+  "files": {
+    "continue-closure-r381/finish_migrations_r154.log": {
+      "bytes": 304,
+      "sha256": "558122cee2421a1ac0b7e12524db880f3442451cf7a66f20695011f7603c187f"
+    },
+    "continue-closure-r381/result.json": {
+      "bytes": 610,
+      "sha256": "1894d585b79828ef8071df101d734fa6bb29a614dbece38a8df1783295351996"
+    },
+    "finish-migrations-r154/cleanup-replica-move-4--2147483648-51-47-10.log": {
+      "bytes": 596,
+      "sha256": "8a9f3e0acfabcef4fe180c6b3c9a2a248d15d3c091623c5a97acc51e2795d17b"
+    },
+    "finish-migrations-r154/cleanup-replica-move-4--2147483648-51-47-5.log": {
+      "bytes": 502,
+      "sha256": "331a6302bfae4cf9f9d0b9a295655e9e3f8271ce0ca13c961a4c203c184c7d8d"
+    },
+    "finish-migrations-r154/cleanup-replica-move-4--2147483648-51-47-6.log": {
+      "bytes": 1055,
+      "sha256": "d3ee36fceb89d8fd57be3bc73330e21915a7437471a525ab3a9b0202d4457d89"
+    },
+    "finish-migrations-r154/cleanup-replica-move-4--2147483648-51-47-7.log": {
+      "bytes": 1055,
+      "sha256": "d3ee36fceb89d8fd57be3bc73330e21915a7437471a525ab3a9b0202d4457d89"
+    },
+    "finish-migrations-r154/cleanup-replica-move-4--2147483648-51-47-8.log": {
+      "bytes": 343,
+      "sha256": "ebe07f790fce99b9f8b3989190dd955c8e84bf3a740c10e3946c70f64d6e4546"
+    },
+    "finish-migrations-r154/cleanup-replica-move-4--2147483648-51-47-9.log": {
+      "bytes": 350,
+      "sha256": "5ca450ab5afb2cc4a2c6c7a63fa32a4d474947a265f7c446020042e8664cd108"
+    },
+    "finish-migrations-r154/node1.log": {
+      "bytes": 180000,
+      "sha256": "f844c413f984ba0b6a4567d52b0d77228b3eebaae6ef29191355669cfbe19110"
+    },
+    "finish-migrations-r154/node2.log": {
+      "bytes": 180000,
+      "sha256": "901e34ac089d83517056cd9d3797538b19d4dd90295517e07b5f7429c6c16f20"
+    },
+    "finish-migrations-r154/node3.log": {
+      "bytes": 180000,
+      "sha256": "845492836cc3789cc45227dc1b0597a983507503183977d9fe7d8d7d6acd2528"
+    },
+    "finish-migrations-r154/node47.log": {
+      "bytes": 180000,
+      "sha256": "6b0b0b40bded1f8086ba4af2860894733847dd14148b49ea9016efb2daca9b3f"
+    },
+    "finish-migrations-r154/node51.log": {
+      "bytes": 180000,
+      "sha256": "1ef94c4d4a3f213675229541ad42eb45620709148175e747eebf53f98cc049cf"
+    },
+    "finish-migrations-r154/result.json": {
+      "bytes": 36379,
+      "sha256": "8aea8044196693f189247adb5215058994bf91e35ccc639b26ea0a2d9b046444"
+    },
+    "finish-migrations-r154/switch-replica-move-4--2147483648-51-47-0.log": {
+      "bytes": 1388,
+      "sha256": "86f0404c0a928c5f500269410058b714ba88adae0ce1abe8675e65f0a9e3e32f"
+    },
+    "finish-migrations-r154/switch-replica-move-4--2147483648-51-47-1.log": {
+      "bytes": 595,
+      "sha256": "a62a385117f1fb427335cb76ea042d39fae9f76493f947c02ef3b871330d2c7e"
+    },
+    "finish-migrations-r154/switch-replica-move-4--2147483648-51-47-2.log": {
+      "bytes": 620,
+      "sha256": "70b3528a6c7d053c9db53b71c7e80651427c8d58557e949a9c4da51a5f05d3b8"
+    },
+    "finish-migrations-r154/switch-replica-move-4--2147483648-51-47-3.log": {
+      "bytes": 336,
+      "sha256": "4b9287f0a79f782d165a59c65db0d8bae3f23fe0e1244ff32238016f0a246fca"
+    },
+    "finish-migrations-r154/switch-replica-move-4--2147483648-51-47-4.log": {
+      "bytes": 336,
+      "sha256": "4b9287f0a79f782d165a59c65db0d8bae3f23fe0e1244ff32238016f0a246fca"
+    },
+    "phase2-admission-r382/result.json": {
+      "bytes": 430,
+      "sha256": "01c04351805d98e6216f0747ccc65143d8134ef9c5b358112eaf19206a0461fa"
+    },
+    "prepare-fault-replicas-r386/result.json": {
+      "bytes": 471,
+      "sha256": "f3a8fcae846f1db81acf45b9576e5569bcde8cbcaac2262b0c2054d043c6ed99"
+    },
+    "source-cleanup-files-r394/result.json": {
+      "bytes": 953,
+      "sha256": "ffdcb72136cc8cc7ff5127756f2b5481bacd29612d0a9d20a39d67f1db50e850"
+    }
+  }
+}

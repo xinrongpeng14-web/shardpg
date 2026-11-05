@@ -415,6 +415,21 @@ typedef struct TxnMarkerPayload
 /* A physical baseline includes its 32-bit allocator and reclamation frontiers. */
 #define PARTWAL_CTRL_SHARD_XID_STATE UINT8_C(0x08)
 #define PARTWAL_CTRL_SHARD_PREPARED  UINT8_C(0x09)
+/* Consensus-backed repair of the historical plain-ABORT timestamp omission.
+ * No verdict/identity change: both old and new slot must be plain ABORTED. */
+#define PARTWAL_CTRL_ABORT_METADATA UINT8_C(0x0A)
+typedef struct PartWALCtrlAbortMetadata
+{
+    uint32 version;
+    uint32 count;
+} PartWALCtrlAbortMetadata;
+typedef struct PartWALAbortMetadataEntry
+{
+    uint32 sxid;
+    uint32 reserved;
+    uint64 start_ts;
+} PartWALAbortMetadataEntry;
+#define PARTWAL_ABORT_METADATA_LIMIT 4096
 
 /* Independent 2PC membership in a physical baseline; no clog status change. */
 typedef struct PartWALCtrlShardPrepared
@@ -475,7 +490,7 @@ typedef struct PartWALCtrlFilesetUpdate
 {
     uint32      nrels;          /* 新 fileset 的成员数                       */
     uint16      flags;          /* PARTWAL_FSUPD_*                           */
-    uint16      reserved;       /* 显式补齐，恒为 0                          */
+    uint16      reserved;       /* FULL: target node (0=broadcast); otherwise 0 */
     /* ShardFileSetRel rels[nrels] 紧随其后（leader 侧文件号 + role/ord） */
 } PartWALCtrlFilesetUpdate;
 

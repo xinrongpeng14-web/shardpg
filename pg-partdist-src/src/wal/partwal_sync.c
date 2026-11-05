@@ -90,7 +90,7 @@ static void **partwal_replicate_hook_rv = NULL;
 
 typedef struct PartWALRelEntry
 {
-    RelFileNumber relfilenode;  /* hash key */
+    RelFileLocator locator;    /* complete physical identity: tablespace, database, file */
     Oid           partition_id;
 } PartWALRelEntry;
 
@@ -163,8 +163,32 @@ FreePartWALPendingContent(void)
  * follower 侧该事务永远不可见。
  */
 static Oid *partwal_my_touched  = NULL;
+/* Monotone until transaction end: a handover-only touch stays harmless at
+ * PRE_COMMIT/ABORT as well as inside its immediate emitter. Any real WAL or
+ * unclassified touch upgrades it; a later handover must never downgrade it. */
+static bool *partwal_my_may_modify = NULL;
 static int  partwal_my_ntouched = 0;
 static int  partwal_my_touched_cap = 0;
+
+typedef struct PartWALAbortIdentity
+{
+    Oid shard;
+    TransactionId sxid;
+} PartWALAbortIdentity;
+static PartWALAbortIdentity partwal_abort_identities[SHARD_XID_MAX_PER_XACT];
+static int partwal_abort_count = 0;
+static int64 partwal_abort_start_ts = 0;
+
+void
+PartWALPreserveAbortIdentity(Oid shard, TransactionId sxid, int64 start_ts)
+{
+    Assert(partwal_abort_count < SHARD_XID_MAX_PER_XACT);
+    Assert(OidIsValid(shard) && TransactionIdIsNormal(sxid));
+    Assert(partwal_abort_count == 0 || partwal_abort_start_ts == start_ts);
+    partwal_abort_identities[partwal_abort_count].shard = shard;
+    partwal_abort_identities[partwal_abort_count++].sxid = sxid;
+    partwal_abort_start_ts = start_ts;
+}
 
 /*
  * PartWALNoteTouched — 登记"本事务写过分区 partition_id"。
@@ -174,13 +198,16 @@ static int  partwal_my_touched_cap = 0;
  * 集合通常只有 1~2 个元素（一个事务很少跨很多分片），线性去重足够。
  */
 static void
-PartWALNoteTouched(Oid partition_id)
+PartWALNoteTouchedMode(Oid partition_id, bool may_modify)
 {
     int i;
 
     for (i = 0; i < partwal_my_ntouched; i++)
         if (partwal_my_touched[i] == partition_id)
+        {
+            partwal_my_may_modify[i] |= may_modify;
             return;
+        }
 
     if (partwal_my_ntouched >= partwal_my_touched_cap)
     {
@@ -191,11 +218,21 @@ PartWALNoteTouched(Oid partition_id)
         partwal_my_touched = (partwal_my_touched == NULL)
             ? palloc(new_cap * sizeof(Oid))
             : repalloc(partwal_my_touched, new_cap * sizeof(Oid));
+        partwal_my_may_modify = (partwal_my_may_modify == NULL)
+            ? palloc(new_cap * sizeof(bool))
+            : repalloc(partwal_my_may_modify, new_cap * sizeof(bool));
         MemoryContextSwitchTo(old);
         partwal_my_touched_cap = new_cap;
     }
 
-    partwal_my_touched[partwal_my_ntouched++] = partition_id;
+    partwal_my_touched[partwal_my_ntouched] = partition_id;
+    partwal_my_may_modify[partwal_my_ntouched++] = may_modify;
+}
+
+static void
+PartWALNoteTouched(Oid partition_id)
+{
+    PartWALNoteTouchedMode(partition_id, true);
 }
 
 /*
@@ -273,6 +310,12 @@ PartWALNoteTouchedPartition(Oid partition_id)
     PartWALNoteTouched(partition_id);
 }
 
+void
+PartWALNoteMetadataPartition(Oid partition_id)
+{
+    PartWALNoteTouchedMode(partition_id, false);
+}
+
 /* ================================================================== */
 /* Shmem lifecycle                                                     */
 /* ================================================================== */
@@ -323,7 +366,7 @@ PartWALSyncShmemInit(void)
     }
 
     memset(&ctl, 0, sizeof(ctl));
-    ctl.keysize   = sizeof(RelFileNumber);
+    ctl.keysize   = sizeof(RelFileLocator);
     ctl.entrysize = sizeof(PartWALRelEntry);
 
     PartWALRelHash = ShmemInitHash(PARTWAL_HASH_SHMEM_NAME,
@@ -367,35 +410,52 @@ PartWALInjectCaptureLossForTest(void)
 /* ================================================================== */
 
 void
-PartWALSyncRegister(Oid partition_id, RelFileNumber relfilenode)
+PartWALSyncRegister(Oid partition_id, const RelFileLocator *locator)
 {
     PartWALRelEntry *entry;
-    bool             found;
+    HASH_SEQ_STATUS seq;
+    bool found;
 
     if (PartWALRelHash == NULL || PartWALCtl == NULL)
         return;
-    if (!RelFileNumberIsValid(relfilenode))
-        return;
-
+    if (locator == NULL || !RelFileNumberIsValid(locator->relNumber) ||
+        !OidIsValid(locator->dbOid) || !OidIsValid(partition_id))
+        ereport(ERROR, (errmsg("ParWAL registration requires a complete relation locator")));
     LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
-    entry = (PartWALRelEntry *)
-        hash_search(PartWALRelHash, &relfilenode, HASH_ENTER, &found);
+    /* Storage remains keyed by shard OID in this architecture. Reject a
+     * second managed database reusing that namespace instead of overwriting
+     * another database's ParWAL/fileset. Ordinary unrelated databases are
+     * ignored by the complete locator lookup below. */
+    hash_seq_init(&seq, PartWALRelHash);
+    while ((entry = hash_seq_search(&seq)) != NULL)
+        if (entry->partition_id == partition_id && entry->locator.dbOid != locator->dbOid)
+        {
+            hash_seq_term(&seq);
+            LWLockRelease(PartWALCtl->lock);
+            ereport(ERROR, (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                           errmsg("managed shard OID belongs to another database"),
+                           errhint("Use one ShardPG managed database per PostgreSQL instance; preserve the existing shard files.")));
+        }
+    entry = hash_search(PartWALRelHash, locator, HASH_ENTER, &found);
+    if (found && entry->partition_id != partition_id)
+    {
+        LWLockRelease(PartWALCtl->lock);
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                       errmsg("physical relation locator is already owned by another shard")));
+    }
     entry->partition_id = partition_id;
     LWLockRelease(PartWALCtl->lock);
 }
 
 bool
-PartWALSyncIsRegistered(RelFileNumber relfilenode)
+PartWALSyncIsRegistered(const RelFileLocator *locator)
 {
     bool found = false;
-
-    if (PartWALRelHash == NULL || PartWALCtl == NULL)
+    if (PartWALRelHash == NULL || PartWALCtl == NULL || locator == NULL ||
+        !RelFileNumberIsValid(locator->relNumber))
         return false;
-    if (!RelFileNumberIsValid(relfilenode))
-        return false;
-
     LWLockAcquire(PartWALCtl->lock, LW_SHARED);
-    (void) hash_search(PartWALRelHash, &relfilenode, HASH_FIND, &found);
+    (void) hash_search(PartWALRelHash, locator, HASH_FIND, &found);
     LWLockRelease(PartWALCtl->lock);
     return found;
 }
@@ -451,7 +511,7 @@ PartWALInsert(XLogRecPtr end_lsn,
     if (nblocks == 0)
     {
         entry = (PartWALRelEntry *)
-            hash_search(PartWALRelHash, &smgr_loc.relNumber,
+            hash_search(PartWALRelHash, &smgr_loc,
                         HASH_FIND, &found);
         if (found)
             match_rfn = smgr_loc.relNumber;
@@ -466,7 +526,7 @@ PartWALInsert(XLogRecPtr end_lsn,
         for (i = 0; i < nblocks; i++)
         {
             entry = (PartWALRelEntry *)
-                hash_search(PartWALRelHash, &blocks[i].rlocator.relNumber,
+                hash_search(PartWALRelHash, &blocks[i].rlocator,
                             HASH_FIND, &found);
             if (found)
             {
@@ -853,7 +913,7 @@ PartWALBuildMarkerPayload(bool with_children, bool with_commit_ts,
      * PartWALMarkerSetShardXid 逐分区回填）。**没碰过就不置位** —— 载荷
      * 字节与既有格式逐字节相同，R1/R2/TX1 时代的流与套件不受影响。
      */
-    has_shard_xid = (ShardXidXactCount() > 0);
+    has_shard_xid = (ShardXidXactCount() > 0 || partwal_abort_count > 0);
     flags = has_shard_xid ? (PARTWAL_MARKER_HAS_SHARD_XID |
                              PARTWAL_MARKER_HAS_ALLOC_WM) : 0;
 
@@ -871,7 +931,7 @@ PartWALBuildMarkerPayload(bool with_children, bool with_commit_ts,
      * 的事务凭空发起一次 RPC —— 每条 MARKER 一次往返，且那种事务本就不该占号。
      * 返回 0 时保持原样：普通事务/遗留模式的载荷字节与从前逐字节相同。
      */
-    sts = TsoPeekStartTs();
+    sts = partwal_abort_count > 0 ? partwal_abort_start_ts : TsoPeekStartTs();
     if (sts > 0)
         flags |= PARTWAL_MARKER_STS_IS_TSO;
 
@@ -975,10 +1035,20 @@ PartWALMarkerSetShardXid(char *payload, Oid partition_id,
      *     值只能由调用方从未决登记的 pairs 里给。
      */
     if (m->flags & PARTWAL_MARKER_HAS_SHARD_XID)
+    {
+        int i;
         *TxnMarkerShardXidPtr(m) =
             (uint32) (TransactionIdIsValid(explicit_sxid)
                       ? explicit_sxid
                       : ShardXidMineForShard(partition_id));
+        if (!TransactionIdIsValid(*TxnMarkerShardXidPtr(m)))
+            for (i = 0; i < partwal_abort_count; i++)
+                if (partwal_abort_identities[i].shard == partition_id)
+                {
+                    *TxnMarkerShardXidPtr(m) = partwal_abort_identities[i].sxid;
+                    break;
+                }
+    }
 
     /*
      * U-P5-1 之二：带 leader **此刻真实的 next_xid**（下一个待发号）。
@@ -1067,6 +1137,16 @@ PartWALAppendMarkerForShardXid(Oid partition_id, TransactionId xid, uint8 op,
                                const char *payload, uint32 payload_len,
                                TransactionId shard_xid)
 {
+    if (!TransactionIdIsValid(xid)) return;
+    PartWALAppendMarkerForOriginShardXid(partition_id,MakeGlobalXid(PartDistLocalNodeId(),xid),
+                                       op,payload,payload_len,shard_xid);
+}
+
+void
+PartWALAppendMarkerForOriginShardXid(Oid partition_id, uint64 origin_gxid, uint8 op,
+                                    const char *payload, uint32 payload_len,
+                                    TransactionId shard_xid)
+{
     PartitionWALWriter *w;
 
     /*
@@ -1076,9 +1156,10 @@ PartWALAppendMarkerForShardXid(Oid partition_id, TransactionId xid, uint8 op,
      */
     PartWALMarkerSetShardXid((char *) payload, partition_id, shard_xid);
 
-    if (!TransactionIdIsValid(xid))
+    if (!GlobalXidIsValid(origin_gxid))
         return;                 /* 无 xid 可标记：无账可记 */
 
+    PartWALPrepareCaptureContext();
     if (PartWALCtl != NULL)
         LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
     PG_TRY();
@@ -1093,7 +1174,7 @@ PartWALAppendMarkerForShardXid(Oid partition_id, TransactionId xid, uint8 op,
         AppendPartWALRecord(w, InvalidXLogRecPtr,
                             RM_XACT_ID, op,
                             payload, payload_len,
-                            MakeGlobalXid(PartDistLocalNodeId(), xid),
+                            origin_gxid,
                             PARTWAL_FLAG_MARKER);
         DestroyPartitionWALWriter(w);   /* flush + fsync */
     }
@@ -1171,6 +1252,8 @@ PartWALSyncListPartitions(Oid *out, int max)
     {
         int i;
 
+        if (entry->locator.dbOid != MyDatabaseId)
+            continue;
         for (i = 0; i < n; i++)
             if (out[i] == entry->partition_id)
                 break;
@@ -1202,14 +1285,55 @@ PartWALSyncListPartitions(Oid *out, int max)
  *
  * 调用方必须**不持有** PartWALCtl->lock（本函数自己取）。
  */
-uint64
-PartWALAppendCtrl(Oid partition_id, uint8 opcode,
-                  const char *payload, uint32 payload_len)
+/* These records change recoverable metadata, not heap/index files. A failed
+ * quorum attempt must retain the existing divergence evidence instead of
+ * replacing it with a new physical-write warning. Unknown/malformed CTRLs
+ * remain conservative; an actual DATA touch always wins in the touched set. */
+static bool
+PartWALCtrlMayModifyPages(uint8 opcode, const char *payload, uint32 payload_len)
+{
+    if (payload == NULL)
+        return true;
+    if (opcode == PARTWAL_CTRL_FILESET_UPDATE &&
+        payload_len >= sizeof(PartWALCtrlFilesetUpdate))
+    {
+        const PartWALCtrlFilesetUpdate *p = (const void *) payload;
+        if (p->flags == PARTWAL_FSUPD_PRIMARY_HANDOVER && p->reserved == 0 &&
+            p->nrels > 0 && p->nrels <= SHARD_FILESET_MAX_RELS &&
+            payload_len == PartWALCtrlFilesetUpdateSize(p->nrels))
+            return false;
+    }
+    if (opcode == PARTWAL_CTRL_ABORT_METADATA &&
+        payload_len >= sizeof(PartWALCtrlAbortMetadata))
+    {
+        const PartWALCtrlAbortMetadata *p = (const void *) payload;
+        const PartWALAbortMetadataEntry *entries =
+            (const void *) (payload + sizeof(*p));
+        uint32 i;
+
+        if (p->version != 1 || p->count == 0 ||
+            p->count > PARTWAL_ABORT_METADATA_LIMIT ||
+            payload_len != sizeof(*p) + (size_t) p->count * sizeof(*entries))
+            return true;
+        for (i = 0; i < p->count; i++)
+            if (!TransactionIdIsNormal(entries[i].sxid) ||
+                entries[i].reserved || !entries[i].start_ts ||
+                (i && entries[i].sxid <= entries[i - 1].sxid))
+                return true;
+        return false;
+    }
+    return true;
+}
+
+static uint64
+PartWALAppendCtrlInternal(Oid partition_id, uint8 opcode,
+                          const char *payload, uint32 payload_len, bool replicate)
 {
     XLogRecPtr    ctrl_lsn = GetXLogInsertRecPtr();
     TransactionId my_xid   = GetCurrentTransactionIdIfAny();
     uint64        assigned_plsn = 0;
 
+    PartWALPrepareCaptureContext();
     LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
     PG_TRY();
     {
@@ -1239,16 +1363,47 @@ PartWALAppendCtrl(Oid partition_id, uint8 opcode,
     PG_END_TRY();
     LWLockRelease(PartWALCtl->lock);
 
-    PartWALNoteTouched(partition_id);
+    /* Keep the classification through commit hooks, including retries after
+     * the emitter has returned. It never bypasses replication or durability. */
+    PartWALNoteTouchedMode(partition_id,
+                           PartWALCtrlMayModifyPages(opcode, payload, payload_len));
 
     /*
      * 就地复制一次，不等 PRE_COMMIT 的那次 flush —— 纯结构变更事务
      * （典型是 DROP INDEX）不产生任何 DATA 记录，PartWALFlush 会在
      * "本 backend 无插入"分支直接返回，控制记录就只落本地、永远进不了 Raft。
      */
-    PartWALReplicateTouched();
+    if (replicate)
+        PartWALReplicateTouched();
 
     return assigned_plsn;
+}
+
+uint64
+PartWALAppendCtrl(Oid partition_id, uint8 opcode,
+                  const char *payload, uint32 payload_len)
+{
+    return PartWALAppendCtrlInternal(partition_id, opcode, payload, payload_len, true);
+}
+
+/* Only the exclusive, standalone baseline emitter uses this path. Each
+ * record still completes independent ingress capture and local ParWAL sync.
+ * A returned position is NOT a quorum acknowledgement. The emitter confirms
+ * bounded batches and its final tail before it may produce BASELINE_END. No
+ * backend-wide defer flag survives an ERROR, abort, PREPARE or later request. */
+uint64
+PartWALAppendBaselineClogUnconfirmed(Oid partition_id, uint8 opcode,
+                                    const char *payload, uint32 payload_len)
+{
+    if (opcode != PARTWAL_CTRL_SHARD_CLOG && opcode != PARTWAL_CTRL_SHARD_PREPARED)
+        elog(ERROR, "pg_partdist: only baseline CLOG/2PC chunks may defer quorum confirmation");
+    return PartWALAppendCtrlInternal(partition_id, opcode, payload, payload_len, false);
+}
+
+void
+PartWALConfirmBaselineClog(void)
+{
+    PartWALReplicateTouched();
 }
 
 /*
@@ -1301,7 +1456,7 @@ PartWALReplicateTouched(void)
              * 原来照样打分叉标记 ⇒ 心跳工作者自动 repair_diverged_shards() 重做物理基线 ——
              * 128 组建组期间组主一漂，每个分区每分钟都被误判一次，平白多出成批的重供。
              */
-            if (!partwal_ctrl_best_effort &&
+            if (partwal_my_may_modify[i] && !partwal_ctrl_best_effort &&
                 !(partwal_no_diverge_from >= 0 && i >= partwal_no_diverge_from))
                 ShardMarkDiverged(part, "复制挂钩失败：本事务已中止，但 leader 侧的"
                                   "物理截断不随回滚撤销，副本可能已分叉（§13 约束 13）");
@@ -1563,8 +1718,31 @@ PartWALFlush(XLogRecPtr upto_lsn, bool write_marker)
     PG_END_TRY();
 }
 
+/* Local DATA precedes PREPARE in the physical stream, but need not make a
+ * separate quorum round trip. PRE_PREPARE's participant wrapper always follows
+ * this drain with the normal quorum flush, including all retained touched
+ * partitions. An ERROR here unwinds to ABORT; no positive vote was sent. */
+void
+PartWALFlushPrepareData(void)
+{
+    bool save = partwal_in_flush;
+
+    PartWALHandleLostRecords();
+    partwal_in_flush = true;
+    PG_TRY();
+    {
+        PartWALFlushImpl(InvalidXLogRecPtr, false, false);
+    }
+    PG_FINALLY();
+    {
+        partwal_in_flush = save;
+    }
+    PG_END_TRY();
+}
+
 /*
- * replicate=false 只给 PartWALAbort 用（T7.32）：中止回调里不做复制 —— 复制挂钩要等
+ * replicate=false is also used by the bounded PRE_PREPARE DATA drain above.
+ * In PartWALAbort (T7.32): 中止回调里不做复制 —— 复制挂钩要等
  * 多数派、可能访问 catalog，都不适合放在事务中止路径上。挂钩是区间式的，这些记录由
  * 同分区的下一次写入顺带送出（与既有 ABORT 标记同一条路）。
  */
@@ -1624,6 +1802,7 @@ PartWALFlushImpl(XLogRecPtr upto_lsn, bool write_marker, bool replicate)
     if (write_marker && partwal_my_ntouched > 0 && TransactionIdIsValid(my_xid))
         marker_payload = PartWALBuildTxnMarker(true, &marker_len);
 
+    PartWALPrepareCaptureContext();
     LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
 
     /*
@@ -1966,6 +2145,8 @@ PartWALEndTxn(void)
 {
     partwal_my_flushed_lsn = InvalidXLogRecPtr;
     partwal_my_ntouched    = 0;
+    partwal_abort_count = 0;
+    partwal_abort_start_ts = 0;
 }
 
 /* ================================================================== */
@@ -2345,9 +2526,10 @@ RecordTouchesPartition(XLogReaderState *reader, Oid partition_id)
 
             LWLockAcquire(PartWALCtl->lock, LW_SHARED);
             entry = (PartWALRelEntry *)
-                hash_search(PartWALRelHash, &loc.relNumber, HASH_FIND, &found);
+                hash_search(PartWALRelHash, &loc, HASH_FIND, &found);
+            found = found && entry->partition_id == partition_id;
             LWLockRelease(PartWALCtl->lock);
-            return found && entry->partition_id == partition_id;
+            return found;
         }
     }
 
@@ -2367,10 +2549,11 @@ RecordTouchesPartition(XLogReaderState *reader, Oid partition_id)
 
             LWLockAcquire(PartWALCtl->lock, LW_SHARED);
             entry = (PartWALRelEntry *)
-                hash_search(PartWALRelHash, &rlocator.relNumber,
+                hash_search(PartWALRelHash, &rlocator,
                             HASH_FIND, &found);
+            found = found && entry->partition_id == partition_id;
             LWLockRelease(PartWALCtl->lock);
-            if (found && entry->partition_id == partition_id)
+            if (found)
                 return true;
         }
     }
@@ -2404,6 +2587,7 @@ ScanWALRangeForPartition(PartitionWALWriter *writer,
     if (start_lsn >= end_lsn)
         return last_read;
 
+    PartWALPrepareCaptureContext();
     reader = XLogReaderAllocate(wal_segment_size, NULL,
                                 XL_ROUTINE(.page_read     = PartWALReadPage,
                                            .segment_open  = PartWALOpenSegment,

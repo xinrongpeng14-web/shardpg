@@ -21,6 +21,12 @@
 
 PG_MODULE_MAGIC;
 
+#ifdef SHARDPG_FAULT_TESTING
+bool pg_raft_test_retirement_exit_after_sync = false;
+int pg_raft_test_learner_admission_fault = 0;
+bool pg_raft_test_transfer_drop_campaign_reply = false;
+#endif
+
 static shmem_request_hook_type prev_shmem_request_hook = NULL;
 static shmem_startup_hook_type prev_shmem_startup_hook = NULL;
 
@@ -1021,6 +1027,12 @@ register_topology_worker(void)
     snprintf(worker.bgw_function_name, BGW_MAXLEN, "pg_raft_maintenance_main");
     snprintf(worker.bgw_name, BGW_MAXLEN, "pg_raft maintenance");
     RegisterBackgroundWorker(&worker);
+
+    /* A blocked network maintenance job must not starve local SQL apply. */
+    snprintf(worker.bgw_function_name, BGW_MAXLEN, "pg_raft_apply_main");
+    snprintf(worker.bgw_name, BGW_MAXLEN, "pg_raft apply");
+    snprintf(worker.bgw_type, BGW_MAXLEN, "pg_raft apply");
+    RegisterBackgroundWorker(&worker);
 }
 
 void
@@ -1035,6 +1047,8 @@ _PG_init(void)
         void **rv = find_rendezvous_variable("pg_raft_data_group_role_fn");
 
         *rv = (void *) pg_raft_data_group_role;
+        rv = find_rendezvous_variable("pg_raft_data_group_service_ready_fn");
+        *rv = (void *) pg_raft_data_group_service_ready;
     }
 
     /* POSTMASTER GUC 只能在 shared_preload 阶段注册；CREATE EXTENSION 会再次加载 .so */
@@ -1119,6 +1133,13 @@ _PG_init(void)
                             NULL, &pg_raft_election_timeout_ms, 1500, 200, 60000,
                             PGC_SIGHUP, 0, NULL, NULL, NULL);
 
+    DefineCustomIntVariable("pg_raft.replica_verification_timeout_ms",
+                            "Deadline for a complete physical replica readiness RPC in milliseconds.",
+                            "This maintenance proof scans retained durable history outside the transition lock; "
+                            "it does not change heartbeat or quorum acknowledgement deadlines.",
+                            &pg_raft_replica_verification_timeout_ms, 120000, 1000, 600000,
+                            PGC_SUSET, 0, NULL, NULL, NULL);
+
     DefineCustomIntVariable("pg_raft.coordinator_node_id",
                             "Coordinator node id: preferred group-0 leader; excluded from data groups (0=none).",
                             NULL, &pg_raft_coordinator_node_id, 1, 0, 65534,
@@ -1142,6 +1163,14 @@ _PG_init(void)
         void **rv = find_rendezvous_variable("partdist_partwal_replicate_hook");
 
         *rv = (void *) pg_raft_partwal_replicate;
+        rv = find_rendezvous_variable("partdist_partwal_maintenance_ready");
+        *rv = (void *) pg_raft_partwal_maintenance_ready;
+        rv = find_rendezvous_variable("partdist_partwal_handover_status_v1");
+        *rv = (void *) pg_raft_partwal_handover_status;
+        rv = find_rendezvous_variable("partdist_partwal_capture_v1");
+        *rv = (void *) pg_raft_partwal_capture;
+        rv = find_rendezvous_variable("partdist_partwal_prepare_capture_v1");
+        *rv = (void *) pg_raft_partwal_prepare_capture;
     }
 
     DefineCustomBoolVariable("pg_raft.dtx_2pc_enabled",
@@ -1204,6 +1233,21 @@ _PG_init(void)
      *   partdist_dtx_note_participant_hook —— pg_partdist 在 prepare 时调，
      *   经 libpq 独立事务把本节点写集登记出去（libpq 由 pg_raft 持有）。
      */
+#ifdef SHARDPG_FAULT_TESTING
+    DefineCustomBoolVariable("pg_raft.test_transfer_drop_campaign_reply",
+                            "Disposable fault build: discard a real campaign RPC reply before transfer confirmation.",
+                            NULL, &pg_raft_test_transfer_drop_campaign_reply, false,
+                            PGC_SUSET, 0, NULL, NULL, NULL);
+    DefineCustomIntVariable("pg_raft.test_learner_admission_fault",
+                           "Disposable fault build: learner admission publication boundary failure.",
+                           "1: after receipt; 2: after hardstate; 3: after ACTIVE; 4/5: exit after hardstate/ACTIVE.",
+                           &pg_raft_test_learner_admission_fault, 0, 0, 5,
+                           PGC_SUSET, 0, NULL, NULL, NULL);
+    DefineCustomBoolVariable("pg_raft.test_retirement_exit_after_sync",
+                            "Disposable fault build: exit after durable RLI retirement before reply.",
+                            NULL, &pg_raft_test_retirement_exit_after_sync, false,
+                            PGC_SUSET, 0, NULL, NULL, NULL);
+#endif
     pg_raft_dtx_install_hooks();
 
     register_topology_worker();

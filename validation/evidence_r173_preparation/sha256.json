@@ -1,0 +1,111 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "Export actual two-business-group admission/restart evidence, including failures.\nThis is not source cleanup, node removal, full InstallSnapshot or power loss.\n",
+  "redacted": [],
+  "files": {
+    "prepare-fault-replicas-r149/102012-learner-start.log": {
+      "bytes": 54,
+      "sha256": "55cbef0d0d6fa340b7c897beeb2d1f44d9d9da284c9db7ffbadbd3c18661762c"
+    },
+    "prepare-fault-replicas-r149/102012-learner-stop.log": {
+      "bytes": 57,
+      "sha256": "e7b24f63c690806243625ca8cb53f81f1a71a030c6c34a3820e76021c6810564"
+    },
+    "prepare-fault-replicas-r149/102012-new-leader-1.log": {
+      "bytes": 460,
+      "sha256": "20671b9e66092f36a9fb94e7c57d2ccfd7932bd7b66b4d0bfbbb0a8bca3345ea"
+    },
+    "prepare-fault-replicas-r149/102012-prepare-1.log": {
+      "bytes": 473,
+      "sha256": "5a0b6f203baf2f40be0aed535eac07cc2dc160ea1c647b1297f821076ec6b706"
+    },
+    "prepare-fault-replicas-r149/102012-prepare-2.log": {
+      "bytes": 1593,
+      "sha256": "2db34278c40271b5148817fa1914392e19e9d183720bbc7e9545fdc02ad20ba8"
+    },
+    "prepare-fault-replicas-r149/102012-prepare-3.log": {
+      "bytes": 1593,
+      "sha256": "b23e4e92fffbcc29483517aaccfb33a6ac28e1894885ff37db49cd5f39afbb81"
+    },
+    "prepare-fault-replicas-r149/102012-prepare-4.log": {
+      "bytes": 460,
+      "sha256": "20671b9e66092f36a9fb94e7c57d2ccfd7932bd7b66b4d0bfbbb0a8bca3345ea"
+    },
+    "prepare-fault-replicas-r149/102012-resumed-1.log": {
+      "bytes": 300,
+      "sha256": "d4d71d2ba5f4be33c2df37b82e024c9cb08fc1c37975f4bcc48c8ba46318c729"
+    },
+    "prepare-fault-replicas-r149/102013-learner-start.log": {
+      "bytes": 54,
+      "sha256": "55cbef0d0d6fa340b7c897beeb2d1f44d9d9da284c9db7ffbadbd3c18661762c"
+    },
+    "prepare-fault-replicas-r149/102013-learner-stop.log": {
+      "bytes": 57,
+      "sha256": "e7b24f63c690806243625ca8cb53f81f1a71a030c6c34a3820e76021c6810564"
+    },
+    "prepare-fault-replicas-r149/102013-new-leader-1.log": {
+      "bytes": 450,
+      "sha256": "61d39629a3cd063e5fe80219b90ed7dd6a9f086b5de6f56f83cc5faf5b8051a2"
+    },
+    "prepare-fault-replicas-r149/102013-prepare-1.log": {
+      "bytes": 463,
+      "sha256": "d508e02de78cf911ae1db81d4312210c0790f0defa3bc945b4e403483d1e916c"
+    },
+    "prepare-fault-replicas-r149/102013-prepare-2.log": {
+      "bytes": 1586,
+      "sha256": "24c147ec6e79d52565110dc8b5802c63f28ddcc02d7e8847f0c5532d51a2942e"
+    },
+    "prepare-fault-replicas-r149/102013-prepare-3.log": {
+      "bytes": 1587,
+      "sha256": "838d59723c96787b60b279bf548b6c8d99b01a61518f5ac509a691c54d139aa6"
+    },
+    "prepare-fault-replicas-r149/102013-prepare-4.log": {
+      "bytes": 450,
+      "sha256": "61d39629a3cd063e5fe80219b90ed7dd6a9f086b5de6f56f83cc5faf5b8051a2"
+    },
+    "prepare-fault-replicas-r149/102013-resumed-1.log": {
+      "bytes": 280,
+      "sha256": "53389fc9f75c0fb5122a338b59274859717344e580fc8fd8f16dabd021678d89"
+    },
+    "prepare-fault-replicas-r149/node1.log": {
+      "bytes": 200000,
+      "sha256": "9e06c1524981c89f8c63d8d3f81770879789a95124c720955ec9520a99cfeed4"
+    },
+    "prepare-fault-replicas-r149/node3.log": {
+      "bytes": 200000,
+      "sha256": "5b4bb9ec38db94a407e6e0ce48df49372930e7901f4e03632e46f5bc877827d5"
+    },
+    "prepare-fault-replicas-r149/node47.log": {
+      "bytes": 200000,
+      "sha256": "d85bbf7c03f2c24e9d8b705134d7ec834e06f68a9b192ad2b562b343c42a88ef"
+    },
+    "prepare-fault-replicas-r149/node51.log": {
+      "bytes": 200000,
+      "sha256": "7e02ddd5c2f2ee2fcd69c466d00382b3227172514008586915d36e739364b839"
+    },
+    "prepare-fault-replicas-r149/result.json": {
+      "bytes": 85127,
+      "sha256": "dff4fd78d5e1b13f8237bc965bda828e89ec2fdab75dea417e0122cd49f86bac"
+    },
+    "prepare-fault-replicas-r149/two-voter-groups-start.log": {
+      "bytes": 53,
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2"
+    },
+    "prepare-fault-replicas-r149/two-voter-groups-stop.log": {
+      "bytes": 57,
+      "sha256": "e7b24f63c690806243625ca8cb53f81f1a71a030c6c34a3820e76021c6810564"
+    },
+    "migration-observe-r170/admit-activity.json": {
+      "bytes": 1907,
+      "sha256": "216cadcb273177c14b711961de002566d67c32b4713b2eace7c84f6a84c6bad6"
+    },
+    "migration-observe-r170/restart-activity-r171.json": {
+      "bytes": 2629,
+      "sha256": "d2dde8b6b9dd79e7b7c451d8b55e0a1159f0269e9c3e8442b4f0b3d1fed48cd6"
+    },
+    "migration-observe-r170/result.json": {
+      "bytes": 5475,
+      "sha256": "7f28880cc3b010a2de90923ae290c59aff13a819859b84e80ee6c844984a5839"
+    }
+  }
+}

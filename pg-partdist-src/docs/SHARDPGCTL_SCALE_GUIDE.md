@@ -1,17 +1,21 @@
 # shardpgctl 扩缩容操作指南
 
-> 2026-11-03 更新：`prepare-node` 现在要求协调者提供可信的共同节点证书，并在新实例启动前保存本地 incarnation；重试会核对该身份。新增控制日志 STAGING 登记只预留身份，不授予投票权。全流程验收仍未完成；实测与未解决问题见 [继续修复记录](VACU_REPAIR_20261103.md)。
+**当前不满足部署条件。以下命令用于隔离验收，不能直接安装到现有运行环境。** 本指南对应当前 VACU 首分片事务流程。主机名、端口、节点号和目录均为示例值，需要替换为实际测试集群的信息。
 
+操作顺序是 `prepare-node → add-node --check → add-node → prepare-replica → 目标正常重启 → prepare-replica 原请求续做 → switch-replica → cleanup-replica → remove-node`。地址登记、成员加入、数据迁移和源清理是不同步骤；增加节点不会自动迁移业务数据。
 
-本文针对启用首分片事务流程的 ShardPG 集群。示例中的主机名、端口和目录均为占位值，需要替换为实际部署信息。
+| 操作 | 命令执行位置 | 数据库连接与成功依据 |
+|---|---|---|
+| 准备新目录、目标正常停启 | 目标实例所在机器，以数据库操作系统用户执行 | 初始化命令连接协调者获取身份；完成本地准备不代表取得投票权 |
+| 预检、加入、迁移各阶段、缩容 | 能访问集群的管理机 | `--coordinator-host/--coordinator-port` 指向 Citus 协调节点；工具解析实际 Raft leader |
+| 原请求重试与状态检查 | 同一管理入口 | 保留原端点、身份、operation_key 和请求 UUID；超时不能解释成未执行 |
+| 业务提交、回滚、数据核对 | 业务客户端 | 保持 VACU；业务返回值、未决事务、持久日志与物理恢复证明分别核对 |
 
-最新真实测试与未完成项见 [2026-11-03 续修记录](VACU_REPAIR_20261103.md)，其中r27～r30补充运行时身份锁、槽位持有、见证文件同步失败及进程崩溃恢复。本版已将节点历史检查接入启动恢复，但**没有完成旧 PGDATA 的安全导入/升级**；仅执行下述 SQL 升级脚本不能让旧数据目录兼容新历史格式。不要在现有环境安装本版，也不要给旧目录补造空历史。
+已有真实隔离证据包括控制组learner/JOINT/FINAL、非空分片迁移到已承载其他分片的目标、源清理、节点缩容和部分未知结果续做。当前原写事务147459提交与原回滚151554的结果均已核实；r360在120000ms PREPARE配置下通过了原回滚后的真实业务读校验、两组三副本恢复证明、正式路由同步和五节点未决项归零。r343已通过目标47正常重启后的身份、分片清单、配置检查点、恢复证明和真实业务数据核对。原51→47的两个数据组均已完成最终成员[3,47]、路由、源关系删除、退休回执及相同请求重试，目标原数据保持一致。源51正常停启后两组原物理文件名全部消失，排空检查idle=true、blockers=[]；此前脚本要求文件名在checkpoint前立即消失的断言失败仍保留。r405已完成原remove-node续做：控制组[1,2,3,47]，节点51退休，四存活节点Citus/地址/路由无51引用，未决项为0。本次正常管理流程在上述隔离配置下跑通，过程包含同请求重试；按用户要求在此停止，缩容后的新增VACU提交/回滚没有执行。直接精确决议辅助查询在内部5秒预算内仍发生过超时，安全返回未知，单独保留为未通过项。**正常管理流程通过不等于全部故障安全或部署验收通过。** 逐轮命令和首次失败见[修复记录](VACU_REPAIR_20261103.md)。
 
-**当前状态：全新非投票节点可做本地准备；加入投票成员、副本迁移、迁移后的源副本清理重试及实际缩容仍被安全门禁阻断。** 源码审计发现控制组变更缺少可靠的持久化与恢复协议，数据组变更存在多数派计票、并发及崩溃恢复风险；这些故障场景尚未全部通过故障矩阵复现。`partdist.pg_raft_group_membership_change_supported()` 在修复并验证上述协议前返回 false。`prepare-node` 只初始化新的 PGDATA、不可变身份、扩展和本地地址簿，不在 Citus 或 Raft 投票成员中登记目标；它仍会启动目标以便预检。`add-node` 和 `move_replica` 在实际改变成员或建立副本前拒绝；即使成员变更能力将来启用，`move_replica` 仍有独立门禁，阻止删除源副本，直到目标副本持久性和清理恢复机制经过验证。对于已中断的迁移应保留已有副本并检查现场，不能手动删除源数据。下面的流程和参数供修复、测试和未来启用后参考，不表示当前可以成功扩容或迁移，更不能据此承诺生产在线操作。
+**超时配置边界：** 默认`shardpg.prepare_timeout_ms=30000`下已发生上述真实失败，证据保留。后续专用五节点夹具单独使用`120000`进行验收，`coordinate_timeout_ms`及共识确认要求保持原值；较长预算下的结果不代表默认配置通过。目前仍不满足部署条件。
 
-目前 `CREATE TABLE ... SHARD KEY` 也会在提交空表及 Citus placement 前检查可信数据组创建协议版本；现有版本为 0，会明确拒绝。此前隔离测试发现旧建组代码先用包含尚未初始化副本的投票集在 placement 上建组，再等待选举，形成 180 秒等待和半程 Citus 元数据；此保护只避免新增半程状态，不代表已经实现安全建组。
-
-本版不能与旧版混跑。后续具备升级工具时，仍须逐节点核对既有 CONFIG 日志、已应用位置、持久成员和快照。已有未应用 CONFIG 会阻断后续应用；环外日志现在逐条回读应用，真实缺口及应用失败仍停在原位置，不再快进或超时跳过。
+当前配置快照是保留完整独立日志前缀的检查点，尚不支持压缩后的完整状态 InstallSnapshot。旧 PGDATA 的通用安全导入/升级尚未完成，SQL 安装脚本不能替代它；禁止给历史目录补造空身份或混跑旧二进制。历史 CONFIG、未应用日志或恢复失败必须按原记录处理，不能快进游标。整套 PGDATA 回滚和复制 PGDATA 冒充原节点属于本轮明确暂缓的边界。
 
 ## 1. 准备
 
@@ -26,19 +30,9 @@
    make PG_CONFIG=/opt/shardpg/bin/pg_config install
    ```
 
-   `shardpgctl` 与 `shardpgctl.py` 随 PGXS 安装到 PostgreSQL 的 `bin` 目录。安装本身不会升级已有数据库中的函数。已有数据库在部署兼容二进制和首分片事务 SQL 后，需要在每个相关节点的管理数据库分别安装 `pg-raft-src/sql/membership_capability.sql` 和 `pg-partdist-src/sql/scale_operations.sql`；新建扩展使用更新后的扩展安装 SQL。执行升级前备份并在隔离集群演练，SQL 失败时不要继续扩容。
+   `shardpgctl` 与 `shardpgctl.py` 随 PGXS 安装到 PostgreSQL 的 `bin` 目录。新建实例由 `prepare-node` 使用同一构建的完整安装 SQL 创建扩展；实际新数据库的 `CREATE EXTENSION citus; CREATE EXTENSION pg_partdist; CREATE EXTENSION pg_raft;` 已在 r128 通过。安装库文件不等于升级已有数据库，也不转换旧身份或日志格式。
 
-   升级脚本只修改管理接口和本地管理元数据（包括节点显示名及协调节点操作日志），不迁移业务数据。`membership_capability.sql` 不更改首分片开关；在本次隔离集群中，其各条语句在开关为 `on` 时执行成功。`scale_operations.sql` 需要**在每个节点分别执行**：它在本节点的显式事务内使用 `SET LOCAL citus.enable_ddl_propagation=off`，避免 Citus 将函数定义作为无受管分片的分布式事务传播；首分片协调与自动全局事务设置均不改变。提交或回滚后，DDL 传播设置恢复为该连接原值，其他连接不受本地设置影响。单节点升级在一个事务内完成，但各节点之间并非原子升级；中途失败时须保留维护窗口、逐节点核对并完成升级后才能恢复业务。这两个脚本应由超级用户在已停用业务和成员变更的维护窗口执行，并使用 `ON_ERROR_STOP`。
-
-   ```sh
-   /opt/shardpg/bin/psql -X -v ON_ERROR_STOP=1 -h NODE_HOST -p NODE_PORT \
-     -U postgres -d postgres -f /path/to/shardpg/pg-raft-src/sql/membership_capability.sql
-   ```
-
-   ```sh
-   /opt/shardpg/bin/psql -X -v ON_ERROR_STOP=1 -h NODE_HOST -p NODE_PORT \
-     -U postgres -d postgres -f sql/scale_operations.sql
-   ```
+   **已有数据库尚无已验收的通用升级命令。** 只执行 `membership_capability.sql` 和 `scale_operations.sql` 已不足以安装当前全部管理接口；不要照旧教程把这两个脚本当作完整升级。隔离测试安装的是匹配二进制和全部相关模块，逐节点校验原身份、提交前缀和恢复结果。本版不授权用于现有生产数据目录，旧目录的可验证升级和受控重新加入仍需完成。
 
 使用 `.pgpass` 或 `PGPASSFILE` 管理数据库连接密码，并按 libpq 要求限制文件权限。配置必须覆盖管理工具的连接，也必须覆盖实际发起节点间连接的 PostgreSQL 服务进程；管理机环境变量不会自动传给其他机器上的服务。`prepare-node` 使用 SCRAM，协调者 postgres 角色必须具有可用的 SCRAM 密码验证信息，且新节点初始密码及服务进程凭据必须与角色同步后的认证匹配。工具只检查验证信息类型，不读取或输出验证信息。各节点的 SSL、证书及 `citus.node_conninfo` 也需兼容；工具会检查双向连接，不会自行降低 TLS 要求。
 
@@ -58,6 +52,8 @@ export PGPASSFILE=/secure/cluster.pgpass
   --password-file /secure/new-node-password \
   --allow-cidr 10.0.0.0/24 --tso-host master.example --tso-port 5432
 ```
+
+新目录会从协调管理入口继承`pg_raft.election_timeout_ms`、`pg_raft.heartbeat_ms`、`shardpg.prepare_timeout_ms`和`shardpg.coordinate_timeout_ms`的实际数值，写入配置和准备完成标记。重复准备仅核对原记录及运行值，不会追随管理入口后来修改的参数而重写PGDATA；运行值与记录不符时会指出`protocol_timeouts`差异。旧版本完成标记没有这项字段，工具保留旧标记原有的只读校验，不声称旧实例已继承配置。新准备不会更改已有节点的超时、票数或持久化要求。
 
 `--host` 是其他节点访问新节点的地址，`--allow-cidr` 可重复指定，仅应允许实际需要访问的网段；还要按实际部署配置双向网络、服务进程的凭据和其他节点的 `pg_hba.conf`。密码文件只包含新实例 postgres 用户密码，不要将密码直接写入命令行或日志。`--tso-host/--tso-port` 指向实际 TSO，未必一定是示例中的协调者。`--max-prepared-transactions`、`--max-worker-processes`、`--max-groups` 可按容量调整。工具在初始化前检查目标目录父文件系统至少有 256 MiB 和 1024 个可用 inode；该下限仅用于避免显而易见的初始化失败，不表示容量足以容纳待迁移的业务分片。`prepare-node` 不会验证全部二进制兼容性，也不能代替服务启动后的网络与认证检查。
 
@@ -97,7 +93,7 @@ export PGPASSFILE=/secure/cluster.pgpass
   add-node --host worker5.example --port 5436 --node-name edge5
 ```
 
-预检检查连接、规范且一致的集群 UUID 与初始投票成员清单、节点身份、版本、扩展与 SQL 对象、首分片钩子、原生 prepared/VACU pending 事务实际计数、Raft 组登记数与 `pg_raft.max_groups`、节点号及主机端口组合冲突、现有节点可达性和 peers，并检查当时是否观察到唯一的控制组 Leader 和多数派应答。同一端口可用于不同主机；迁移预检可以用五参数接口精确识别源、目标，旧三参数接口在所选端口有歧义时拒绝。v8 的真实 PostgreSQL 单用户测试覆盖了不同主机端口复用、目标 Citus 地址精确匹配和迁移安全门禁，证据为 `/work/scale-e2e-v8/evidence/move-endpoint-singleuser-r1/result.log`；它不证明实际副本迁移成功。直接调用 `shardpg.add_node` 的 SQL 路径也会在变更前比对协调者和目标的不可变集群 UUID 与初始投票清单。待加入目标必须有至少一个空余 Raft 组槽位；尚未完整加入的目标还必须通过组 0 成员变更能力门禁，当前返回 false，预检因此不会报通过。Leader、多数派和槽位余量只是执行时的瞬时观察，不能保证后续不会发生故障或磁盘足以承载业务分片。预检也不能证明二进制补丁完全一致。增加节点不会自动把既有分片或副本迁过去。
+预检检查连接、规范且一致的集群 UUID 与初始投票成员清单、节点身份、版本、扩展与 SQL 对象、首分片钩子、原生 prepared/VACU pending 事务实际计数、Raft 实际运行及本地预留组数与 `pg_raft.max_groups`、节点号及主机端口组合冲突、现有节点可达性和 peers，并检查当时是否观察到唯一的控制组 Leader 和多数派应答。同一端口可用于不同主机；迁移预检可以用五参数接口精确识别源、目标，旧三参数接口在所选端口有歧义时拒绝。v8 的真实 PostgreSQL 单用户测试覆盖了不同主机端口复用、目标 Citus 地址精确匹配和迁移安全门禁，证据为 `/work/scale-e2e-v8/evidence/move-endpoint-singleuser-r1/result.log`；它不证明实际副本迁移成功。直接调用 `shardpg.add_node` 的 SQL 路径也会在变更前比对协调者和目标的不可变集群 UUID 与初始投票清单。CLI首次加入要求目标至少有一个空余 Raft 组槽位；已完成的同参数加入重试不额外占槽。`SELECT partdist.node_group_capacity();` 返回实际组列表、已占及预留数量、上限与余量，独立接纳的组也计入；退休且释放槽位的历史不重复占槽。迁移按目标尚未预留的新组计算增量，相同准备请求不会重复计数；尚未完整加入的目标还必须通过组 0 成员变更能力与真实身份、追平、配置验证。Leader、多数派和槽位余量只是执行时的瞬时观察，不能保证后续不会发生故障或磁盘足以承载业务分片。预检也不能证明二进制补丁完全一致。增加节点不会自动把既有分片或副本迁过去。
 
 管理入口还会用 Citus 自身的角色接口核对协调者身份。目标已出现在 `node_map`、Citus 和 `peers` 中，只说明地址与 SQL 登记可见，不证明控制组成员切换和节点身份已提交；此时重复 `add-node` 或 `add-node --check` 会返回未验证状态，不再调用旧入簇 SQL。迁移预检为空、重复、无效，或声称全部通过但缺少必要的分片和事务检查项时，也会拒绝继续。隔离 v8 中不存在的分片返回 `bucket` 未通过及退出码 1，证据为 `/work/scale-e2e-v8/evidence/move-missing-shard-check-cli-r3.json`。
 
@@ -105,9 +101,9 @@ export PGPASSFILE=/secure/cluster.pgpass
 
 加入涉及多台机器上的独立操作，失败或超时不等于所有更改均回滚。应保留完整错误、检查各节点 `pg_raft.peers`、`partdist.node_map`、Citus 节点和服务日志；排除报错后，在实际状态符合提示的可续做状态时使用相同参数重试，不能盲目更换节点号或直接删除元数据。
 
-`--node-name` 要在实际 `add-node` 调用中与预检使用同一值；名字登记在节点入簇及 Citus 登记核验之后执行。若名字登记回复丢失，先检查各节点 `partdist.node_map.display_name`，再用相同参数续做。名字不改变 Raft 投票身份或 Citus 连接地址。
+`--node-name` 要在实际 `add-node` 调用中与预检使用同一值；名字登记在节点入簇及 Citus 登记核验之后执行。若名字登记回复丢失，先检查各节点 `partdist.node_map.display_name`，再用相同参数续做。名字不改变 Raft 投票身份或 Citus 连接地址。 名称重试会核验独立Raft日志中的原命令，不能仅凭某节点已显示该名称判断完成。需要单独改名时，从管理机连接协调者，以管理员执行 `SELECT * FROM shardpg.set_node_name('worker5.example',5436,'edge5-new');`；每次真正改名保存独立请求，改回旧名也不会误认作早先的操作。待完成请求会保留其名称占用并阻止节点缩容，应使用原端点、原名称完成后再改名或移除。可查询 `partdist.control_proposal_intent` 的 `operation_key`、`payload`、`journal_index`、`applied` 排障，不要手工补索引、删意图或把NULL索引解释为未提交。该预约取消、已提交后取消和原请求续做路径已在r167/r168隔离集群验证；不代表任意故障组合均已验证。
 
-Citus 节点登记这一固定的纯元数据步骤使用独立管理连接：仅该连接的单个事务关闭首分片协调并使用 Citus 自身的提交方式；业务连接和数据事务保持 VACU 流程。管理连接独立提交，断线或外层调用失败时其结果可能未知，需要检查 Citus 登记后才能续做。直接调用 SQL 的管理员必须是超级用户，并在事务块外单独执行 `SELECT * FROM shardpg.add_node('host', port)`；不能包进其他函数、CTE、聚合或与其他 SQL 组合。当前组 0 安全能力仍为 false，上述登记路径不能用于绕过成员变更门禁。
+Citus 节点登记这一固定的纯元数据步骤使用独立管理连接：仅该连接的单个事务关闭首分片协调并使用 Citus 自身的提交方式；业务连接和数据事务保持 VACU 流程。管理连接独立提交，断线或外层调用失败时其结果可能未知，需要检查 Citus 登记后才能续做。直接调用 SQL 的管理员必须是超级用户，并在事务块外单独执行 `SELECT * FROM shardpg.add_node('host', port)`；不能包进其他函数、CTE、聚合或与其他 SQL 组合。固定 Citus 登记在控制成员切换确认后执行，不能用该元数据例外绕过成员协议。
 
 例如，在协调者连接中检查：
 
@@ -119,38 +115,74 @@ SHOW pg_raft.peers;
 
 还需逐节点检查 `SHOW pg_raft.peers`、Raft 控制组状态和服务日志，确认全部收敛后再安排迁移及业务验证。
 
-## 4. 迁移已有副本
+## 4. 分阶段迁移业务副本
 
-**当前数据组成员变更能力为 false，新的副本迁移在建立目标副本前被拒绝；对于旧迁移的清理重试，独立的清理安全门禁也会在产生 hold 或删除源副本前拒绝。** 待成员协议、目标持久性与清理恢复机制修复并验证后，在协调者连接中以主机名和端口的组合精确指定源、目标，例如：
+以下命令在管理机执行，数据库连接指向协调节点。`prepare-replica` 支持已承载其他分片的目标实例，只准备本次共置分片；目标已存在同一分片时必须有匹配的原始邀请与身份回执，不能覆盖。
 
-```sql
-SELECT * FROM shardpg.move_replica('customer_111208',
-                                   'worker3.example', 5434,
-                                   'worker5.example', 5436);
+```sh
+export PGPASSFILE=/secure/cluster.pgpass
+/opt/shardpg/bin/shardpgctl \
+  --coordinator-host master.example --coordinator-port 5432 --user postgres \
+  --psql /opt/shardpg/bin/psql --timeout 600 \
+  prepare-replica --shard 102013 \
+  --from-host worker3.example --from-port 5432 \
+  --to-host edge51.example --to-port 5432
 ```
 
-也可从管理机连接协调者执行预检：
+命令按完整主机和端口定位，允许不同主机使用同一端口。它检查身份、角色、元数据、配置与容量，保存不可变操作键和邀请，再执行非投票加入、定向 FULL/END 基线、ParWAL/RDL 导入、物理回放和当前就绪验证。首次返回 `await_target_restart` 时退出码为 2，表示尚未完成；保留返回的 `operation_key`。若基线仍在进行，会返回 `baseline_pending`，按原参数重试。
+
+接着在**目标实例所在机器**、以数据库操作系统用户、在该实例的维护窗口内正常停启。停启会影响该实例承载的其他分片，不能当作无停顿的在线操作：
+
+```sh
+/opt/shardpg/bin/pg_ctl -D /srv/shardpg/edge51 -m fast -w stop
+/opt/shardpg/bin/pg_ctl -D /srv/shardpg/edge51 -l /srv/shardpg/edge51/server.log -w start
+```
+
+回到管理机重复完全相同的 `prepare-replica` 命令。只有同一节点/组 incarnation、基线、关系文件、ParWAL、RDL、配置与持久回放位置在新 postmaster 下仍匹配，才返回 `learner_ready` 和退出码 0；此时仍没有投票权或源清理许可。然后使用返回的原操作键（下例的值需替换为实际返回值）：
+
+```sh
+/opt/shardpg/bin/shardpgctl \
+  --coordinator-host master.example --coordinator-port 5432 --user postgres \
+  --psql /opt/shardpg/bin/psql --timeout 600 \
+  switch-replica --operation-key 'move:4:0:49:51'
+
+/opt/shardpg/bin/shardpgctl \
+  --coordinator-host master.example --coordinator-port 5432 --user postgres \
+  --psql /opt/shardpg/bin/psql --timeout 600 \
+  cleanup-replica --operation-key 'move:4:0:49:51'
+```
+
+`switch-replica` 依原 UUID 执行目标提升和源移出的 JOINT/FINAL、必要的 leader 转交、路由核验和业务栅栏释放；返回 `route_committed` 时源存储仍保留。`cleanup-replica` 重新核验保留副本、原移除 FINAL、路由与重启证据，先持久退役源 RLI、排空在途引用和回放，再在同一 PG 事务中删除精确源关系、映射及记录清理回执。返回 `source_draining`/退出码 2 时按原键续做；只有 `complete`/退出码 0 表示本次迁移清理完成。RDL、hardstate、身份历史及归档 ParWAL 保留，不能手工删除来制造“排空”。本次两组业务副本已实际完成这些阶段及同键重试；不表示已验证所有故障。协调节点已保存完整清理回执副本：全部阶段完成后，重复任意原阶段可返回历史 `complete`，不要求连接已退出的源节点；`source_probe_required=false`、`current_target_health_checked=false` 明确表示这不是目标当前健康检查。首个业务分片已经实际验证源离线时的这三种命令重试。尚未清理的源仍必须保留并参与其原请求续做。
+
+清理返回完成表示源关系及其SQL映射已删除，原组已退休，清理回执已提交。PostgreSQL可能把永久关系的裸主分叉文件名保留到下一次checkpoint：此时文件必须为零长度、零分配块，并且已无关系目录引用；这用于防止文件号过早复用，不是仍可使用的副本。不要手工删除这些占位文件。正常checkpoint或正常停机checkpoint之后应消失；非零数据文件、额外fork/segment、仍在册的关系或回执不一致都不能按这种情况解释。本次隔离验收已在源正常重启后核对全部文件名消失。
+
+若成员请求报告 `durable_uncommitted`，表示原配置已在观察节点的独立日志中持久保存，但尚未确认提交；`final_durable_uncommitted` 表示FINAL同样尚未确认，`joint_committed` 表示还需要完成原FINAL。保留相同operation key及内部UUID重试原阶段。新诊断会给出原配置/FINAL索引与观察到的提交索引，并分别保留请求错误和 `observation_error`（状态查询错误）；检查具体SQLSTATE、leader任期、旧/新投票集、持久复制和连接/锁等待。`not_observed_locally` 或状态查询失败都不能推断原请求没有执行，不要创建新请求或清理源。阶段观察不是投票证明，真正切换仍由Raft原协议验证。
+
+
+每次失败会注明具体阶段。超时、断线或回复解析失败均保留“结果未知”语义，不能因此创建新邀请、重复初始化或直接清理源。从管理机连接协调者，可用以下只读命令查看原操作的已确认阶段、最近尝试、内部成员请求 UUID、最近20条事件和重启观察：
 
 ```sh
 /opt/shardpg/bin/shardpgctl \
   --coordinator-host master.example --coordinator-port 5432 --user postgres \
   --psql /opt/shardpg/bin/psql \
-  move-replica --shard customer_111208 \
-  --from-host worker3.example --from-port 5434 \
-  --to-host worker5.example --to-port 5436 --check
+  operation-status --operation-key 'move:4:0:49:51'
 ```
 
-不同主机可以复用相同端口，例如源 `worker3.example:5432` 与目标 `worker5.example:5432`。五参数 SQL 和 CLI 的 `--from-host/--to-host` 会按完整地址分别查 `node_map` 与目标 Citus 登记。旧三参数 SQL/仅给端口的 CLI 仅在两个端口各自唯一地对应一个活跃节点时可用；有歧义时返回明确诊断，不猜测节点。CLI 两个主机参数必须同时给出。
+同一命令也接受扩容或缩容返回的原操作键。它要求协调者超级用户权限，但不要求其他成员全部在线或未决事务已经收尾，也不会发起重试、成员变更或清理。返回码0只表示查询成功；`operation.outcome=unknown` 仍是原步骤结果未知。`not_observed`/返回码2表示该协调者没有观察到该键，不能推断远程步骤从未执行，应核对原键及集群入口。`current_consensus_checked=false` 和 `source_cleanup_authorized=false` 表示这些记录不能代替当前Raft配置与副本恢复证明。也可使用SQL查看完整记录：
 
-预检逐个列出共置分片在控制面及 Raft 中的当前登记、目标已有的其他分片数、同一分片的碰撞、目标组容量、源端独占锁基线的大小预算和未决事务。目标已有其他分片是允许的，但必须在迁移前后核对其身份与业务数据。`partdist.scale_operation` 及事件表只保存协调节点的操作阶段和请求 ID；日志中的“已确认阶段”不能单独作为目标可恢复、成员切换成功或源副本可删除的证据。目标需要在复制与回放之后正常停启，再核对基线、ParWAL、Raft 描述符、提交和应用位置，最后才允许清理源副本。当前执行路径仍被门禁拦截，预检通过也不表示可以进行实际迁移。
+```sql
+SELECT * FROM partdist.scale_operation WHERE operation_key='move:4:0:49:51';
+SELECT * FROM partdist.scale_operation_change WHERE operation_key='move:4:0:49:51';
+SELECT * FROM partdist.replica_restart_evidence WHERE operation_key='move:4:0:49:51';
+```
 
-新的 `partdist.shard_baseline_status(<目标本地分片 OID>)` 暴露本节点物理基线标记和持久回放 checkpoint 的对应关系；基线截断前写入 `open`，收到收尾记录后写入 `end_seen`，相关页面、CLOG 和回放位点持久化后才成为 `complete`。迁移必须要求正常停启后仍显示 `baseline_durable=true`，并与本次基线起点和结束位点一致。v6 隔离测试验证真实 ParWAL 顺序为 FULL→FPI→END、END 前仍 pending、写失败在 arm/截断前返回；v7 在临时故障构建中模拟捕获丢失，验证无 END、分叉保留及重试，并在普通构建中核对文件集哈希、标记和无关表跨正常重启保持。每个回放阶段的进程退出仍待故障注入验证。该标记只证明本地物理基线与 checkpoint 的先后关系，不证明目标已有完整 ParWAL/Raft 日志、组世代、成员资格或业务路由，因此不能解除迁移门禁。
+操作表是管理观察记录，不是投票或清理依据。目标节点上可用单条自动提交语句 `SELECT partdist.replica_physical_status(102013);` 核对当前恢复证明；leader 对照捕获 fileset，follower 对照持久 locmap，本地文件号可以不同，但必须与相同的已提交日志和基线对应。
 
-当前物理基线须以单条独立语句发起，不能处在显式事务、PREPARE 或已有本地写入之后。源分片主表会获取 `AccessExclusiveLock`，最多等待 30 秒；持锁到发射事务结束，期间该分片的普通读取、行锁、写入和 VACUUM 都会等待。默认最多扫描 131072 个 8 KiB 块（约 1 GiB，`pg_partdist.fileset_exclusive_baseline_max_blocks`）；只有规划维护窗口和停顿后才应显式调高。30 秒只限制等锁时间，发射与复制期间的持锁时长没有硬上限。该限制防止并发物理 WAL 越过基线 END；尚未实现允许持续访问的在线快照与 WAL 栅栏协议。
-
-替换为真实分片名和端口；源和目标必须不同，目标必须是符合条件的已加入节点，且不能已有该分片副本。其他分片的数据是否存在并不等于该分片可以安全覆盖：仍应核对目标实例的部署、容量、权限和该分片的本地状态。迁移会涉及物理基线、Raft 副本成员、控制面及 Citus 元数据，并非复制原节点整份 PGDATA；对源副本的清理须以目标和控制面状态确认成功为前提。中断后检查实际返回和各节点状态，再按提示重试。不同节点之间物理文件标识、日志和元数据必须由系统迁移过程正确处理，不能手工复制 PGDATA 或相关 WAL 替代此步骤。
+当前物理基线获取源主表 `AccessExclusiveLock`，等待预算默认 30 秒，持锁至发射事务结束，期间该分片的普通读写和 VACUUM 会等待。默认最多扫描 131072 个 8 KiB 块（约 1 GiB，`pg_partdist.fileset_exclusive_baseline_max_blocks`）；发射与复制的持锁时间不受这 30 秒等锁预算限制。尚未实现持续读写的在线快照协议。原始接纳回执尚未持久完成时，若基线源失去 leader 身份，会保留请求并暂停，需要恢复原来源的合法主权后续做，不能改绑或覆盖部分导入。已有完整原接纳回执时，保留原基线来源和邀请，由当前leader重新证明就绪；这条换主续做路径已在本轮两个真实业务分片上通过。导入接口仍依赖保留的完整日志前缀，受16 MiB/65536条前缀上限约束；物理基线的1 GiB配置上限不等于任意该体量的历史均可迁移。客户端业务始终使用当前 VACU 流程。
 
 ## 5. 缩容检查和当前限制
+
+代码中的新诊断接口 `SELECT partdist.node_retirement_storage_status();` 需连接待缩容 worker，以超级用户执行。它返回 `idle` 及具体 `blockers`，列出活跃组、分片身份、物理表、回放槽、未决事务、清理回执冲突和没有回执解释的历史文件。已退役且有匹配回执的 ParWAL/Raft 历史应保留；它们本身不等于未排空。该清单已在r135真实排空与缩容中核对；`idle=true` 不授予投票成员删除或 Citus 删除权限。
 
 ```sh
 /opt/shardpg/bin/shardpgctl \
@@ -159,7 +191,31 @@ SELECT * FROM shardpg.move_replica('customer_111208',
   remove-node --host worker5.example --port 5436 --check
 ```
 
-该命令逐项报告目标节点、分片引用、Citus placement、Raft 成员引用、各节点可达性和未完成事务等检查结果，还检查目标本地 Raft 数据组、分片身份、回放槽、follower 映射、数据组硬状态及未完成管理操作，不主动删除节点。当前 `remove_node_check` 源码通过远程查询注册表和事务计数，没有像加入预检那样直接调用 `pg_raft_group_status()`；但不能因此保证连接及各节点服务不存在其他副作用或恢复行为。即使已迁走所有副本，检查仍会报告控制组在线删除成员协议未实现。当前 `remove-node` 会明确拒绝实际删除；原固定拓扑演示脚本的删除入口也已禁用。需要先实现并验证控制组成员删除、持久化和故障恢复协议，才能提供真正的在线缩容；不要用直接删除 Citus 节点或手动修改 peers 代替。
+该命令逐项报告目标节点、分片引用、Citus placement、Raft 成员引用、各节点可达性和未完成事务等检查结果，还检查目标本地 Raft 数据组、分片身份、回放槽、follower 映射、数据组硬状态及未完成管理操作，不主动删除节点。当前 `remove_node_check` 源码联合检查实际运行组、分片身份与旧注册表，并报告目标存储清单；这些状态查询可能触发恢复。历史文件只有匹配的独立退役身份、清理回执及不存在的物理关系才可解释，不能仅用文件数量判断排空。r135已通过真实排空、控制JOINT/FINAL、目标应用确认、持久封存、RNI撤销以及所有存活节点的Citus/地址/路由核对。源离线时原CLI请求可以从持久完成记录返回成功。r139节点57的首次CLI移除遇到未知答复，原请求续做已通过；r165再次验证其退休身份、封存及原目录重启。本次51→47迁移、源清理及节点51缩容已在r154/r395/r405完成，控制组、Citus、地址、路由和未决事务核对通过。当前故障矩阵和部署验收尚未完成；按用户要求停止后续故障扩展。不要用删除Citus登记、修改peers或清理历史目录代替完整缩容。
+
+通过全部预检后，管理机使用相同协调者连接发起实际缩容：
+
+```sh
+/opt/shardpg/bin/shardpgctl \
+  --coordinator-host master.example --coordinator-port 5432 --user postgres \
+  --psql /opt/shardpg/bin/psql --connect-timeout 20 --timeout 600 \
+  remove-node --host worker5.example --port 5436
+```
+
+数据库入口必须连接配置中的Citus协调节点，不能删除该协调节点自身。只有数据组、placement、路由、物理关系和事务均排空的worker可以进入缩容；命令不会替操作员任意挑选迁移目标。目标及所有存活登记节点在首次缩容期间需可达。流程依次确认原移除UUID的FINAL及目标应用位置，封存目标，提交节点身份退休，确认所有存活节点已恢复撤销，再删除Citus和地址投影。FINAL已提交但目标尚未应用时，会有界等待；超时保留原请求并报告阶段，不能据此删源。
+
+成功应返回 `state=complete`、原 `operation_key`/`request_id`、`history_retained=true` 与 `retired_endpoint_sealed=true`。通过协调者检查 `partdist.scale_operation` 中相同 `operation_key` 的原操作，同时在各存活节点核对 `pg_raft_membership_status(0)` 和 `pg_raft_registered_node_identity(node_id)`；目标应不再属于投票集/learner，身份应为 `retired`，Citus、节点映射及路由均无目标引用。目标上用 `partdist.pg_raft_node_retirement_status()` 核对原封存UUID，保留其身份、日志和清理回执。
+
+连接失败或超时后，先恢复报错的连接、控制日志应用或事务收尾，再用同一主机和端口重试；不要换UUID或手动更新阶段。已完成缩容的相同端点重试会核实原持久退休证据，返回 `completed_retry=true` 和 `target_probe_required=false`，目标已正常停机也可查询。没有原完成记录的未知端点不会被当成成功；端点后来属于另一身份时不能复用旧完成结果。
+
+扩缩容的未决事务检查同时覆盖 `pg_prepared_xacts`、`partdist.dtx_pending_count()` 和 `partdist.dtx_coord_tx`。前两者为零不代表协调者已收尾。连接报告问题的节点，以管理员执行以下只读查询定位原事务：
+
+```sql
+SELECT dtxid,coord_gsid,phase,created_at FROM partdist.dtx_coord_tx ORDER BY dtxid;
+SELECT dtxid,gid,gsids,vote FROM partdist.dtx_coord_branch ORDER BY dtxid,gid;
+```
+
+明确否决票会由后台通过原协调组的 Raft ABORT 收尾；缺票、连接失败和未收到提交回复不能当作可删除事务的证据。检查协调组leader、实际异步提交进程、认证及对应节点日志，恢复原因后重复原管理请求。不要手工删除协调登记或把已确认/结果未知的业务写入重新执行。VACU 提交确认后参与者仍可能正在异步收尾；若读取返回40001，应等待恢复后重试整个读取事务，而非重复原写入。
 
 ## 6. 常见报错
 
@@ -169,15 +225,15 @@ SELECT * FROM shardpg.move_replica('customer_111208',
 | `pg_hba.conf` 或密码认证失败 | 允许正确来源地址、确认用户密码与 `PGPASSFILE`；还要检查服务进程发起的节点间连接。 |
 | 扩展或首分片 SQL 对象缺失 | 部署相同构建的库及配套事务 SQL，在所需数据库安装扩展；核对 Citus 补丁。 |
 | 版本不一致 | 统一 PostgreSQL 和扩展版本，并另外确认二进制及项目补丁一致。 |
-| 节点号、主机端口组合或 peers 冲突 | 检查 `partdist.node_map`、Citus 节点和所有节点的 peers；按固定顺序尾部追加。同一主机不可重复使用端口。 |
+| 节点号、主机端口组合或 peers 冲突 | 检查提交的节点身份/地址账本、`partdist.node_map`与Citus节点；用原add-node请求登记或续做，不直接修改投票成员或要求固定拓扑顺序。同一主机不可重复使用端口。 |
 | 初始化目录已存在 | 同一请求仅在完成标记、配置文件哈希及本机运行身份全部吻合时返回 `already_prepared`；其他情况保留目录并检查现场，不要删除不明数据。 |
 | 控制组登记删除结果未知 | `partdist.partition_map_unregister()` 的每个删除批次先持久登记提案意图；答复丢失且索引未知时会暂停，不自动重发。检查 `partdist.control_proposal_intent`、控制日志和每个节点的 `last_applied`/`partition_map`，暂不能把本地行缺席当作完成证明。 |
 | 节点身份与组历史初始化失败 | 尚未发起启动时保留目录及错误；核对 system identifier、节点号、存储错误及安装完整性，不重跑 initdb 覆盖该目录。 |
 | `node history is missing, damaged, or belongs to another node` | 已有 PGDATA 不自动采用；保留历史、anchor、hardstate 和日志，核对原身份。旧版导入与受控重新加入尚未实现。 |
 | `fsync must be enabled` | 共识参与必须开启 fsync；关闭它不能作为测试通过或线上提速办法。 |
-| 控制组缩容不支持 | 当前实际删除被阻断；先完成控制组成员删除及恢复机制后才能进行。 |
+| `control_group_removal_supported` 未通过 | 核对匹配的C共识能力、真实持久配置和控制Leader；该检查不替代其他排空及身份项，不可改返回值绕过。既有CLI原请求续做证据不覆盖所有缩容故障。 |
 
-退出码 0 表示该命令步骤成功，非 0 表示错误或缩容检查未通过。具体 PostgreSQL 报错也会保留，实际排障需要结合每个节点的服务日志。
+退出码 0 表示该命令步骤完成；分阶段副本命令的退出码 2 表示有效但尚未完成的阶段，需要按提示正常停启目标或续做；退出码 1 表示错误或结果未知。参数解析错误也使用退出码 2，应结合输出区分。具体 PostgreSQL 报错也会保留，实际排障需要结合每个节点的服务日志。
 
 ## 2026-11-03 恢复诊断补充（r30）
 
@@ -191,9 +247,9 @@ SELECT * FROM shardpg.move_replica('customer_111208',
 
 身份查询会验证完整本地历史、见证和文件身份，并执行必要的文件/目录同步；它不是完全无副作用的文件读取。55P03表示身份锁争用，可保留原操作UUID稍后重试。58030表示读取、写入或同步等I/O失败：检查服务日志、目录权限、文件系统状态及可靠同步能力，保留文件和操作记录，修复原因后校验历史；已被围栏的进程需正常重启后重新核验。XX001表示身份/校验或历史对应关系损坏，不能通过创建空文件、清空seen或换group ID恢复。仅有完整匹配备份时，才可按离线单组件恢复工具的约束操作。
 
-`pg_raft_group_lifetime_status`的holders表示活跃后端对数据组槽的持有，SQL顶层事务结束后释放；子事务回滚仍保留外层保护。holders=0只说明当前没有该类在途上下文，不能证明事务已收尾、配置已移除、目标可恢复或源数据可删除。`retirement_supported=false`时仍不允许清理。
+`pg_raft_group_lifetime_status`的holders表示活跃后端对数据组槽的持有，SQL顶层事务结束后释放；子事务回滚仍保留外层保护。holders=0只说明当前没有该类在途上下文，不能证明事务已收尾、配置已移除、目标可恢复或源数据可删除。该生命周期诊断中的旧 `retirement_supported` 字段不是当前清理接口的能力判定；也不能把其返回值改为 true 来授权清理。实际清理由固定接口核实原 FINAL、独立 RLI、存活副本恢复证明、路由和回执。
 
-已验证：独立初始化的空physical placement、同一准备操作重试、见证同步失败后续做、正常重启、顶层/子事务及PREPARED资源释放、FATAL和SIGKILL后的上下文清理。尚未验收：带业务数据的迁移、目标已有业务分片的保留、完整成员切换、退休清理及缩容故障续做。完整PGDATA旧快照回滚和复制PGDATA冒充原节点仍属本轮明确暂缓范围。不能将这些局部恢复测试等同于扩缩容全链路或生产部署通过。
+已验证：独立初始化的空physical placement、同一准备操作重试、见证同步失败后续做、正常重启、顶层/子事务及PREPARED资源释放、FATAL和SIGKILL后的上下文清理。r128 又通过了首个带业务分片的 JOINT/FINAL 替换、物理清理、三处清理回滚点和源离线重试。后续r129～r131已通过目标承载其他业务分片时的第二次迁移、源清理及正常重启；r135/r139 已通过节点级缩容、原 CLI 未知结果续做和正常重启后的身份/配置恢复；完整快照安装及完整故障续做矩阵仍未完成。完整PGDATA旧快照回滚和复制PGDATA冒充原节点仍属本轮明确暂缓范围。不能将这些局部恢复测试等同于扩缩容全链路或生产部署通过。
 
 控制组任期屏障补充（r32，仍不是成员加入命令）：后台在换主后自动补齐本任期提交，管理员通常不需要手动调用。诊断时连接**当前控制组leader的postgres数据库**，用psql先查询当前任期，再以独立自动提交语句调用：
 
@@ -205,4 +261,41 @@ FROM partdist.pg_raft_group_status() WHERE group_id=0 \gset
 SELECT partdist.pg_raft_control_term_barrier(:'barrier_term'::bigint);
 ```
 
-正数是已提交记录位置；0表示本次没有确认预期任期（换主、目标不是leader、恢复/持久化失败等），不能当作回滚或未写入。重新查状态后重试；同一任期已存在的提交/未确认尾部会复用。正数不能替代新鲜多数派连通性检查、目标追平、成员切换或迁移恢复证明。API不授予投票权，不允许在显式BEGIN中执行，也不改变VACU业务协议。完整扩缩容能力尚未开放，本接口不能绕过相应门禁。
+正数是已提交记录位置；0表示本次没有确认预期任期（换主、目标不是leader、恢复/持久化失败等），不能当作回滚或未写入。重新查状态后重试；同一任期已存在的提交/未确认尾部会复用。正数不能替代新鲜多数派连通性检查、目标追平、成员切换或迁移恢复证明。API不授予投票权，不允许在显式BEGIN中执行，也不改变VACU业务协议。本接口不能代替或绕过扩缩容流程中的身份、追平、成员和存储检查。
+
+## r177 故障验收状态补充
+
+当前验收发现过“客户端COMMIT成功、协调决议CTS正确，但换主恢复发出的终局标记CTS=0”的确定缺陷。原事务114689经修复后已在r180/r186原目录恢复中完成native PREPARE、pending和协调登记收尾，旧错误日志仍保留。随后原业务行读取产生的新只读事务122881/122882再次超时，并发现前一次未确认决议尾部之后重复追加空参与集ABORT，使数据组回放受阻。r195已完成相关修复的构建，正在原目录验证决议重试和只读分支收尾；本轮业务读取、源清理及节点51缩容尚未通过。不能将已有节点加入、双分片接纳和配置重启恢复通过写成这轮全链路通过。目前不满足部署条件。
+
+遇到prepared/pending仍存在时，保留原GID、逻辑dtxid、协调组、原请求key和日志。不要重发业务INSERT、手工COMMIT PREPARED、删除pending文件、修改路由或清理源副本。诊断应分别核验原决议CTS、ParWAL物理身份、已提交Raft描述符和持久回放检查点；单独能读到业务行或SQL决议投影不能作为清理授权。源清理仍由原迁移固定接口在可恢复性、成员与路由均确认后执行。
+
+
+2026-11-04 本轮续修状态（r195–r205）：r195 恢复检查未在限定时间达到全部数据组稳定并追平，失败证据保留。r200 已接入按原始物理写入者筛选的提交记录读接口，仍校验整个独立日志前缀；生产校验观察到原只读分支逐步完成，但全组验收尚未通过。r205 进一步修正纯终结标记恢复被误记为物理写入、复制超时误产生分叉告警的问题；真实 DATA 的告警条件与正常多数派持久确认保持。r205 已完整构建，正在原五节点目录恢复，不能据此认定新版本完整迁移与缩容通过。已有告警只允许走正式物理核验/恢复，不要删除 `diverged` 文件或手工完成原生 PREPARE。详细证据与未完成项目见 `VACU_REPAIR_20261103.md`。
+
+2026-11-04 续修（r210）：原只读事务 122881/122882 已由正常恢复关闭；五节点停机前 native PREPARE/pending 均为零，旧协调节点仍有两条登记。补齐所有相关标记路径的元数据触达分类，并使原生恢复先验证本机独立日志中的既有终局，缺失时才请求 leader 仲裁。完整构建及三个相关组件检查已通过，正在原目录安装、恢复及原业务验证。此前 r205 的全流程验收因瞬时无 leader 的脚本断言中止，不能写成整个恢复或缩容 PASS。新增 19 份证据已在 `validation/evidence_r205_r209_recovery` 逐项核对 SHA-256；本批完整业务闭环和部署条件仍待验证。
+
+
+### 旧成员回放停用后的受控续做
+
+以下恢复入口适用于已有可信节点身份、已提交成员配置、完整基线和保留日志的原投票副本。它不重新初始化PGDATA、不截空目标分片、不增加投票权，也不替代迁移完成证明。缺失或损坏的身份、硬状态或基线必须先按明确的恢复诊断处理；不能手工复制同名文件或直接调用裸 `replay_enable` 规避校验。此路径已接入后台自动归队；其完整自动调用链尚在本轮隔离验证中，不能据此宣称可部署。
+
+从管理机连接**该数据组当前leader**（不是固定master），可按原组号和目标节点号续做：
+
+```sql
+SELECT partdist.reprovision_demoted(102013, 47);
+```
+
+目标端会通过 `pg_raft_group_resume_verified_replay` 独立检查自己的节点/组身份、稳定投票配置、FULL/END基线、已提交Raft描述符与对应ParWAL，以及完整物理镜像后恢复回放。返回 `retry: ... verified replay enabled` 只说明回放开关已确认，需要等待后台追平，再重试同一命令。返回包含 `outcome unknown` 时先观察原副本状态，再续做原请求；不能重新发起业务写入或重做基线。`not_needed` 表示本轮健康检查无需恢复，不单独授权源清理。
+
+在目标节点连接中核对，随后在当前leader上核对全部投票副本：
+
+```sql
+-- 目标节点：仍需使用原组号，不猜测各节点不同的本地OID。
+SELECT partdist.pg_raft_group_local_recovery_status(102013);
+SELECT * FROM partdist.replay_status()
+ WHERE shard=partdist.local_partition_for_shard(102013);
+-- 当前数据组leader：
+SELECT partdist.pg_raft_group_verify_replicas(102013);
+```
+
+已有的历史分叉标记仍须通过正式恢复证明归档；开关恢复成功不会自行删除标记。迁移操作仍要通过 `switch-replica`、`cleanup-replica` 的原操作键完成配置、路由、可恢复性和清理收据检查。

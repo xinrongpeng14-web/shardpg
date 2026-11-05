@@ -1,0 +1,138 @@
+{
+  "scope": "Preserve completed normal migration and node51 removal, original transient errors, and queues cancelled by the user. No new-node63 or fault acceptance is claimed.",
+  "directories": [
+    "finish-migrations-resume-r395",
+    "user-scope-stop-r404",
+    "finish-remove-only-r405",
+    "prepare-fault-replicas-r398",
+    "continue-native-fault-r403",
+    "phase2-admission-r396"
+  ],
+  "redacted": [],
+  "files": {
+    "continue-native-fault-r403/result.json": {
+      "bytes": 582,
+      "sha256": "260b2dbc69523b9446c2222ab2002edb16cd34e71733c22057852c0117584c39"
+    },
+    "finish-migrations-resume-r395/cleanup-replica-move-4--2147483648-51-47-10.log": {
+      "bytes": 596,
+      "sha256": "8a9f3e0acfabcef4fe180c6b3c9a2a248d15d3c091623c5a97acc51e2795d17b"
+    },
+    "finish-migrations-resume-r395/cleanup-replica-move-4-0-51-47-11.log": {
+      "bytes": 586,
+      "sha256": "b6b5502096b9c322bc445cc19cb494211996d6530ae7cbca7d5985b5478bcc77"
+    },
+    "finish-migrations-resume-r395/cleanup-replica-move-4-0-51-47-4.log": {
+      "bytes": 482,
+      "sha256": "59a7a04860119db66af07c0c26b29e5f295126e0635123f23de62e51809a88b8"
+    },
+    "finish-migrations-resume-r395/cleanup-replica-move-4-0-51-47-5.log": {
+      "bytes": 323,
+      "sha256": "9fc9e50946548480fe2a8c725cb16654da21ef1278eba912d7bd76dd0f49abd0"
+    },
+    "finish-migrations-resume-r395/cleanup-replica-move-4-0-51-47-6.log": {
+      "bytes": 340,
+      "sha256": "e22abc68652768591c82bb91a2cdd88684ff3468a7164dd4aed51901a98b2d96"
+    },
+    "finish-migrations-resume-r395/cleanup-replica-move-4-0-51-47-7.log": {
+      "bytes": 586,
+      "sha256": "b6b5502096b9c322bc445cc19cb494211996d6530ae7cbca7d5985b5478bcc77"
+    },
+    "finish-migrations-resume-r395/node1.log": {
+      "bytes": 180000,
+      "sha256": "01662a6968e1982a0dda30243c5fa97c421ab510a304a0dc56930594453b7158"
+    },
+    "finish-migrations-resume-r395/node2.log": {
+      "bytes": 180000,
+      "sha256": "d273d58726e006ac5441fa9cce7fe81d36a132c2208b58d46b830cdfa9762a88"
+    },
+    "finish-migrations-resume-r395/node3.log": {
+      "bytes": 180000,
+      "sha256": "1e09718d2f27f69ce9fd58f88c0e03884702e8338b231d813f1e7c0ed5a51d3e"
+    },
+    "finish-migrations-resume-r395/node47.log": {
+      "bytes": 180000,
+      "sha256": "164b5d1aa0c4296d823fd843a6b227ab39da3295703022af8d29d162980b460b"
+    },
+    "finish-migrations-resume-r395/node51.log": {
+      "bytes": 180000,
+      "sha256": "7b28bf9109fdb027a22453f7864fc2e8e1f60e432952e70b1a30826b5e2e6c27"
+    },
+    "finish-migrations-resume-r395/remove-13.log": {
+      "bytes": 7058,
+      "sha256": "b7ee766736bad7013100bc68e0d39e4ca84b713fffac060ed6397a0a137b79ac"
+    },
+    "finish-migrations-resume-r395/remove-precheck.log": {
+      "bytes": 6278,
+      "sha256": "c49b2fe59acbb2ef49481317df24980e2e3e30b23729684ecc677992612bb405"
+    },
+    "finish-migrations-resume-r395/result.json": {
+      "bytes": 42928,
+      "sha256": "4f6cee5738169ad36445f80a477559cba53e58fa866311987a23c5e30d333c5f"
+    },
+    "finish-migrations-resume-r395/start-source-9.log": {
+      "bytes": 53,
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2"
+    },
+    "finish-migrations-resume-r395/stop-source-8.log": {
+      "bytes": 61,
+      "sha256": "a50e57e71acc4aaeb15c02a30694c58711e20a02ab3bab504d5af6d755be3fcc"
+    },
+    "finish-migrations-resume-r395/switch-replica-move-4-0-51-47-0.log": {
+      "bytes": 585,
+      "sha256": "f3a14461c4b554ffdbad7be75589f468e16ec359ca3b420f7e53c02c8f89de71"
+    },
+    "finish-migrations-resume-r395/switch-replica-move-4-0-51-47-1.log": {
+      "bytes": 585,
+      "sha256": "bc0b03cf7e57f1f00e9f5eef0d869c260e512e3938392d43a0f5266ee92cb9d9"
+    },
+    "finish-migrations-resume-r395/switch-replica-move-4-0-51-47-2.log": {
+      "bytes": 316,
+      "sha256": "0830c96617a6808b9d30c292c829f7ad04912ca0d451a473a3a0957105eb5b0b"
+    },
+    "finish-migrations-resume-r395/switch-replica-move-4-0-51-47-3.log": {
+      "bytes": 316,
+      "sha256": "0830c96617a6808b9d30c292c829f7ad04912ca0d451a473a3a0957105eb5b0b"
+    },
+    "finish-remove-only-r405/node1.log": {
+      "bytes": 180000,
+      "sha256": "d4bebb2f9da86cf91deeb77d96e6bb0023436db228a6905e83f170a6aa0c689f"
+    },
+    "finish-remove-only-r405/node2.log": {
+      "bytes": 180000,
+      "sha256": "5a7e28a6a4db5b190a68313730640a4115e6d1a43fc17edb76f47ca586641632"
+    },
+    "finish-remove-only-r405/node3.log": {
+      "bytes": 180000,
+      "sha256": "9a17e9cc9790896f222e70e510710b3aa2b07e5090973aa8d595e76f0768a9c9"
+    },
+    "finish-remove-only-r405/node47.log": {
+      "bytes": 180000,
+      "sha256": "3f5741f3a2a57ac2e3752994133ff806b96443ed5e6b223b029cdc9f2c8ea185"
+    },
+    "finish-remove-only-r405/node51.log": {
+      "bytes": 180000,
+      "sha256": "b5fbad37713a9c44a4bfaf5fb85a076ca909b0e6d21bf7a476b3dfaf8c879b9b"
+    },
+    "finish-remove-only-r405/remove-original-0.log": {
+      "bytes": 6659,
+      "sha256": "540e18a008ece7350465a93fc9d6d0973bbe284e5dc05b6bcbae80c9956ffb6b"
+    },
+    "finish-remove-only-r405/result.json": {
+      "bytes": 22311,
+      "sha256": "be5bf8e463461036d6533c4e3044c2401172c38265acd201ae46e1698a55de8b"
+    },
+    "phase2-admission-r396/result.json": {
+      "bytes": 389,
+      "sha256": "c16803b068cb4f6fefb6b68000425db431df1dbe76247852593e9c6c9504d00b"
+    },
+    "prepare-fault-replicas-r398/result.json": {
+      "bytes": 408,
+      "sha256": "b8b35da520303149ac19a7f8c8417ef9c50d79aef4f4e47f858c3fb048317855"
+    },
+    "user-scope-stop-r404/signals.json": {
+      "bytes": 866,
+      "sha256": "2aec95b45c1ccb0b82d21c8f6d16dfbb87e381d9402b97a5ad09098934ca6bf9"
+    }
+  }
+}

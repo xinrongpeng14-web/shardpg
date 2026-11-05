@@ -63,4 +63,39 @@ ShardXidInRange(uint32_t xid, uint32_t from, uint32_t to)
     return ShardXidDistance(from, xid) < ShardXidDistance(from, to);
 }
 
+/* Allocation and completed claiming are durable upper bounds on numbers
+ * already consumed locally. A later ParWAL position does not imply a larger
+ * allocator watermark: a decision for an older transaction may be written
+ * after a promotion reserved/claimed a newer batch. Compare in the live arc
+ * rooted at the reclaim frontier, never with numeric Max or PLSN alone.
+ * The half-circle guard is retained; ambiguous/foreign history is rejected. */
+static inline bool
+ShardXidMergeAlloc(uint32_t frontier, uint32_t alloc, uint32_t claim,
+                   uint32_t received, uint32_t *out)
+{
+    uint32_t anchor = frontier ? frontier : 3;
+    uint32_t values[3] = {alloc, claim, received};
+    uint32_t greatest = 0;
+    unsigned i;
+
+    if (!out || anchor < 3 || anchor > SHARD_XID_MASK)
+        return false;
+    for (i = 0; i < 3; i++)
+    {
+        uint32_t distance;
+
+        if (!values[i])
+            continue; /* absent legacy watermark */
+        if (values[i] < 3 || values[i] > SHARD_XID_MASK)
+            return false;
+        distance = ShardXidDistance(anchor, values[i]);
+        if (distance >= SHARD_XID_HALF)
+            return false;
+        if (distance > greatest)
+            greatest = distance;
+    }
+    *out = ShardXidAdvance(anchor, greatest);
+    return true;
+}
+
 #endif

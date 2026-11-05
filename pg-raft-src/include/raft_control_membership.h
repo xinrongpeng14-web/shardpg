@@ -1,4 +1,4 @@
-/* Control membership construction and evidence validation. These helpers do
+/* Shared control/data membership construction and evidence validation. These helpers do
  * not authenticate peers, perform consensus, or enable the capability gate. */
 #ifndef RAFT_CONTROL_MEMBERSHIP_H
 #define RAFT_CONTROL_MEMBERSHIP_H
@@ -64,6 +64,7 @@ int raft_control_validate_catchup(const RaftMembershipMachine *local,
 struct RaftControlDurableAck
 {
     unsigned char cluster_uuid[16];
+    uint64_t group_id;
     uint64_t group_generation;
     uint64_t leader_term;
     uint64_t config_index;
@@ -96,6 +97,8 @@ int raft_control_ack_update(RaftControlDurableAck *slot,
 typedef struct RaftControlRequestScan
 {
     unsigned char request[16];
+    RaftGroupIdentity identity;
+    uint32_t identity_bound;
     uint64_t previous_index;
     uint64_t origin_index;
     uint64_t final_index;

@@ -1,0 +1,110 @@
+test_add_and_check_do_not_invoke_registration_when_group0_unsupported (test_shardpgctl.CommandTests) ... ok
+test_add_check_does_not_invoke_registration (test_shardpgctl.CommandTests) ... ok
+test_add_mutation_explains_required_membership_protocol (test_shardpgctl.CommandTests) ... ok
+test_add_rejects_legacy_transaction_option (test_shardpgctl.CommandTests) ... ok
+test_check_help_does_not_promise_strict_read_only (test_shardpgctl.CommandTests) ... ok
+test_partial_add_is_reported_as_incomplete_without_registration (test_shardpgctl.CommandTests) ... ok
+test_registered_add_resumes_and_check_remains_observational (test_shardpgctl.CommandTests) ... ok
+test_remove_cannot_bypass_failed_control_group_check (test_shardpgctl.CommandTests) ... ok
+test_remove_completed_endpoint_observation_needs_no_live_target (test_shardpgctl.CommandTests) ... ok
+test_remove_incomplete_or_wrong_endpoint_completion_is_not_success (test_shardpgctl.CommandTests) ... ok
+test_remove_rejects_empty_or_incomplete_precheck (test_shardpgctl.CommandTests) ... ok
+test_remove_requires_precheck_even_for_mutation (test_shardpgctl.CommandTests) ... ok
+test_connection_timeout_is_distinct_from_nested_operation_timeout (test_shardpgctl.NoOverwriteTests) ... ok
+test_empty_existing_data_dir_is_also_refused (test_shardpgctl.NoOverwriteTests) ... ok
+test_existing_data_dir_is_never_initialized (test_shardpgctl.NoOverwriteTests) ... ok
+test_history_initialization_failure_retains_directory_without_starting (test_shardpgctl.NoOverwriteTests) ... 将在本机新建 /tmp/tmpw0wr_6ay/new-data 并初始化节点 47@node47:5467；不会覆盖已有目录。
+ok
+test_missing_node_certificate_is_explicit_preflight_failure (test_shardpgctl.NoOverwriteTests) ... ok
+test_new_pgdata_cannot_reuse_genesis_voter_id (test_shardpgctl.NoOverwriteTests) ... ok
+test_node_certificate_rejects_invalid_or_reused_identity (test_shardpgctl.NoOverwriteTests) ... ok
+test_passwordless_coordinator_rejected_before_data_dir_creation (test_shardpgctl.NoOverwriteTests) ... ok
+test_preparation_timeout_profile_rejects_missing_malformed_and_conflicting_values (test_shardpgctl.NoOverwriteTests) ... ok
+test_prepare_checks_auth_without_membership_capability (test_shardpgctl.NoOverwriteTests) ... ok
+test_prepare_exact_repeat_verifies_live_pgdata_without_modifying_it (test_shardpgctl.NoOverwriteTests) ... ok
+test_prepare_existing_unmarked_data_is_preserved (test_shardpgctl.NoOverwriteTests) ... ok
+test_prepare_rejects_insufficient_local_space_before_initdb (test_shardpgctl.NoOverwriteTests) ... ok
+test_prepare_writes_explicit_network_and_never_exposes_password_in_argv (test_shardpgctl.NoOverwriteTests) ... already_prepared: /tmp/tmpe1j9bic1/node47 的节点 47 (node47:5467) 已按相同参数准备并通过本地身份、扩展和配置核对；未修改 PGDATA。
+将在本机新建 /tmp/tmpl_wv378w/brand-new 并初始化节点 3@node3:5434；不会覆盖已有目录。
+ok
+test_psql_password_is_not_placed_on_command_line (test_shardpgctl.NoOverwriteTests) ... ok
+test_absence_is_not_proof_of_nonexecution (test_shardpgctl.OperationStatusCliTests) ... ok
+test_absence_with_rows_is_rejected (test_shardpgctl.OperationStatusCliTests) ... ok
+test_command_does_not_depend_on_mutation_health_preflight (test_shardpgctl.OperationStatusCliTests) ... ok
+test_rejects_changed_identity_or_authorization_claims (test_shardpgctl.OperationStatusCliTests) ... ok
+test_unknown_stage_is_observed_without_retry_or_cleanup (test_shardpgctl.OperationStatusCliTests) ... ok
+test_all_existing_nodes_must_be_healthy_and_agree (test_shardpgctl.PreflightTests) ... 正在读取持久控制组配置与身份；查询可能触发恢复或隔离损坏组，请保留原有文件和服务日志。该预检不会主动修改 pg_raft.peers 或发起成员变更。
+正在读取持久控制组配置与身份；查询可能触发恢复或隔离损坏组，请保留原有文件和服务日志。该预检不会主动修改 pg_raft.peers 或发起成员变更。
+正在读取持久控制组配置与身份；查询可能触发恢复或隔离损坏组，请保留原有文件和服务日志。该预检不会主动修改 pg_raft.peers 或发起成员变更。
+ok
+test_apply_worker_capacity_and_live_process (test_shardpgctl.PreflightTests) ... ok
+test_citus_link_auth_failure_explains_service_credentials (test_shardpgctl.PreflightTests) ... ok
+test_citus_links_check_both_directions_and_explain_ssl_without_credentials (test_shardpgctl.PreflightTests) ... ok
+test_cluster_uuid_mismatch_and_noncanonical_identity_are_rejected (test_shardpgctl.PreflightTests) ... ok
+test_committed_join_missing_from_node_map_is_still_checked (test_shardpgctl.PreflightTests) ... 正在读取持久控制组配置与身份；查询可能触发恢复或隔离损坏组，请保留原有文件和服务日志。该预检不会主动修改 pg_raft.peers 或发起成员变更。
+ok
+test_completed_add_retry_does_not_reserve_another_slot (test_shardpgctl.PreflightTests) ... ok
+test_coordinator_registration_blocks_add_even_without_prepared_or_pending (test_shardpgctl.PreflightTests) ... ok
+test_cross_host_port_reuse_and_endpoint_collision (test_shardpgctl.PreflightTests) ... ok
+test_discovery_order_and_subset_do_not_define_voters (test_shardpgctl.PreflightTests) ... 正在读取持久控制组配置与身份；查询可能触发恢复或隔离损坏组，请保留原有文件和服务日志。该预检不会主动修改 pg_raft.peers 或发起成员变更。
+ok
+test_duplicate_discovery_and_missing_authority_fail_closed (test_shardpgctl.PreflightTests) ... 正在读取持久控制组配置与身份；查询可能触发恢复或隔离损坏组，请保留原有文件和服务日志。该预检不会主动修改 pg_raft.peers 或发起成员变更。
+ok
+test_existing_node_remains_idempotent_after_another_node_added (test_shardpgctl.PreflightTests) ... ok
+test_generic_citus_connection_error_reports_observable_ssl_mismatch (test_shardpgctl.PreflightTests) ... ok
+test_generic_citus_error_does_not_claim_unobserved_cause (test_shardpgctl.PreflightTests) ... ok
+test_group0_capability_missing_never_queries_missing_function (test_shardpgctl.PreflightTests) ... ok
+test_group0_unsupported_or_failed_stops_without_assuming_rollback (test_shardpgctl.PreflightTests) ... ok
+test_group_status_recovery_notice_precedes_even_a_failed_probe (test_shardpgctl.PreflightTests) ... ok
+test_host_and_sql_quoting (test_shardpgctl.PreflightTests) ... ok
+test_inactive_citus_target_is_not_reported_as_joined (test_shardpgctl.PreflightTests) ... ok
+test_malformed_quorum_reply_is_rejected_as_protocol_error (test_shardpgctl.PreflightTests) ... 正在读取持久控制组配置与身份；查询可能触发恢复或隔离损坏组，请保留原有文件和服务日志。该预检不会主动修改 pg_raft.peers 或发起成员变更。
+正在读取持久控制组配置与身份；查询可能触发恢复或隔离损坏组，请保留原有文件和服务日志。该预检不会主动修改 pg_raft.peers 或发起成员变更。
+正在读取持久控制组配置与身份；查询可能触发恢复或隔离损坏组，请保留原有文件和服务日志。该预检不会主动修改 pg_raft.peers 或发起成员变更。
+正在读取持久控制组配置与身份；查询可能触发恢复或隔离损坏组，请保留原有文件和服务日志。该预检不会主动修改 pg_raft.peers 或发起成员变更。
+ok
+test_management_entry_rejects_malformed_or_conflicting_metadata (test_shardpgctl.PreflightTests) ... ok
+test_management_entry_requires_citus_coordinator_role (test_shardpgctl.PreflightTests) ... ok
+test_missing_hook_probe_sql_stops_without_parsing_missing_function (test_shardpgctl.PreflightTests) ... ok
+test_missing_identity_sql_does_not_query_missing_function (test_shardpgctl.PreflightTests) ... ok
+test_missing_or_conflicting_authoritative_identity_is_rejected (test_shardpgctl.PreflightTests) ... 正在读取持久控制组配置与身份；查询可能触发恢复或隔离损坏组，请保留原有文件和服务日志。该预检不会主动修改 pg_raft.peers 或发起成员变更。
+正在读取持久控制组配置与身份；查询可能触发恢复或隔离损坏组，请保留原有文件和服务日志。该预检不会主动修改 pg_raft.peers 或发起成员变更。
+ok
+test_move_cli_parses_exact_host_port_endpoints_including_reused_port (test_shardpgctl.PreflightTests) ... ok
+test_move_precheck_never_passes_empty_or_incomplete_success (test_shardpgctl.PreflightTests) ... ok
+test_new_data_directory_waits_for_joint_transition (test_shardpgctl.PreflightTests) ... 正在读取持久控制组配置与身份；查询可能触发恢复或隔离损坏组，请保留原有文件和服务日志。该预检不会主动修改 pg_raft.peers 或发起成员变更。
+ok
+test_new_node_and_partial_retry (test_shardpgctl.PreflightTests) ... ok
+test_node_identity_preflight_rejects_retired_and_foreign_certificate (test_shardpgctl.PreflightTests) ... ok
+test_partial_registration_reports_voting_role_separately (test_shardpgctl.PreflightTests) ... ok
+test_pending_transactions_block_add_on_coordinator_or_target (test_shardpgctl.PreflightTests) ... ok
+test_preflight_rejects_missing_leader_or_quorum (test_shardpgctl.PreflightTests) ... 正在读取持久控制组配置与身份；查询可能触发恢复或隔离损坏组，请保留原有文件和服务日志。该预检不会主动修改 pg_raft.peers 或发起成员变更。
+正在读取持久控制组配置与身份；查询可能触发恢复或隔离损坏组，请保留原有文件和服务日志。该预检不会主动修改 pg_raft.peers 或发起成员变更。
+ok
+test_quorum_failure_identifies_phase_and_target_without_mutation (test_shardpgctl.PreflightTests) ... 正在读取持久控制组配置与身份；查询可能触发恢复或隔离损坏组，请保留原有文件和服务日志。该预检不会主动修改 pg_raft.peers 或发起成员变更。
+ok
+test_recovery_errors_have_actionable_stage_specific_hints (test_shardpgctl.PreflightTests) ... ok
+test_registered_node_still_requires_safe_protocol (test_shardpgctl.PreflightTests) ... ok
+test_registered_target_can_be_control_group_leader (test_shardpgctl.PreflightTests) ... 正在读取持久控制组配置与身份；查询可能触发恢复或隔离损坏组，请保留原有文件和服务日志。该预检不会主动修改 pg_raft.peers 或发起成员变更。
+ok
+test_service_credentials_are_separate_from_client_credentials (test_shardpgctl.PreflightTests) ... ok
+test_service_probe_missing_or_identity_mismatch_cannot_pass (test_shardpgctl.PreflightTests) ... ok
+test_target_requires_spare_raft_group_slot (test_shardpgctl.PreflightTests) ... ok
+test_unloaded_citus_hook_is_rejected (test_shardpgctl.PreflightTests) ... ok
+test_unrecognized_service_error_does_not_echo_credentials (test_shardpgctl.PreflightTests) ... ok
+test_version_and_protocol_mismatch_give_specific_error (test_shardpgctl.PreflightTests) ... ok
+test_changed_operation_reply_cannot_finish (test_shardpgctl.StagedReplicaCliTests) ... ok
+test_completed_history_finishes_any_original_stage_without_extra_request (test_shardpgctl.StagedReplicaCliTests) ... ok
+test_missing_cleanup_evidence_is_unknown (test_shardpgctl.StagedReplicaCliTests) ... ok
+test_pending_is_not_completion_and_preserves_single_statement (test_shardpgctl.StagedReplicaCliTests) ... ok
+test_source_retained_after_switch_and_no_automatic_cleanup (test_shardpgctl.StagedReplicaCliTests) ... ok
+test_unknown_response_retries_original_stage_only (test_shardpgctl.StagedReplicaCliTests) ... ok
+
+----------------------------------------------------------------------
+Ran 81 tests in 5.252s
+
+OK
+节点实例已初始化并启动；请配置各节点访问该实例及 TSO 的认证。接下来从管理机运行 add-node --check，再执行 add-node。
+Citus 会同步角色定义；请确保 --password-file 与协调者 postgres 角色密码相容，且服务进程的 PGPASSFILE 可用。
+注意：initdb 不会验证共享库补丁或协议 ABI；须先部署与现有节点一致的完整安装产物。
+初始化前本机父目录可用 11481808896 字节、11927317 个 inode；这不保证容纳后续迁入分片。

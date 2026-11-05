@@ -1,0 +1,87 @@
+"""Verify background delivery to a removed data member, preserving its nonvoting state and old committed prefix across restart. No business migration or cleanup claim."""
+import hashlib,json,pathlib,socket,subprocess,time,struct
+import psycopg2
+root=pathlib.Path('/work/scale-e2e-v8');pg='/work/pg-install/bin';source=pathlib.Path('/work/pg-raft-src-r68-removed-delivery')
+assert socket.gethostname()=='118ac2a4668c' and (root/'DISPOSABLE-SCALE-FIXTURE').read_text()=='SHARDPG DISPOSABLE SCALE TEST ONLY\n'
+prior=json.loads((root/'evidence/data-membership-r66-r2/result.json').read_text());assert prior['passed']
+assert json.loads((root/'evidence/upgrade-local-origin-r67-r2/result.json').read_text())['passed']
+failure=json.loads((root/'evidence/data-membership-post-restart-r66/result.json').read_text());assert 'did not converge' in failure['error']
+out=root/'evidence/upgrade-removed-delivery-r68';out.mkdir(exist_ok=False);ports={1:18732,2:18733,3:18734,47:18747,49:18749,51:18751,57:18757};admitted=[1,2,3,49,51,57];stopped=set()
+r={'scope':__doc__,'previous_requests':prior['requests'],'steps':[],'source_hashes':{},'prepared_before':{},'transient':[]}
+def save():(out/'result.json').write_text(json.dumps(r,indent=2,default=str))
+def sql(n,query,args=(),auto=True):
+ c=psycopg2.connect(host='127.0.0.1',port=ports[n],user='postgres',dbname='postgres',passfile=str(root/('node47.pgpass' if n==47 else 'pgpass')),connect_timeout=10,options='-c statement_timeout=90000 -c lock_timeout=2000',application_name='r68-upgrade');c.autocommit=auto
+ try:
+  with c.cursor() as q:
+   if args:q.execute(query,args)
+   else:q.execute(query)
+   return q.fetchall() if q.description else None
+ finally:c.close()
+def run(args,label,postgres=False):
+ p=subprocess.run((['runuser','-u','postgres','--'] if postgres else [])+args,capture_output=True,text=True,timeout=180);(out/(label+'.log')).write_text(p.stdout+p.stderr);r['steps'].append({'label':label,'code':p.returncode});save();assert p.returncode==0,label
+
+def ctl(n,action):
+ run(['env','PGPASSFILE='+str(root/('node47.pgpass' if n==47 else 'pgpass')),pg+'/pg_ctl','-D',str(root/f'node{n}'),'-w','-t','60']+(['-m','fast','stop'] if action=='stop' else ['-l',str(root/f'node{n}/server.log'),'start']),str(len(r['steps']))+'-'+action+'-'+str(n),True)
+ if action=='stop':stopped.add(n)
+ else:stopped.discard(n)
+
+def entries(path):
+ b=path.read_bytes();o=64;es={};commit=0
+ assert struct.unpack_from('<I',b,8)[0]==4
+ while o<len(b):
+  magic,kind,seq,idx,term,n,flags,crc=struct.unpack_from('<IIQQQIII',b,o);assert magic==0x314c4452 and o+44+n<=len(b)
+  data=b[o+44:o+44+n];o+=44+n
+  if kind==1:es[idx]=(term,hashlib.sha256(data).hexdigest())
+  elif kind==2:es={k:v for k,v in es.items() if k<=idx}
+  elif kind==3:commit=idx
+  elif kind==4:raise AssertionError('unexpected physical snapshot')
+ return es,commit
+
+def converge(label):
+ deadline=time.monotonic()+360;stable=0
+ while True:
+  good=False
+  try:
+   m={str(n)+':'+str(g):sql(n,'SELECT partdist.pg_raft_membership_status(%s)',(g,))[0][0] for n in admitted for g in [0]+({2:[102010,102012],3:[102011,102012,102013]}.get(n,[]))}
+   route={n:sql(n,'SELECT primary_node,primary_term FROM partdist.partition_map WHERE partition_id=102012') for n in (1,2,3)}
+   good=all(v and v['role'] in ('leader','follower') and v['last_log_index']==v['journal_commit_index']==v['last_applied'] for v in m.values())
+   if good:
+    a,b=m['2:102012'],m['3:102012'];good=a['role']=='follower' and not a['local_voter'] and a['config_index']==76 and b['role']=='leader' and b['local_voter'] and b['config_index']==76 and b['current_term']>27 and a['current_term']==b['current_term'] and a['journal_commit_index']==b['journal_commit_index'] and all(x==[(3,b['current_term'])] for x in route.values()) and sum(m[str(n)+':0']['role']=='leader' for n in admitted)==1
+   r[label]={'memberships':m,'route':route};save()
+  except psycopg2.Error as e:
+   r['transient'].append({'phase':label,'code':e.pgcode,'message':str(e)[:800]});save()
+  if good:
+   if not stable:stable=time.monotonic()
+   if time.monotonic()-stable>=20:return
+  else:stable=0
+  assert time.monotonic()<deadline,'cluster did not converge: '+label;time.sleep(3)
+try:
+ for name in ('src/raft_consensus.c','include/raft_replica_delivery.h','Makefile'):
+  b=(pathlib.Path('/source/pg-raft-src')/name).read_bytes();assert b==(source/name).read_bytes();r['source_hashes'][name]=hashlib.sha256(b).hexdigest()
+ already_stopped=all(not (root/f'node{n}/postmaster.pid').exists() for n in ports)
+ if already_stopped:
+  q=json.loads((root/'evidence/quiesce-r68/result.json').read_text());assert q['passed'] and all(not x for x in q['prepared'].values());r['prepared_before']=q['prepared'];stopped.update(ports)
+ else:
+  for n in ports:
+   r['prepared_before'][n]=sql(n,'SELECT gid FROM pg_prepared_xacts',auto=False);assert not r['prepared_before'][n]
+  for n in ports:ctl(n,'stop')
+ r['before_prefix']={n:entries(root/f'node{n}/pg_raft_durable_log.102012') for n in (2,3)}
+ save()
+ run(['make','-C',str(source),'install','PG_CONFIG='+pg+'/pg_config'],'install')
+ for n in ports:ctl(n,'start')
+ converge('first_recovery')
+ r['first_removed_delivery']=r['first_recovery']['memberships']['2:102012'];assert r['first_removed_delivery']['journal_commit_index']>87
+ save();ctl(2,'stop');ctl(3,'stop');ctl(3,'start')
+ time.sleep(8);ctl(2,'start');converge('removed_source_returns')
+ r['vacu_prepared']={n:sql(n,"SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",auto=False)[0] for n in ports};assert all(x==('on',0) for x in r['vacu_prepared'].values())
+ r['request_status']={n:{k:sql(n,'SELECT partdist.pg_raft_group_membership_request_status(102012,%s::uuid)',(prior['requests'][k],))[0][0] for k in ('promote','remove')} for n in (2,3)};assert all(v['state']=='final_committed' for x in r['request_status'].values() for v in x.values())
+ for n in (2,3):
+  after,ci=entries(root/f'node{n}/pg_raft_durable_log.102012');before,cb=r['before_prefix'][n];assert ci>=cb and all(after[k]==v for k,v in before.items() if k<=cb)
+ r['committed_prefix_preserved']=True
+ r['passed']=True;save();print(json.dumps({'passed':True,'evidence':str(out)}))
+except BaseException as e:
+ r['error']=repr(e);save()
+ for n in ports:(out/f'failure-node{n}.log').write_bytes((root/f'node{n}/server.log').read_bytes()[-180000:])
+ raise
+finally:
+ for n in list(stopped):ctl(n,'start')

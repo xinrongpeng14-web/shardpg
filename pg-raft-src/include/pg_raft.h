@@ -6,6 +6,11 @@
 #define PG_RAFT_DURABLE_LOG_LOCK_PARTITIONS 128
 
 #include "postgres.h"
+#ifdef SHARDPG_FAULT_TESTING
+extern bool pg_raft_test_retirement_exit_after_sync;
+extern int pg_raft_test_learner_admission_fault;
+extern bool pg_raft_test_transfer_drop_campaign_reply;
+#endif
 /* Must be called outside spinlocks; serializes the node-wide history file. */
 extern bool pg_raft_history_check(int64 group_id, bool new_group, bool hardstate_exists);
 /* Caller must prove a committed allocation and durable nonvoting RLI STAGING
@@ -65,6 +70,7 @@ pg_raft_spi_end(bool must_finish)
 #define PG_RAFT_OP_NOOP              "OP_NOOP"
 /* ★ P7-N102：只改某分区登记的从副本集（副本迁移用）；payload = {"partition_id":P,"primary_term":T,"secondary_nodes":[...]} */
 #define PG_RAFT_OP_PARTITION_SECONDARIES "OP_PARTITION_SECONDARIES"
+#define PG_RAFT_OP_TABLE_ACTIVATE "OP_TABLE_ACTIVATE"
 /* ★ P7-N112：删分区登记（删表清理用）；payload = {"partition_ids":[P, ...]}。
  * 登记是经控制面日志写进各节点 partition_map 的，删也必须走日志：原来各节点直接 DELETE，
  * 之后有节点装快照、重放日志时这些行会被写回来。 */
@@ -110,6 +116,12 @@ extern bool pg_raft_consensus_apply_pending(void);
 extern void pg_raft_consensus_apply_all_data(void);
 /* prepare 接线：PartWALFlush 经 rendezvous "partdist_partwal_replicate_hook" 调用 */
 extern void pg_raft_partwal_replicate(Oid partition_id);
+extern bool pg_raft_partwal_maintenance_ready(Oid partition_id);
+extern void pg_raft_partwal_prepare_capture(void);
+extern int pg_raft_partwal_handover_status(Oid partition_id, const char *payload, uint32 length);
+extern void pg_raft_partwal_capture(Oid partition_id, uint64 plsn, uint64 orig_lsn,
+                                    uint8 rmid, uint8 info, uint8 flags,
+                                    uint64 gxid, const char *bytes, uint32 len);
 
 /* 后台追平通道（计划文档 §12.4 #5）：TopologyMonitor 经 libpq 自连触发 */
 extern int  pg_raft_catchup_interval_ms;
@@ -117,8 +129,12 @@ extern int  pg_raft_catchup_interval_ms;
 extern int  pg_raft_compact_threshold;
 extern bool pg_raft_any_group_leader_local(void);
 extern bool pg_raft_catchup_wanted_local(void);   /* P7-N115：leader 组，或有待看结局的 prepared 事务 */
+/* Scheduling hint only. Never use these shared cursors as an ACK, a recovery
+ * proof, or permission to advance application. The SQL applier validates disk. */
+extern bool pg_raft_control_apply_position_hint(int64 *committed, int64 *applied);
 extern bool pg_raft_data_group_role(int64 group_id, bool *is_leader, int64 *term,
                                     TimestampTz *leader_seen_at);
+extern bool pg_raft_data_group_service_ready(int64 group_id, int64 *term);
 
 /* DTX-2PC（DTX_2PC_DESIGN.md §9.3）：master 侧驱动 + 参与者自治登记 */
 extern bool pg_raft_dtx_2pc_enabled;
@@ -126,6 +142,7 @@ extern int  pg_raft_dtx_recover_interval_ms;
 extern int  pg_raft_dtx_recover_timeout_ms;
 extern int  pg_raft_promote_catchup_slice_ms;
 extern int  pg_raft_promote_catchup_deadline_ms;
+extern int  pg_raft_replica_verification_timeout_ms;
 extern void pg_raft_dtx_install_hooks(void);
 extern bool pg_raft_dtx_note_participant(int64 dtxid, const char *gid,
                                          const int64 *gsids, int ngsids);

@@ -1,0 +1,1517 @@
+5 03:21:30.302 UTC [1100387] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:21:44.244 UTC [1100446] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:21:44.245 UTC [1100446] LOG:  could not send data to client: Broken pipe
+2026-11-05 03:21:44.245 UTC [1100446] FATAL:  connection to client lost
+2026-11-05 03:21:50.546 UTC [1100433] LOG:  pg_raft: group 102012 批量收 2 条用了 12201 ms（落下 2 条；identity=235 items=6339 finish=2720 ms）
+2026-11-05 03:21:50.546 UTC [1100433] STATEMENT:  SELECT partdist.pg_raft_append_entries_batch(135::bigint, 3, 1358::bigint, 135::bigint, 1359::bigint, 102012::bigint, ARRAY[1359,1360]::bigint[], 135::bigint, ARRAY['{"partition_lsn":1203,"orig_lsn":"0/0","rmid":1,"info":2,"flags":8,"gxid":0,"nbytes":32}','{"partition_lsn":1204,"orig_lsn":"0/0","rmid":1,"info":2,"flags":8,"gxid":0,"nbytes":48}']::text[], ARRAY['0d400200000000007c8e01000000000000000000000000000200000000000000','06400200000000007c8e010000000000000000000000000002000000020000007c8e0100000000007d8e010000000000']::text[])
+2026-11-05 03:22:13.545 UTC [1088836] ERROR:  canceling statement due to statement timeout
+2026-11-05 03:22:13.545 UTC [1088836] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-05 03:22:54.974 UTC [1088836] ERROR:  canceling statement due to statement timeout
+2026-11-05 03:22:54.974 UTC [1088836] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-05 03:22:56.581 UTC [1088819] WARNING:  pg_raft: 共识 tick 耗时 21007 ms（选举超时 30000 ms）：最慢的组 0 占 21007 ms，合并心跳往返 0 ms；期间本节点作为 leader 的各组心跳断档，follower 可能超时改选（P7-N17：同步 RPC 被慢 peer 拖住 / CPU 饱和）
+2026-11-05 03:23:00.801 UTC [1100667] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:23:00.802 UTC [1100667] LOG:  could not send data to client: Broken pipe
+2026-11-05 03:23:00.802 UTC [1100667] FATAL:  connection to client lost
+2026-11-05 03:23:15.973 UTC [1100732] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:23:26.770 UTC [1100732] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:23:28.543 UTC [1100752] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:23:31.834 UTC [1100736] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:23:35.335 UTC [1100765] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:23:36.347 UTC [1100783] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:23:43.578 UTC [1100763] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:24:00.466 UTC [1100846] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:24:18.000 UTC [1100939] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:24:18.810 UTC [1100954] LOG:  pg_raft: group 102012 批量收 2 条用了 2948 ms（落下 0 条；identity=922 items=485 finish=0 ms）
+2026-11-05 03:24:18.810 UTC [1100954] STATEMENT:  SELECT partdist.pg_raft_append_entries_batch(135::bigint, 3, 1361::bigint, 135::bigint, 1361::bigint, 102012::bigint, ARRAY[1362,1363]::bigint[], 135::bigint, ARRAY['{"partition_lsn":1206,"orig_lsn":"0/0","rmid":1,"info":2,"flags":8,"gxid":0,"nbytes":48}','{"partition_lsn":1207,"orig_lsn":"0/0","rmid":1,"info":0,"flags":2,"gxid":562949953556271,"nbytes":24}']::text[], ARRAY['07400200000000007c8e010000000000000000000000000002000000020000007c8e0100000000007d8e010000000000','52164000000000005516400000000000000000000c000000']::text[])
+2026-11-05 03:24:23.870 UTC [1100736] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:24:28.545 UTC [1100972] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:24:28.883 UTC [1100954] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:24:34.344 UTC [1088812] LOG:  checkpoint starting: time
+2026-11-05 03:24:38.307 UTC [1088812] LOG:  checkpoint complete: wrote 20 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=3.494 s, sync=0.240 s, total=3.964 s; sync files=12, longest=0.213 s, average=0.020 s; distance=88 kB, estimate=88 kB; lsn=0/351280B0, redo lsn=0/35128078
+2026-11-05 03:24:41.258 UTC [1100994] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:24:59.503 UTC [1101144] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:25:00.219 UTC [1101112] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:25:11.827 UTC [1101168] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:25:15.830 UTC [1101125] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:25:18.532 UTC [1101197] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:25:25.843 UTC [1101212] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:25:31.492 UTC [1099982] LOG:  pg_raft: group 102013 SQL 日志按 journal 对账 1473..1503，补入或修正 16 条
+2026-11-05 03:25:31.492 UTC [1099982] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:25:37.841 UTC [1101273] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:25:46.525 UTC [1101319] ERROR:  canceling statement due to lock timeout
+2026-11-05 03:25:46.525 UTC [1101319] STATEMENT:  SELECT partdist.pg_raft_append_entries_batch(135::bigint, 3, 1361::bigint, 135::bigint, 1364::bigint, 102012::bigint, ARRAY[1362,1363,1364]::bigint[], 135::bigint, ARRAY['{"partition_lsn":1206,"orig_lsn":"0/0","rmid":1,"info":2,"flags":8,"gxid":0,"nbytes":48}','{"partition_lsn":1207,"orig_lsn":"0/0","rmid":1,"info":0,"flags":2,"gxid":562949953556271,"nbytes":24}','{"partition_lsn":1208,"orig_lsn":"0/0","rmid":1,"info":2,"flags":8,"gxid":0,"nbytes":48}']::text[], ARRAY['07400200000000007c8e010000000000000000000000000002000000020000007c8e0100000000007d8e010000000000','52164000000000005516400000000000000000000c000000','0a400200000000007c8e010000000000000000000000000002000000020000007c8e0100000000007d8e010000000000']::text[])
+2026-11-05 03:25:49.470 UTC [1101325] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:25:51.858 UTC [1101358] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:25:52.813 UTC [1101319] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:26:01.018 UTC [1101384] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:26:09.241 UTC [1101432] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:26:13.270 UTC [1101358] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:26:15.086 UTC [1101444] LOG:  pg_raft: group 102012 批量收 2 条用了 5521 ms（落下 2 条；identity=29 items=2465 finish=759 ms）
+2026-11-05 03:26:15.086 UTC [1101444] STATEMENT:  SELECT partdist.pg_raft_append_entries_batch(135::bigint, 3, 1362::bigint, 135::bigint, 1364::bigint, 102012::bigint, ARRAY[1363,1364]::bigint[], 135::bigint, ARRAY['{"partition_lsn":1207,"orig_lsn":"0/0","rmid":1,"info":0,"flags":2,"gxid":562949953556271,"nbytes":24}','{"partition_lsn":1208,"orig_lsn":"0/0","rmid":1,"info":2,"flags":8,"gxid":0,"nbytes":48}']::text[], ARRAY['52164000000000005516400000000000000000000c000000','0a400200000000007c8e010000000000000000000000000002000000020000007c8e0100000000007d8e010000000000']::text[])
+2026-11-05 03:26:15.729 UTC [1101444] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:26:29.718 UTC [1101358] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:26:30.726 UTC [1101518] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:26:31.824 UTC [1101536] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:26:45.834 UTC [1099982] LOG:  pg_raft: group 102012 SQL 日志按 journal 对账 1345..1365，补入或修正 15 条
+2026-11-05 03:26:45.834 UTC [1099982] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:26:59.336 UTC [1101679] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:26:59.498 UTC [1101632] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:26:59.883 UTC [1101637] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:27:12.010 UTC [1101722] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:27:18.028 UTC [1088809] LOG:  received fast shutdown request
+2026-11-05 03:27:18.032 UTC [1088809] LOG:  aborting any active transactions
+2026-11-05 03:27:18.032 UTC [1101761] FATAL:  terminating connection due to administrator command
+2026-11-05 03:27:18.033 UTC [1099958] FATAL:  terminating connection due to administrator command
+2026-11-05 03:27:18.035 UTC [1101762] FATAL:  terminating connection due to administrator command
+2026-11-05 03:27:18.035 UTC [1099939] FATAL:  terminating connection due to administrator command
+2026-11-05 03:27:18.035 UTC [1100071] FATAL:  terminating connection due to administrator command
+2026-11-05 03:27:18.037 UTC [1095071] FATAL:  terminating connection due to administrator command
+2026-11-05 03:27:18.040 UTC [1088836] FATAL:  terminating connection due to administrator command
+2026-11-05 03:27:18.046 UTC [1101691] FATAL:  terminating connection due to administrator command
+2026-11-05 03:27:18.046 UTC [1099957] FATAL:  terminating connection due to administrator command
+2026-11-05 03:27:18.047 UTC [1101006] FATAL:  terminating connection due to administrator command
+2026-11-05 03:27:18.058 UTC [1093133] FATAL:  terminating connection due to administrator command
+2026-11-05 03:27:18.063 UTC [1088819] FATAL:  terminating background worker "pg_raft" due to administrator command
+2026-11-05 03:27:18.066 UTC [1088818] FATAL:  terminating background worker "pg_raft" due to administrator command
+2026-11-05 03:27:18.068 UTC [1088832] FATAL:  terminating connection due to administrator command
+2026-11-05 03:27:18.070 UTC [1089824] FATAL:  terminating connection due to administrator command
+2026-11-05 03:27:18.075 UTC [1099982] FATAL:  terminating connection due to administrator command
+2026-11-05 03:27:18.075 UTC [1099982] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:27:18.080 UTC [1088817] FATAL:  terminating background worker "pg_raft apply" due to administrator command
+2026-11-05 03:27:18.466 UTC [1088823] FATAL:  terminating background worker "pg_partdist asynchronous commit" due to administrator command
+2026-11-05 03:27:18.466 UTC [1088823] CONTEXT:  PL/pgSQL function dtx_dispatch() line 9 at FOR over SELECT rows
+	SQL statement "SELECT partdist.dtx_dispatch()"
+2026-11-05 03:27:18.473 UTC [1101679] FATAL:  terminating connection due to administrator command
+2026-11-05 03:27:18.473 UTC [1101679] STATEMENT:  SELECT partdist.pg_raft_heartbeat_multi(1, '0 389 892 389 892')
+2026-11-05 03:27:18.502 UTC [1088809] LOG:  background worker "logical replication launcher" (PID 1088824) exited with exit code 1
+2026-11-05 03:27:18.522 UTC [1088809] LOG:  background worker "pg_raft" (PID 1088818) exited with exit code 1
+2026-11-05 03:27:18.529 UTC [1101689] FATAL:  terminating connection due to administrator command
+2026-11-05 03:27:18.529 UTC [1101689] STATEMENT:  SELECT partdist.pg_raft_heartbeat_multi(51, '102013 149 1503 149 1503')
+2026-11-05 03:27:18.532 UTC [1088809] LOG:  background worker "pg_raft apply" (PID 1088817) exited with exit code 1
+2026-11-05 03:27:18.549 UTC [1088809] LOG:  background worker "pg_raft" (PID 1088819) exited with exit code 1
+2026-11-05 03:27:18.586 UTC [1101798] LOG:  PID 1101006 in cancel request did not match any process
+2026-11-05 03:27:18.716 UTC [1101797] LOG:  PID 1099957 in cancel request did not match any process
+2026-11-05 03:27:18.987 UTC [1088809] LOG:  background worker "pg_partdist asynchronous commit" (PID 1088823) exited with exit code 1
+2026-11-05 03:27:19.030 UTC [1088812] LOG:  shutting down
+2026-11-05 03:27:19.035 UTC [1088812] LOG:  checkpoint starting: shutdown immediate
+2026-11-05 03:27:19.086 UTC [1101802] LOG:  PID 1099939 in cancel request did not match any process
+2026-11-05 03:27:19.327 UTC [1088812] LOG:  checkpoint complete: wrote 13 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.015 s, sync=0.260 s, total=0.298 s; sync files=10, longest=0.131 s, average=0.026 s; distance=37 kB, estimate=83 kB; lsn=0/35131618, redo lsn=0/35131618
+2026-11-05 03:27:19.501 UTC [1101803] FATAL:  the database system is shutting down
+2026-11-05 03:27:19.814 UTC [1088809] LOG:  database system is shut down
+2026-11-05 03:27:35.469 UTC [1101986] LOG:  There is no designated Main database.
+2026-11-05 03:27:36.023 UTC [1101986] LOG:  starting PostgreSQL 16.14 on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0, 64-bit
+2026-11-05 03:27:36.023 UTC [1101986] LOG:  listening on IPv4 address "127.0.0.1", port 18747
+2026-11-05 03:27:36.029 UTC [1101986] LOG:  listening on Unix socket "/tmp/.s.PGSQL.18747"
+2026-11-05 03:27:36.080 UTC [1101993] LOG:  database system was shut down at 2026-11-05 03:27:19 UTC
+2026-11-05 03:27:36.297 UTC [1101986] LOG:  database system is ready to accept connections
+2026-11-05 03:27:36.305 UTC [1102001] LOG:  pg_partdist replay launcher 启动（池上限 1 worker）
+2026-11-05 03:27:36.306 UTC [1102000] WARNING:  ParWAL recovery for shard 17915 requires its retained fileset; checkpoint alone has no database identity
+2026-11-05 03:27:36.314 UTC [1102000] WARNING:  ParWAL recovery for shard 17903 requires its retained fileset; checkpoint alone has no database identity
+2026-11-05 03:27:36.319 UTC [1102005] LOG:  pg_partdist replay worker 启动 (pid 1102005)
+2026-11-05 03:27:36.321 UTC [1102000] LOG:  pg_partdist: crash recovery complete, synchronous write path now active
+2026-11-05 03:27:36.506 UTC [1101998] LOG:  pg_raft: topology monitor started (node_id=47, raft=on)
+2026-11-05 03:27:36.522 UTC [1101997] LOG:  pg_raft: maintenance worker started (node_id=47)
+2026-11-05 03:27:36.529 UTC [1101996] LOG:  pg_raft: apply worker started (node_id=47)
+2026-11-05 03:27:36.571 UTC [1102006] LOG:  starting maintenance daemon on database 5 user 10
+2026-11-05 03:27:36.571 UTC [1102006] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 03:27:38.026 UTC [1102002] LOG:  pg_raft: 创建 Raft 组 102012（槽位 1）
+2026-11-05 03:27:38.026 UTC [1102002] CONTEXT:  PL/pgSQL function dtx_dispatch() line 9 at FOR over SELECT rows
+	SQL statement "SELECT partdist.dtx_dispatch()"
+2026-11-05 03:27:38.078 UTC [1102006] WARNING:  transaction recovery cannot connect to 127.0.0.1:18734
+2026-11-05 03:27:38.078 UTC [1102006] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 03:27:38.080 UTC [1102006] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 03:27:38.080 UTC [1102006] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 03:27:38.085 UTC [1102006] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 03:27:38.085 UTC [1102006] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 03:27:38.374 UTC [1101998] LOG:  pg_raft: data group 102012 election awaits local node in the verified voter set (local identity=2 control_ready=1 control_failed=0 log_restored=0 data_admitted=0 membership_replayed=0)
+2026-11-05 03:27:38.404 UTC [1102002] LOG:  pg_raft: 创建 Raft 组 102013（槽位 2）
+2026-11-05 03:27:38.404 UTC [1102002] CONTEXT:  PL/pgSQL function dtx_dispatch() line 9 at FOR over SELECT rows
+	SQL statement "SELECT partdist.dtx_dispatch()"
+2026-11-05 03:27:39.307 UTC [1102017] ERROR:  canceling statement due to lock timeout
+2026-11-05 03:27:39.307 UTC [1102017] STATEMENT:  SELECT partdist.pg_raft_restore_local_replicas()
+2026-11-05 03:27:40.319 UTC [1102006] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 03:27:40.319 UTC [1102006] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 03:27:40.326 UTC [1102006] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 03:27:40.326 UTC [1102006] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 03:27:53.497 UTC [1102002] LOG:  VACU asynchronous decision delivery awaits retry (SQLSTATE 55P03): canceling statement due to lock timeout
+2026-11-05 03:27:55.534 UTC [1102002] LOG:  VACU asynchronous decision delivery awaits retry (SQLSTATE 55P03): canceling statement due to lock timeout
+2026-11-05 03:27:57.576 UTC [1102002] LOG:  VACU asynchronous decision delivery awaits retry (SQLSTATE 55P03): canceling statement due to lock timeout
+2026-11-05 03:27:59.759 UTC [1102002] LOG:  VACU asynchronous decision delivery awaits retry (SQLSTATE 55P03): canceling statement due to lock timeout
+2026-11-05 03:28:07.965 UTC [1102120] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:28:23.062 UTC [1102178] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:28:27.035 UTC [1102189] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:28:52.275 UTC [1102269] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:28:55.350 UTC [1102016] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=128 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-05 03:28:55.350 UTC [1102016] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:28:55.352 UTC [1102016] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-05 03:28:55.352 UTC [1102016] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-05 03:28:55.352 UTC [1102016] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:28:58.236 UTC [1102302] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:29:13.301 UTC [1102090] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:29:13.726 UTC [1102016] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=127 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-05 03:29:13.726 UTC [1102016] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:29:13.727 UTC [1102016] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-05 03:29:13.727 UTC [1102016] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-05 03:29:13.727 UTC [1102016] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:29:21.037 UTC [1102397] ERROR:  canceling statement due to lock timeout
+2026-11-05 03:29:21.037 UTC [1102397] STATEMENT:  SELECT partdist.pg_raft_append_entries(136::bigint, 51, 1366::bigint, 136::bigint, 1366::bigint, NULL, NULL, NULL, NULL, 102012::bigint, NULL)
+2026-11-05 03:29:21.331 UTC [1102397] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:29:22.025 UTC [1102385] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:29:26.993 UTC [1102151] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:30:00.218 UTC [1102500] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:30:22.251 UTC [1102628] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:30:35.010 UTC [1102655] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:30:51.815 UTC [1102745] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:30:54.346 UTC [1102016] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 865..896，补入或修正 4 条
+2026-11-05 03:30:54.346 UTC [1102016] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:30:55.831 UTC [1102016] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=51 primary_term=136 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-05 03:30:55.831 UTC [1102016] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:30:55.832 UTC [1102016] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 51 at 0/0
+2026-11-05 03:30:55.832 UTC [1102016] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 51, '0/0'::pg_lsn)"
+2026-11-05 03:30:55.832 UTC [1102016] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:30:55.840 UTC [1102016] LOG:  pg_raft: 路由层已切换 shard 102012 -> node 51 (pg_dist_placement)
+2026-11-05 03:30:55.840 UTC [1102016] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:31:08.054 UTC [1102794] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:31:19.050 UTC [1102857] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:31:54.975 UTC [1102016] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=51 primary_term=150 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-05 03:31:54.975 UTC [1102016] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:31:54.975 UTC [1102016] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 51 at 0/0
+2026-11-05 03:31:54.975 UTC [1102016] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 51, '0/0'::pg_lsn)"
+2026-11-05 03:31:54.975 UTC [1102016] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:32:04.808 UTC [1103049] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:32:28.568 UTC [1103149] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:32:32.529 UTC [1103141] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:32:36.302 UTC [1101991] LOG:  checkpoint starting: time
+2026-11-05 03:32:41.830 UTC [1101991] LOG:  checkpoint complete: wrote 24 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=4.242 s, sync=1.051 s, total=5.529 s; sync files=20, longest=0.478 s, average=0.053 s; distance=46 kB, estimate=46 kB; lsn=0/3513CEF0, redo lsn=0/3513CEB8
+2026-11-05 03:32:55.831 UTC [1103251] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:33:01.993 UTC [1103258] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:33:18.989 UTC [1103349] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:33:21.749 UTC [1103319] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:33:34.395 UTC [1103421] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:33:50.278 UTC [1103432] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:33:56.553 UTC [1103517] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:34:06.492 UTC [1102016] LOG:  pg_raft: group 102012 SQL 日志按 journal 对账 1345..1367，补入或修正 2 条
+2026-11-05 03:34:06.492 UTC [1102016] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:34:13.227 UTC [1103605] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:34:13.316 UTC [1103577] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:34:29.740 UTC [1103684] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:34:34.804 UTC [1103262] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:34:35.508 UTC [1103682] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:34:41.254 UTC [1102005] LOG:  pg_partdist replay: 认领 shard 27042，游标从 1180 起（配对起效游标 788；惰性：待触发）
+2026-11-05 03:34:42.562 UTC [1102005] LOG:  shard replay: shard 27042 @plsn 1210 已应用 FILESET_UPDATE（4 个成员）
+2026-11-05 03:34:42.832 UTC [1102005] LOG:  pg_partdist replay: shard 27042 追平至 1210
+2026-11-05 03:34:54.331 UTC [1103770] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:34:54.890 UTC [1102016] LOG:  pg_raft: group 102013 SQL 日志按 journal 对账 1473..1504，补入或修正 1 条
+2026-11-05 03:34:54.890 UTC [1102016] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:35:01.081 UTC [1102016] LOG:  pg_raft: group 102013 SQL 日志按 journal 对账 1505..1505，补入或修正 1 条
+2026-11-05 03:35:01.081 UTC [1102016] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:35:04.480 UTC [1103801] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:35:05.295 UTC [1103805] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:35:14.493 UTC [1103900] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:35:22.225 UTC [1103801] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:35:22.366 UTC [1103942] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:35:22.389 UTC [1102016] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..897，补入或修正 1 条
+2026-11-05 03:35:22.389 UTC [1102016] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:35:24.301 UTC [1103954] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:35:33.333 UTC [1103988] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:35:51.255 UTC [1104047] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:35:57.499 UTC [1104109] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:36:00.489 UTC [1104102] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:36:16.556 UTC [1104175] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:36:19.733 UTC [1104092] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:36:20.985 UTC [1104182] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:36:22.259 UTC [1104209] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:36:34.976 UTC [1104274] ERROR:  canceling statement due to lock timeout
+2026-11-05 03:36:34.976 UTC [1104274] STATEMENT:  SELECT partdist.pg_raft_append_entries(150::bigint, 51, 1505::bigint, 150::bigint, 1505::bigint, NULL, NULL, NULL, NULL, 102013::bigint, NULL)
+2026-11-05 03:36:35.224 UTC [1104274] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:36:40.302 UTC [1103235] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:36:42.030 UTC [1102016] LOG:  pg_raft: apply partition primary partition=102012 old_primary=51 new_primary=3 primary_term=137 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-05 03:36:42.030 UTC [1102016] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:36:42.030 UTC [1102016] LOG:  pg_partdist: primary switch notified for partition 102012: 51 -> 3 at 0/0
+2026-11-05 03:36:42.030 UTC [1102016] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 51, 3, '0/0'::pg_lsn)"
+2026-11-05 03:36:42.030 UTC [1102016] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:36:42.081 UTC [1102016] LOG:  pg_raft: 路由层已切换 shard 102012 -> node 3 (pg_dist_placement)
+2026-11-05 03:36:42.081 UTC [1102016] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:36:47.965 UTC [1104300] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:36:54.320 UTC [1103801] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:36:54.549 UTC [1104369] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:36:59.370 UTC [1103078] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:37:01.312 UTC [1104092] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:37:01.493 UTC [1102016] ERROR:  canceling statement due to lock timeout
+2026-11-05 03:37:01.493 UTC [1102016] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:37:02.077 UTC [1104344] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:37:03.969 UTC [1104447] ERROR:  canceling statement due to lock timeout
+2026-11-05 03:37:03.969 UTC [1104447] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:37:05.550 UTC [1104428] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:37:14.215 UTC [1103801] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:37:14.550 UTC [1104478] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:37:17.852 UTC [1104092] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:37:24.215 UTC [1104526] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:37:26.016 UTC [1104535] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:37:26.503 UTC [1102005] LOG:  shard replay: shard 27042 @plsn 1211 已应用 FILESET_UPDATE（4 个成员）
+2026-11-05 03:37:26.558 UTC [1102005] LOG:  pg_partdist replay: shard 27042 追平至 1211
+2026-11-05 03:37:33.756 UTC [1104588] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:37:36.979 UTC [1101991] LOG:  checkpoint starting: time
+2026-11-05 03:37:39.008 UTC [1101991] LOG:  checkpoint complete: wrote 15 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=1.936 s, sync=0.025 s, total=2.029 s; sync files=14, longest=0.004 s, average=0.002 s; distance=24 kB, estimate=44 kB; lsn=0/35143260, redo lsn=0/35143228
+2026-11-05 03:37:48.086 UTC [1104629] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:37:51.335 UTC [1104092] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:37:51.511 UTC [1104643] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:37:55.541 UTC [1104723] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:38:08.788 UTC [1104765] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:38:09.050 UTC [1104784] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:38:10.733 UTC [1104092] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:38:11.014 UTC [1104774] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:38:18.322 UTC [1104850] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:38:28.828 UTC [1103801] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:38:30.228 UTC [1104867] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:38:34.320 UTC [1104885] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:38:34.835 UTC [1104092] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:38:35.565 UTC [1104887] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:38:49.478 UTC [1103801] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:38:52.005 UTC [1104970] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:38:59.975 UTC [1105031] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:39:03.074 UTC [1103235] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:39:04.022 UTC [1105037] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:39:06.848 UTC [1105068] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:39:16.975 UTC [1104092] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:39:17.528 UTC [1105119] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:39:20.375 UTC [1105136] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:39:29.048 UTC [1105174] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:39:35.534 UTC [1105216] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:39:35.810 UTC [1104459] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..899，补入或修正 2 条
+2026-11-05 03:39:35.810 UTC [1104459] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:39:37.563 UTC [1105232] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:39:55.292 UTC [1105323] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:40:01.043 UTC [1105339] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:40:07.313 UTC [1105358] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:40:10.244 UTC [1105392] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:40:17.488 UTC [1104459] LOG:  pg_raft: group 102012 SQL 日志按 journal 对账 1345..1369，补入或修正 2 条
+2026-11-05 03:40:17.488 UTC [1104459] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:40:21.543 UTC [1105457] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:40:25.990 UTC [1105481] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:40:26.828 UTC [1105483] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:40:42.298 UTC [1105568] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:40:45.586 UTC [1105567] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:40:57.581 UTC [1105661] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:41:02.979 UTC [1103801] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:41:04.060 UTC [1105670] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:41:07.550 UTC [1105687] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:41:16.885 UTC [1105733] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:41:20.363 UTC [1105761] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:41:21.049 UTC [1102005] LOG:  pg_partdist replay: 认领 shard 27054，游标从 1186 起（配对起效游标 838；惰性：待触发）
+2026-11-05 03:41:22.299 UTC [1102005] LOG:  shard replay: shard 27054 @plsn 1207 已应用 FILESET_UPDATE（4 个成员）
+2026-11-05 03:41:22.587 UTC [1102005] LOG:  pg_partdist replay: shard 27054 追平至 1207
+2026-11-05 03:41:23.827 UTC [1103801] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:41:33.752 UTC [1103235] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:41:35.029 UTC [1105808] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:41:50.500 UTC [1102017] ERROR:  canceling statement due to statement timeout
+2026-11-05 03:41:50.500 UTC [1102017] CONTEXT:  SQL statement "SELECT partdist.raft_apply_group_allocate('{"group_id":"102012","generation":"102013","placement_node":2,"cluster_uuid":"1dd4d518-2667-43e5-848c-a9fed74262ae","change_id":"75a48217-7d4a-4147-8d92-4c672600935c"}'::jsonb, 100::bigint, 96::bigint)"
+2026-11-05 03:41:50.500 UTC [1102017] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-05 03:42:14.262 UTC [1105971] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:42:16.747 UTC [1105972] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:42:17.225 UTC [1106007] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:42:19.053 UTC [1105970] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:42:36.304 UTC [1101991] LOG:  checkpoint starting: time
+2026-11-05 03:42:37.332 UTC [1101991] LOG:  checkpoint complete: wrote 9 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.941 s, sync=0.009 s, total=1.029 s; sync files=9, longest=0.002 s, average=0.001 s; distance=22 kB, estimate=41 kB; lsn=0/35148B38, redo lsn=0/35148B00
+2026-11-05 03:42:38.977 UTC [1106116] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:42:42.248 UTC [1106130] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:42:54.844 UTC [1106143] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:43:03.472 UTC [1106198] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:43:03.498 UTC [1106186] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:43:18.016 UTC [1106262] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:43:22.991 UTC [1106290] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:43:28.538 UTC [1106342] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:43:32.464 UTC [1105931] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:43:33.832 UTC [1106392] LOG:  pg_raft: group 102012 批量收 2 条用了 2563 ms（落下 2 条；identity=427 items=1250 finish=325 ms）
+2026-11-05 03:43:33.832 UTC [1106392] STATEMENT:  SELECT partdist.pg_raft_append_entries_batch(137::bigint, 3, 1369::bigint, 137::bigint, 1369::bigint, 102012::bigint, ARRAY[1370,1371]::bigint[], 137::bigint, ARRAY['{"partition_lsn":1212,"orig_lsn":"0/0","rmid":1,"info":1,"flags":8,"gxid":562949953556618,"nbytes":32}','{"partition_lsn":1213,"orig_lsn":"0/0","rmid":1,"info":16,"flags":2,"gxid":562949953556618,"nbytes":24}']::text[], ARRAY['01500200000000007d8e01000000000000000000000000000000000000000000','e19c41000000000000000000000000000000000004000000']::text[])
+2026-11-05 03:43:33.971 UTC [1105927] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:43:35.818 UTC [1106395] LOG:  pg_raft: group 102013 批量收 2 条用了 3976 ms（落下 2 条；identity=292 items=1790 finish=252 ms）
+2026-11-05 03:43:35.818 UTC [1106395] STATEMENT:  SELECT partdist.pg_raft_append_entries_batch(150::bigint, 51, 1505::bigint, 150::bigint, 1505::bigint, 102013::bigint, ARRAY[1506,1507]::bigint[], 150::bigint, ARRAY['{"partition_lsn":1208,"orig_lsn":"0/0","rmid":1,"info":1,"flags":8,"gxid":1407374883683030,"nbytes":32}','{"partition_lsn":1209,"orig_lsn":"0/0","rmid":1,"info":16,"flags":2,"gxid":1407374883683030,"nbytes":24}']::text[], ARRAY['01500200000000007d8e01000000000000000000000000000000000000000000','e19c41000000000000000000000000000000000004000000']::text[])
+2026-11-05 03:43:39.562 UTC [1106394] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:43:54.026 UTC [1106454] LOG:  pg_raft: group 102012 批量收 2 条用了 2140 ms（落下 2 条；identity=19 items=521 finish=484 ms）
+2026-11-05 03:43:54.026 UTC [1106454] STATEMENT:  SELECT partdist.pg_raft_append_entries_batch(137::bigint, 3, 1369::bigint, 137::bigint, 1371::bigint, 102012::bigint, ARRAY[1370,1371]::bigint[], 137::bigint, ARRAY['{"partition_lsn":1212,"orig_lsn":"0/0","rmid":1,"info":1,"flags":8,"gxid":562949953556618,"nbytes":32}','{"partition_lsn":1213,"orig_lsn":"0/0","rmid":1,"info":16,"flags":2,"gxid":562949953556618,"nbytes":24}']::text[], ARRAY['01500200000000007d8e01000000000000000000000000000000000000000000','e19c41000000000000000000000000000000000004000000']::text[])
+2026-11-05 03:43:57.029 UTC [1106454] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:44:02.344 UTC [1106507] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:44:04.997 UTC [1106529] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:44:11.574 UTC [1104459] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..900，补入或修正 1 条
+2026-11-05 03:44:11.574 UTC [1104459] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:44:15.006 UTC [1106572] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:44:22.308 UTC [1106624] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:44:26.717 UTC [1106661] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:44:35.404 UTC [1106697] LOG:  pg_raft: group 102013 批量收 2 条用了 3327 ms（落下 2 条；identity=15 items=1179 finish=834 ms）
+2026-11-05 03:44:35.404 UTC [1106697] STATEMENT:  SELECT partdist.pg_raft_append_entries_batch(150::bigint, 51, 1507::bigint, 150::bigint, 1509::bigint, 102013::bigint, ARRAY[1508,1509]::bigint[], 150::bigint, ARRAY['{"partition_lsn":1210,"orig_lsn":"0/0","rmid":1,"info":6,"flags":8,"gxid":0,"nbytes":48}','{"partition_lsn":1211,"orig_lsn":"0/0","rmid":1,"info":2,"flags":8,"gxid":0,"nbytes":48}']::text[], ARRAY['01500200000000007d8e010000000000000000000000000001000000020000007c8e0100000000007d8e010000000000','01500200000000007d8e010000000000e29c41000000000001000000020000007c8e0100000000007d8e010000000000']::text[])
+2026-11-05 03:44:35.862 UTC [1106697] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:44:44.074 UTC [1106732] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:44:46.530 UTC [1106728] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:45:10.274 UTC [1106828] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:45:13.841 UTC [1106843] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:45:28.831 UTC [1105927] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:45:29.013 UTC [1106915] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:45:37.567 UTC [1106928] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:46:00.018 UTC [1106996] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:46:05.965 UTC [1107062] ERROR:  canceling statement due to lock timeout
+2026-11-05 03:46:05.965 UTC [1107062] STATEMENT:  SELECT partdist.pg_raft_append_entries(137::bigint, 3, 1372::bigint, 137::bigint, 1372::bigint, NULL, NULL, NULL, NULL, 102012::bigint, NULL)
+2026-11-05 03:46:06.529 UTC [1107062] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:46:40.305 UTC [1105931] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:46:40.977 UTC [1107155] ERROR:  canceling statement due to lock timeout
+2026-11-05 03:46:40.977 UTC [1107155] STATEMENT:  SELECT partdist.pg_raft_append_entries(390::bigint, 1, 900::bigint, 390::bigint, 900::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)
+2026-11-05 03:46:42.277 UTC [1107155] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:46:42.970 UTC [1107071] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:46:43.550 UTC [1107163] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:47:03.359 UTC [1107280] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:47:10.840 UTC [1107309] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:47:15.974 UTC [1107071] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:47:16.511 UTC [1107281] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:47:16.547 UTC [1104459] LOG:  pg_raft: group 102012 SQL 日志按 journal 对账 1345..1372，补入或修正 3 条
+2026-11-05 03:47:16.547 UTC [1104459] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:47:22.486 UTC [1107358] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:47:30.549 UTC [1107409] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:47:36.476 UTC [1101991] LOG:  checkpoint starting: time
+2026-11-05 03:47:36.965 UTC [1107071] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:47:37.221 UTC [1105931] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:47:38.080 UTC [1107437] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:47:38.326 UTC [1101991] LOG:  checkpoint complete: wrote 11 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=1.590 s, sync=0.236 s, total=1.850 s; sync files=9, longest=0.224 s, average=0.027 s; distance=24 kB, estimate=40 kB; lsn=0/3514EDA8, redo lsn=0/3514ED70
+2026-11-05 03:47:39.843 UTC [1107448] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:47:40.317 UTC [1104459] ERROR:  canceling statement due to lock timeout
+2026-11-05 03:47:40.317 UTC [1104459] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:47:44.772 UTC [1105931] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:47:55.049 UTC [1107549] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:48:04.313 UTC [1107071] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:48:04.503 UTC [1107524] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:48:05.037 UTC [1107556] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:48:36.315 UTC [1107554] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:48:36.524 UTC [1107693] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:48:43.008 UTC [1107686] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:49:30.539 UTC [1107878] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:49:34.472 UTC [1107846] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:49:35.523 UTC [1107906] LOG:  pg_raft: group 102012 批量收 2 条用了 5451 ms（落下 2 条；identity=252 items=2698 finish=259 ms）
+2026-11-05 03:49:35.523 UTC [1107906] STATEMENT:  SELECT partdist.pg_raft_append_entries_batch(137::bigint, 3, 1375::bigint, 137::bigint, 1375::bigint, 102012::bigint, ARRAY[1376,1377]::bigint[], 137::bigint, ARRAY['{"partition_lsn":1218,"orig_lsn":"0/0","rmid":1,"info":1,"flags":8,"gxid":562949953556692,"nbytes":32}','{"partition_lsn":1219,"orig_lsn":"0/0","rmid":1,"info":16,"flags":2,"gxid":562949953556692,"nbytes":24}']::text[], ARRAY['03500200000000007c8e01000000000000000000000000000000000000000000','e59c41000000000000000000000000000000000004000000']::text[])
+2026-11-05 03:49:35.523 UTC [1107906] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:49:37.830 UTC [1104515] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:49:37.850 UTC [1103699] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:49:47.831 UTC [1107957] ERROR:  canceling statement due to lock timeout
+2026-11-05 03:49:47.831 UTC [1107957] STATEMENT:  SELECT partdist.pg_raft_append_entries(390::bigint, 1, 900::bigint, 390::bigint, 900::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)
+2026-11-05 03:49:48.271 UTC [1107957] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:49:55.309 UTC [1107969] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:49:55.994 UTC [1107499] ERROR:  canceling statement due to lock timeout
+2026-11-05 03:49:55.994 UTC [1107499] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:49:57.314 UTC [1107966] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:50:05.370 UTC [1108046] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:50:08.850 UTC [1107846] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:50:09.503 UTC [1108080] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:50:10.810 UTC [1108076] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:50:21.758 UTC [1108131] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:50:24.303 UTC [1108147] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:50:26.821 UTC [1108164] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:50:40.224 UTC [1107846] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:50:40.811 UTC [1108242] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:50:41.272 UTC [1108245] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:50:42.275 UTC [1108033] LOG:  pg_raft: group 102013 SQL 日志按 journal 对账 1505..1515，补入或修正 10 条
+2026-11-05 03:50:42.275 UTC [1108033] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:50:42.816 UTC [1107896] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:50:44.757 UTC [1108253] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:50:57.325 UTC [1108325] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:50:59.538 UTC [1108327] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:51:01.024 UTC [1108342] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:51:10.071 UTC [1107896] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:51:10.733 UTC [1108404] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:51:14.005 UTC [1108427] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:51:18.974 UTC [1108447] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:51:24.833 UTC [1107896] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:51:25.057 UTC [1108490] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:51:33.332 UTC [1108507] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:51:51.965 UTC [1107896] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:51:55.019 UTC [1108571] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:52:00.971 UTC [1108622] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:52:15.483 UTC [1108690] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:52:18.498 UTC [1108696] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:52:19.492 UTC [1108708] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:52:30.309 UTC [1108780] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:52:35.837 UTC [1108641] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:52:36.067 UTC [1108807] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:52:36.473 UTC [1101991] LOG:  checkpoint starting: time
+2026-11-05 03:52:37.512 UTC [1101991] LOG:  checkpoint complete: wrote 8 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.832 s, sync=0.172 s, total=1.040 s; sync files=7, longest=0.161 s, average=0.025 s; distance=22 kB, estimate=38 kB; lsn=0/35154748, redo lsn=0/35154710
+2026-11-05 03:52:43.587 UTC [1102017] ERROR:  canceling statement due to statement timeout
+2026-11-05 03:52:43.587 UTC [1102017] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-05 03:52:51.983 UTC [1108835] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:53:08.574 UTC [1108935] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:53:09.046 UTC [1108941] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:53:13.388 UTC [1108965] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:53:28.734 UTC [1109054] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:53:29.785 UTC [1109051] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:53:30.351 UTC [1109060] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:53:49.781 UTC [1108888] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:53:50.009 UTC [1109148] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:53:51.518 UTC [1109138] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:53:51.984 UTC [1109142] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:54:06.315 UTC [1109227] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:54:08.522 UTC [1109254] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:54:09.045 UTC [1109261] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:54:13.003 UTC [1108033] LOG:  pg_raft: group 102012 SQL 日志按 journal 对账 1345..1376，补入或修正 4 条
+2026-11-05 03:54:13.003 UTC [1108033] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:54:19.991 UTC [1109329] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:54:20.263 UTC [1108033] LOG:  pg_raft: group 102012 SQL 日志按 journal 对账 1377..1378，补入或修正 2 条
+2026-11-05 03:54:20.263 UTC [1108033] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:54:24.228 UTC [1109353] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:54:27.481 UTC [1109378] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:54:49.979 UTC [1109471] ERROR:  canceling statement due to lock timeout
+2026-11-05 03:54:49.979 UTC [1109471] STATEMENT:  SELECT partdist.pg_raft_append_entries(390::bigint, 1, 900::bigint, 390::bigint, 900::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)
+2026-11-05 03:54:50.522 UTC [1109471] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:54:52.506 UTC [1109479] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:54:53.335 UTC [1108888] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:54:53.797 UTC [1109503] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:55:06.052 UTC [1109570] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:55:08.762 UTC [1109582] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:55:09.832 UTC [1108888] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:55:10.475 UTC [1109584] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:55:21.219 UTC [1109665] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:55:23.572 UTC [1109673] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:55:33.224 UTC [1109716] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:55:38.031 UTC [1108888] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:55:38.472 UTC [1109773] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:55:38.813 UTC [1109770] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:55:56.808 UTC [1109836] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:55:58.491 UTC [1109857] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:56:02.222 UTC [1109879] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:56:10.562 UTC [1109933] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:56:14.488 UTC [1109946] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:56:15.031 UTC [1109956] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:56:26.844 UTC [1110030] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:56:26.873 UTC [1110019] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:56:29.270 UTC [1110031] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:56:38.783 UTC [1110098] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:56:52.036 UTC [1110117] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:56:54.987 UTC [1110183] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:56:56.973 UTC [1110169] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:57:10.838 UTC [1108888] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:57:11.984 UTC [1110256] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:57:12.568 UTC [1110251] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:57:13.806 UTC [1110266] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:57:25.509 UTC [1110342] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:57:27.330 UTC [1110353] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:57:33.850 UTC [1110384] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:57:36.716 UTC [1101991] LOG:  checkpoint starting: time
+2026-11-05 03:57:38.465 UTC [1108888] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:57:38.509 UTC [1101991] LOG:  checkpoint complete: wrote 11 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=1.534 s, sync=0.160 s, total=1.793 s; sync files=9, longest=0.129 s, average=0.018 s; distance=26 kB, estimate=37 kB; lsn=0/3515B1F0, redo lsn=0/3515B1B8
+2026-11-05 03:57:38.728 UTC [1110420] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:57:54.254 UTC [1110472] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:57:56.565 UTC [1110502] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:57:58.471 UTC [1110515] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:58:12.231 UTC [1110613] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:58:12.466 UTC [1108888] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 03:58:12.779 UTC [1110618] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:58:14.485 UTC [1110619] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:58:26.807 UTC [1110694] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:58:30.795 UTC [1108891] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:58:31.802 UTC [1110696] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:58:33.282 UTC [1110719] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:58:53.528 UTC [1110837] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:58:58.308 UTC [1108891] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:58:58.987 UTC [1110840] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:58:59.014 UTC [1110851] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:59:10.347 UTC [1110899] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:59:19.313 UTC [1108891] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 03:59:19.817 UTC [1110959] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:59:20.087 UTC [1110960] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:59:25.819 UTC [1110990] ERROR:  canceling statement due to lock timeout
+2026-11-05 03:59:25.819 UTC [1110990] STATEMENT:  SELECT partdist.pg_raft_append_entries(150::bigint, 51, 1515::bigint, 150::bigint, 1515::bigint, NULL, NULL, NULL, NULL, 102013::bigint, NULL)
+2026-11-05 03:59:26.081 UTC [1110990] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:59:39.537 UTC [1111074] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:59:40.494 UTC [1111064] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:59:57.968 UTC [1111132] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:00:03.750 UTC [1111199] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:00:04.484 UTC [1108891] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:00:04.973 UTC [1111201] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:00:12.582 UTC [1111246] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:00:19.978 UTC [1111294] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:00:21.967 UTC [1108891] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:00:22.322 UTC [1111300] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:00:26.971 UTC [1111172] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:00:27.290 UTC [1111324] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:00:36.263 UTC [1111388] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:00:38.522 UTC [1111384] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:00:45.030 UTC [1111411] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:00:57.523 UTC [1111480] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:00:58.243 UTC [1111491] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:01:09.222 UTC [1111545] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:01:18.021 UTC [1111587] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:01:18.510 UTC [1111592] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:01:25.251 UTC [1111632] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:01:53.981 UTC [1111688] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:02:09.314 UTC [1111796] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:02:10.075 UTC [1101986] LOG:  received fast shutdown request
+2026-11-05 04:02:10.078 UTC [1101986] LOG:  aborting any active transactions
+2026-11-05 04:02:10.080 UTC [1101998] FATAL:  terminating background worker "pg_raft" due to administrator command
+2026-11-05 04:02:10.080 UTC [1101997] FATAL:  terminating background worker "pg_raft" due to administrator command
+2026-11-05 04:02:10.085 UTC [1101996] FATAL:  terminating background worker "pg_raft apply" due to administrator command
+2026-11-05 04:02:10.303 UTC [1110503] FATAL:  terminating connection due to administrator command
+2026-11-05 04:02:10.304 UTC [1102017] FATAL:  terminating connection due to administrator command
+2026-11-05 04:02:10.306 UTC [1110622] FATAL:  terminating connection due to administrator command
+2026-11-05 04:02:10.311 UTC [1108033] FATAL:  terminating connection due to administrator command
+2026-11-05 04:02:10.315 UTC [1110487] FATAL:  terminating connection due to administrator command
+2026-11-05 04:02:10.317 UTC [1110535] FATAL:  terminating connection due to administrator command
+2026-11-05 04:02:10.320 UTC [1110500] FATAL:  terminating connection due to administrator command
+2026-11-05 04:02:10.343 UTC [1111771] FATAL:  terminating connection due to administrator command
+2026-11-05 04:02:10.359 UTC [1104318] FATAL:  terminating connection due to administrator command
+2026-11-05 04:02:10.364 UTC [1102250] FATAL:  terminating connection due to administrator command
+2026-11-05 04:02:10.368 UTC [1102453] FATAL:  terminating connection due to administrator command
+2026-11-05 04:02:10.387 UTC [1101986] LOG:  background worker "pg_raft apply" (PID 1101996) exited with exit code 1
+2026-11-05 04:02:10.465 UTC [1102002] FATAL:  terminating background worker "pg_partdist asynchronous commit" due to administrator command
+2026-11-05 04:02:10.489 UTC [1108891] FATAL:  terminating connection due to administrator command
+2026-11-05 04:02:10.489 UTC [1108891] CONTEXT:  SQL statement "SELECT partdist.local_partition_for_shard(102012)::bigint"
+2026-11-05 04:02:10.489 UTC [1108891] STATEMENT:  SELECT partdist.pg_raft_heartbeat_multi(3, '102012 137 1378 137 1378')
+2026-11-05 04:02:10.496 UTC [1101986] LOG:  background worker "logical replication launcher" (PID 1102003) exited with exit code 1
+2026-11-05 04:02:10.517 UTC [1101986] LOG:  background worker "pg_raft" (PID 1101997) exited with exit code 1
+2026-11-05 04:02:10.525 UTC [1102243] FATAL:  terminating connection due to administrator command
+2026-11-05 04:02:10.534 UTC [1102009] FATAL:  terminating connection due to administrator command
+2026-11-05 04:02:10.582 UTC [1111823] FATAL:  the database system is shutting down
+2026-11-05 04:02:10.535 UTC [1103906] FATAL:  terminating connection due to administrator command
+2026-11-05 04:02:10.739 UTC [1111824] LOG:  PID 1110535 in cancel request did not match any process
+2026-11-05 04:02:10.980 UTC [1101986] LOG:  background worker "pg_raft" (PID 1101998) exited with exit code 1
+2026-11-05 04:02:11.006 UTC [1111785] FATAL:  terminating connection due to administrator command
+2026-11-05 04:02:11.006 UTC [1111785] STATEMENT:  SELECT partdist.pg_raft_heartbeat_multi(1, '0 390 900 390 900')
+2026-11-05 04:02:11.257 UTC [1111828] LOG:  PID 1110500 in cancel request did not match any process
+2026-11-05 04:02:11.284 UTC [1101986] LOG:  background worker "pg_partdist asynchronous commit" (PID 1102002) exited with exit code 1
+2026-11-05 04:02:11.517 UTC [1111831] LOG:  PID 1110503 in cancel request did not match any process
+2026-11-05 04:02:11.552 UTC [1101991] LOG:  shutting down
+2026-11-05 04:02:11.558 UTC [1101991] LOG:  checkpoint starting: shutdown immediate
+2026-11-05 04:02:11.581 UTC [1101991] LOG:  checkpoint complete: wrote 3 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.005 s, total=0.029 s; sync files=2, longest=0.004 s, average=0.003 s; distance=0 kB, estimate=33 kB; lsn=0/3515B2A0, redo lsn=0/3515B2A0
+2026-11-05 04:02:11.730 UTC [1111829] FATAL:  the database system is shutting down
+2026-11-05 04:02:11.743 UTC [1111830] FATAL:  the database system is shutting down
+2026-11-05 04:02:12.015 UTC [1101986] LOG:  database system is shut down
+2026-11-05 04:02:26.512 UTC [1112019] LOG:  There is no designated Main database.
+2026-11-05 04:02:27.069 UTC [1112019] LOG:  starting PostgreSQL 16.14 on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0, 64-bit
+2026-11-05 04:02:27.069 UTC [1112019] LOG:  listening on IPv4 address "127.0.0.1", port 18747
+2026-11-05 04:02:27.076 UTC [1112019] LOG:  listening on Unix socket "/tmp/.s.PGSQL.18747"
+2026-11-05 04:02:27.278 UTC [1112023] LOG:  database system was shut down at 2026-11-05 04:02:11 UTC
+2026-11-05 04:02:27.475 UTC [1112019] LOG:  database system is ready to accept connections
+2026-11-05 04:02:27.512 UTC [1112031] LOG:  pg_partdist replay launcher 启动（池上限 1 worker）
+2026-11-05 04:02:27.532 UTC [1112030] WARNING:  ParWAL recovery for shard 17915 requires its retained fileset; checkpoint alone has no database identity
+2026-11-05 04:02:27.536 UTC [1112030] WARNING:  ParWAL recovery for shard 17903 requires its retained fileset; checkpoint alone has no database identity
+2026-11-05 04:02:27.536 UTC [1112030] LOG:  pg_partdist: crash recovery complete, synchronous write path now active
+2026-11-05 04:02:27.545 UTC [1112035] LOG:  pg_partdist replay worker 启动 (pid 1112035)
+2026-11-05 04:02:27.564 UTC [1112028] LOG:  pg_raft: topology monitor started (node_id=47, raft=on)
+2026-11-05 04:02:27.564 UTC [1112026] LOG:  pg_raft: apply worker started (node_id=47)
+2026-11-05 04:02:27.576 UTC [1112027] LOG:  pg_raft: maintenance worker started (node_id=47)
+2026-11-05 04:02:27.779 UTC [1112037] LOG:  starting maintenance daemon on database 5 user 10
+2026-11-05 04:02:27.779 UTC [1112037] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:29.905 UTC [1112032] LOG:  pg_raft: 创建 Raft 组 102012（槽位 1）
+2026-11-05 04:02:29.905 UTC [1112032] CONTEXT:  PL/pgSQL function dtx_dispatch() line 9 at FOR over SELECT rows
+	SQL statement "SELECT partdist.dtx_dispatch()"
+2026-11-05 04:02:30.354 UTC [1112043] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:02:30.354 UTC [1112043] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:02:30.360 UTC [1112028] LOG:  pg_raft: data group 102012 election awaits local node in the verified voter set (local identity=2 control_ready=1 control_failed=0 log_restored=0 data_admitted=0 membership_replayed=0)
+2026-11-05 04:02:30.390 UTC [1112037] WARNING:  transaction recovery cannot connect to 127.0.0.1:18734
+2026-11-05 04:02:30.390 UTC [1112037] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:30.390 UTC [1112037] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:30.390 UTC [1112037] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:30.463 UTC [1112037] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:30.463 UTC [1112037] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:30.464 UTC [1112032] LOG:  pg_raft: 创建 Raft 组 102013（槽位 2）
+2026-11-05 04:02:30.464 UTC [1112032] CONTEXT:  PL/pgSQL function dtx_dispatch() line 9 at FOR over SELECT rows
+	SQL statement "SELECT partdist.dtx_dispatch()"
+2026-11-05 04:02:30.805 UTC [1112046] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:02:30.805 UTC [1112046] STATEMENT:  SELECT partdist.pg_raft_restore_local_replicas()
+2026-11-05 04:02:32.487 UTC [1112037] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:32.487 UTC [1112037] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:32.497 UTC [1112037] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:32.497 UTC [1112037] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:40.251 UTC [1112032] LOG:  VACU asynchronous decision delivery awaits retry (SQLSTATE 55P03): canceling statement due to lock timeout
+2026-11-05 04:02:42.277 UTC [1112032] LOG:  VACU asynchronous decision delivery awaits retry (SQLSTATE 55P03): canceling statement due to lock timeout
+2026-11-05 04:02:44.503 UTC [1112032] LOG:  VACU asynchronous decision delivery awaits retry (SQLSTATE 55P03): canceling statement due to lock timeout
+2026-11-05 04:02:46.988 UTC [1112032] LOG:  VACU asynchronous decision delivery awaits retry (SQLSTATE 55P03): canceling statement due to lock timeout
+2026-11-05 04:02:49.025 UTC [1112032] LOG:  VACU asynchronous decision delivery awaits retry (SQLSTATE 55P03): canceling statement due to lock timeout
+2026-11-05 04:02:52.994 UTC [1112032] LOG:  VACU asynchronous decision delivery awaits retry (SQLSTATE 55P03): canceling statement due to lock timeout
+2026-11-05 04:02:56.260 UTC [1112032] LOG:  VACU asynchronous decision delivery awaits retry (SQLSTATE 55P03): canceling statement due to lock timeout
+2026-11-05 04:03:08.873 UTC [1112165] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:03:17.069 UTC [1112060] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=129 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-05 04:03:17.069 UTC [1112060] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:03:17.074 UTC [1112060] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-05 04:03:17.074 UTC [1112060] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-05 04:03:17.074 UTC [1112060] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:03:22.470 UTC [1112237] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:03:42.083 UTC [1112309] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:03:56.046 UTC [1112319] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:03:59.017 UTC [1112060] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=128 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-05 04:03:59.017 UTC [1112060] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:03:59.017 UTC [1112060] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-05 04:03:59.017 UTC [1112060] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-05 04:03:59.017 UTC [1112060] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:04:05.495 UTC [1112402] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:04:26.528 UTC [1112433] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:04:28.816 UTC [1112501] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:04:58.817 UTC [1112630] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:04:59.341 UTC [1112595] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:05:07.281 UTC [1112642] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:05:26.572 UTC [1112724] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:05:40.220 UTC [1112745] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:05:58.556 UTC [1112856] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:06:00.470 UTC [1112627] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:06:00.827 UTC [1112846] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:06:09.860 UTC [1112060] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..902，补入或修正 2 条
+2026-11-05 04:06:09.860 UTC [1112060] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:06:15.052 UTC [1112060] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=51 primary_term=138 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-05 04:06:15.052 UTC [1112060] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:06:15.052 UTC [1112060] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 51 at 0/0
+2026-11-05 04:06:15.052 UTC [1112060] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 51, '0/0'::pg_lsn)"
+2026-11-05 04:06:15.052 UTC [1112060] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:06:15.056 UTC [1112060] LOG:  pg_raft: 路由层已切换 shard 102012 -> node 51 (pg_dist_placement)
+2026-11-05 04:06:15.056 UTC [1112060] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:06:23.338 UTC [1112943] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:06:24.559 UTC [1112627] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:06:32.011 UTC [1112953] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:06:37.587 UTC [1112060] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=51 primary_term=151 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-05 04:06:37.587 UTC [1112060] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:06:37.968 UTC [1112060] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 51 at 0/0
+2026-11-05 04:06:37.968 UTC [1112060] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 51, '0/0'::pg_lsn)"
+2026-11-05 04:06:37.968 UTC [1112060] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:06:48.967 UTC [1113044] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:06:55.888 UTC [1113098] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:07:10.261 UTC [1113139] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:07:27.246 UTC [1113242] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:07:27.265 UTC [1113169] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:07:27.478 UTC [1112021] LOG:  checkpoint starting: time
+2026-11-05 04:07:29.814 UTC [1112021] LOG:  checkpoint complete: wrote 17 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=2.059 s, sync=0.015 s, total=2.337 s; sync files=15, longest=0.003 s, average=0.001 s; distance=28 kB, estimate=28 kB; lsn=0/35162380, redo lsn=0/35162348
+2026-11-05 04:07:50.311 UTC [1113320] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:07:57.045 UTC [1113346] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:08:13.814 UTC [1113413] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:08:17.517 UTC [1113460] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:08:34.066 UTC [1112060] LOG:  pg_raft: group 102012 SQL 日志按 journal 对账 1377..1380，补入或修正 2 条
+2026-11-05 04:08:34.066 UTC [1112060] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:08:37.240 UTC [1113526] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:08:38.501 UTC [1113548] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:08:56.993 UTC [1113647] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:09:01.525 UTC [1113643] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:09:13.219 UTC [1113728] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:09:15.989 UTC [1112060] LOG:  pg_raft: group 102013 SQL 日志按 journal 对账 1505..1517，补入或修正 2 条
+2026-11-05 04:09:15.989 UTC [1112060] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:09:19.718 UTC [1113744] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:09:31.481 UTC [1113824] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:09:36.086 UTC [1113840] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:09:45.087 UTC [1112060] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..904，补入或修正 2 条
+2026-11-05 04:09:45.087 UTC [1112060] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:09:53.497 UTC [1113957] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:10:03.584 UTC [1113954] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:10:09.491 UTC [1114040] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:10:19.965 UTC [1114077] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:10:25.785 UTC [1114122] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:10:39.548 UTC [1114210] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:10:41.215 UTC [1113368] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:10:44.743 UTC [1114182] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:10:49.743 UTC [1114228] ERROR:  canceling statement due to statement timeout
+2026-11-05 04:10:49.743 UTC [1114228] CONTEXT:  SQL statement "SELECT coalesce(bool_and(d.kind=2 AND d.dtxid=p_dtxid AND d.coord_gsid=p_coord_gsid
+	           AND d.verdict=known.verdict AND d.commit_ts=known.commit_ts
+	           AND d.participants IS NOT DISTINCT FROM known.participants),false)                 FROM partdist.pg_raft_group_committed_data(p_coord_gsid,known.decided_plsn-1,known.decided_plsn) e
+	   CROSS JOIN LATERAL partdist.partwal_read_dtx_record_required(
+	    local_oid,e.plsn,e.info,e.flags,decode(e.record_hex,'hex')) d"
+	PL/pgSQL function dtx_peek(bigint,bigint) line 20 at SQL statement
+	SQL statement "SELECT i.verdict,i.commit_ts                                FROM partdist.dtx_peek(coord,tx) i"
+	PL/pgSQL function prepared_branch_decision(oid,bigint,bigint) line 53 at SQL statement
+2026-11-05 04:10:49.743 UTC [1114228] STATEMENT:  SELECT verdict,commit_ts FROM partdist.prepared_branch_decision(27054::oid,65536::bigint,3400008::bigint)
+2026-11-05 04:10:50.835 UTC [1114228] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:11:23.336 UTC [1114317] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:11:48.994 UTC [1114424] LOG:  could not accept SSL connection: EOF detected
+2026-11-05 04:11:53.214 UTC [1114430] LOG:  could not accept SSL connection: EOF detected
+2026-11-05 04:11:56.218 UTC [1114439] LOG:  could not accept SSL connection: EOF detected
+2026-11-05 04:11:57.068 UTC [1112046] ERROR:  canceling statement due to statement timeout
+2026-11-05 04:11:57.068 UTC [1112046] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-05 04:12:04.074 UTC [1114451] LOG:  could not accept SSL connection: EOF detected
+2026-11-05 04:12:12.281 UTC [1114461] LOG:  could not accept SSL connection: EOF detected
+2026-11-05 04:12:19.503 UTC [1112046] ERROR:  canceling statement due to statement timeout
+2026-11-05 04:12:19.503 UTC [1112046] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-05 04:12:27.968 UTC [1112021] LOG:  checkpoint starting: time
+2026-11-05 04:12:30.542 UTC [1114520] LOG:  could not accept SSL connection: EOF detected
+2026-11-05 04:12:31.813 UTC [1112021] LOG:  checkpoint complete: wrote 14 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=3.390 s, sync=0.052 s, total=3.845 s; sync files=11, longest=0.019 s, average=0.005 s; distance=53 kB, estimate=53 kB; lsn=0/3516F7B0, redo lsn=0/3516F778
+2026-11-05 04:12:42.267 UTC [1112046] ERROR:  canceling statement due to statement timeout
+2026-11-05 04:12:42.267 UTC [1112046] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-05 04:12:46.007 UTC [1114568] LOG:  could not accept SSL connection: Connection reset by peer
+2026-11-05 04:12:54.217 UTC [1112028] WARNING:  pg_raft: 共识 tick 耗时 19236 ms（选举超时 30000 ms）：最慢的组 0 占 19236 ms，合并心跳往返 0 ms；期间本节点作为 leader 的各组心跳断档，follower 可能超时改选（P7-N17：同步 RPC 被慢 peer 拖住 / CPU 饱和）
+2026-11-05 04:12:59.304 UTC [1114595] LOG:  could not accept SSL connection: EOF detected
+2026-11-05 04:13:31.501 UTC [1114686] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:13:32.553 UTC [1114645] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:13:32.863 UTC [1114642] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:13:49.770 UTC [1114735] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:14:01.035 UTC [1114758] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:14:12.716 UTC [1114835] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:14:15.242 UTC [1114645] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:14:15.517 UTC [1114866] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:14:33.971 UTC [1114947] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:14:47.465 UTC [1114645] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:14:47.465 UTC [1114645] LOG:  could not send data to client: Broken pipe
+2026-11-05 04:14:47.485 UTC [1114645] FATAL:  connection to client lost
+2026-11-05 04:14:57.507 UTC [1115052] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:15:04.336 UTC [1115074] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:15:18.331 UTC [1112060] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..905，补入或修正 1 条
+2026-11-05 04:15:18.331 UTC [1112060] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:15:22.881 UTC [1115157] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:15:27.530 UTC [1115164] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:15:38.025 UTC [1114657] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:15:38.550 UTC [1115245] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:16:04.977 UTC [1115339] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:16:06.303 UTC [1115340] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:16:10.500 UTC [1115360] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:16:23.725 UTC [1115410] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:16:26.510 UTC [1115452] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:16:40.484 UTC [1115510] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:16:46.080 UTC [1115524] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:17:01.254 UTC [1115575] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:17:03.284 UTC [1115608] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:17:13.346 UTC [1115661] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:17:18.476 UTC [1115689] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:17:28.017 UTC [1112021] LOG:  checkpoint starting: time
+2026-11-05 04:17:30.526 UTC [1112021] LOG:  checkpoint complete: wrote 16 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=2.405 s, sync=0.034 s, total=2.510 s; sync files=12, longest=0.006 s, average=0.003 s; distance=64 kB, estimate=64 kB; lsn=0/3517F7B8, redo lsn=0/3517F780
+2026-11-05 04:17:31.047 UTC [1115736] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:17:46.087 UTC [1115338] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:17:47.034 UTC [1115799] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:18:00.977 UTC [1115824] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:18:11.792 UTC [1115891] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:18:17.825 UTC [1115364] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:18:18.279 UTC [1115943] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:18:29.316 UTC [1115997] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:18:30.793 UTC [1112035] LOG:  pg_partdist replay: 认领 shard 27042，游标从 1211 起（配对起效游标 788；惰性：待触发）
+2026-11-05 04:18:31.544 UTC [1112035] LOG:  shard replay: shard 27042 @plsn 1221 已应用 FILESET_UPDATE（4 个成员）
+2026-11-05 04:18:31.586 UTC [1112035] LOG:  pg_partdist replay: shard 27042 追平至 1221
+2026-11-05 04:18:36.734 UTC [1116017] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:18:36.734 UTC [1116017] STATEMENT:  SELECT partdist.pg_raft_append_entries(138::bigint, 51, 1380::bigint, 138::bigint, 1380::bigint, NULL, NULL, NULL, NULL, 102012::bigint, NULL)
+2026-11-05 04:18:55.005 UTC [1116017] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:19:03.276 UTC [1116107] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:19:14.306 UTC [1116161] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:19:15.061 UTC [1116189] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:19:18.786 UTC [1112060] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..906，补入或修正 1 条
+2026-11-05 04:19:18.786 UTC [1112060] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:19:27.264 UTC [1116195] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:19:48.068 UTC [1116265] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:19:56.328 UTC [1116353] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:20:16.398 UTC [1116394] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:20:17.049 UTC [1116433] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:20:34.752 UTC [1116513] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:20:46.554 UTC [1116517] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:20:46.554 UTC [1116517] STATEMENT:  SELECT partdist.pg_raft_append_entries(151::bigint, 51, 1517::bigint, 151::bigint, 1517::bigint, NULL, NULL, NULL, NULL, 102013::bigint, NULL)
+2026-11-05 04:20:47.538 UTC [1116517] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:21:04.502 UTC [1116603] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:21:04.715 UTC [1112035] LOG:  pg_partdist replay: 认领 shard 27054，游标从 1207 起（配对起效游标 838；惰性：待触发）
+2026-11-05 04:21:04.767 UTC [1112035] LOG:  shard replay: shard 27054 @plsn 1218 已应用 FILESET_UPDATE（4 个成员）
+2026-11-05 04:21:04.808 UTC [1112035] LOG:  pg_partdist replay: shard 27054 追平至 1218
+2026-11-05 04:21:05.856 UTC [1116629] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:21:26.847 UTC [1116722] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:21:35.337 UTC [1116720] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:22:24.812 UTC [1116873] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:22:28.717 UTC [1112021] LOG:  checkpoint starting: time
+2026-11-05 04:22:29.789 UTC [1112021] LOG:  checkpoint complete: wrote 8 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.973 s, sync=0.065 s, total=1.072 s; sync files=9, longest=0.031 s, average=0.008 s; distance=21 kB, estimate=59 kB; lsn=0/35184E48, redo lsn=0/35184E10
+2026-11-05 04:22:30.076 UTC [1116905] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:22:39.274 UTC [1116969] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:22:57.283 UTC [1117027] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:23:06.763 UTC [1117120] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:23:15.220 UTC [1112046] ERROR:  canceling statement due to statement timeout
+2026-11-05 04:23:15.220 UTC [1112046] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-05 04:23:18.030 UTC [1112060] LOG:  pg_raft: waiting for durable journal lock for group 102012; no progress acknowledged
+2026-11-05 04:23:18.030 UTC [1112060] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:23:29.854 UTC [1117204] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:23:33.993 UTC [1117239] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:23:38.511 UTC [1117279] LOG:  pg_raft: group 102012 批量收 2 条用了 2125 ms（落下 2 条；identity=51 items=968 finish=24 ms）
+2026-11-05 04:23:38.511 UTC [1117279] STATEMENT:  SELECT partdist.pg_raft_append_entries_batch(138::bigint, 51, 1380::bigint, 138::bigint, 1380::bigint, 102012::bigint, ARRAY[1381,1382]::bigint[], 138::bigint, ARRAY['{"partition_lsn":1222,"orig_lsn":"0/0","rmid":1,"info":1,"flags":8,"gxid":1407374883683468,"nbytes":32}','{"partition_lsn":1223,"orig_lsn":"0/0","rmid":1,"info":16,"flags":2,"gxid":1407374883683468,"nbytes":24}']::text[], ARRAY['01600200000000007c8e01000000000000000000000000000000000000000000','812343000000000000000000000000000000000004000000']::text[])
+2026-11-05 04:23:40.268 UTC [1117289] LOG:  pg_raft: group 102013 批量收 2 条用了 2288 ms（落下 2 条；identity=112 items=1689 finish=249 ms）
+2026-11-05 04:23:40.268 UTC [1117289] STATEMENT:  SELECT partdist.pg_raft_append_entries_batch(151::bigint, 51, 1517::bigint, 151::bigint, 1517::bigint, 102013::bigint, ARRAY[1518,1519]::bigint[], 151::bigint, ARRAY['{"partition_lsn":1219,"orig_lsn":"0/0","rmid":1,"info":1,"flags":8,"gxid":1407374883683467,"nbytes":32}','{"partition_lsn":1220,"orig_lsn":"0/0","rmid":1,"info":16,"flags":2,"gxid":1407374883683467,"nbytes":24}']::text[], ARRAY['01600200000000007c8e01000000000000000000000000000000000000000000','812343000000000000000000000000000000000004000000']::text[])
+2026-11-05 04:23:56.247 UTC [1112060] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..907，补入或修正 1 条
+2026-11-05 04:23:56.247 UTC [1112060] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:23:57.539 UTC [1117350] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:24:03.232 UTC [1116886] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:24:03.493 UTC [1117354] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:24:12.983 UTC [1117428] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:24:14.542 UTC [1117440] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:24:26.282 UTC [1112060] LOG:  pg_raft: group 102013 SQL 日志按 journal 对账 1505..1519，补入或修正 2 条
+2026-11-05 04:24:26.282 UTC [1112060] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:24:27.805 UTC [1117517] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:24:28.019 UTC [1117279] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:24:28.074 UTC [1117289] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:24:36.830 UTC [1116905] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:24:38.532 UTC [1117540] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:24:39.530 UTC [1117558] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:25:05.772 UTC [1117646] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:25:09.231 UTC [1117627] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:25:14.061 UTC [1117667] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:25:24.525 UTC [1117722] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:25:39.372 UTC [1117627] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:25:39.972 UTC [1117792] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:25:41.031 UTC [1112060] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:25:41.031 UTC [1112060] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:26:00.302 UTC [1117850] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:26:01.366 UTC [1117797] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:26:02.508 UTC [1117869] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:26:05.476 UTC [1117865] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:26:15.518 UTC [1117871] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:26:27.280 UTC [1117947] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:26:28.075 UTC [1115960] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:26:35.989 UTC [1117850] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:26:36.740 UTC [1118012] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:26:43.040 UTC [1112019] LOG:  received fast shutdown request
+2026-11-05 04:26:43.044 UTC [1112019] LOG:  aborting any active transactions
+2026-11-05 04:26:43.044 UTC [1114624] FATAL:  terminating connection due to administrator command
+2026-11-05 04:26:43.046 UTC [1116905] FATAL:  terminating connection due to administrator command
+2026-11-05 04:26:43.048 UTC [1117030] FATAL:  terminating connection due to administrator command
+2026-11-05 04:26:43.051 UTC [1117092] FATAL:  terminating connection due to administrator command
+2026-11-05 04:26:43.054 UTC [1117052] FATAL:  terminating connection due to administrator command
+2026-11-05 04:26:43.054 UTC [1117033] FATAL:  terminating connection due to administrator command
+2026-11-05 04:26:43.057 UTC [1114681] FATAL:  terminating connection due to administrator command
+2026-11-05 04:26:43.061 UTC [1114858] FATAL:  terminating connection due to administrator command
+2026-11-05 04:26:43.068 UTC [1112032] FATAL:  terminating background worker "pg_partdist asynchronous commit" due to administrator command
+2026-11-05 04:26:43.071 UTC [1112220] FATAL:  terminating connection due to administrator command
+2026-11-05 04:26:43.224 UTC [1112389] FATAL:  terminating connection due to administrator command
+2026-11-05 04:26:43.246 UTC [1112928] FATAL:  terminating connection due to administrator command
+2026-11-05 04:26:43.242 UTC [1112405] FATAL:  terminating connection due to administrator command
+2026-11-05 04:26:43.282 UTC [1112027] FATAL:  terminating background worker "pg_raft" due to administrator command
+2026-11-05 04:26:43.297 UTC [1117014] FATAL:  terminating connection due to administrator command
+2026-11-05 04:26:43.304 UTC [1112046] FATAL:  terminating connection due to administrator command
+2026-11-05 04:26:43.504 UTC [1118037] FATAL:  terminating connection due to administrator command
+2026-11-05 04:26:43.574 UTC [1117810] FATAL:  terminating connection due to administrator command
+2026-11-05 04:26:43.574 UTC [1117810] CONTEXT:  SQL statement "SELECT pg_catalog.set_config('lock_timeout', '500ms', true)"
+2026-11-05 04:26:43.574 UTC [1117810] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:26:43.585 UTC [1112039] FATAL:  terminating connection due to administrator command
+2026-11-05 04:26:43.727 UTC [1112026] FATAL:  terminating background worker "pg_raft apply" due to administrator command
+2026-11-05 04:26:43.770 UTC [1112019] LOG:  background worker "logical replication launcher" (PID 1112033) exited with exit code 1
+2026-11-05 04:26:43.834 UTC [1112028] FATAL:  terminating background worker "pg_raft" due to administrator command
+2026-11-05 04:26:43.979 UTC [1117850] FATAL:  terminating connection due to administrator command
+2026-11-05 04:26:43.979 UTC [1117850] CONTEXT:  SQL statement "SELECT partdist.local_partition_for_shard(102012)::bigint"
+2026-11-05 04:26:43.979 UTC [1117850] STATEMENT:  SELECT partdist.pg_raft_heartbeat_multi(51, '102012 138 1386 138 1386;102013 151 1521 151 1521')
+2026-11-05 04:26:44.023 UTC [1112019] LOG:  background worker "pg_partdist asynchronous commit" (PID 1112032) exited with exit code 1
+2026-11-05 04:26:44.082 UTC [1112019] LOG:  background worker "pg_raft" (PID 1112027) exited with exit code 1
+2026-11-05 04:26:44.272 UTC [1118057] LOG:  PID 1117033 in cancel request did not match any process
+2026-11-05 04:26:44.477 UTC [1118058] LOG:  PID 1117014 in cancel request did not match any process
+2026-11-05 04:26:44.484 UTC [1112019] LOG:  background worker "pg_raft" (PID 1112028) exited with exit code 1
+2026-11-05 04:26:44.580 UTC [1112019] LOG:  background worker "pg_raft apply" (PID 1112026) exited with exit code 1
+2026-11-05 04:26:44.580 UTC [1112021] LOG:  shutting down
+2026-11-05 04:26:44.582 UTC [1112021] LOG:  checkpoint starting: shutdown immediate
+2026-11-05 04:26:44.801 UTC [1112021] LOG:  checkpoint complete: wrote 17 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.041 s, sync=0.030 s, total=0.221 s; sync files=14, longest=0.006 s, average=0.003 s; distance=40 kB, estimate=57 kB; lsn=0/3518EFF8, redo lsn=0/3518EFF8
+2026-11-05 04:26:45.034 UTC [1118063] LOG:  PID 1117030 in cancel request did not match any process
+2026-11-05 04:26:46.486 UTC [1112019] LOG:  database system is shut down
+2026-11-05 04:26:48.751 UTC [1118076] LOG:  There is no designated Main database.
+2026-11-05 04:26:49.791 UTC [1118076] LOG:  starting PostgreSQL 16.14 on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0, 64-bit
+2026-11-05 04:26:49.792 UTC [1118076] LOG:  listening on IPv4 address "127.0.0.1", port 18747
+2026-11-05 04:26:49.803 UTC [1118076] LOG:  listening on Unix socket "/tmp/.s.PGSQL.18747"
+2026-11-05 04:26:50.072 UTC [1118085] LOG:  database system was shut down at 2026-11-05 04:26:44 UTC
+2026-11-05 04:26:50.237 UTC [1118076] LOG:  database system is ready to accept connections
+2026-11-05 04:26:50.272 UTC [1118092] WARNING:  ParWAL recovery for shard 17915 requires its retained fileset; checkpoint alone has no database identity
+2026-11-05 04:26:50.274 UTC [1118092] WARNING:  ParWAL recovery for shard 17903 requires its retained fileset; checkpoint alone has no database identity
+2026-11-05 04:26:50.274 UTC [1118092] LOG:  pg_partdist: crash recovery complete, synchronous write path now active
+2026-11-05 04:26:50.281 UTC [1118093] LOG:  pg_partdist replay launcher 启动（池上限 1 worker）
+2026-11-05 04:26:50.325 UTC [1118097] LOG:  pg_partdist replay worker 启动 (pid 1118097)
+2026-11-05 04:26:51.051 UTC [1118089] LOG:  pg_raft: maintenance worker started (node_id=47)
+2026-11-05 04:26:51.078 UTC [1118088] LOG:  pg_raft: apply worker started (node_id=47)
+2026-11-05 04:26:51.241 UTC [1118104] LOG:  starting maintenance daemon on database 5 user 10
+2026-11-05 04:26:51.241 UTC [1118104] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:26:51.246 UTC [1118090] LOG:  pg_raft: topology monitor started (node_id=47, raft=on)
+2026-11-05 04:26:54.252 UTC [1118113] LOG:  pg_raft: 创建 Raft 组 102012（槽位 1）
+2026-11-05 04:26:54.252 UTC [1118113] STATEMENT:  SELECT partdist.pg_raft_heartbeat_multi(51, '102012 138 1386 138 1386;102013 151 1521 151 1521')
+2026-11-05 04:26:54.466 UTC [1118114] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:26:54.466 UTC [1118114] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:26:54.556 UTC [1118113] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:26:54.569 UTC [1118113] LOG:  pg_raft: 创建 Raft 组 102013（槽位 2）
+2026-11-05 04:26:54.569 UTC [1118113] STATEMENT:  SELECT partdist.pg_raft_heartbeat_multi(51, '102012 138 1386 138 1386;102013 151 1521 151 1521')
+2026-11-05 04:26:54.740 UTC [1118090] LOG:  pg_raft: data group 102012 election awaits local node in the verified voter set (local identity=2 control_ready=1 control_failed=0 log_restored=0 data_admitted=0 membership_replayed=0)
+2026-11-05 04:26:54.976 UTC [1118113] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:26:55.279 UTC [1118094] LOG:  VACU asynchronous decision delivery awaits retry (SQLSTATE 55P03): canceling statement due to lock timeout
+2026-11-05 04:26:57.547 UTC [1118113] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:26:57.572 UTC [1118094] LOG:  VACU asynchronous decision delivery awaits retry (SQLSTATE 55P03): canceling statement due to lock timeout
+2026-11-05 04:26:58.522 UTC [1118109] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:26:58.522 UTC [1118109] STATEMENT:  SELECT partdist.pg_raft_membership_status(102012)
+2026-11-05 04:26:59.842 UTC [1118094] LOG:  VACU asynchronous decision delivery awaits retry (SQLSTATE 55P03): canceling statement due to lock timeout
+2026-11-05 04:27:02.242 UTC [1118094] LOG:  VACU asynchronous decision delivery awaits retry (SQLSTATE 55P03): canceling statement due to lock timeout
+2026-11-05 04:27:03.309 UTC [1118164] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:27:03.309 UTC [1118164] STATEMENT:  SELECT partdist.pg_raft_append_entries(138::bigint, 51, 1386::bigint, 138::bigint, 1386::bigint, NULL, NULL, NULL, NULL, 102012::bigint, NULL)
+2026-11-05 04:27:04.342 UTC [1118173] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:27:04.548 UTC [1118094] LOG:  VACU asynchronous decision delivery awaits retry (SQLSTATE 55P03): canceling statement due to lock timeout
+2026-11-05 04:27:04.732 UTC [1118173] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:27:06.395 UTC [1118173] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:27:06.559 UTC [1118094] LOG:  VACU asynchronous decision delivery awaits retry (SQLSTATE 55P03): canceling statement due to lock timeout
+2026-11-05 04:27:06.719 UTC [1118173] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:27:07.531 UTC [1118180] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:27:07.531 UTC [1118180] STATEMENT:  SELECT partdist.pg_raft_membership_status(102012)
+2026-11-05 04:27:08.268 UTC [1118168] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:27:08.793 UTC [1118173] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:27:08.834 UTC [1118094] LOG:  VACU asynchronous decision delivery awaits retry (SQLSTATE 55P03): canceling statement due to lock timeout
+2026-11-05 04:27:09.270 UTC [1118173] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:27:12.039 UTC [1118094] LOG:  VACU asynchronous decision delivery awaits retry (SQLSTATE 55P03): canceling statement due to lock timeout
+2026-11-05 04:27:12.553 UTC [1118173] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:27:15.014 UTC [1118221] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:27:28.987 UTC [1118270] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:27:29.504 UTC [1118097] LOG:  pg_partdist replay: 认领 shard 27042，游标从 1221 起（配对起效游标 788；惰性：待触发）
+2026-11-05 04:27:29.977 UTC [1118097] LOG:  pg_partdist replay: shard 27042 追平至 1227
+2026-11-05 04:27:42.330 UTC [1118281] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:27:51.305 UTC [1118097] LOG:  pg_partdist replay: 认领 shard 27054，游标从 1218 起（配对起效游标 838；惰性：待触发）
+2026-11-05 04:27:51.785 UTC [1118097] LOG:  pg_partdist replay: shard 27054 追平至 1222
+2026-11-05 04:27:58.527 UTC [1118359] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:27:58.527 UTC [1118359] LOG:  could not send data to client: Broken pipe
+2026-11-05 04:27:58.527 UTC [1118359] FATAL:  connection to client lost
+2026-11-05 04:28:05.825 UTC [1118407] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:28:08.484 UTC [1118400] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:28:25.538 UTC [1118478] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:28:35.505 UTC [1118495] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:28:48.538 UTC [1118103] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:28:49.965 UTC [1118577] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:28:55.573 UTC [1118390] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:29:00.025 UTC [1118625] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:29:05.284 UTC [1118666] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:29:22.807 UTC [1118708] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:29:24.493 UTC [1118748] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:29:37.245 UTC [1118565] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:29:37.245 UTC [1118565] STATEMENT:  SELECT partdist.pg_raft_append_entries(151::bigint,51,1521::bigint,151::bigint,1521::bigint,NULL,NULL,NULL,NULL,102013::bigint,NULL)
+2026-11-05 04:29:37.548 UTC [1118565] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:29:38.545 UTC [1118815] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:29:40.040 UTC [1118830] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:30:01.378 UTC [1118390] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:30:05.318 UTC [1118923] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:30:06.336 UTC [1118909] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:30:22.485 UTC [1119012] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:30:23.014 UTC [1119009] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:30:38.804 UTC [1119085] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:30:52.813 UTC [1119083] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:30:52.813 UTC [1119083] STATEMENT:  SELECT partdist.pg_raft_append_entries(151::bigint, 51, 1521::bigint, 151::bigint, 1521::bigint, NULL, NULL, NULL, NULL, 102013::bigint, NULL)
+2026-11-05 04:30:54.489 UTC [1119083] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:31:10.514 UTC [1119201] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:31:12.540 UTC [1119209] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:31:20.312 UTC [1119158] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:31:20.727 UTC [1119158] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:31:21.083 UTC [1119253] LOG:  pg_raft: group 102013 批量收 2 条用了 3284 ms（落下 2 条；identity=456 items=799 finish=248 ms）
+2026-11-05 04:31:21.083 UTC [1119253] STATEMENT:  SELECT partdist.pg_raft_append_entries_batch(151::bigint, 51, 1521::bigint, 151::bigint, 1521::bigint, 102013::bigint, ARRAY[1522,1523]::bigint[], 151::bigint, ARRAY['{"partition_lsn":1223,"orig_lsn":"0/0","rmid":1,"info":1,"flags":8,"gxid":1407374883683558,"nbytes":32}','{"partition_lsn":1224,"orig_lsn":"0/0","rmid":1,"info":16,"flags":2,"gxid":1407374883683558,"nbytes":24}']::text[], ARRAY['02600200000000007c8e01000000000000000000000000000000000000000000','842343000000000000000000000000000000000004000000']::text[])
+2026-11-05 04:31:21.318 UTC [1119259] LOG:  pg_raft: group 102012 批量收 2 条用了 3568 ms（落下 2 条；identity=615 items=1244 finish=237 ms）
+2026-11-05 04:31:21.318 UTC [1119259] STATEMENT:  SELECT partdist.pg_raft_append_entries_batch(138::bigint, 51, 1386::bigint, 138::bigint, 1386::bigint, 102012::bigint, ARRAY[1387,1388]::bigint[], 138::bigint, ARRAY['{"partition_lsn":1228,"orig_lsn":"0/0","rmid":1,"info":1,"flags":8,"gxid":1407374883683557,"nbytes":32}','{"partition_lsn":1229,"orig_lsn":"0/0","rmid":1,"info":16,"flags":2,"gxid":1407374883683557,"nbytes":24}']::text[], ARRAY['02600200000000007c8e01000000000000000000000000000000000000000000','842343000000000000000000000000000000000004000000']::text[])
+2026-11-05 04:31:49.291 UTC [1119308] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:31:50.541 UTC [1118083] LOG:  checkpoint starting: time
+2026-11-05 04:31:51.491 UTC [1118083] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.889 s, sync=0.006 s, total=0.951 s; sync files=4, longest=0.003 s, average=0.002 s; distance=0 kB, estimate=0 kB; lsn=0/3518F0E0, redo lsn=0/3518F0A8
+2026-11-05 04:32:10.575 UTC [1119423] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:32:17.836 UTC [1119433] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:32:32.804 UTC [1119464] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:32:32.804 UTC [1119464] STATEMENT:  SELECT partdist.pg_raft_append_entries(392::bigint, 3, 907::bigint, 392::bigint, 907::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)
+2026-11-05 04:32:34.976 UTC [1119464] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:32:39.485 UTC [1118121] ERROR:  canceling statement due to statement timeout
+2026-11-05 04:32:39.485 UTC [1118121] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-05 04:32:54.319 UTC [1118121] ERROR:  canceling statement due to statement timeout
+2026-11-05 04:32:54.319 UTC [1118121] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-05 04:33:24.060 UTC [1119647] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:33:24.748 UTC [1119253] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:33:26.839 UTC [1119641] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:33:26.839 UTC [1119641] STATEMENT:  SELECT partdist.pg_raft_append_entries(392::bigint, 3, 907::bigint, 392::bigint, 907::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)
+2026-11-05 04:33:27.029 UTC [1119641] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:33:32.267 UTC [1119675] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:33:50.259 UTC [1119726] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:34:04.757 UTC [1119619] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:34:13.246 UTC [1119813] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:34:15.381 UTC [1119791] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:34:18.240 UTC [1119826] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:34:23.511 UTC [1118136] LOG:  pg_raft: group 102012 SQL 日志按 journal 对账 1377..1390，补入或修正 10 条
+2026-11-05 04:34:23.511 UTC [1118136] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:34:33.325 UTC [1119894] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:34:40.308 UTC [1119908] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:34:57.285 UTC [1119076] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:35:02.974 UTC [1119995] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:35:03.313 UTC [1120007] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:35:05.536 UTC [1118136] LOG:  pg_raft: group 102013 SQL 日志按 journal 对账 1505..1524，补入或修正 5 条
+2026-11-05 04:35:05.536 UTC [1118136] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:35:16.967 UTC [1119994] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:35:18.343 UTC [1120072] LOG:  pg_raft: group 102012 批量收 2 条用了 2515 ms（落下 2 条；identity=130 items=1639 finish=342 ms）
+2026-11-05 04:35:18.343 UTC [1120072] STATEMENT:  SELECT partdist.pg_raft_append_entries_batch(138::bigint, 51, 1391::bigint, 138::bigint, 1393::bigint, 102012::bigint, ARRAY[1392,1393]::bigint[], 138::bigint, ARRAY['{"partition_lsn":1233,"orig_lsn":"0/0","rmid":1,"info":0,"flags":2,"gxid":1407374883683557,"nbytes":24}','{"partition_lsn":1234,"orig_lsn":"0/0","rmid":1,"info":5,"flags":8,"gxid":0,"nbytes":32}']::text[], ARRAY['84234300000000008523430000000000000000000c000000','02600200000000007c8e01000000000000000000000000000000000000000000']::text[])
+2026-11-05 04:35:18.967 UTC [1120081] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:35:28.285 UTC [1120072] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:35:33.748 UTC [1120148] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:35:59.298 UTC [1120191] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:36:02.550 UTC [1120254] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:36:21.254 UTC [1120304] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:36:24.744 UTC [1120355] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:36:39.881 UTC [1120430] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:36:50.727 UTC [1118083] LOG:  checkpoint starting: time
+2026-11-05 04:36:52.973 UTC [1118083] LOG:  checkpoint complete: wrote 13 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=1.998 s, sync=0.150 s, total=2.248 s; sync files=10, longest=0.128 s, average=0.015 s; distance=31 kB, estimate=31 kB; lsn=0/35196F30, redo lsn=0/35196EF8
+2026-11-05 04:36:59.331 UTC [1120509] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:37:14.013 UTC [1120528] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:37:18.749 UTC [1120595] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:37:59.015 UTC [1120749] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:38:00.465 UTC [1120713] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:38:17.084 UTC [1120823] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:38:17.084 UTC [1120823] STATEMENT:  SELECT partdist.pg_raft_append_entries(138::bigint, 51, 1393::bigint, 138::bigint, 1393::bigint, NULL, NULL, NULL, NULL, 102012::bigint, NULL)
+2026-11-05 04:38:21.265 UTC [1120852] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:38:23.742 UTC [1120750] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:38:24.075 UTC [1120823] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:38:38.558 UTC [1118097] LOG:  pg_partdist replay: shard 27042 追平至 1234
+2026-11-05 04:38:57.007 UTC [1120987] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:39:02.563 UTC [1121017] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:39:17.747 UTC [1121095] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:39:19.762 UTC [1121019] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:39:26.513 UTC [1121102] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:39:36.271 UTC [1121177] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:39:46.478 UTC [1121019] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:39:59.336 UTC [1121202] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:40:05.363 UTC [1121019] WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:40:05.528 UTC [1121275] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:40:07.563 UTC [1121248] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:40:14.253 UTC [1121324] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:40:15.331 UTC [1121348] LOG:  pg_raft: 组 102012 受控切主：本节点 47 下一个 tick 发起选举
+2026-11-05 04:40:15.331 UTC [1121348] STATEMENT:  SELECT partdist.pg_raft_group_campaign(102012)::text
+2026-11-05 04:40:16.368 UTC [1118090] LOG:  pg_raft: group 102012 node 47 发起选举 term=139 (需 2 票)
+2026-11-05 04:40:20.060 UTC [1118090] LOG:  pg_raft: group 102012 node 47 当选 LEADER term=139 (3/3 票)
+2026-11-05 04:40:20.796 UTC [1121348] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:40:24.849 UTC [1121361] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:40:33.525 UTC [1121402] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:40:44.082 UTC [1118090] LOG:  pg_raft: 组 102012 term 139 升主前置已发出
+2026-11-05 04:41:00.271 UTC [1121512] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:41:03.758 UTC [1121390] WARNING:  pg_raft: shard 27042 (group 102012) physical recovery proof is pending at committed PLSN 1234
+2026-11-05 04:41:03.758 UTC [1121390] CONTEXT:  PL/pgSQL function partdist.pg_raft_promote_prepare_ex(bigint,integer,boolean) line 178 at RAISE
+2026-11-05 04:41:03.814 UTC [1121529] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: shard 27042 (group 102012) physical recovery proof is pending at committed PLSN 1234
+2026-11-05 04:41:06.483 UTC [1118136] LOG:  pg_raft: group 102012 SQL 日志按 journal 对账 1377..1395，补入或修正 5 条
+2026-11-05 04:41:06.483 UTC [1118136] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:41:08.775 UTC [1118090] LOG:  pg_raft: 组 102012 term 139 升主前置返回 0（本次 24693 ms，本 term 首发至今 24954 ms）
+2026-11-05 04:41:08.790 UTC [1118090] LOG:  pg_raft: 组 102012 term 139 升主前置已发出
+2026-11-05 04:41:22.555 UTC [1121613] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:41:26.028 UTC [1121390] WARNING:  pg_raft: shard 27042 (group 102012) physical recovery proof is pending at committed PLSN 1234
+2026-11-05 04:41:26.028 UTC [1121390] CONTEXT:  PL/pgSQL function partdist.pg_raft_promote_prepare_ex(bigint,integer,boolean) line 178 at RAISE
+WARNING:  pg_raft: shard 27042 (group 102012) physical recovery proof is pending at committed PLSN 1234
+2026-11-05 04:41:27.511 UTC [1118090] LOG:  pg_raft: 组 102012 term 139 升主前置返回 0（本次 18720 ms，本 term 首发至今 43690 ms）
+2026-11-05 04:41:27.511 UTC [1118090] LOG:  pg_raft: 组 102012 term 139 升主前置已发出
+2026-11-05 04:41:27.562 UTC [1121636] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:41:36.721 UTC [1121390] WARNING:  pg_raft: shard 27042 (group 102012) physical recovery proof is pending at committed PLSN 1234
+2026-11-05 04:41:36.721 UTC [1121390] CONTEXT:  PL/pgSQL function partdist.pg_raft_promote_prepare_ex(bigint,integer,boolean) line 178 at RAISE
+WARNING:  pg_raft: shard 27042 (group 102012) physical recovery proof is pending at committed PLSN 1234
+2026-11-05 04:41:44.745 UTC [1118090] LOG:  pg_raft: 组 102012 term 139 升主前置返回 0（本次 17234 ms，本 term 首发至今 60924 ms）
+2026-11-05 04:41:44.746 UTC [1118090] WARNING:  pg_raft: 组 102012 升主前置超过 60000 ms 仍未追平，转入兜底：继续追平，追平毫无进展则让位（P7-N70：追不平不放行）
+2026-11-05 04:41:44.807 UTC [1118090] LOG:  pg_raft: 组 102012 term 139 升主前置已发出（兜底 force）
+2026-11-05 04:41:51.330 UTC [1118083] LOG:  checkpoint starting: time
+2026-11-05 04:41:54.328 UTC [1118083] LOG:  checkpoint complete: wrote 18 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=2.199 s, sync=0.535 s, total=2.998 s; sync files=16, longest=0.160 s, average=0.034 s; distance=30 kB, estimate=31 kB; lsn=0/3519E9B8, redo lsn=0/3519E980
+2026-11-05 04:41:59.481 UTC [1118094] LOG:  VACU transaction 126978 delivery to node 2 awaits retry (SQLSTATE 08006): DTX control connection establishment timed out
+2026-11-05 04:41:59.481 UTC [1118094] CONTEXT:  PL/pgSQL function dtx_deliver_terminal(bigint,bigint,integer,bigint) line 38 at RAISE
+	SQL statement "SELECT *                      FROM partdist.dtx_deliver_terminal(
+	            d.dtxid,d.coord_gsid,d.verdict::integer,d.commit_ts)"
+	PL/pgSQL function dtx_dispatch() line 125 at SQL statement
+	SQL statement "SELECT partdist.dtx_dispatch()"
+2026-11-05 04:42:10.741 UTC [1121390] WARNING:  pg_raft: shard 27042 (group 102012) physical recovery proof is pending at committed PLSN 1234
+2026-11-05 04:42:10.741 UTC [1121390] CONTEXT:  PL/pgSQL function partdist.pg_raft_promote_prepare_ex(bigint,integer,boolean) line 178 at RAISE
+WARNING:  pg_raft: shard 27042 (group 102012) physical recovery proof is pending at committed PLSN 1234
+WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:42:21.270 UTC [1118090] LOG:  pg_raft: 组 102012 term 139 升主前置返回 0（本次 36463 ms，本 term 首发至今 97449 ms）
+2026-11-05 04:42:21.270 UTC [1118090] LOG:  pg_raft: 组 102012 term 139 升主前置已发出（兜底 force）
+2026-11-05 04:42:30.548 UTC [1121390] WARNING:  pg_raft: shard 27042 (group 102012) physical recovery proof is pending at committed PLSN 1234
+2026-11-05 04:42:30.548 UTC [1121390] CONTEXT:  PL/pgSQL function partdist.pg_raft_promote_prepare_ex(bigint,integer,boolean) line 178 at RAISE
+WARNING:  pg_raft: shard 27042 (group 102012) physical recovery proof is pending at committed PLSN 1234
+2026-11-05 04:42:38.009 UTC [1118090] LOG:  pg_raft: 组 102012 term 139 升主前置返回 0（本次 16738 ms，本 term 首发至今 114187 ms）
+2026-11-05 04:42:38.014 UTC [1118090] LOG:  pg_raft: 组 102012 term 139 升主前置已发出（兜底 force）
+2026-11-05 04:42:57.087 UTC [1121390] WARNING:  pg_raft: shard 27042 (group 102012) physical recovery proof is pending at committed PLSN 1234
+2026-11-05 04:42:57.087 UTC [1121390] CONTEXT:  PL/pgSQL function partdist.pg_raft_promote_prepare_ex(bigint,integer,boolean) line 178 at RAISE
+WARNING:  pg_raft: shard 27042 (group 102012) physical recovery proof is pending at committed PLSN 1234
+2026-11-05 04:43:06.976 UTC [1118090] LOG:  pg_raft: 组 102012 term 139 升主前置返回 0（本次 28962 ms，本 term 首发至今 143154 ms）
+2026-11-05 04:43:06.976 UTC [1118090] LOG:  pg_raft: 组 102012 term 139 升主前置已发出（兜底 force）
+2026-11-05 04:43:19.074 UTC [1122022] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:43:22.036 UTC [1118089] LOG:  pg_raft: 后台追平通道补发 2 条
+2026-11-05 04:43:25.272 UTC [1122066] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:43:28.054 UTC [1118083] LOG:  pg_partdist: 本地 WAL 插入位点自 0/351A01B8 推进到 0/3B000000（越过 leader 坐标 0/3A0073A0）
+2026-11-05 04:43:28.054 UTC [1118083] DETAIL:  跳过的 WAL 段号成为永久空洞：本地崩溃恢复不受影响（检查点 redo 已落在新段内），但原生归档/PITR 在此处断链，须以本次升主为界重取基础备份。
+2026-11-05 04:43:28.054 UTC [1118083] LOG:  checkpoint starting: immediate force wait
+2026-11-05 04:43:36.779 UTC [1122135] LOG:  could not accept SSL connection: EOF detected
+2026-11-05 04:43:38.063 UTC [1118083] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 3 recycled; write=0.146 s, sync=0.075 s, total=10.010 s; sync files=4, longest=0.042 s, average=0.019 s; distance=96645 kB, estimate=96645 kB; lsn=0/3B000060, redo lsn=0/3B000028
+WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:44:15.046 UTC [1122215] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:44:29.547 UTC [1122209] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:44:31.374 UTC [1122291] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:45:03.983 UTC [1122375] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:45:19.972 UTC [1122497] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:45:24.557 UTC [1121390] WARNING:  pg_raft: 升主顺带修复分叉标记 shard 27042 (组 102012) 失败: repair_diverged_shards must run as an independent statement without prior writes
+2026-11-05 04:45:24.557 UTC [1121390] CONTEXT:  PL/pgSQL function partdist.pg_raft_promote_prepare_ex(bigint,integer,boolean) line 226 at RAISE
+WARNING:  pg_raft: 升主顺带修复分叉标记 shard 27042 (组 102012) 失败: repair_diverged_shards must run as an independent statement without prior writes
+2026-11-05 04:45:33.227 UTC [1118094] LOG:  VACU transaction 147466 delivery to node 47 awaits retry (SQLSTATE 08006): DTX control connection establishment timed out
+2026-11-05 04:45:33.227 UTC [1118094] CONTEXT:  PL/pgSQL function dtx_deliver_terminal(bigint,bigint,integer,bigint) line 38 at RAISE
+	SQL statement "SELECT *                      FROM partdist.dtx_deliver_terminal(
+	            d.dtxid,d.coord_gsid,d.verdict::integer,d.commit_ts)"
+	PL/pgSQL function dtx_dispatch() line 125 at SQL statement
+	SQL statement "SELECT partdist.dtx_dispatch()"
+2026-11-05 04:45:38.515 UTC [1118090] LOG:  pg_raft: 组 102012 term 139 升主前置返回 1（本次 151519 ms，本 term 首发至今 294673 ms）
+2026-11-05 04:45:38.515 UTC [1118090] LOG:  pg_raft: 组 102012 升主前置超过截止期 60000 ms 后追平完成，上报登记（P7-N70）
+2026-11-05 04:46:03.335 UTC [1122218] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:46:04.007 UTC [1118090] LOG:  pg_raft: group 102012 leader node 47 term 139 已向控制面(node 3)登记 (ret=908)
+2026-11-05 04:46:04.516 UTC [1118136] LOG:  pg_raft: apply partition primary partition=102012 old_primary=51 new_primary=47 primary_term=139 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-05 04:46:04.516 UTC [1118136] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:46:04.517 UTC [1118136] LOG:  pg_partdist: primary switch notified for partition 102012: 51 -> 47 at 0/0
+2026-11-05 04:46:04.517 UTC [1118136] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 51, 47, '0/0'::pg_lsn)"
+2026-11-05 04:46:04.517 UTC [1118136] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:46:04.518 UTC [1118136] LOG:  pg_partdist: 分片 27042 升主时继承打标身份（pg_shard_clog 存在）
+2026-11-05 04:46:04.518 UTC [1118136] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 51, 47, '0/0'::pg_lsn)"
+2026-11-05 04:46:04.518 UTC [1118136] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:46:04.570 UTC [1122720] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:46:07.477 UTC [1122708] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:46:16.346 UTC [1118136] LOG:  pg_partdist: 分片 27042 升主后广播 fileset 交接（4 个成员）
+2026-11-05 04:46:16.346 UTC [1118136] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 51, 47, '0/0'::pg_lsn)"
+2026-11-05 04:46:16.346 UTC [1118136] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:46:16.395 UTC [1118136] LOG:  pg_partdist: 分片 102012（本地 OID 27042）已接管为主，解除副本读闸门；此后拒绝对它触发回放
+2026-11-05 04:46:16.395 UTC [1118136] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 51, 47, '0/0'::pg_lsn)"
+2026-11-05 04:46:16.395 UTC [1118136] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:46:16.395 UTC [1118136] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102012（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:46:16.395 UTC [1118136] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 51, 47, '0/0'::pg_lsn)"
+2026-11-05 04:46:16.395 UTC [1118136] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:46:16.406 UTC [1118136] LOG:  pg_raft: 路由层已切换 shard 102012 -> node 47 (pg_dist_placement)
+2026-11-05 04:46:16.406 UTC [1118136] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:46:17.340 UTC [1122823] ERROR:  pg_raft: replica verification requires a stable applied source prefix
+2026-11-05 04:46:17.340 UTC [1122823] STATEMENT:  SELECT partdist.pg_raft_group_verify_replicas(102012)::text
+2026-11-05 04:46:20.265 UTC [1122819] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:46:24.468 UTC [1122828] LOG:  pg_partdist: 自动归队（分片 102012 → 节点 0）第 1 次：not_needed(3)
+2026-11-05 04:46:29.561 UTC [1118089] LOG:  pg_raft: 后台追平通道补发 1 条
+2026-11-05 04:46:32.713 UTC [1122218] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:46:33.002 UTC [1118136] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..908，补入或修正 1 条
+2026-11-05 04:46:33.002 UTC [1118136] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:46:33.991 UTC [1122879] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:46:52.335 UTC [1122981] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:46:52.335 UTC [1122981] STATEMENT:  SELECT partdist.pg_raft_append_entries(151::bigint, 51, 1524::bigint, 151::bigint, 1524::bigint, NULL, NULL, NULL, NULL, 102013::bigint, NULL)
+2026-11-05 04:46:53.018 UTC [1122981] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:47:04.471 UTC [1123047] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:47:04.471 UTC [1123047] STATEMENT:  SELECT partdist.pg_raft_append_entries(392::bigint, 3, 908::bigint, 392::bigint, 908::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)
+2026-11-05 04:47:04.766 UTC [1123047] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:47:09.049 UTC [1123081] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:47:23.836 UTC [1123176] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:47:27.727 UTC [1123194] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:47:47.826 UTC [1123307] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:47:56.021 UTC [1123296] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:48:12.570 UTC [1123412] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:48:15.016 UTC [1123426] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:48:27.256 UTC [1123524] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:48:28.312 UTC [1118083] LOG:  checkpoint starting: time
+2026-11-05 04:48:31.347 UTC [1118083] LOG:  checkpoint complete: wrote 20 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=2.987 s, sync=0.017 s, total=3.036 s; sync files=18, longest=0.003 s, average=0.001 s; distance=38 kB, estimate=86984 kB; lsn=0/3B009C58, redo lsn=0/3B009BE8
+2026-11-05 04:48:31.818 UTC [1123529] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:48:35.583 UTC [1123550] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:48:57.779 UTC [1123656] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:48:58.989 UTC [1123662] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:49:04.009 UTC [1123680] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:49:23.508 UTC [1123656] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:49:23.837 UTC [1123767] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:49:26.992 UTC [1123783] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:49:30.577 UTC [1118136] LOG:  pg_raft: group 102012 SQL 日志按 journal 对账 1377..1397，补入或修正 2 条
+2026-11-05 04:49:30.577 UTC [1118136] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:49:44.286 UTC [1123882] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:49:44.286 UTC [1123882] STATEMENT:  SELECT partdist.pg_raft_append_entries(151::bigint, 51, 1524::bigint, 151::bigint, 1524::bigint, NULL, NULL, NULL, NULL, 102013::bigint, NULL)
+2026-11-05 04:49:45.087 UTC [1123882] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:49:58.526 UTC [1123936] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:50:00.967 UTC [1123656] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:50:01.544 UTC [1123965] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:50:20.005 UTC [1124090] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:50:27.341 UTC [1124111] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:50:33.076 UTC [1118136] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..909，补入或修正 1 条
+2026-11-05 04:50:33.076 UTC [1118136] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:50:52.329 UTC [1124202] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:51:06.508 UTC [1124323] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:51:15.238 UTC [1124354] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:51:21.024 UTC [1124383] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:51:44.318 UTC [1124461] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:51:48.817 UTC [1123656] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:52:16.058 UTC [1124580] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:52:21.323 UTC [1124587] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:53:01.992 UTC [1124796] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:53:19.246 UTC [1124879] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:53:22.511 UTC [1124890] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:53:28.483 UTC [1118083] LOG:  checkpoint starting: time
+2026-11-05 04:53:32.466 UTC [1118083] LOG:  checkpoint complete: wrote 25 buffers (0.2%); 0 WAL file(s) added, 0 removed, 0 recycled; write=3.780 s, sync=0.019 s, total=3.984 s; sync files=21, longest=0.003 s, average=0.001 s; distance=49 kB, estimate=78291 kB; lsn=0/3B017288, redo lsn=0/3B016200
+2026-11-05 04:53:35.309 UTC [1124967] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:53:54.034 UTC [1125003] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:54:06.000 UTC [1124774] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:54:06.826 UTC [1125069] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:54:17.815 UTC [1125156] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:54:20.825 UTC [1125184] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:54:33.993 UTC [1125259] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:54:36.250 UTC [1125260] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:54:57.087 UTC [1125349] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:55:07.018 UTC [1125391] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:55:14.284 UTC [1125429] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:55:27.846 UTC [1125513] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:55:33.578 UTC [1125563] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:55:49.721 UTC [1125579] ERROR:  pg_raft: voting replica 3 is not physically ready: target 3 committed-prefix acknowledgement failed (55P03): canceling statement due to lock timeout
+2026-11-05 04:55:49.721 UTC [1125579] DETAIL:  target 3 committed-prefix acknowledgement failed (55P03): canceling statement due to lock timeout
+2026-11-05 04:55:49.721 UTC [1125579] HINT:  Preserve every replica. Restore connectivity and replay, then retry the verification.
+2026-11-05 04:55:49.721 UTC [1125579] STATEMENT:  SELECT partdist.pg_raft_group_verify_replicas(102012)::text
+2026-11-05 04:55:52.582 UTC [1125634] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:56:05.513 UTC [1125700] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:56:16.817 UTC [1125793] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:56:21.823 UTC [1124774] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:56:22.565 UTC [1125828] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:56:28.023 UTC [1125794] ERROR:  pg_raft: voting replica 3 is not physically ready: target 3 committed-prefix acknowledgement failed (55P03): canceling statement due to lock timeout
+2026-11-05 04:56:28.023 UTC [1125794] DETAIL:  target 3 committed-prefix acknowledgement failed (55P03): canceling statement due to lock timeout
+2026-11-05 04:56:28.023 UTC [1125794] HINT:  Preserve every replica. Restore connectivity and replay, then retry the verification.
+2026-11-05 04:56:28.023 UTC [1125794] STATEMENT:  SELECT partdist.pg_raft_group_verify_replicas(102012)::text
+2026-11-05 04:56:39.294 UTC [1125893] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:56:51.288 UTC [1125947] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:57:05.531 UTC [1126030] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:57:16.809 UTC [1126100] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:57:28.727 UTC [1126171] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:57:31.497 UTC [1126196] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:57:59.265 UTC [1126284] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:58:04.823 UTC [1126302] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:58:20.328 UTC [1126410] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:58:23.838 UTC [1126414] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:58:28.573 UTC [1118083] LOG:  checkpoint starting: time
+2026-11-05 04:58:29.807 UTC [1118083] LOG:  checkpoint complete: wrote 7 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.999 s, sync=0.141 s, total=1.234 s; sync files=7, longest=0.137 s, average=0.021 s; distance=21 kB, estimate=70464 kB; lsn=0/3B01B7C8, redo lsn=0/3B01B790
+2026-11-05 04:58:34.714 UTC [1126482] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:58:34.714 UTC [1126482] STATEMENT:  SELECT partdist.pg_raft_append_entries(151::bigint, 51, 1524::bigint, 151::bigint, 1524::bigint, NULL, NULL, NULL, NULL, 102013::bigint, NULL)
+2026-11-05 04:58:34.977 UTC [1126482] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:58:57.265 UTC [1126543] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:58:58.524 UTC [1126576] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 04:59:10.813 UTC [1124774] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 04:59:11.322 UTC [1126665] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:59:15.359 UTC [1126677] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:59:29.039 UTC [1126772] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:59:36.049 UTC [1126811] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:00:03.334 UTC [1126936] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:00:13.257 UTC [1126968] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:00:24.873 UTC [1126942] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 05:00:25.810 UTC [1127024] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:00:43.078 UTC [1127096] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:00:51.232 UTC [1127122] ERROR:  canceling statement due to lock timeout
+2026-11-05 05:00:51.232 UTC [1127122] STATEMENT:  SELECT partdist.pg_raft_append_entries(151::bigint, 51, 1524::bigint, 151::bigint, 1524::bigint, NULL, NULL, NULL, NULL, 102013::bigint, NULL)
+2026-11-05 05:00:52.475 UTC [1127122] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:01:10.317 UTC [1126942] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 05:01:10.791 UTC [1127253] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:01:19.787 UTC [1127261] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:01:43.801 UTC [1126942] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 05:03:02.368 UTC [1127643] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:03:09.723 UTC [1127639] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:03:17.555 UTC [1127701] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:03:28.970 UTC [1118083] LOG:  checkpoint starting: time
+2026-11-05 05:03:29.314 UTC [1127762] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:03:29.858 UTC [1118083] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.855 s, sync=0.005 s, total=0.889 s; sync files=5, longest=0.002 s, average=0.001 s; distance=17 kB, estimate=63419 kB; lsn=0/3B01FD28, redo lsn=0/3B01FCF0
+2026-11-05 05:03:32.343 UTC [1127613] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 05:03:32.541 UTC [1127786] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:04:00.552 UTC [1127874] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:04:01.821 UTC [1127882] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:04:17.524 UTC [1127990] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:04:22.303 UTC [1128002] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 05:04:36.586 UTC [1127906] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 05:04:37.307 UTC [1128069] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 05:05:06.221 UTC [1128221] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:05:11.059 UTC [1127906] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 05:05:12.338 UTC [1128246] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:05:22.041 UTC [1118097] LOG:  pg_partdist replay: shard 27054 追平至 1225
+2026-11-05 05:05:25.725 UTC [1127906] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 05:05:29.222 UTC [1128319] ERROR:  canceling statement due to lock timeout
+2026-11-05 05:05:29.222 UTC [1128319] STATEMENT:  SELECT partdist.pg_raft_append_entries(151::bigint, 51, 1524::bigint, 151::bigint, 1524::bigint, NULL, NULL, NULL, NULL, 102013::bigint, NULL)
+2026-11-05 05:05:29.524 UTC [1128319] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:05:30.964 UTC [1128320] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:06:09.336 UTC [1128470] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:06:22.465 UTC [1128459] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 05:06:23.972 UTC [1128546] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:06:39.065 UTC [1128496] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 05:07:07.352 UTC [1128745] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:07:08.025 UTC [1128749] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 05:07:23.311 UTC [1128459] WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 05:07:23.825 UTC [1128845] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:07:27.064 UTC [1128811] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:07:28.476 UTC [1128855] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:07:29.513 UTC [1128902] LOG:  pg_raft: 组 102013 受控切主：本节点 47 下一个 tick 发起选举
+2026-11-05 05:07:29.513 UTC [1128902] STATEMENT:  SELECT partdist.pg_raft_group_campaign(102013)::text
+2026-11-05 05:07:30.324 UTC [1118090] LOG:  pg_raft: group 102013 node 47 发起选举 term=152 (需 2 票)
+2026-11-05 05:07:32.308 UTC [1118090] LOG:  pg_raft: group 102013 node 47 当选 LEADER term=152 (3/3 票)
+2026-11-05 05:07:33.033 UTC [1128902] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:07:34.469 UTC [1118090] LOG:  pg_raft: 组 102013 term 152 升主前置已发出
+WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 05:07:44.526 UTC [1118136] ERROR:  canceling statement due to lock timeout
+2026-11-05 05:07:44.526 UTC [1118136] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 05:07:56.033 UTC [1129022] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:07:58.832 UTC [1118089] LOG:  pg_raft: 后台追平通道补发 1 条
+2026-11-05 05:08:01.330 UTC [1121390] WARNING:  pg_raft: shard 27054 (group 102013) physical recovery proof is pending at committed PLSN 1225
+2026-11-05 05:08:01.330 UTC [1121390] CONTEXT:  PL/pgSQL function partdist.pg_raft_promote_prepare_ex(bigint,integer,boolean) line 178 at RAISE
+WARNING:  pg_raft: shard 27054 (group 102013) physical recovery proof is pending at committed PLSN 1225
+WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 05:08:06.464 UTC [1118090] LOG:  pg_raft: 组 102013 term 152 升主前置返回 0（本次 31994 ms，本 term 首发至今 31994 ms）
+2026-11-05 05:08:06.464 UTC [1118090] LOG:  pg_raft: 组 102013 term 152 升主前置已发出
+2026-11-05 05:08:16.501 UTC [1129107] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 05:08:23.532 UTC [1121390] WARNING:  pg_raft: shard 27054 (group 102013) physical recovery proof is pending at committed PLSN 1225
+2026-11-05 05:08:23.532 UTC [1121390] CONTEXT:  PL/pgSQL function partdist.pg_raft_promote_prepare_ex(bigint,integer,boolean) line 178 at RAISE
+2026-11-05 05:08:23.717 UTC [1128998] ERROR:  canceling statement due to lock timeout
+2026-11-05 05:08:23.717 UTC [1128998] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+WARNING:  pg_raft: shard 27054 (group 102013) physical recovery proof is pending at committed PLSN 1225
+2026-11-05 05:08:27.494 UTC [1129174] ERROR:  canceling statement due to lock timeout
+2026-11-05 05:08:27.494 UTC [1129174] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 05:08:28.981 UTC [1118083] LOG:  checkpoint starting: time
+2026-11-05 05:08:29.730 UTC [1118083] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.704 s, sync=0.012 s, total=0.749 s; sync files=5, longest=0.005 s, average=0.003 s; distance=20 kB, estimate=57079 kB; lsn=0/3B024FE0, redo lsn=0/3B024FA8
+2026-11-05 05:08:30.006 UTC [1118090] LOG:  pg_raft: 组 102013 term 152 升主前置返回 0（本次 23542 ms，本 term 首发至今 55536 ms）
+2026-11-05 05:08:30.006 UTC [1118090] LOG:  pg_raft: 组 102013 term 152 升主前置已发出
+2026-11-05 05:08:31.515 UTC [1118089] LOG:  pg_raft: 后台追平通道补发 1 条
+2026-11-05 05:08:44.281 UTC [1129213] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:09:07.854 UTC [1118083] LOG:  pg_partdist: 本地 WAL 插入位点 0/3B028ED8 已越过目标 0/3A009460，无需推进
+2026-11-05 05:09:07.854 UTC [1118083] LOG:  checkpoint starting: immediate force wait
+2026-11-05 05:09:08.011 UTC [1118083] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.012 s, sync=0.009 s, total=0.158 s; sync files=5, longest=0.005 s, average=0.002 s; distance=15 kB, estimate=51373 kB; lsn=0/3B02BC08, redo lsn=0/3B028ED8
+2026-11-05 05:09:21.242 UTC [1129339] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:09:55.314 UTC [1129432] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 05:10:28.348 UTC [1129348] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 05:10:28.531 UTC [1129575] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:10:39.480 UTC [1121390] WARNING:  pg_raft: 升主顺带修复分叉标记 shard 27054 (组 102013) 失败: repair_diverged_shards must run as an independent statement without prior writes
+2026-11-05 05:10:39.480 UTC [1121390] CONTEXT:  PL/pgSQL function partdist.pg_raft_promote_prepare_ex(bigint,integer,boolean) line 226 at RAISE
+WARNING:  pg_raft: 升主顺带修复分叉标记 shard 27054 (组 102013) 失败: repair_diverged_shards must run as an independent statement without prior writes
+2026-11-05 05:10:50.567 UTC [1118094] LOG:  VACU transaction 122881 delivery to node 47 awaits retry (SQLSTATE 08006): DTX control connection establishment timed out
+2026-11-05 05:10:50.567 UTC [1118094] CONTEXT:  PL/pgSQL function dtx_deliver_terminal(bigint,bigint,integer,bigint) line 38 at RAISE
+	SQL statement "SELECT *                      FROM partdist.dtx_deliver_terminal(
+	            d.dtxid,d.coord_gsid,d.verdict::integer,d.commit_ts)"
+	PL/pgSQL function dtx_dispatch() line 125 at SQL statement
+	SQL statement "SELECT partdist.dtx_dispatch()"
+2026-11-05 05:10:54.990 UTC [1118090] LOG:  pg_raft: 组 102013 term 152 升主前置返回 1（本次 144984 ms，本 term 首发至今 200521 ms）
+2026-11-05 05:11:01.555 UTC [1129186] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=47 primary_term=152 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-05 05:11:01.555 UTC [1129186] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 05:11:01.555 UTC [1129186] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 47 at 0/0
+2026-11-05 05:11:01.555 UTC [1129186] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 47, '0/0'::pg_lsn)"
+2026-11-05 05:11:01.555 UTC [1129186] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 05:11:01.563 UTC [1129186] LOG:  pg_partdist: 分片 27054 升主时继承打标身份（pg_shard_clog 存在）
+2026-11-05 05:11:01.563 UTC [1129186] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 47, '0/0'::pg_lsn)"
+2026-11-05 05:11:01.563 UTC [1129186] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 05:11:02.748 UTC [1118090] LOG:  pg_raft: group 102013 leader node 47 term 152 已向控制面(node 3)登记 (ret=910)
+2026-11-05 05:11:04.764 UTC [1129697] ERROR:  pg_raft: local leader recovery is incomplete
+2026-11-05 05:11:04.764 UTC [1129697] CONTEXT:  PL/pgSQL function replica_physical_status(bigint) line 53 at assignment
+2026-11-05 05:11:04.764 UTC [1129697] STATEMENT:  SELECT partdist.replica_physical_status(102013)::text
+WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 05:11:09.549 UTC [1129186] LOG:  pg_partdist: 分片 27054 升主后广播 fileset 交接（4 个成员）
+2026-11-05 05:11:09.549 UTC [1129186] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 47, '0/0'::pg_lsn)"
+2026-11-05 05:11:09.549 UTC [1129186] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 05:11:09.554 UTC [1129186] LOG:  pg_partdist: 分片 102013（本地 OID 27054）已接管为主，解除副本读闸门；此后拒绝对它触发回放
+2026-11-05 05:11:09.554 UTC [1129186] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 47, '0/0'::pg_lsn)"
+2026-11-05 05:11:09.554 UTC [1129186] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 05:11:09.554 UTC [1129186] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102013（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:11:09.554 UTC [1129186] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 47, '0/0'::pg_lsn)"
+2026-11-05 05:11:09.554 UTC [1129186] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 05:11:09.570 UTC [1129186] LOG:  pg_raft: 路由层已切换 shard 102013 -> node 47 (pg_dist_placement)
+2026-11-05 05:11:09.570 UTC [1129186] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 05:11:11.981 UTC [1129784] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:11:16.587 UTC [1129802] LOG:  pg_partdist: 自动归队（分片 102013 → 节点 0）第 1 次：not_needed(3)
+2026-11-05 05:11:27.495 UTC [1129889] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:12:08.011 UTC [1130036] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:12:23.826 UTC [1130106] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 05:12:28.812 UTC [1118089] LOG:  pg_raft: 后台追平通道补发 1 条
+2026-11-05 05:12:38.481 UTC [1130184] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:12:58.255 UTC [1130274] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:13:14.581 UTC [1130397] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:13:18.012 UTC [1130379] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:13:33.581 UTC [1129186] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..911，补入或修正 2 条
+2026-11-05 05:13:33.581 UTC [1129186] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 05:13:38.389 UTC [1130508] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:14:04.239 UTC [1130607] LOG:  could not send data to client: Broken pipe
+2026-11-05 05:14:04.239 UTC [1130607] FATAL:  connection to client lost
+2026-11-05 05:14:07.247 UTC [1118083] LOG:  checkpoint starting: time
+2026-11-05 05:14:09.332 UTC [1118083] LOG:  checkpoint complete: wrote 17 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=2.053 s, sync=0.016 s, total=2.085 s; sync files=16, longest=0.003 s, average=0.001 s; distance=51 kB, estimate=46241 kB; lsn=0/3B036CB8, redo lsn=0/3B035BF0
+2026-11-05 05:14:09.769 UTC [1130600] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:14:23.969 UTC [1129186] LOG:  pg_raft: group 102013 SQL 日志按 journal 对账 1505..1528，补入或修正 4 条
+2026-11-05 05:14:23.969 UTC [1129186] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 05:14:32.304 UTC [1130694] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:15:01.064 UTC [1130839] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:15:17.965 UTC [1130941] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 05:15:35.332 UTC [1131015] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:15:58.364 UTC [1131112] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:16:22.238 UTC [1129348] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 05:16:22.532 UTC [1131215] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:16:40.333 UTC [1131333] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 05:17:00.259 UTC [1131412] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:17:20.752 UTC [1131504] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 05:17:35.467 UTC [1129348] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 05:17:35.825 UTC [1131610] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:17:58.988 UTC [1131706] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:18:14.002 UTC [1131785] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 05:18:30.384 UTC [1131881] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:18:55.849 UTC [1131951] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 05:19:07.480 UTC [1118083] LOG:  checkpoint starting: time
+2026-11-05 05:19:14.308 UTC [1132087] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:19:14.553 UTC [1118083] LOG:  checkpoint complete: wrote 40 buffers (0.2%); 0 WAL file(s) added, 0 removed, 0 recycled; write=6.593 s, sync=0.463 s, total=7.073 s; sync files=25, longest=0.151 s, average=0.019 s; distance=190 kB, estimate=41636 kB; lsn=0/3B066800, redo lsn=0/3B065738
+2026-11-05 05:19:32.040 UTC [1132177] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:19:57.320 UTC [1132281] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:20:15.333 UTC [1132405] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 05:20:33.769 UTC [1129348] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 05:20:35.246 UTC [1132488] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:20:57.317 UTC [1132597] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:21:14.234 UTC [1132701] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:23:02.312 UTC [1133011] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:23:40.982 UTC [1133147] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 05:24:06.514 UTC [1118104] WARNING:  terminating connection due to administrator command
+2026-11-05 05:24:06.514 UTC [1118104] CONTEXT:  while executing command on 127.0.0.1:18751
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 05:24:06.550 UTC [1118094] LOG:  VACU transaction 151554 delivery to node 51 awaits retry (SQLSTATE 08006): DTX control response connection failed; outcome is unknown
+2026-11-05 05:24:06.550 UTC [1118094] CONTEXT:  PL/pgSQL function dtx_deliver_terminal(bigint,bigint,integer,bigint) line 38 at RAISE
+	SQL statement "SELECT *                      FROM partdist.dtx_deliver_terminal(
+	            d.dtxid,d.coord_gsid,d.verdict::integer,d.commit_ts)"
+	PL/pgSQL function dtx_dispatch() line 125 at SQL statement
+	SQL statement "SELECT partdist.dtx_dispatch()"
+2026-11-05 05:24:07.546 UTC [1128459] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:24:07.747 UTC [1118083] LOG:  checkpoint starting: time
+2026-11-05 05:24:09.573 UTC [1118083] LOG:  checkpoint complete: wrote 6 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=1.310 s, sync=0.209 s, total=1.827 s; sync files=6, longest=0.145 s, average=0.035 s; distance=18 kB, estimate=37474 kB; lsn=0/3B069F88, redo lsn=0/3B069F50
+2026-11-05 05:24:14.022 UTC [1118104] WARNING:  connection to the remote node postgres@127.0.0.1:18751 failed with the following error: FATAL:  the database system is shutting down
+2026-11-05 05:24:14.022 UTC [1118104] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 05:24:14.044 UTC [1118104] WARNING:  FATAL:  the database system is shutting down
+2026-11-05 05:24:14.044 UTC [1118104] CONTEXT:  while executing command on 127.0.0.1:18751
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 05:24:16.276 UTC [1118104] WARNING:  connection to the remote node postgres@127.0.0.1:18751 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 05:24:16.276 UTC [1118104] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 05:24:16.278 UTC [1118104] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 05:24:16.278 UTC [1118104] CONTEXT:  while executing command on 127.0.0.1:18751
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 05:24:18.501 UTC [1118104] WARNING:  connection to the remote node postgres@127.0.0.1:18751 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 05:24:18.501 UTC [1118104] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 05:24:18.538 UTC [1118104] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 05:24:18.538 UTC [1118104] CONTEXT:  while executing command on 127.0.0.1:18751
+	Citus maintenance daemon for database 5 user 10
+WARNING:  pg_raft: 合并心跳里组 102012 处理失败：canceling statement due to lock timeout
+2026-11-05 05:24:48.264 UTC [1133448] ERROR:  canceling statement due to lock timeout
+2026-11-05 05:24:48.264 UTC [1133448] STATEMENT:  SELECT partdist.pg_raft_append_entries(392::bigint, 3, 911::bigint, 392::bigint, 911::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)
+2026-11-05 05:24:49.966 UTC [1133448] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 05:25:15.559 UTC [1133572] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:25:34.550 UTC [1133677] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:26:13.563 UTC [1133851] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 102013 处理失败：canceling statement due to lock timeout
+2026-11-05 05:26:35.558 UTC [1133953] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:26:59.536 UTC [1134060] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:27:10.721 UTC [1134105] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:27:16.288 UTC [1134129] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:27:28.764 UTC [1134191] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:27:30.748 UTC [1118094] LOG:  VACU transaction 81926 delivery to node 51 awaits retry (SQLSTATE 08006): DTX control request failed
+2026-11-05 05:27:30.748 UTC [1118094] CONTEXT:  PL/pgSQL function dtx_deliver_terminal(bigint,bigint,integer,bigint) line 38 at RAISE
+	SQL statement "SELECT *                      FROM partdist.dtx_deliver_terminal(
+	            d.dtxid,d.coord_gsid,d.verdict::integer,d.commit_ts)"
+	PL/pgSQL function dtx_dispatch() line 125 at SQL statement
+	SQL statement "SELECT partdist.dtx_dispatch()"
+2026-11-05 05:27:36.788 UTC [1134252] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:27:55.530 UTC [1133007] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 05:27:56.315 UTC [1134277] LOG:  could not receive data from client: Connection reset by peer

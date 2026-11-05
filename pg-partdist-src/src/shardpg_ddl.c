@@ -70,10 +70,20 @@
 int			shardpg_shard_count = 0;		/* 0 = 等于 worker 数 */
 int			shardpg_replicas = 2;
 static bool shardpg_drop_cleanup = true;
+/* Only the validated C activation endpoint sets this scope. There is no GUC
+ * or caller-provided SQL that can relax the pending-table utility guard. */
+static Oid shardpg_activation_relation = InvalidOid;
+#ifdef SHARDPG_FAULT_TESTING
+static int shardpg_test_activation_fault = 0;
+#endif
 
 void
 ShardpgDdlDefineGucs(void)
 {
+#ifdef SHARDPG_FAULT_TESTING
+	DefineCustomIntVariable("shardpg.test_activation_fault", "Test-only activation transaction failure.",
+							NULL, &shardpg_test_activation_fault, 0, 0, 2, PGC_SUSET, 0, NULL, NULL, NULL);
+#endif
 	DefineCustomIntVariable("shardpg.shard_count",
 							"SHARD KEY 建表时不写 SHARDS 的默认分片数（0 = 等于 worker 数）。",
 							NULL,
@@ -178,7 +188,7 @@ shardpg_pending_match(Oid target, const char *schema, bool any)
 	Relation	journal;
 	TableScanDesc scan;
 	TupleTableSlot *slot;
-	AttrNumber	a_oid, a_schema, a_operation;
+	AttrNumber	a_oid, a_schema, a_operation, a_state;
 	char	   *pending = NULL;
 
 	if (!OidIsValid(namespace) ||
@@ -191,8 +201,9 @@ shardpg_pending_match(Oid target, const char *schema, bool any)
 	a_oid = get_attnum(journal_oid, "table_oid");
 	a_schema = get_attnum(journal_oid, "table_schema");
 	a_operation = get_attnum(journal_oid, "operation_id");
+	a_state = get_attnum(journal_oid, "state");
 	if (a_oid == InvalidAttrNumber || a_schema == InvalidAttrNumber ||
-		a_operation == InvalidAttrNumber)
+		a_operation == InvalidAttrNumber || a_state == InvalidAttrNumber)
 		ereport(ERROR,
 				(errcode(ERRCODE_DATA_CORRUPTED),
 				 errmsg("SHARD KEY onboarding journal schema is incomplete")));
@@ -203,6 +214,10 @@ shardpg_pending_match(Oid target, const char *schema, bool any)
 		Datum		value;
 		bool		isnull;
 		bool		matches = any;
+
+		value = slot_getattr(slot, a_state, &isnull);
+		if (!isnull && strcmp(TextDatumGetCString(value), "active") == 0)
+			continue;
 
 		if (OidIsValid(target))
 		{
@@ -262,6 +277,27 @@ shardpg_pending_any(MemoryContext cxt)
 	return shardpg_pending_match(InvalidOid, NULL, true);
 }
 
+bool
+ShardpgActivationUtilityAllowed(Node *stmt)
+{
+	ListCell   *lc;
+	if (OidIsValid(shardpg_activation_relation) && IsA(stmt, AlterTableStmt))
+	{
+		AlterTableStmt *alter = (AlterTableStmt *) stmt;
+		bool fixed = RangeVarGetRelid(alter->relation, NoLock, true) == shardpg_activation_relation;
+		foreach(lc, alter->cmds)
+		{
+			AlterTableCmd *cmd = lfirst_node(AlterTableCmd, lc);
+			fixed = fixed && cmd->subtype == AT_DropConstraint && cmd->behavior == DROP_RESTRICT &&
+				cmd->name && (!strcmp(cmd->name, "shardpg_onboarding_write_fence") ||
+							  !strcmp(cmd->name, "shardpg_learner_write_fence"));
+		}
+		if (fixed && alter->cmds != NIL)
+			return true;
+	}
+	return false;
+}
+
 static void
 shardpg_guard_pending_utility(Node *stmt, MemoryContext cxt)
 {
@@ -269,6 +305,9 @@ shardpg_guard_pending_utility(Node *stmt, MemoryContext cxt)
 	List	   *relations = NIL;
 	ListCell   *lc;
 	char	   *pending = NULL;
+
+	if (ShardpgActivationUtilityAllowed(stmt))
+		return;
 
 	if (!shardpg_has_onboarding_journal())
 		return;
@@ -377,6 +416,68 @@ shardpg_guard_pending_utility(Node *stmt, MemoryContext cxt)
 				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
 				 errmsg("cannot change a table with pending SHARD KEY onboarding operation %s", pending),
 				 errhint("Inspect the exact allocation and physical baseline; resume or retire the operation before changing its table or schema.")));
+}
+
+/* The validation and receipt updates share the same local PG transaction as
+ * the two fixed catalog changes. A rollback restores both constraints and
+ * receipt; a lost reply is resolved by the committed receipt on retry. VACU
+ * remains enabled throughout, including event-trigger execution. */
+PG_FUNCTION_INFO_V1(partdist_release_activation_fences);
+Datum
+partdist_release_activation_fences(PG_FUNCTION_ARGS)
+{
+	Oid relid = PG_GETARG_OID(0);
+	Oid types[2] = {OIDOID, UUIDOID};
+	Datum args[2] = {ObjectIdGetDatum(relid), PG_GETARG_DATUM(1)};
+	Datum value;
+	bool isnull, valid;
+	Relation relation;
+	char *name;
+	const char *constraints[2] = {"shardpg_onboarding_write_fence", "shardpg_learner_write_fence"};
+	int i;
+
+	if (!superuser() || IsTransactionBlock() || IsSubTransaction() ||
+		TransactionIdIsValid(GetTopTransactionIdIfAny()) || PartWALTouchedCount() != 0 ||
+		OidIsValid(shardpg_activation_relation) || !shardpg_first_shard_coordinator)
+		ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+						errmsg("table activation fence release requires a fresh standalone VACU management connection")));
+	relation = table_open(relid, AccessExclusiveLock);
+	name = quote_qualified_identifier(get_namespace_name(RelationGetNamespace(relation)), RelationGetRelationName(relation));
+	table_close(relation, NoLock);
+	if (SPI_connect() != SPI_OK_CONNECT)
+		elog(ERROR, "table activation requires SPI");
+	if (SPI_execute_with_args("SELECT partdist.table_activation_local_check($1,$2)",
+			2, types, args, NULL, false, 1) != SPI_OK_SELECT || SPI_processed != 1)
+		elog(ERROR, "table activation validation returned no result");
+	value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
+	valid = !isnull && DatumGetBool(value);
+	if (!valid)
+		ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("table activation authorization is unavailable")));
+	shardpg_activation_relation = relid;
+	PG_TRY();
+	{
+		for (i = 0; i < 2; i++)
+		{
+			char *sql = psprintf("ALTER TABLE %s DROP CONSTRAINT IF EXISTS %s RESTRICT", name, constraints[i]);
+			if (SPI_execute(sql, false, 0) != SPI_OK_UTILITY)
+				elog(ERROR, "table activation catalog change failed");
+			pfree(sql);
+#ifdef SHARDPG_FAULT_TESTING
+			if (i == 0 && shardpg_test_activation_fault == 1)
+				ereport(ERROR, (errcode(ERRCODE_IO_ERROR), errmsg("injected activation failure after first constraint change")));
+#endif
+		}
+	}
+	PG_FINALLY(); { shardpg_activation_relation = InvalidOid; } PG_END_TRY();
+	if (SPI_execute_with_args("SELECT partdist.table_activation_local_record($1,$2)",
+			2, types, args, NULL, false, 1) != SPI_OK_SELECT || SPI_processed != 1)
+		elog(ERROR, "table activation receipt could not be recorded");
+#ifdef SHARDPG_FAULT_TESTING
+	if (shardpg_test_activation_fault == 2)
+		ereport(ERROR, (errcode(ERRCODE_IO_ERROR), errmsg("injected activation failure before receipt commit")));
+#endif
+	SPI_finish();
+	PG_RETURN_BOOL(true);
 }
 
 /* ---------------------------------------------------------------- 建表 */

@@ -1,0 +1,6 @@
+{
+ "kind": "diagnostic_fixture_link_error",
+ "reason": "The private verifier DSO did not link its installed pg_partdist dependency, so the backend could not resolve extension globals.",
+ "production_verifier_executed": false,
+ "repair": "r294 explicitly links the existing production library; no production library is replaced."
+}

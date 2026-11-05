@@ -105,6 +105,8 @@ extern void ShardReplayWriteLocMap(const ReplayLocMapFile *lm);
  */
 extern bool ShardReplayReadLocMap(Oid shard_oid, ReplayLocMapFile *lm,
                                   const char **reason);
+extern bool ShardReplayReadLocMapForRecovery(Oid shard_oid, ReplayLocMapFile *lm,
+                                            const char **reason);
 
 /* ------------------------------------------------------------------ */
 /* apply checkpoint（FRD §8.4）                                        */
@@ -511,6 +513,10 @@ extern void ShardReplicaNoteDemoted(Oid relid);            /* P7-N33 */
 extern int  partdist_demoted_read_grace_ms;                /* P7-N33 GUC */
 extern bool ShardReplicaPromotedSelfHeld(Oid relid);    /* P7-N23 */
 extern void ShardReplaySetArmed(Oid relid, bool armed);
+/* Caller holds the relation lock and has durably disabled replay. No worker
+ * may retain a claim when PostgreSQL removes this retired relation's files. */
+extern bool ShardReplayRetirementIdle(Oid relid);
+extern void ShardReplayRetirementForget(Oid relid);
 extern bool ShardReplayBaselinePending(Oid relid);   /* P7-N16 */
 struct DecodedXLogRecord;
 extern TransactionId ShardDataRecordShardXid(Oid shard_oid, const XLogRecord *record, const struct DecodedXLogRecord *decoded);  /* P7-N18 */

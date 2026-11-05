@@ -1,0 +1,7 @@
+{
+  "reason": "queued script used an incorrect hardcoded extension directory; replacement discovers pg_config sharedir",
+  "time": 1793853144.8228233,
+  "pid": 1119322,
+  "product_steps_executed": false,
+  "replacement": "continue_phase2_r379.py"
+}

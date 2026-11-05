@@ -1,0 +1,99 @@
+{
+  "scope": "Actual identity-bound terminal inquiry with its production 2s SQL budget.\nRead the same original COMMIT on both replicas; no business write, outcome\nrepair, timeout change, cache edit or new decision. Keep failed samples.\n",
+  "calls": [
+    {
+      "node": 3,
+      "round": 0,
+      "at": 1793813783.4439344,
+      "rows": [
+        [
+          1,
+          3300002
+        ]
+      ],
+      "seconds": 1.062028169631958
+    },
+    {
+      "node": 51,
+      "round": 0,
+      "at": 1793813784.5065477,
+      "rows": [
+        [
+          1,
+          3300002
+        ]
+      ],
+      "seconds": 1.4955520629882812
+    },
+    {
+      "node": 3,
+      "round": 1,
+      "at": 1793813786.0057654,
+      "rows": [
+        [
+          1,
+          3300002
+        ]
+      ],
+      "seconds": 0.9916191101074219
+    },
+    {
+      "node": 51,
+      "round": 1,
+      "at": 1793813786.9990995,
+      "error": {
+        "code": "57014",
+        "message": "canceling statement due to statement timeout"
+      },
+      "seconds": 3.490915536880493
+    },
+    {
+      "node": 3,
+      "round": 2,
+      "at": 1793813790.4914753,
+      "rows": [
+        [
+          1,
+          3300002
+        ]
+      ],
+      "seconds": 0.9729042053222656
+    },
+    {
+      "node": 51,
+      "round": 2,
+      "at": 1793813791.465092,
+      "rows": [
+        [
+          1,
+          3300002
+        ]
+      ],
+      "seconds": 2.015516996383667
+    }
+  ],
+  "rounds": [
+    {
+      "round": 0,
+      "answered_nodes": [
+        3,
+        51
+      ]
+    },
+    {
+      "round": 1,
+      "answered_nodes": [
+        3
+      ]
+    },
+    {
+      "round": 2,
+      "answered_nodes": [
+        3,
+        51
+      ]
+    }
+  ],
+  "passed": true,
+  "all_samples_answered": false
+}

@@ -1,0 +1,19 @@
+{
+  "scope": "Run the real native PREPARE fault only after normal closure and admission.\n\nThis queue performs no database operation while prerequisites are pending.\nA failed prerequisite stops it and preserves the original failure evidence.\n",
+  "commands": [],
+  "prerequisites": {
+    "finish-migrations-resume-r395": {
+      "passed": false,
+      "error": null
+    },
+    "phase2-admission-r396": {
+      "passed": false,
+      "error": null
+    },
+    "prepare-fault-replicas-r398": {
+      "passed": false,
+      "error": null
+    }
+  },
+  "error": "KeyboardInterrupt()"
+}

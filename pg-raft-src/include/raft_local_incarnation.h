@@ -18,6 +18,9 @@
 #define RLI_STATE_ACTIVE 1U
 #define RLI_STATE_RETIRED 2U
 #define RLI_STATE_STAGING 3U
+/* A final record for group zero seals the entire node after all data
+ * incarnations were retired. It is never a data-group incarnation. */
+#define RLI_STATE_NODE_RETIRED 4U
 
 typedef struct RliIdentity
 {
@@ -58,11 +61,24 @@ int rli_try_get(const char *directory, const RliIdentity *identity,
 int rli_validate_store(const char *directory, const RliIdentity *identity);
 
 /* Latest record for every historical group, sorted by group ID, from one
- * validated store image. Includes STAGING and RETIRED records; neither may
- * be silently rediscovered as ACTIVE. Caller frees *records with free().
+ * validated store image. Includes STAGING, RETIRED and the terminal group-zero
+ * NODE_RETIRED seal; none may be rediscovered as ACTIVE. Caller frees *records.
  * On failure outputs remain NULL/0. Lock contention returns EAGAIN. */
 int rli_list(const char *directory, const RliIdentity *identity,
              RliRecord **records, size_t *count);
+
+/* 1 sealed, 0 not sealed, -1 untrusted/temporarily unavailable. The seal
+ * shares the existing history/witness and lock with data admissions, so a
+ * racing STAGING/ACTIVE transition cannot occur after the drain check.
+ * The caller MUST independently verify committed control FINAL removal and
+ * local physical cleanup before publishing it. No automatic unseal exists.
+ */
+int rli_node_retirement(const char *directory, const RliIdentity *identity,
+                         RliRecord *out);
+int rli_try_retire_node(const char *directory, const RliIdentity *identity,
+                         uint64_t final_index, uint64_t final_term,
+                         const unsigned char removal_request[RLI_UUID_LEN],
+                         RliRecord *out);
 
 /*
  * Durable, idempotent local transition. expected_incarnation is 0 for first

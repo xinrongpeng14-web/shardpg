@@ -492,8 +492,6 @@ machine_transition_valid(const RaftMembershipConfig *old_cfg,
 static int
 machine_validate(const RaftMembershipMachine *m)
 {
-    unsigned char a[RAFT_MEMBERSHIP_MAX_BLOB], b[RAFT_MEMBERSHIP_MAX_BLOB];
-    size_t na,nb;
     if(!m || m->has_pending>1 || m->log_commit_index>INT64_MAX ||
        raft_membership_config_validate(m ? &m->committed : NULL)<0 ||
        raft_membership_config_validate(&m->effective)<0 ||
@@ -509,10 +507,27 @@ machine_validate(const RaftMembershipMachine *m)
                                     m->pending_target)<0)
             goto invalid;
     }
+    /* Both configurations have already passed complete shape validation.
+     * Compare every encoded field, excluding only padding and unused array
+     * capacity. Re-encoding and computing two CRCs for every ordinary log
+     * entry made complete identity/configuration replay hold the journal
+     * lock long enough to starve control catch-up. Wire/disk CRC validation
+     * remains in decode; this comparison grants no persistence authority. */
     else if(m->pending_event || m->pending_target ||
-            raft_membership_encode_snapshot(&m->committed,a,sizeof(a),&na)<0 ||
-            raft_membership_encode_snapshot(&m->effective,b,sizeof(b),&nb)<0 ||
-            na!=nb || memcmp(a,b,na))
+            m->committed.config_index != m->effective.config_index ||
+            m->committed.config_term != m->effective.config_term ||
+            m->committed.phase != m->effective.phase ||
+            m->committed.old_count != m->effective.old_count ||
+            m->committed.new_count != m->effective.new_count ||
+            m->committed.learner_count != m->effective.learner_count ||
+            memcmp(m->committed.change_id, m->effective.change_id,
+                   sizeof(m->committed.change_id)) ||
+            memcmp(m->committed.old_voters, m->effective.old_voters,
+                   m->committed.old_count * sizeof(uint32_t)) ||
+            memcmp(m->committed.new_voters, m->effective.new_voters,
+                   m->committed.new_count * sizeof(uint32_t)) ||
+            memcmp(m->committed.learners, m->effective.learners,
+                   m->committed.learner_count * sizeof(uint32_t)))
         goto invalid;
     return 0;
 invalid:

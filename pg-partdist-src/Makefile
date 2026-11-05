@@ -12,6 +12,9 @@ OBJS = \
 	src/worker/demux_worker.o \
 	src/replay/enhanced_clog.o \
 	src/replay/shard_replay.o \
+	src/replay/replay_schema.o \
+	src/replay/replica_fingerprint.o \
+	src/replay/replica_log_image.o \
 	src/replay/replay_checkpoint.o \
 	src/replay/shard_route.o \
 	src/replay/replay_worker.o \
@@ -31,11 +34,26 @@ OBJS = \
 	src/shardpg_ddl.o
 
 EXTENSION = pg_partdist
-DATA = sql/pg_partdist--1.0.sql
-DATA += sql/first_shard_coordinator.sql
+DATA = sql/node_address_inventory.sql sql/pg_partdist--1.0.sql sql/original_replica_recovery.sql
+DATA += sql/node_retirement.sql sql/node_removal.sql sql/replica_log_image.sql
+DATA += sql/handover_reconciliation.sql
+DATA += sql/first_shard_coordinator.sql sql/dtx_outcomes.sql
+DATA += sql/dtx_scoped_poll.sql sql/repair_branch_terminal.sql
 DATA += sql/onboarding_prepare.sql
+DATA += sql/node_metadata_sync.sql sql/replica_route.sql sql/onboarding_readiness.sql
+DATA += sql/learner_storage.sql sql/learner_baseline.sql sql/decision_projection_replay.sql
+DATA += sql/replica_recovery.sql
+DATA += sql/replay_recovery_catalog.sql
+DATA += sql/replica_move_prepare.sql sql/replica_move_switch.sql
+DATA += sql/replica_move_cleanup.sql
+DATA += sql/parwal_batch_verification.sql
+DATA += sql/table_activation.sql sql/node_admission.sql
+DATA += sql/replica_schema.sql
+DATA += sql/scale_operation_status.sql
+DATA += sql/replayed_verdict.sql sql/former_coordinator_dispatch.sql sql/native_prepared_verdict.sql sql/readonly_branch_finish.sql sql/decision_retry_recovery.sql
 
 PG_CPPFLAGS = -I$(CURDIR)/include -I$(shell $(PG_CONFIG) --includedir)
+PG_CFLAGS += -Werror=implicit-function-declaration
 ifdef SHARD_XID_RING_BITS
 PG_CPPFLAGS += -DSHARD_XID_TEST_BITS=$(SHARD_XID_RING_BITS)
 endif

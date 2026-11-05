@@ -1,0 +1,8 @@
+{
+  "scope": "Test fixture failure before the r260 recorded passing run; no production C test executed in this failed attempt.",
+  "command": "python3 /source/pg-partdist-src/test/test_log_image_postbaseline.py",
+  "error": "AssertionError: image_marker",
+  "cause": "The extraction regex excluded semicolons in the function body, so it found no production function. The test-side marker flag constants were also corrected to match partition_wal_header.h before the passing run.",
+  "resolution": "Use complete function-body extraction and actual STS/CTS/allocator bits. Final r260 production-function component execution returned zero.",
+  "not_a_cluster_or_durability_pass": true
+}

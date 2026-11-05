@@ -1,0 +1,7 @@
+错误：失败阶段：prepare-replica。远程结果可能已持久化；保留现有副本和请求记录。使用完全相同的分片及源、目标地址重试 prepare-replica；不要重新初始化目标。
+成员切换未确认：检查 learner 追平、联合配置、Leader 任期和持久请求 ID；结果未知时查询现状并用同一请求续做。
+数据库详情：ERROR:  replica preparation verify is pending or its outcome is unknown
+DETAIL:  {"hint": "", "node": 51, "detail": "", "message": "127.0.0.1:18751 上执行失败：ERROR:  pg_raft: data learner is not ready: Target replica readiness failed (55000): pg_raft: replica has not applied the exact leader term/configuration/prefix. Detail: group=102013 local_node=47 expected_leader=51 expected_term=114 expected_commit=1363 local_last=1363 local_commit=1363 local_applied=640 expected_config=1098/114 local_config=1098/114 follower_matches=true learner=true voting_required=false. Recovery: Allow ordinary AppendEntries and independent apply to converge, then retry the unchanged membership request.", "SQLSTATE": "P0001", "group_id": 102013, "operation": "move:4:0:51:47", "invitation": "8a3a0c46-9f38-422c-9975-f39f93fd18c5"}
+HINT:  Retain source and target. Restore connectivity or the diagnosed prerequisite, then repeat the same move endpoints. Do not initialize a new copy or delete data after a timeout.
+CONTEXT:  PL/pgSQL function replica_move_prepare_request(text,bigint,text) line 60 at RAISE
+PL/pgSQL function shardpg.prepare_replica_move(text,text,integer,text,integer) line 139 at assignment

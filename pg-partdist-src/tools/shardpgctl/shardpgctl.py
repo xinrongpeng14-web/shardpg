@@ -20,8 +20,8 @@ class ScaleError(Exception):
 
 def host_name(value: str) -> str:
     # pg_raft.peers uses ':' as its port delimiter and has no IPv6 escaping.
-    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', value) or len(value) > 253:
-        raise argparse.ArgumentTypeError('地址须为可连接的 IPv4 地址或主机名；当前 peers 格式不支持 IPv6')
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', value) or len(value) > 127:
+        raise argparse.ArgumentTypeError('地址须为 1～127 字符的 IPv4 地址或主机名；当前 peers 格式不支持 IPv6')
     return value
 
 
@@ -83,6 +83,9 @@ def explain_failure(err: str) -> str:
         hint = '连接失败：检查 PostgreSQL 是否启动、监听地址、端口、防火墙及网络。'
     elif 'could not translate host name' in low:
         hint = '地址解析失败：检查主机名及 DNS；peers 中应使用所有节点均可解析的地址。'
+    elif re.search(r'psql: error: connection to server .*timeout expired', low, re.S):
+        hint = ('建立数据库连接超时，本次 SQL 尚未发送；检查地址、认证握手、连接数和服务器负载，'
+                '必要时使用 --connect-timeout 调整连接等待时间。此前步骤可能已完成，请保留原请求并按原参数续做。')
     elif 'timed out' in low or 'timeout expired' in low:
         hint = '连接或操作超时：检查网络、节点健康、日志和 Raft 多数派。'
     elif 'no space left on device' in low or 'disk full' in low or 'max_groups' in low:
@@ -163,13 +166,18 @@ SELECT json_build_object(
  'coordinator_id',current_setting('pg_raft.coordinator_node_id',true),
  'raft_enabled',current_setting('pg_raft.raft_enabled',true),
  'first_shard',current_setting('shardpg.first_shard_coordinator',true),
+ 'protocol_timeouts',(SELECT json_object_agg(name,setting::bigint) FROM pg_settings
+   WHERE name IN ('pg_raft.election_timeout_ms','pg_raft.heartbeat_ms',
+                  'shardpg.prepare_timeout_ms','shardpg.coordinate_timeout_ms')),
  'preload',current_setting('shared_preload_libraries'),
  'prepared',current_setting('max_prepared_transactions')::int,
  'workers',current_setting('max_worker_processes')::int,
+ 'raft_apply_workers',(SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE backend_type='pg_raft apply'),
  'max_groups',current_setting('pg_raft.max_groups')::int,
- 'group_rows',(SELECT count(*) FROM partdist.raft_group),
+ 'group_rows',(partdist.node_group_capacity()->>'groups')::integer,
  'native_pending',(SELECT count(*) FROM pg_catalog.pg_prepared_xacts),
  'vacu_pending',partdist.dtx_pending_count(),
+ 'coordinator_pending',(SELECT count(*) FROM partdist.dtx_coord_tx),
  'tso_configured',coalesce(current_setting('pg_partdist.tso_conninfo',true),'') <> '',
  'extensions',(SELECT coalesce(json_object_agg(extname,extversion),'{}'::json)
                FROM pg_extension WHERE extname IN ('citus','pg_partdist','pg_raft')),
@@ -186,7 +194,8 @@ SELECT json_build_object(
  'move_endpoint_fn',to_regprocedure('shardpg.move_replica(text,text,integer,text,integer)') IS NOT NULL,
  'move_endpoint_check_fn',to_regprocedure('shardpg.move_replica_check(text,text,integer,text,integer)') IS NOT NULL,
  'remove_fn',to_regprocedure('shardpg.remove_node(text,integer)') IS NOT NULL,
- 'remove_check_fn',to_regprocedure('shardpg.remove_node_check(text,integer)') IS NOT NULL
+ 'remove_check_fn',to_regprocedure('shardpg.remove_node_check(text,integer)') IS NOT NULL,
+ 'remove_completed_fn',to_regprocedure('partdist.node_removal_completed_endpoint(text,integer)') IS NOT NULL
 )::text;
 """
 MEMBERS_PROBE = r"""
@@ -214,6 +223,15 @@ GROUP0_CAPABILITY_EXISTS = """SELECT json_build_object('present',
  to_regprocedure('partdist.pg_raft_group_membership_change_supported(bigint)') IS NOT NULL)::text"""
 GROUP0_CAPABILITY = """SELECT json_build_object('supported',
  partdist.pg_raft_group_membership_change_supported(0::bigint))::text"""
+CONTROL_MEMBERSHIP_PROBE = "SELECT partdist.pg_raft_membership_status(0)::text"
+CONTROL_IDENTITIES_PROBE = """WITH s AS MATERIALIZED (
+ SELECT partdist.pg_raft_membership_status(0) j), ids AS (
+ SELECT DISTINCT value::integer id FROM s,
+ jsonb_array_elements_text((j->'committed_voters') || (j->'committed_new_voters') ||
+                          (j->'effective_old_voters') || (j->'effective_new_voters') ||
+                          (j->'learners') || (j->'effective_learners')))
+SELECT jsonb_build_object('membership',(SELECT j FROM s),
+ 'identities',(SELECT jsonb_agg(partdist.pg_raft_registered_node_identity(id) ORDER BY id) FROM ids))::text"""
 TLS_CLASSIFICATION_PROBE = r"""SELECT json_build_object(
  'ssl_required',coalesce(current_setting('citus.node_conninfo',true),'') ~*
    '(^|[[:space:]])sslmode[[:space:]]*=[[:space:]]*''?(require|verify-ca|verify-full)(''|[[:space:]]|$)',
@@ -222,8 +240,6 @@ TLS_CLASSIFICATION_PROBE = r"""SELECT json_build_object(
 
 def check_group0_change_supported(psql: Psql, host: str, port: int, *, already: bool = False) -> None:
     """An address-book entry alone cannot authorize a control-group voter."""
-    if already:
-        return
     suffix = ('本次未修改 pg_raft.peers；此前的状态查询可能已触发 Raft 组恢复、写盘或隔离。'
               '如之前的扩容失败，远程配置也可能已经改变；请保留文件和日志，'
               '并检查全部节点的 peers、node_map、Citus 登记和控制组状态。')
@@ -283,37 +299,85 @@ def peer_entries(peers: str) -> list[str]:
     return entries
 
 
-def assert_peer_node_map(peers: list[str], members: dict, entry: str, already: bool) -> None:
-    """Do not omit a configured voter when updating the other nodes.
+def discovery_bindings(peers: str) -> dict[int, tuple[str, int]]:
+    """Discovery seeds provide addresses, never voting authority."""
+    result = {}
+    for entry in peer_entries(peers):
+        node, endpoint = entry.split('@')
+        host, port = endpoint.rsplit(':', 1)
+        result[int(node)] = (host, int(port))
+    return result
 
-    The only permitted missing map row is this operation's not-yet-registered
-    target at the very end of the peer list. Other divergences cannot safely
-    be repaired by appending yet another node.
-    """
-    mapped = [f"{row['id']}@{row['host']}:{row['port']}" for row in members['nodes']]
-    if len(mapped) != len(set(mapped)):
-        raise ScaleError('node_map 包含重复成员，无法验证 peers。')
-    missing = set(peers) - set(mapped)
-    unexpected = set(mapped) - set(peers)
-    allowed = {entry} if not already and peers[-1] == entry else set()
-    if missing - allowed or unexpected:
-        raise ScaleError('pg_raft.peers 与 node_map 成员不一致；无法确认所有控制组成员均参与变更。'
-                         f' peers 中未登记：{sorted(missing - allowed)}；node_map 中多出：{sorted(unexpected)}。'
-                         '请先检查并恢复当前成员配置。')
+
+def check_discovery_bindings(peers: str, identities: dict[int, dict], label: str) -> None:
+    for nid, endpoint in discovery_bindings(peers).items():
+        registered = identities.get(nid)
+        if registered and endpoint != (registered['hostname'], registered['port']):
+            raise ScaleError(f'{label} 的发现地址与节点 {nid} 的持久地址登记冲突；'
+                             '核对端口与身份，不能用 peers 覆盖已提交的地址。')
 
 
 def join_state(coord: dict, members: dict, host: str, port: int, nid: int, already: bool) -> str:
-    if already:
-        return ('协调者视图已登记：目标已出现在 node_map、peers 和 Citus；'
-                '尚需核验各 metadata 节点和未完成事务，以及目标身份映射和实际副本状态。')
-    entry = f'{nid}@{host}:{port}'
-    in_map = any(n['id'] == nid and n['host'] == host and n['port'] == port for n in members['nodes'])
-    in_peers = entry in peer_entries(coord['peers'])
-    if in_map or in_peers:
-        return ('部分加入：目标尚未在 Citus 中完成登记；'
-                f"node_map={'已登记' if in_map else '未登记'}，协调者 peers={'已追加' if in_peers else '未追加'}。"
-                '这可能是上次中断留下的状态；请检查全部节点和日志。只有控制组成员变更能力可用且检查通过后才能评估续做。')
-    return '待加入：目标尚未出现在协调者的 node_map 和 peers 中。'
+    state = members.get('control_membership', {})
+    voter = nid in state.get('committed_voters', [])
+    learner = nid in state.get('learners', [])
+    return (f"协调者视图{'已登记' if already else '尚未完成 Citus 登记'}："
+            f"目标控制组角色={'投票成员' if voter else 'learner' if learner else '未入投票组'}，"
+            f"配置阶段={state.get('phase', '待核验')}。"
+            '登记状态不等于扩容完成；add-node 将按持久请求核验并续做，check 不发起变更。')
+
+
+def control_members(psql: Psql, coord: dict, members: dict, allow_resume: bool) -> tuple[dict, dict[int, dict], list[dict]]:
+    own = next(n for n in members['nodes'] if str(n['id']) == str(coord['node_id']))
+    print('正在读取持久控制组配置与身份；查询可能触发恢复或隔离损坏组，请保留原有文件和服务日志。'
+          '该预检不会主动修改 pg_raft.peers 或发起成员变更。', file=sys.stderr, flush=True)
+    try:
+        result = psql.json(own['host'], own['port'], CONTROL_IDENTITIES_PROBE)
+    except ScaleError as exc:
+        raise ScaleError('无法读取持久控制组配置及地址：' + str(exc)) from None
+    state = result.get('membership') if isinstance(result, dict) else None
+    rows = result.get('identities') if isinstance(result, dict) else None
+    arrays = ('committed_voters', 'committed_new_voters', 'effective_old_voters',
+              'effective_new_voters', 'learners', 'effective_learners')
+    if (not isinstance(state, dict) or state.get('group_id') != 0 or
+            state.get('cluster_uuid') != coord['cluster_uuid'] or
+            state.get('phase') not in ('stable', 'joint') or not state.get('committed_voters') or
+            any(not isinstance(state.get(k), list) or
+                any(type(n) is not int or not 1 <= n <= 65534 for n in state[k]) or
+                state[k] != sorted(set(state[k])) for k in arrays) or not isinstance(rows, list)):
+        raise ScaleError('持久控制组配置或身份清单缺失、损坏或格式无效；保留历史并检查恢复日志。')
+    if not allow_resume and (state['phase'] != 'stable' or
+            state['committed_voters'] != state['effective_old_voters'] or
+            state['committed_new_voters'] != state['effective_new_voters'] or
+            state['learners'] != state['effective_learners']):
+        raise ScaleError('初始化新数据目录前须先处理未完成的成员变更；用原节点和原请求续做。')
+    identities, endpoints = {}, set()
+    for row in rows:
+        if (not isinstance(row, dict) or type(row.get('node_id')) is not int or
+                row.get('state') != 'active' or row.get('cluster_uuid') != coord['cluster_uuid'] or
+                not isinstance(row.get('hostname'), str) or not row['hostname'] or
+                type(row.get('port')) is not int or not 1 <= row['port'] <= 65535):
+            raise ScaleError('控制组成员缺少已提交的活跃身份或地址；不能根据 peers 补造投票成员。')
+        nid, endpoint = row['node_id'], (row['hostname'], row['port'])
+        if nid in identities or endpoint in endpoints:
+            raise ScaleError('持久控制组身份或地址重复；保留历史并检查节点身份。')
+        identities[nid] = row
+        endpoints.add(endpoint)
+    expected = {n for k in arrays for n in state[k]}
+    if set(identities) != expected:
+        raise ScaleError('控制组成员与持久身份清单不对应；不允许遗漏投票成员。')
+    check_discovery_bindings(coord['peers'], identities, '协调者')
+    merged = {n['id']: dict(n) for n in members['nodes']}
+    for nid, row in identities.items():
+        prior = merged.get(nid)
+        if prior and (prior['host'], prior['port']) != (row['hostname'], row['port']):
+            raise ScaleError(f'node_map 中节点 {nid} 的地址与持久成员身份冲突。')
+        if any(n['id'] != nid and (n['host'], n['port']) == (row['hostname'], row['port']) for n in merged.values()):
+            raise ScaleError('node_map 的地址已被不同持久节点占用。')
+        merged[nid] = dict(id=nid, host=row['hostname'], port=row['port'], status='active')
+    members['control_membership'] = state
+    members['control_nodes'] = list(merged.values())
+    return state, identities, members['control_nodes']
 
 
 def citus_link_probe(host: str, port: int) -> str:
@@ -331,7 +395,7 @@ def citus_link_probe(host: str, port: int) -> str:
 def check_citus_links(psql: Psql, members: dict, target_host: str, target_port: int) -> None:
     """Exercise both directions using Citus's own server-side connection settings."""
     target = (target_host, target_port)
-    for row in members['nodes']:
+    for row in members.get('control_nodes', members['nodes']):
         existing = (row['host'], row['port'])
         if existing == target:
             continue
@@ -442,13 +506,16 @@ def basic_check(info: dict, label: str) -> None:
         raise ScaleError(f'{label} 的 shared_preload_libraries 未包含 citus、pg_partdist、pg_raft；配置后须重启。')
     if info['prepared'] <= 0:
         raise ScaleError(f'{label} 的 max_prepared_transactions 为 0；分布式事务无法 PREPARE。')
-    if info['workers'] <= 0:
-        raise ScaleError(f'{label} 的 max_worker_processes 未配置；需要为 Raft、回放与事务后台进程预留容量。')
+    if info['workers'] < 3:
+        raise ScaleError(f'{label} 的 max_worker_processes 不足；仅 Raft 就需要共识、维护和独立应用三个进程，还须为 Citus、回放与事务进程预留容量。')
+    if info.get('raft_apply_workers') != 1:
+        raise ScaleError(f'{label} 未发现唯一的 pg_raft apply 后台进程；检查已加载二进制是否匹配、max_worker_processes 容量和启动日志，等待进程启动或修复后复检。')
     if not isinstance(info.get('max_groups'), int) or not 2 <= info['max_groups'] <= 4096:
         raise ScaleError(f'{label} 的 pg_raft.max_groups 无效；请核对 Raft 组槽位配置并重启。')
     if not isinstance(info.get('group_rows'), int) or info['group_rows'] < 0 or info['group_rows'] > info['max_groups']:
-        raise ScaleError(f'{label} 的 Raft 组登记数与槽位容量不一致；请检查 partdist.raft_group 和 pg_raft.max_groups。')
-    for key, kind in (('native_pending', 'PostgreSQL prepared'), ('vacu_pending', 'VACU')):
+        raise ScaleError(f'{label} 的 Raft 实际占用及预留组数与槽位容量不一致；请检查 partdist.node_group_capacity() 和 pg_raft.max_groups。')
+    for key, kind in (('native_pending', 'PostgreSQL prepared'), ('vacu_pending', 'VACU'),
+                      ('coordinator_pending', 'VACU 协调登记')):
         count = info.get(key)
         if not isinstance(count, int) or count < 0:
             raise ScaleError(f'{label} 无法验证 {kind} 未决事务数量；停止扩容并检查事务状态。')
@@ -515,9 +582,16 @@ def check_add(coord: dict, target: dict, members: dict, host: str, port: int) ->
         raise ScaleError('目标节点号与协调者冲突，或 pg_raft.coordinator_node_id 不一致。')
     if not isinstance(coord['peers'], str) or not isinstance(target['peers'], str):
         raise ScaleError('无法读取 pg_raft.peers；请检查扩展是否预加载。')
-    peers = peer_entries(coord['peers'])
-    entry = f'{nid}@{host}:{port}'
-    exact_end = bool(peers and peers[-1] == entry)
+    seeds = discovery_bindings(coord['peers'])
+    target_seeds = discovery_bindings(target['peers'])
+    for seed_id, endpoint in target_seeds.items():
+        if seed_id in seeds and seeds[seed_id] != endpoint:
+            raise ScaleError('目标发现地址与协调者的同号地址冲突；请核对 pg_raft.peers。')
+    for bindings in (seeds, target_seeds):
+        if nid in bindings and bindings[nid] != (host, port):
+            raise ScaleError('目标节点号的发现地址与请求端点冲突。')
+        if any(i != nid and endpoint == (host, port) for i, endpoint in bindings.items()):
+            raise ScaleError('目标地址已被另一个发现节点号使用。')
     for node in members['nodes']:
         if node['id'] == nid and (node['host'], node['port']) != (host, port):
             raise ScaleError(f'节点号 {nid} 已被 {node["host"]}:{node["port"]} 使用。')
@@ -530,39 +604,21 @@ def check_add(coord: dict, target: dict, members: dict, host: str, port: int) ->
     if mapped and mapped[0]['status'] != 'active':
         raise ScaleError('目标已在 node_map 中登记但状态不是 active；请先检查节点状态。')
     already = bool(mapped and registered)
-    if already:
-        if peers.count(entry) != 1 or target['peers'] != coord['peers']:
-            raise ScaleError('目标已登记，但其 peers 与协调者不一致或目标条目不唯一；请检查配置后再处理。')
-        return nid, True
-    if len(peers) >= 32 and not exact_end:
-        raise ScaleError('pg_raft.peers 已达到 32 项上限（包括协调者）。')
-    if not exact_end and any(x.split('@', 1)[0] == str(nid) or
-                             x.split('@', 1)[1] == f'{host}:{port}' for x in peers):
-        raise ScaleError(f'节点号 {nid} 或地址 {host}:{port} 已存在于 peers。')
-    expected = coord['peers'] if exact_end else ','.join(peers + [entry])
-    if target['peers'] != expected:
-        raise ScaleError(f'目标 pg_raft.peers 不匹配：要求 {expected}；实际 {target["peers"]}。已有列表须保持原序并在末尾追加目标。')
-    if target['group_rows'] >= target['max_groups']:
+    # A completed add does not reserve another data-group slot. Preserve the
+    # normal new-node spare-capacity policy without blocking an exact retry
+    # merely because subsequent legitimate migrations filled the node.
+    if not already and target['group_rows'] >= target['max_groups']:
         raise ScaleError(f"目标 Raft 组槽位已满（{target['group_rows']}/{target['max_groups']}）；"
                          '迁入分片前须提高 pg_raft.max_groups 并重启，或选择有空余槽位的节点。')
-    return nid, False
+    return nid, already
 
 
 def check_existing(psql: Psql, coord: dict, members: dict, target_host: str, target_port: int, nid: int, already: bool,
                    *, allow_resume: bool = True) -> None:
-    """Every configured member must be reachable; only the two resume states are allowed."""
-    entry = f'{nid}@{target_host}:{target_port}'
-    coord_peers = peer_entries(coord['peers'])
-    assert_peer_node_map(coord_peers, members, entry, already)
-    if already or not allow_resume:
-        allowed = {coord['peers']}
-    elif coord_peers[-1] == entry:
-        allowed = {coord['peers'], ','.join(coord_peers[:-1])}
-    else:
-        allowed = {coord['peers'], coord['peers'] + ',' + entry}
+    """Verify authoritative voters, including a committed join not yet in Citus."""
+    expected, identities, nodes = control_members(psql, coord, members, allow_resume)
     leaders = []
-    recovery_notice_printed = False
-    for row in members['nodes']:
+    for row in nodes:
         # node_map may already contain the target on an idempotent call or
         # after a partially completed add. It can also be the control-group
         # leader, so inspect it exactly like every other registered member.
@@ -578,29 +634,27 @@ def check_existing(psql: Psql, coord: dict, members: dict, target_host: str, tar
             raise ScaleError(f"已有节点 {row['host']}:{row['port']} 的初始投票成员清单与协调者不一致；停止扩容。")
         if node['node_identity']['genesis'] != coord['node_identity']['genesis']:
             raise ScaleError(f"已有节点 {row['host']}:{row['port']} 的共同初始证书与协调者不一致。")
-        if node['peers'] not in allowed:
-            if not allow_resume:
-                raise ScaleError(f"已有节点 {row['host']}:{row['port']} 的 peers 与协调者不一致；"
-                                 '初始化新数据目录前须先处理未完成的成员变更。')
-            raise ScaleError(f"已有节点 {row['host']}:{row['port']} 的 peers 既非原列表也非续做目标列表；请先检查。")
+        check_discovery_bindings(node['peers'], identities, f"已有节点 {row['host']}:{row['port']}")
+        registered = identities.get(row['id'])
+        if registered and any(node['node_identity'].get(k) != registered.get(k)
+                              for k in ('node_id', 'cluster_uuid', 'system_identifier', 'incarnation')):
+            raise ScaleError(f"已有节点 {row['host']}:{row['port']} 的持久身份与控制组登记不同。")
         if node['coordinator_id'] != coord['coordinator_id']:
             raise ScaleError(f"已有节点 {row['host']}:{row['port']} 的协调者节点号不一致。")
-        if not recovery_notice_printed:
-            # GROUP_PROBE calls a materialized SRF which may restore *all*
-            # groups before SQL applies WHERE group_id=0.  Emit this before
-            # the first call, including when that call subsequently fails.
-            print('注意：查询 Raft 状态可能触发各节点上所有已知组的恢复，创建或同步标记和硬状态、'
-                  '调整恢复位置，或在发现损坏时隔离组并使其退主；请保留原有文件和服务日志。'
-                  '该预检不会主动修改 pg_raft.peers 或发起成员变更。',
-                  file=sys.stderr, flush=True)
-            recovery_notice_printed = True
+        if row['id'] not in identities:
+            continue  # Address-only/retired projections cannot supply a vote.
         try:
-            groups = psql.json(row['host'], row['port'], GROUP_PROBE)
+            state = psql.json(row['host'], row['port'], CONTROL_MEMBERSHIP_PROBE)
         except ScaleError as exc:
             raise ScaleError(f"无法检查节点 {row['host']}:{row['port']} 的控制组状态：{exc}") from None
-        if len(groups) != 1:
-            raise ScaleError(f"节点 {row['host']}:{row['port']} 的控制组状态缺失或不唯一，不能安全扩容。")
-        if groups[0]['state'] == 'leader':
+        keys = ('group_id', 'cluster_uuid', 'generation', 'config_index', 'config_term', 'phase',
+                'committed_voters', 'committed_new_voters', 'effective_old_voters',
+                'effective_new_voters', 'learners', 'effective_learners')
+        if not isinstance(state, dict) or any(state.get(k) != expected.get(k) for k in keys):
+            raise ScaleError(f"节点 {row['host']}:{row['port']} 的持久控制组配置尚未一致；检查追平后按原请求重试。")
+        if state.get('role') == 'leader':
+            if state.get('local_voter') is not True:
+                raise ScaleError('非投票成员报告为控制组 Leader；拒绝继续。')
             leaders.append(row)
     if len(leaders) != 1:
         raise ScaleError(f'控制组当前检测到 {len(leaders)} 个 Leader；请等待选举稳定后再执行。')
@@ -609,8 +663,17 @@ def check_existing(psql: Psql, coord: dict, members: dict, target_host: str, tar
         quorum = psql.json(leader['host'], leader['port'], QUORUM_PROBE)
     except ScaleError as exc:
         raise ScaleError(f"无法核对控制组 Leader {leader['host']}:{leader['port']} 的多数派：{exc}") from None
-    if quorum.get('leader') is not True or quorum.get('quorum') is not True:
-        raise ScaleError('控制组 Leader 不稳定或近期没有观察到多数派应答；请检查节点健康后重试。')
+    if not isinstance(quorum, dict) or any(type(quorum.get(k)) is not bool for k in ('leader', 'quorum')):
+        raise ScaleError(f"阶段 control_quorum：节点 {leader['id']} ({leader['host']}:{leader['port']}) "
+                         '返回了无效的 Leader/多数派观测，未发起成员变更；核对服务端接口版本与日志后按原参数重试。')
+    if quorum['leader'] is not True or quorum['quorum'] is not True:
+        raise ScaleError('控制组 Leader 不稳定或近期没有观察到多数派应答；'
+                         f"阶段 control_quorum，节点 {leader['id']} ({leader['host']}:{leader['port']})，"
+                         f"leader={quorum['leader']}，quorum={quorum['quorum']}，"
+                         f"配置 index={expected.get('config_index')}、phase={expected.get('phase')}，"
+                         f"投票集={expected.get('committed_voters')}，联合新集={expected.get('effective_new_voters')}。"
+                         '这不是某个节点离线的确定结论；检查该 Leader 的任期、复制/持久化错误、'
+                         '节点间连接及负载，等当前配置的持久应答恢复后按原参数重试。未发起新的成员变更。')
 
 
 def coordinator(psql: Psql, args) -> tuple[dict, dict]:
@@ -743,8 +806,30 @@ def initialize_node_certificate(args, binary: Path, data: Path, certificate: dic
                matches[0], str(uuid.uuid4())], args.timeout)
 
 
+def preparation_timeouts(info: dict, label: str) -> dict:
+    """Read numeric pg_settings values; current_setting may render '2min'.
+
+    New directories inherit the management entry's operating profile. This
+    changes no existing member, quorum threshold or ACK durability rule.
+    """
+    limits = {'pg_raft.election_timeout_ms': (200, 60000),
+              'pg_raft.heartbeat_ms': (50, 10000),
+              'shardpg.prepare_timeout_ms': (100, 600000),
+              'shardpg.coordinate_timeout_ms': (1000, 3600000)}
+    profile = info.get('protocol_timeouts')
+    if not isinstance(profile, dict) or profile.keys() != limits.keys():
+        raise ScaleError(f'{label}缺少完整的 Raft/VACU 超时配置；请检查扩展与补丁版本，不会新建或重写 PGDATA。')
+    for name, (low, high) in limits.items():
+        value = profile[name]
+        if type(value) is not int or not low <= value <= high:
+            raise ScaleError(f'{label}的 {name} 不是合法的毫秒数；请核对 pg_settings.setting，不会新建或重写 PGDATA。')
+    if profile['pg_raft.heartbeat_ms'] >= profile['pg_raft.election_timeout_ms']:
+        raise ScaleError(f'{label}的 Raft 心跳间隔不小于选举超时；请先修正运行配置，不会新建或重写 PGDATA。')
+    return dict(profile)
+
+
 def prepare_identity(args, cluster_uuid: str, bootstrap_voters: str,
-                     cidrs: list[str], data: Path) -> dict:
+                     cidrs: list[str], data: Path, timeouts: dict | None = None) -> dict:
     """Non-secret parameters fixed by one local PGDATA preparation."""
     identity = {
         'version': 1, 'node_id': args.node_id,
@@ -755,6 +840,8 @@ def prepare_identity(args, cluster_uuid: str, bootstrap_voters: str,
         'tso_port': args.tso_port, 'max_prepared_transactions': args.max_prepared_transactions,
         'max_worker_processes': args.max_worker_processes, 'max_groups': args.max_groups,
     }
+    if timeouts is not None:
+        identity['protocol_timeouts'] = dict(timeouts)
     for filename in ('postgresql.conf', 'pg_hba.conf'):
         path = data / filename
         if path.is_symlink():
@@ -778,7 +865,11 @@ def verify_prepared_local(args, coord: dict, members: dict, data: Path,
         saved = json.loads(marker.read_text(encoding='utf-8'))
     except (OSError, UnicodeError, json.JSONDecodeError):
         raise ScaleError(f'{data} 的准备完成标记损坏；保留目录并检查原始初始化记录。') from None
-    expected = prepare_identity(args, cluster_uuid, bootstrap_voters, cidrs, data)
+    # Historical v1 markers omitted timing. Keep their original comparison;
+    # never rewrite them or claim that an unrecorded profile was inherited.
+    saved_timeouts = (preparation_timeouts(saved, '原准备完成标记')
+                      if isinstance(saved, dict) and 'protocol_timeouts' in saved else None)
+    expected = prepare_identity(args, cluster_uuid, bootstrap_voters, cidrs, data, saved_timeouts)
     if saved != expected:
         differing = ', '.join(sorted(k for k in expected if saved.get(k) != expected[k])) if isinstance(saved, dict) else 'format'
         raise ScaleError(f'{data} 已由不同准备参数创建（{differing}）；保留 PGDATA，不修改或重新初始化。')
@@ -809,7 +900,8 @@ def verify_prepared_local(args, coord: dict, members: dict, data: Path,
                          '保留目录，检查认证、端口和服务状态。') from None
     if not isinstance(info, dict) or not isinstance(local_map, dict) or not isinstance(hooks, dict) or not isinstance(local_identity, dict):
         raise ScaleError('现有 PGDATA 返回无效的本地身份或地址表；保留目录。')
-    expected_peers = ','.join(peers if entry in peers else peers + [entry])
+    actual_seeds = discovery_bindings(info.get('peers', ''))
+    expected_seeds = discovery_bindings(','.join(peers if entry in peers else peers + [entry]))
     expected_tso = f'host={args.tso_host} port={args.tso_port} dbname=postgres user=postgres'
     local_nodes = local_map.get('nodes') if isinstance(local_map.get('nodes'), list) else []
     own_rows = [n for n in local_nodes if isinstance(n, dict) and n.get('id') == args.node_id]
@@ -825,7 +917,9 @@ def verify_prepared_local(args, coord: dict, members: dict, data: Path,
         'port': info.get('port') == args.port,
         'listen_addresses': info.get('listen_addresses') == args.listen_address,
         'coordinator_id': str(info.get('coordinator_id')) == str(coord.get('coordinator_id')),
-        'peers': info.get('peers') == expected_peers,
+        'peers': actual_seeds.get(args.node_id) == (args.host, args.port) and
+                 all(n not in expected_seeds or expected_seeds[n] == endpoint
+                     for n, endpoint in actual_seeds.items()),
         'raft_enabled': str(info.get('raft_enabled', '')).lower() in ('on', 'true'),
         'prepared': info.get('prepared') == args.max_prepared_transactions,
         'workers': info.get('workers') == args.max_worker_processes,
@@ -852,6 +946,8 @@ def verify_prepared_local(args, coord: dict, members: dict, data: Path,
     preload = {x.strip().strip('"') for x in str(info.get('preload', '')).split(',')}
     checks['preload'] = {'citus', 'pg_partdist', 'pg_raft'} <= preload
     checks['first_shard'] = str(info.get('first_shard', '')).lower() in ('on', 'true')
+    if saved_timeouts is not None:
+        checks['protocol_timeouts'] = preparation_timeouts(info, '现有本地实例') == saved_timeouts
     try:
         hba = (data / 'pg_hba.conf').read_text(encoding='utf-8')
     except (OSError, UnicodeError):
@@ -943,6 +1039,7 @@ def prepare_local(psql: Psql, args, coord: dict, members: dict) -> None:
         verify_prepared_local(args, coord, members, data, binary, password, cidrs,
                               cluster_uuid, bootstrap_voters, peers, certificate)
         return
+    timeouts = preparation_timeouts(coord, '协调管理入口')
     # Citus synchronizes role definitions during node registration. If the
     # coordinator's postgres role has no password, that synchronization can
     # clear the new node's bootstrap password and lock out SCRAM connections.
@@ -956,6 +1053,11 @@ def prepare_local(psql: Psql, args, coord: dict, members: dict) -> None:
     # membership change. All existing nodes must still show the same peers.
     check_existing(psql, coord, members, args.host, args.port, args.node_id, False,
                    allow_resume=False)
+    if any(n['id'] == args.node_id or (n['host'], n['port']) == (args.host, args.port)
+           for n in members.get('control_nodes', members['nodes'])):
+        raise ScaleError('节点号或地址已属于持久控制组；不能用新 PGDATA 代替旧身份。')
+    if len(members.get('control_nodes', members['nodes'])) >= 32:
+        raise ScaleError('当前地址登记已达到 32 个节点的实现上限；未创建数据目录。')
     new_peers = ','.join(peers + [entry])
     print(f'将在本机新建 {data} 并初始化节点 {entry}；不会覆盖已有目录。', flush=True)
     # pg_raft_initdb atomically claims the path, syncs its parent, invokes
@@ -987,6 +1089,7 @@ def prepare_local(psql: Psql, args, coord: dict, members: dict) -> None:
             'shardpg.first_shard_coordinator = on',
             f"pg_partdist.tso_conninfo = {pg_quote('host='+args.tso_host+' port='+str(args.tso_port)+' dbname=postgres user=postgres')}",
         ]
+        config.extend(f'{name} = {value}' for name, value in sorted(timeouts.items()))
         with (data / 'postgresql.conf').open('a') as f:
             f.write('\n# shardpgctl: new node\n' + '\n'.join(config) + '\n')
             f.flush()
@@ -1021,7 +1124,7 @@ def prepare_local(psql: Psql, args, coord: dict, members: dict) -> None:
         stage = '持久化准备完成标记'
         marker = data / PREPARE_MARKER
         with marker.open('x', encoding='utf-8') as f:
-            json.dump(prepare_identity(args, cluster_uuid, bootstrap_voters, cidrs, data),
+            json.dump(prepare_identity(args, cluster_uuid, bootstrap_voters, cidrs, data, timeouts),
                       f, sort_keys=True, separators=(',', ':'))
             f.write('\n')
             f.flush()
@@ -1047,6 +1150,114 @@ def prepare_local(psql: Psql, args, coord: dict, members: dict) -> None:
     print(f'初始化前本机父目录可用 {free_bytes} 字节、{free_inodes} 个 inode；这不保证容纳后续迁入分片。')
 
 
+def operation_status_command(db: Psql, args) -> int:
+    """Observe original request history without requiring all nodes healthy."""
+    if not args.operation_key or len(args.operation_key) > 256:
+        raise ScaleError('operation-key 必须为返回的原操作键，长度 1～256；不要生成新键。')
+    value = db.json(args.coordinator_host, args.coordinator_port,
+                    'SELECT partdist.scale_operation_status('
+                    + sql_literal(args.operation_key) + ');')
+    if (not isinstance(value, dict) or type(value.get('version')) is not int
+            or value['version'] != 1 or value.get('operation_key') != args.operation_key
+            or value.get('state') not in ('recorded', 'not_observed')
+            or value.get('scope') != 'coordinator_management_journal'
+            or value.get('current_consensus_checked') is not False
+            or value.get('source_cleanup_authorized') is not False
+            or any(not isinstance(value.get(k), list)
+                   for k in ('changes', 'recent_events', 'restart_observations'))):
+        raise ScaleError('操作观察返回无效或不匹配的结果；保留原请求，检查协调者接口版本。')
+    op = value.get('operation')
+    if value['state'] == 'not_observed':
+        if op is not None or any(value[k] for k in ('changes', 'recent_events', 'restart_observations')):
+            raise ScaleError('未观察到操作的答复包含冲突记录；保留原请求并检查协调者日志。')
+        print(json.dumps(value, ensure_ascii=False))
+        print('协调者未观察到该操作记录；不表示远程操作从未执行。核对原操作键、管理入口和集群，保留副本。')
+        return 2
+    if (not isinstance(op, dict) or op.get('operation_key') != args.operation_key
+            or op.get('operation_kind') not in ('add_node', 'remove_node', 'move_replica')
+            or op.get('outcome') not in ('confirmed', 'unknown', 'failed')
+            or any(not isinstance(op.get(k), str) or not op[k]
+                   for k in ('confirmed_stage', 'attempted_stage'))):
+        raise ScaleError('操作阶段记录无效或不匹配；保留原请求并检查协调者日志。')
+    print(json.dumps(value, ensure_ascii=False))
+    print(f"记录的已确认阶段：{op['confirmed_stage']}；最近尝试：{op['attempted_stage']}；"
+          f"结果：{op['outcome']}。")
+    print('这是协调者的持久管理记录，未检查当前 Raft 配置、目标健康或清理条件。'
+          '返回码 0 只表示查询成功；继续使用原命令参数及内部 UUID 续做。')
+    return 0
+
+
+def staged_replica_command(db: Psql, args) -> int:
+    """Execute exactly one fixed product stage on the coordinator.
+
+    Keep the standalone SELECT shape required by the VACU metadata exception.
+    A stage observation is not a capability or permission to delete storage.
+    """
+    if args.action == 'prepare-replica':
+        function = 'prepare_replica_move'
+        values = (f'{sql_literal(args.shard)}, {sql_literal(args.from_host)}, {args.from_port}, '
+                  f'{sql_literal(args.to_host)}, {args.to_port}')
+        allowed = {'baseline_pending', 'await_target_restart', 'learner_ready', 'complete'}
+        finished = 'learner_ready'
+        retry = '使用完全相同的分片及源、目标地址重试 prepare-replica；不要重新初始化目标。'
+    else:
+        if not re.fullmatch(r'move:[0-9]+:-?[0-9]+:[1-9][0-9]*:[1-9][0-9]*', args.operation_key):
+            raise ScaleError('operation-key 必须使用 prepare-replica 返回的完整 move 操作键。')
+        function = {'switch-replica': 'switch_replica_move',
+                    'cleanup-replica': 'cleanup_replica_move'}[args.action]
+        values = sql_literal(args.operation_key)
+        allowed = ({'route_committed', 'complete'} if args.action == 'switch-replica'
+                   else {'source_draining', 'complete'})
+        finished = 'route_committed' if args.action == 'switch-replica' else 'complete'
+        retry = f'使用原操作键 {args.operation_key} 重试 {args.action}。'
+    try:
+        raw = db.run(args.coordinator_host, args.coordinator_port,
+                     f'SELECT * FROM shardpg.{function}({values});')
+    except ScaleError as exc:
+        raise ScaleError(f'失败阶段：{args.action}。远程结果可能已持久化；保留现有副本和请求记录。'
+                         f'{retry}\n{exc}') from None
+    step, separator, payload = raw.partition('|')
+    try:
+        detail = json.loads(payload) if separator else None
+    except json.JSONDecodeError:
+        detail = None
+    if (step not in allowed or not isinstance(detail, dict)
+            or not isinstance(detail.get('operation_key'), str)
+            or not re.fullmatch(r'move:[0-9]+:-?[0-9]+:[1-9][0-9]*:[1-9][0-9]*', detail['operation_key'])
+            or (args.action != 'prepare-replica' and detail['operation_key'] != args.operation_key)):
+        raise ScaleError(f'{args.action} 返回无法核对的阶段或操作键；结果未知。{retry}')
+    expected_flags = {
+        'baseline_pending': {'source_cleanup_allowed': False, 'retry_same_request': True},
+        'await_target_restart': {'source_cleanup_allowed': False, 'voting_granted': False},
+        'learner_ready': {'source_cleanup_allowed': False, 'voting_granted': False},
+        'route_committed': {'source_storage_retained': True, 'source_cleanup_allowed': False},
+        'source_draining': {'retry_same_request': True},
+        'complete': {'source_relations_removed': True, 'consensus_history_retained': True,
+                     'archival_parwal_retained': True},
+    }
+    if any(detail.get(k) is not v for k, v in expected_flags[step].items()):
+        raise ScaleError(f'{args.action} 返回的阶段证据缺失或不一致；结果未知。{retry}')
+    print(json.dumps({'stage': step, 'detail': detail}, ensure_ascii=False))
+    if step == 'await_target_restart':
+        print(f"目标节点 {detail.get('target_node')} 须在其维护窗口内使用 pg_ctl 正常停止、启动，"
+              '然后重复 prepare-replica；当前尚未授予投票权或清理源副本。')
+    elif step == 'complete':
+        print('该迁移的源关系已清理，恢复历史保留；节点其他分片仍需逐个排空后才能缩容。')
+        if detail.get('historical_completion') is True:
+            print('这是原操作的持久完成记录；未访问已退出的源节点，也未重新检查目标当前健康状态。')
+    elif step != finished:
+        print('该阶段仍在进行。' + retry)
+    elif step == 'learner_ready':
+        print('非投票副本的准备和重启观察已确认；下一步：switch-replica --operation-key ' + detail['operation_key'])
+    elif step == 'route_committed':
+        print('成员与路由切换已确认，源存储仍保留；下一步：cleanup-replica --operation-key ' + detail['operation_key'])
+    else:
+        print('该迁移的源关系已清理，恢复历史保留；节点其他分片仍需逐个排空后才能缩容。')
+    # 2 is a valid, incomplete stage, not successful completion. No automatic
+    # node restart or source deletion follows a preparation/transition reply.
+    return 0 if step in (finished, 'complete') else 2
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog='shardpgctl', description='ShardPG 节点初始化与扩缩容管理')
     parser.add_argument('--coordinator-host', required=True, type=host_name)
@@ -1057,6 +1268,8 @@ def main(argv=None) -> int:
     parser.add_argument('--connect-timeout', type=int, default=5)
     parser.add_argument('--timeout', type=int, default=300, help='一次 SQL 操作的超时时间，秒')
     sub = parser.add_subparsers(dest='action', required=True)
+    status = sub.add_parser('operation-status', help='只读查看原操作的阶段、请求 UUID 和最近错误；不发起重试')
+    status.add_argument('--operation-key', required=True, help='原管理命令返回的完整操作键')
     for action in ('add-node', 'remove-node', 'check-node'):
         cmd = sub.add_parser(action)
         cmd.add_argument('--host', required=True, type=host_name)
@@ -1091,12 +1304,28 @@ def main(argv=None) -> int:
     move.add_argument('--to-host', type=host_name, help='目标副本的完整连接主机名；与 --from-host 一起使用')
     move.add_argument('--to-port', required=True, type=port_number)
     move.add_argument('--check', action='store_true', help='仅检查源、目标和共置分片；不开始迁移')
+    prepare_replica = sub.add_parser('prepare-replica', help='准备并验证非投票业务副本，按原请求续做')
+    prepare_replica.add_argument('--shard', required=True)
+    for side in ('from', 'to'):
+        prepare_replica.add_argument(f'--{side}-host', required=True, type=host_name)
+        prepare_replica.add_argument(f'--{side}-port', required=True, type=port_number)
+    for action, help_text in (('switch-replica', '执行原迁移的 JOINT/FINAL 成员及路由切换'),
+                              ('cleanup-replica', '核验原迁移后退役并清理源物理副本')):
+        stage = sub.add_parser(action, help=help_text)
+        stage.add_argument('--operation-key', required=True, help='prepare-replica 返回的原操作键')
     args = parser.parse_args(argv)
     if args.connect_timeout <= 0 or args.timeout <= 0:
         parser.error('超时必须为正数')
     try:
         db = Psql(args)
+        if args.action == 'operation-status':
+            # The server verifies coordinator role and superuser privileges.
+            # Do not require every member, pending transaction or replica to
+            # pass mutation preflight just to inspect an unfinished request.
+            return operation_status_command(db, args)
         info, members = coordinator(db, args)
+        if args.action in ('prepare-replica', 'switch-replica', 'cleanup-replica'):
+            return staged_replica_command(db, args)
         if args.action == 'prepare-node':
             if args.database != 'postgres':
                 raise ScaleError('节点初始化必须使用 postgres 数据库；当前供给和后台任务也依赖该数据库。')
@@ -1185,16 +1414,12 @@ def main(argv=None) -> int:
             print('已检查当前 Citus 节点间双向连接；无法保证未来角色同步、凭据或网络变化后仍可连接。')
             print('版本号与 SQL 对象检查通过；相同版本号不证明各节点二进制和内核补丁逐字节相同，仍需核对构建产物。')
             print('TSO 已配置，但以上检查不证明 TSO 可用，也不证明当前有足够空闲后台工作进程。')
-            if already:
-                raise ScaleError('目标已出现在 node_map、Citus 和 peers 中，但这些登记不是已提交的控制组成员配置或节点身份凭据。'
-                                 '当前接口不能证明这次扩容已经安全完成；没有重新登记或修改目标。'
-                                 '请保留节点数据，核对持久成员配置、目标身份和各节点状态，待具备可验证的续做接口后使用相同参数重试。')
             if args.action == 'check-node' or args.check:
                 return 0
-            name_sql = (f'SELECT shardpg.set_node_name({sql_literal(args.host)}, {args.port}, '
+            name_sql = (f'SELECT * FROM shardpg.set_node_name({sql_literal(args.host)}, {args.port}, '
                         f'{sql_literal(args.node_name)});') if args.node_name else None
             print('正在请求服务端扩容。地址登记、非投票副本追平、联合配置和最终配置须由服务端逐步验证；'
-                  '遗留的 peers 顺序追加路径在执行修改前会被拒绝。', file=sys.stderr, flush=True)
+                  '重复请求会核验并续做原持久意图；peers 只用于发现地址。', file=sys.stderr, flush=True)
             sql = f'SELECT * FROM shardpg.add_node({sql_literal(args.host)}, {args.port});'
             print('正在执行入簇；如失败，远程变更可能已提交，可检查实际状态后以相同参数续做。', flush=True)
             output = db.run(args.coordinator_host, args.coordinator_port, sql)
@@ -1206,9 +1431,26 @@ def main(argv=None) -> int:
                     raise ScaleError('节点已加入，但设置显示名的结果未知或未完成；'
                                      '检查各节点 node_map.display_name 后用相同 add-node 参数续做。'
                                      + str(exc)) from None
-            print('请进一步核对节点、各节点 peers、控制组及 Citus 元数据；入簇不会自动迁移已有分片。')
+            print('服务端已核验控制组配置、目标身份及 Citus 元数据；入簇不会自动迁移已有分片。')
             return 0
         # Fail closed unless a dedicated removal implementation is installed.
+        if info.get('remove_completed_fn'):
+            completed = db.json(args.coordinator_host, args.coordinator_port,
+                'SELECT coalesce(partdist.node_removal_completed_endpoint('
+                f'{sql_literal(args.host)}, {args.port})::text,\'null\');')
+            if completed is not None:
+                if (not isinstance(completed, dict) or completed.get('state') != 'complete'
+                        or completed.get('completed_retry') is not True
+                        or completed.get('target_probe_required') is not False
+                        or completed.get('history_retained') is not True
+                        or completed.get('retired_endpoint_sealed') is not True
+                        or completed.get('hostname') != args.host or completed.get('port') != args.port
+                        or not isinstance(completed.get('operation_key'), str)
+                        or not completed['operation_key'].startswith('remove:')):
+                    raise ScaleError('缩容完成观察缺少原请求、端点或退役证据；未执行任何删除，请核对服务端版本和原操作记录。')
+                print(json.dumps(completed, ensure_ascii=False))
+                print('原缩容已完成，持久身份与成员历史核对通过；未重新连接或操作已退出的节点。')
+                return 0
         matching = [n for n in members['nodes'] if n['host'] == args.host and n['port'] == args.port]
         if len(matching) != 1:
             raise ScaleError('目标在 node_map 中不存在或不唯一；请先核对完整主机名、端口与节点号。')

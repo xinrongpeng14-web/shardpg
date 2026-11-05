@@ -1,0 +1,1477 @@
+ running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:29.325 UTC [1111962] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:29.513 UTC [1111962] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:29.513 UTC [1111962] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:31.534 UTC [1111962] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:31.534 UTC [1111962] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:31.534 UTC [1111962] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:31.534 UTC [1111962] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:03:03.817 UTC [1111954] LOG:  pg_raft: group 102010 node 2 发起选举 term=129 (需 1 票)
+2026-11-05 04:03:03.838 UTC [1111954] LOG:  pg_raft: group 102010 node 2 当选 LEADER term=129 (1/1 票)
+2026-11-05 04:03:05.587 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:03:05.587 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:03:05.966 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:03:06.558 UTC [1111954] LOG:  pg_raft: 组 102010 term 129 升主前置已发出
+2026-11-05 04:03:08.881 UTC [1112156] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:03:09.986 UTC [1112168] WARNING:  pg_raft: 升主顺带修复分叉标记 shard 18038 (组 102010) 失败: repair_diverged_shards must run as an independent statement without prior writes
+2026-11-05 04:03:09.986 UTC [1112168] CONTEXT:  PL/pgSQL function partdist.pg_raft_promote_prepare_ex(bigint,integer,boolean) line 226 at RAISE
+WARNING:  pg_raft: 升主顺带修复分叉标记 shard 18038 (组 102010) 失败: repair_diverged_shards must run as an independent statement without prior writes
+2026-11-05 04:03:11.006 UTC [1111954] LOG:  pg_raft: 组 102010 term 129 升主前置返回 1（本次 4448 ms，本 term 首发至今 4450 ms）
+2026-11-05 04:03:11.517 UTC [1112195] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:03:11.517 UTC [1112195] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:03:11.517 UTC [1112195] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:03:11.517 UTC [1112195] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:03:11.522 UTC [1112172] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:03:16.468 UTC [1111969] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=129 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-05 04:03:16.468 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:03:16.469 UTC [1111969] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-05 04:03:16.469 UTC [1111969] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-05 04:03:16.469 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:03:16.470 UTC [1111969] LOG:  pg_partdist: 分片 18038 升主时继承打标身份（pg_shard_clog 存在）
+2026-11-05 04:03:16.470 UTC [1111969] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-05 04:03:16.470 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:03:17.565 UTC [1111954] LOG:  pg_raft: group 102010 leader node 2 term 129 已向控制面(node 1)登记 (ret=901)
+2026-11-05 04:03:17.587 UTC [1111969] LOG:  pg_partdist: 分片 18038 升主后广播 fileset 交接（4 个成员）
+2026-11-05 04:03:17.587 UTC [1111969] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-05 04:03:17.587 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:03:17.743 UTC [1111969] LOG:  pg_partdist: 分片 102010（本地 OID 18038）已接管为主，解除副本读闸门；此后拒绝对它触发回放
+2026-11-05 04:03:17.743 UTC [1111969] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-05 04:03:17.743 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:03:22.471 UTC [1112222] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:03:37.805 UTC [1111969] LOG:  pg_raft: group 102010 SQL 日志按 journal 对账 257..274，补入或修正 2 条
+2026-11-05 04:03:37.805 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:03:42.214 UTC [1112280] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:03:49.979 UTC [1112113] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:03:56.057 UTC [1112306] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:03:56.973 UTC [1111969] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=128 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-05 04:03:56.973 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:03:56.973 UTC [1111969] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-05 04:03:56.973 UTC [1111969] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-05 04:03:56.973 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:04:05.720 UTC [1112372] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:04:06.324 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:04:06.324 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:04:06.737 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:04:12.718 UTC [1112462] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:04:12.718 UTC [1112462] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:04:12.718 UTC [1112462] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:04:12.718 UTC [1112462] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:04:12.726 UTC [1112436] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:04:22.818 UTC [1111969] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..902，补入或修正 2 条
+2026-11-05 04:04:22.818 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:04:26.539 UTC [1112415] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:04:28.764 UTC [1112465] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:04:47.762 UTC [1112113] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:04:59.344 UTC [1112573] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:05:07.252 UTC [1112559] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:05:08.064 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:05:08.064 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:05:09.347 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:05:13.474 UTC [1112713] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:05:13.474 UTC [1112713] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:05:13.474 UTC [1112713] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:05:13.474 UTC [1112713] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:05:13.482 UTC [1112692] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:05:26.565 UTC [1112685] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:05:40.236 UTC [1112720] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:05:58.552 UTC [1112797] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:06:12.778 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:06:12.778 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:06:12.835 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:06:13.043 UTC [1111969] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=51 primary_term=138 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-05 04:06:13.043 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:06:13.044 UTC [1111969] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 51 at 0/0
+2026-11-05 04:06:13.044 UTC [1111969] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 51, '0/0'::pg_lsn)"
+2026-11-05 04:06:13.044 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:06:13.056 UTC [1111969] LOG:  pg_raft: 路由层已切换 shard 102012 -> node 51 (pg_dist_placement)
+2026-11-05 04:06:13.056 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:06:20.066 UTC [1112965] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:06:20.066 UTC [1112965] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:06:20.066 UTC [1112965] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:06:20.066 UTC [1112965] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:06:20.067 UTC [1112942] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:06:23.243 UTC [1112914] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:06:32.010 UTC [1112918] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:06:36.580 UTC [1111969] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=51 primary_term=151 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-05 04:06:36.580 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:06:36.580 UTC [1111969] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 51 at 0/0
+2026-11-05 04:06:36.580 UTC [1111969] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 51, '0/0'::pg_lsn)"
+2026-11-05 04:06:36.580 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:06:38.282 UTC [1111969] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..904，补入或修正 2 条
+2026-11-05 04:06:38.282 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:06:48.828 UTC [1113020] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:06:55.882 UTC [1113053] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:07:10.481 UTC [1113121] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:07:13.252 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:07:13.252 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:07:13.284 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:07:20.084 UTC [1113226] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:07:20.084 UTC [1113226] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:07:20.084 UTC [1113226] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:07:20.084 UTC [1113226] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:07:20.319 UTC [1113192] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:07:20.514 UTC [1111945] LOG:  checkpoint starting: time
+2026-11-05 04:07:23.574 UTC [1111945] LOG:  checkpoint complete: wrote 21 buffers (0.3%); 0 WAL file(s) added, 0 removed, 0 recycled; write=2.786 s, sync=0.252 s, total=3.060 s; sync files=18, longest=0.219 s, average=0.014 s; distance=68 kB, estimate=68 kB; lsn=0/B068398, redo lsn=0/B067900
+2026-11-05 04:07:27.254 UTC [1113147] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:07:27.267 UTC [1113219] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:07:50.313 UTC [1113299] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:07:57.063 UTC [1113315] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:08:13.804 UTC [1113393] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:08:16.050 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:08:16.050 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:08:16.280 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:08:17.535 UTC [1113432] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:08:22.747 UTC [1113506] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:08:22.747 UTC [1113506] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:08:22.747 UTC [1113506] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:08:22.747 UTC [1113506] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:08:22.771 UTC [1113478] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:08:37.242 UTC [1113495] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:08:38.509 UTC [1113523] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:08:57.007 UTC [1113617] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:09:01.485 UTC [1113618] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:09:13.227 UTC [1113714] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:09:17.475 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:09:17.475 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:09:17.560 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:09:19.714 UTC [1113727] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:09:23.525 UTC [1113814] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:09:23.525 UTC [1113814] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:09:23.525 UTC [1113814] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:09:23.525 UTC [1113814] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:09:23.526 UTC [1113779] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:09:31.492 UTC [1113806] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:09:36.076 UTC [1113830] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:09:47.022 UTC [1112113] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:09:53.499 UTC [1113897] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:10:03.550 UTC [1113928] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:10:09.497 UTC [1114020] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:10:18.776 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:10:18.776 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:10:18.813 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:10:19.969 UTC [1114057] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:10:24.540 UTC [1114137] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:10:24.540 UTC [1114137] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:10:24.540 UTC [1114137] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:10:24.540 UTC [1114137] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:10:24.542 UTC [1114108] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:10:25.802 UTC [1114106] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:10:39.542 UTC [1114188] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:10:44.767 UTC [1114157] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:11:13.718 UTC [1114264] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:11:13.718 UTC [1114264] STATEMENT:  SELECT partdist.pg_raft_append_entries(391::bigint, 1, 904::bigint, 391::bigint, 904::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)
+2026-11-05 04:11:23.069 UTC [1114264] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:11:28.074 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:11:28.074 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:11:33.515 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:11:45.777 UTC [1114410] LOG:  could not accept SSL connection: EOF detected
+2026-11-05 04:11:46.236 UTC [1114386] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:11:46.236 UTC [1114386] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:11:46.236 UTC [1114386] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:11:46.236 UTC [1114386] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:11:46.584 UTC [1114376] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:11:58.284 UTC [1114269] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:12:01.291 UTC [1114443] LOG:  could not accept SSL connection: EOF detected
+2026-11-05 04:12:06.217 UTC [1114453] LOG:  could not accept SSL connection: EOF detected
+2026-11-05 04:12:07.987 UTC [1111970] ERROR:  canceling statement due to statement timeout
+2026-11-05 04:12:07.987 UTC [1111970] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-05 04:12:20.714 UTC [1114482] LOG:  could not accept SSL connection: EOF detected
+2026-11-05 04:12:20.981 UTC [1111945] LOG:  checkpoint starting: time
+2026-11-05 04:12:25.472 UTC [1111945] LOG:  checkpoint complete: wrote 3 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=3.254 s, sync=0.009 s, total=4.677 s; sync files=3, longest=0.005 s, average=0.003 s; distance=14 kB, estimate=63 kB; lsn=0/B06B420, redo lsn=0/B06B3E8
+2026-11-05 04:12:33.806 UTC [1111970] ERROR:  canceling statement due to statement timeout
+2026-11-05 04:12:33.806 UTC [1111970] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-05 04:12:46.242 UTC [1111954] WARNING:  pg_raft: 共识 tick 耗时 21449 ms（选举超时 30000 ms）：最慢的组 0 占 21449 ms，合并心跳往返 0 ms；期间本节点作为 leader 的各组心跳断档，follower 可能超时改选（P7-N17：同步 RPC 被慢 peer 拖住 / CPU 饱和）
+2026-11-05 04:12:59.543 UTC [1114593] LOG:  could not accept SSL connection: EOF detected
+2026-11-05 04:13:12.328 UTC [1114605] LOG:  could not accept SSL connection: EOF detected
+2026-11-05 04:13:12.991 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:13:12.991 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:13:13.719 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:13:21.549 UTC [1114639] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:13:21.549 UTC [1114639] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:13:21.549 UTC [1114639] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:13:21.549 UTC [1114639] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:13:21.552 UTC [1114617] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:13:31.528 UTC [1114646] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:13:49.750 UTC [1114725] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:14:01.065 UTC [1114737] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:14:12.718 UTC [1114815] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:14:13.986 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:14:13.986 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:14:14.018 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:14:15.515 UTC [1114856] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:14:17.533 UTC [1111969] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..905，补入或修正 1 条
+2026-11-05 04:14:17.533 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:14:19.973 UTC [1114916] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:14:19.973 UTC [1114916] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:14:19.973 UTC [1114916] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:14:19.973 UTC [1114916] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:14:19.975 UTC [1114886] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:14:33.972 UTC [1114933] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:14:47.986 UTC [1114937] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:14:57.497 UTC [1115026] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:15:04.344 UTC [1115061] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:15:14.484 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:15:14.484 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:15:14.731 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:15:19.830 UTC [1114631] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:15:21.033 UTC [1115180] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:15:21.033 UTC [1115180] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:15:21.033 UTC [1115180] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:15:21.033 UTC [1115180] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:15:21.034 UTC [1115160] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:15:22.975 UTC [1115129] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:15:27.521 UTC [1115147] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:15:38.511 UTC [1115231] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:16:06.287 UTC [1115253] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:16:10.497 UTC [1115334] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:16:15.073 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:16:15.073 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:16:15.309 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:16:21.065 UTC [1115440] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:16:21.065 UTC [1115440] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:16:21.065 UTC [1115440] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:16:21.065 UTC [1115440] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:16:21.066 UTC [1115411] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:16:23.717 UTC [1115392] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:16:26.519 UTC [1115428] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:16:40.506 UTC [1115482] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:16:46.283 UTC [1115514] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:17:01.277 UTC [1115556] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:17:03.279 UTC [1115592] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:17:13.349 UTC [1115646] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:17:16.533 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:17:16.533 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:17:16.553 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:17:18.484 UTC [1115679] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:17:20.574 UTC [1111945] LOG:  checkpoint starting: time
+2026-11-05 04:17:23.052 UTC [1115733] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:17:23.052 UTC [1115733] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:17:23.052 UTC [1115733] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:17:23.052 UTC [1115733] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:17:23.054 UTC [1115701] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:17:23.073 UTC [1111945] LOG:  checkpoint complete: wrote 17 buffers (0.2%); 0 WAL file(s) added, 0 removed, 0 recycled; write=2.412 s, sync=0.066 s, total=2.499 s; sync files=14, longest=0.053 s, average=0.005 s; distance=72 kB, estimate=72 kB; lsn=0/B07DEB0, redo lsn=0/B07D4A0
+2026-11-05 04:17:47.048 UTC [1115774] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:18:00.989 UTC [1115807] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:18:11.798 UTC [1115877] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:18:18.270 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:18:18.270 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:18:18.273 UTC [1115922] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:18:18.553 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:18:24.028 UTC [1116000] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:18:24.028 UTC [1116000] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:18:24.028 UTC [1116000] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:18:24.028 UTC [1116000] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:18:24.029 UTC [1115970] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:18:29.319 UTC [1115976] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:18:55.013 UTC [1116005] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:19:03.278 UTC [1116074] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:19:10.374 UTC [1115324] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:19:14.316 UTC [1116137] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:19:15.077 UTC [1116165] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:19:21.264 UTC [1116182] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:19:21.264 UTC [1116182] STATEMENT:  SELECT partdist.pg_raft_append_entries(392::bigint, 3, 906::bigint, 392::bigint, 906::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)
+2026-11-05 04:19:21.535 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:19:21.535 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:19:22.513 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:19:27.251 UTC [1116182] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:19:27.470 UTC [1116251] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:19:27.470 UTC [1116251] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:19:27.470 UTC [1116251] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:19:27.470 UTC [1116251] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:19:27.488 UTC [1116232] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:19:48.083 UTC [1116237] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:19:56.322 UTC [1116307] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:20:16.493 UTC [1116373] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:20:17.046 UTC [1116421] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:20:23.494 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:20:23.494 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:20:23.771 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:20:29.472 UTC [1116516] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:20:29.472 UTC [1116516] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:20:29.472 UTC [1116516] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:20:29.472 UTC [1116516] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:20:29.486 UTC [1116491] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:20:33.566 UTC [1111969] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..906，补入或修正 1 条
+2026-11-05 04:20:33.566 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:20:34.782 UTC [1116493] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:20:47.540 UTC [1116490] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:21:04.526 UTC [1116590] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:21:26.489 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:21:26.489 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:21:26.545 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:21:26.829 UTC [1116712] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:21:34.037 UTC [1116772] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:21:34.037 UTC [1116772] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:21:34.037 UTC [1116772] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:21:34.037 UTC [1116772] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:21:34.042 UTC [1116750] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:21:35.499 UTC [1116697] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:21:37.806 UTC [1116345] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:21:47.538 UTC [1116786] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:21:57.002 UTC [1111970] ERROR:  canceling statement due to statement timeout
+2026-11-05 04:21:57.002 UTC [1111970] CONTEXT:  SQL statement "SELECT partdist.raft_apply_group_allocate('{"group_id":"102010","generation":"102011","placement_node":2,"cluster_uuid":"1dd4d518-2667-43e5-848c-a9fed74262ae","change_id":"f01bdf88-3c9c-4382-bf8e-bc40a254f279"}'::jsonb, 93::bigint, 90::bigint)"
+2026-11-05 04:21:57.002 UTC [1111970] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-05 04:22:01.551 UTC [1116843] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:22:10.001 UTC [1116800] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:22:20.238 UTC [1111945] LOG:  checkpoint starting: time
+2026-11-05 04:22:21.845 UTC [1111945] LOG:  checkpoint complete: wrote 13 buffers (0.2%); 0 WAL file(s) added, 0 removed, 0 recycled; write=1.389 s, sync=0.123 s, total=1.608 s; sync files=11, longest=0.100 s, average=0.012 s; distance=38 kB, estimate=68 kB; lsn=0/B087950, redo lsn=0/B086F08
+2026-11-05 04:22:24.812 UTC [1116832] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:22:30.062 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:22:30.062 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:22:30.288 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:22:37.370 UTC [1117025] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:22:37.370 UTC [1117025] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:22:37.370 UTC [1117025] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:22:37.370 UTC [1117025] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:22:37.372 UTC [1116990] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:22:39.301 UTC [1116943] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:22:57.285 UTC [1116995] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:23:00.240 UTC [1111969] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..907，补入或修正 1 条
+2026-11-05 04:23:00.240 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:23:06.752 UTC [1117104] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:23:14.084 UTC [1111970] ERROR:  canceling statement due to statement timeout
+2026-11-05 04:23:14.084 UTC [1111970] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-05 04:23:29.846 UTC [1117144] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:23:30.544 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:23:30.544 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:23:30.805 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:23:33.996 UTC [1117213] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:23:36.561 UTC [1117284] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:23:36.561 UTC [1117284] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:23:36.561 UTC [1117284] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:23:36.561 UTC [1117284] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:23:36.572 UTC [1117261] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:23:57.530 UTC [1117335] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:24:03.492 UTC [1117328] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:24:14.548 UTC [1117426] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:24:34.574 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:24:34.574 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:24:35.048 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:24:38.538 UTC [1117514] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:24:44.041 UTC [1117582] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:24:44.041 UTC [1117582] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:24:44.041 UTC [1117582] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:24:44.041 UTC [1117582] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:24:44.216 UTC [1117563] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:25:05.809 UTC [1117631] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:25:24.526 UTC [1117710] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:25:37.263 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:25:37.263 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:25:37.306 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:25:39.980 UTC [1117778] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:25:44.008 UTC [1117812] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:25:44.008 UTC [1117812] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:25:44.008 UTC [1117812] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:25:44.008 UTC [1117812] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:25:44.010 UTC [1117794] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:26:02.481 UTC [1117853] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:26:15.520 UTC [1117840] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:26:24.016 UTC [1117189] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:26:27.284 UTC [1117929] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:26:38.541 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:26:38.541 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:26:38.818 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:26:44.978 UTC [1111962] WARNING:  terminating connection due to administrator command
+2026-11-05 04:26:44.978 UTC [1111962] CONTEXT:  while executing command on 127.0.0.1:18747
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:26:45.831 UTC [1118054] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:26:45.831 UTC [1118054] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:26:45.831 UTC [1118054] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:26:45.831 UTC [1118054] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:26:45.833 UTC [1118036] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:26:47.289 UTC [1111962] WARNING:  connection to the remote node postgres@127.0.0.1:18747 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:26:47.289 UTC [1111962] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:26:47.289 UTC [1111962] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:26:47.289 UTC [1111962] CONTEXT:  while executing command on 127.0.0.1:18747
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:26:49.320 UTC [1111962] WARNING:  connection to the remote node postgres@127.0.0.1:18747 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:26:49.320 UTC [1111962] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:26:49.321 UTC [1111962] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:26:49.321 UTC [1111962] CONTEXT:  while executing command on 127.0.0.1:18747
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:26:50.515 UTC [1118025] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:27:08.291 UTC [1118157] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:27:15.020 UTC [1118060] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:27:21.051 UTC [1111945] LOG:  checkpoint starting: time
+2026-11-05 04:27:22.334 UTC [1111945] LOG:  checkpoint complete: wrote 8 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=1.247 s, sync=0.012 s, total=1.284 s; sync files=7, longest=0.003 s, average=0.002 s; distance=30 kB, estimate=64 kB; lsn=0/B08E868, redo lsn=0/B08E830
+2026-11-05 04:27:28.999 UTC [1118253] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:27:39.545 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:27:39.545 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:27:39.813 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:27:42.324 UTC [1118257] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:27:50.262 UTC [1118347] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:27:50.262 UTC [1118347] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:27:50.262 UTC [1118347] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:27:50.262 UTC [1118347] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:27:50.289 UTC [1118331] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:28:05.821 UTC [1118340] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:28:08.482 UTC [1118382] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:28:25.545 UTC [1118456] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:28:35.498 UTC [1118470] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:28:41.519 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:28:41.519 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:28:42.021 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:28:49.292 UTC [1118605] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:28:49.292 UTC [1118605] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:28:49.292 UTC [1118605] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:28:49.292 UTC [1118605] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:28:49.296 UTC [1118585] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:28:49.818 UTC [1118566] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:29:00.037 UTC [1118597] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:29:05.285 UTC [1118653] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:29:22.751 UTC [1118688] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:29:24.501 UTC [1118741] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:29:40.036 UTC [1118817] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:29:42.524 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:29:42.524 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:29:42.740 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:29:50.309 UTC [1118881] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:29:50.309 UTC [1118881] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:29:50.309 UTC [1118881] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:29:50.309 UTC [1118881] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:29:50.309 UTC [1118859] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:30:05.322 UTC [1118902] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:30:06.331 UTC [1118875] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:30:22.556 UTC [1118989] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:30:22.990 UTC [1118990] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:30:38.824 UTC [1119070] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:30:43.803 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:30:43.803 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:30:44.020 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:30:54.473 UTC [1119068] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:30:55.227 UTC [1119143] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:30:55.227 UTC [1119143] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:30:55.227 UTC [1119143] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:30:55.227 UTC [1119143] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:30:55.234 UTC [1119130] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:31:10.522 UTC [1119175] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:31:12.546 UTC [1119188] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:31:47.775 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:31:47.775 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:31:49.251 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:31:49.296 UTC [1119287] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:32:00.019 UTC [1119391] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:32:00.019 UTC [1119391] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:32:00.019 UTC [1119391] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:32:00.019 UTC [1119391] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:32:00.029 UTC [1119375] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:32:21.536 UTC [1111945] LOG:  checkpoint starting: time
+2026-11-05 04:32:22.331 UTC [1111945] LOG:  checkpoint complete: wrote 3 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.506 s, sync=0.034 s, total=0.796 s; sync files=3, longest=0.024 s, average=0.012 s; distance=14 kB, estimate=59 kB; lsn=0/B0922F0, redo lsn=0/B0922B8
+2026-11-05 04:32:34.789 UTC [1119444] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:32:50.038 UTC [1119565] LOG:  could not accept SSL connection: EOF detected
+2026-11-05 04:33:04.477 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:33:04.477 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:33:04.743 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:33:11.763 UTC [1119634] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:33:11.763 UTC [1119634] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:33:11.763 UTC [1119634] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:33:11.763 UTC [1119634] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:33:11.766 UTC [1119617] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:33:27.034 UTC [1119618] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:33:50.265 UTC [1119716] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:34:05.281 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:34:05.281 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:34:05.528 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:34:08.356 UTC [1119796] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:34:12.048 UTC [1119828] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:34:12.048 UTC [1119828] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:34:12.048 UTC [1119828] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:34:12.048 UTC [1119828] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:34:12.250 UTC [1119807] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:34:13.243 UTC [1119797] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:34:33.321 UTC [1119879] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:35:02.987 UTC [1119972] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:35:06.029 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:35:06.029 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:35:06.050 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:35:12.482 UTC [1120065] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:35:12.482 UTC [1120065] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:35:12.482 UTC [1120065] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:35:12.482 UTC [1120065] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:35:12.483 UTC [1120039] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:35:18.833 UTC [1120070] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:35:28.304 UTC [1120049] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:35:33.744 UTC [1120133] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:35:59.282 UTC [1120171] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:36:02.555 UTC [1120232] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:36:07.723 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:36:07.723 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:36:08.007 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:36:15.552 UTC [1120335] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:36:15.552 UTC [1120335] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:36:15.552 UTC [1120335] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:36:15.552 UTC [1120335] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:36:15.557 UTC [1120307] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:36:21.331 UTC [1120297] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:36:24.742 UTC [1120334] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:36:39.894 UTC [1120398] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:36:59.330 UTC [1120444] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:37:08.714 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:37:08.714 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:37:08.982 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:37:14.011 UTC [1120497] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:37:15.340 UTC [1120599] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:37:15.340 UTC [1120599] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:37:15.340 UTC [1120599] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:37:15.340 UTC [1120599] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:37:15.478 UTC [1120578] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:37:18.739 UTC [1120574] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:37:21.468 UTC [1111945] LOG:  checkpoint starting: time
+2026-11-05 04:37:21.987 UTC [1111945] LOG:  checkpoint complete: wrote 4 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.466 s, sync=0.011 s, total=0.520 s; sync files=3, longest=0.005 s, average=0.004 s; distance=14 kB, estimate=55 kB; lsn=0/B096718, redo lsn=0/B095CF0
+2026-11-05 04:37:59.023 UTC [1120632] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:38:00.463 UTC [1120701] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:38:11.738 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:38:11.738 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:38:11.837 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:38:17.528 UTC [1120870] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:38:17.528 UTC [1120870] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:38:17.528 UTC [1120870] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:38:17.528 UTC [1120870] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:38:17.529 UTC [1120835] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:38:19.535 UTC [1120832] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:38:19.535 UTC [1120832] STATEMENT:  SELECT partdist.pg_raft_append_entries(392::bigint, 3, 907::bigint, 392::bigint, 907::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)
+2026-11-05 04:38:21.236 UTC [1120832] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:38:24.083 UTC [1120797] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:38:57.001 UTC [1120925] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:39:02.573 UTC [1120934] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:39:12.298 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:39:12.298 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:39:12.493 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:39:17.716 UTC [1121068] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:39:19.017 UTC [1121119] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:39:19.017 UTC [1121119] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:39:19.017 UTC [1121119] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:39:19.017 UTC [1121119] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:39:19.020 UTC [1121101] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:39:26.511 UTC [1121081] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:39:36.281 UTC [1121164] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:39:59.478 UTC [1121189] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:40:05.520 UTC [1121260] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:40:13.087 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:40:13.087 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:40:13.996 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:40:14.251 UTC [1121302] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:40:20.017 UTC [1121374] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:40:20.017 UTC [1121374] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:40:20.017 UTC [1121374] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:40:20.017 UTC [1121374] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:40:20.018 UTC [1121346] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:40:24.838 UTC [1121342] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:40:57.972 UTC [1121429] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:41:03.820 UTC [1121489] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:41:15.558 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:41:15.558 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:41:16.317 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:41:23.218 UTC [1121651] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:41:23.218 UTC [1121651] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:41:23.218 UTC [1121651] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:41:23.218 UTC [1121651] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:41:23.326 UTC [1121630] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:41:25.899 UTC [1121573] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:41:27.565 UTC [1121620] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:41:47.054 UTC [1111970] ERROR:  canceling statement due to statement timeout
+2026-11-05 04:41:47.054 UTC [1111970] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-05 04:42:19.058 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:42:19.058 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:42:19.837 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:42:22.087 UTC [1111945] LOG:  checkpoint starting: time
+2026-11-05 04:42:23.724 UTC [1111945] LOG:  checkpoint complete: wrote 3 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.607 s, sync=0.244 s, total=1.638 s; sync files=3, longest=0.191 s, average=0.082 s; distance=12 kB, estimate=51 kB; lsn=0/B098E30, redo lsn=0/B098DF8
+2026-11-05 04:42:29.778 UTC [1121858] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:42:29.778 UTC [1121858] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:42:29.778 UTC [1121858] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:42:29.778 UTC [1121858] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:42:29.815 UTC [1121838] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:42:32.364 UTC [1121786] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:42:42.823 UTC [1121823] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:43:20.739 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:43:20.739 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:43:20.834 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:43:23.038 UTC [1121974] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:43:25.281 UTC [1122032] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:43:28.563 UTC [1122110] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:43:28.563 UTC [1122110] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:43:28.563 UTC [1122110] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:43:28.563 UTC [1122110] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:43:28.758 UTC [1122085] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:44:11.009 UTC [1122153] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:44:15.044 UTC [1122183] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:44:23.253 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:44:23.253 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:44:23.823 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:44:33.346 UTC [1122337] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:44:33.346 UTC [1122337] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:44:33.346 UTC [1122337] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:44:33.346 UTC [1122337] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:44:33.515 UTC [1122309] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:44:47.980 UTC [1122289] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:45:03.976 UTC [1122351] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:45:16.522 UTC [1122427] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:45:26.316 UTC [1122409] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:45:26.469 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:45:26.469 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:45:26.480 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:45:32.750 UTC [1122585] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:45:32.750 UTC [1122585] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:45:32.750 UTC [1122585] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:45:32.750 UTC [1122585] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:45:32.754 UTC [1122558] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:45:34.534 UTC [1122503] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:45:37.037 UTC [1122539] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:46:00.246 UTC [1122662] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:46:02.043 UTC [1111969] LOG:  pg_raft: apply partition primary partition=102012 old_primary=51 new_primary=47 primary_term=139 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-05 04:46:02.043 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:46:02.054 UTC [1111969] LOG:  pg_partdist: primary switch notified for partition 102012: 51 -> 47 at 0/0
+2026-11-05 04:46:02.054 UTC [1111969] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 51, 47, '0/0'::pg_lsn)"
+2026-11-05 04:46:02.054 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:46:02.260 UTC [1111969] LOG:  pg_raft: 路由层已切换 shard 102012 -> node 47 (pg_dist_placement)
+2026-11-05 04:46:02.260 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:46:07.487 UTC [1122678] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:46:29.841 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:46:29.841 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:46:29.976 UTC [1122832] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:46:30.026 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:46:33.983 UTC [1122842] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:46:37.009 UTC [1122950] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:46:37.009 UTC [1122950] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:46:37.009 UTC [1122950] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:46:37.009 UTC [1122950] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:46:37.010 UTC [1122917] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:46:53.337 UTC [1122961] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:46:58.805 UTC [1111969] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..908，补入或修正 1 条
+2026-11-05 04:46:58.805 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:47:04.775 UTC [1123027] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:47:14.729 UTC [1123077] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:47:22.028 UTC [1122409] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:47:22.825 UTC [1111945] LOG:  checkpoint starting: time
+2026-11-05 04:47:23.865 UTC [1123163] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:47:25.016 UTC [1111945] LOG:  checkpoint complete: wrote 15 buffers (0.2%); 0 WAL file(s) added, 0 removed, 0 recycled; write=2.123 s, sync=0.041 s, total=2.191 s; sync files=14, longest=0.015 s, average=0.003 s; distance=37 kB, estimate=49 kB; lsn=0/B0A2628, redo lsn=0/B0A25F0
+2026-11-05 04:47:31.074 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:47:31.074 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:47:31.303 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:47:34.993 UTC [1123205] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:47:40.471 UTC [1123292] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:47:40.471 UTC [1123292] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:47:40.471 UTC [1123292] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:47:40.471 UTC [1123292] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:47:40.482 UTC [1123259] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:47:49.487 UTC [1122409] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:47:56.019 UTC [1123270] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:48:03.070 UTC [1123314] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:48:15.019 UTC [1123407] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:48:19.984 UTC [1122409] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:48:22.747 UTC [1123439] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:48:27.257 UTC [1123487] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:48:31.518 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:48:31.518 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:48:31.826 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:48:35.585 UTC [1123523] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:48:38.011 UTC [1123594] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:48:38.011 UTC [1123594] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:48:38.011 UTC [1123594] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:48:38.011 UTC [1123594] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:48:38.017 UTC [1123567] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:48:42.332 UTC [1123556] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:49:04.019 UTC [1123658] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:49:13.057 UTC [1111969] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..909，补入或修正 1 条
+2026-11-05 04:49:13.057 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:49:16.510 UTC [1123682] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:49:24.976 UTC [1122409] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:49:27.020 UTC [1123758] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:49:33.225 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:49:33.225 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:49:33.472 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:49:37.999 UTC [1123803] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:49:38.888 UTC [1123901] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:49:38.888 UTC [1123901] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:49:38.888 UTC [1123901] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:49:38.888 UTC [1123901] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:49:38.987 UTC [1123862] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:49:58.528 UTC [1123910] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:50:03.817 UTC [1123930] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:50:20.000 UTC [1124056] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:50:20.748 UTC [1124068] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:50:34.568 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:50:34.568 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:50:35.760 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:50:43.298 UTC [1124224] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:50:43.298 UTC [1124224] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:50:43.298 UTC [1124224] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:50:43.298 UTC [1124224] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:50:43.327 UTC [1124210] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:50:43.818 UTC [1124169] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:50:43.818 UTC [1124169] STATEMENT:  SELECT partdist.pg_raft_append_entries(392::bigint, 3, 909::bigint, 392::bigint, 909::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)
+2026-11-05 04:50:52.086 UTC [1124169] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:50:52.767 UTC [1124161] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:51:15.300 UTC [1124327] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:51:17.528 UTC [1124340] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:51:38.029 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:51:38.029 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:51:39.228 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:51:44.325 UTC [1124430] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:51:50.974 UTC [1124447] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:51:51.527 UTC [1124505] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:51:51.527 UTC [1124505] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:51:51.527 UTC [1124505] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:51:51.527 UTC [1124505] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:51:51.741 UTC [1124489] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:52:17.506 UTC [1124537] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:52:21.329 UTC [1124562] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:52:22.213 UTC [1111945] LOG:  checkpoint starting: time
+2026-11-05 04:52:23.972 UTC [1111945] LOG:  checkpoint complete: wrote 10 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=1.596 s, sync=0.006 s, total=1.760 s; sync files=9, longest=0.001 s, average=0.001 s; distance=35 kB, estimate=48 kB; lsn=0/B0ABC50, redo lsn=0/B0AB240
+2026-11-05 04:52:25.970 UTC [1124605] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:52:57.070 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:52:57.070 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:52:57.970 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:53:04.249 UTC [1124816] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:53:04.249 UTC [1124816] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:53:04.249 UTC [1124816] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:53:04.249 UTC [1124816] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:53:04.257 UTC [1124791] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:53:06.842 UTC [1124790] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:53:22.523 UTC [1124871] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:53:27.010 UTC [1124885] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:53:42.045 UTC [1124984] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:53:42.045 UTC [1124984] STATEMENT:  SELECT partdist.pg_raft_append_entries(392::bigint, 3, 909::bigint, 392::bigint, 909::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)
+2026-11-05 04:53:54.030 UTC [1124984] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:54:00.051 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:54:00.051 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:54:00.080 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:54:02.045 UTC [1124999] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:54:06.982 UTC [1125124] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:54:06.982 UTC [1125124] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:54:06.982 UTC [1125124] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:54:06.982 UTC [1125124] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:54:06.994 UTC [1125090] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:54:17.830 UTC [1125133] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:54:23.803 UTC [1125147] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:54:34.561 UTC [1125053] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:54:36.282 UTC [1125243] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:54:50.767 UTC [1125277] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:55:02.571 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:55:02.571 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:55:03.063 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:55:07.008 UTC [1125372] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:55:08.544 UTC [1125392] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:55:09.225 UTC [1125441] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:55:09.225 UTC [1125441] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:55:09.225 UTC [1125441] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:55:09.225 UTC [1125441] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:55:09.227 UTC [1125416] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:55:26.998 UTC [1125489] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:55:27.848 UTC [1125488] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:55:52.728 UTC [1125615] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:56:01.318 UTC [1125644] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:56:05.720 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:56:05.720 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:56:06.522 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:56:13.030 UTC [1125799] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:56:13.030 UTC [1125799] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:56:13.030 UTC [1125799] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:56:13.030 UTC [1125799] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:56:13.031 UTC [1125767] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:56:16.822 UTC [1125748] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:56:26.322 UTC [1125790] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:56:39.312 UTC [1125876] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:56:53.522 UTC [1125909] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:57:02.859 UTC [1126011] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:57:02.859 UTC [1126011] STATEMENT:  SELECT partdist.pg_raft_append_entries(392::bigint, 3, 909::bigint, 392::bigint, 909::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)
+2026-11-05 04:57:05.537 UTC [1126011] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:57:09.475 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:57:09.475 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:57:09.556 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:57:12.302 UTC [1126046] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:57:16.471 UTC [1126125] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:57:16.471 UTC [1126125] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:57:16.471 UTC [1126125] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:57:16.471 UTC [1126125] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:57:16.480 UTC [1126099] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:57:23.072 UTC [1111945] LOG:  checkpoint starting: time
+2026-11-05 04:57:23.319 UTC [1111945] LOG:  checkpoint complete: wrote 3 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.236 s, sync=0.002 s, total=0.247 s; sync files=3, longest=0.001 s, average=0.001 s; distance=14 kB, estimate=44 kB; lsn=0/B0AED98, redo lsn=0/B0AED60
+2026-11-05 04:57:28.724 UTC [1126144] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:57:33.745 UTC [1126157] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:57:59.270 UTC [1126250] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:58:03.777 UTC [1126264] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:58:11.797 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:58:11.797 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:58:12.020 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:58:18.009 UTC [1126416] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:58:18.009 UTC [1126416] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:58:18.009 UTC [1126416] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:58:18.009 UTC [1126416] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:58:18.014 UTC [1126391] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:58:23.830 UTC [1126393] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:58:29.503 UTC [1126430] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:58:53.713 UTC [1126523] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:58:57.263 UTC [1126512] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:59:06.843 UTC [1126617] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:59:13.368 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 04:59:13.368 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 04:59:13.504 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 04:59:15.381 UTC [1126662] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:59:21.559 UTC [1126752] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 04:59:21.559 UTC [1126752] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 04:59:21.559 UTC [1126752] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 04:59:21.559 UTC [1126752] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 04:59:21.560 UTC [1126711] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 04:59:23.984 UTC [1126708] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:59:32.496 UTC [1125053] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:59:36.084 UTC [1126791] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:59:40.074 UTC [1126827] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:00:13.268 UTC [1126930] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:00:14.982 UTC [1126937] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:00:15.292 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:00:15.292 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:00:16.005 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:00:22.076 UTC [1127040] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:00:22.076 UTC [1127040] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:00:22.076 UTC [1127040] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:00:22.076 UTC [1127040] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:00:22.076 UTC [1127011] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:00:33.810 UTC [1127044] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:00:43.082 UTC [1127057] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:01:04.473 UTC [1127158] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:01:13.758 UTC [1127228] ERROR:  canceling statement due to lock timeout
+2026-11-05 05:01:13.758 UTC [1127228] STATEMENT:  SELECT partdist.pg_raft_append_entries(392::bigint, 3, 909::bigint, 392::bigint, 909::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)
+2026-11-05 05:01:18.322 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:01:18.322 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:01:18.501 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:01:19.807 UTC [1127228] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:01:29.517 UTC [1127335] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:01:29.517 UTC [1127335] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:01:29.517 UTC [1127335] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:01:29.517 UTC [1127335] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:01:29.517 UTC [1127311] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:01:39.983 UTC [1127283] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:02:23.714 UTC [1111945] LOG:  checkpoint starting: time
+2026-11-05 05:02:24.531 UTC [1111945] LOG:  checkpoint complete: wrote 3 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.689 s, sync=0.008 s, total=0.818 s; sync files=3, longest=0.005 s, average=0.003 s; distance=11 kB, estimate=41 kB; lsn=0/B0B1D20, redo lsn=0/B0B1CE8
+2026-11-05 05:02:26.303 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:02:26.303 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:02:26.549 UTC [1127464] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:02:26.980 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:02:34.744 UTC [1127541] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:02:34.744 UTC [1127541] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:02:34.744 UTC [1127541] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:02:34.744 UTC [1127541] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:02:34.755 UTC [1127519] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:02:36.775 UTC [1127511] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:03:06.739 UTC [1127640] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:03:09.812 UTC [1127597] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:03:22.975 UTC [1127717] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:03:29.303 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:03:29.303 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:03:29.310 UTC [1127742] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:03:29.857 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:03:35.824 UTC [1127837] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:03:35.824 UTC [1127837] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:03:35.824 UTC [1127837] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:03:35.824 UTC [1127837] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:03:35.832 UTC [1127798] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:03:39.082 UTC [1127799] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:04:08.071 UTC [1127902] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:04:22.305 UTC [1127985] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:04:26.719 UTC [1128004] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:04:32.833 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:04:32.833 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:04:33.069 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:04:39.805 UTC [1128137] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:04:39.805 UTC [1128137] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:04:39.805 UTC [1128137] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:04:39.805 UTC [1128137] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:04:39.831 UTC [1128097] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:04:53.077 UTC [1128104] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:05:18.030 UTC [1128235] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:05:27.314 UTC [1128219] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 05:05:30.905 UTC [1128297] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:05:35.032 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:05:35.032 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:05:35.467 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:05:36.871 UTC [1128331] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:05:51.313 UTC [1128417] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:05:51.313 UTC [1128417] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:05:51.313 UTC [1128417] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:05:51.313 UTC [1128417] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:05:51.322 UTC [1128390] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:06:06.251 UTC [1128494] ERROR:  canceling statement due to lock timeout
+2026-11-05 05:06:06.251 UTC [1128494] STATEMENT:  SELECT partdist.pg_raft_append_entries(392::bigint, 3, 909::bigint, 392::bigint, 909::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)
+2026-11-05 05:06:09.328 UTC [1128494] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:06:11.054 UTC [1128455] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:06:31.309 UTC [1128582] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:06:37.769 UTC [1128597] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:06:42.264 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:06:42.264 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:06:45.077 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:06:50.258 UTC [1128691] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:06:50.258 UTC [1128691] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:06:50.258 UTC [1128691] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:06:50.258 UTC [1128691] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:06:50.337 UTC [1128677] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:07:00.062 UTC [1128683] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:07:07.318 UTC [1128732] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:07:20.322 UTC [1128786] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:07:23.820 UTC [1111945] LOG:  checkpoint starting: time
+2026-11-05 05:07:24.232 UTC [1111945] LOG:  checkpoint complete: wrote 3 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.348 s, sync=0.010 s, total=0.413 s; sync files=3, longest=0.008 s, average=0.004 s; distance=12 kB, estimate=38 kB; lsn=0/B0B5088, redo lsn=0/B0B5050
+2026-11-05 05:07:28.472 UTC [1128835] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:07:47.990 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:07:47.990 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:07:48.284 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:07:54.334 UTC [1129021] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:07:54.334 UTC [1129021] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:07:54.334 UTC [1129021] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:07:54.334 UTC [1129021] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:07:54.337 UTC [1129003] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:07:56.050 UTC [1128960] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:08:16.496 UTC [1129086] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:08:32.012 UTC [1129087] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:08:44.281 UTC [1129199] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:08:59.492 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:08:59.492 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:08:59.540 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:09:10.564 UTC [1129316] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:09:10.564 UTC [1129316] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:09:10.564 UTC [1129316] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:09:10.564 UTC [1129316] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:09:10.582 UTC [1129293] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:09:13.976 UTC [1129230] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:09:18.238 UTC [1129342] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 05:09:21.072 UTC [1129315] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:09:54.287 UTC [1129370] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:10:01.317 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:10:01.317 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:10:01.493 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:10:09.221 UTC [1129541] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:10:09.221 UTC [1129541] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:10:09.221 UTC [1129541] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:10:09.221 UTC [1129541] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:10:09.261 UTC [1129518] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:10:28.522 UTC [1129542] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:10:29.548 UTC [1129517] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:10:55.323 UTC [1129676] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:10:56.276 UTC [1129666] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:11:02.486 UTC [1111969] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=47 primary_term=152 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-05 05:11:02.486 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 05:11:02.486 UTC [1111969] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 47 at 0/0
+2026-11-05 05:11:02.486 UTC [1111969] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 47, '0/0'::pg_lsn)"
+2026-11-05 05:11:02.486 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 05:11:02.498 UTC [1111969] LOG:  pg_raft: 路由层已切换 shard 102013 -> node 47 (pg_dist_placement)
+2026-11-05 05:11:02.498 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 05:11:03.880 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:11:03.880 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:11:04.579 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:11:09.335 UTC [1129799] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:11:09.335 UTC [1129799] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:11:09.335 UTC [1129799] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:11:09.335 UTC [1129799] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:11:09.335 UTC [1129775] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:11:11.025 UTC [1129769] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:11:11.989 UTC [1129768] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:11:27.481 UTC [1129877] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:11:59.008 UTC [1129866] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:12:06.575 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:12:06.575 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:12:07.051 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:12:07.820 UTC [1111969] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..910，补入或修正 1 条
+2026-11-05 05:12:07.820 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 05:12:08.009 UTC [1129965] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:12:13.263 UTC [1130062] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:12:13.263 UTC [1130062] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:12:13.263 UTC [1130062] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:12:13.263 UTC [1130062] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:12:13.264 UTC [1130044] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:12:23.332 UTC [1111945] LOG:  checkpoint starting: time
+2026-11-05 05:12:23.868 UTC [1130094] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:12:25.536 UTC [1111945] LOG:  checkpoint complete: wrote 15 buffers (0.2%); 0 WAL file(s) added, 0 removed, 0 recycled; write=2.130 s, sync=0.058 s, total=2.205 s; sync files=14, longest=0.028 s, average=0.005 s; distance=43 kB, estimate=43 kB; lsn=0/B0C0698, redo lsn=0/B0BFC70
+2026-11-05 05:12:29.053 UTC [1130046] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:12:38.520 UTC [1130173] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:12:52.767 UTC [1130192] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:12:56.831 UTC [1129990] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 05:12:58.250 UTC [1130255] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:13:07.783 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:13:07.783 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:13:08.271 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:13:14.013 UTC [1130392] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:13:14.013 UTC [1130392] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:13:14.013 UTC [1130392] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:13:14.013 UTC [1130392] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:13:14.018 UTC [1130363] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:13:14.582 UTC [1130359] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:13:18.008 UTC [1130360] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:13:18.307 UTC [1130389] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:13:36.882 UTC [1130481] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:13:38.468 UTC [1130496] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:14:07.325 UTC [1130563] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:14:09.068 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:14:09.068 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:14:09.260 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:14:09.773 UTC [1130584] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:14:12.025 UTC [1111969] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..911，补入或修正 1 条
+2026-11-05 05:14:12.025 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 05:14:14.996 UTC [1130656] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:14:14.996 UTC [1130656] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:14:14.996 UTC [1130656] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:14:14.996 UTC [1130656] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:14:14.999 UTC [1130626] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:14:27.525 UTC [1130650] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:14:32.301 UTC [1130685] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:14:50.993 UTC [1130745] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:15:01.069 UTC [1130817] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:15:11.513 UTC [1130859] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:15:12.562 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:15:12.562 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:15:12.725 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:15:17.869 UTC [1130926] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:15:19.746 UTC [1130961] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:15:19.746 UTC [1130961] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:15:19.746 UTC [1130961] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:15:19.746 UTC [1130961] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:15:19.747 UTC [1130944] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:15:35.328 UTC [1130999] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:15:36.004 UTC [1130965] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:15:56.305 UTC [1129990] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 05:15:58.477 UTC [1131099] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:16:00.469 UTC [1131085] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:16:13.489 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:16:13.489 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:16:13.791 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:16:19.721 UTC [1131246] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:16:19.721 UTC [1131246] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:16:19.721 UTC [1131246] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:16:19.721 UTC [1131246] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:16:19.771 UTC [1131222] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:16:22.534 UTC [1131201] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:16:23.853 UTC [1131188] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:16:40.477 UTC [1131321] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:16:50.766 UTC [1131312] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:17:00.251 UTC [1131402] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:17:09.965 UTC [1131423] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:17:16.035 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:17:16.035 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:17:16.257 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:17:20.748 UTC [1131484] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:17:21.832 UTC [1131540] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:17:21.832 UTC [1131540] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:17:21.832 UTC [1131540] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:17:21.832 UTC [1131540] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:17:21.833 UTC [1131520] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:17:23.719 UTC [1111945] LOG:  checkpoint starting: time
+2026-11-05 05:17:25.828 UTC [1111945] LOG:  checkpoint complete: wrote 13 buffers (0.2%); 0 WAL file(s) added, 0 removed, 0 recycled; write=2.007 s, sync=0.087 s, total=2.109 s; sync files=11, longest=0.075 s, average=0.008 s; distance=43 kB, estimate=43 kB; lsn=0/B0CB420, redo lsn=0/B0CAA10
+2026-11-05 05:17:33.324 UTC [1131519] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:17:35.823 UTC [1131586] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:17:52.066 UTC [1131651] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:17:58.986 UTC [1131691] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:18:13.022 UTC [1131731] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:18:13.999 UTC [1131772] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:18:17.234 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:18:17.234 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:18:17.350 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:18:24.884 UTC [1131856] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:18:24.884 UTC [1131856] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:18:24.884 UTC [1131856] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:18:24.884 UTC [1131856] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:18:24.978 UTC [1131822] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:18:30.380 UTC [1131870] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:18:33.752 UTC [1131835] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:18:55.843 UTC [1131937] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:18:57.979 UTC [1131958] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:19:14.304 UTC [1132069] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:19:18.888 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:19:18.888 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:19:18.969 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:19:19.521 UTC [1132064] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:19:25.023 UTC [1132166] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:19:25.023 UTC [1132166] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:19:25.023 UTC [1132166] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:19:25.023 UTC [1132166] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:19:25.030 UTC [1132136] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:19:32.038 UTC [1132164] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:19:40.005 UTC [1132181] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:19:57.322 UTC [1132255] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:19:58.012 UTC [1132277] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:20:13.024 UTC [1132359] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:20:15.334 UTC [1132374] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:20:20.297 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:20:20.297 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:20:20.475 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:20:27.475 UTC [1132473] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:20:27.475 UTC [1132473] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:20:27.475 UTC [1132473] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:20:27.475 UTC [1132473] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:20:27.482 UTC [1132444] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:20:30.328 UTC [1132437] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:20:35.244 UTC [1132472] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:20:48.993 UTC [1132523] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:20:57.340 UTC [1132575] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:21:04.328 UTC [1132603] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:21:14.239 UTC [1132688] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:21:20.235 UTC [1132713] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:21:21.991 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:21:21.991 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:21:22.007 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:21:31.246 UTC [1132799] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:21:31.246 UTC [1132799] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:21:31.246 UTC [1132799] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:21:31.246 UTC [1132799] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:21:31.317 UTC [1132775] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:21:53.489 UTC [1132779] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:22:06.084 UTC [1132794] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:22:24.074 UTC [1111945] LOG:  checkpoint starting: time
+2026-11-05 05:22:24.806 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:22:24.806 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:22:25.234 UTC [1111945] LOG:  checkpoint complete: wrote 3 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.332 s, sync=0.007 s, total=1.160 s; sync files=3, longest=0.003 s, average=0.003 s; distance=16 kB, estimate=40 kB; lsn=0/B0CECE8, redo lsn=0/B0CECB0
+2026-11-05 05:22:25.964 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:22:34.325 UTC [1111954] WARNING:  pg_raft: 共识 tick 耗时 18783 ms（选举超时 30000 ms）：最慢的组 0 占 18783 ms，合并心跳往返 0 ms；期间本节点作为 leader 的各组心跳断档，follower 可能超时改选（P7-N17：同步 RPC 被慢 peer 拖住 / CPU 饱和）
+2026-11-05 05:22:43.071 UTC [1132947] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:22:43.071 UTC [1132947] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:22:43.071 UTC [1132947] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:22:43.071 UTC [1132947] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:22:43.232 UTC [1132934] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:22:55.487 UTC [1132972] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:23:02.473 UTC [1133030] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:23:26.761 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:23:26.761 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:23:27.028 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:23:31.834 UTC [1133057] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:23:33.506 UTC [1133153] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:23:33.506 UTC [1133153] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:23:33.506 UTC [1133153] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:23:33.506 UTC [1133153] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:23:33.507 UTC [1133133] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:23:40.819 UTC [1133129] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:24:01.313 UTC [1133194] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:24:06.039 UTC [1133025] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 05:24:06.995 UTC [1111962] WARNING:  terminating connection due to administrator command
+2026-11-05 05:24:06.995 UTC [1111962] CONTEXT:  while executing command on 127.0.0.1:18751
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 05:24:13.251 UTC [1112891] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:24:13.554 UTC [1111962] WARNING:  connection to the remote node postgres@127.0.0.1:18751 failed with the following error: FATAL:  the database system is shutting down
+2026-11-05 05:24:13.554 UTC [1111962] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 05:24:13.572 UTC [1111962] WARNING:  FATAL:  the database system is shutting down
+2026-11-05 05:24:13.572 UTC [1111962] CONTEXT:  while executing command on 127.0.0.1:18751
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 05:24:14.254 UTC [1133256] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:24:16.018 UTC [1111962] WARNING:  connection to the remote node postgres@127.0.0.1:18751 failed with the following error: server closed the connection unexpectedly
+		This probably means the server terminated abnormally
+		before or while processing the request.
+2026-11-05 05:24:16.018 UTC [1111962] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 05:24:16.029 UTC [1111962] WARNING:  server closed the connection unexpectedly
+		This probably means the server terminated abnormally
+		before or while processing the request.
+2026-11-05 05:24:16.029 UTC [1111962] CONTEXT:  while executing command on 127.0.0.1:18751
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 05:24:18.266 UTC [1111962] WARNING:  connection to the remote node postgres@127.0.0.1:18751 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 05:24:18.266 UTC [1111962] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 05:24:18.272 UTC [1111962] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 05:24:18.272 UTC [1111962] CONTEXT:  while executing command on 127.0.0.1:18751
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 05:24:20.837 UTC [1111962] WARNING:  connection to the remote node postgres@127.0.0.1:18751 failed with the following error: FATAL:  the database system is starting up
+2026-11-05 05:24:20.837 UTC [1111962] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 05:24:21.074 UTC [1111962] WARNING:  FATAL:  the database system is starting up
+2026-11-05 05:24:21.074 UTC [1111962] CONTEXT:  while executing command on 127.0.0.1:18751
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 05:24:30.266 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:24:30.266 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:24:30.320 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:24:37.291 UTC [1133323] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:24:37.727 UTC [1133453] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:24:37.727 UTC [1133453] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:24:37.727 UTC [1133453] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:24:37.727 UTC [1133453] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:24:37.758 UTC [1133429] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:24:50.064 UTC [1133422] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:25:14.234 UTC [1133505] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:25:15.729 UTC [1133556] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:25:30.512 UTC [1133647] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:25:32.570 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:25:32.570 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:25:33.225 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:25:34.544 UTC [1133666] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:25:40.248 UTC [1133733] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:25:40.248 UTC [1133733] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:25:40.248 UTC [1133733] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:25:40.248 UTC [1133733] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:25:40.278 UTC [1133708] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:26:09.027 UTC [1133727] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:26:13.576 UTC [1133793] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:26:33.474 UTC [1133886] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:26:34.477 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:26:34.477 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:26:34.976 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:26:35.571 UTC [1133927] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:26:43.529 UTC [1133999] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:26:43.529 UTC [1133999] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:26:43.529 UTC [1133999] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:26:43.529 UTC [1133999] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:26:43.530 UTC [1133971] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:26:59.561 UTC [1134014] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:27:10.741 UTC [1134022] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:27:12.757 UTC [1134001] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:27:16.273 UTC [1134120] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:27:24.482 UTC [1111945] LOG:  checkpoint starting: time
+2026-11-05 05:27:25.051 UTC [1111945] LOG:  checkpoint complete: wrote 4 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.528 s, sync=0.005 s, total=0.570 s; sync files=4, longest=0.002 s, average=0.002 s; distance=12 kB, estimate=37 kB; lsn=0/B0D2050, redo lsn=0/B0D2018
+2026-11-05 05:27:28.775 UTC [1134178] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:27:31.986 UTC [1134164] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:27:36.313 UTC [1112171] LOG:  pg_partdist: 已拉起自动归队工作者：分片 102010（逐个检查全部从副本；没有 armed 回放槽位的成员经持久历史与物理基线校验后恢复回放）
+2026-11-05 05:27:36.313 UTC [1112171] STATEMENT:  SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END
+2026-11-05 05:27:36.345 UTC [1111953] LOG:  pg_raft: 归队扫尾排上 1 个重供
+2026-11-05 05:27:36.788 UTC [1134247] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:27:49.283 UTC [1134291] ERROR:  warning reconciliation requires at least two stable fully applied voters
+2026-11-05 05:27:49.283 UTC [1134291] HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+2026-11-05 05:27:49.283 UTC [1134291] CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+2026-11-05 05:27:49.283 UTC [1134291] STATEMENT:  SELECT partdist.reprovision_demoted(102010, 0)
+2026-11-05 05:27:49.295 UTC [1134260] LOG:  pg_partdist: 自动归队（分片 102010 → 节点 0）第 1 次失败，稍后重试: ERROR:  warning reconciliation requires at least two stable fully applied voters
+	HINT:  Preserve the warning and original data; a lone replica cannot independently corroborate its physical history.
+	CONTEXT:  SQL statement "SELECT partdist.pg_raft_group_repair_abort_metadata(102010)->>'state'"
+	
+2026-11-05 05:27:57.987 UTC [1134280] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:27:58.740 UTC [1111969] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..914，补入或修正 3 条
+2026-11-05 05:27:58.740 UTC [1111969] STATEMENT:  SELECT partdist.pg_raft_apply_committed()

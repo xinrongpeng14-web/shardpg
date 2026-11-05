@@ -61,6 +61,10 @@ extern void DestroyPartitionWALWriter(PartitionWALWriter *writer);
  *       上再解析。写入器只负责把它原样落进头部。
  * flags PARTWAL_FLAG_* 记录类别；0 与 PARTWAL_FLAG_DATA 等价（DATA 是缺省类）。
  */
+/* Verify backend-local capture credentials before acquiring PartWALCtl->lock.
+ * This grants neither a log confirmation nor a local majority vote. */
+extern void PartWALPrepareCaptureContext(void);
+
 extern void AppendPartWALRecord(PartitionWALWriter *writer,
                                 XLogRecPtr orig_lsn,
                                 uint8 rmid,
@@ -136,6 +140,7 @@ extern bool ReadPartWALCheckpoint(Oid partition_id,
 /* Disposable-container fault build only: 0=off, 1=write, 2=file fsync,
  * 3=directory fsync. A production build has no corresponding GUC. */
 extern int shardpg_test_partwal_checkpoint_fault;
+extern int shardpg_test_partwal_after_capture;
 extern bool shardpg_test_partwal_segment_switch_sync_fail;
 #endif
 

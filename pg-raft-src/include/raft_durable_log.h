@@ -25,6 +25,35 @@
 #include <stdint.h>
 
 typedef struct RaftDurableLog RaftDurableLog;
+
+/* Immutable local admission context for a data journal. Caller must validate
+ * its physical baseline/allocation/identity before installing it in a pristine
+ * journal. This is metadata, not a Raft entry, vote or commit. It survives all
+ * truncations, snapshots and checkpoint rotations. An identical retry is OK;
+ * replacement, control-group use or first installation after any log history
+ * is rejected. Opaque payload must be independently checked during recovery. */
+int rdl_initial_context(RaftDurableLog *log, const void *payload, size_t len);
+int rdl_get_initial_context(RaftDurableLog *log, const void **payload, size_t *len);
+
+/* Local physical ingress, persisted BEFORE writing ParWAL. These records
+ * are NOT Raft entries: they change no log index, commit cursor or quorum.
+ * The caller binds each opaque capture to an admitted local identity, a
+ * previously committed local leader epoch, an exact physical PLSN and bytes.
+ * Recovery must validate that proof before adopting it into consensus or
+ * repairing physical files. The ordinary journal lock serializes storage;
+ * no consensus transition lock may be acquired under the ParWAL ring lock.
+ * Checkpoint retains every unresolved capture. Full snapshots must first
+ * reconcile them. Older readers reject the new event types, never ignore them.
+ * Resolve only after the caller proves an exact durable descriptor or a
+ * legitimate durable conflict resolution. A missing capture is idempotent;
+ * a capture from another term must not be resolved by a stale retry. */
+int rdl_stage_ingress(RaftDurableLog *log, uint64_t plsn, uint64_t origin_term,
+                       const void *payload, size_t len);
+int rdl_get_ingress(RaftDurableLog *log, uint64_t plsn, uint64_t *origin_term,
+                     const void **payload, size_t *len);
+int rdl_first_ingress(RaftDurableLog *log, uint64_t *plsn);
+int rdl_ingress_count(RaftDurableLog *log, size_t *count);
+int rdl_resolve_ingress(RaftDurableLog *log, uint64_t plsn, uint64_t origin_term);
 typedef struct RdlIdentity
 {
     unsigned char cluster_uuid[16];
@@ -66,6 +95,12 @@ RaftDurableLog *rdl_create_staged_resume(const char *path,
  */
 RaftDurableLog *rdl_open(const char *path, const RdlIdentity *identity,
                          uint64_t required_commit_floor);
+/* Same validation as rdl_open. Sets *lock_busy only when an actual flock
+ * could not acquire its lock, before any log recovery/mutation. An EAGAIN
+ * from read/write/sync is NOT lock contention and remains an unknown I/O
+ * outcome. The output is initialized on every call, including invalid input. */
+RaftDurableLog *rdl_open_status(const char *path, const RdlIdentity *identity,
+                               uint64_t required_commit_floor, int *lock_busy);
 void rdl_close(RaftDurableLog *log);
 
 /* Zero means the event is durably synced. -1 means failure, with errno set;
@@ -103,6 +138,21 @@ int rdl_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
 int rdl_get_snapshot(RaftDurableLog *log, uint64_t *index, uint64_t *term,
                      const void **payload, size_t *payload_len);
 
+/* A configuration-only recovery checkpoint at an already committed boundary.
+ * Unlike a full state-machine snapshot, this retains every live descriptor,
+ * does not advance base/commit/applied, and cannot authorize InstallSnapshot.
+ * The caller must encode the committed configuration, prove its provenance
+ * against the retained prefix on recovery, and retain identity/request history.
+ * Repeating identical bytes at the same boundary is idempotent; a conflicting
+ * value or regression is rejected. A full state snapshot clears this cache.
+ * Old readers reject the new event type rather than ignoring configuration.
+ * Getter returns zero boundary/length when absent. Returned bytes are borrowed.
+ */
+int rdl_config_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
+                        const void *payload, size_t payload_len);
+int rdl_get_config_snapshot(RaftDurableLog *log, uint64_t *index, uint64_t *term,
+                            const void **payload, size_t *payload_len);
+
 /* Return -1 on a poisoned/invalid handle; index zero remains unambiguous. */
 int rdl_last_index(RaftDurableLog *log, uint64_t *index);
 int rdl_commit_index(RaftDurableLog *log, uint64_t *index);
@@ -125,5 +175,15 @@ typedef int (*RdlCommittedVisitor)(void *arg, uint64_t index, uint64_t term,
 int rdl_visit_committed(RaftDurableLog *log, uint64_t first,
                         size_t max_entries, RdlCommittedVisitor visit,
                         void *arg, uint64_t *last_visited);
+
+/* The same locked, ownership-checked traversal through last_index, INCLUDING
+ * uncommitted entries. For prefix validation and exact retry lookup only;
+ * presence here grants neither commit nor state-machine application. Opening
+ * the handle still verifies and synchronizes the entire independent journal.
+ * A caller unwinding out of a callback must close the handle before reuse.
+ * No file/lock/cache survives the enclosing journal guard. */
+int rdl_visit_entries(RaftDurableLog *log, uint64_t first,
+                      size_t max_entries, RdlCommittedVisitor visit,
+                      void *arg, uint64_t *last_visited);
 
 #endif

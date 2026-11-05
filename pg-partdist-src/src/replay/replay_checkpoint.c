@@ -9,6 +9,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "shard_replay.h"
@@ -49,13 +50,59 @@ ApplyCheckpointCrc(const ShardApplyCheckpoint *chk, const XidMapEntry *ents)
     return (uint32) crc;
 }
 
+/* A readable rename is not yet a durable checkpoint.  This also completes
+ * the rename of an older writer which did not check directory-sync errors.
+ * Pages, transaction outcomes and allocator certificates must already have
+ * been synced by ShardReplayDoCheckpoint before the file is published. */
+static void
+ApplyCheckpointSyncDirectory(Oid shard_oid)
+{
+    char dirpath[MAXPGPATH];
+    int fd, save_errno;
+
+    snprintf(dirpath, sizeof(dirpath), "%s/%s/%u",
+             DataDir, PARTITION_WAL_DIR, shard_oid);
+    fd = OpenTransientFile(dirpath, O_RDONLY | O_DIRECTORY | PG_BINARY);
+    if (fd < 0)
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("cannot open replay checkpoint directory \"%s\": %m", dirpath)));
+    if (pg_fsync(fd) != 0)
+    {
+        save_errno = errno;
+        CloseTransientFile(fd);
+        errno = save_errno;
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("cannot sync replay checkpoint directory \"%s\": %m", dirpath)));
+    }
+    if (CloseTransientFile(fd) != 0)
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("cannot close replay checkpoint directory \"%s\": %m", dirpath)));
+}
+
+static bool
+ApplyCheckpointReadAll(int fd, void *buffer, size_t length)
+{
+    char *pos = buffer;
+    while (length > 0)
+    {
+        ssize_t n = read(fd, pos, length);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            return false;
+        pos += n;
+        length -= n;
+    }
+    return true;
+}
+
 bool
 ReadApplyCheckpoint(Oid shard_oid, ShardApplyCheckpoint *out,
                     XidMapEntry **entries)
 {
     char         path[MAXPGPATH];
     int          fd;
-    ssize_t      nb;
+    struct stat st;
     XidMapEntry *ents = NULL;
     size_t       entbytes;
 
@@ -64,59 +111,61 @@ ReadApplyCheckpoint(Oid shard_oid, ShardApplyCheckpoint *out,
 
     ApplyCheckpointPath(shard_oid, path, NULL);
 
-    fd = OpenTransientFile(path, O_RDONLY | PG_BINARY);
+    fd = OpenTransientFile(path, O_RDONLY | O_NOFOLLOW | PG_BINARY);
     if (fd < 0)
-        return false;
-
-    nb = read(fd, out, sizeof(*out));
-    if (nb != (ssize_t) sizeof(*out))
     {
-        CloseTransientFile(fd);
-        return false;
+        if (errno == ENOENT)
+            return false;
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("cannot open replay checkpoint \"%s\": %m", path)));
     }
-    if (out->magic != APPLY_CHECKPOINT_MAGIC ||
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink > 1 ||
+        !ApplyCheckpointReadAll(fd, out, sizeof(*out)) ||
+        out->magic != APPLY_CHECKPOINT_MAGIC ||
         out->version != APPLY_CHECKPOINT_VERSION ||
-        out->shard_oid != shard_oid)
+        out->shard_oid != shard_oid ||
+        out->nxidmap > SHARD_XIDMAP_MAX_ENTRIES)
     {
         CloseTransientFile(fd);
-        return false;
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("invalid replay checkpoint header \"%s\"", path),
+                        errhint("Preserve the checkpoint and replica history; do not reset its cursor to zero.")));
     }
-    if (out->nxidmap > SHARD_XIDMAP_MAX_ENTRIES)
+    entbytes = (size_t) out->nxidmap * sizeof(XidMapEntry);
+    if (entbytes > 0)
     {
-        CloseTransientFile(fd);
-        ereport(WARNING,
-                (errmsg("shard replay: shard %u apply_checkpoint 的 nxidmap=%u "
-                        "越界，按全新副本处理", shard_oid, out->nxidmap)));
-        return false;
-    }
-
-    if (out->nxidmap > 0)
-    {
-        entbytes = (size_t) out->nxidmap * sizeof(XidMapEntry);
         ents = (XidMapEntry *) palloc(entbytes);
-        nb = read(fd, ents, entbytes);
-        if (nb != (ssize_t) entbytes)
+        if (!ApplyCheckpointReadAll(fd, ents, entbytes))
         {
             CloseTransientFile(fd);
             pfree(ents);
-            ereport(WARNING,
-                    (errmsg("shard replay: shard %u apply_checkpoint 的 xid_map "
-                            "快照被截断（%zd/%zu 字节），按全新副本处理",
-                            shard_oid, nb, entbytes)));
-            return false;
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("truncated replay checkpoint xid map \"%s\"", path)));
         }
     }
-    CloseTransientFile(fd);
-
-    if (out->crc != ApplyCheckpointCrc(out, ents))
+    if (st.st_size != (off_t)(sizeof(*out) + entbytes) ||
+        out->crc != ApplyCheckpointCrc(out, ents))
     {
+        CloseTransientFile(fd);
         if (ents != NULL)
             pfree(ents);
-        ereport(WARNING,
-                (errmsg("shard replay: shard %u apply_checkpoint CRC 不符，"
-                        "按全新副本处理（游标从 0 起）", shard_oid)));
-        return false;
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("replay checkpoint length or CRC mismatch \"%s\"", path)));
     }
+    if (pg_fsync(fd) != 0)
+    {
+        int save_errno = errno;
+        CloseTransientFile(fd);
+        if (ents != NULL)
+            pfree(ents);
+        errno = save_errno;
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("cannot sync replay checkpoint \"%s\": %m", path)));
+    }
+    if (CloseTransientFile(fd) != 0)
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("cannot close replay checkpoint \"%s\": %m", path)));
+    ApplyCheckpointSyncDirectory(shard_oid);
 
     if (entries != NULL)
         *entries = ents;
@@ -131,12 +180,14 @@ WriteApplyCheckpoint(const ShardApplyCheckpoint *chk, const XidMapEntry *entries
 {
     char                 path[MAXPGPATH];
     char                 tmp[MAXPGPATH];
-    char                 dirpath[MAXPGPATH];
     int                  fd;
     ssize_t              nb;
     ShardApplyCheckpoint copy = *chk;
 
-    if (chk->nxidmap > 0 && entries == NULL)
+    if (chk->magic != APPLY_CHECKPOINT_MAGIC ||
+        chk->version != APPLY_CHECKPOINT_VERSION || !OidIsValid(chk->shard_oid) ||
+        chk->nxidmap > SHARD_XIDMAP_MAX_ENTRIES ||
+        (chk->nxidmap > 0 && entries == NULL))
         ereport(ERROR,
                 (errmsg("shard replay: shard %u 声明了 %u 条 xid_map 快照却没有"
                         "给出内容", chk->shard_oid, chk->nxidmap)));
@@ -145,7 +196,7 @@ WriteApplyCheckpoint(const ShardApplyCheckpoint *chk, const XidMapEntry *entries
 
     ApplyCheckpointPath(chk->shard_oid, path, tmp);
 
-    fd = OpenTransientFile(tmp, O_WRONLY | O_CREAT | O_TRUNC | PG_BINARY);
+    fd = OpenTransientFile(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | PG_BINARY);
     if (fd < 0)
         ereport(ERROR,
                 (errcode_for_file_access(),
@@ -200,7 +251,9 @@ WriteApplyCheckpoint(const ShardApplyCheckpoint *chk, const XidMapEntry *entries
                  errmsg("shard replay: apply_checkpoint fsync 失败 \"%s\": %m",
                         tmp)));
     }
-    CloseTransientFile(fd);
+    if (CloseTransientFile(fd) != 0)
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("cannot close replay checkpoint temporary file \"%s\": %m", tmp)));
 
     if (rename(tmp, path) != 0)
         ereport(ERROR,
@@ -208,13 +261,5 @@ WriteApplyCheckpoint(const ShardApplyCheckpoint *chk, const XidMapEntry *entries
                  errmsg("shard replay: 无法就位 apply_checkpoint \"%s\": %m",
                         path)));
 
-    /* 目录 fsync：让 rename 本身持久化 */
-    snprintf(dirpath, MAXPGPATH, "%s/%s/%u",
-             DataDir, PARTITION_WAL_DIR, chk->shard_oid);
-    fd = OpenTransientFile(dirpath, O_RDONLY | PG_BINARY);
-    if (fd >= 0)
-    {
-        (void) pg_fsync(fd);
-        CloseTransientFile(fd);
-    }
+    ApplyCheckpointSyncDirectory(chk->shard_oid);
 }

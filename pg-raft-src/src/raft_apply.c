@@ -156,8 +156,8 @@ raft_update_citus_placement(Oid partition_id, int primary_node)
     appendStringInfo(&sql,
                      "UPDATE pg_dist_placement p SET groupid = n.groupid "
                      "FROM partdist.node_map m, pg_dist_node n "
-                     "WHERE m.node_id = %d AND n.nodeport = m.port "
-                     "  AND n.noderole = 'primary' "
+                     "WHERE m.node_id = %d AND n.nodeport = m.port AND n.nodename = m.hostname "
+                     "  AND n.noderole = 'primary' AND n.isactive "
                      "  AND p.shardid = %u AND p.groupid <> n.groupid "
                      "  AND (SELECT count(*) FROM pg_dist_placement q "
                      "       WHERE q.shardid = p.shardid) = 1",
@@ -491,7 +491,8 @@ pg_raft_apply_payload_sql_at(const char *op_type, const char *payload_json,
         return true;
     }
 
-    if (strcmp(op_type, PG_RAFT_OP_GROUP_ALLOCATE) == 0 ||
+    if (strcmp(op_type, PG_RAFT_OP_TABLE_ACTIVATE) == 0 ||
+        strcmp(op_type, PG_RAFT_OP_GROUP_ALLOCATE) == 0 ||
         strcmp(op_type, PG_RAFT_OP_NODE_IDENTITY) == 0)
     {
         bool isnull;
@@ -521,7 +522,9 @@ pg_raft_apply_payload_sql_at(const char *op_type, const char *payload_json,
         appendStringInfo(&sql,
                          "SELECT partdist.%s(%s::jsonb, %lld::bigint, %lld::bigint)",
                          strcmp(op_type, PG_RAFT_OP_GROUP_ALLOCATE) == 0 ?
-                         "raft_apply_group_allocate" : "raft_apply_node_identity",
+                         "raft_apply_group_allocate" :
+                         strcmp(op_type, PG_RAFT_OP_TABLE_ACTIVATE) == 0 ?
+                         "raft_apply_table_activation" : "raft_apply_node_identity",
                          quote_literal_cstr(payload_json),
                          (long long) log_index, (long long) log_term);
         ret=SPI_execute(sql.data,false,1);
@@ -562,6 +565,28 @@ pg_raft_apply_payload_sql_at(const char *op_type, const char *payload_json,
     }
     else if (strcmp(op_type, PG_RAFT_OP_PARTITION_SECONDARIES) == 0)
     {
+        if (strstr(payload_json, "\"config_generation\"") != NULL)
+        {
+            bool isnull;
+            Datum value;
+            if (log_index <= 0 || log_term <= 0)
+            {
+                raft_spi_end(spi_owned);
+                return false;
+            }
+            initStringInfo(&sql);
+            appendStringInfo(&sql, "SELECT partdist.raft_apply_replica_route(%s::jsonb,%lld::bigint,%lld::bigint)",
+                             quote_literal_cstr(payload_json), (long long)log_index, (long long)log_term);
+            ret = SPI_execute(sql.data, false, 1);
+            pfree(sql.data);
+            if (ret == SPI_OK_SELECT && SPI_processed == 1)
+            {
+                value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
+                ok = !isnull && DatumGetBool(value);
+            }
+        }
+        else
+        {
         /*
          * ★ P7-N102：副本迁移后改登记的从副本集（主、任期都不变）。主权登记的任期栅栏把
          * "同任期同主"的条目当重复丢掉，而成员变更不换任期，所以单开一个条目。
@@ -575,11 +600,13 @@ pg_raft_apply_payload_sql_at(const char *op_type, const char *payload_json,
                          "  updated_at = now() "
                          "FROM (SELECT %s::jsonb AS j) s "
                          "WHERE m.partition_id = (j->>'partition_id')::oid "
-                         "  AND m.primary_term = (j->>'primary_term')::bigint",
+                         "  AND m.primary_term = (j->>'primary_term')::bigint "
+                         "  AND m.replica_generation = 0",
                          quote_literal_cstr(payload_json));
         ret = SPI_execute(sql.data, false, 0);
         ok = (ret == SPI_OK_UPDATE);
         pfree(sql.data);
+        }
     }
     else if (strcmp(op_type, PG_RAFT_OP_PARTITION_DROP) == 0)
     {

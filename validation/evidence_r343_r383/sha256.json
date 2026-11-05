@@ -1,0 +1,39 @@
+{
+  "scope": "Preserve populated-target normal restart PASS and the stale prerequisite fixture failure that prevented r154 from starting. No source cleanup/removal PASS is implied.",
+  "directories": [
+    "continue-closure-r374",
+    "phase2-admission-r379",
+    "migration-target-restart-r343"
+  ],
+  "redacted": [],
+  "files": {
+    "continue-closure-r374/finish_migrations_r154.log": {
+      "bytes": 791,
+      "sha256": "df65cfebcc343af5ab423919ac7a904d10e5d6a0d5d13053aa0e781a6fa9d406"
+    },
+    "continue-closure-r374/result.json": {
+      "bytes": 713,
+      "sha256": "231606fee7a80c5049ade83b425805072bcb115782934fbae1b189b6a02df799"
+    },
+    "continue-closure-r374/resume_business_r360.log": {
+      "bytes": 6912,
+      "sha256": "e6a957007cf04258de6c9997914bfdc19a364e457d83653e51dc995c6f0387b1"
+    },
+    "migration-target-restart-r343/result.json": {
+      "bytes": 401435,
+      "sha256": "be0447a2928b4e4521b2c73da7c0b606f90c0724dafa481ba6e59698a294abe8"
+    },
+    "migration-target-restart-r343/start.log": {
+      "bytes": 53,
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2"
+    },
+    "migration-target-restart-r343/stop.log": {
+      "bytes": 58,
+      "sha256": "c1523409ba1a5a6fa5d744982f42a44402a8cfb8b8b32bca92b4a39560042db9"
+    },
+    "phase2-admission-r379/result.json": {
+      "bytes": 430,
+      "sha256": "01c04351805d98e6216f0747ccc65143d8134ef9c5b358112eaf19206a0461fa"
+    }
+  }
+}

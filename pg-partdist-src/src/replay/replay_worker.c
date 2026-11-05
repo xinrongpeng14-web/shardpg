@@ -24,9 +24,11 @@
 #include <unistd.h>
 
 #include "shard_replay.h"
+#include "replay_schema.h"
 #include "shard_fileset.h"
 #include "partition_wal.h"
 #include "partition_wal_writer.h"
+#include "partwal_conflict.h"
 #include "enhanced_clog.h"
 #include "shard_xid.h"                 /* T5.4b-2：vacuum 水位落盘 */
 #include "shard_clog.h"                /* P7-N61：ShardClogDirExists */
@@ -374,6 +376,9 @@ ShardReplayBaselinePending(Oid relid)
     if (!OidIsValid(relid))
         return true;
 
+    if (!PartDistReplaySchemaPresent(relid))
+        return true;
+
     if (ReplayCtl != NULL)
     {
         LWLockAcquire(ReplayCtl->lock, LW_SHARED);
@@ -415,6 +420,50 @@ pg_partdist_shard_baseline_pending(PG_FUNCTION_ARGS)
     PG_RETURN_BOOL(ShardReplayBaselinePending(PG_GETARG_OID(0)));
 }
 
+/* Expose the persisted replay origin for idempotent learner restore. Missing
+ * and malformed files are different outcomes; neither is a recovered replica. */
+PG_FUNCTION_INFO_V1(pg_partdist_replay_mapping_status);
+Datum
+pg_partdist_replay_mapping_status(PG_FUNCTION_ARGS)
+{
+    Oid relid = PG_GETARG_OID(0);
+    ReplayLocMapFile map;
+    const char *reason = NULL;
+    char path[MAXPGPATH];
+    struct stat st;
+    StringInfoData result;
+    int i;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE), errmsg("replay mapping inspection requires superuser")));
+    snprintf(path, sizeof(path), "%s/%s/%u/%s", DataDir, PARTITION_WAL_DIR, relid, REPLAY_LOCMAP_FILENAME);
+    if (lstat(path, &st) < 0)
+    {
+        if (errno == ENOENT)
+            PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum("{\"state\":\"missing\"}")));
+        ereport(ERROR, (errcode_for_file_access(), errmsg("cannot inspect replay mapping: %m")));
+    }
+    if (!S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_size != sizeof(map) ||
+        !ShardReplayReadLocMapForRecovery(relid, &map, &reason))
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("replay mapping is malformed or unsafe"),
+                        errdetail("%s", reason ? reason : "unexpected file type, link count or length"),
+                        errhint("Preserve the mapping and baseline files; do not replace damaged history with a fresh empty mapping.")));
+    initStringInfo(&result);
+    appendStringInfo(&result, "{\"state\":\"present\",\"durable_verified\":true,\"base_plsn\":%llu,\"fileset\":[",
+                     (unsigned long long) map.base_part_lsn);
+    for (i = 0; i < map.npairs; i++)
+    {
+        LocMapEntry *e = &map.pairs[i];
+        appendStringInfo(&result, "%s{\"role\":%u,\"ord\":%u,\"spc\":%u,\"db\":%u,\"relnum\":%u,"
+                         "\"local_spc\":%u,\"local_db\":%u,\"local_relnum\":%u}", i ? "," : "",
+                         e->role,e->ord,e->leader_loc.spcOid,e->leader_loc.dbOid,e->leader_loc.relNumber,
+                         e->local_loc.spcOid,e->local_loc.dbOid,e->local_loc.relNumber);
+    }
+    appendStringInfoString(&result, "]}");
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(result.data)));
+}
+
 PG_FUNCTION_INFO_V1(pg_partdist_shard_baseline_status);
 Datum
 pg_partdist_shard_baseline_status(PG_FUNCTION_ARGS)
@@ -451,6 +500,45 @@ pg_partdist_shard_baseline_status(PG_FUNCTION_ARGS)
                         (state == SHARD_BASELINE_COMPLETE && checkpoint_ok &&
                          checkpoint.durable_part_lsn >= proof.end_plsn &&
                          !ShardReplayBaselinePending(relid)) ? "true" : "false");
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(json)));
+}
+
+/* Capture the baseline, checkpoint and current mapping at one replay
+ * boundary. Each file is individually atomic, but FILESET_UPDATE publishes
+ * its mapping before the replay batch publishes its checkpoint. Independent
+ * SQL reads can therefore combine different batches and misdiagnose healthy
+ * catch-up as corrupt admission evidence. The worker holds this same lock
+ * through redo and checkpoint. Release it before the caller enters Raft or
+ * derives the expected mapping from its journal (reverse lock order).
+ * This is observation only: no cursor, map, identity or warning is changed. */
+PG_FUNCTION_INFO_V1(pg_partdist_replay_recovery_catalog);
+Datum
+pg_partdist_replay_recovery_catalog(PG_FUNCTION_ARGS)
+{
+    Oid shard = PG_GETARG_OID(0);
+    Datum baseline, mapping;
+    char *json = NULL;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                        errmsg("replay recovery inspection requires superuser")));
+    LockRelationOid(shard, AccessShareLock);
+    PartWALConflictReplayLock(shard, true);
+    PG_TRY();
+    {
+        baseline = DirectFunctionCall1(pg_partdist_shard_baseline_status,
+                                        ObjectIdGetDatum(shard));
+        mapping = DirectFunctionCall1(pg_partdist_replay_mapping_status,
+                                       ObjectIdGetDatum(shard));
+        json = psprintf("{\"baseline\":%s,\"mapping\":%s}",
+            DatumGetCString(DirectFunctionCall1(jsonb_out, baseline)),
+            DatumGetCString(DirectFunctionCall1(jsonb_out, mapping)));
+    }
+    PG_FINALLY();
+    {
+        PartWALConflictReplayUnlock(shard, true);
+    }
+    PG_END_TRY();
     PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(json)));
 }
 
@@ -592,33 +680,6 @@ ShardReplicaNoteDemoted(Oid relid)
     LWLockRelease(ReplayCtl->lock);
 }
 
-/* 仍在降级宽限内、且本地一条都没回放过新主的流 */
-static bool
-ShardReplicaDemotedGrace(Oid relid)
-{
-    TimestampTz until = 0;
-    uint64      at_demote = 0;
-    uint64      now_applied = 0;
-    bool        found = false;
-    int         i;
-
-    if (!OidIsValid(relid) || ReplayCtl == NULL)
-        return false;
-    LWLockAcquire(ReplayCtl->lock, LW_SHARED);
-    for (i = 0; i < REPLAY_MAX_SHARDS; i++)
-        if (ReplayCtl->slots[i].shard_oid == relid)
-        {
-            until = ReplayCtl->slots[i].demoted_read_until;
-            at_demote = ReplayCtl->slots[i].demoted_applied;
-            now_applied = ReplayCtl->slots[i].applied;
-            found = true;
-            break;
-        }
-    LWLockRelease(ReplayCtl->lock);
-    return found && until != 0 && GetCurrentTimestamp() < until &&
-        now_applied == at_demote;
-}
-
 static bool
 ShardReplicaPromotionPending(Oid relid)
 {
@@ -646,34 +707,24 @@ pg_partdist_shard_mark_promotion_pending(PG_FUNCTION_ARGS)
     PG_RETURN_VOID();
 }
 
-/*
- * ★ P7-N62（2026-10-04）：已升主（或普通）分片的 leader 闸门。
- *
- * 被断电后重新拉起的旧主，本地还带着持久的"已升主"标记，副本读闸门对它是开的；
- * 而它原来当主的分片，新主若还没登记上路由（登记风暴 / 控制面落后，N58），master
- * 仍把读发到这里 —— 它就拿断电前的旧数据作答。实测（N52 回归第 2 轮）：:5433 拉起后
- * 第一次读总额少 20（一笔红包事务里两个 +10 不见了）。
- *
- * 判据只问 pg_raft 本机此刻的角色（经 rendezvous variable，两扩展无编译期依赖）：
- * 本机是该组 leader，或 3 s 内还是（兼容 P7-N33：正常切主时旧主在路由切走前的 1–2 s
- * 仍可读交权那一刻的状态）⇒ 放行；否则报可重试错误。pg_raft 不认识这个组（没走 raft
- * 的表）或没加载 ⇒ 放行，保持原行为。
- */
+/* Election and a historical promoted replay slot do not authorize business
+ * access. The current term must finish physical recovery and native/DTX
+ * cleanup first. The separate hook does not change consensus role queries. */
 typedef bool (*RaftGroupRoleFn) (int64 group_id, bool *is_leader, int64 *term,
                                  TimestampTz *leader_seen_at);
-
-#define SHARD_LEADER_GATE_GRACE_MS 3000
+typedef bool (*RaftGroupServiceFn) (int64 group_id, int64 *term);
 
 static void
 ShardLeaderGate(Oid relid, const char *what)
 {
     static RaftGroupRoleFn role_fn = NULL;
+    static RaftGroupServiceFn service_fn = NULL;
     char       *relname;
     char       *us;
     int64       gid;
     bool        is_leader = false;
     int64       term = 0;
-    TimestampTz seen = 0;
+    int64       service_term = 0;
 
     if (role_fn == NULL)
     {
@@ -683,21 +734,36 @@ ShardLeaderGate(Oid relid, const char *what)
         if (role_fn == NULL)
             return;
     }
-    if (!TransactionIdIsValid(ShardXidAllocWatermark(relid)))
+    if (!TransactionIdIsValid(ShardXidAllocWatermark(relid)) &&
+        !ShardClogDirExists(relid))
         return;                 /* 只管分片 xid 宇宙（与副本闸门同一判据） */
     relname = get_rel_name(relid);
     if (!IsCitusShardName(relname))
         return;
     us = strrchr(relname, '_');
     gid = strtoll(us + 1, NULL, 10);
-    if (gid <= 0 || !role_fn(gid, &is_leader, &term, &seen))
+    if (gid <= 0)
         return;
+    if (!role_fn(gid, &is_leader, &term, NULL))
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+            errmsg("managed shard %lld has no active recovered local Raft role",(long long)gid),
+            errhint("Use the current primary route. A removed, retired or unrecovered local copy cannot serve business access.")));
     if (is_leader)
-        return;
-    if (seen != 0 &&
-        !TimestampDifferenceExceeds(seen, GetCurrentTimestamp(),
-                                    SHARD_LEADER_GATE_GRACE_MS))
-        return;
+    {
+        if (service_fn == NULL)
+        {
+            void **rv = find_rendezvous_variable("pg_raft_data_group_service_ready_fn");
+
+            service_fn = (RaftGroupServiceFn) *rv;
+        }
+        if (service_fn != NULL && service_fn(gid, &service_term) && service_term == term)
+            return;
+        ereport(ERROR,
+                (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                 errmsg("shard %lld leader term %lld has not completed current-term physical recovery",
+                        (long long) gid, (long long) term),
+                 errhint("Wait for the normal promotion and route recovery to finish, then retry the transaction. A previous route or promoted flag is not a recovery certificate.")));
+    }
 
     ereport(ERROR,
             (errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
@@ -762,17 +828,14 @@ ShardReplicaAccessGate(Oid relid, const char *what)
         CHECK_FOR_INTERRUPTS();
         pg_usleep(20000L);
         if (!ShardReplicaIsLocal(relid))
-            return;             /* 本地登记已 apply、已升主 */
+        {
+            ShardLeaderGate(relid, what);
+            return;
+        }
     }
 
-    /*
-     * ★ P7-N33（2026-09-20）：刚被降级、且本地还没回放过新主的流 —— 放行。
-     * 这一格的数据就是本节点交出主权那一刻的已提交状态；协调者的路由此刻多半还指着这里
-     * （各节点 apply 同一条登记先后差 0.2–1.9 s），拒读只是把这 1–2 s 的读全判死。
-     * 一旦回放推进（applied 变了）或宽限到期，立即恢复拒读。
-     */
-    if (ShardReplicaDemotedGrace(relid))
-        return;
+    /* A demoted copy has no read lease. A time grace period cannot prove
+     * freshness after another member starts accepting transactions. */
 
     ereport(ERROR,
             (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
@@ -1282,6 +1345,8 @@ LauncherRecoverSlots(void)
         shard_oid = (Oid) strtoul(de->d_name, &endptr, 10);
         if (*endptr != '\0' || shard_oid == 0)
             continue;
+        if (PartDistReplayRetiredStoragePresent(shard_oid))
+            continue;
 
         snprintf(path, MAXPGPATH, "%s/%s/%u/%s",
                  DataDir, PARTITION_WAL_DIR, shard_oid,
@@ -1572,6 +1637,20 @@ ReplayWorkerMain(Datum arg)
 
             if (!s->armed)
             {
+                /* Release this incarnation's file handles and xid map before
+                 * publishing claimed_by=0. Retirement may then reuse the slot;
+                 * it must not leave a worker holding the removed storage. */
+                if (ctxs[i] != NULL)
+                {
+                    if (ctxs[i]->xid_map != NULL)
+                        hash_destroy(ctxs[i]->xid_map);
+                    if (ctxs[i]->reader != NULL)
+                        XLogReaderFree(ctxs[i]->reader);
+                    if (ctxs[i]->seg_fd >= 0)
+                        CloseTransientFile(ctxs[i]->seg_fd);
+                    pfree(ctxs[i]);
+                    ctxs[i] = NULL;
+                }
                 /* 释放已解除的认领 */
                 LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
                 if (s->claimed_by == MyProcPid)
@@ -2079,6 +2158,10 @@ ReplayReclaimStale(int grace_secs, int *slots_freed, int *dirs_removed)
             oid = (Oid) strtoul(de->d_name, &endptr, 10);
             if (*endptr != '\0' || oid == InvalidOid)
                 continue;               /* 不是 OID 命名的目录，不碰 */
+            /* Retired history belongs to the original durable removal. It
+             * must not disappear through the old orphan-directory sweeper. */
+            if (PartDistReplayRetiredStoragePresent(oid))
+                continue;
 
             if (SearchSysCacheExists1(RELOID, ObjectIdGetDatum(oid)))
                 continue;               /* ★ 关系还在 —— 这份流仍有主，绝不能删 */
@@ -2448,8 +2531,6 @@ pg_partdist_replay_set_locmap(PG_FUNCTION_ARGS)
                             role, ord, local_relid)));
     }
 
-    /* 持久化 locmap（tmp + fsync + rename），与 CTRL 换表共用同一实现 */
-    ShardReplayWriteLocMap(&lm);
 
     /*
      * ★ 强制一次本地 checkpoint —— 这不是可选的稳妥措施，是**正确性必需**。
@@ -2480,6 +2561,10 @@ pg_partdist_replay_set_locmap(PG_FUNCTION_ARGS)
      * 重新打开。彻底的办法是让副本文件永不被本地 WAL 触碰（见 FRD §13 约束 12）。
      */
     RequestCheckpoint(CHECKPOINT_IMMEDIATE | CHECKPOINT_FORCE | CHECKPOINT_WAIT);
+
+    /* Publish only after local WAL can no longer redo old native pages over
+     * imported physical pages. A crash before this point leaves no new map. */
+    ShardReplayWriteLocMap(&lm);
 
     /*
      * 建槽之前先回收一次陈旧槽位与目录。
@@ -2572,6 +2657,10 @@ pg_partdist_replay_enable(PG_FUNCTION_ARGS)
      * is a recovery instruction, so it must reach stable storage before the
      * shared-memory slot advertises armed=true or this call returns true. */
     LockRelationOid(relid, ShareUpdateExclusiveLock);
+    if (PartDistReplayRetiredStoragePresent(relid))
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+            errmsg("cannot enable replay on retired relation %u",relid),
+            errhint("Keep the original history and use a verified new replica incarnation; replay_enable cannot undo retirement.")));
     LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
     s = ReplaySlotFindLocked(relid, false);
     if (s == NULL || s->nlocs == 0)
@@ -2654,6 +2743,41 @@ pg_partdist_replay_disable(PG_FUNCTION_ARGS)
         s->armed = false;
     LWLockRelease(ReplayCtl->lock);
     PG_RETURN_BOOL(existed);
+}
+
+bool
+ShardReplayRetirementIdle(Oid relid)
+{
+    ReplayShardSlot *slot;
+    bool idle;
+
+    if (ReplayCtl == NULL)
+        return false;
+    LWLockAcquire(ReplayCtl->lock, LW_SHARED);
+    slot = ReplaySlotFindLocked(relid, false);
+    idle = slot == NULL || (!slot->armed && slot->claimed_by == 0);
+    LWLockRelease(ReplayCtl->lock);
+    return idle;
+}
+
+/* Called only after the transactional drop/receipt commit, while the relation
+ * lock still excludes reuse. No I/O, allocation or catalog lookup is allowed
+ * in this commit callback. An aborted drop must keep its replay protection. */
+void
+ShardReplayRetirementForget(Oid relid)
+{
+    ReplayShardSlot *slot;
+
+    if (ReplayCtl == NULL)
+        return;
+    LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
+    slot = ReplaySlotFindLocked(relid, false);
+    if (slot != NULL && !slot->armed && slot->claimed_by == 0)
+    {
+        memset(slot, 0, sizeof(*slot));
+        ReplayRecountReplicasLocked();
+    }
+    LWLockRelease(ReplayCtl->lock);
 }
 
 /*

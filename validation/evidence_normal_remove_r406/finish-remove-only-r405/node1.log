@@ -1,0 +1,1863 @@
+obe scanned 5 nodes thresh=2
+2026-11-05 03:36:03.304 UTC [1104144] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:36:06.557 UTC [1104144] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:36:06.557 UTC [1104144] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:36:06.557 UTC [1104144] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:36:06.557 UTC [1104144] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:36:25.533 UTC [1104257] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:36:25.533 UTC [1104257] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:36:25.533 UTC [1104257] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:36:25.533 UTC [1104257] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:36:25.535 UTC [1104257] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:36:25.535 UTC [1104257] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:36:28.549 UTC [1104257] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:36:28.549 UTC [1104257] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:36:28.549 UTC [1104257] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:36:28.549 UTC [1104257] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:36:36.718 UTC [1101909] LOG:  pg_raft: apply partition primary partition=102012 old_primary=51 new_primary=3 primary_term=137 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-05 03:36:36.718 UTC [1101909] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:36:36.718 UTC [1101909] LOG:  pg_partdist: primary switch notified for partition 102012: 51 -> 3 at 0/0
+2026-11-05 03:36:36.718 UTC [1101909] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 51, 3, '0/0'::pg_lsn)"
+2026-11-05 03:36:36.718 UTC [1101909] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:36:36.719 UTC [1101909] LOG:  pg_raft: 路由层已切换 shard 102012 -> node 3 (pg_dist_placement)
+2026-11-05 03:36:36.719 UTC [1101909] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:36:40.362 UTC [1102374] LOG:  pg_raft: 登记数据组 102012 新主 node=3 term=137 (group0 idx=898)
+2026-11-05 03:36:40.362 UTC [1102374] STATEMENT:  SELECT partdist.pg_raft_report_data_leader(102012, 3, 137, ARRAY[47,51]::int[])
+2026-11-05 03:36:47.229 UTC [1101898] LOG:  pg_raft: 后台追平通道补发 2 条
+2026-11-05 03:36:53.028 UTC [1104383] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:36:53.028 UTC [1104383] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:36:53.028 UTC [1104383] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:36:53.028 UTC [1104383] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:36:53.031 UTC [1104383] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:36:53.031 UTC [1104383] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:36:54.737 UTC [1104383] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:36:54.737 UTC [1104383] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:36:54.737 UTC [1104383] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:36:54.737 UTC [1104383] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:37:09.522 UTC [1104476] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:37:09.522 UTC [1104476] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:37:09.522 UTC [1104476] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:37:09.522 UTC [1104476] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:37:09.556 UTC [1104476] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:37:09.556 UTC [1104476] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:37:11.480 UTC [1104476] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:37:11.480 UTC [1104476] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:37:11.480 UTC [1104476] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:37:11.480 UTC [1104476] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:37:27.269 UTC [1104575] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:37:27.269 UTC [1104575] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:37:27.269 UTC [1104575] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:37:27.269 UTC [1104575] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:37:27.272 UTC [1101892] LOG:  checkpoint starting: time
+2026-11-05 03:37:27.303 UTC [1104575] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:37:27.303 UTC [1104575] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:37:28.334 UTC [1101909] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..898，补入或修正 1 条
+2026-11-05 03:37:28.334 UTC [1101909] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:37:29.077 UTC [1101892] LOG:  checkpoint complete: wrote 11 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=1.344 s, sync=0.008 s, total=1.805 s; sync files=9, longest=0.003 s, average=0.001 s; distance=14 kB, estimate=40 kB; lsn=0/A65AB20, redo lsn=0/A657868
+2026-11-05 03:37:29.309 UTC [1104575] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:37:29.309 UTC [1104575] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:37:29.309 UTC [1104575] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:37:29.309 UTC [1104575] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:37:52.821 UTC [1104715] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:37:52.821 UTC [1104715] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:37:52.821 UTC [1104715] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:37:52.821 UTC [1104715] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:37:52.822 UTC [1104715] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:37:52.822 UTC [1104715] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:37:54.566 UTC [1104715] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:37:54.566 UTC [1104715] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:37:54.566 UTC [1104715] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:37:54.566 UTC [1104715] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:38:11.743 UTC [1104821] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:38:11.743 UTC [1104821] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:38:11.743 UTC [1104821] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:38:11.743 UTC [1104821] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:38:11.744 UTC [1104821] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:38:11.744 UTC [1104821] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:38:13.303 UTC [1104821] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:38:13.303 UTC [1104821] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:38:13.303 UTC [1104821] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:38:13.303 UTC [1104821] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:38:36.500 UTC [1101909] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..899，补入或修正 1 条
+2026-11-05 03:38:36.500 UTC [1101909] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:38:36.792 UTC [1104955] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:38:36.792 UTC [1104955] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:38:36.792 UTC [1104955] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:38:36.792 UTC [1104955] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:38:36.795 UTC [1104955] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:38:36.795 UTC [1104955] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:38:39.055 UTC [1104955] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:38:39.055 UTC [1104955] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:38:39.055 UTC [1104955] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:38:39.055 UTC [1104955] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:39:06.974 UTC [1105093] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:39:06.974 UTC [1105093] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:39:06.974 UTC [1105093] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:39:06.974 UTC [1105093] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:39:06.986 UTC [1105093] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:39:06.986 UTC [1105093] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:39:09.326 UTC [1105093] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:39:09.326 UTC [1105093] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:39:09.326 UTC [1105093] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:39:09.326 UTC [1105093] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:39:24.572 UTC [1105180] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:39:24.572 UTC [1105180] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:39:24.572 UTC [1105180] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:39:24.572 UTC [1105180] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:39:24.573 UTC [1105180] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:39:24.573 UTC [1105180] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:39:26.514 UTC [1105180] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:39:26.514 UTC [1105180] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:39:26.514 UTC [1105180] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:39:26.514 UTC [1105180] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:39:40.254 UTC [1105278] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:39:40.254 UTC [1105278] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:39:40.254 UTC [1105278] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:39:40.254 UTC [1105278] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:39:40.270 UTC [1105278] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:39:40.270 UTC [1105278] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:39:45.001 UTC [1105278] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:39:45.001 UTC [1105278] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:39:45.001 UTC [1105278] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:39:45.001 UTC [1105278] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:40:05.283 UTC [1105396] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:40:05.283 UTC [1105396] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:40:05.283 UTC [1105396] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:40:05.283 UTC [1105396] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:40:05.284 UTC [1105396] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:40:05.284 UTC [1105396] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:40:06.884 UTC [1105396] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:40:06.884 UTC [1105396] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:40:06.884 UTC [1105396] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:40:06.884 UTC [1105396] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:40:25.466 UTC [1105507] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:40:25.466 UTC [1105507] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:40:25.466 UTC [1105507] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:40:25.466 UTC [1105507] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:40:25.482 UTC [1105507] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:40:25.482 UTC [1105507] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:40:28.020 UTC [1105507] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:40:28.020 UTC [1105507] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:40:28.020 UTC [1105507] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:40:28.020 UTC [1105507] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:40:51.999 UTC [1105635] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:40:51.999 UTC [1105635] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:40:51.999 UTC [1105635] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:40:51.999 UTC [1105635] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:40:52.015 UTC [1105635] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:40:52.015 UTC [1105635] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:40:54.750 UTC [1105635] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:40:54.750 UTC [1105635] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:40:54.750 UTC [1105635] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:40:54.750 UTC [1105635] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:41:10.547 UTC [1105739] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:41:10.547 UTC [1105739] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:41:10.547 UTC [1105739] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:41:10.547 UTC [1105739] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:41:10.554 UTC [1105739] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:41:10.554 UTC [1105739] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:41:12.037 UTC [1105739] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:41:12.037 UTC [1105739] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:41:12.038 UTC [1105739] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:41:12.038 UTC [1105739] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:41:13.569 UTC [1105759] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:41:13.569 UTC [1105759] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:41:13.569 UTC [1105759] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:41:13.569 UTC [1105759] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:41:13.732 UTC [1105759] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:41:13.732 UTC [1105759] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:41:16.564 UTC [1105759] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:41:16.564 UTC [1105759] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:41:16.564 UTC [1105759] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:41:16.564 UTC [1105759] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:41:42.753 UTC [1105880] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:41:42.753 UTC [1105880] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:41:42.753 UTC [1105880] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:41:42.753 UTC [1105880] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:41:42.764 UTC [1105880] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:41:42.764 UTC [1105880] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:41:50.336 UTC [1105880] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:41:50.336 UTC [1105880] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:41:50.336 UTC [1105880] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:41:50.336 UTC [1105880] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:42:18.991 UTC [1101898] LOG:  pg_raft: 后台追平通道补发 4 条
+2026-11-05 03:42:21.832 UTC [1106041] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:42:21.832 UTC [1106041] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:42:21.832 UTC [1106041] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:42:21.832 UTC [1106041] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:42:21.839 UTC [1106041] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:42:21.839 UTC [1106041] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:42:23.513 UTC [1106041] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:42:23.513 UTC [1106041] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:42:23.513 UTC [1106041] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:42:23.513 UTC [1106041] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:42:25.280 UTC [1106073] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:42:25.280 UTC [1106073] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:42:25.284 UTC [1106073] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:42:25.284 UTC [1106073] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:42:25.292 UTC [1106073] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:42:25.292 UTC [1106073] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:42:27.233 UTC [1101892] LOG:  checkpoint starting: time
+2026-11-05 03:42:28.735 UTC [1106073] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:42:28.735 UTC [1106073] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:42:28.735 UTC [1106073] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:42:28.735 UTC [1106073] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:42:29.762 UTC [1101892] LOG:  checkpoint complete: wrote 12 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=2.092 s, sync=0.246 s, total=2.529 s; sync files=10, longest=0.171 s, average=0.025 s; distance=38 kB, estimate=39 kB; lsn=0/A6610F0, redo lsn=0/A6610B8
+2026-11-05 03:43:00.748 UTC [1106215] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:43:00.748 UTC [1106215] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:43:00.748 UTC [1106215] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:43:00.748 UTC [1106215] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:43:00.749 UTC [1106215] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:43:00.749 UTC [1106215] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:43:02.320 UTC [1106215] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:43:02.320 UTC [1106215] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:43:02.320 UTC [1106215] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:43:02.320 UTC [1106215] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:43:09.495 UTC [1101909] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..900，补入或修正 1 条
+2026-11-05 03:43:09.495 UTC [1101909] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 03:43:21.581 UTC [1106331] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:43:21.581 UTC [1106331] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:43:21.581 UTC [1106331] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:43:21.581 UTC [1106331] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:43:21.715 UTC [1106331] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:43:21.715 UTC [1106331] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:43:23.982 UTC [1106331] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:43:23.982 UTC [1106331] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:43:23.982 UTC [1106331] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:43:23.982 UTC [1106331] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:43:44.804 UTC [1106456] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:43:44.804 UTC [1106456] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:43:44.804 UTC [1106456] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:43:44.804 UTC [1106456] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:43:45.040 UTC [1106456] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:43:45.040 UTC [1106456] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:43:49.231 UTC [1106456] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:43:49.231 UTC [1106456] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:43:49.231 UTC [1106456] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:43:49.231 UTC [1106456] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:44:04.836 UTC [1106561] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:44:04.836 UTC [1106561] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:44:04.836 UTC [1106561] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:44:04.836 UTC [1106561] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:44:04.837 UTC [1106561] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:44:04.837 UTC [1106561] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:44:06.888 UTC [1106561] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:44:06.888 UTC [1106561] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:44:06.888 UTC [1106561] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:44:06.888 UTC [1106561] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:44:08.263 UTC [1106582] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:44:08.263 UTC [1106582] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:44:08.263 UTC [1106582] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:44:08.263 UTC [1106582] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:44:08.265 UTC [1106582] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:44:08.265 UTC [1106582] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:44:10.029 UTC [1106582] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:44:10.029 UTC [1106582] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:44:10.029 UTC [1106582] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:44:10.029 UTC [1106582] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:44:24.492 UTC [1106668] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:44:24.492 UTC [1106668] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:44:24.494 UTC [1106668] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:44:24.494 UTC [1106668] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:44:24.495 UTC [1106668] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:44:24.495 UTC [1106668] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:44:26.004 UTC [1106668] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:44:26.004 UTC [1106668] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:44:26.004 UTC [1106668] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:44:26.004 UTC [1106668] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:44:26.518 UTC [1106566] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:44:28.575 UTC [1106689] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:44:28.575 UTC [1106689] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:44:28.575 UTC [1106689] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:44:28.575 UTC [1106689] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:44:28.587 UTC [1106689] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:44:28.587 UTC [1106689] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:44:30.309 UTC [1106689] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:44:30.309 UTC [1106689] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:44:30.309 UTC [1106689] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:44:30.309 UTC [1106689] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:44:50.259 UTC [1106772] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:44:50.259 UTC [1106772] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:44:50.259 UTC [1106772] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:44:50.259 UTC [1106772] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:44:50.264 UTC [1106772] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:44:50.264 UTC [1106772] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:44:53.018 UTC [1106772] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:44:53.018 UTC [1106772] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:44:53.018 UTC [1106772] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:44:53.018 UTC [1106772] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:45:13.846 UTC [1106875] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:45:13.846 UTC [1106875] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:45:13.846 UTC [1106875] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:45:13.846 UTC [1106875] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:45:13.965 UTC [1106875] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:45:13.965 UTC [1106875] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:45:15.558 UTC [1106875] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:45:15.558 UTC [1106875] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:45:15.559 UTC [1106875] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:45:15.559 UTC [1106875] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:45:32.076 UTC [1106952] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:45:32.076 UTC [1106952] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:45:32.077 UTC [1106952] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:45:32.077 UTC [1106952] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:45:32.078 UTC [1106952] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:45:32.078 UTC [1106952] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:45:34.087 UTC [1106952] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:45:34.087 UTC [1106952] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:45:34.087 UTC [1106952] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:45:34.087 UTC [1106952] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:46:06.269 UTC [1107077] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:46:06.269 UTC [1107077] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:46:06.269 UTC [1107077] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:46:06.269 UTC [1107077] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:46:06.299 UTC [1107077] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:46:06.299 UTC [1107077] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:46:12.015 UTC [1107077] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:46:12.015 UTC [1107077] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:46:12.015 UTC [1107077] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:46:12.015 UTC [1107077] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:46:50.076 UTC [1107239] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:46:50.076 UTC [1107239] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:46:50.076 UTC [1107239] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:46:50.076 UTC [1107239] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:46:50.077 UTC [1107239] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:46:50.077 UTC [1107239] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:46:53.361 UTC [1107239] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:46:53.361 UTC [1107239] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:46:53.362 UTC [1107239] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:46:53.362 UTC [1107239] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:47:12.842 UTC [1107352] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:47:12.842 UTC [1107352] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:47:12.842 UTC [1107352] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:47:12.842 UTC [1107352] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:47:12.843 UTC [1107352] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:47:12.843 UTC [1107352] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:47:14.849 UTC [1107352] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:47:14.849 UTC [1107352] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:47:14.849 UTC [1107352] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:47:14.849 UTC [1107352] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:47:16.469 UTC [1107368] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:47:16.469 UTC [1107368] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:47:16.469 UTC [1107368] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:47:16.469 UTC [1107368] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:47:16.477 UTC [1107368] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:47:16.477 UTC [1107368] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:47:19.318 UTC [1107368] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:47:19.318 UTC [1107368] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:47:19.318 UTC [1107368] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:47:19.318 UTC [1107368] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:47:28.216 UTC [1101892] LOG:  checkpoint starting: time
+2026-11-05 03:47:29.508 UTC [1101892] LOG:  checkpoint complete: wrote 10 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=1.135 s, sync=0.040 s, total=1.292 s; sync files=9, longest=0.019 s, average=0.005 s; distance=20 kB, estimate=37 kB; lsn=0/A6663D8, redo lsn=0/A6663A0
+2026-11-05 03:47:33.037 UTC [1107445] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:47:33.037 UTC [1107445] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:47:33.037 UTC [1107445] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:47:33.037 UTC [1107445] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:47:33.039 UTC [1107445] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:47:33.039 UTC [1107445] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:47:35.757 UTC [1107445] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:47:35.757 UTC [1107445] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:47:35.757 UTC [1107445] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:47:35.757 UTC [1107445] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:47:59.464 UTC [1107580] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:47:59.464 UTC [1107580] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:47:59.464 UTC [1107580] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:47:59.464 UTC [1107580] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:47:59.487 UTC [1107580] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:47:59.487 UTC [1107580] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:48:03.070 UTC [1107580] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:48:03.070 UTC [1107580] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:48:03.070 UTC [1107580] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:48:03.070 UTC [1107580] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:48:44.248 UTC [1107740] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:48:44.248 UTC [1107740] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:48:44.248 UTC [1107740] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:48:44.248 UTC [1107740] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:48:44.251 UTC [1107740] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:48:44.251 UTC [1107740] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:48:50.815 UTC [1107740] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:48:50.815 UTC [1107740] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:48:50.818 UTC [1107740] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:48:50.818 UTC [1107740] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:49:27.295 UTC [1107904] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:49:27.295 UTC [1107904] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:49:27.295 UTC [1107904] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:49:27.295 UTC [1107904] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:49:27.330 UTC [1107904] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:49:27.330 UTC [1107904] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:49:31.556 UTC [1103484] ERROR:  DTX control request failed
+2026-11-05 03:49:31.556 UTC [1103484] DETAIL:  ERROR:  DTX control response wait timed out
+	HINT:  A sent request may already have committed. Inspect the original transaction before retrying.
+	CONTEXT:  PL/pgSQL function dtx_coordinate(bigint) line 21 at assignment
+	
+2026-11-05 03:49:31.556 UTC [1103484] CONTEXT:  VACU transaction 151555, coordinator shard 102012: the decision may already be durable; determine the original transaction outcome before retrying business writes
+2026-11-05 03:49:31.556 UTC [1103484] STATEMENT:  SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(ARRAY[3160003,3160001]::bigint[]) ORDER BY id
+2026-11-05 03:49:31.582 UTC [1107904] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:49:31.582 UTC [1107904] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:49:31.582 UTC [1107904] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:49:31.582 UTC [1107904] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:49:34.760 UTC [1106302] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 03:49:37.525 UTC [1107181] LOG:  could not receive data from client: Connection reset by peer
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:49:51.333 UTC [1107992] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:49:51.333 UTC [1107992] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:49:51.333 UTC [1107992] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:49:51.333 UTC [1107992] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:49:51.470 UTC [1107992] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:49:51.470 UTC [1107992] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:49:53.009 UTC [1107992] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:49:53.009 UTC [1107992] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:49:53.009 UTC [1107992] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:49:53.009 UTC [1107992] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:50:07.991 UTC [1108084] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:50:07.991 UTC [1108084] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:50:07.991 UTC [1108084] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:50:07.991 UTC [1108084] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:50:07.992 UTC [1108084] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:50:07.992 UTC [1108084] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:50:09.988 UTC [1108084] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:50:09.988 UTC [1108084] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:50:09.990 UTC [1108084] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:50:09.990 UTC [1108084] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:50:11.748 UTC [1108104] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:50:11.748 UTC [1108104] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:50:11.748 UTC [1108104] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:50:11.748 UTC [1108104] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:50:11.758 UTC [1108104] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:50:11.758 UTC [1108104] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:50:13.070 UTC [1108104] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:50:13.070 UTC [1108104] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:50:13.070 UTC [1108104] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:50:13.070 UTC [1108104] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:50:26.845 UTC [1108189] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:50:26.845 UTC [1108189] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:50:26.845 UTC [1108189] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:50:26.845 UTC [1108189] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:50:26.966 UTC [1108189] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:50:26.966 UTC [1108189] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:50:29.803 UTC [1108189] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:50:29.803 UTC [1108189] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:50:29.803 UTC [1108189] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:50:29.803 UTC [1108189] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:50:46.087 UTC [1108286] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:50:46.087 UTC [1108286] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:50:46.087 UTC [1108286] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:50:46.087 UTC [1108286] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:50:46.227 UTC [1108286] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:50:46.227 UTC [1108286] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:50:49.077 UTC [1108286] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:50:49.077 UTC [1108286] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:50:49.079 UTC [1108286] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:50:49.079 UTC [1108286] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:51:04.043 UTC [1108388] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:51:04.043 UTC [1108388] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:51:04.043 UTC [1108388] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:51:04.043 UTC [1108388] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:51:04.048 UTC [1108388] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:51:04.048 UTC [1108388] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:51:05.486 UTC [1108388] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:51:05.486 UTC [1108388] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:51:05.486 UTC [1108388] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:51:05.486 UTC [1108388] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:51:07.085 UTC [1108410] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:51:07.085 UTC [1108410] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:51:07.085 UTC [1108410] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:51:07.085 UTC [1108410] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:51:07.243 UTC [1108410] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:51:07.243 UTC [1108410] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:51:08.556 UTC [1108410] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:51:08.556 UTC [1108410] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:51:08.556 UTC [1108410] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:51:08.556 UTC [1108410] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:51:21.230 UTC [1108494] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:51:21.230 UTC [1108494] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:51:21.230 UTC [1108494] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:51:21.230 UTC [1108494] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:51:21.232 UTC [1108494] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:51:21.232 UTC [1108494] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:51:23.029 UTC [1108494] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:51:23.029 UTC [1108494] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:51:23.029 UTC [1108494] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:51:23.029 UTC [1108494] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:51:24.404 UTC [1108512] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:51:24.404 UTC [1108512] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:51:24.404 UTC [1108512] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:51:24.404 UTC [1108512] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:51:24.471 UTC [1108512] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:51:24.471 UTC [1108512] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:51:26.534 UTC [1108512] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:51:26.534 UTC [1108512] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:51:26.534 UTC [1108512] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:51:26.534 UTC [1108512] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:52:01.573 UTC [1108640] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:52:01.573 UTC [1108640] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:52:01.573 UTC [1108640] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:52:01.573 UTC [1108640] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:52:01.581 UTC [1108640] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:52:01.581 UTC [1108640] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:52:05.330 UTC [1108640] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:52:05.330 UTC [1108640] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:52:05.330 UTC [1108640] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:52:05.330 UTC [1108640] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:52:21.569 UTC [1108745] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:52:21.569 UTC [1108745] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:52:21.569 UTC [1108745] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:52:21.569 UTC [1108745] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:52:21.575 UTC [1108745] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:52:21.575 UTC [1108745] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:52:22.892 UTC [1108745] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:52:22.892 UTC [1108745] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:52:22.892 UTC [1108745] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:52:22.892 UTC [1108745] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:52:24.562 UTC [1108769] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:52:24.562 UTC [1108769] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:52:24.562 UTC [1108769] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:52:24.562 UTC [1108769] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:52:24.570 UTC [1108769] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:52:24.570 UTC [1108769] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:52:26.383 UTC [1108769] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:52:26.383 UTC [1108769] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:52:26.383 UTC [1108769] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:52:26.383 UTC [1108769] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:52:28.728 UTC [1101892] LOG:  checkpoint starting: time
+2026-11-05 03:52:29.012 UTC [1101892] LOG:  checkpoint complete: wrote 3 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.234 s, sync=0.032 s, total=0.284 s; sync files=3, longest=0.018 s, average=0.011 s; distance=3 kB, estimate=34 kB; lsn=0/A667170, redo lsn=0/A667138
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:52:45.504 UTC [1108856] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:52:45.504 UTC [1108856] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:52:45.504 UTC [1108856] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:52:45.504 UTC [1108856] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:52:45.515 UTC [1108856] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:52:45.515 UTC [1108856] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:52:51.516 UTC [1108856] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:52:51.516 UTC [1108856] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:52:51.516 UTC [1108856] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:52:51.516 UTC [1108856] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:53:12.588 UTC [1108995] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:53:12.588 UTC [1108995] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:53:12.588 UTC [1108995] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:53:12.588 UTC [1108995] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:53:12.731 UTC [1108995] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:53:12.731 UTC [1108995] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:53:15.538 UTC [1108995] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:53:15.538 UTC [1108995] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:53:15.538 UTC [1108995] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:53:15.538 UTC [1108995] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:53:30.999 UTC [1109090] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:53:30.999 UTC [1109090] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:53:30.999 UTC [1109090] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:53:30.999 UTC [1109090] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:53:31.008 UTC [1109090] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:53:31.008 UTC [1109090] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:53:32.369 UTC [1109090] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:53:32.369 UTC [1109090] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:53:32.369 UTC [1109090] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:53:32.369 UTC [1109090] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:53:53.751 UTC [1109197] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:53:53.751 UTC [1109197] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:53:53.751 UTC [1109197] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:53:53.751 UTC [1109197] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:53:53.762 UTC [1109197] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:53:53.762 UTC [1109197] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:53:54.833 UTC [1109197] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:53:54.833 UTC [1109197] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:53:54.833 UTC [1109197] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:53:54.833 UTC [1109197] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:53:57.293 UTC [1109220] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:53:57.293 UTC [1109220] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:53:57.293 UTC [1109220] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:53:57.293 UTC [1109220] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:53:57.309 UTC [1109220] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:53:57.309 UTC [1109220] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:53:59.475 UTC [1109220] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:53:59.475 UTC [1109220] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:53:59.475 UTC [1109220] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:53:59.475 UTC [1109220] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:54:11.578 UTC [1109300] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:54:11.578 UTC [1109300] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:54:11.578 UTC [1109300] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:54:11.578 UTC [1109300] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:54:11.581 UTC [1109300] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:54:11.581 UTC [1109300] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:54:13.861 UTC [1109300] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:54:13.861 UTC [1109300] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:54:13.861 UTC [1109300] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:54:13.861 UTC [1109300] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:54:15.374 UTC [1109331] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:54:15.374 UTC [1109331] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:54:15.375 UTC [1109331] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:54:15.375 UTC [1109331] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:54:15.383 UTC [1109331] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:54:15.383 UTC [1109331] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:54:16.504 UTC [1109331] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:54:16.504 UTC [1109331] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:54:16.504 UTC [1109331] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:54:16.504 UTC [1109331] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:54:29.835 UTC [1109410] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:54:29.835 UTC [1109410] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:54:29.835 UTC [1109410] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:54:29.835 UTC [1109410] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:54:29.837 UTC [1109410] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:54:29.837 UTC [1109410] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:54:31.087 UTC [1109410] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:54:31.087 UTC [1109410] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:54:31.087 UTC [1109410] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:54:31.087 UTC [1109410] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:54:33.805 UTC [1109428] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:54:33.805 UTC [1109428] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:54:33.805 UTC [1109428] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:54:33.805 UTC [1109428] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:54:33.806 UTC [1109428] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:54:33.806 UTC [1109428] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:54:34.825 UTC [1109428] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:54:34.825 UTC [1109428] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:54:34.825 UTC [1109428] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:54:34.825 UTC [1109428] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:54:52.771 UTC [1109523] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:54:52.771 UTC [1109523] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:54:52.771 UTC [1109523] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:54:52.771 UTC [1109523] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:54:52.772 UTC [1109523] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:54:52.772 UTC [1109523] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:54:54.221 UTC [1109523] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:54:54.221 UTC [1109523] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:54:54.221 UTC [1109523] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:54:54.221 UTC [1109523] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:55:09.834 UTC [1109620] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:55:09.834 UTC [1109620] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:55:09.834 UTC [1109620] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:55:09.834 UTC [1109620] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:55:10.077 UTC [1109620] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:55:10.077 UTC [1109620] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:55:11.980 UTC [1109620] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:55:11.980 UTC [1109620] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:55:11.980 UTC [1109620] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:55:11.980 UTC [1109620] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:55:23.547 UTC [1109700] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:55:23.547 UTC [1109700] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:55:23.547 UTC [1109700] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:55:23.547 UTC [1109700] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:55:23.555 UTC [1109700] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:55:23.555 UTC [1109700] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:55:25.546 UTC [1109700] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:55:25.546 UTC [1109700] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:55:25.546 UTC [1109700] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:55:25.546 UTC [1109700] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:55:26.818 UTC [1109724] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:55:26.818 UTC [1109724] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:55:26.818 UTC [1109724] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:55:26.818 UTC [1109724] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:55:26.819 UTC [1109724] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:55:26.819 UTC [1109724] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:55:28.488 UTC [1109724] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:55:28.488 UTC [1109724] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:55:28.488 UTC [1109724] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:55:28.488 UTC [1109724] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:55:42.807 UTC [1109812] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:55:42.807 UTC [1109812] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:55:42.807 UTC [1109812] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:55:42.807 UTC [1109812] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:55:42.966 UTC [1109812] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:55:42.966 UTC [1109812] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:55:46.572 UTC [1109812] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:55:46.572 UTC [1109812] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:55:46.572 UTC [1109812] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:55:46.572 UTC [1109812] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:56:01.359 UTC [1109901] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:56:01.359 UTC [1109901] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:56:01.359 UTC [1109901] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:56:01.359 UTC [1109901] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:56:01.367 UTC [1109901] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:56:01.367 UTC [1109901] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:56:03.860 UTC [1109901] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:56:03.860 UTC [1109901] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:56:03.860 UTC [1109901] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:56:03.860 UTC [1109901] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:56:17.334 UTC [1109990] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:56:17.334 UTC [1109990] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:56:17.334 UTC [1109990] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:56:17.334 UTC [1109990] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:56:17.464 UTC [1109990] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:56:17.464 UTC [1109990] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:56:19.714 UTC [1109990] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:56:19.714 UTC [1109990] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:56:19.714 UTC [1109990] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:56:19.714 UTC [1109990] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:56:31.758 UTC [1110073] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:56:31.758 UTC [1110073] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:56:31.759 UTC [1110073] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:56:31.759 UTC [1110073] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:56:31.760 UTC [1110073] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:56:31.760 UTC [1110073] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:56:33.842 UTC [1110073] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:56:33.842 UTC [1110073] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:56:33.842 UTC [1110073] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:56:33.842 UTC [1110073] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:56:35.385 UTC [1110102] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:56:35.385 UTC [1110102] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:56:35.386 UTC [1110102] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:56:35.386 UTC [1110102] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:56:35.387 UTC [1110102] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:56:35.387 UTC [1110102] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:56:37.066 UTC [1110102] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:56:37.066 UTC [1110102] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:56:37.066 UTC [1110102] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:56:37.066 UTC [1110102] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:56:58.775 UTC [1110201] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:56:58.775 UTC [1110201] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:56:58.775 UTC [1110201] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:56:58.775 UTC [1110201] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:56:58.805 UTC [1110201] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:56:58.805 UTC [1110201] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:57:02.250 UTC [1110201] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:57:02.250 UTC [1110201] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:57:02.250 UTC [1110201] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:57:02.250 UTC [1110201] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:57:15.866 UTC [1110309] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:57:15.866 UTC [1110309] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:57:15.866 UTC [1110309] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:57:15.866 UTC [1110309] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:57:15.867 UTC [1110309] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:57:15.867 UTC [1110309] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:57:17.503 UTC [1110309] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:57:17.503 UTC [1110309] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:57:17.503 UTC [1110309] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:57:17.503 UTC [1110309] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:57:29.567 UTC [1110389] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:57:29.567 UTC [1110389] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:57:29.567 UTC [1110389] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:57:29.567 UTC [1110389] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:57:29.570 UTC [1110389] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:57:29.570 UTC [1110389] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:57:31.587 UTC [1110389] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:57:31.587 UTC [1110389] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:57:31.725 UTC [1110389] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:57:31.725 UTC [1110389] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:57:33.992 UTC [1110418] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:57:33.992 UTC [1110418] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:57:33.992 UTC [1110418] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:57:33.992 UTC [1110418] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:57:33.993 UTC [1110418] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:57:33.993 UTC [1110418] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:57:36.247 UTC [1110418] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:57:36.247 UTC [1110418] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:57:36.247 UTC [1110418] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:57:36.247 UTC [1110418] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:57:57.029 UTC [1110547] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:57:57.029 UTC [1110547] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:57:57.029 UTC [1110547] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:57:57.029 UTC [1110547] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:57:57.030 UTC [1110547] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:57:57.030 UTC [1110547] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:57:58.798 UTC [1110547] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:57:58.798 UTC [1110547] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:57:58.798 UTC [1110547] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:57:58.798 UTC [1110547] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:01.235 UTC [1110564] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:58:01.235 UTC [1110564] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:01.236 UTC [1110564] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:58:01.236 UTC [1110564] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:01.241 UTC [1110564] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:58:01.241 UTC [1110564] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:03.006 UTC [1110564] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:58:03.006 UTC [1110564] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:03.006 UTC [1110564] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:58:03.006 UTC [1110564] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:17.242 UTC [1110657] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:58:17.242 UTC [1110657] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:17.243 UTC [1110657] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:58:17.243 UTC [1110657] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:17.249 UTC [1110657] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:58:17.249 UTC [1110657] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:18.309 UTC [1110657] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:58:18.309 UTC [1110657] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:18.309 UTC [1110657] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:58:18.309 UTC [1110657] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:20.050 UTC [1110676] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:58:20.050 UTC [1110676] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:20.050 UTC [1110676] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:58:20.050 UTC [1110676] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:20.060 UTC [1110676] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:58:20.060 UTC [1110676] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:21.406 UTC [1110676] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:58:21.406 UTC [1110676] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:21.406 UTC [1110676] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:58:21.406 UTC [1110676] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:36.069 UTC [1110768] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:58:36.069 UTC [1110768] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:36.069 UTC [1110768] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:58:36.069 UTC [1110768] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:36.076 UTC [1110768] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:58:36.076 UTC [1110768] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:37.717 UTC [1110768] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:58:37.717 UTC [1110768] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:37.717 UTC [1110768] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:58:37.717 UTC [1110768] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:39.399 UTC [1110789] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:58:39.399 UTC [1110789] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:39.399 UTC [1110789] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:58:39.399 UTC [1110789] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:39.472 UTC [1110789] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:58:39.472 UTC [1110789] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:42.525 UTC [1110789] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:58:42.525 UTC [1110789] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:58:42.525 UTC [1110789] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:58:42.525 UTC [1110789] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:59:02.257 UTC [1110895] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:59:02.257 UTC [1110895] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:59:02.257 UTC [1110895] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:59:02.257 UTC [1110895] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:59:02.269 UTC [1110895] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:59:02.269 UTC [1110895] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:59:04.074 UTC [1110895] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:59:04.074 UTC [1110895] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:59:04.074 UTC [1110895] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:59:04.074 UTC [1110895] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:59:22.585 UTC [1111003] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:59:22.585 UTC [1111003] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:59:22.715 UTC [1111003] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:59:22.715 UTC [1111003] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:59:22.716 UTC [1111003] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:59:22.716 UTC [1111003] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:59:25.514 UTC [1111003] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:59:25.514 UTC [1111003] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:59:25.514 UTC [1111003] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:59:25.514 UTC [1111003] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 03:59:45.569 UTC [1111130] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 03:59:45.569 UTC [1111130] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:59:45.569 UTC [1111130] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 03:59:45.569 UTC [1111130] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:59:45.716 UTC [1111130] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 03:59:45.716 UTC [1111130] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:59:50.511 UTC [1111130] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 03:59:50.511 UTC [1111130] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 03:59:50.511 UTC [1111130] LOG:  pg_raft DBG: probe complete
+2026-11-05 03:59:50.511 UTC [1111130] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:00:07.080 UTC [1111252] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:00:07.080 UTC [1111252] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:00:07.080 UTC [1111252] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:00:07.080 UTC [1111252] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:00:07.217 UTC [1111252] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:00:07.217 UTC [1111252] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:00:09.007 UTC [1111252] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:00:09.007 UTC [1111252] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:00:09.007 UTC [1111252] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:00:09.007 UTC [1111252] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:00:23.000 UTC [1111330] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:00:23.000 UTC [1111330] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:00:23.000 UTC [1111330] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:00:23.000 UTC [1111330] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:00:23.006 UTC [1111330] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:00:23.006 UTC [1111330] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:00:24.987 UTC [1111330] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:00:24.987 UTC [1111330] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:00:24.987 UTC [1111330] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:00:24.987 UTC [1111330] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:00:40.767 UTC [1111431] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:00:40.767 UTC [1111431] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:00:40.767 UTC [1111431] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:00:40.767 UTC [1111431] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:00:40.788 UTC [1111431] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:00:40.788 UTC [1111431] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:00:45.070 UTC [1111431] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:00:45.070 UTC [1111431] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:00:45.070 UTC [1111431] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:00:45.070 UTC [1111431] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:01:01.814 UTC [1111531] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:01:01.814 UTC [1111531] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:01:01.814 UTC [1111531] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:01:01.814 UTC [1111531] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:01:01.816 UTC [1111531] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:01:01.816 UTC [1111531] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:01:04.559 UTC [1111531] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:01:04.559 UTC [1111531] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:01:04.559 UTC [1111531] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:01:04.559 UTC [1111531] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:01:21.473 UTC [1111640] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:01:21.473 UTC [1111640] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:01:21.473 UTC [1111640] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:01:21.473 UTC [1111640] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:01:21.475 UTC [1111640] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:01:21.475 UTC [1111640] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:01:23.029 UTC [1111640] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:01:23.029 UTC [1111640] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:01:23.029 UTC [1111640] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:01:23.029 UTC [1111640] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:01:24.843 UTC [1111660] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:01:24.843 UTC [1111660] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:01:24.843 UTC [1111660] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:01:24.843 UTC [1111660] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:01:24.848 UTC [1111660] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:01:24.848 UTC [1111660] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:01:26.995 UTC [1111660] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:01:26.995 UTC [1111660] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:01:26.995 UTC [1111660] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:01:26.995 UTC [1111660] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:02:11.088 UTC [1101905] WARNING:  terminating connection due to administrator command
+2026-11-05 04:02:11.088 UTC [1101905] CONTEXT:  while executing command on 127.0.0.1:18747
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:12.586 UTC [1102677] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:02:12.970 UTC [1111838] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:02:12.970 UTC [1111838] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:02:12.970 UTC [1111838] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:02:12.970 UTC [1111838] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:02:12.972 UTC [1111838] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:02:12.972 UTC [1111838] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:02:13.013 UTC [1106627] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:02:13.475 UTC [1101905] WARNING:  connection to the remote node postgres@127.0.0.1:18747 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:13.475 UTC [1101905] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:13.476 UTC [1101905] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:13.476 UTC [1101905] CONTEXT:  while executing command on 127.0.0.1:18747
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:13.476 UTC [1101905] WARNING:  terminating connection due to administrator command
+2026-11-05 04:02:13.476 UTC [1101905] CONTEXT:  while executing command on 127.0.0.1:18751
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:13.543 UTC [1111838] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:02:13.543 UTC [1111838] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:02:13.543 UTC [1111838] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:02:13.543 UTC [1111838] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:02:14.032 UTC [1102374] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:02:15.306 UTC [1102282] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:02:15.551 UTC [1101905] WARNING:  connection to the remote node postgres@127.0.0.1:18747 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:15.551 UTC [1101905] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:15.551 UTC [1101905] WARNING:  connection to the remote node postgres@127.0.0.1:18751 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:15.551 UTC [1101905] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:15.551 UTC [1101905] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:15.551 UTC [1101905] CONTEXT:  while executing command on 127.0.0.1:18747
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:15.551 UTC [1101905] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:15.551 UTC [1101905] CONTEXT:  while executing command on 127.0.0.1:18751
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:15.551 UTC [1101905] WARNING:  terminating connection due to administrator command
+2026-11-05 04:02:15.551 UTC [1101905] CONTEXT:  while executing command on 127.0.0.1:18733
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:15.551 UTC [1101905] WARNING:  terminating connection due to administrator command
+2026-11-05 04:02:15.551 UTC [1101905] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:15.551 UTC [1101905] WARNING:  could not issue cancel request
+2026-11-05 04:02:15.551 UTC [1101905] DETAIL:  Client error: PQcancel() -- connect() failed: error 111
+	
+2026-11-05 04:02:15.551 UTC [1101905] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:15.551 UTC [1101905] WARNING:  could not issue cancel request
+2026-11-05 04:02:15.551 UTC [1101905] DETAIL:  Client error: PQcancel() -- connect() failed: error 111
+	
+2026-11-05 04:02:15.551 UTC [1101905] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:15.589 UTC [1101891] LOG:  received fast shutdown request
+2026-11-05 04:02:15.591 UTC [1101891] LOG:  aborting any active transactions
+2026-11-05 04:02:15.591 UTC [1106322] FATAL:  terminating connection due to administrator command
+2026-11-05 04:02:15.592 UTC [1101909] FATAL:  terminating connection due to administrator command
+2026-11-05 04:02:15.592 UTC [1102132] FATAL:  terminating connection due to administrator command
+2026-11-05 04:02:15.592 UTC [1101911] FATAL:  terminating connection due to administrator command
+2026-11-05 04:02:15.593 UTC [1101915] FATAL:  terminating connection due to administrator command
+2026-11-05 04:02:15.598 UTC [1101903] FATAL:  terminating background worker "pg_partdist asynchronous commit" due to administrator command
+2026-11-05 04:02:15.598 UTC [1101898] FATAL:  terminating background worker "pg_raft" due to administrator command
+2026-11-05 04:02:15.596 UTC [1102110] FATAL:  terminating connection due to administrator command
+2026-11-05 04:02:15.599 UTC [1101899] FATAL:  terminating background worker "pg_raft" due to administrator command
+2026-11-05 04:02:15.601 UTC [1101897] FATAL:  terminating background worker "pg_raft apply" due to administrator command
+2026-11-05 04:02:15.601 UTC [1101908] FATAL:  terminating connection due to administrator command
+2026-11-05 04:02:15.741 UTC [1101891] LOG:  background worker "logical replication launcher" (PID 1101904) exited with exit code 1
+2026-11-05 04:02:15.743 UTC [1101891] LOG:  background worker "pg_raft" (PID 1101898) exited with exit code 1
+2026-11-05 04:02:15.777 UTC [1101891] LOG:  background worker "pg_raft" (PID 1101899) exited with exit code 1
+2026-11-05 04:02:15.786 UTC [1101891] LOG:  background worker "pg_partdist asynchronous commit" (PID 1101903) exited with exit code 1
+2026-11-05 04:02:15.787 UTC [1101891] LOG:  background worker "pg_raft apply" (PID 1101897) exited with exit code 1
+2026-11-05 04:02:15.804 UTC [1101892] LOG:  shutting down
+2026-11-05 04:02:15.807 UTC [1101892] LOG:  checkpoint starting: shutdown immediate
+2026-11-05 04:02:15.816 UTC [1101892] LOG:  checkpoint complete: wrote 0 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.012 s; sync files=0, longest=0.000 s, average=0.000 s; distance=0 kB, estimate=31 kB; lsn=0/A667220, redo lsn=0/A667220
+2026-11-05 04:02:15.863 UTC [1101891] LOG:  database system is shut down
+2026-11-05 04:02:18.772 UTC [1111919] LOG:  There is no designated Main database.
+2026-11-05 04:02:19.003 UTC [1111919] LOG:  starting PostgreSQL 16.14 on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0, 64-bit
+2026-11-05 04:02:19.003 UTC [1111919] LOG:  listening on IPv4 address "127.0.0.1", port 18732
+2026-11-05 04:02:19.008 UTC [1111919] LOG:  listening on Unix socket "/work/scale-e2e-v8/socket/.s.PGSQL.18732"
+2026-11-05 04:02:19.028 UTC [1111924] LOG:  database system was shut down at 2026-11-05 04:02:15 UTC
+2026-11-05 04:02:19.064 UTC [1111919] LOG:  database system is ready to accept connections
+2026-11-05 04:02:19.066 UTC [1111932] LOG:  pg_partdist replay launcher 启动（池上限 1 worker）
+2026-11-05 04:02:19.068 UTC [1111931] LOG:  pg_partdist demux: crash recovery for partition 17834 from LSN 0/025A6CF0 (relfilenode=17834)
+2026-11-05 04:02:19.331 UTC [1111929] LOG:  pg_raft: topology monitor started (node_id=1, raft=on)
+2026-11-05 04:02:19.331 UTC [1111927] LOG:  pg_raft: apply worker started (node_id=1)
+2026-11-05 04:02:19.333 UTC [1111928] LOG:  pg_raft: maintenance worker started (node_id=1)
+2026-11-05 04:02:19.340 UTC [1111931] WARNING:  ParWAL recovery for shard 913808858 requires its retained fileset; checkpoint alone has no database identity
+2026-11-05 04:02:19.341 UTC [1111931] LOG:  pg_partdist demux: crash recovery for partition 17827 from LSN 0/025A6CF0 (relfilenode=17827)
+2026-11-05 04:02:19.359 UTC [1111931] WARNING:  ParWAL recovery for shard 919533809 requires its retained fileset; checkpoint alone has no database identity
+2026-11-05 04:02:19.359 UTC [1111931] LOG:  pg_partdist: crash recovery complete, synchronous write path now active
+2026-11-05 04:02:19.374 UTC [1111937] LOG:  starting maintenance daemon on database 5 user 10
+2026-11-05 04:02:19.374 UTC [1111937] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:19.470 UTC [1111937] WARNING:  connection to the remote node postgres@127.0.0.1:18747 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:19.470 UTC [1111937] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:19.470 UTC [1111937] WARNING:  connection to the remote node postgres@127.0.0.1:18751 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:19.470 UTC [1111937] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:19.470 UTC [1111937] WARNING:  connection to the remote node postgres@127.0.0.1:18733 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:19.470 UTC [1111937] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:19.470 UTC [1111937] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:19.470 UTC [1111937] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:19.470 UTC [1111937] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:19.470 UTC [1111937] CONTEXT:  while executing command on 127.0.0.1:18747
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:19.470 UTC [1111937] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:19.470 UTC [1111937] CONTEXT:  while executing command on 127.0.0.1:18751
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:19.470 UTC [1111937] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:19.470 UTC [1111937] CONTEXT:  while executing command on 127.0.0.1:18733
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:19.470 UTC [1111937] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:19.470 UTC [1111937] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:21.546 UTC [1111937] WARNING:  connection to the remote node postgres@127.0.0.1:18747 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:21.546 UTC [1111937] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:21.546 UTC [1111937] WARNING:  connection to the remote node postgres@127.0.0.1:18751 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:21.546 UTC [1111937] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:21.546 UTC [1111937] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:21.546 UTC [1111937] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:21.546 UTC [1111937] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:21.546 UTC [1111937] CONTEXT:  while executing command on 127.0.0.1:18747
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:21.546 UTC [1111937] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:21.546 UTC [1111937] CONTEXT:  while executing command on 127.0.0.1:18751
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:21.972 UTC [1111937] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:21.972 UTC [1111937] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:24.513 UTC [1111937] WARNING:  connection to the remote node postgres@127.0.0.1:18747 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:24.513 UTC [1111937] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:24.513 UTC [1111937] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:24.513 UTC [1111937] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:24.514 UTC [1111937] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:24.514 UTC [1111937] CONTEXT:  while executing command on 127.0.0.1:18747
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:24.545 UTC [1111937] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:24.545 UTC [1111937] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:26.558 UTC [1111937] WARNING:  connection to the remote node postgres@127.0.0.1:18747 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:26.558 UTC [1111937] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:26.569 UTC [1111937] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:26.569 UTC [1111937] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:26.569 UTC [1111937] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:26.569 UTC [1111937] CONTEXT:  while executing command on 127.0.0.1:18747
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:26.587 UTC [1111937] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:26.587 UTC [1111937] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:29.509 UTC [1111937] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:29.509 UTC [1111937] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:29.537 UTC [1111937] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:29.537 UTC [1111937] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:31.540 UTC [1111937] WARNING:  connection to the remote node postgres@127.0.0.1:18734 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:31.540 UTC [1111937] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:31.541 UTC [1111937] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:02:31.541 UTC [1111937] CONTEXT:  while executing command on 127.0.0.1:18734
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:02:54.217 UTC [1111965] ERROR:  canceling statement due to statement timeout
+2026-11-05 04:02:54.217 UTC [1111965] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-05 04:02:57.981 UTC [1111929] LOG:  pg_raft: group 0 node 1 发起选举 term=391 (需 3 票)
+2026-11-05 04:02:58.812 UTC [1111929] LOG:  pg_raft: group 0 node 1 当选 LEADER term=391 (5/5 票)
+2026-11-05 04:02:59.785 UTC [1112146] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:02:59.785 UTC [1112146] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:02:59.785 UTC [1112146] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:02:59.785 UTC [1112146] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:02:59.788 UTC [1112146] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:02:59.788 UTC [1112146] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:03:00.993 UTC [1111929] WARNING:  pg_raft: 共识 tick 耗时 17008 ms（选举超时 30000 ms）：最慢的组 0 占 14831 ms，合并心跳往返 2177 ms；期间本节点作为 leader 的各组心跳断档，follower 可能超时改选（P7-N17：同步 RPC 被慢 peer 拖住 / CPU 饱和）
+2026-11-05 04:03:01.565 UTC [1112146] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:03:01.565 UTC [1112146] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:03:01.565 UTC [1112146] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:03:01.565 UTC [1112146] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:03:10.546 UTC [1112191] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:03:10.546 UTC [1112191] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:03:10.546 UTC [1112191] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:03:10.546 UTC [1112191] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:03:10.547 UTC [1112191] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:03:10.547 UTC [1112191] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:03:11.557 UTC [1112191] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:03:11.557 UTC [1112191] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:03:11.557 UTC [1112191] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:03:11.557 UTC [1112191] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:03:13.806 UTC [1112207] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:03:13.806 UTC [1112207] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:03:13.806 UTC [1112207] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:03:13.806 UTC [1112207] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:03:13.809 UTC [1112207] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:03:13.809 UTC [1112207] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:03:15.555 UTC [1111949] LOG:  pg_raft: apply partition primary partition=102010 old_primary=2 new_primary=2 primary_term=129 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-05 04:03:15.555 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:03:15.558 UTC [1111949] LOG:  pg_partdist: primary switch notified for partition 102010: 2 -> 2 at 0/0
+2026-11-05 04:03:15.558 UTC [1111949] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102010, 2, 2, '0/0'::pg_lsn)"
+2026-11-05 04:03:15.558 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:03:15.847 UTC [1112207] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:03:15.847 UTC [1112207] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:03:15.847 UTC [1112207] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:03:15.847 UTC [1112207] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:03:17.022 UTC [1112196] LOG:  pg_raft: 登记数据组 102010 新主 node=2 term=129 (group0 idx=901)
+2026-11-05 04:03:17.022 UTC [1112196] STATEMENT:  SELECT partdist.pg_raft_report_data_leader(102010, 2, 129, ARRAY[]::int[])
+2026-11-05 04:03:21.051 UTC [1111949] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..901，补入或修正 1 条
+2026-11-05 04:03:21.051 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:03:24.772 UTC [1112257] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:03:24.772 UTC [1112257] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:03:24.772 UTC [1112257] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:03:24.772 UTC [1112257] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:03:24.775 UTC [1112257] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:03:24.775 UTC [1112257] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:03:30.012 UTC [1112257] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:03:30.012 UTC [1112257] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:03:30.012 UTC [1112257] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:03:30.012 UTC [1112257] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:03:47.798 UTC [1112352] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:03:47.798 UTC [1112352] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:03:47.798 UTC [1112352] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:03:47.798 UTC [1112352] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:03:47.805 UTC [1112352] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:03:47.805 UTC [1112352] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:03:51.305 UTC [1112352] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:03:51.305 UTC [1112352] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:03:51.310 UTC [1112352] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:03:51.310 UTC [1112352] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:03:53.012 UTC [1111949] LOG:  pg_raft: apply partition primary partition=102011 old_primary=3 new_primary=3 primary_term=128 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-05 04:03:53.012 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:03:53.013 UTC [1111949] LOG:  pg_partdist: primary switch notified for partition 102011: 3 -> 3 at 0/0
+2026-11-05 04:03:53.013 UTC [1111949] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102011, 3, 3, '0/0'::pg_lsn)"
+2026-11-05 04:03:53.013 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:03:57.559 UTC [1112331] LOG:  pg_raft: 登记数据组 102011 新主 node=3 term=128 (group0 idx=902)
+2026-11-05 04:03:57.559 UTC [1112331] STATEMENT:  SELECT partdist.pg_raft_report_data_leader(102011, 3, 128, ARRAY[]::int[])
+2026-11-05 04:04:05.311 UTC [1111928] LOG:  pg_raft: 后台追平通道补发 1 条
+2026-11-05 04:04:09.715 UTC [1112447] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:04:09.715 UTC [1112447] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:04:09.715 UTC [1112447] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:04:09.715 UTC [1112447] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:04:09.718 UTC [1112447] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:04:09.718 UTC [1112447] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:04:11.019 UTC [1112447] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:04:11.019 UTC [1112447] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:04:11.019 UTC [1112447] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:04:11.019 UTC [1112447] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:04:25.801 UTC [1111949] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..902，补入或修正 1 条
+2026-11-05 04:04:25.801 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:04:32.765 UTC [1112556] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:04:32.765 UTC [1112556] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:04:32.765 UTC [1112556] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:04:32.765 UTC [1112556] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:04:32.778 UTC [1112556] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:04:32.778 UTC [1112556] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:04:35.011 UTC [1112556] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:04:35.011 UTC [1112556] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:04:35.011 UTC [1112556] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:04:35.011 UTC [1112556] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:05:03.035 UTC [1112665] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:05:03.035 UTC [1112665] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:05:03.035 UTC [1112665] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:05:03.035 UTC [1112665] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:05:03.036 UTC [1112665] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:05:03.036 UTC [1112665] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:05:04.993 UTC [1112665] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:05:04.993 UTC [1112665] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:05:04.993 UTC [1112665] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:05:04.993 UTC [1112665] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:05:31.395 UTC [1112773] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:05:31.395 UTC [1112773] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:05:31.395 UTC [1112773] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:05:31.395 UTC [1112773] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:05:31.398 UTC [1112773] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:05:31.398 UTC [1112773] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:05:35.273 UTC [1112773] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:05:35.273 UTC [1112773] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:05:35.273 UTC [1112773] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:05:35.273 UTC [1112773] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:06:03.070 UTC [1112890] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:06:03.070 UTC [1112890] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:06:03.070 UTC [1112890] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:06:03.070 UTC [1112890] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:06:03.076 UTC [1112890] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:06:03.076 UTC [1112890] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:06:05.859 UTC [1112890] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:06:05.859 UTC [1112890] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:06:05.859 UTC [1112890] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:06:05.859 UTC [1112890] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:06:09.357 UTC [1111949] LOG:  pg_raft: apply partition primary partition=102012 old_primary=3 new_primary=51 primary_term=138 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-05 04:06:09.357 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:06:09.357 UTC [1111949] LOG:  pg_partdist: primary switch notified for partition 102012: 3 -> 51 at 0/0
+2026-11-05 04:06:09.357 UTC [1111949] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 3, 51, '0/0'::pg_lsn)"
+2026-11-05 04:06:09.357 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:06:09.372 UTC [1111949] LOG:  pg_raft: 路由层已切换 shard 102012 -> node 51 (pg_dist_placement)
+2026-11-05 04:06:09.372 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:06:13.725 UTC [1112829] LOG:  pg_raft: 登记数据组 102012 新主 node=51 term=138 (group0 idx=903)
+2026-11-05 04:06:13.725 UTC [1112829] STATEMENT:  SELECT partdist.pg_raft_report_data_leader(102012, 51, 138, ARRAY[3,47]::int[])
+2026-11-05 04:06:26.258 UTC [1112995] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:06:26.258 UTC [1112995] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:06:26.258 UTC [1112995] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:06:26.258 UTC [1112995] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:06:26.278 UTC [1112995] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:06:26.278 UTC [1112995] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:06:29.005 UTC [1112995] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:06:29.005 UTC [1112995] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:06:29.005 UTC [1112995] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:06:29.005 UTC [1112995] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:06:33.259 UTC [1111949] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=51 primary_term=151 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-05 04:06:33.259 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:06:33.259 UTC [1111949] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 51 at 0/0
+2026-11-05 04:06:33.259 UTC [1111949] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 51, '0/0'::pg_lsn)"
+2026-11-05 04:06:33.259 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:06:35.022 UTC [1112829] LOG:  pg_raft: 登记数据组 102013 新主 node=51 term=151 (group0 idx=904)
+2026-11-05 04:06:35.022 UTC [1112829] STATEMENT:  SELECT partdist.pg_raft_report_data_leader(102013, 51, 151, ARRAY[3,47]::int[])
+2026-11-05 04:06:52.838 UTC [1113101] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:06:52.838 UTC [1113101] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:06:52.838 UTC [1113101] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:06:52.838 UTC [1113101] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:06:52.841 UTC [1113101] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:06:52.841 UTC [1113101] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:06:54.537 UTC [1113101] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:06:54.537 UTC [1113101] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:06:54.537 UTC [1113101] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:06:54.537 UTC [1113101] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:07:03.225 UTC [1111949] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..904，补入或修正 2 条
+2026-11-05 04:07:03.225 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:07:14.035 UTC [1113198] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:07:14.035 UTC [1113198] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:07:14.035 UTC [1113198] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:07:14.035 UTC [1113198] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:07:14.040 UTC [1113198] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:07:14.040 UTC [1113198] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:07:16.051 UTC [1113198] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:07:16.051 UTC [1113198] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:07:16.051 UTC [1113198] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:07:16.051 UTC [1113198] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:07:19.247 UTC [1111922] LOG:  checkpoint starting: time
+2026-11-05 04:07:22.254 UTC [1111922] LOG:  checkpoint complete: wrote 21 buffers (0.3%); 0 WAL file(s) added, 0 removed, 0 recycled; write=2.717 s, sync=0.257 s, total=3.008 s; sync files=18, longest=0.140 s, average=0.015 s; distance=68 kB, estimate=68 kB; lsn=0/A678528, redo lsn=0/A6784F0
+2026-11-05 04:07:30.500 UTC [1113275] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:07:30.500 UTC [1113275] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:07:30.500 UTC [1113275] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:07:30.500 UTC [1113275] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:07:30.502 UTC [1113275] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:07:30.502 UTC [1113275] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:07:31.883 UTC [1113275] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:07:31.883 UTC [1113275] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:07:31.883 UTC [1113275] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:07:31.883 UTC [1113275] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:07:34.309 UTC [1113295] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:07:34.309 UTC [1113295] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:07:34.309 UTC [1113295] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:07:34.309 UTC [1113295] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:07:34.314 UTC [1113295] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:07:34.314 UTC [1113295] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:07:35.800 UTC [1113295] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:07:35.800 UTC [1113295] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:07:35.800 UTC [1113295] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:07:35.800 UTC [1113295] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:07:59.846 UTC [1113404] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:07:59.846 UTC [1113404] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:07:59.846 UTC [1113404] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:07:59.846 UTC [1113404] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:07:59.851 UTC [1113404] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:07:59.851 UTC [1113404] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:08:02.500 UTC [1113404] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:08:02.500 UTC [1113404] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:08:02.500 UTC [1113404] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:08:02.500 UTC [1113404] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:08:20.542 UTC [1113500] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:08:20.542 UTC [1113500] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:08:20.543 UTC [1113500] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:08:20.543 UTC [1113500] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:08:20.553 UTC [1113500] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:08:20.553 UTC [1113500] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:08:23.366 UTC [1113500] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:08:23.366 UTC [1113500] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:08:23.366 UTC [1113500] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:08:23.366 UTC [1113500] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:08:40.475 UTC [1113594] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:08:40.475 UTC [1113594] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:08:40.475 UTC [1113594] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:08:40.475 UTC [1113594] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:08:40.480 UTC [1113594] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:08:40.480 UTC [1113594] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:08:43.540 UTC [1113594] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:08:43.540 UTC [1113594] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:08:43.540 UTC [1113594] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:08:43.540 UTC [1113594] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:01.728 UTC [1113689] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:09:01.728 UTC [1113689] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:01.728 UTC [1113689] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:09:01.728 UTC [1113689] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:01.730 UTC [1113689] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:09:01.730 UTC [1113689] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:04.012 UTC [1113689] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:09:04.012 UTC [1113689] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:04.012 UTC [1113689] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:09:04.012 UTC [1113689] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:15.576 UTC [1113766] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:09:15.576 UTC [1113766] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:15.576 UTC [1113766] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:09:15.576 UTC [1113766] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:15.817 UTC [1113766] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:09:15.817 UTC [1113766] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:17.328 UTC [1113766] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:09:17.328 UTC [1113766] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:17.328 UTC [1113766] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:09:17.328 UTC [1113766] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:19.028 UTC [1113784] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:09:19.028 UTC [1113784] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:19.028 UTC [1113784] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:09:19.028 UTC [1113784] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:19.029 UTC [1113784] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:09:19.029 UTC [1113784] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:20.807 UTC [1113784] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:09:20.807 UTC [1113784] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:20.807 UTC [1113784] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:09:20.807 UTC [1113784] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:09:34.015 UTC [1113875] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:09:34.015 UTC [1113875] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:34.015 UTC [1113875] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:09:34.015 UTC [1113875] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:34.025 UTC [1113875] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:09:34.025 UTC [1113875] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:36.482 UTC [1113875] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:09:36.482 UTC [1113875] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:36.482 UTC [1113875] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:09:36.482 UTC [1113875] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:09:56.550 UTC [1113975] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:09:56.550 UTC [1113975] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:56.550 UTC [1113975] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:09:56.550 UTC [1113975] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:56.554 UTC [1113975] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:09:56.554 UTC [1113975] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:58.051 UTC [1113975] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:09:58.051 UTC [1113975] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:58.051 UTC [1113975] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:09:58.051 UTC [1113975] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:59.278 UTC [1113997] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:09:59.278 UTC [1113997] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:59.278 UTC [1113997] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:09:59.278 UTC [1113997] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:09:59.282 UTC [1113997] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:09:59.282 UTC [1113997] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:10:01.033 UTC [1113997] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:10:01.033 UTC [1113997] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:10:01.033 UTC [1113997] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:10:01.033 UTC [1113997] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:10:12.015 UTC [1114066] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:10:12.015 UTC [1114066] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:10:12.016 UTC [1114066] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:10:12.016 UTC [1114066] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:10:12.037 UTC [1114066] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:10:12.037 UTC [1114066] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:10:13.046 UTC [1114066] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:10:13.046 UTC [1114066] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:10:13.046 UTC [1114066] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:10:13.046 UTC [1114066] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:10:15.808 UTC [1114088] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:10:15.808 UTC [1114088] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:10:15.808 UTC [1114088] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:10:15.808 UTC [1114088] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:10:15.820 UTC [1114088] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:10:15.820 UTC [1114088] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:10:17.345 UTC [1114088] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:10:17.345 UTC [1114088] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:10:17.345 UTC [1114088] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:10:17.345 UTC [1114088] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:10:29.310 UTC [1114170] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:10:29.310 UTC [1114170] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:10:29.310 UTC [1114170] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:10:29.310 UTC [1114170] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:10:29.320 UTC [1114170] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:10:29.320 UTC [1114170] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:10:31.075 UTC [1114170] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:10:31.075 UTC [1114170] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:10:31.075 UTC [1114170] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:10:31.075 UTC [1114170] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:10:42.524 UTC [1114236] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:10:42.524 UTC [1114236] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:10:42.524 UTC [1114236] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:10:42.524 UTC [1114236] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:10:42.550 UTC [1114236] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:10:42.550 UTC [1114236] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:10:48.778 UTC [1114236] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:10:48.778 UTC [1114236] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:10:48.778 UTC [1114236] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:10:48.778 UTC [1114236] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:11:37.735 UTC [1114381] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:11:37.735 UTC [1114381] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:11:37.791 UTC [1114381] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:11:37.791 UTC [1114381] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:11:38.036 UTC [1114381] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:11:38.036 UTC [1114381] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:11:48.258 UTC [1114381] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:11:48.258 UTC [1114381] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:11:48.258 UTC [1114381] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:11:48.258 UTC [1114381] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:12:02.050 UTC [1111929] WARNING:  pg_raft: 共识 tick 耗时 20322 ms（选举超时 30000 ms）：最慢的组 0 占 0 ms，合并心跳往返 20322 ms；期间本节点作为 leader 的各组心跳断档，follower 可能超时改选（P7-N17：同步 RPC 被慢 peer 拖住 / CPU 饱和）
+2026-11-05 04:12:28.320 UTC [1114510] LOG:  could not accept SSL connection: EOF detected
+2026-11-05 04:12:39.065 UTC [1114547] LOG:  could not accept SSL connection: EOF detected
+2026-11-05 04:12:54.325 UTC [1111929] WARNING:  pg_raft: 共识 tick 耗时 20557 ms（选举超时 30000 ms）：最慢的组 0 占 0 ms，合并心跳往返 20557 ms；期间本节点作为 leader 的各组心跳断档，follower 可能超时改选（P7-N17：同步 RPC 被慢 peer 拖住 / CPU 饱和）
+2026-11-05 04:13:09.775 UTC [1114591] LOG:  pg_raft DBG: is_leader=true, entering probe body
+2026-11-05 04:13:09.775 UTC [1114591] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:13:09.832 UTC [1114591] LOG:  pg_raft DBG: SPI begun (owned=1), about to query node_map
+2026-11-05 04:13:09.832 UTC [1114591] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:13:10.040 UTC [1114591] LOG:  pg_raft DBG: probe scanned 5 nodes thresh=2
+2026-11-05 04:13:10.040 UTC [1114591] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:13:17.778 UTC [1114591] LOG:  pg_raft DBG: probe loop done down=0 up=0
+2026-11-05 04:13:17.778 UTC [1114591] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:13:17.778 UTC [1114591] LOG:  pg_raft DBG: probe complete
+2026-11-05 04:13:17.778 UTC [1114591] STATEMENT:  SELECT partdist.pg_raft_force_probe()
+2026-11-05 04:13:20.250 UTC [1111929] WARNING:  pg_raft: 共识 tick 耗时 23426 ms（选举超时 30000 ms）：最慢的组 0 占 0 ms，合并心跳往返 23426 ms；期间本节点作为 leader 的各组心跳断档，follower 可能超时改选（P7-N17：同步 RPC 被慢 peer 拖住 / CPU 饱和）
+2026-11-05 04:13:49.765 UTC [1114721] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:14:04.315 UTC [1111949] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..905，补入或修正 1 条
+2026-11-05 04:14:04.315 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:14:12.715 UTC [1114810] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:14:33.973 UTC [1114929] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:14:54.973 UTC [1114620] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:14:57.514 UTC [1115015] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:15:19.273 UTC [1111949] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..905，补入或修正 1 条
+2026-11-05 04:15:19.273 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:15:22.888 UTC [1115122] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:15:38.523 UTC [1115225] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:16:10.493 UTC [1115320] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:16:26.516 UTC [1115425] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:16:46.280 UTC [1115505] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:17:03.287 UTC [1115588] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:17:18.473 UTC [1115674] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:17:19.982 UTC [1111922] LOG:  checkpoint starting: time
+2026-11-05 04:17:22.553 UTC [1111922] LOG:  checkpoint complete: wrote 17 buffers (0.2%); 0 WAL file(s) added, 0 removed, 0 recycled; write=2.471 s, sync=0.073 s, total=2.580 s; sync files=12, longest=0.039 s, average=0.007 s; distance=73 kB, estimate=73 kB; lsn=0/A68ACA0, redo lsn=0/A68AC68
+2026-11-05 04:17:47.265 UTC [1115765] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:18:11.801 UTC [1115873] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:18:29.318 UTC [1115968] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:19:03.282 UTC [1116062] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:19:15.054 UTC [1116153] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:19:27.249 UTC [1116176] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:19:47.487 UTC [1116295] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:19:47.487 UTC [1116295] STATEMENT:  SELECT partdist.pg_raft_append_entries(392::bigint, 3, 906::bigint, 392::bigint, 906::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)
+2026-11-05 04:19:56.311 UTC [1116295] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:20:17.054 UTC [1116415] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:20:19.828 UTC [1111949] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..906，补入或修正 1 条
+2026-11-05 04:20:19.828 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:20:34.773 UTC [1116487] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:21:04.518 UTC [1116580] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:21:22.978 UTC [1116337] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:21:26.825 UTC [1116702] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:21:37.517 UTC [1111949] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..907，补入或修正 1 条
+2026-11-05 04:21:37.517 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:21:47.508 UTC [1116764] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:22:19.774 UTC [1111922] LOG:  checkpoint starting: time
+2026-11-05 04:22:21.066 UTC [1111922] LOG:  checkpoint complete: wrote 10 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.989 s, sync=0.084 s, total=1.292 s; sync files=9, longest=0.048 s, average=0.010 s; distance=39 kB, estimate=70 kB; lsn=0/A694948, redo lsn=0/A694910
+2026-11-05 04:22:39.249 UTC [1116931] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:23:06.765 UTC [1117088] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:23:22.065 UTC [1111949] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..907，补入或修正 1 条
+2026-11-05 04:23:22.065 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:23:34.001 UTC [1117206] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:23:57.536 UTC [1117316] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:24:14.540 UTC [1117423] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:24:27.737 UTC [1117454] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:24:38.533 UTC [1117507] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:25:05.822 UTC [1117628] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:25:24.533 UTC [1117704] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:25:39.976 UTC [1117773] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:26:02.518 UTC [1117845] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:26:27.280 UTC [1117917] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:26:28.026 UTC [1117216] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:26:44.074 UTC [1111937] WARNING:  terminating connection due to administrator command
+2026-11-05 04:26:44.074 UTC [1111937] CONTEXT:  while executing command on 127.0.0.1:18747
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:26:46.763 UTC [1111937] WARNING:  connection to the remote node postgres@127.0.0.1:18747 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:26:46.763 UTC [1111937] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:26:46.763 UTC [1111937] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:26:46.763 UTC [1111937] CONTEXT:  while executing command on 127.0.0.1:18747
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:26:48.779 UTC [1111937] WARNING:  connection to the remote node postgres@127.0.0.1:18747 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:26:48.779 UTC [1111937] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 04:26:48.782 UTC [1111937] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 04:26:48.782 UTC [1111937] CONTEXT:  while executing command on 127.0.0.1:18747
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 04:26:50.490 UTC [1118018] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:27:08.285 UTC [1118146] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:27:19.322 UTC [1111922] LOG:  checkpoint starting: time
+2026-11-05 04:27:20.803 UTC [1111922] LOG:  checkpoint complete: wrote 8 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.957 s, sync=0.027 s, total=1.482 s; sync files=7, longest=0.014 s, average=0.004 s; distance=17 kB, estimate=65 kB; lsn=0/A699070, redo lsn=0/A699038
+2026-11-05 04:27:28.993 UTC [1118244] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:28:00.495 UTC [1118326] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:28:00.495 UTC [1118326] STATEMENT:  SELECT partdist.pg_raft_append_entries(392::bigint, 3, 907::bigint, 392::bigint, 907::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)
+2026-11-05 04:28:05.815 UTC [1118326] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:28:25.541 UTC [1118446] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:28:41.751 UTC [1118556] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:28:41.751 UTC [1118556] STATEMENT:  SELECT partdist.pg_raft_append_entries(392::bigint, 3, 907::bigint, 392::bigint, 907::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)
+2026-11-05 04:28:49.966 UTC [1118556] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:29:03.342 UTC [1117618] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:29:05.287 UTC [1118648] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:29:24.503 UTC [1118735] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:29:40.044 UTC [1118810] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:30:05.362 UTC [1118895] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:30:22.476 UTC [1118986] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:30:38.822 UTC [1119062] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:31:10.529 UTC [1119160] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:31:44.479 UTC [1111965] ERROR:  canceling statement due to statement timeout
+2026-11-05 04:31:44.479 UTC [1111965] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-05 04:31:49.307 UTC [1119276] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:32:20.010 UTC [1111922] LOG:  checkpoint starting: time
+2026-11-05 04:32:22.262 UTC [1111922] LOG:  checkpoint complete: wrote 5 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.855 s, sync=0.742 s, total=2.253 s; sync files=5, longest=0.409 s, average=0.149 s; distance=9 kB, estimate=59 kB; lsn=0/A69B470, redo lsn=0/A69B438
+2026-11-05 04:32:26.793 UTC [1119426] ERROR:  canceling statement due to lock timeout
+2026-11-05 04:32:26.793 UTC [1119426] STATEMENT:  SELECT partdist.pg_raft_append_entries(392::bigint, 3, 907::bigint, 392::bigint, 907::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)
+2026-11-05 04:32:34.755 UTC [1119426] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:32:36.469 UTC [1111965] ERROR:  canceling statement due to statement timeout
+2026-11-05 04:32:36.469 UTC [1111965] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-05 04:32:49.016 UTC [1111965] ERROR:  canceling statement due to statement timeout
+2026-11-05 04:32:49.016 UTC [1111965] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-05 04:33:24.007 UTC [1119478] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:33:27.042 UTC [1119587] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:33:50.336 UTC [1119712] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:34:13.245 UTC [1119794] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:34:33.323 UTC [1119859] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:34:57.219 UTC [1119181] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:35:03.017 UTC [1119967] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:35:18.967 UTC [1120055] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:35:33.742 UTC [1120125] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:36:02.552 UTC [1120222] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:36:20.226 UTC [1119576] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:36:24.745 UTC [1120330] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:37:18.741 UTC [1120571] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:37:20.499 UTC [1111922] LOG:  checkpoint starting: time
+2026-11-05 04:37:20.744 UTC [1111922] LOG:  checkpoint complete: wrote 2 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.164 s, sync=0.004 s, total=0.246 s; sync files=2, longest=0.003 s, average=0.002 s; distance=2 kB, estimate=53 kB; lsn=0/A69BE68, redo lsn=0/A69BE30
+2026-11-05 04:38:00.245 UTC [1120685] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:38:21.234 UTC [1120820] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:38:56.999 UTC [1120918] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:39:17.570 UTC [1121051] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:39:36.280 UTC [1121154] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:40:05.525 UTC [1121237] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:40:24.831 UTC [1121339] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:41:03.816 UTC [1121464] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:41:27.564 UTC [1121607] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:41:43.469 UTC [1120854] ERROR:  replica membership transition remains pending or its result is unknown: final configuration is durable at index 1396; observed commit index is 1395
+2026-11-05 04:41:43.469 UTC [1120854] DETAIL:  {"hint": null, "action": "remove_final", "detail": null, "leader": 47, "message": null, "SQLSTATE": null, "group_id": 102012, "observed": {"state": "final_durable_uncommitted", "group_id": 102012, "generation": 102013, "final_index": 1396, "target_node": 51, "origin_event": 3, "origin_index": 1395, "local_last_index": 1396, "local_commit_index": 1395, "local_observation_only": true}, "request_id": "061f57f8-39e0-433f-9b8e-ce0956caec05", "operation_key": "move:4:-2147483648:51:47", "returned_index": "0", "observation_error": null}
+2026-11-05 04:41:43.469 UTC [1120854] HINT:  Keep the same operation and request UUIDs. Check leader term, both voter sets, durable replication and the reported connection or lock error, then retry; do not remove replicas after a timeout.
+2026-11-05 04:41:43.469 UTC [1120854] CONTEXT:  PL/pgSQL function replica_move_member_request(text,bigint,text) line 75 at RAISE
+	PL/pgSQL function shardpg.switch_replica_move(text) line 90 at assignment
+2026-11-05 04:41:43.469 UTC [1120854] STATEMENT:  SELECT * FROM shardpg.switch_replica_move(E'move:4:-2147483648:51:47');
+2026-11-05 04:41:54.775 UTC [1121755] LOG:  could not accept SSL connection: EOF detected
+2026-11-05 04:42:20.974 UTC [1111922] LOG:  checkpoint starting: time
+2026-11-05 04:42:23.243 UTC [1111922] LOG:  checkpoint complete: wrote 13 buffers (0.2%); 0 WAL file(s) added, 0 removed, 0 recycled; write=2.157 s, sync=0.018 s, total=2.270 s; sync files=11, longest=0.003 s, average=0.002 s; distance=40 kB, estimate=52 kB; lsn=0/A6A5F38, redo lsn=0/A6A5F00
+2026-11-05 04:42:42.829 UTC [1121787] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:43:25.280 UTC [1122020] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:44:15.064 UTC [1122167] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:45:23.521 UTC [1122525] ERROR:  127.0.0.1:18751 上执行失败：ERROR:  replica route requires the stable committed data leader configuration
+2026-11-05 04:45:23.521 UTC [1122525] CONTEXT:  PL/pgSQL function addr_exec(text,integer,text,boolean) line 10 at RAISE
+	PL/pgSQL function shardpg.sync_replica_route(bigint) line 16 at assignment
+2026-11-05 04:45:23.521 UTC [1122525] STATEMENT:  SELECT detail FROM shardpg.sync_replica_route(102012)
+2026-11-05 04:45:23.522 UTC [1121865] ERROR:  127.0.0.1:18732 上执行失败：ERROR:  127.0.0.1:18751 上执行失败：ERROR:  replica route requires the stable committed data leader configuration
+2026-11-05 04:45:23.522 UTC [1121865] CONTEXT:  PL/pgSQL function addr_exec(text,integer,text,boolean) line 10 at RAISE
+	PL/pgSQL function shardpg.switch_replica_move(text) line 111 at assignment
+2026-11-05 04:45:23.522 UTC [1121865] STATEMENT:  SELECT * FROM shardpg.switch_replica_move(E'move:4:-2147483648:51:47');
+2026-11-05 04:45:34.530 UTC [1122496] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:46:02.021 UTC [1111949] LOG:  pg_raft: apply partition primary partition=102012 old_primary=51 new_primary=47 primary_term=139 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-05 04:46:02.021 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:46:02.033 UTC [1111949] LOG:  pg_partdist: primary switch notified for partition 102012: 51 -> 47 at 0/0
+2026-11-05 04:46:02.033 UTC [1111949] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102012, 51, 47, '0/0'::pg_lsn)"
+2026-11-05 04:46:02.033 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:46:02.223 UTC [1111949] LOG:  pg_raft: 路由层已切换 shard 102012 -> node 47 (pg_dist_placement)
+2026-11-05 04:46:02.223 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:46:07.479 UTC [1122660] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:46:17.359 UTC [1122611] ERROR:  127.0.0.1:18747 上执行失败：ERROR:  pg_raft: replica verification requires a stable applied source prefix
+2026-11-05 04:46:17.359 UTC [1122611] CONTEXT:  PL/pgSQL function addr_exec(text,integer,text,boolean) line 10 at RAISE
+	PL/pgSQL function node_exec(integer,text,boolean) line 13 at RETURN
+	PL/pgSQL function shardpg.switch_replica_move(text) line 93 at assignment
+2026-11-05 04:46:17.359 UTC [1122611] STATEMENT:  SELECT * FROM shardpg.switch_replica_move(E'move:4:-2147483648:51:47');
+2026-11-05 04:46:34.057 UTC [1122837] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:46:51.785 UTC [1111949] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..908，补入或修正 1 条
+2026-11-05 04:46:51.785 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:47:04.770 UTC [1123008] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:47:20.347 UTC [1111922] LOG:  checkpoint starting: time
+2026-11-05 04:47:23.839 UTC [1123145] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:47:24.510 UTC [1111922] LOG:  checkpoint complete: wrote 26 buffers (0.3%); 0 WAL file(s) added, 0 removed, 0 recycled; write=3.851 s, sync=0.283 s, total=4.164 s; sync files=22, longest=0.158 s, average=0.013 s; distance=67 kB, estimate=67 kB; lsn=0/A6B6D50, redo lsn=0/A6B6D18
+2026-11-05 04:47:46.021 UTC [1122394] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:48:14.981 UTC [1123398] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:48:17.467 UTC [1122394] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:48:27.264 UTC [1123473] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:48:35.583 UTC [1123512] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:49:04.005 UTC [1123637] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:49:26.989 UTC [1123750] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:49:35.767 UTC [1111949] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..909，补入或修正 1 条
+2026-11-05 04:49:35.767 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 04:49:58.532 UTC [1123895] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:50:20.006 UTC [1124047] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:50:52.082 UTC [1124153] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:51:15.301 UTC [1124314] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:51:44.334 UTC [1124418] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:52:20.735 UTC [1111922] LOG:  checkpoint starting: time
+2026-11-05 04:52:21.325 UTC [1124556] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:52:25.473 UTC [1111922] LOG:  checkpoint complete: wrote 28 buffers (0.3%); 0 WAL file(s) added, 0 removed, 0 recycled; write=4.322 s, sync=0.400 s, total=4.738 s; sync files=22, longest=0.383 s, average=0.019 s; distance=52 kB, estimate=65 kB; lsn=0/A6C3DB0, redo lsn=0/A6C3D78
+2026-11-05 04:52:48.238 UTC [1123663] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:53:22.513 UTC [1124866] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:53:54.027 UTC [1124977] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:54:17.976 UTC [1125110] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:54:36.236 UTC [1125232] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:55:07.016 UTC [1125357] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:55:27.850 UTC [1125478] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:55:49.781 UTC [1125559] ERROR:  replica cleanup stopped at retained_replica_verification: 127.0.0.1:18747 上执行失败：ERROR:  pg_raft: voting replica 3 is not physically ready: target 3 committed-prefix acknowledgement failed (55P03): canceling statement due to lock timeout
+2026-11-05 04:55:49.781 UTC [1125559] DETAIL:  {"phase": "retained_replica_verification", "group_id": 102012, "operation_key": "move:4:-2147483648:51:47", "remote_detail": "", "removal_request": "061f57f8-39e0-433f-9b8e-ce0956caec05", "wrapper_SQLSTATE": "P0001", "remote_outcome_may_be_committed": true}
+2026-11-05 04:55:49.781 UTC [1125559] HINT:  Retain both replicas and all original request IDs. Restore the reported prerequisite and retry the same cleanup key; a timeout or lost reply does not prove rollback.
+2026-11-05 04:55:49.781 UTC [1125559] CONTEXT:  PL/pgSQL function shardpg.cleanup_replica_move(text) line 82 at RAISE
+2026-11-05 04:55:49.781 UTC [1125559] STATEMENT:  SELECT * FROM shardpg.cleanup_replica_move(E'move:4:-2147483648:51:47');
+2026-11-05 04:55:52.739 UTC [1125608] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:56:16.778 UTC [1125737] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:56:28.032 UTC [1125754] ERROR:  replica cleanup stopped at retained_replica_verification: 127.0.0.1:18747 上执行失败：ERROR:  pg_raft: voting replica 3 is not physically ready: target 3 committed-prefix acknowledgement failed (55P03): canceling statement due to lock timeout
+2026-11-05 04:56:28.032 UTC [1125754] DETAIL:  {"phase": "retained_replica_verification", "group_id": 102012, "operation_key": "move:4:-2147483648:51:47", "remote_detail": "", "removal_request": "061f57f8-39e0-433f-9b8e-ce0956caec05", "wrapper_SQLSTATE": "P0001", "remote_outcome_may_be_committed": true}
+2026-11-05 04:56:28.032 UTC [1125754] HINT:  Retain both replicas and all original request IDs. Restore the reported prerequisite and retry the same cleanup key; a timeout or lost reply does not prove rollback.
+2026-11-05 04:56:28.032 UTC [1125754] CONTEXT:  PL/pgSQL function shardpg.cleanup_replica_move(text) line 82 at RAISE
+2026-11-05 04:56:28.032 UTC [1125754] STATEMENT:  SELECT * FROM shardpg.cleanup_replica_move(E'move:4:-2147483648:51:47');
+2026-11-05 04:56:34.054 UTC [1125035] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 04:56:39.296 UTC [1125864] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:57:05.537 UTC [1125997] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:57:20.573 UTC [1111922] LOG:  checkpoint starting: time
+2026-11-05 04:57:21.716 UTC [1111922] LOG:  checkpoint complete: wrote 7 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.990 s, sync=0.018 s, total=1.144 s; sync files=7, longest=0.008 s, average=0.003 s; distance=20 kB, estimate=61 kB; lsn=0/A6C8E28, redo lsn=0/A6C8DF0
+2026-11-05 04:57:28.810 UTC [1126121] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:57:59.314 UTC [1126248] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:58:24.000 UTC [1126374] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:58:57.278 UTC [1126503] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:59:15.361 UTC [1126652] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 04:59:36.053 UTC [1126774] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:00:13.332 UTC [1126906] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:00:43.074 UTC [1127046] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:01:05.822 UTC [1125052] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:01:05.852 UTC [1120782] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:01:19.791 UTC [1127211] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:02:20.828 UTC [1111922] LOG:  checkpoint starting: time
+2026-11-05 05:02:23.284 UTC [1111922] LOG:  checkpoint complete: wrote 8 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=1.070 s, sync=0.676 s, total=2.457 s; sync files=8, longest=0.199 s, average=0.085 s; distance=21 kB, estimate=57 kB; lsn=0/A6CE298, redo lsn=0/A6CE260
+2026-11-05 05:03:09.585 UTC [1127653] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:03:29.312 UTC [1127731] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:03:55.587 UTC [1111965] ERROR:  canceling statement due to statement timeout
+2026-11-05 05:03:55.587 UTC [1111965] CONTEXT:  SQL statement "SELECT partdist.raft_apply_group_allocate('{"group_id":"102010","generation":"102011","placement_node":2,"cluster_uuid":"1dd4d518-2667-43e5-848c-a9fed74262ae","change_id":"f01bdf88-3c9c-4382-bf8e-bc40a254f279"}'::jsonb, 93::bigint, 90::bigint)"
+2026-11-05 05:03:55.587 UTC [1111965] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-05 05:03:55.978 UTC [1127611] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 05:03:55.979 UTC [1127611] LOG:  could not send data to client: Broken pipe
+2026-11-05 05:03:55.979 UTC [1127611] FATAL:  connection to client lost
+2026-11-05 05:04:22.306 UTC [1127967] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:04:57.510 UTC [1127909] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 05:04:57.511 UTC [1127909] LOG:  could not send data to client: Broken pipe
+2026-11-05 05:04:57.511 UTC [1127909] FATAL:  connection to client lost
+2026-11-05 05:05:30.846 UTC [1128284] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:05:51.046 UTC [1111965] ERROR:  canceling statement due to statement timeout
+2026-11-05 05:05:51.046 UTC [1111965] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-05 05:06:09.330 UTC [1128404] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:06:37.980 UTC [1128580] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:07:07.314 UTC [1128723] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:07:20.465 UTC [1111922] LOG:  checkpoint starting: time
+2026-11-05 05:07:21.085 UTC [1111922] LOG:  checkpoint complete: wrote 5 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.580 s, sync=0.007 s, total=0.621 s; sync files=5, longest=0.004 s, average=0.002 s; distance=10 kB, estimate=52 kB; lsn=0/A6D0DE8, redo lsn=0/A6D0DB0
+2026-11-05 05:07:28.467 UTC [1128822] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:07:56.032 UTC [1128941] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:08:16.502 UTC [1129079] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:08:44.310 UTC [1129184] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:09:21.244 UTC [1129343] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:09:45.302 UTC [1129289] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 05:10:06.535 UTC [1129531] ERROR:  127.0.0.1:18751 上执行失败：ERROR:  replica route requires the stable committed data leader configuration
+2026-11-05 05:10:06.535 UTC [1129531] CONTEXT:  PL/pgSQL function addr_exec(text,integer,text,boolean) line 10 at RAISE
+	PL/pgSQL function shardpg.sync_replica_route(bigint) line 16 at assignment
+2026-11-05 05:10:06.535 UTC [1129531] STATEMENT:  SELECT detail FROM shardpg.sync_replica_route(102013)
+2026-11-05 05:10:06.537 UTC [1128126] ERROR:  127.0.0.1:18732 上执行失败：ERROR:  127.0.0.1:18751 上执行失败：ERROR:  replica route requires the stable committed data leader configuration
+2026-11-05 05:10:06.537 UTC [1128126] CONTEXT:  PL/pgSQL function addr_exec(text,integer,text,boolean) line 10 at RAISE
+	PL/pgSQL function shardpg.switch_replica_move(text) line 111 at assignment
+2026-11-05 05:10:06.537 UTC [1128126] STATEMENT:  SELECT * FROM shardpg.switch_replica_move(E'move:4:0:51:47');
+2026-11-05 05:10:28.532 UTC [1129526] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:10:55.322 UTC [1129667] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:11:03.979 UTC [1111949] LOG:  pg_raft: apply partition primary partition=102013 old_primary=51 new_primary=47 primary_term=152 switch_partition_lsn=0 switch_orig_lsn=0/0
+2026-11-05 05:11:03.979 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 05:11:03.979 UTC [1111949] LOG:  pg_partdist: primary switch notified for partition 102013: 51 -> 47 at 0/0
+2026-11-05 05:11:03.979 UTC [1111949] CONTEXT:  SQL statement "SELECT partdist.partwal_notify_primary_switch(102013, 51, 47, '0/0'::pg_lsn)"
+2026-11-05 05:11:03.979 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 05:11:03.986 UTC [1111949] LOG:  pg_raft: 路由层已切换 shard 102013 -> node 47 (pg_dist_placement)
+2026-11-05 05:11:03.986 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 05:11:04.769 UTC [1129614] ERROR:  127.0.0.1:18747 上执行失败：ERROR:  pg_raft: local leader recovery is incomplete
+2026-11-05 05:11:04.769 UTC [1129614] CONTEXT:  PL/pgSQL function addr_exec(text,integer,text,boolean) line 10 at RAISE
+	PL/pgSQL function node_exec(integer,text,boolean) line 13 at RETURN
+	PL/pgSQL function shardpg.switch_replica_move(text) line 44 at assignment
+2026-11-05 05:11:04.769 UTC [1129614] STATEMENT:  SELECT * FROM shardpg.switch_replica_move(E'move:4:0:51:47');
+2026-11-05 05:11:07.036 UTC [1111949] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..910，补入或修正 1 条
+2026-11-05 05:11:07.036 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 05:11:11.983 UTC [1129761] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:11:27.491 UTC [1129871] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:12:08.005 UTC [1129956] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:12:20.308 UTC [1111922] LOG:  checkpoint starting: time
+2026-11-05 05:12:23.828 UTC [1130091] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:12:26.076 UTC [1111922] LOG:  checkpoint complete: wrote 34 buffers (0.4%); 0 WAL file(s) added, 0 removed, 0 recycled; write=5.500 s, sync=0.255 s, total=5.769 s; sync files=24, longest=0.222 s, average=0.011 s; distance=114 kB, estimate=114 kB; lsn=0/A6ED920, redo lsn=0/A6ED8E8
+2026-11-05 05:12:38.518 UTC [1130165] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:12:58.249 UTC [1130249] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:13:14.732 UTC [1130346] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:13:18.002 UTC [1130354] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:13:29.295 UTC [1111949] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..911，补入或修正 1 条
+2026-11-05 05:13:29.295 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 05:13:38.470 UTC [1130491] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:14:09.774 UTC [1130575] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:14:32.300 UTC [1130677] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:15:01.070 UTC [1130811] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:15:17.871 UTC [1130919] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:15:35.467 UTC [1130998] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:15:58.366 UTC [1131095] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:16:22.534 UTC [1131191] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:16:40.524 UTC [1131311] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:17:00.263 UTC [1131395] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:17:20.231 UTC [1111922] LOG:  checkpoint starting: time
+2026-11-05 05:17:20.746 UTC [1131475] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:17:22.536 UTC [1111922] LOG:  checkpoint complete: wrote 18 buffers (0.2%); 0 WAL file(s) added, 0 removed, 0 recycled; write=2.239 s, sync=0.029 s, total=2.306 s; sync files=17, longest=0.004 s, average=0.002 s; distance=53 kB, estimate=108 kB; lsn=0/A6FAE98, redo lsn=0/A6FAE60
+2026-11-05 05:17:35.822 UTC [1131577] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:17:58.988 UTC [1131683] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:18:13.995 UTC [1131764] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:18:30.479 UTC [1131863] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:18:55.845 UTC [1131933] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:19:14.293 UTC [1132065] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:19:28.498 UTC [1129981] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 05:19:32.051 UTC [1132155] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:19:57.348 UTC [1132242] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:20:15.329 UTC [1132367] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:20:35.243 UTC [1132467] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:20:57.333 UTC [1132570] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:21:14.244 UTC [1132681] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:21:33.483 UTC [1132777] ERROR:  canceling statement due to lock timeout
+2026-11-05 05:21:33.483 UTC [1132777] STATEMENT:  SELECT partdist.pg_raft_append_entries(392::bigint, 3, 911::bigint, 392::bigint, 911::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)
+2026-11-05 05:21:44.762 UTC [1132842] LOG:  could not accept SSL connection: EOF detected
+2026-11-05 05:21:51.787 UTC [1111965] ERROR:  canceling statement due to statement timeout
+2026-11-05 05:21:51.787 UTC [1111965] STATEMENT:  SELECT partdist.pg_raft_reconcile_group_allocations(32)
+2026-11-05 05:21:53.825 UTC [1132777] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:22:20.758 UTC [1111922] LOG:  checkpoint starting: time
+2026-11-05 05:22:22.266 UTC [1111922] LOG:  checkpoint complete: wrote 6 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=1.001 s, sync=0.026 s, total=1.508 s; sync files=6, longest=0.017 s, average=0.005 s; distance=18 kB, estimate=99 kB; lsn=0/A6FF838, redo lsn=0/A6FF800
+2026-11-05 05:22:26.284 UTC [1111929] WARNING:  pg_raft: 共识 tick 耗时 19052 ms（选举超时 30000 ms）：最慢的组 0 占 19052 ms，合并心跳往返 0 ms；期间本节点作为 leader 的各组心跳断档，follower 可能超时改选（P7-N17：同步 RPC 被慢 peer 拖住 / CPU 饱和）
+2026-11-05 05:23:02.487 UTC [1133019] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:23:33.485 UTC [1133090] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 05:23:40.811 UTC [1133113] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:24:06.715 UTC [1111937] WARNING:  terminating connection due to administrator command
+2026-11-05 05:24:06.715 UTC [1111937] CONTEXT:  while executing command on 127.0.0.1:18751
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 05:24:06.833 UTC [1120808] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:24:07.300 UTC [1112829] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:24:07.834 UTC [1117494] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:24:13.269 UTC [1111937] WARNING:  connection to the remote node postgres@127.0.0.1:18751 failed with the following error: FATAL:  the database system is shutting down
+2026-11-05 05:24:13.269 UTC [1111937] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 05:24:13.278 UTC [1111937] WARNING:  FATAL:  the database system is shutting down
+2026-11-05 05:24:13.278 UTC [1111937] CONTEXT:  while executing command on 127.0.0.1:18751
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 05:24:14.240 UTC [1133243] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:24:16.014 UTC [1111937] WARNING:  connection to the remote node postgres@127.0.0.1:18751 failed with the following error: server closed the connection unexpectedly
+		This probably means the server terminated abnormally
+		before or while processing the request.
+2026-11-05 05:24:16.014 UTC [1111937] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 05:24:16.020 UTC [1111937] WARNING:  server closed the connection unexpectedly
+		This probably means the server terminated abnormally
+		before or while processing the request.
+2026-11-05 05:24:16.020 UTC [1111937] CONTEXT:  while executing command on 127.0.0.1:18751
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 05:24:18.039 UTC [1111937] WARNING:  connection to the remote node postgres@127.0.0.1:18751 failed with the following error: Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 05:24:18.039 UTC [1111937] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 05:24:18.062 UTC [1111937] WARNING:  Connection refused
+		Is the server running on that host and accepting TCP/IP connections?
+2026-11-05 05:24:18.062 UTC [1111937] CONTEXT:  while executing command on 127.0.0.1:18751
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 05:24:20.557 UTC [1111937] WARNING:  connection to the remote node postgres@127.0.0.1:18751 failed with the following error: FATAL:  the database system is starting up
+2026-11-05 05:24:20.557 UTC [1111937] CONTEXT:  Citus maintenance daemon for database 5 user 10
+2026-11-05 05:24:20.558 UTC [1111937] WARNING:  FATAL:  the database system is starting up
+2026-11-05 05:24:20.558 UTC [1111937] CONTEXT:  while executing command on 127.0.0.1:18751
+	Citus maintenance daemon for database 5 user 10
+2026-11-05 05:24:50.221 UTC [1133404] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:25:15.565 UTC [1133550] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:25:34.546 UTC [1133657] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:26:05.560 UTC [1133499] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 05:26:13.578 UTC [1133780] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:26:35.587 UTC [1133909] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:26:42.781 UTC [1133499] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 05:26:59.538 UTC [1133997] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:27:05.547 UTC [1133499] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 05:27:10.733 UTC [1134011] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:27:16.264 UTC [1134111] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:27:19.859 UTC [1111949] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..913，补入或修正 2 条
+2026-11-05 05:27:19.859 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 05:27:20.493 UTC [1111922] LOG:  checkpoint starting: time
+2026-11-05 05:27:24.556 UTC [1111922] LOG:  checkpoint complete: wrote 23 buffers (0.3%); 0 WAL file(s) added, 0 removed, 0 recycled; write=3.562 s, sync=0.459 s, total=4.063 s; sync files=21, longest=0.385 s, average=0.022 s; distance=51 kB, estimate=94 kB; lsn=0/A70C4A8, redo lsn=0/A70C470
+2026-11-05 05:27:28.773 UTC [1134165] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:27:36.786 UTC [1134232] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:27:40.223 UTC [1133876] ERROR:  node removal stopped at identity_retirement: node 1 has not applied the original control and identity retirement
+2026-11-05 05:27:40.223 UTC [1133876] DETAIL:  {"cause": "", "phase": "identity_retirement", "endpoint": "127.0.0.1:18751", "request_id": "b2a9906a-9f31-4cef-b996-c4b18eea3987", "operation_key": "remove:1dd4d518-2667-43e5-848c-a9fed74262ae:51:39aae49a-dd9e-481b-8102-b5184bac7823", "remote_outcome_may_be_committed": true}
+2026-11-05 05:27:40.223 UTC [1133876] HINT:  Restore control application and repeat this endpoint; retain all files and request UUIDs.
+2026-11-05 05:27:40.223 UTC [1133876] CONTEXT:  PL/pgSQL function shardpg.remove_node(text,integer) line 158 at RAISE
+2026-11-05 05:27:40.223 UTC [1133876] STATEMENT:  SELECT * FROM shardpg.remove_node(E'127.0.0.1', 18751);
+2026-11-05 05:28:05.240 UTC [1131552] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:28:12.999 UTC [1134376] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:28:20.810 UTC [1134419] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:28:33.290 UTC [1134491] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:28:41.302 UTC [1111949] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..916，补入或修正 3 条
+2026-11-05 05:28:41.302 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
+2026-11-05 05:28:43.815 UTC [1134539] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:29:05.809 UTC [1134618] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:29:14.463 UTC [1134671] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:29:27.222 UTC [1134592] WARNING:  pg_raft: 合并心跳里组 0 处理失败：canceling statement due to lock timeout
+2026-11-05 05:29:35.786 UTC [1134828] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:29:58.512 UTC [1134850] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:30:12.784 UTC [1134970] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:30:23.319 UTC [1135062] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:30:23.493 UTC [1135073] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:30:23.495 UTC [1135074] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:30:23.518 UTC [1135075] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:30:25.079 UTC [1135029] LOG:  could not receive data from client: Connection reset by peer
+2026-11-05 05:30:26.515 UTC [1111949] LOG:  pg_raft: group 0 SQL 日志按 journal 对账 897..919，补入或修正 3 条
+2026-11-05 05:30:26.515 UTC [1111949] STATEMENT:  SELECT partdist.pg_raft_apply_committed()
