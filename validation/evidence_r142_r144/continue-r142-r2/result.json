@@ -1,0 +1,12 @@
+{
+  "scope": "Strictly sequential isolated recovery, real outcome and CLI acceptance.",
+  "steps": [
+    {
+      "script": "business_vacu_r142_r2",
+      "at": 1793788143.2429376,
+      "seconds": 346.4511229991913,
+      "code": 1
+    }
+  ],
+  "error": "AssertionError('business_vacu_r142_r2')"
+}

@@ -1,0 +1,36 @@
+{
+  "scope": "Exercise the installed C orphan reader using real self-connections and the\nretained 114689 branch. A committed answer must match the original CTS; a\nmissing branch must remain unknown. This does not manufacture a CLOG slot.\n",
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('unix_socket_directories'),current_setting('shardpg.first_shard_coordinator'),(SELECT setting FROM pg_settings WHERE name='shardpg.prepare_timeout_ms')",
+      "args": [],
+      "at": 1793851776.5092378,
+      "rows": [
+        [
+          "/work/scale-e2e-v8/socket",
+          "on",
+          "120000"
+        ]
+      ],
+      "seconds": 0.032836198806762695
+    },
+    {
+      "node": 3,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off; CREATE FUNCTION public.r362_orphan_read(oid,bigint,bigint) RETURNS jsonb AS '$libdir/pg_partdist','pg_partdist_test_orphan_read' LANGUAGE c STRICT VOLATILE; REVOKE ALL ON FUNCTION public.r362_orphan_read(oid,bigint,bigint) FROM PUBLIC; COMMIT;",
+      "args": [],
+      "at": 1793851776.5428278,
+      "rows": null,
+      "seconds": 0.3603665828704834
+    },
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(102013,114689)",
+      "args": [],
+      "at": 1793851776.9048615,
+      "rows": [],
+      "seconds": 1.8648419380187988
+    }
+  ],
+  "error": "AssertionError()"
+}

@@ -1,0 +1,86 @@
+{
+  "scope": "Install the exact node-name retry definition after its C reconciliation path.\nNo membership, address, identity, progress or operation rows are edited.\n",
+  "calls": [
+    {
+      "node": 1,
+      "at": 1793813271.2825835,
+      "state": [
+        "on",
+        0,
+        0
+      ],
+      "seconds": 1.7112395763397217
+    },
+    {
+      "node": 2,
+      "at": 1793813273.558828,
+      "state": [
+        "on",
+        0,
+        0
+      ],
+      "seconds": 0.4700052738189697
+    },
+    {
+      "node": 3,
+      "at": 1793813274.5598419,
+      "state": [
+        "on",
+        0,
+        0
+      ],
+      "seconds": 1.2096199989318848
+    },
+    {
+      "node": 47,
+      "at": 1793813276.4775772,
+      "state": [
+        "on",
+        0,
+        0
+      ],
+      "seconds": 0.5793187618255615
+    },
+    {
+      "node": 49,
+      "at": 1793813278.1957586,
+      "state": [
+        "on",
+        0,
+        0
+      ],
+      "seconds": 1.8398354053497314
+    },
+    {
+      "node": 51,
+      "at": 1793813280.9706337,
+      "state": [
+        "on",
+        0,
+        0
+      ],
+      "seconds": 0.5410447120666504
+    },
+    {
+      "node": 57,
+      "at": 1793813282.4845092,
+      "state": [
+        "on",
+        0,
+        0
+      ],
+      "seconds": 0.5564122200012207
+    }
+  ],
+  "installed_nodes": [
+    1,
+    2,
+    3,
+    47,
+    49,
+    51,
+    57
+  ],
+  "definition_sha256": "c98c0b1ee4d57d03ffc71133e2537df121bf4e1b20410f9098458fc61282d651",
+  "passed": true
+}

@@ -1,0 +1,401 @@
+{
+  "scope": "Read-only activation receipts, fences and node provenance after the failed switch.",
+  "at": 1793763664.0111504,
+  "nodes": {
+    "1": {
+      "relations": [
+        [
+          19880,
+          19880,
+          "r29_witness_probe",
+          null,
+          [
+            [
+              "r29_witness_probe_pkey",
+              null
+            ]
+          ]
+        ]
+      ],
+      "receipts": [
+        [
+          {
+            "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+            "relation_id": "19880",
+            "released_at": "2026-11-03T20:48:47.873353+00:00",
+            "relfilenode": "19880",
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+            "system_identifier": "7703647012090128673"
+          }
+        ]
+      ],
+      "authorizations": [
+        [
+          {
+            "payload": {
+              "table": "r29_witness_probe",
+              "schema": "public",
+              "shards": [
+                [
+                  102012,
+                  102013
+                ],
+                [
+                  102013,
+                  102014
+                ]
+              ],
+              "followers": 1,
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+            },
+            "created_at": "2026-11-03T20:38:19.448469+00:00",
+            "control_term": 321,
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+            "control_index": 514
+          }
+        ]
+      ],
+      "identity": [
+        [
+          {
+            "state": "active",
+            "genesis": [
+              {
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "system_identifier": "7703647012090128673"
+              },
+              {
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "system_identifier": "7703647070037064057"
+              },
+              {
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "system_identifier": "7703647113010010516"
+              }
+            ],
+            "node_id": 1,
+            "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703647012090128673"
+          },
+          {
+            "port": 18751,
+            "state": "active",
+            "node_id": 51,
+            "hostname": "127.0.0.1",
+            "last_term": 37,
+            "last_index": 69,
+            "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703775174982876909",
+            "ledger_commit_index": 145
+          }
+        ]
+      ],
+      "learners": [],
+      "activity": [
+        [
+          657483,
+          "",
+          "active",
+          null,
+          "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT NULL"
+        ],
+        [
+          672625,
+          "",
+          "active",
+          null,
+          "SELECT partdist.pg_raft_catchup()"
+        ]
+      ]
+    },
+    "3": {
+      "relations": [
+        [
+          26233,
+          26233,
+          "r29_witness_probe_102013",
+          102013,
+          [
+            [
+              "r29_witness_probe_pkey_102013",
+              null
+            ]
+          ]
+        ],
+        [
+          26241,
+          26241,
+          "r29_witness_probe",
+          null,
+          [
+            [
+              "r29_witness_probe_pkey",
+              null
+            ]
+          ]
+        ]
+      ],
+      "receipts": [
+        [
+          {
+            "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+            "relation_id": "26300",
+            "released_at": "2026-11-03T20:47:21.401153+00:00",
+            "relfilenode": "26300",
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+            "system_identifier": "7703647113010010516"
+          }
+        ],
+        [
+          {
+            "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+            "relation_id": "26233",
+            "released_at": "2026-11-03T20:48:19.428839+00:00",
+            "relfilenode": "26233",
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+            "system_identifier": "7703647113010010516"
+          }
+        ],
+        [
+          {
+            "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+            "relation_id": "26241",
+            "released_at": "2026-11-03T20:48:44.427037+00:00",
+            "relfilenode": "26241",
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+            "system_identifier": "7703647113010010516"
+          }
+        ]
+      ],
+      "authorizations": [
+        [
+          {
+            "payload": {
+              "table": "r29_witness_probe",
+              "schema": "public",
+              "shards": [
+                [
+                  102012,
+                  102013
+                ],
+                [
+                  102013,
+                  102014
+                ]
+              ],
+              "followers": 1,
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+            },
+            "created_at": "2026-11-03T20:38:21.905612+00:00",
+            "control_term": 321,
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+            "control_index": 514
+          }
+        ]
+      ],
+      "identity": [
+        [
+          {
+            "state": "active",
+            "genesis": [
+              {
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "system_identifier": "7703647012090128673"
+              },
+              {
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "system_identifier": "7703647070037064057"
+              },
+              {
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "system_identifier": "7703647113010010516"
+              }
+            ],
+            "node_id": 3,
+            "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703647113010010516"
+          },
+          {
+            "port": 18751,
+            "state": "active",
+            "node_id": 51,
+            "hostname": "127.0.0.1",
+            "last_term": 37,
+            "last_index": 69,
+            "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703775174982876909",
+            "ledger_commit_index": 145
+          }
+        ]
+      ],
+      "learners": [],
+      "activity": [
+        [
+          669639,
+          "pg_raft_rpc",
+          "active",
+          null,
+          "SELECT partdist.pg_raft_heartbeat_multi(49, '102012 85 574 85 574')"
+        ],
+        [
+          658477,
+          "",
+          "active",
+          null,
+          "SELECT partdist.pg_raft_apply_committed()"
+        ]
+      ]
+    },
+    "51": {
+      "relations": [
+        [
+          18363,
+          18363,
+          "r29_witness_probe",
+          null,
+          [
+            [
+              "r29_witness_probe_pkey",
+              null
+            ]
+          ]
+        ],
+        [
+          18496,
+          18496,
+          "r29_witness_probe_102013",
+          102013,
+          [
+            [
+              "r29_witness_probe_102013_pkey",
+              null
+            ]
+          ]
+        ]
+      ],
+      "receipts": [
+        [
+          {
+            "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+            "relation_id": "18496",
+            "released_at": "2026-11-04T03:26:47.217371+00:00",
+            "relfilenode": "18496",
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+            "system_identifier": "7703775174982876909"
+          }
+        ]
+      ],
+      "authorizations": [
+        [
+          {
+            "payload": {
+              "table": "r29_witness_probe",
+              "schema": "public",
+              "shards": [
+                [
+                  102012,
+                  102013
+                ],
+                [
+                  102013,
+                  102014
+                ]
+              ],
+              "followers": 1,
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+            },
+            "created_at": "2026-11-03T20:38:21.255923+00:00",
+            "control_term": 321,
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+            "control_index": 514
+          }
+        ]
+      ],
+      "identity": [
+        [
+          {
+            "state": "active",
+            "genesis": [
+              {
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "system_identifier": "7703647012090128673"
+              },
+              {
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "system_identifier": "7703647070037064057"
+              },
+              {
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "system_identifier": "7703647113010010516"
+              }
+            ],
+            "node_id": 51,
+            "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703775174982876909"
+          },
+          {
+            "port": 18751,
+            "state": "active",
+            "node_id": 51,
+            "hostname": "127.0.0.1",
+            "last_term": 37,
+            "last_index": 69,
+            "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703775174982876909",
+            "ledger_commit_index": 145
+          }
+        ]
+      ],
+      "learners": [
+        [
+          {
+            "group_id": 102013,
+            "local_oid": "18496",
+            "created_at": "2026-11-04T00:06:13.48418+00:00",
+            "generation": 102014,
+            "invitation": "72ba70df-7ab8-4a56-93ec-1a15096167f0",
+            "incarnation": 1,
+            "logical_oid": "18363",
+            "relfilenode": "18496",
+            "source_node": 3,
+            "target_node": 51
+          }
+        ]
+      ],
+      "activity": [
+        [
+          657588,
+          "",
+          "active",
+          null,
+          "SELECT partdist.pg_raft_apply_committed()"
+        ],
+        [
+          672661,
+          "shardpg_dtx_internal",
+          "active",
+          null,
+          "SELECT partdist.dtx_refresh(102013)"
+        ]
+      ]
+    }
+  }
+}

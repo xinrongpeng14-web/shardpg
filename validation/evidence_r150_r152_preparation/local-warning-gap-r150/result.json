@@ -1,0 +1,68 @@
+{
+  "scope": "Observe the r150 peer-only recovery gap on an elected warned replica.\nCall the real recovery worker entry point. Do not delete a warning or change\nmembership/data. This records a product gap, not successful recovery.\n",
+  "calls": [
+    {
+      "sql": "SELECT partdist.pg_raft_membership_status(102012)",
+      "at": 1793794135.4406629,
+      "rows": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [],
+            "generation": 102013,
+            "local_node": 3,
+            "config_term": 89,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 740,
+            "current_term": 102,
+            "last_applied": 832,
+            "last_log_index": 832,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 832,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 89,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 740
+          }
+        ]
+      ],
+      "seconds": 0.7399444580078125
+    },
+    {
+      "sql": "SELECT partdist.shard_divergence(26300::oid)",
+      "at": 1793794136.1878417,
+      "rows": [
+        [
+          "2026-11-04 07:11:57.220198+00|\u590d\u5236\u6302\u94a9\u5931\u8d25\uff1a\u672c\u4e8b\u52a1\u5df2\u4e2d\u6b62\uff0c\u4f46 leader \u4fa7\u7684\u7269\u7406\u622a\u65ad\u4e0d\u968f\u56de\u6eda\u64a4\u9500\uff0c\u526f\u672c\u53ef\u80fd\u5df2\u5206\u53c9\uff08\u00a713 \u7ea6\u675f 13\uff09"
+        ]
+      ],
+      "seconds": 0.0020613670349121094
+    },
+    {
+      "sql": "SELECT partdist.reprovision_demoted(102012,0)",
+      "at": 1793794136.1906087,
+      "error": {
+        "code": "42601",
+        "message": "unterminated quoted string at or near \"'incarnation)::text END FROM (SELECT partdist.pg_raft_registered_node_identity(51) j) s\""
+      },
+      "seconds": 0.32495713233947754
+    }
+  ],
+  "error": "SyntaxError('unterminated quoted string at or near \"\\'incarnation)::text END FROM (SELECT partdist.pg_raft_registered_node_identity(51) j) s\"\\nLINE 1: ...tifier\\',j->>\\'system_identifier\\',\\'incarnation\\',j->>\\'incarnati...\\n                                                             ^\\nQUERY:  SELECT CASE WHEN j->>\\'state\\'=\\'active\\' THEN jsonb_build_object(\\'cluster_uuid\\',j->>\\'cluster_uuid\\',\\'node_id\\',(j->>\\'node_id\\')::integer,\\'system_identifier\\',j->>\\'system_identifier\\',\\'incarnation\\',j->>\\'incarnation)::text END FROM (SELECT partdist.pg_raft_registered_node_identity(51) j) s\\n')"
+}

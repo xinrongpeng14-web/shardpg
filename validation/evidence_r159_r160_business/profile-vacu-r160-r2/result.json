@@ -1,0 +1,379 @@
+{
+  "scope": "Observe real VACU prepare timing without changing timeouts or protocol.\nFirst commit a real two-shard read, then one new write only if that succeeded.\nNever repeat either failed transaction. Low-rate SQL sampling is diagnostic\nload, not a throughput benchmark or a replacement for normal acceptance.\n",
+  "calls": [
+    {
+      "pid": 901231,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT setting FROM pg_settings WHERE name='shardpg.prepare_timeout_ms'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count()",
+      "args": [],
+      "at": 1793806399.7088077,
+      "result": [
+        [
+          "on",
+          "30000",
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.0926363468170166
+    },
+    {
+      "pid": 901236,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT setting FROM pg_settings WHERE name='shardpg.prepare_timeout_ms'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count()",
+      "args": [],
+      "at": 1793806400.0304291,
+      "result": [
+        [
+          "on",
+          "30000",
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.24812889099121094
+    },
+    {
+      "pid": 901238,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT setting FROM pg_settings WHERE name='shardpg.prepare_timeout_ms'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count()",
+      "args": [],
+      "at": 1793806400.7418048,
+      "result": [
+        [
+          "on",
+          "30000",
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.28500819206237793
+    },
+    {
+      "pid": 901228,
+      "sql": "BEGIN",
+      "args": [],
+      "at": 1793806401.0304549,
+      "result": null,
+      "seconds": 0.01458120346069336
+    },
+    {
+      "pid": 901228,
+      "sql": "SELECT count(*) FROM public.r29_witness_probe WHERE id=ANY(ARRAY[1590001,1590003]::bigint[])",
+      "args": [],
+      "at": 1793806401.0490594,
+      "result": [
+        [
+          0
+        ]
+      ],
+      "seconds": 4.484978675842285
+    },
+    {
+      "pid": 901228,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(ARRAY[1510001,1510003]::bigint[]) ORDER BY id",
+      "args": [],
+      "at": 1793806405.5357304,
+      "result": [
+        [
+          1510001,
+          256,
+          "5053dda5c781dc2c1e14bf309fce566d"
+        ],
+        [
+          1510003,
+          256,
+          "c6c0ba32559689eefa2104dd91c52428"
+        ]
+      ],
+      "seconds": 0.21074318885803223
+    },
+    {
+      "pid": 901228,
+      "sql": "COMMIT",
+      "args": [],
+      "at": 1793806405.7501373,
+      "result": null,
+      "seconds": 44.52654814720154
+    },
+    {
+      "pid": 901228,
+      "sql": "SELECT i,get_shard_id_for_distribution_column('public.r29_witness_probe'::regclass,i::bigint) FROM generate_series(1600001,1600040) i",
+      "args": [],
+      "at": 1793806450.2794957,
+      "result": [
+        [
+          1600001,
+          102012
+        ],
+        [
+          1600002,
+          102012
+        ],
+        [
+          1600003,
+          102013
+        ],
+        [
+          1600004,
+          102012
+        ],
+        [
+          1600005,
+          102013
+        ],
+        [
+          1600006,
+          102013
+        ],
+        [
+          1600007,
+          102012
+        ],
+        [
+          1600008,
+          102012
+        ],
+        [
+          1600009,
+          102012
+        ],
+        [
+          1600010,
+          102013
+        ],
+        [
+          1600011,
+          102012
+        ],
+        [
+          1600012,
+          102012
+        ],
+        [
+          1600013,
+          102012
+        ],
+        [
+          1600014,
+          102013
+        ],
+        [
+          1600015,
+          102013
+        ],
+        [
+          1600016,
+          102012
+        ],
+        [
+          1600017,
+          102013
+        ],
+        [
+          1600018,
+          102012
+        ],
+        [
+          1600019,
+          102012
+        ],
+        [
+          1600020,
+          102012
+        ],
+        [
+          1600021,
+          102012
+        ],
+        [
+          1600022,
+          102013
+        ],
+        [
+          1600023,
+          102013
+        ],
+        [
+          1600024,
+          102013
+        ],
+        [
+          1600025,
+          102013
+        ],
+        [
+          1600026,
+          102013
+        ],
+        [
+          1600027,
+          102012
+        ],
+        [
+          1600028,
+          102012
+        ],
+        [
+          1600029,
+          102012
+        ],
+        [
+          1600030,
+          102013
+        ],
+        [
+          1600031,
+          102013
+        ],
+        [
+          1600032,
+          102013
+        ],
+        [
+          1600033,
+          102012
+        ],
+        [
+          1600034,
+          102013
+        ],
+        [
+          1600035,
+          102012
+        ],
+        [
+          1600036,
+          102012
+        ],
+        [
+          1600037,
+          102013
+        ],
+        [
+          1600038,
+          102013
+        ],
+        [
+          1600039,
+          102012
+        ],
+        [
+          1600040,
+          102012
+        ]
+      ],
+      "seconds": 0.0024929046630859375
+    },
+    {
+      "pid": 901228,
+      "sql": "BEGIN",
+      "args": [],
+      "at": 1793806450.284912,
+      "result": null,
+      "seconds": 0.002142667770385742
+    },
+    {
+      "pid": 901228,
+      "sql": "SELECT count(*) FROM public.r29_witness_probe WHERE id=%s",
+      "args": [
+        1600001
+      ],
+      "at": 1793806450.2882807,
+      "result": [
+        [
+          0
+        ]
+      ],
+      "seconds": 2.686113119125366
+    },
+    {
+      "pid": 901228,
+      "sql": "INSERT INTO public.r29_witness_probe(id,payload) VALUES(%s,%s)",
+      "args": [
+        1600001,
+        "dd27696bc6a8def808f62b94c8c85e48bc4a39aba9a2dfe27399dc99ebe2eacb759b72ca3212ea3842be715e83c01fb2708a0c6193b5fc17a2b29a7fdb2df7dc27e2606ea1e2be18d07840ebfa6880de6520e28c5ff6cfd14fd9a36547afceb1b54968c77b30a9394a95c3ceff0ca1408cef1b586665da395322ed7aca013333"
+      ],
+      "at": 1793806452.9798195,
+      "result": null,
+      "seconds": 0.024128198623657227
+    },
+    {
+      "pid": 901228,
+      "sql": "SELECT count(*) FROM public.r29_witness_probe WHERE id=%s",
+      "args": [
+        1600003
+      ],
+      "at": 1793806453.0141413,
+      "result": [
+        [
+          0
+        ]
+      ],
+      "seconds": 2.2173984050750732
+    },
+    {
+      "pid": 901228,
+      "sql": "INSERT INTO public.r29_witness_probe(id,payload) VALUES(%s,%s)",
+      "args": [
+        1600003,
+        "70fb3e74a7778cdc5dbc1151e4b739165b38854975796b8c4bb74d9c9b4695dc8d02056d5e1fac553903488ebe7be78b399cb29a03da2b272e2a5c978a5a8cd554a62fb1ccf0eda8ab8a9d679984af3d2755f7e0102b408ac0c611fa48907e1d9febef87a31d7e1cd8f72cbe34b3b38eda81f0b8c36e51a02bd151a286fa952c"
+      ],
+      "at": 1793806455.2342541,
+      "result": null,
+      "seconds": 0.0594329833984375
+    },
+    {
+      "pid": 901228,
+      "sql": "COMMIT",
+      "args": [],
+      "at": 1793806455.2951505,
+      "result": null,
+      "seconds": 64.73628187179565
+    }
+  ],
+  "transactions": {
+    "read": {
+      "started": 1793806401.029677,
+      "committed": true
+    },
+    "write": {
+      "started": 1793806450.283434,
+      "committed": true
+    }
+  },
+  "sampling_errors": [],
+  "driver_pid": 901228,
+  "settings": {
+    "1": [
+      [
+        "on",
+        "30000",
+        0,
+        0
+      ]
+    ],
+    "3": [
+      [
+        "on",
+        "30000",
+        0,
+        0
+      ]
+    ],
+    "51": [
+      [
+        "on",
+        "30000",
+        0,
+        0
+      ]
+    ]
+  },
+  "chosen": {
+    "102012": 1600001,
+    "102013": 1600003
+  },
+  "payload_checksums": {
+    "102012": "52a12ff044c05bbaf585b517f3556c80",
+    "102013": "d5d7d3e3220ed5244ea421ff19621459"
+  },
+  "observation_complete": true
+}

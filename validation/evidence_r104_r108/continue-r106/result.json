@@ -1,0 +1,34 @@
+{
+  "scope": "Compile and verify schema guards plus single-column fixed route RPC, continue the original activation, then test real VACU business data.",
+  "stages": [
+    {
+      "stage": "quiesce_r106",
+      "start": 1793740405.8815992,
+      "code": 0,
+      "seconds": 13.382907629013062
+    },
+    {
+      "stage": "build_r106",
+      "start": 1793740419.265132,
+      "code": 0,
+      "seconds": 63.40348291397095
+    },
+    {
+      "stage": "upgrade_capture_context_r106",
+      "start": 1793740482.6692538,
+      "code": 0,
+      "seconds": 190.2119278907776
+    },
+    {
+      "stage": "business_vacu_r106",
+      "start": 1793740672.8821907,
+      "code": 1,
+      "seconds": 456.56228280067444
+    }
+  ],
+  "previous_outcome": {
+    "passed": true,
+    "error": null
+  },
+  "error": "AssertionError('business_vacu_r106')"
+}

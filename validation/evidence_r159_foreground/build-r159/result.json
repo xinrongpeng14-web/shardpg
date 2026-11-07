@@ -1,0 +1,33 @@
+{
+  "scope": "Offline build and semantic configuration regression in the disposable fixture.",
+  "steps": [
+    {
+      "label": "test_dtx_refresh_boundary",
+      "code": 0,
+      "seconds": 0.9812637437134981
+    },
+    {
+      "label": "pg-raft-src-r159-foreground-refresh",
+      "code": 0,
+      "seconds": 47.49312417302281
+    },
+    {
+      "label": "pg-partdist-src-r159-foreground-refresh",
+      "code": 0,
+      "seconds": 0.033491102047264576
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c",
+      "sql/pg_raft--1.0.sql",
+      "sql/first_shard_decision.sql",
+      "test/test_dtx_refresh_boundary.py"
+    ],
+    "pg-partdist-src": [
+      "sql/pg_partdist--1.0.sql",
+      "sql/first_shard_coordinator.sql"
+    ]
+  },
+  "passed": true
+}

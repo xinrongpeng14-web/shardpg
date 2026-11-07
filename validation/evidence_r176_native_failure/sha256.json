@@ -1,0 +1,115 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "Archive first real native recovery failure and original decision evidence; not a passing result.",
+  "redacted": [],
+  "files": {
+    "native-delivery-fault-r143/crash-node3.log": {
+      "bytes": 56,
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d"
+    },
+    "native-delivery-fault-r143/node1.log": {
+      "bytes": 200000,
+      "sha256": "3925d5d989f6c5b1b4ce3fc00b6dc051d8be20b95f802bf32f81093f2ddfbd84"
+    },
+    "native-delivery-fault-r143/node2.log": {
+      "bytes": 200000,
+      "sha256": "202c670bb4f5ebead7062d9c749bde509dcb96c956ac17a5e74c1a38ac81ea82"
+    },
+    "native-delivery-fault-r143/node3.log": {
+      "bytes": 200000,
+      "sha256": "f4addb36d207671954183d688a1140671a4f170b813dfa32bb5a5e5fa6f52b67"
+    },
+    "native-delivery-fault-r143/node51.log": {
+      "bytes": 200000,
+      "sha256": "7a638934af14964b03a2caa37c61cfef18bf512baf357792a77aadb8db107868"
+    },
+    "native-delivery-fault-r143/restart-node3.log": {
+      "bytes": 53,
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2"
+    },
+    "native-delivery-fault-r143/result.json": {
+      "bytes": 805614,
+      "sha256": "b0cb2d6f927d764732dfe001b7ec7d5450f6d7dc96b66a2778768fab70989222"
+    },
+    "native-delivery-fault-r143/start-follower47.log": {
+      "bytes": 53,
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2"
+    },
+    "native-delivery-fault-r143/stop-follower47.log": {
+      "bytes": 57,
+      "sha256": "e7b24f63c690806243625ca8cb53f81f1a71a030c6c34a3820e76021c6810564"
+    },
+    "route-convergence-r174/node1.log": {
+      "bytes": 160000,
+      "sha256": "663e3adc26979cdabdf665e5d3499e13d8854e902fd9c7ef9c14ee8cb889c14b"
+    },
+    "route-convergence-r174/node3.log": {
+      "bytes": 160000,
+      "sha256": "1a589529fa18b380b19c4e976de9cd978f6d2d195753490e25dfa2f18d0c90f8"
+    },
+    "route-convergence-r174/node51.log": {
+      "bytes": 160000,
+      "sha256": "3f20fb8183dd180116a6387db1296d39bd8d520618042d1aa9f144390ffd9bba"
+    },
+    "route-convergence-r174/result.json": {
+      "bytes": 7766,
+      "sha256": "ec1449e58794811f3aee1cabf8dd9099222b0a4bf6b2189a8bf8c222c88fb654"
+    },
+    "native-recovery-observe-r175/node1.log": {
+      "bytes": 160000,
+      "sha256": "5e7650b6ed091c80b91232a9775d36c7e84167812cacab14cf3dcac3835171d3"
+    },
+    "native-recovery-observe-r175/node3.log": {
+      "bytes": 160000,
+      "sha256": "58b4b106c87e5beb1e9edcaa1a1b53c5e62647e1837ef4ec274de8ba7331b388"
+    },
+    "native-recovery-observe-r175/node51.log": {
+      "bytes": 160000,
+      "sha256": "0b3b18ed5f9211893b6c8fe304d1c41897e74a1c8b9fb40f46e98795e453a207"
+    },
+    "native-recovery-observe-r175/result.json": {
+      "bytes": 8929,
+      "sha256": "7ec0188d845f47428fc29d1206e02576324e209cc1055707f5630e5245375875"
+    },
+    "verdict-bytes-r176/result.json": {
+      "bytes": 1350,
+      "sha256": "a19bb0f1943a5964bd2f795de761bb06a07156d9d86985231b56d30079a084dd"
+    },
+    "verdict-bytes-r176-r2/result.json": {
+      "bytes": 13240,
+      "sha256": "77480eba76ab03f0b0748052ad9c0f6e7262fc6a3dbd992f601d3a01e9955913"
+    },
+    "continue-r168/admit_fault_target_r168_resume.log": {
+      "bytes": 91,
+      "sha256": "389440d7a9b85a71c93fb7850ff343502fcbfa148547365cef122a606896e0cd"
+    },
+    "continue-r168/inquiry_latency_r166.log": {
+      "bytes": 112,
+      "sha256": "a552cc08831ca8b7bed92a7d66923f909814d49ac19bbce082d25469242a868f"
+    },
+    "continue-r168/native_delivery_fault_r143.log": {
+      "bytes": 327,
+      "sha256": "0f5c908d3963d3b7c5be04d99777c5e338965284730612dbad9958654d5db88f"
+    },
+    "continue-r168/node_name_retry_r167.log": {
+      "bytes": 166,
+      "sha256": "391a6f2fe2540053e3479d2aee47767d674b25866d4a21ff3a675cea7be46923"
+    },
+    "continue-r168/outcome_read_lock_r166.log": {
+      "bytes": 83,
+      "sha256": "e60adeeb3eb7c2a93f0185f06dd72a95f2cd197a541f19a7ededfc3cc227fe74"
+    },
+    "continue-r168/park_retired_r165.log": {
+      "bytes": 78,
+      "sha256": "1587e9dd4fa5392d38284cf3c1ce1f1d927727d28962d241baa081270421f9ba"
+    },
+    "continue-r168/prepare_fault_replicas_r149.log": {
+      "bytes": 88,
+      "sha256": "4065cc8fa468b6ddee3bb0feb6a64a4e18660b6e7110caee9ccfd357d1f8b1b2"
+    },
+    "continue-r168/result.json": {
+      "bytes": 1217,
+      "sha256": "65d1928e5907b1f593b1a65c270588bb0a1388a3538a92a9da11402f99bb1425"
+    }
+  }
+}

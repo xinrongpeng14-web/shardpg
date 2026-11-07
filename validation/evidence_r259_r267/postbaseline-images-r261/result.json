@@ -1,0 +1,182 @@
+{
+  "scope": "Real retained business WAL/page/CLOG comparison after a complete baseline.\nRead-only evidence: never arms replay, changes membership or archives warnings.\n",
+  "calls": [
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,139265)",
+      "args": [],
+      "at": 1793839475.2491705,
+      "rows": [
+        [
+          2,
+          0
+        ]
+      ],
+      "seconds": 2.6066062450408936
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793839477.8566306,
+      "rows": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.025806188583374023
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793839477.8832343,
+      "rows": [
+        [
+          1164
+        ]
+      ],
+      "seconds": 1.517430067062378
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        18496,
+        1164
+      ],
+      "at": 1793839479.4015853,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "context": null
+      },
+      "seconds": 0.07098722457885742
+    },
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,139265)",
+      "args": [],
+      "at": 1793839479.8394158,
+      "rows": [
+        [
+          2,
+          0
+        ]
+      ],
+      "seconds": 4.18137788772583
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793839484.023223,
+      "rows": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.03147244453430176
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793839484.2151353,
+      "rows": [
+        [
+          1164
+        ]
+      ],
+      "seconds": 1.7494409084320068
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        26233,
+        1164
+      ],
+      "at": 1793839485.9656928,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "context": null
+      },
+      "seconds": 0.052507877349853516
+    },
+    {
+      "node": 47,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,139265)",
+      "args": [],
+      "at": 1793839486.9847758,
+      "rows": [
+        [
+          2,
+          0
+        ]
+      ],
+      "seconds": 3.585670232772827
+    },
+    {
+      "node": 47,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793839490.571658,
+      "rows": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.15378904342651367
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793839490.7267077,
+      "rows": [
+        [
+          1164
+        ]
+      ],
+      "seconds": 0.5498166084289551
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1164
+      ],
+      "at": 1793839491.2859712,
+      "error": {
+        "code": "XX000",
+        "message": "invalid shard xid in logged-image marker",
+        "detail": null,
+        "context": null
+      },
+      "seconds": 0.023590803146362305
+    }
+  ],
+  "proofs": {},
+  "errors": {
+    "51": "LockNotAvailable('logged-image comparison requires an idle replica\\nHINT:  Retry the same management request after concurrent relation access finishes.\\n')",
+    "3": "LockNotAvailable('logged-image comparison requires an idle replica\\nHINT:  Retry the same management request after concurrent relation access finishes.\\n')",
+    "47": "InternalError_('invalid shard xid in logged-image marker\\n')"
+  },
+  "warnings_before": {
+    "51": "e766cbfaf347ce8bb4327e497933c9812c864adbca51767a7c230fe1c2acfae0",
+    "3": "cfd47a392cf102e2c8821543d286ba4b30cc39f8638c688f52a7fdd9413dd059",
+    "47": "43c3b05f1ba2476ce51be78f60bd7cb9c995bfc5a57b4eaef6ca57d293aa537d"
+  },
+  "error": "AssertionError({51: \"LockNotAvailable('logged-image comparison requires an idle replica\\\\nHINT:  Retry the same management request after concurrent relation access finishes.\\\\n')\", 3: \"LockNotAvailable('logged-image comparison requires an idle replica\\\\nHINT:  Retry the same management request after concurrent relation access finishes.\\\\n')\", 47: \"InternalError_('invalid shard xid in logged-image marker\\\\n')\"})"
+}

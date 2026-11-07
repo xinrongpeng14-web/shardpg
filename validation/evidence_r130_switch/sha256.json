@@ -1,0 +1,35 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "actual populated-target JOINT/FINAL and routing success; first unknown FINAL reply; exact request retry; failed post-switch target leader transfer retained without rewriting the result",
+  "redacted": [],
+  "files": {
+    "switch-populated-target-r129/failure-node3.log": {
+      "sha256": "9a30306dfbc0626ebe024b825e0afd6ada0d03d30b41d72099910354f464c918",
+      "bytes": 180000
+    },
+    "switch-populated-target-r129/failure-node51.log": {
+      "sha256": "729806670cf175fb08120d0ff12d7af09acdef5cdc08c8f9439e66ec9fb1dad0",
+      "bytes": 180000
+    },
+    "switch-populated-target-r129/cli-switch-1.log": {
+      "sha256": "4c90057e439f81c0f90bd145dc09b006fe79b0306b727129e846fce59eb8332d",
+      "bytes": 1226
+    },
+    "switch-populated-target-r129/failure-node1.log": {
+      "sha256": "4a7914468b99ddd763b2c6e1ae6b1fae5ff4e7f69963f1260101613954c5e6cd",
+      "bytes": 180000
+    },
+    "switch-populated-target-r129/cli-switch-2.log": {
+      "sha256": "5209975daba3656beb47000ef0eff3b247bd37bcf50accf13d7ec664a1716745",
+      "bytes": 336
+    },
+    "switch-populated-target-r129/failure-node49.log": {
+      "sha256": "f0db344c8b7bc981b37546edeee459b3516c12988dad1177bcbbacd28c27d5aa",
+      "bytes": 180000
+    },
+    "switch-populated-target-r129/result.json": {
+      "sha256": "9c46a24f8f68756a9c6e7d37ae269f14de1b27011a6ef5d1f15e4537c5b4f7a3",
+      "bytes": 135139
+    }
+  }
+}

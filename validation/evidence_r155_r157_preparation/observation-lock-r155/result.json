@@ -1,0 +1,5 @@
+{
+  "scope": "Live regression of recovery observation lock upgrade; preserve all warnings.\nHold a real AccessShare relation lock and require the product observer to\nreturn retryable 55P03 rather than deadlock while upgrading its own read lock.\n",
+  "checks": [],
+  "error": "InternalError_('cannot modify \"r29_witness_probe_102012\" because it is a shard of a distributed table\\nHINT:  Use the distributed table or set citus.enable_manual_changes_to_shards to on to modify shards directly\\n')"
+}

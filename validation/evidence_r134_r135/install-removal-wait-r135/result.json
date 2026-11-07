@@ -1,0 +1,58 @@
+{
+  "scope": "Install only bounded removal FINAL-application waiting in the dedicated\nfixture. Do not install the unbuilt outcome-history changes or restart nodes.\n",
+  "sha256": "2261cc0730f53ce794f96cdbc9da4b2360a2ebf13853c3d9dd3422f094a8c970",
+  "calls": [
+    {
+      "node": 1,
+      "module": "node_removal",
+      "at": 1793779597.558092,
+      "seconds": 0.7011127471923828
+    },
+    {
+      "node": 2,
+      "module": "node_removal",
+      "at": 1793779599.0498388,
+      "seconds": 1.0344178676605225
+    },
+    {
+      "node": 3,
+      "module": "node_removal",
+      "at": 1793779602.0016468,
+      "seconds": 0.5157678127288818
+    },
+    {
+      "node": 47,
+      "module": "node_removal",
+      "at": 1793779603.4994717,
+      "seconds": 4.4579901695251465
+    },
+    {
+      "node": 49,
+      "module": "node_removal",
+      "at": 1793779608.5074608,
+      "seconds": 2.947026252746582
+    },
+    {
+      "node": 51,
+      "module": "node_removal",
+      "at": 1793779612.7608187,
+      "seconds": 1.7596044540405273
+    },
+    {
+      "node": 57,
+      "module": "node_removal",
+      "at": 1793779615.9765382,
+      "seconds": 2.585392713546753
+    }
+  ],
+  "installed": [
+    1,
+    2,
+    3,
+    47,
+    49,
+    51,
+    57
+  ],
+  "passed": true
+}

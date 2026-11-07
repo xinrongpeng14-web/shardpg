@@ -1,0 +1,4662 @@
+{
+  "scope": "Validate the delivered extension scripts in a new database on prepared node57.\nOnly the marked disposable fixture; no change to existing business databases.\nThe database and original/new script hashes remain as evidence on failure.\n",
+  "calls": [
+    {
+      "database": "postgres",
+      "sql": "SELECT partdist.pg_raft_node_identity_status()",
+      "at": 1793765876.2377744,
+      "rows": [
+        [
+          {
+            "state": "active",
+            "genesis": [
+              {
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "system_identifier": "7703647012090128673"
+              },
+              {
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "system_identifier": "7703647070037064057"
+              },
+              {
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "system_identifier": "7703647113010010516"
+              }
+            ],
+            "node_id": 57,
+            "incarnation": "fea4aa25-dee0-4ea3-83d1-25b546cf4126",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703796048602213863"
+          }
+        ]
+      ],
+      "seconds": 2.733917713165283
+    },
+    {
+      "database": "postgres",
+      "sql": "SELECT count(*) FROM pg_database WHERE datname='r128_fresh_install'",
+      "at": 1793765879.9547868,
+      "rows": [
+        [
+          1
+        ]
+      ],
+      "seconds": 1.298926830291748
+    },
+    {
+      "database": "r128_fresh_install",
+      "sql": "CREATE EXTENSION citus",
+      "at": 1793765881.265464,
+      "rows": null,
+      "seconds": 16.987359762191772
+    },
+    {
+      "database": "r128_fresh_install",
+      "sql": "CREATE EXTENSION pg_partdist",
+      "at": 1793765898.2562404,
+      "rows": null,
+      "seconds": 18.66112446784973
+    },
+    {
+      "database": "r128_fresh_install",
+      "sql": "CREATE EXTENSION pg_raft",
+      "at": 1793765916.932508,
+      "rows": null,
+      "seconds": 3.573302745819092
+    },
+    {
+      "database": "r128_fresh_install",
+      "sql": "SELECT n.nspname,p.proname,pg_get_function_identity_arguments(p.oid),e.extname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace JOIN pg_depend d ON d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.deptype='e' JOIN pg_extension e ON e.oid=d.refobjid WHERE e.extname IN ('pg_partdist','pg_raft') ORDER BY 1,2,3",
+      "at": 1793765920.506703,
+      "rows": [
+        [
+          "partdist",
+          "addr_exec",
+          "p_host text, p_port integer, p_cmd text, p_strict boolean",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "advance_wal_past_shard",
+          "p_local_shard regclass",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "advance_wal_to",
+          "p_target pg_lsn",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "align_colocated_leaders",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "alloc_partition_lsn",
+          "partition_id oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "assert_citus_node_converged",
+          "p_host text, p_port integer, p_target_id integer, p_expected_peers text, p_min_control_index bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "check_partition_wal",
+          "partition_id oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "cleanup_partition_wal",
+          "partition_id oid, keep_lsn pg_lsn",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "cleanup_retired_replica",
+          "text, bigint, uuid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "colocated_bucket",
+          "p_shard text, OUT colocationid integer, OUT minv integer, OUT sids bigint[], OUT names text[]",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "control_proposal_observe",
+          "p_key text, p_type text, p_payload jsonb, p_index bigint, p_applied boolean, p_evidence jsonb",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "control_proposal_observe_remote",
+          "p_key text, p_type text, p_payload jsonb, p_index bigint, p_applied boolean, p_evidence jsonb",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "control_proposal_reserve",
+          "p_key text, p_type text, p_payload jsonb",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "control_proposal_reserve_remote",
+          "p_key text, p_type text, p_payload jsonb",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "count_parwal_records",
+          "partition_id oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "demux_flush",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "demux_is_ready",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "demux_latency_stats",
+          "OUT p50_ms double precision, OUT p99_ms double precision, OUT avg_ms double precision",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "demux_progress",
+          "OUT node_name text, OUT last_processed_lsn pg_lsn",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "drop_local_replicas",
+          "p_node integer, p_sids bigint[], p_names text[]",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_ack",
+          "p_coord_gsid bigint, p_dtxid bigint, p_gsids bigint[]",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "dtx_apply_decision",
+          "p_dtxid bigint, p_verdict integer, p_commit_ts bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_assert_metadata_command",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_assert_standalone_add",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_branch_begin",
+          "text",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_branch_command",
+          "p_xid bigint, p_gid text",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_branch_ready",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_choose_commit",
+          "p_coord_gsid bigint, p_dtxid bigint, p_participants bigint[]",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "dtx_close_indoubt",
+          "p_partition_id oid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "dtx_commit_ts",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_complete_commit",
+          "p_xid bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_coordinate",
+          "p_xid bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_decide",
+          "p_coord_gsid bigint, p_dtxid bigint, p_verdict integer, p_participants bigint[], p_commit_ts bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "dtx_dispatch",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_enlist",
+          "p_xid bigint, p_coord bigint, p_gid text, p_host text, p_port integer, p_shards bigint[]",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_finish_decision",
+          "p_xid bigint, p_coord bigint, p_verdict integer, p_cts bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_gc_dist_transaction",
+          "",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "dtx_gc_participant",
+          "p_age_seconds integer",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_handoff",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_inquire",
+          "p_coord_gsid bigint, p_dtxid bigint, OUT verdict integer, OUT commit_ts bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_local_participant",
+          "p_dtxid bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_note_coord",
+          "p_dtxid bigint, p_coord_gsid bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_note_participant",
+          "p_dtxid bigint, p_gid text, p_gsids bigint[]",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_participant_of",
+          "p_gid text, OUT dtxid bigint, OUT coord_gsid bigint, OUT gsids bigint[]",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_peek",
+          "p_coord_gsid bigint, p_dtxid bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_pending_count",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_pending_exists",
+          "bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_pending_sweep",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_record_commit",
+          "p_coord bigint, p_xid bigint, p_shards bigint[], p_cts bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_recover_prepared",
+          "p_timeout_ms integer",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "dtx_refresh",
+          "bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "dtx_reindex_committed",
+          "p_coord bigint, p_oid oid, p_upto bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_route_claim",
+          "p_xid bigint, p_shard bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_router_hooks_ready",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_rpc",
+          "text, integer, text",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_seal",
+          "p_xid bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_self",
+          "text",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_status",
+          "p_coord_gsid bigint, p_dtxid bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "dtx_tso_rpc",
+          "text",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_vote",
+          "p_xid bigint, p_gid text, p_ok boolean",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "dtx_votes",
+          "p_xid bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "finish_handover_reconciliation",
+          "oid, text, jsonb",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "follower_map_gc_orphans",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "follower_set_applied_part_lsn",
+          "p_partition_id oid, p_applied_part_lsn bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "gclog_status",
+          "p_node_id integer, p_local_xid bigint, OUT status text, OUT start_ts bigint, OUT commit_ts bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "get_follower_applied_part_lsn",
+          "partition_id oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "get_partition_flush_lsn",
+          "partition_id oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "global_id_for_partition",
+          "p_local_oid oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "group_change_member",
+          "p_gid bigint, p_node integer, p_add boolean, p_extra integer[], p_timeout_s integer",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "group_leader_now",
+          "p_gid bigint, p_extra integer[]",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "group_raft_members",
+          "p_gid bigint, p_extra integer[]",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "handover_image_observation",
+          "bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "handover_recovery_observation",
+          "p_group bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "indexdef_string",
+          "p_index oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "init_partition_wal",
+          "partition_id oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "local_partition_for_shard",
+          "p_global_shard_id bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "move_bucket_primary",
+          "p_sids bigint[], p_target integer, p_timeout_s integer",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "node_admission_check_observation",
+          "p_local jsonb, p_remote jsonb, p_label text",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "node_admission_observation",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "node_admission_request",
+          "p_key text, p_action text, p_identity jsonb, p_host text, p_port integer, p_request uuid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "node_admission_reserve",
+          "p_key text, p_identity jsonb, p_host text, p_port integer",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "node_exec",
+          "p_node integer, p_cmd text, p_strict boolean",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "node_group_status",
+          "p_node integer, p_gid bigint, p_col text",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "node_metadata_command",
+          "p_action text, p_host text, p_port integer, p_identity jsonb, p_user text, p_database text",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "node_metadata_observation",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "node_removal_cluster_observation",
+          "p_target integer",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "node_removal_completed",
+          "p_key text",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "node_removal_completed_endpoint",
+          "p_host text, p_port integer",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "node_removal_member_request",
+          "p_key text, p_final boolean",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "node_removal_metadata_guard",
+          "p_identity jsonb, p_host text, p_port integer",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "node_removal_reserve",
+          "p_key text, p_identity jsonb, p_host text, p_port integer",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "node_replica_ready",
+          "p_node integer, p_gid bigint, p_min_index bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "node_replica_warm",
+          "p_node integer, p_gid bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "node_retirement_storage_idle",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "node_retirement_storage_status",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partdist_global_safe_ts",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partdist_gxid_next",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partdist_join_global_txn",
+          "gxid bigint, start_ts bigint, coord_gsid bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partdist_set_shard_mvcc",
+          "rel regclass, enable boolean",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partdist_tso_client_commit_ts",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partdist_tso_client_start_ts",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partdist_tso_commit_ts",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partdist_tso_heartbeat",
+          "node integer, oldest bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partdist_tso_start_ts",
+          "node integer, oldest bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partdist_tso_status",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partition_map_unregister",
+          "p_ids bigint[]",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partition_map_version_bump",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partition_wal_exists",
+          "partition_id oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partition_wal_path",
+          "partition_id oid, segno bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partwal_append_dtx_record",
+          "p_partition_id oid, p_kind integer, p_dtxid bigint, p_coord_gsid bigint, p_commit_ts bigint, p_verdict integer, p_participants bigint[]",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partwal_conflict_truncate_status",
+          "p_partition_id oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partwal_defer_sync_begin",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partwal_defer_sync_end",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partwal_follower_append",
+          "p_partition_id oid, p_partition_lsn bigint, p_orig_lsn pg_lsn, p_rmid integer, p_info integer, p_flags integer, p_gxid bigint, p_data bytea",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partwal_follower_append_fresh",
+          "p_partition_id oid, p_partition_lsn bigint, p_orig_lsn pg_lsn, p_rmid integer, p_info integer, p_flags integer, p_gxid bigint, p_data bytea",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partwal_notify_primary_switch",
+          "partition_id oid, old_primary_node integer, new_primary_node integer, switch_orig_lsn pg_lsn",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partwal_prepare_sxid",
+          "p_partition_id oid, p_dtxid bigint, p_upto bigint, OUT sxid bigint, OUT hdr_gxid bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partwal_read_dtx_record",
+          "p_partition_id oid, p_partition_lsn bigint, OUT kind integer, OUT dtxid bigint, OUT coord_gsid bigint, OUT commit_ts bigint, OUT verdict integer, OUT participants bigint[]",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partwal_read_record",
+          "p_partition_id oid, p_partition_lsn bigint, OUT orig_lsn pg_lsn, OUT rmid integer, OUT info integer, OUT flags integer, OUT gxid bigint, OUT data bytea",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partwal_resolve_conflict_truncate",
+          "p_partition_id oid, p_group_id bigint, p_conflict_index bigint, p_old_term bigint, p_replacement_term bigint, p_resolution text, p_expected_final_plsn bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partwal_ring_stats",
+          "OUT capacity integer, OUT unconsumed integer, OUT overwrites bigint, OUT backpressure_flushes bigint, OUT diverged_pending boolean",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partwal_stage_conflict_truncate",
+          "p_partition_id oid, p_group_id bigint, p_conflict_index bigint, p_keep_plsn bigint, p_old_term bigint, p_replacement_term bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partwal_truncate_to",
+          "p_partition_id oid, p_keep_upto_part_lsn bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partwal_verify_and_sync_batch",
+          "oid, text[], text[]",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partwal_verify_and_sync_record",
+          "p_partition_id oid, p_partition_lsn bigint, p_orig_lsn pg_lsn, p_rmid integer, p_info integer, p_flags integer, p_gxid bigint, p_data bytea",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "partwal_verify_prefix_inventory",
+          "p_partition_id oid, p_keep_plsn bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "pg_partdist_bump_metadata_version",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "pg_partdist_cache_invalidate",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "pg_partdist_cache_stats",
+          "OUT partition_hits bigint, OUT partition_misses bigint, OUT node_hits bigint, OUT node_misses bigint, OUT metadata_generation bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "pg_partdist_get_primary",
+          "partition_id oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "pg_partdist_route_write",
+          "partition_id oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "pg_partdist_version",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "pg_raft_activate_node_identity",
+          "integer, text, uuid, uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_all_data_peers_reachable",
+          "",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_append_entries",
+          "p_term bigint, p_leader_id integer, p_prev_log_index bigint, p_prev_log_term bigint, p_leader_commit bigint, p_entry_index bigint, p_entry_term bigint, p_entry_op text, p_entry_payload text, p_group_id bigint, p_entry_data bytea",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_append_entries_batch",
+          "p_term bigint, p_leader_id integer, p_prev_log_index bigint, p_prev_log_term bigint, p_leader_commit bigint, p_group_id bigint, p_entry_index bigint[], p_entry_term bigint, p_entry_payload text[], p_entry_data_hex text[]",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_apply_committed",
+          "",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_apply_payload",
+          "p_op_type text, p_payload jsonb",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_bootstrap_voters",
+          "",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_catchup",
+          "",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_check_fastpath_divergence",
+          "p_loid oid, p_max_scan integer",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_cluster_uuid",
+          "",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_control_accept_prefix",
+          "certificate bytea, sender integer, target integer, term bigint, prefix bytea",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_control_add_learner",
+          "p_node integer, p_request uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_control_finalize",
+          "p_request uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_control_membership_request_status",
+          "p_request uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_control_prefix_evidence",
+          "",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_control_promote_learner",
+          "p_node integer, p_request uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_control_remove_voter",
+          "p_node integer, p_request uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_control_retire_removed",
+          "uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_control_term_barrier",
+          "bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_data_prefix_evidence",
+          "p_group_id bigint, p_target integer, p_invitation uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_data_propose",
+          "p_group_id bigint, p_partition_lsn bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_force_probe",
+          "",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_get_cluster_status",
+          "",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_get_leader",
+          "",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_add_learner",
+          "p_group_id bigint, p_node integer, p_request uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_admit_initial",
+          "p_group_id bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_admit_learner",
+          "bigint, integer, uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_allocation_status",
+          "p_group_id bigint, p_placement_node integer, p_request uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_bootstrap_allocated",
+          "p_group_id bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_campaign",
+          "p_group_id bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_change_member",
+          "p_group_id bigint, p_node_id integer, p_add boolean",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_committed_plsn",
+          "p_group_id bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_create",
+          "p_group_id bigint, p_members integer[]",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_create_internal",
+          "p_group_id bigint, p_members integer[]",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_drain_apply",
+          "p_group_id bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_drop",
+          "p_group_id bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_drop_internal",
+          "p_group_id bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_finalize",
+          "bigint, uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_flow_stats",
+          "",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_import_learner",
+          "bigint, integer, uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_leader_settled",
+          "p_group_id bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_learner_readiness",
+          "bigint, integer, bigint, bigint, bigint, bigint, bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_lifetime_status",
+          "bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_local_primary_ready",
+          "bigint, oid, bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_local_recovery_status",
+          "bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_membership_change_supported",
+          "p_group_id bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_membership_request_status",
+          "p_group_id bigint, p_request uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_original_replay_plan",
+          "bigint, uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_original_replay_status",
+          "bigint, uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_peer_decision",
+          "p_group_id bigint, p_dtxid bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_prepare_learner_baseline",
+          "bigint, integer, uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_prepare_original_baseline",
+          "bigint, integer, uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_promote_learner",
+          "bigint, integer, uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_propose",
+          "p_group_id bigint, p_op_type text, p_payload text",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_quorum_alive",
+          "p_group_id bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_quorum_alive_excl",
+          "p_group_id bigint, p_exclude_node integer",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_reconcile_handover_warning",
+          "bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_remove_voter",
+          "bigint, integer, uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_replica_readiness",
+          "bigint, integer, bigint, bigint, bigint, bigint, bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_reset",
+          "",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_reset_internal",
+          "",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_retire_removed",
+          "bigint, uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_stage_learner",
+          "p_group_id bigint, p_source integer, p_invitation uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_status",
+          "",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_transfer_leader",
+          "p_group_id bigint, p_target integer, p_timeout_ms integer",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_verify_learner",
+          "bigint, integer",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_group_verify_replicas",
+          "bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_hardstate_purge",
+          "p_group_ids bigint[]",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_heartbeat_multi",
+          "p_leader_id integer, p_req text",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_install_snapshot",
+          "p_term bigint, p_leader_id integer, p_last_included_index bigint, p_last_included_term bigint, p_node_map text, p_partition_map text",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_is_leader",
+          "",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_local_incarnation_status",
+          "p_group_id bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_membership_status",
+          "p_group_id bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_node_identity_status",
+          "",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_node_retirement_status",
+          "",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_peer_hello",
+          "p_cluster_uuid bytea, p_genesis integer[], p_sender integer, p_target integer",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_peer_hello_v2",
+          "p_cluster_uuid bytea, p_genesis integer[], p_sender integer, p_target integer, p_node_certificate bytea, p_sender_system_identifier text, p_sender_incarnation bytea",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_promote_prepare",
+          "p_group_id bigint, p_timeout_ms integer",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_promote_prepare_ex",
+          "p_group_id bigint, p_timeout_ms integer, p_force boolean",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_propose_node_status",
+          "p_node_id integer, p_status text",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_propose_partition_primary",
+          "p_partition_id oid, p_primary_node integer, p_secondary_nodes integer[]",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_reconcile_group_allocations",
+          "p_limit integer",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_register_node_address",
+          "integer, text, uuid, text, integer, uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_registered_node_identity",
+          "integer",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_report_data_leader",
+          "p_group_id bigint, p_leader_node integer, p_term bigint, p_secondary_nodes integer[]",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_report_data_leader_batch",
+          "p_items text",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_request_group_allocation",
+          "p_group_id bigint, p_placement_node integer, p_request uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_restore_local_replicas",
+          "",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_retire_node_identity",
+          "integer, text, uuid, uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_rpc",
+          "p_msg text",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_service_connectivity",
+          "",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_stage_node_identity",
+          "integer, text, uuid, uuid",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_table_activation_propose",
+          "text",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "pg_raft_verify_group_allocation",
+          "p_group_id bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "pg_raft_version",
+          "",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "prepare_learner_storage",
+          "p_group_id bigint, p_source integer, p_invitation uuid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "prepare_replay_schema",
+          "oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "provision_shard_replica",
+          "p_global_shard_id bigint, p_target_node integer",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "raft_apply_group_allocate",
+          "p_payload jsonb, p_index bigint, p_term bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "raft_apply_node_identity",
+          "p jsonb, p_index bigint, p_term bigint",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "raft_apply_replica_route",
+          "p jsonb, p_log_index bigint, p_log_term bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "raft_apply_table_activation",
+          "p jsonb, p_index bigint, p_term bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "raft_propose_node_status",
+          "p_node_id integer, p_status text",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "raft_propose_partition_primary",
+          "p_partition_id oid, p_primary_node integer, p_secondary_nodes integer[]",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "raft_replicate_table_shards",
+          "p_table regclass, p_replicas integer, p_leader_timeout_s integer",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "raft_replicate_table_shards_bulk",
+          "p_table regclass, p_replicas integer, p_elect_timeout_s integer, p_rounds integer, p_shards bigint[]",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "raft_seed_node_identity_projection",
+          "p_cluster uuid, p_nodes jsonb",
+          "pg_raft"
+        ],
+        [
+          "partdist",
+          "raft_transfer_leader",
+          "p_gid bigint, p_target integer",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "read_all_headers",
+          "partition_id oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "rebuild_shard_identity",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "reconcile_registered_node_address",
+          "p_node integer",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "reconcile_retired_node_address",
+          "p_identity jsonb, p_host text, p_port integer",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "reconcile_routing",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "register_shard_fileset",
+          "p_shard regclass",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "register_shard_identity",
+          "p_local_oid oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "release_activation_fences",
+          "oid, uuid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "repair_diverged_shards",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "repair_diverged_shards",
+          "p_only oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replay_auto_follow",
+          "p_shard oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replay_catchup",
+          "p_local_shard regclass, p_upto bigint, p_timeout_ms integer",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replay_disable",
+          "p_local_shard regclass",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replay_enable",
+          "p_local_shard regclass",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replay_freeze_status",
+          "OUT shard regclass, OUT relfrozenxid_age bigint, OUT force_threshold bigint, OUT pct_to_force numeric, OUT autovacuum_off boolean",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replay_locmap",
+          "p_local_shard regclass, OUT role integer, OUT ord integer, OUT leader_spc oid, OUT leader_db oid, OUT leader_relnum oid, OUT local_relnum oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replay_mapping_status",
+          "oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replay_pending_base",
+          "p_shard oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replay_pending_follow",
+          "p_shard oid, OUT ddl_hint text, OUT roles integer[], OUT ords integer[], OUT spcs oid[], OUT dbs oid[], OUT relnums oid[]",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replay_pending_follow_clear",
+          "p_shard oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replay_reclaim_stale",
+          "p_grace_seconds integer, OUT slots_freed integer, OUT dirs_removed integer",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replay_schema_ready",
+          "oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replay_set_locmap",
+          "p_local_shard regclass, p_roles integer[], p_ords integer[], p_spcs oid[], p_dbs oid[], p_relnums oid[], p_base_part_lsn bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replay_status",
+          "OUT shard oid, OUT armed boolean, OUT state text, OUT claimed_by integer, OUT applied bigint, OUT target bigint, OUT durable bigint, OUT max_orig pg_lsn",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replica_binary_format",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replica_cleanup_local_check",
+          "p_key text, p_group bigint, p_removal uuid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replica_move_activate",
+          "p_key text, p_group bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replica_move_cleanup_evidence",
+          "p_key text, p_group bigint, p_removal uuid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replica_move_completed",
+          "p_key text",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replica_move_member_request",
+          "p_key text, p_group bigint, p_action text",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replica_move_prepare_request",
+          "p_key text, p_group bigint, p_action text",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replica_move_record_cleanup",
+          "p_key text, p_group bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replica_move_reserve",
+          "p_key text, p_group bigint, p_leader integer, p_source jsonb, p_target jsonb, p_invitation uuid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replica_physical_status",
+          "p_group_id bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replica_restart_observe",
+          "p_key text, p_group_id bigint, p_phase text",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replica_restart_record",
+          "p_key text, p_group_id bigint, p_phase text",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replica_restart_record_remote",
+          "p_key text, p_group_id bigint, p_phase text",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replica_route_confirm",
+          "p_key text, p_payload jsonb",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replica_route_evidence",
+          "p_group bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replica_schema_readiness",
+          "p_operation uuid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replica_schema_signature",
+          "p_rel oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replica_schema_source",
+          "p_group bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replica_verification_report",
+          "p_group bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "replica_warmup",
+          "p_gid bigint, p_timeout_ms integer",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "reprovision_demoted",
+          "p_gsid bigint, p_target integer",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "reprovision_hold_set",
+          "p_sids bigint[], p_on boolean, p_reason text",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "reprovision_sweep",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "reset_partition_wal_state",
+          "partition_id oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "residue_gc",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "restore_learner_baseline",
+          "p_group bigint, p_source integer, p_invitation uuid, p_timeout_ms integer",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "restore_original_replica",
+          "p_group bigint, p_request uuid, p_timeout_ms integer",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "route_resolve",
+          "p_rel oid, p_xid bigint, OUT role text, OUT watermark bigint, OUT nxidmap integer, OUT gxid bigint, OUT status text",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "route_status",
+          "p_shard oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "scale_operation_change_id",
+          "p_key text, p_group bigint, p_action text",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "scale_operation_change_id_remote",
+          "p_key text, p_group bigint, p_action text",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "scale_operation_note",
+          "p_key text, p_kind text, p_source integer, p_target integer, p_shards bigint[], p_stage text, p_outcome text, p_evidence jsonb",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "scale_operation_note_remote",
+          "p_key text, p_kind text, p_source integer, p_target integer, p_shards bigint[], p_stage text, p_outcome text, p_evidence jsonb",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "scale_operation_observe",
+          "p_key text, p_kind text, p_source integer, p_target integer, p_shards bigint[], p_stage text, p_outcome text, p_evidence jsonb",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "set_table_shard_mvcc",
+          "p_table regclass",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_absorb_tail_xids",
+          "p_shard oid, p_from bigint, p_upto bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_baseline_emit",
+          "p_shard regclass",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_baseline_emit",
+          "p_shard regclass, p_target_node integer",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_baseline_pending",
+          "p_shard oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_baseline_status",
+          "p_shard oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_claim_on_promote",
+          "p_shard oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_clear_divergence",
+          "p_shard oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_clog_status",
+          "p_shard oid, p_xid bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_clog_status_full",
+          "p_shard oid, p_xid bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_clog_truncate",
+          "p_shard oid, p_trunc_before bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_divergence",
+          "p_shard oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_fileset",
+          "p_shard regclass, OUT role integer, OUT ord integer, OUT spc oid, OUT db oid, OUT relnum oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_fileset_status",
+          "p_shard oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_global_id",
+          "p_local_oid oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_is_prepared",
+          "oid, bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_local_copy_broken",
+          "p_shard oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_log_image_status",
+          "oid, bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_mark_promotion_pending",
+          "p_shard oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_mvcc_gc_orphans",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_mvcc_register",
+          "p_shardid bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_mvcc_status",
+          "p_rel oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_physical_fingerprint",
+          "oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_promoted_selfheld",
+          "p_shard oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_remove_aborted",
+          "p_rel regclass, p_trunc_before bigint, OUT pages_scanned bigint, OUT pages_dirtied bigint, OUT pages_skipped bigint, OUT tuples_removed bigint, OUT tuples_deferred bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_remove_dead",
+          "p_rel regclass, p_trunc_before bigint, OUT pages_scanned bigint, OUT pages_dirtied bigint, OUT pages_skipped bigint, OUT tuples_removed bigint, OUT tuples_deferred bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_sanitize_xmax",
+          "p_rel regclass, p_trunc_before bigint, OUT pages_scanned bigint, OUT pages_dirtied bigint, OUT tuples_sanitized bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_vacuum_auto",
+          "p_max_shards integer, OUT shards_considered integer, OUT shards_swept integer, OUT shards_truncated integer, OUT detail text",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_vacuum_recover",
+          "p_shard oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_vacuum_set_watermarks",
+          "p_shard oid, p_trunc_before bigint, p_vacuum_xid bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_vacuum_sweep",
+          "p_rel regclass, p_trunc_before bigint, OUT swept boolean, OUT sanitized bigint, OUT removed_aborted bigint, OUT removed_dead bigint, OUT pages_skipped bigint, OUT tuples_deferred bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_vacuum_target",
+          "p_shard oid, p_safe_ts bigint, p_ceiling bigint, OUT target_xid bigint, OUT stop_reason text",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_vacuum_watermarks",
+          "p_shard oid, OUT clog_truncate_before bigint, OUT shard_vacuum_xid bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_verdict_apply",
+          "p_partition_id oid, p_sxid bigint, p_hdr_gxid bigint, p_committed boolean, p_commit_ts bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_xid_age",
+          "p_shard oid, OUT age bigint, OUT phase integer, OUT max_age bigint, OUT stop_age bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_xid_next",
+          "p_shard oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shard_xid_raise_watermark",
+          "p_shard oid, p_watermark bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shardpg_cleanup_dropped",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shardpg_install_onboarding_fence",
+          "p_tbl oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shardpg_onboard",
+          "p_tbl regclass, p_replicas integer",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shardpg_onboarding_begin",
+          "p_tbl regclass, p_replicas integer",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shardpg_onboarding_protocol_version",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shardpg_onboarding_readiness",
+          "p_table regclass",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shardpg_onboarding_resume",
+          "p_operation uuid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shardpg_onboarding_resume",
+          "p_tbl regclass",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shardpg_onboarding_status",
+          "p_operation uuid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shardpg_onboarding_status",
+          "p_tbl regclass",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shardpg_reconcile_quiet",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "shardpg_register_onboarding_shard",
+          "p_gid bigint",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "table_activation_local_check",
+          "p_rel oid, p_operation uuid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "table_activation_local_record",
+          "p_rel oid, p_operation uuid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "table_activation_manifest",
+          "p_operation uuid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "table_activation_metadata_authority",
+          "p_operation uuid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "table_activation_request_check",
+          "p jsonb",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "table_activation_validate_request",
+          "p jsonb",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "verify_local_replica_schema",
+          "p_local oid, p_group bigint, p_source integer",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "verify_partition_wal",
+          "partition_id oid",
+          "pg_partdist"
+        ],
+        [
+          "partdist",
+          "write_partition_wal_record",
+          "partition_id oid, flags integer",
+          "pg_partdist"
+        ],
+        [
+          "shardpg",
+          "activate_table",
+          "p_table text",
+          "pg_partdist"
+        ],
+        [
+          "shardpg",
+          "add_node",
+          "p_host text, p_port integer",
+          "pg_partdist"
+        ],
+        [
+          "shardpg",
+          "cleanup_dropped",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "shardpg",
+          "cleanup_replica_move",
+          "p_key text",
+          "pg_partdist"
+        ],
+        [
+          "shardpg",
+          "move_primary",
+          "p_shard text, p_to_port integer",
+          "pg_partdist"
+        ],
+        [
+          "shardpg",
+          "move_replica",
+          "p_shard text, p_from_host text, p_from_port integer, p_to_host text, p_to_port integer",
+          "pg_partdist"
+        ],
+        [
+          "shardpg",
+          "move_replica",
+          "p_shard text, p_from_port integer, p_to_port integer",
+          "pg_partdist"
+        ],
+        [
+          "shardpg",
+          "move_replica_check",
+          "p_shard text, p_from_host text, p_from_port integer, p_to_host text, p_to_port integer",
+          "pg_partdist"
+        ],
+        [
+          "shardpg",
+          "move_replica_check",
+          "p_shard text, p_from_port integer, p_to_port integer",
+          "pg_partdist"
+        ],
+        [
+          "shardpg",
+          "node_name",
+          "",
+          "pg_partdist"
+        ],
+        [
+          "shardpg",
+          "node_name",
+          "p_node_id integer",
+          "pg_partdist"
+        ],
+        [
+          "shardpg",
+          "prepare_replica_move",
+          "p_shard text, p_from_host text, p_from_port integer, p_to_host text, p_to_port integer",
+          "pg_partdist"
+        ],
+        [
+          "shardpg",
+          "remove_node",
+          "p_host text, p_port integer",
+          "pg_partdist"
+        ],
+        [
+          "shardpg",
+          "remove_node_check",
+          "p_host text, p_port integer",
+          "pg_partdist"
+        ],
+        [
+          "shardpg",
+          "set_node_name",
+          "p_host text, p_port integer, p_name text",
+          "pg_partdist"
+        ],
+        [
+          "shardpg",
+          "switch_replica_move",
+          "p_key text",
+          "pg_partdist"
+        ],
+        [
+          "shardpg",
+          "sync_node_metadata",
+          "p_host text, p_port integer",
+          "pg_partdist"
+        ],
+        [
+          "shardpg",
+          "sync_replica_route",
+          "p_group bigint",
+          "pg_partdist"
+        ]
+      ],
+      "seconds": 0.6802914142608643
+    },
+    {
+      "database": "r128_fresh_install",
+      "sql": "SELECT (SELECT count(*) FROM partdist.node_map),(SELECT count(*) FROM partdist.shard_identity),(SELECT count(*) FROM partdist.replica_move_intent),(SELECT count(*) FROM partdist.replica_move_completion),current_setting('shardpg.first_shard_coordinator')",
+      "at": 1793765921.2107255,
+      "rows": [
+        [
+          0,
+          0,
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 3.4708991050720215
+    },
+    {
+      "database": "postgres",
+      "sql": "SELECT partdist.pg_raft_node_identity_status()",
+      "at": 1793765925.2268221,
+      "rows": [
+        [
+          {
+            "state": "active",
+            "genesis": [
+              {
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "system_identifier": "7703647012090128673"
+              },
+              {
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "system_identifier": "7703647070037064057"
+              },
+              {
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "system_identifier": "7703647113010010516"
+              }
+            ],
+            "node_id": 57,
+            "incarnation": "fea4aa25-dee0-4ea3-83d1-25b546cf4126",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703796048602213863"
+          }
+        ]
+      ],
+      "seconds": 3.5154476165771484
+    }
+  ],
+  "scripts": {
+    "pg_partdist": {
+      "old_sha256": "47129b77afff0a34f9786513e8b01410079a8a444c7b3020a021f0258f87fb1c",
+      "new_sha256": "47129b77afff0a34f9786513e8b01410079a8a444c7b3020a021f0258f87fb1c"
+    },
+    "pg_raft": {
+      "old_sha256": "a3d2a5e619b7d410b84c90b68df56b2909bda6b195a14707ee0dace8dfe93826",
+      "new_sha256": "a3d2a5e619b7d410b84c90b68df56b2909bda6b195a14707ee0dace8dfe93826"
+    }
+  },
+  "identity_before": {
+    "state": "active",
+    "genesis": [
+      {
+        "node_id": 1,
+        "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+        "system_identifier": "7703647012090128673"
+      },
+      {
+        "node_id": 2,
+        "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+        "system_identifier": "7703647070037064057"
+      },
+      {
+        "node_id": 3,
+        "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+        "system_identifier": "7703647113010010516"
+      }
+    ],
+    "node_id": 57,
+    "incarnation": "fea4aa25-dee0-4ea3-83d1-25b546cf4126",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "system_identifier": "7703796048602213863"
+  },
+  "functions": [
+    [
+      "partdist",
+      "addr_exec",
+      "p_host text, p_port integer, p_cmd text, p_strict boolean",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "advance_wal_past_shard",
+      "p_local_shard regclass",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "advance_wal_to",
+      "p_target pg_lsn",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "align_colocated_leaders",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "alloc_partition_lsn",
+      "partition_id oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "assert_citus_node_converged",
+      "p_host text, p_port integer, p_target_id integer, p_expected_peers text, p_min_control_index bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "check_partition_wal",
+      "partition_id oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "cleanup_partition_wal",
+      "partition_id oid, keep_lsn pg_lsn",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "cleanup_retired_replica",
+      "text, bigint, uuid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "colocated_bucket",
+      "p_shard text, OUT colocationid integer, OUT minv integer, OUT sids bigint[], OUT names text[]",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "control_proposal_observe",
+      "p_key text, p_type text, p_payload jsonb, p_index bigint, p_applied boolean, p_evidence jsonb",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "control_proposal_observe_remote",
+      "p_key text, p_type text, p_payload jsonb, p_index bigint, p_applied boolean, p_evidence jsonb",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "control_proposal_reserve",
+      "p_key text, p_type text, p_payload jsonb",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "control_proposal_reserve_remote",
+      "p_key text, p_type text, p_payload jsonb",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "count_parwal_records",
+      "partition_id oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "demux_flush",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "demux_is_ready",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "demux_latency_stats",
+      "OUT p50_ms double precision, OUT p99_ms double precision, OUT avg_ms double precision",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "demux_progress",
+      "OUT node_name text, OUT last_processed_lsn pg_lsn",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "drop_local_replicas",
+      "p_node integer, p_sids bigint[], p_names text[]",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_ack",
+      "p_coord_gsid bigint, p_dtxid bigint, p_gsids bigint[]",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "dtx_apply_decision",
+      "p_dtxid bigint, p_verdict integer, p_commit_ts bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_assert_metadata_command",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_assert_standalone_add",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_branch_begin",
+      "text",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_branch_command",
+      "p_xid bigint, p_gid text",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_branch_ready",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_choose_commit",
+      "p_coord_gsid bigint, p_dtxid bigint, p_participants bigint[]",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "dtx_close_indoubt",
+      "p_partition_id oid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "dtx_commit_ts",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_complete_commit",
+      "p_xid bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_coordinate",
+      "p_xid bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_decide",
+      "p_coord_gsid bigint, p_dtxid bigint, p_verdict integer, p_participants bigint[], p_commit_ts bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "dtx_dispatch",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_enlist",
+      "p_xid bigint, p_coord bigint, p_gid text, p_host text, p_port integer, p_shards bigint[]",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_finish_decision",
+      "p_xid bigint, p_coord bigint, p_verdict integer, p_cts bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_gc_dist_transaction",
+      "",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "dtx_gc_participant",
+      "p_age_seconds integer",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_handoff",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_inquire",
+      "p_coord_gsid bigint, p_dtxid bigint, OUT verdict integer, OUT commit_ts bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_local_participant",
+      "p_dtxid bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_note_coord",
+      "p_dtxid bigint, p_coord_gsid bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_note_participant",
+      "p_dtxid bigint, p_gid text, p_gsids bigint[]",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_participant_of",
+      "p_gid text, OUT dtxid bigint, OUT coord_gsid bigint, OUT gsids bigint[]",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_peek",
+      "p_coord_gsid bigint, p_dtxid bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_pending_count",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_pending_exists",
+      "bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_pending_sweep",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_record_commit",
+      "p_coord bigint, p_xid bigint, p_shards bigint[], p_cts bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_recover_prepared",
+      "p_timeout_ms integer",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "dtx_refresh",
+      "bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "dtx_reindex_committed",
+      "p_coord bigint, p_oid oid, p_upto bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_route_claim",
+      "p_xid bigint, p_shard bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_router_hooks_ready",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_rpc",
+      "text, integer, text",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_seal",
+      "p_xid bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_self",
+      "text",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_status",
+      "p_coord_gsid bigint, p_dtxid bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "dtx_tso_rpc",
+      "text",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_vote",
+      "p_xid bigint, p_gid text, p_ok boolean",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "dtx_votes",
+      "p_xid bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "finish_handover_reconciliation",
+      "oid, text, jsonb",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "follower_map_gc_orphans",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "follower_set_applied_part_lsn",
+      "p_partition_id oid, p_applied_part_lsn bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "gclog_status",
+      "p_node_id integer, p_local_xid bigint, OUT status text, OUT start_ts bigint, OUT commit_ts bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "get_follower_applied_part_lsn",
+      "partition_id oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "get_partition_flush_lsn",
+      "partition_id oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "global_id_for_partition",
+      "p_local_oid oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "group_change_member",
+      "p_gid bigint, p_node integer, p_add boolean, p_extra integer[], p_timeout_s integer",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "group_leader_now",
+      "p_gid bigint, p_extra integer[]",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "group_raft_members",
+      "p_gid bigint, p_extra integer[]",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "handover_image_observation",
+      "bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "handover_recovery_observation",
+      "p_group bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "indexdef_string",
+      "p_index oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "init_partition_wal",
+      "partition_id oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "local_partition_for_shard",
+      "p_global_shard_id bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "move_bucket_primary",
+      "p_sids bigint[], p_target integer, p_timeout_s integer",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "node_admission_check_observation",
+      "p_local jsonb, p_remote jsonb, p_label text",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "node_admission_observation",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "node_admission_request",
+      "p_key text, p_action text, p_identity jsonb, p_host text, p_port integer, p_request uuid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "node_admission_reserve",
+      "p_key text, p_identity jsonb, p_host text, p_port integer",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "node_exec",
+      "p_node integer, p_cmd text, p_strict boolean",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "node_group_status",
+      "p_node integer, p_gid bigint, p_col text",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "node_metadata_command",
+      "p_action text, p_host text, p_port integer, p_identity jsonb, p_user text, p_database text",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "node_metadata_observation",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "node_removal_cluster_observation",
+      "p_target integer",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "node_removal_completed",
+      "p_key text",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "node_removal_completed_endpoint",
+      "p_host text, p_port integer",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "node_removal_member_request",
+      "p_key text, p_final boolean",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "node_removal_metadata_guard",
+      "p_identity jsonb, p_host text, p_port integer",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "node_removal_reserve",
+      "p_key text, p_identity jsonb, p_host text, p_port integer",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "node_replica_ready",
+      "p_node integer, p_gid bigint, p_min_index bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "node_replica_warm",
+      "p_node integer, p_gid bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "node_retirement_storage_idle",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "node_retirement_storage_status",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partdist_global_safe_ts",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partdist_gxid_next",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partdist_join_global_txn",
+      "gxid bigint, start_ts bigint, coord_gsid bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partdist_set_shard_mvcc",
+      "rel regclass, enable boolean",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partdist_tso_client_commit_ts",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partdist_tso_client_start_ts",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partdist_tso_commit_ts",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partdist_tso_heartbeat",
+      "node integer, oldest bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partdist_tso_start_ts",
+      "node integer, oldest bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partdist_tso_status",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partition_map_unregister",
+      "p_ids bigint[]",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partition_map_version_bump",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partition_wal_exists",
+      "partition_id oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partition_wal_path",
+      "partition_id oid, segno bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partwal_append_dtx_record",
+      "p_partition_id oid, p_kind integer, p_dtxid bigint, p_coord_gsid bigint, p_commit_ts bigint, p_verdict integer, p_participants bigint[]",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partwal_conflict_truncate_status",
+      "p_partition_id oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partwal_defer_sync_begin",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partwal_defer_sync_end",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partwal_follower_append",
+      "p_partition_id oid, p_partition_lsn bigint, p_orig_lsn pg_lsn, p_rmid integer, p_info integer, p_flags integer, p_gxid bigint, p_data bytea",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partwal_follower_append_fresh",
+      "p_partition_id oid, p_partition_lsn bigint, p_orig_lsn pg_lsn, p_rmid integer, p_info integer, p_flags integer, p_gxid bigint, p_data bytea",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partwal_notify_primary_switch",
+      "partition_id oid, old_primary_node integer, new_primary_node integer, switch_orig_lsn pg_lsn",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partwal_prepare_sxid",
+      "p_partition_id oid, p_dtxid bigint, p_upto bigint, OUT sxid bigint, OUT hdr_gxid bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partwal_read_dtx_record",
+      "p_partition_id oid, p_partition_lsn bigint, OUT kind integer, OUT dtxid bigint, OUT coord_gsid bigint, OUT commit_ts bigint, OUT verdict integer, OUT participants bigint[]",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partwal_read_record",
+      "p_partition_id oid, p_partition_lsn bigint, OUT orig_lsn pg_lsn, OUT rmid integer, OUT info integer, OUT flags integer, OUT gxid bigint, OUT data bytea",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partwal_resolve_conflict_truncate",
+      "p_partition_id oid, p_group_id bigint, p_conflict_index bigint, p_old_term bigint, p_replacement_term bigint, p_resolution text, p_expected_final_plsn bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partwal_ring_stats",
+      "OUT capacity integer, OUT unconsumed integer, OUT overwrites bigint, OUT backpressure_flushes bigint, OUT diverged_pending boolean",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partwal_stage_conflict_truncate",
+      "p_partition_id oid, p_group_id bigint, p_conflict_index bigint, p_keep_plsn bigint, p_old_term bigint, p_replacement_term bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partwal_truncate_to",
+      "p_partition_id oid, p_keep_upto_part_lsn bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partwal_verify_and_sync_batch",
+      "oid, text[], text[]",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partwal_verify_and_sync_record",
+      "p_partition_id oid, p_partition_lsn bigint, p_orig_lsn pg_lsn, p_rmid integer, p_info integer, p_flags integer, p_gxid bigint, p_data bytea",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "partwal_verify_prefix_inventory",
+      "p_partition_id oid, p_keep_plsn bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "pg_partdist_bump_metadata_version",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "pg_partdist_cache_invalidate",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "pg_partdist_cache_stats",
+      "OUT partition_hits bigint, OUT partition_misses bigint, OUT node_hits bigint, OUT node_misses bigint, OUT metadata_generation bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "pg_partdist_get_primary",
+      "partition_id oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "pg_partdist_route_write",
+      "partition_id oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "pg_partdist_version",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "pg_raft_activate_node_identity",
+      "integer, text, uuid, uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_all_data_peers_reachable",
+      "",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_append_entries",
+      "p_term bigint, p_leader_id integer, p_prev_log_index bigint, p_prev_log_term bigint, p_leader_commit bigint, p_entry_index bigint, p_entry_term bigint, p_entry_op text, p_entry_payload text, p_group_id bigint, p_entry_data bytea",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_append_entries_batch",
+      "p_term bigint, p_leader_id integer, p_prev_log_index bigint, p_prev_log_term bigint, p_leader_commit bigint, p_group_id bigint, p_entry_index bigint[], p_entry_term bigint, p_entry_payload text[], p_entry_data_hex text[]",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_apply_committed",
+      "",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_apply_payload",
+      "p_op_type text, p_payload jsonb",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_bootstrap_voters",
+      "",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_catchup",
+      "",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_check_fastpath_divergence",
+      "p_loid oid, p_max_scan integer",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_cluster_uuid",
+      "",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_control_accept_prefix",
+      "certificate bytea, sender integer, target integer, term bigint, prefix bytea",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_control_add_learner",
+      "p_node integer, p_request uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_control_finalize",
+      "p_request uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_control_membership_request_status",
+      "p_request uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_control_prefix_evidence",
+      "",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_control_promote_learner",
+      "p_node integer, p_request uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_control_remove_voter",
+      "p_node integer, p_request uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_control_retire_removed",
+      "uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_control_term_barrier",
+      "bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_data_prefix_evidence",
+      "p_group_id bigint, p_target integer, p_invitation uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_data_propose",
+      "p_group_id bigint, p_partition_lsn bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_force_probe",
+      "",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_get_cluster_status",
+      "",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_get_leader",
+      "",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_add_learner",
+      "p_group_id bigint, p_node integer, p_request uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_admit_initial",
+      "p_group_id bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_admit_learner",
+      "bigint, integer, uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_allocation_status",
+      "p_group_id bigint, p_placement_node integer, p_request uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_bootstrap_allocated",
+      "p_group_id bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_campaign",
+      "p_group_id bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_change_member",
+      "p_group_id bigint, p_node_id integer, p_add boolean",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_committed_plsn",
+      "p_group_id bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_create",
+      "p_group_id bigint, p_members integer[]",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_create_internal",
+      "p_group_id bigint, p_members integer[]",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_drain_apply",
+      "p_group_id bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_drop",
+      "p_group_id bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_drop_internal",
+      "p_group_id bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_finalize",
+      "bigint, uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_flow_stats",
+      "",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_import_learner",
+      "bigint, integer, uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_leader_settled",
+      "p_group_id bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_learner_readiness",
+      "bigint, integer, bigint, bigint, bigint, bigint, bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_lifetime_status",
+      "bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_local_primary_ready",
+      "bigint, oid, bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_local_recovery_status",
+      "bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_membership_change_supported",
+      "p_group_id bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_membership_request_status",
+      "p_group_id bigint, p_request uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_original_replay_plan",
+      "bigint, uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_original_replay_status",
+      "bigint, uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_peer_decision",
+      "p_group_id bigint, p_dtxid bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_prepare_learner_baseline",
+      "bigint, integer, uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_prepare_original_baseline",
+      "bigint, integer, uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_promote_learner",
+      "bigint, integer, uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_propose",
+      "p_group_id bigint, p_op_type text, p_payload text",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_quorum_alive",
+      "p_group_id bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_quorum_alive_excl",
+      "p_group_id bigint, p_exclude_node integer",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_reconcile_handover_warning",
+      "bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_remove_voter",
+      "bigint, integer, uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_replica_readiness",
+      "bigint, integer, bigint, bigint, bigint, bigint, bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_reset",
+      "",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_reset_internal",
+      "",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_retire_removed",
+      "bigint, uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_stage_learner",
+      "p_group_id bigint, p_source integer, p_invitation uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_status",
+      "",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_transfer_leader",
+      "p_group_id bigint, p_target integer, p_timeout_ms integer",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_verify_learner",
+      "bigint, integer",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_group_verify_replicas",
+      "bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_hardstate_purge",
+      "p_group_ids bigint[]",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_heartbeat_multi",
+      "p_leader_id integer, p_req text",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_install_snapshot",
+      "p_term bigint, p_leader_id integer, p_last_included_index bigint, p_last_included_term bigint, p_node_map text, p_partition_map text",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_is_leader",
+      "",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_local_incarnation_status",
+      "p_group_id bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_membership_status",
+      "p_group_id bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_node_identity_status",
+      "",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_node_retirement_status",
+      "",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_peer_hello",
+      "p_cluster_uuid bytea, p_genesis integer[], p_sender integer, p_target integer",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_peer_hello_v2",
+      "p_cluster_uuid bytea, p_genesis integer[], p_sender integer, p_target integer, p_node_certificate bytea, p_sender_system_identifier text, p_sender_incarnation bytea",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_promote_prepare",
+      "p_group_id bigint, p_timeout_ms integer",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_promote_prepare_ex",
+      "p_group_id bigint, p_timeout_ms integer, p_force boolean",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_propose_node_status",
+      "p_node_id integer, p_status text",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_propose_partition_primary",
+      "p_partition_id oid, p_primary_node integer, p_secondary_nodes integer[]",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_reconcile_group_allocations",
+      "p_limit integer",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_register_node_address",
+      "integer, text, uuid, text, integer, uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_registered_node_identity",
+      "integer",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_report_data_leader",
+      "p_group_id bigint, p_leader_node integer, p_term bigint, p_secondary_nodes integer[]",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_report_data_leader_batch",
+      "p_items text",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_request_group_allocation",
+      "p_group_id bigint, p_placement_node integer, p_request uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_restore_local_replicas",
+      "",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_retire_node_identity",
+      "integer, text, uuid, uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_rpc",
+      "p_msg text",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_service_connectivity",
+      "",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_stage_node_identity",
+      "integer, text, uuid, uuid",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_table_activation_propose",
+      "text",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "pg_raft_verify_group_allocation",
+      "p_group_id bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "pg_raft_version",
+      "",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "prepare_learner_storage",
+      "p_group_id bigint, p_source integer, p_invitation uuid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "prepare_replay_schema",
+      "oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "provision_shard_replica",
+      "p_global_shard_id bigint, p_target_node integer",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "raft_apply_group_allocate",
+      "p_payload jsonb, p_index bigint, p_term bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "raft_apply_node_identity",
+      "p jsonb, p_index bigint, p_term bigint",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "raft_apply_replica_route",
+      "p jsonb, p_log_index bigint, p_log_term bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "raft_apply_table_activation",
+      "p jsonb, p_index bigint, p_term bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "raft_propose_node_status",
+      "p_node_id integer, p_status text",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "raft_propose_partition_primary",
+      "p_partition_id oid, p_primary_node integer, p_secondary_nodes integer[]",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "raft_replicate_table_shards",
+      "p_table regclass, p_replicas integer, p_leader_timeout_s integer",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "raft_replicate_table_shards_bulk",
+      "p_table regclass, p_replicas integer, p_elect_timeout_s integer, p_rounds integer, p_shards bigint[]",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "raft_seed_node_identity_projection",
+      "p_cluster uuid, p_nodes jsonb",
+      "pg_raft"
+    ],
+    [
+      "partdist",
+      "raft_transfer_leader",
+      "p_gid bigint, p_target integer",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "read_all_headers",
+      "partition_id oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "rebuild_shard_identity",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "reconcile_registered_node_address",
+      "p_node integer",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "reconcile_retired_node_address",
+      "p_identity jsonb, p_host text, p_port integer",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "reconcile_routing",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "register_shard_fileset",
+      "p_shard regclass",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "register_shard_identity",
+      "p_local_oid oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "release_activation_fences",
+      "oid, uuid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "repair_diverged_shards",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "repair_diverged_shards",
+      "p_only oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replay_auto_follow",
+      "p_shard oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replay_catchup",
+      "p_local_shard regclass, p_upto bigint, p_timeout_ms integer",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replay_disable",
+      "p_local_shard regclass",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replay_enable",
+      "p_local_shard regclass",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replay_freeze_status",
+      "OUT shard regclass, OUT relfrozenxid_age bigint, OUT force_threshold bigint, OUT pct_to_force numeric, OUT autovacuum_off boolean",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replay_locmap",
+      "p_local_shard regclass, OUT role integer, OUT ord integer, OUT leader_spc oid, OUT leader_db oid, OUT leader_relnum oid, OUT local_relnum oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replay_mapping_status",
+      "oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replay_pending_base",
+      "p_shard oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replay_pending_follow",
+      "p_shard oid, OUT ddl_hint text, OUT roles integer[], OUT ords integer[], OUT spcs oid[], OUT dbs oid[], OUT relnums oid[]",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replay_pending_follow_clear",
+      "p_shard oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replay_reclaim_stale",
+      "p_grace_seconds integer, OUT slots_freed integer, OUT dirs_removed integer",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replay_schema_ready",
+      "oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replay_set_locmap",
+      "p_local_shard regclass, p_roles integer[], p_ords integer[], p_spcs oid[], p_dbs oid[], p_relnums oid[], p_base_part_lsn bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replay_status",
+      "OUT shard oid, OUT armed boolean, OUT state text, OUT claimed_by integer, OUT applied bigint, OUT target bigint, OUT durable bigint, OUT max_orig pg_lsn",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replica_binary_format",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replica_cleanup_local_check",
+      "p_key text, p_group bigint, p_removal uuid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replica_move_activate",
+      "p_key text, p_group bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replica_move_cleanup_evidence",
+      "p_key text, p_group bigint, p_removal uuid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replica_move_completed",
+      "p_key text",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replica_move_member_request",
+      "p_key text, p_group bigint, p_action text",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replica_move_prepare_request",
+      "p_key text, p_group bigint, p_action text",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replica_move_record_cleanup",
+      "p_key text, p_group bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replica_move_reserve",
+      "p_key text, p_group bigint, p_leader integer, p_source jsonb, p_target jsonb, p_invitation uuid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replica_physical_status",
+      "p_group_id bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replica_restart_observe",
+      "p_key text, p_group_id bigint, p_phase text",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replica_restart_record",
+      "p_key text, p_group_id bigint, p_phase text",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replica_restart_record_remote",
+      "p_key text, p_group_id bigint, p_phase text",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replica_route_confirm",
+      "p_key text, p_payload jsonb",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replica_route_evidence",
+      "p_group bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replica_schema_readiness",
+      "p_operation uuid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replica_schema_signature",
+      "p_rel oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replica_schema_source",
+      "p_group bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replica_verification_report",
+      "p_group bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "replica_warmup",
+      "p_gid bigint, p_timeout_ms integer",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "reprovision_demoted",
+      "p_gsid bigint, p_target integer",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "reprovision_hold_set",
+      "p_sids bigint[], p_on boolean, p_reason text",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "reprovision_sweep",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "reset_partition_wal_state",
+      "partition_id oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "residue_gc",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "restore_learner_baseline",
+      "p_group bigint, p_source integer, p_invitation uuid, p_timeout_ms integer",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "restore_original_replica",
+      "p_group bigint, p_request uuid, p_timeout_ms integer",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "route_resolve",
+      "p_rel oid, p_xid bigint, OUT role text, OUT watermark bigint, OUT nxidmap integer, OUT gxid bigint, OUT status text",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "route_status",
+      "p_shard oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "scale_operation_change_id",
+      "p_key text, p_group bigint, p_action text",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "scale_operation_change_id_remote",
+      "p_key text, p_group bigint, p_action text",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "scale_operation_note",
+      "p_key text, p_kind text, p_source integer, p_target integer, p_shards bigint[], p_stage text, p_outcome text, p_evidence jsonb",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "scale_operation_note_remote",
+      "p_key text, p_kind text, p_source integer, p_target integer, p_shards bigint[], p_stage text, p_outcome text, p_evidence jsonb",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "scale_operation_observe",
+      "p_key text, p_kind text, p_source integer, p_target integer, p_shards bigint[], p_stage text, p_outcome text, p_evidence jsonb",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "set_table_shard_mvcc",
+      "p_table regclass",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_absorb_tail_xids",
+      "p_shard oid, p_from bigint, p_upto bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_baseline_emit",
+      "p_shard regclass",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_baseline_emit",
+      "p_shard regclass, p_target_node integer",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_baseline_pending",
+      "p_shard oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_baseline_status",
+      "p_shard oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_claim_on_promote",
+      "p_shard oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_clear_divergence",
+      "p_shard oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_clog_status",
+      "p_shard oid, p_xid bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_clog_status_full",
+      "p_shard oid, p_xid bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_clog_truncate",
+      "p_shard oid, p_trunc_before bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_divergence",
+      "p_shard oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_fileset",
+      "p_shard regclass, OUT role integer, OUT ord integer, OUT spc oid, OUT db oid, OUT relnum oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_fileset_status",
+      "p_shard oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_global_id",
+      "p_local_oid oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_is_prepared",
+      "oid, bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_local_copy_broken",
+      "p_shard oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_log_image_status",
+      "oid, bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_mark_promotion_pending",
+      "p_shard oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_mvcc_gc_orphans",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_mvcc_register",
+      "p_shardid bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_mvcc_status",
+      "p_rel oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_physical_fingerprint",
+      "oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_promoted_selfheld",
+      "p_shard oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_remove_aborted",
+      "p_rel regclass, p_trunc_before bigint, OUT pages_scanned bigint, OUT pages_dirtied bigint, OUT pages_skipped bigint, OUT tuples_removed bigint, OUT tuples_deferred bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_remove_dead",
+      "p_rel regclass, p_trunc_before bigint, OUT pages_scanned bigint, OUT pages_dirtied bigint, OUT pages_skipped bigint, OUT tuples_removed bigint, OUT tuples_deferred bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_sanitize_xmax",
+      "p_rel regclass, p_trunc_before bigint, OUT pages_scanned bigint, OUT pages_dirtied bigint, OUT tuples_sanitized bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_vacuum_auto",
+      "p_max_shards integer, OUT shards_considered integer, OUT shards_swept integer, OUT shards_truncated integer, OUT detail text",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_vacuum_recover",
+      "p_shard oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_vacuum_set_watermarks",
+      "p_shard oid, p_trunc_before bigint, p_vacuum_xid bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_vacuum_sweep",
+      "p_rel regclass, p_trunc_before bigint, OUT swept boolean, OUT sanitized bigint, OUT removed_aborted bigint, OUT removed_dead bigint, OUT pages_skipped bigint, OUT tuples_deferred bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_vacuum_target",
+      "p_shard oid, p_safe_ts bigint, p_ceiling bigint, OUT target_xid bigint, OUT stop_reason text",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_vacuum_watermarks",
+      "p_shard oid, OUT clog_truncate_before bigint, OUT shard_vacuum_xid bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_verdict_apply",
+      "p_partition_id oid, p_sxid bigint, p_hdr_gxid bigint, p_committed boolean, p_commit_ts bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_xid_age",
+      "p_shard oid, OUT age bigint, OUT phase integer, OUT max_age bigint, OUT stop_age bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_xid_next",
+      "p_shard oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shard_xid_raise_watermark",
+      "p_shard oid, p_watermark bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shardpg_cleanup_dropped",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shardpg_install_onboarding_fence",
+      "p_tbl oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shardpg_onboard",
+      "p_tbl regclass, p_replicas integer",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shardpg_onboarding_begin",
+      "p_tbl regclass, p_replicas integer",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shardpg_onboarding_protocol_version",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shardpg_onboarding_readiness",
+      "p_table regclass",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shardpg_onboarding_resume",
+      "p_operation uuid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shardpg_onboarding_resume",
+      "p_tbl regclass",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shardpg_onboarding_status",
+      "p_operation uuid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shardpg_onboarding_status",
+      "p_tbl regclass",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shardpg_reconcile_quiet",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "shardpg_register_onboarding_shard",
+      "p_gid bigint",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "table_activation_local_check",
+      "p_rel oid, p_operation uuid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "table_activation_local_record",
+      "p_rel oid, p_operation uuid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "table_activation_manifest",
+      "p_operation uuid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "table_activation_metadata_authority",
+      "p_operation uuid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "table_activation_request_check",
+      "p jsonb",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "table_activation_validate_request",
+      "p jsonb",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "verify_local_replica_schema",
+      "p_local oid, p_group bigint, p_source integer",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "verify_partition_wal",
+      "partition_id oid",
+      "pg_partdist"
+    ],
+    [
+      "partdist",
+      "write_partition_wal_record",
+      "partition_id oid, flags integer",
+      "pg_partdist"
+    ],
+    [
+      "shardpg",
+      "activate_table",
+      "p_table text",
+      "pg_partdist"
+    ],
+    [
+      "shardpg",
+      "add_node",
+      "p_host text, p_port integer",
+      "pg_partdist"
+    ],
+    [
+      "shardpg",
+      "cleanup_dropped",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "shardpg",
+      "cleanup_replica_move",
+      "p_key text",
+      "pg_partdist"
+    ],
+    [
+      "shardpg",
+      "move_primary",
+      "p_shard text, p_to_port integer",
+      "pg_partdist"
+    ],
+    [
+      "shardpg",
+      "move_replica",
+      "p_shard text, p_from_host text, p_from_port integer, p_to_host text, p_to_port integer",
+      "pg_partdist"
+    ],
+    [
+      "shardpg",
+      "move_replica",
+      "p_shard text, p_from_port integer, p_to_port integer",
+      "pg_partdist"
+    ],
+    [
+      "shardpg",
+      "move_replica_check",
+      "p_shard text, p_from_host text, p_from_port integer, p_to_host text, p_to_port integer",
+      "pg_partdist"
+    ],
+    [
+      "shardpg",
+      "move_replica_check",
+      "p_shard text, p_from_port integer, p_to_port integer",
+      "pg_partdist"
+    ],
+    [
+      "shardpg",
+      "node_name",
+      "",
+      "pg_partdist"
+    ],
+    [
+      "shardpg",
+      "node_name",
+      "p_node_id integer",
+      "pg_partdist"
+    ],
+    [
+      "shardpg",
+      "prepare_replica_move",
+      "p_shard text, p_from_host text, p_from_port integer, p_to_host text, p_to_port integer",
+      "pg_partdist"
+    ],
+    [
+      "shardpg",
+      "remove_node",
+      "p_host text, p_port integer",
+      "pg_partdist"
+    ],
+    [
+      "shardpg",
+      "remove_node_check",
+      "p_host text, p_port integer",
+      "pg_partdist"
+    ],
+    [
+      "shardpg",
+      "set_node_name",
+      "p_host text, p_port integer, p_name text",
+      "pg_partdist"
+    ],
+    [
+      "shardpg",
+      "switch_replica_move",
+      "p_key text",
+      "pg_partdist"
+    ],
+    [
+      "shardpg",
+      "sync_node_metadata",
+      "p_host text, p_port integer",
+      "pg_partdist"
+    ],
+    [
+      "shardpg",
+      "sync_replica_route",
+      "p_group bigint",
+      "pg_partdist"
+    ]
+  ],
+  "fresh_state": [
+    [
+      0,
+      0,
+      0,
+      0,
+      "on"
+    ]
+  ],
+  "passed": true
+}

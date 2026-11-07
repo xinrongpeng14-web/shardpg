@@ -1,0 +1,106 @@
+{
+  "scope": "Preserve original terminal quorum repair and idempotence, repeated physical ordering rejection, controlled reader stop, real byte diagnosis and corrected build. No full image or migration closure claimed.",
+  "directories": [
+    "stop-repeated-proof-r278",
+    "original-image-recovery-r270",
+    "upgrade-recovery-r268",
+    "build-r273",
+    "continue-recovery-r269",
+    "image-framing-r272"
+  ],
+  "redacted": [],
+  "files": {
+    "build-r273/image-history-order.log": {
+      "bytes": 64,
+      "sha256": "47782a7f17f80b33882ec7c9b2261a0e5ab075f14259b72465160ba843047f07"
+    },
+    "build-r273/image-parser.log": {
+      "bytes": 84,
+      "sha256": "8e46431ec4b8cc1ba0c0a6263a71952609bf60ce6c6ea4da583aa203bd2c394f"
+    },
+    "build-r273/pg-partdist-src.log": {
+      "bytes": 2120,
+      "sha256": "518398919a6db4f8faad5dc26f80db5fdb662f352361020fb2870b837437e289"
+    },
+    "build-r273/pg-raft-src.log": {
+      "bytes": 167,
+      "sha256": "0fcb1589b468b93bc3137f6da50b4d2768258fd8df17fb8ade8dcdf5ab7d13fd"
+    },
+    "build-r273/result.json": {
+      "bytes": 1355,
+      "sha256": "6150ae2b9623b5b776c55b3951392197081c3a8b050d9af4523db22197aa5e32"
+    },
+    "continue-recovery-r269/recover_original_images_r270.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "continue-recovery-r269/result.json": {
+      "bytes": 524,
+      "sha256": "ab9e34ee8dd010d13cad24106246102ee9b0562f5b296ddefbd6688c66f5ad42"
+    },
+    "continue-recovery-r269/upgrade_recovery_r268.log": {
+      "bytes": 204,
+      "sha256": "5ac1bc6de49e8c7fe2de86fa4e2086499780861ae0e9ea83e36839b6f0269550"
+    },
+    "image-framing-r272/result.json": {
+      "bytes": 1156628,
+      "sha256": "4b1b35a39fb36f34aac1f3cbae8c848c9ec11a36fb1f0353d8acc23d890ac2df"
+    },
+    "original-image-recovery-r270/result.json": {
+      "bytes": 76088,
+      "sha256": "d461f592db53badfcf9ae291ec5103aa1e49668ddc88b8d584b6f02b9cf54bc9"
+    },
+    "stop-repeated-proof-r278/failure-node3.log": {
+      "bytes": 180000,
+      "sha256": "35275520e11b027191ad7f299dcff10811119150a55abd3f557c190e2e1986b6"
+    },
+    "stop-repeated-proof-r278/failure-node47.log": {
+      "bytes": 180000,
+      "sha256": "7edc63559ed99e70f36a28775b95d19ea19eac5471b09f7e961846453a2139f7"
+    },
+    "stop-repeated-proof-r278/failure-node51.log": {
+      "bytes": 180000,
+      "sha256": "311f177090a7d03a4cb8e44de09f7f12ea0f06405b67467911cd8558fc72bd6b"
+    },
+    "stop-repeated-proof-r278/original-result-at-stop.json": {
+      "bytes": 75809,
+      "sha256": "aa8f2b8751e2326d20e8882fdac03b8a054c376047643e43b39042d01628a865"
+    },
+    "stop-repeated-proof-r278/result.json": {
+      "bytes": 373,
+      "sha256": "d6baa95867265d3b16fb61fc14ab2d53fe9d00d85b31a151be1cbe775b402930"
+    },
+    "upgrade-recovery-r268/install-pg-partdist-src.log": {
+      "bytes": 1729,
+      "sha256": "f11b3ea7b399ec7ba1755e406eeb716838d65eedf07800128cc788ac0c679a06"
+    },
+    "upgrade-recovery-r268/install-pg-raft-src.log": {
+      "bytes": 2325,
+      "sha256": "3e8013649a74e1f60abd1800366f2d04c7b4d81543666f8c05fce5ab7e2cad2e"
+    },
+    "upgrade-recovery-r268/result.json": {
+      "bytes": 1816852,
+      "sha256": "5fb0934c649a4de1c7bad5b1517eedc6e673815b17da2d85fc57ba7c081622a4"
+    },
+    "upgrade-recovery-r268/start-1.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "upgrade-recovery-r268/start-2.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "upgrade-recovery-r268/start-3.log": {
+      "bytes": 53,
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2"
+    },
+    "upgrade-recovery-r268/start-47.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "upgrade-recovery-r268/start-51.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    }
+  }
+}

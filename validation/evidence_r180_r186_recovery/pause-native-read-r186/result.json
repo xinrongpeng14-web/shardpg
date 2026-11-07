@@ -1,0 +1,8 @@
+{
+  "scope": "Pause only our repeatedly failing read-verification script before private binary repair.\nNo business write is retried or rolled back manually. Preserve all original\nresults and any read-only VACU prepared transactions for ordinary recovery.\n",
+  "script_pids": [
+    987427
+  ],
+  "at": 1793824504.9960606,
+  "first_read_failures_retained": true
+}

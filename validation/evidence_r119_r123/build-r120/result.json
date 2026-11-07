@@ -1,0 +1,32 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r120-recovery",
+      "code": 2,
+      "seconds": 4.5030646016821265
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "Makefile",
+      "src/raft_consensus.c",
+      "src/raft_local_incarnation.c",
+      "sql/pg_raft--1.0.sql",
+      "sql/handover_reconciliation.sql",
+      "sql/node_retirement.sql",
+      "include/raft_local_incarnation.h",
+      "test/test_raft_local_incarnation.py"
+    ],
+    "pg-partdist-src": [
+      "Makefile",
+      "src/wal/shard_fileset.c",
+      "src/wal/partwal_sync.c",
+      "src/replay/replica_fingerprint.c",
+      "sql/handover_reconciliation.sql",
+      "sql/node_retirement.sql",
+      "sql/pg_partdist--1.0.sql"
+    ]
+  },
+  "error": "AssertionError('pg-raft-src-r120-recovery')"
+}

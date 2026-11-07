@@ -1,0 +1,17 @@
+{
+  "scope": "Read-only local physical readiness latency and optional argument-free stack sample.\nOnly a backend opened by this script in disposable node 3 may be attached.\nThis diagnostic pauses that backend briefly; it is not a durability test.\n",
+  "queries": [
+    {
+      "sql": "SELECT partdist.pg_raft_group_local_primary_ready(102013,26233::oid,745)",
+      "at": 1793790845.2295313,
+      "rows": [
+        [
+          false
+        ]
+      ],
+      "seconds": 33.552748918533325
+    }
+  ],
+  "pid": 817529,
+  "gdb_code": 1
+}

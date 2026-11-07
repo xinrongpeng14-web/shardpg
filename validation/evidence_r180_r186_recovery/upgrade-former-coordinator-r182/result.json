@@ -1,0 +1,48 @@
+{
+  "scope": "Restore original former-coordinator delivery/metadata cleanup after independently validated terminal decision.\nC runtime stays r180; this is only the bounded original-registration dispatch SQL update. No transaction or routing rows edited.\n",
+  "runtime_c": "r180",
+  "nodes": [
+    {
+      "node": 51,
+      "at": 1793823671.0404954,
+      "before_sha256": "5b1e826ab36a7492d48819d4313b87f015d30f3a965e79009732a9f9d4d1d71d",
+      "after_sha256": "6d4953bb872f4a8b9742cee1a88722160d9ef9715fbf448ee85b5d54bf6e809c",
+      "installed": true,
+      "seconds": 0.47116947174072266
+    },
+    {
+      "node": 3,
+      "at": 1793823672.0021863,
+      "before_sha256": "5b1e826ab36a7492d48819d4313b87f015d30f3a965e79009732a9f9d4d1d71d",
+      "after_sha256": "6d4953bb872f4a8b9742cee1a88722160d9ef9715fbf448ee85b5d54bf6e809c",
+      "installed": true,
+      "seconds": 0.4649801254272461
+    },
+    {
+      "node": 47,
+      "at": 1793823672.8488393,
+      "before_sha256": "5b1e826ab36a7492d48819d4313b87f015d30f3a965e79009732a9f9d4d1d71d",
+      "after_sha256": "6d4953bb872f4a8b9742cee1a88722160d9ef9715fbf448ee85b5d54bf6e809c",
+      "installed": true,
+      "seconds": 0.4700474739074707
+    },
+    {
+      "node": 1,
+      "at": 1793823673.7374258,
+      "before_sha256": "5b1e826ab36a7492d48819d4313b87f015d30f3a965e79009732a9f9d4d1d71d",
+      "after_sha256": "6d4953bb872f4a8b9742cee1a88722160d9ef9715fbf448ee85b5d54bf6e809c",
+      "installed": true,
+      "seconds": 0.2490530014038086
+    },
+    {
+      "node": 2,
+      "at": 1793823674.2279537,
+      "before_sha256": "5b1e826ab36a7492d48819d4313b87f015d30f3a965e79009732a9f9d4d1d71d",
+      "after_sha256": "6d4953bb872f4a8b9742cee1a88722160d9ef9715fbf448ee85b5d54bf6e809c",
+      "installed": true,
+      "seconds": 0.08688044548034668
+    }
+  ],
+  "sql_sha256": "3af914ee657b22113f6b5888601edacc7ca9c4f6e8237fd759688f2778439fed",
+  "passed": true
+}

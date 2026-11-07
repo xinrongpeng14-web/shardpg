@@ -1,0 +1,146 @@
+{
+  "scope": "Actual VACU multi-shard commit/rollback; populate the source and a different target-owned shard.",
+  "commands": [
+    {
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "result": [
+        [
+          "on"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT i,get_shard_id_for_distribution_column('public.r29_witness_probe'::regclass,i::bigint) FROM generate_series(560001,560020) i",
+      "args": [],
+      "result": [
+        [
+          560001,
+          102012
+        ],
+        [
+          560002,
+          102013
+        ],
+        [
+          560003,
+          102013
+        ],
+        [
+          560004,
+          102012
+        ],
+        [
+          560005,
+          102013
+        ],
+        [
+          560006,
+          102013
+        ],
+        [
+          560007,
+          102012
+        ],
+        [
+          560008,
+          102012
+        ],
+        [
+          560009,
+          102013
+        ],
+        [
+          560010,
+          102013
+        ],
+        [
+          560011,
+          102012
+        ],
+        [
+          560012,
+          102013
+        ],
+        [
+          560013,
+          102012
+        ],
+        [
+          560014,
+          102013
+        ],
+        [
+          560015,
+          102013
+        ],
+        [
+          560016,
+          102013
+        ],
+        [
+          560017,
+          102012
+        ],
+        [
+          560018,
+          102012
+        ],
+        [
+          560019,
+          102013
+        ],
+        [
+          560020,
+          102012
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT count(*) FROM public.r29_witness_probe WHERE id=%s",
+      "args": [
+        560001
+      ],
+      "result": [
+        [
+          0
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT count(*) FROM public.r29_witness_probe WHERE id=%s",
+      "args": [
+        560002
+      ],
+      "result": [
+        [
+          0
+        ]
+      ]
+    },
+    {
+      "sql": "BEGIN",
+      "args": [],
+      "result": null
+    },
+    {
+      "sql": "INSERT INTO public.r29_witness_probe(id,payload) VALUES(%s,%s)",
+      "args": [
+        560001,
+        "r56 committed group 102012"
+      ],
+      "error": {
+        "code": "23514",
+        "message": "new row for relation \"r29_witness_probe_102012\" violates check constraint \"shardpg_onboarding_write_fence\"",
+        "detail": "Failing row contains (560001, r56 committed group 102012).",
+        "hint": null
+      }
+    }
+  ],
+  "vacu": "on",
+  "chosen": {
+    "102012": 560001,
+    "102013": 560002
+  },
+  "error": "CheckViolation('new row for relation \"r29_witness_probe_102012\" violates check constraint \"shardpg_onboarding_write_fence\"\\nDETAIL:  Failing row contains (560001, r56 committed group 102012).\\nCONTEXT:  while executing command on 127.0.0.1:18733\\n')"
+}

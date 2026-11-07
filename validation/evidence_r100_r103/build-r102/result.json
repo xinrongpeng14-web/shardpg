@@ -1,0 +1,29 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r102-schema-guards",
+      "code": 0,
+      "seconds": 0.23632001876831055
+    },
+    {
+      "label": "pg-partdist-src-r102-schema-guards",
+      "code": 0,
+      "seconds": 8.74842831492424
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [],
+    "pg-partdist-src": [
+      "src/pg_partdist.c",
+      "src/replay/shard_replay.c",
+      "src/replay/replay_schema.c",
+      "src/dtx/dtx_coordinator.c",
+      "sql/table_activation.sql",
+      "sql/replica_schema.sql",
+      "sql/pg_partdist--1.0.sql",
+      "include/replay_schema.h"
+    ]
+  },
+  "passed": true
+}

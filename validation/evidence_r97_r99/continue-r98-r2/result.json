@@ -1,0 +1,22 @@
+{
+  "scope": "Fix the r98 runtime linkage failure and resume the preserved isolated fixture.",
+  "stages": [
+    {
+      "stage": "build_r98_r2",
+      "start": 1793737148.767407,
+      "code": 0,
+      "seconds": 1.172661304473877
+    },
+    {
+      "stage": "upgrade_replay_schema_r98_r2",
+      "start": 1793737149.9408586,
+      "code": 0,
+      "seconds": 197.49715995788574
+    }
+  ],
+  "previous_outcome": {
+    "passed": true,
+    "error": null
+  },
+  "passed": true
+}

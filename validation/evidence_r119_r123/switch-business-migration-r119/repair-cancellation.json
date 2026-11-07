@@ -1,0 +1,16 @@
+{
+  "scope": "Cancel only this fixture's exact live migration runner to install its diagnosed repair.\nPreserve independently committed changes and original request IDs. No member,\noperation phase, data directory or database process is manually changed.\n",
+  "signals": [
+    {
+      "pid": 633826,
+      "signal": "SIGINT",
+      "target": "exact test psql"
+    },
+    {
+      "pid": 630190,
+      "signal": "SIGINT",
+      "target": "exact Python runner"
+    }
+  ],
+  "at": 1793756274.7049577
+}

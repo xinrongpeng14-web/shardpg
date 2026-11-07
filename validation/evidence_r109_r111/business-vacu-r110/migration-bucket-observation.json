@@ -1,0 +1,26 @@
+[
+  [
+    {
+      "minv": -2147483648,
+      "sids": [
+        102012
+      ],
+      "names": [
+        "r29_witness_probe_102012"
+      ],
+      "colocationid": 4
+    }
+  ],
+  [
+    {
+      "minv": 0,
+      "sids": [
+        102013
+      ],
+      "names": [
+        "r29_witness_probe_102013"
+      ],
+      "colocationid": 4
+    }
+  ]
+]

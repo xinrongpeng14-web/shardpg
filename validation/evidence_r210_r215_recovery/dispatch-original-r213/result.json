@@ -1,0 +1,53 @@
+{
+  "scope": "Retry public VACU delivery for the two retained former-coordinator registrations.\nNo new transaction identity, manual metadata deletion or native completion.\nThe existing dispatcher verifies original committed decisions and every endpoint\nbefore its own route/registration cleanup.\n",
+  "calls": [
+    {
+      "label": "before",
+      "sql": "SELECT dtxid,coord_gsid,phase FROM partdist.dtx_coord_tx ORDER BY dtxid",
+      "at": 1793830383.0207863,
+      "rows": [
+        [
+          122881,
+          102013,
+          "PREPARE"
+        ],
+        [
+          122882,
+          102013,
+          "PREPARE"
+        ]
+      ],
+      "seconds": 0.06505632400512695
+    },
+    {
+      "label": "dispatch",
+      "sql": "SELECT partdist.dtx_dispatch()",
+      "at": 1793830383.0863812,
+      "rows": [
+        [
+          0
+        ]
+      ],
+      "seconds": 0.2370615005493164
+    },
+    {
+      "label": "after",
+      "sql": "SELECT dtxid,coord_gsid,phase FROM partdist.dtx_coord_tx ORDER BY dtxid",
+      "at": 1793830383.3364797,
+      "rows": [
+        [
+          122881,
+          102013,
+          "PREPARE"
+        ],
+        [
+          122882,
+          102013,
+          "PREPARE"
+        ]
+      ],
+      "seconds": 0.22101044654846191
+    }
+  ],
+  "finished": true
+}

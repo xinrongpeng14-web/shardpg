@@ -1,0 +1,29 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r124-recovery",
+      "code": 0,
+      "seconds": 39.77644553221762
+    },
+    {
+      "label": "pg-partdist-src-r124-recovery",
+      "code": 2,
+      "seconds": 2.747806580737233
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c"
+    ],
+    "pg-partdist-src": [
+      "src/replay/replica_log_image.c",
+      "src/replay/replica_fingerprint.c",
+      "src/replay/replay_schema.c",
+      "sql/replica_log_image.sql",
+      "sql/pg_partdist--1.0.sql",
+      "include/replica_fingerprint.h"
+    ]
+  },
+  "error": "AssertionError('pg-partdist-src-r124-recovery')"
+}

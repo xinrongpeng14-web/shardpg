@@ -1,0 +1,30 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r131-transfer",
+      "code": 0,
+      "seconds": 61.21902800351381
+    },
+    {
+      "label": "pg-partdist-src-r131-transfer",
+      "code": 0,
+      "seconds": 0.19986761268228292
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/pg_raft.c",
+      "src/raft_consensus.c",
+      "include/pg_raft.h"
+    ],
+    "pg-partdist-src": [
+      "sql/node_admission.sql",
+      "sql/pg_partdist--1.0.sql",
+      "sql/replica_move_prepare.sql",
+      "tools/shardpgctl/shardpgctl.py",
+      "tools/shardpgctl/tests/test_shardpgctl.py"
+    ]
+  },
+  "passed": true
+}

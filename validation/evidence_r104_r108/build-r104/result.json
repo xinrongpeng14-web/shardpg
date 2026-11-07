@@ -1,0 +1,22 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r104-schema-guards",
+      "code": 0,
+      "seconds": 0.1477811662480235
+    },
+    {
+      "label": "pg-partdist-src-r104-schema-guards",
+      "code": 0,
+      "seconds": 1.8545075533911586
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [],
+    "pg-partdist-src": [
+      "src/replay/replay_schema.c"
+    ]
+  },
+  "passed": true
+}

@@ -1,0 +1,207 @@
+{
+  "3": {
+    "SELECT partdist.pg_raft_membership_status(102013)": [
+      [
+        {
+          "role": "follower",
+          "phase": "stable",
+          "source": "durable_config_journal",
+          "group_id": 102013,
+          "learners": [],
+          "generation": 102014,
+          "local_node": 3,
+          "config_term": 42,
+          "leader_node": 49,
+          "local_voter": true,
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "config_index": 106,
+          "current_term": 47,
+          "last_applied": 162,
+          "last_log_index": 162,
+          "committed_voters": [
+            3,
+            49
+          ],
+          "effective_learners": [],
+          "committed_new_voters": [],
+          "effective_new_voters": [],
+          "effective_old_voters": [
+            3,
+            49
+          ],
+          "journal_commit_index": 162,
+          "target_progress_available": false,
+          "configuration_snapshot_kind": "retained_prefix_checkpoint",
+          "configuration_snapshot_term": 42,
+          "membership_change_supported": false,
+          "configuration_snapshot_index": 106
+        }
+      ]
+    ],
+    "SELECT partdist.shard_baseline_status(local_oid),partdist.replay_mapping_status(local_oid),partdist.pg_raft_group_committed_plsn(102013) FROM partdist.shard_identity WHERE global_shard_id=102013": [
+      [
+        {
+          "state": "missing",
+          "baseline_durable": false,
+          "checkpoint_durable": null
+        },
+        {
+          "state": "missing"
+        },
+        107
+      ]
+    ],
+    "SELECT pid,application_name,wait_event_type,wait_event,left(query,150) FROM pg_stat_activity WHERE state='active'": [
+      [
+        487293,
+        "pg_raft_rpc",
+        null,
+        null,
+        "SELECT partdist.pg_raft_append_entries(47::bigint, 49, 162::bigint, 47::bigint, 162::bigint, 163::bigint, 47::bigint, 'OP_NOOP', '{\"leader_node\":49,\"l"
+      ],
+      [
+        487162,
+        "",
+        "LWLock",
+        "pg_raft_durable_log",
+        "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT"
+      ],
+      [
+        487297,
+        "",
+        null,
+        null,
+        "SELECT pid,application_name,wait_event_type,wait_event,left(query,150) FROM pg_stat_activity WHERE state='active'"
+      ]
+    ]
+  },
+  "49": {
+    "SELECT partdist.pg_raft_membership_status(102013)": [
+      [
+        {
+          "role": "leader",
+          "phase": "stable",
+          "source": "durable_config_journal",
+          "group_id": 102013,
+          "learners": [],
+          "generation": 102014,
+          "local_node": 49,
+          "config_term": 42,
+          "leader_node": 49,
+          "local_voter": true,
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "config_index": 106,
+          "current_term": 47,
+          "last_applied": 162,
+          "last_log_index": 194,
+          "committed_voters": [
+            3,
+            49
+          ],
+          "effective_learners": [],
+          "committed_new_voters": [],
+          "effective_new_voters": [],
+          "effective_old_voters": [
+            3,
+            49
+          ],
+          "journal_commit_index": 163,
+          "target_progress_available": false,
+          "configuration_snapshot_kind": "retained_prefix_checkpoint",
+          "configuration_snapshot_term": 42,
+          "membership_change_supported": false,
+          "configuration_snapshot_index": 106
+        }
+      ]
+    ],
+    "SELECT partdist.shard_baseline_status(local_oid),partdist.replay_mapping_status(local_oid),partdist.pg_raft_group_committed_plsn(102013) FROM partdist.shard_identity WHERE global_shard_id=102013": [
+      [
+        {
+          "state": "complete",
+          "end_plsn": 63,
+          "base_plsn": 60,
+          "baseline_durable": true,
+          "checkpoint_durable": 63,
+          "completed_durable_plsn": 63
+        },
+        {
+          "state": "present",
+          "fileset": [
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 0,
+              "relnum": 26233,
+              "local_db": 5,
+              "local_spc": 1663,
+              "local_relnum": 18187
+            },
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 1,
+              "relnum": 26239,
+              "local_db": 5,
+              "local_spc": 1663,
+              "local_relnum": 18193
+            },
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 2,
+              "relnum": 26237,
+              "local_db": 5,
+              "local_spc": 1663,
+              "local_relnum": 18190
+            },
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 3,
+              "relnum": 26238,
+              "local_db": 5,
+              "local_spc": 1663,
+              "local_relnum": 18191
+            }
+          ],
+          "base_plsn": 60
+        },
+        107
+      ]
+    ],
+    "SELECT pid,application_name,wait_event_type,wait_event,left(query,150) FROM pg_stat_activity WHERE state='active'": [
+      [
+        487326,
+        "",
+        null,
+        null,
+        "SELECT partdist.dtx_recover_prepared(30000)"
+      ],
+      [
+        487314,
+        "",
+        null,
+        null,
+        "SELECT pid,application_name,wait_event_type,wait_event,left(query,150) FROM pg_stat_activity WHERE state='active'"
+      ],
+      [
+        487207,
+        "",
+        null,
+        null,
+        "SELECT partdist.pg_raft_apply_committed()"
+      ],
+      [
+        486877,
+        "pg_raft_rpc",
+        null,
+        null,
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 45 249 45 249')"
+      ]
+    ]
+  }
+}

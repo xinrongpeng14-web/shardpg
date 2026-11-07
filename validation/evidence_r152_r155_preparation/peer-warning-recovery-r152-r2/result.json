@@ -1,0 +1,879 @@
+{
+  "scope": "Real legacy-warning proof: reject mismatched physical observations, then\narchive only after comparison with an authenticated, fully replayed clean voter.\nFaults affect only this disposable build. No marker, page, metadata or Raft peer\nis edited by the fixture. Automatic recovery performs the eventual archival.\n",
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT pg_reload_conf()",
+      "args": [],
+      "at": 1793795957.4772165,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.21297073364257812
+    },
+    {
+      "node": 51,
+      "sql": "SELECT pg_reload_conf()",
+      "args": [],
+      "at": 1793795958.9499092,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.25173211097717285
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793795959.2036958,
+      "rows": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [],
+            "generation": 102013,
+            "local_node": 3,
+            "config_term": 89,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 740,
+            "current_term": 104,
+            "last_applied": 836,
+            "last_log_index": 836,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 836,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 89,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 740
+          }
+        ]
+      ],
+      "seconds": 1.5882604122161865
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793795960.793029,
+      "rows": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [],
+            "generation": 102013,
+            "local_node": 3,
+            "config_term": 89,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 740,
+            "current_term": 104,
+            "last_applied": 836,
+            "last_log_index": 836,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 836,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 89,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 740
+          }
+        ]
+      ],
+      "seconds": 1.6605045795440674
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793795962.4558005,
+      "rows": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [],
+            "generation": 102013,
+            "local_node": 51,
+            "config_term": 89,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 740,
+            "current_term": 104,
+            "last_applied": 836,
+            "last_log_index": 836,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 836,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 89,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 740
+          }
+        ]
+      ],
+      "seconds": 0.7623188495635986
+    },
+    {
+      "node": 3,
+      "sql": "SET shardpg.test_replica_observation_fault=%s",
+      "args": [
+        "2"
+      ],
+      "at": 1793795963.5511925,
+      "rows": null,
+      "seconds": 0.13147664070129395
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning_from_peer(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793795963.6863873,
+      "error": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout",
+        "detail": null
+      },
+      "seconds": 21.824403762817383
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning_from_peer(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793795988.5507293,
+      "error": {
+        "code": "XX001",
+        "message": "test-only replica observation mismatch at stage 2",
+        "detail": null
+      },
+      "seconds": 22.75527286529541
+    },
+    {
+      "node": 3,
+      "sql": "SET shardpg.test_replica_observation_fault=%s",
+      "args": [
+        "3"
+      ],
+      "at": 1793796011.7084763,
+      "rows": null,
+      "seconds": 0.02298116683959961
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning_from_peer(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793796011.7404766,
+      "error": {
+        "code": "XX001",
+        "message": "test-only replica observation mismatch at stage 3",
+        "detail": null
+      },
+      "seconds": 14.058863401412964
+    },
+    {
+      "node": 3,
+      "sql": "SET shardpg.test_replica_observation_fault=%s",
+      "args": [
+        "0"
+      ],
+      "at": 1793796026.2709317,
+      "rows": null,
+      "seconds": 0.17641615867614746
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning_from_peer(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793796026.4614704,
+      "error": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout",
+        "detail": null
+      },
+      "seconds": 27.30298686027527
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning_from_peer(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793796056.9833264,
+      "error": {
+        "code": "55000",
+        "message": "voter 51 physical comparison unavailable: ERROR:  test-only replica observation mismatch at stage 1\n",
+        "detail": null
+      },
+      "seconds": 38.7677276134491
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793796095.963188,
+      "rows": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 51,
+            "config_term": 81,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 931,
+            "current_term": 104,
+            "last_applied": 1025,
+            "last_log_index": 1025,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 1025,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 81,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 931
+          }
+        ]
+      ],
+      "seconds": 2.0863869190216064
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793796098.2009008,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: voting replica 51 is not physically ready: target 51 committed-prefix acknowledgement failed (55P03): canceling statement due to lock timeout",
+        "detail": "target 51 committed-prefix acknowledgement failed (55P03): canceling statement due to lock timeout"
+      },
+      "seconds": 77.27413630485535
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793796180.7465093,
+      "rows": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "state": "voting_replicas_verified",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 3,
+            "config_term": 81,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 931,
+            "current_term": 104,
+            "last_applied": 1025,
+            "physical_plsn": 775,
+            "last_log_index": 1025,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 1025,
+            "verified_commit_index": 1025,
+            "source_cleanup_allowed": false,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 81,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 931
+          }
+        ]
+      ],
+      "seconds": 65.71825313568115
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_group_transfer_leader(%s,%s,90000)",
+      "args": [
+        102013,
+        51
+      ],
+      "at": 1793796246.4764483,
+      "rows": [
+        [
+          "transferred: \u7ec4 102013 \u4ea4\u7ed9\u8282\u70b9 51\uff08\u65e5\u5fd7\u8ffd\u5e73\u5230 1025\uff0c\u7528\u65f6 2788 ms\uff09"
+        ]
+      ],
+      "seconds": 2.829066753387451
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793796249.4605627,
+      "rows": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 51,
+            "config_term": 81,
+            "leader_node": 51,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 931,
+            "current_term": 105,
+            "last_applied": 1025,
+            "last_log_index": 1025,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 1025,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 81,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 931
+          }
+        ]
+      ],
+      "seconds": 1.75864577293396
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793796251.2359035,
+      "rows": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 3,
+            "config_term": 81,
+            "leader_node": 51,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 931,
+            "current_term": 105,
+            "last_applied": 1025,
+            "last_log_index": 1025,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 1025,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 81,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 931
+          }
+        ]
+      ],
+      "seconds": 1.2301030158996582
+    },
+    {
+      "node": 51,
+      "sql": "SET shardpg.test_replica_observation_fault=%s",
+      "args": [
+        "1"
+      ],
+      "at": 1793796252.9929907,
+      "rows": null,
+      "seconds": 0.03905916213989258
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning_from_peer(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793796253.1955729,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: local leader recovery is incomplete",
+        "detail": null
+      },
+      "seconds": 33.10450577735901
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning_from_peer(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793796289.51883,
+      "error": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout",
+        "detail": null
+      },
+      "seconds": 41.50967526435852
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning_from_peer(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793796334.305613,
+      "error": {
+        "code": "XX001",
+        "message": "test-only replica observation mismatch at stage 1",
+        "detail": null
+      },
+      "seconds": 35.16285014152527
+    },
+    {
+      "node": 51,
+      "sql": "SET shardpg.test_replica_observation_fault=%s",
+      "args": [
+        "2"
+      ],
+      "at": 1793796370.7887416,
+      "rows": null,
+      "seconds": 0.15739941596984863
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning_from_peer(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793796370.9494784,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: local leader recovery is incomplete",
+        "detail": null
+      },
+      "seconds": 23.286110401153564
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning_from_peer(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793796397.2607276,
+      "error": {
+        "code": "XX001",
+        "message": "test-only replica observation mismatch at stage 2",
+        "detail": null
+      },
+      "seconds": 47.27874445915222
+    },
+    {
+      "node": 51,
+      "sql": "SET shardpg.test_replica_observation_fault=%s",
+      "args": [
+        "3"
+      ],
+      "at": 1793796445.2464783,
+      "rows": null,
+      "seconds": 0.02211165428161621
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning_from_peer(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793796445.2844257,
+      "error": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout",
+        "detail": null
+      },
+      "seconds": 49.650330781936646
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning_from_peer(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793796498.2094848,
+      "error": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout",
+        "detail": null
+      },
+      "seconds": 32.831217765808105
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning_from_peer(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793796534.2583892,
+      "error": {
+        "code": "XX001",
+        "message": "test-only replica observation mismatch at stage 3",
+        "detail": null
+      },
+      "seconds": 40.29546284675598
+    },
+    {
+      "node": 51,
+      "sql": "SET shardpg.test_replica_observation_fault=%s",
+      "args": [
+        "0"
+      ],
+      "at": 1793796575.1897018,
+      "rows": null,
+      "seconds": 0.0342252254486084
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning_from_peer(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793796575.238598,
+      "error": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout",
+        "detail": null
+      },
+      "seconds": 47.49234867095947
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning_from_peer(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793796626.016827,
+      "error": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout",
+        "detail": null
+      },
+      "seconds": 36.69378995895386
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning_from_peer(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793796665.7955298,
+      "error": {
+        "code": "55000",
+        "message": "voter 3 physical comparison unavailable: ERROR:  test-only replica observation mismatch at stage 1\n",
+        "detail": null
+      },
+      "seconds": 86.44495010375977
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pg_reload_conf()",
+      "args": [],
+      "at": 1793796752.4614043,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.05122542381286621
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('shardpg.test_replica_observation_fault')",
+      "args": [],
+      "at": 1793796752.7052648,
+      "rows": [
+        [
+          "0"
+        ]
+      ],
+      "seconds": 0.2531929016113281
+    },
+    {
+      "node": 51,
+      "sql": "SELECT pg_reload_conf()",
+      "args": [],
+      "at": 1793796753.013106,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.20786595344543457
+    },
+    {
+      "node": 51,
+      "sql": "SELECT current_setting('shardpg.test_replica_observation_fault')",
+      "args": [],
+      "at": 1793796753.2291124,
+      "rows": [
+        [
+          "0"
+        ]
+      ],
+      "seconds": 0.027652263641357422
+    }
+  ],
+  "original": {
+    "3:102012": {
+      "node": 3,
+      "group": 102012,
+      "oid": 26300,
+      "warning": "2026-11-04 07:11:57.220198+00|\u590d\u5236\u6302\u94a9\u5931\u8d25\uff1a\u672c\u4e8b\u52a1\u5df2\u4e2d\u6b62\uff0c\u4f46 leader \u4fa7\u7684\u7269\u7406\u622a\u65ad\u4e0d\u968f\u56de\u6eda\u64a4\u9500\uff0c\u526f\u672c\u53ef\u80fd\u5df2\u5206\u53c9\uff08\u00a713 \u7ea6\u675f 13\uff09",
+      "sha256": "fdbe84c24cefc6872bc044cf285e603f0f95fe130e44449541fa6cd949b04cdf"
+    },
+    "51:102013": {
+      "node": 51,
+      "group": 102013,
+      "oid": 18496,
+      "warning": "2026-11-04 07:11:57.992203+00|\u590d\u5236\u6302\u94a9\u5931\u8d25\uff1a\u672c\u4e8b\u52a1\u5df2\u4e2d\u6b62\uff0c\u4f46 leader \u4fa7\u7684\u7269\u7406\u622a\u65ad\u4e0d\u968f\u56de\u6eda\u64a4\u9500\uff0c\u526f\u672c\u53ef\u80fd\u5df2\u5206\u53c9\uff08\u00a713 \u7ea6\u675f 13\uff09",
+      "sha256": "de16adcc0818e456580600a020d3cd88593bb6f0d4593e8bfeb7a03aa95304cd"
+    }
+  },
+  "proofs": {},
+  "negative": [
+    {
+      "group": 102012,
+      "node": 3,
+      "local_fault": 1,
+      "peer_fault": 1,
+      "code": "XX001",
+      "original_warning_retained": true
+    },
+    {
+      "group": 102012,
+      "node": 3,
+      "local_fault": 2,
+      "peer_fault": 1,
+      "code": "XX001",
+      "original_warning_retained": true
+    },
+    {
+      "group": 102012,
+      "node": 3,
+      "local_fault": 3,
+      "peer_fault": 1,
+      "code": "XX001",
+      "original_warning_retained": true
+    },
+    {
+      "group": 102012,
+      "node": 3,
+      "local_fault": 0,
+      "peer_fault": 1,
+      "code": "55000",
+      "original_warning_retained": true
+    },
+    {
+      "group": 102013,
+      "node": 51,
+      "local_fault": 1,
+      "peer_fault": 1,
+      "code": "XX001",
+      "original_warning_retained": true
+    },
+    {
+      "group": 102013,
+      "node": 51,
+      "local_fault": 2,
+      "peer_fault": 1,
+      "code": "XX001",
+      "original_warning_retained": true
+    },
+    {
+      "group": 102013,
+      "node": 51,
+      "local_fault": 3,
+      "peer_fault": 1,
+      "code": "XX001",
+      "original_warning_retained": true
+    },
+    {
+      "group": 102013,
+      "node": 51,
+      "local_fault": 0,
+      "peer_fault": 1,
+      "code": "55000",
+      "original_warning_retained": true
+    }
+  ],
+  "fixture_retry_of": "peer-warning-recovery-r152",
+  "transient_checks": [
+    {
+      "group": 102012,
+      "stage": 2,
+      "code": "55P03",
+      "message": "canceling statement due to lock timeout\nCONTEXT:  SQL statement \"SELECT partdist.handover_peer_observation($1)::text\"\n"
+    },
+    {
+      "group": 102012,
+      "stage": 0,
+      "code": "55P03",
+      "message": "canceling statement due to lock timeout\nCONTEXT:  SQL statement \"SELECT partdist.handover_peer_observation($1)::text\"\n"
+    },
+    {
+      "group": 102013,
+      "stage": 1,
+      "code": "55000",
+      "message": "pg_raft: local leader recovery is incomplete\nCONTEXT:  SQL statement \"SELECT partdist.pg_raft_group_local_recovery_status($1)\"\nSQL statement \"SELECT partdist.handover_peer_observation($1)::text\"\n"
+    },
+    {
+      "group": 102013,
+      "stage": 1,
+      "code": "55P03",
+      "message": "canceling statement due to lock timeout\nCONTEXT:  SQL statement \"SELECT partdist.handover_peer_observation($1)::text\"\n"
+    },
+    {
+      "group": 102013,
+      "stage": 2,
+      "code": "55000",
+      "message": "pg_raft: local leader recovery is incomplete\nCONTEXT:  SQL statement \"SELECT partdist.pg_raft_group_local_recovery_status($1)\"\nSQL statement \"SELECT partdist.handover_peer_observation($1)::text\"\n"
+    },
+    {
+      "group": 102013,
+      "stage": 3,
+      "code": "55P03",
+      "message": "canceling statement due to lock timeout\nCONTEXT:  SQL statement \"SELECT partdist.handover_peer_observation($1)::text\"\n"
+    },
+    {
+      "group": 102013,
+      "stage": 3,
+      "code": "55P03",
+      "message": "canceling statement due to lock timeout\nCONTEXT:  SQL statement \"SELECT partdist.handover_peer_observation($1)::text\"\n"
+    },
+    {
+      "group": 102013,
+      "stage": 0,
+      "code": "55P03",
+      "message": "canceling statement due to lock timeout\nCONTEXT:  SQL statement \"SELECT partdist.handover_peer_observation($1)::text\"\n"
+    },
+    {
+      "group": 102013,
+      "stage": 0,
+      "code": "55P03",
+      "message": "canceling statement due to lock timeout\nCONTEXT:  SQL statement \"SELECT partdist.handover_peer_observation($1)::text\"\n"
+    }
+  ],
+  "faults_cleared": true,
+  "remaining": [
+    "3:102012",
+    "51:102013"
+  ],
+  "error": "AssertionError('background peer proof did not complete; original evidence preserved')"
+}

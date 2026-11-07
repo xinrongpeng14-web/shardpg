@@ -1,0 +1,119 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "Original VACU negative votes and automatic Raft ABORT, old retired coordinator forwarding, real two-worker rollback, read-only unknown outcome, all original failures and continuation evidence",
+  "redacted": [],
+  "files": {
+    "business-replica-verify-r132/result.json": {
+      "sha256": "45af80c27855509b1f080387e0ad1ae254449b98fb5d98a589c383a0878937d0",
+      "bytes": 11793
+    },
+    "business-vacu-r129-resume-r132/node1.log": {
+      "sha256": "6cac5c5d80cf85489d923509bad726665e51c6076b34586b47b1c73b739c9b22",
+      "bytes": 180000
+    },
+    "business-vacu-r129-resume-r132/node3.log": {
+      "sha256": "ba9ac7e6183ef582eea33013291f41ba3732f99c9d229ddd11c2f6757180d7ae",
+      "bytes": 180000
+    },
+    "business-vacu-r129-resume-r132/result.json": {
+      "sha256": "5fc6268d97914d1a041aded1ab6003d758c40bd35e9b82f75c2b6cda31efea66",
+      "bytes": 4399
+    },
+    "business-vacu-r129-resume-r132/node51.log": {
+      "sha256": "9129060dfe6056a30297267f3ca0341198d0b2f47203001b8e006b9b4fb04d4f",
+      "bytes": 180000
+    },
+    "business-vacu-r129-resume2-r132/node1.log": {
+      "sha256": "78e13c917686c84769f0a63119871829653fa620d5218501446919520d1d2202",
+      "bytes": 180000
+    },
+    "business-vacu-r129-resume2-r132/node3.log": {
+      "sha256": "9d3aaff3e34570a53f4c527938be5919c1f82c1f5bcbeffd63dd05068c75fd34",
+      "bytes": 180000
+    },
+    "business-vacu-r129-resume2-r132/result.json": {
+      "sha256": "df6daaa5b60a09137578c4c36809691e789912cf6891cacc043c74ab5dbe49c7",
+      "bytes": 125371
+    },
+    "business-vacu-r129-resume2-r132/node51.log": {
+      "sha256": "d2d620ecbe7f14da00634795e0348d58342098c78921812ca0b322f333615f6f",
+      "bytes": 180000
+    },
+    "business-vacu-r129-resume3-r133/node1.log": {
+      "sha256": "cef4e169f4d79406897cd78daaacd4d6531307bcd5737625bf806c65da6b3fa1",
+      "bytes": 180000
+    },
+    "business-vacu-r129-resume3-r133/node3.log": {
+      "sha256": "79249b8af03a01cfa2ed5fb2df629fe15062ef6e3e590ba98fcefac9f0329ca5",
+      "bytes": 180000
+    },
+    "business-vacu-r129-resume3-r133/result.json": {
+      "sha256": "e9b3eb1902e7cef63ca835719d477e5e64f48496de75943d4a932c518b7423e4",
+      "bytes": 40640
+    },
+    "business-vacu-r129-resume3-r133/node51.log": {
+      "sha256": "f7b52f960cd694e9ac9c4e7d43fa08187ae3a49a7ff621f3361c47079431aeed",
+      "bytes": 180000
+    },
+    "historical-coordinator-r133/result.json": {
+      "sha256": "b95b1c26d5bd0897bcbf2d58e10039b1f662546aa678f3b0b9509c03f1903305",
+      "bytes": 7467
+    },
+    "historical-coordinator-recovery-r133/node1.log": {
+      "sha256": "615ff049ff0fdfe528d14dd197ebf658e8eee2942cea9644fc5ab85f3215226c",
+      "bytes": 180000
+    },
+    "historical-coordinator-recovery-r133/node3.log": {
+      "sha256": "2bd70b477c422e82dff477218d11bed546c6e801f601d57fb76b2e752529df70",
+      "bytes": 180000
+    },
+    "historical-coordinator-recovery-r133/node2.log": {
+      "sha256": "f505fe457a928f0b01544cd5bd4e33917e86cb9150ed7513d6a17963f44adc6f",
+      "bytes": 180000
+    },
+    "historical-coordinator-recovery-r133/result.json": {
+      "sha256": "d233ca7f726b7c89efcd8f31ff9bd050223964193e68ed7e4335f590af63c067",
+      "bytes": 23429
+    },
+    "historical-coordinator-recovery-r133/node51.log": {
+      "sha256": "5beb101716239843c66432c5ee74923f94f6aa6eb5b556a9180480baee697026",
+      "bytes": 180000
+    },
+    "historical-coordinator-recovery-r133-r2/node1.log": {
+      "sha256": "94aa421e41f097c36dc16969b19b995846c5e053bf9c74c67d775c242db211a1",
+      "bytes": 180000
+    },
+    "historical-coordinator-recovery-r133-r2/node3.log": {
+      "sha256": "d3b06177a7298dfc18666c06989cbe146061d9b7ca2a83c2c1f7edcacfe1d40c",
+      "bytes": 180000
+    },
+    "historical-coordinator-recovery-r133-r2/node2.log": {
+      "sha256": "6d133d154d618ca02703b8ffbfff526feeeaf10110e32a19bb3ddf5096849c8a",
+      "bytes": 180000
+    },
+    "historical-coordinator-recovery-r133-r2/result.json": {
+      "sha256": "638561238bac0c3450dbfd2c5a9a8532bdc0c1766f3ae7c2105f1bf69c30e62a",
+      "bytes": 43777
+    },
+    "historical-coordinator-recovery-r133-r2/node51.log": {
+      "sha256": "e068f5d738a59510d34e646fc92d019456dfa9d40bdceb54aba014fb0dae9280",
+      "bytes": 180000
+    },
+    "rejected-transaction-r132/node1.log": {
+      "sha256": "f885ee12ad03e813cc8ae02619c96219c2d5e22a2337e4519b0fcc75305b9ff2",
+      "bytes": 180000
+    },
+    "rejected-transaction-r132/node3.log": {
+      "sha256": "8131dc8a1692c189aa29c9f791c7e5ca3152be3554ebd9f13a9253e272030298",
+      "bytes": 180000
+    },
+    "rejected-transaction-r132/result.json": {
+      "sha256": "36499ea2cfc5d150c50b785484c793a6d3ea046aad1b797cc19f4cda82779cba",
+      "bytes": 53163
+    },
+    "rejected-transaction-r132/node51.log": {
+      "sha256": "fdc6472dde918db54bdde20ff28f873870537c31180d2003cc1d34b7bc62250f",
+      "bytes": 180000
+    }
+  }
+}

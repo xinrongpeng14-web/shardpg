@@ -1,0 +1,244 @@
+{
+  "scope": "Actual CLI addition and guarded removal on prepared nondefault node57.\nReuse its immutable preexisting node identity; do not fabricate registrations,\nchange peers, alter votes or delete replicas/files. Every command is recorded.\n",
+  "calls": [
+    {
+      "node": 57,
+      "sql": "SELECT partdist.pg_raft_node_identity_status()",
+      "args": [],
+      "at": 1793783291.263719,
+      "result": [
+        [
+          {
+            "state": "active",
+            "genesis": [
+              {
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "system_identifier": "7703647012090128673"
+              },
+              {
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "system_identifier": "7703647070037064057"
+              },
+              {
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "system_identifier": "7703647113010010516"
+              }
+            ],
+            "node_id": 57,
+            "incarnation": "fea4aa25-dee0-4ea3-83d1-25b546cf4126",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703796048602213863"
+          }
+        ]
+      ],
+      "seconds": 1.2726917266845703
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.pg_raft_membership_status(0)",
+      "args": [],
+      "at": 1793783292.537478,
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 0,
+            "learners": [],
+            "generation": 1,
+            "local_node": 1,
+            "config_term": 343,
+            "leader_node": 1,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 671,
+            "current_term": 353,
+            "last_applied": 678,
+            "last_log_index": 678,
+            "committed_voters": [
+              1,
+              2,
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              1,
+              2,
+              3,
+              51
+            ],
+            "journal_commit_index": 678,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 343,
+            "membership_change_supported": true,
+            "configuration_snapshot_index": 671
+          }
+        ]
+      ],
+      "seconds": 0.9192676544189453
+    },
+    {
+      "node": 1,
+      "sql": "SELECT count(*) FROM partdist.node_map WHERE node_id=57",
+      "args": [],
+      "at": 1793783293.460087,
+      "result": [
+        [
+          0
+        ]
+      ],
+      "seconds": 0.5025382041931152
+    },
+    {
+      "node": 57,
+      "sql": "SELECT partdist.node_retirement_storage_status()",
+      "args": [],
+      "at": 1793783293.9639904,
+      "result": [
+        [
+          {
+            "idle": true,
+            "repair": "Resume original migration/cleanup requests, resolve pending transactions, and retain retired history. Do not delete files or manufacture receipts.",
+            "node_id": 57,
+            "blockers": [],
+            "history_retained": true
+          }
+        ]
+      ],
+      "seconds": 2.057659864425659
+    }
+  ],
+  "commands": [
+    {
+      "label": "add-precheck",
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "--connect-timeout",
+        "20",
+        "add-node",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18757",
+        "--node-name",
+        "edge57",
+        "--check"
+      ],
+      "at": 1793783296.03667,
+      "seconds": 56.17843198776245,
+      "code": 0
+    },
+    {
+      "label": "add",
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "--connect-timeout",
+        "20",
+        "add-node",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18757",
+        "--node-name",
+        "edge57"
+      ],
+      "at": 1793783352.2294548,
+      "seconds": 227.95502924919128,
+      "code": 1
+    }
+  ],
+  "installed": [],
+  "identity_before": {
+    "state": "active",
+    "genesis": [
+      {
+        "node_id": 1,
+        "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+        "system_identifier": "7703647012090128673"
+      },
+      {
+        "node_id": 2,
+        "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+        "system_identifier": "7703647070037064057"
+      },
+      {
+        "node_id": 3,
+        "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+        "system_identifier": "7703647113010010516"
+      }
+    ],
+    "node_id": 57,
+    "incarnation": "fea4aa25-dee0-4ea3-83d1-25b546cf4126",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "system_identifier": "7703796048602213863"
+  },
+  "control_before": {
+    "role": "leader",
+    "phase": "stable",
+    "source": "durable_config_journal",
+    "group_id": 0,
+    "learners": [],
+    "generation": 1,
+    "local_node": 1,
+    "config_term": 343,
+    "leader_node": 1,
+    "local_voter": true,
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "config_index": 671,
+    "current_term": 353,
+    "last_applied": 678,
+    "last_log_index": 678,
+    "committed_voters": [
+      1,
+      2,
+      3,
+      51
+    ],
+    "effective_learners": [],
+    "committed_new_voters": [],
+    "effective_new_voters": [],
+    "effective_old_voters": [
+      1,
+      2,
+      3,
+      51
+    ],
+    "journal_commit_index": 678,
+    "target_progress_available": false,
+    "configuration_snapshot_kind": "retained_prefix_checkpoint",
+    "configuration_snapshot_term": 343,
+    "membership_change_supported": true,
+    "configuration_snapshot_index": 671
+  },
+  "error": "AssertionError(('add', 1))"
+}

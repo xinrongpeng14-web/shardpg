@@ -1,0 +1,559 @@
+{
+  "scope": "Actual data learner activation and automatic restart recovery; voting/route/source cleanup stay unchanged.",
+  "calls": [
+    {
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "state": "staging",
+            "status": "present",
+            "node_id": 3,
+            "group_id": 102012,
+            "sequence": 5,
+            "request_id": "1f13642d-4939-4137-8236-6a084f3808bf",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102013,
+            "local_incarnation": 1,
+            "system_identifier": "7703647113010010516",
+            "authorization_term": 7,
+            "authorization_index": 11,
+            "authorization_group_id": 102012
+          }
+        ]
+      ],
+      "seconds": 0.0499790757894516
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_admit_learner(%s,%s,%s::uuid)",
+      "args": [
+        102012,
+        2,
+        "1f13642d-4939-4137-8236-6a084f3808bf"
+      ],
+      "error": {
+        "code": "25001",
+        "message": "pg_raft: learner admission requires standalone autocommit",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.06724587734788656
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_admit_learner(%s,%s,%s::uuid)",
+      "args": [
+        102012,
+        2,
+        "1f13642d-4939-4137-8236-6a084f3808bf"
+      ],
+      "result": [
+        [
+          {
+            "state": "learner_admitted",
+            "group_id": 102012,
+            "local_oid": 26300,
+            "already_admitted": false,
+            "admission_commit_index": 58,
+            "source_cleanup_allowed": false,
+            "admission_physical_plsn": 41,
+            "voting_granted_by_this_operation": false
+          }
+        ]
+      ],
+      "seconds": 9.057311164215207
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_admit_learner(%s,%s,%s::uuid)",
+      "args": [
+        102012,
+        2,
+        "1f13642d-4939-4137-8236-6a084f3808bf"
+      ],
+      "result": [
+        [
+          {
+            "state": "learner_admitted",
+            "group_id": 102012,
+            "local_oid": 26300,
+            "already_admitted": true,
+            "admission_commit_index": 58,
+            "source_cleanup_allowed": false,
+            "admission_physical_plsn": 41,
+            "voting_granted_by_this_operation": false
+          }
+        ]
+      ],
+      "seconds": 0.2322699362412095
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "state": "active",
+            "status": "present",
+            "node_id": 3,
+            "group_id": 102012,
+            "sequence": 6,
+            "request_id": "e039ca1f-524c-098c-a790-1d0ade909ddf",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102013,
+            "local_incarnation": 1,
+            "system_identifier": "7703647113010010516",
+            "authorization_term": 7,
+            "authorization_index": 11,
+            "authorization_group_id": 102012
+          }
+        ]
+      ],
+      "seconds": 0.046067328192293644
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [
+              3
+            ],
+            "generation": 102013,
+            "local_node": 3,
+            "config_term": 7,
+            "leader_node": 0,
+            "local_voter": false,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 11,
+            "current_term": 16,
+            "last_applied": 58,
+            "last_log_index": 58,
+            "committed_voters": [
+              2
+            ],
+            "effective_learners": [
+              3
+            ],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              2
+            ],
+            "journal_commit_index": 58,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 7,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 11
+          }
+        ]
+      ],
+      "seconds": 0.5055554294958711
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_admit_learner(%s,%s,%s::uuid)",
+      "args": [
+        102012,
+        2,
+        "d3848f9d-be54-4075-b734-477d8985746d"
+      ],
+      "error": {
+        "code": "22023",
+        "message": "pg_raft: learner admission belongs to a different source or invitation",
+        "detail": null,
+        "hint": "Retry the original source and invitation UUID; do not reinitialize this replica."
+      },
+      "seconds": 0.32118386402726173
+    },
+    {
+      "sql": "SELECT count(*) FROM pg_prepared_xacts",
+      "args": [],
+      "result": [
+        [
+          0
+        ]
+      ],
+      "seconds": 0.15391812473535538
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [
+              3
+            ],
+            "generation": 102013,
+            "local_node": 3,
+            "config_term": 7,
+            "leader_node": 0,
+            "local_voter": false,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 11,
+            "current_term": 16,
+            "last_applied": 58,
+            "last_log_index": 58,
+            "committed_voters": [
+              2
+            ],
+            "effective_learners": [
+              3
+            ],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              2
+            ],
+            "journal_commit_index": 58,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 7,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 11
+          }
+        ]
+      ],
+      "seconds": 14.483774489723146
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_admit_learner(%s,%s,%s::uuid)",
+      "args": [
+        102012,
+        2,
+        "1f13642d-4939-4137-8236-6a084f3808bf"
+      ],
+      "result": [
+        [
+          {
+            "state": "learner_admitted",
+            "group_id": 102012,
+            "local_oid": 26300,
+            "already_admitted": true,
+            "admission_commit_index": 58,
+            "source_cleanup_allowed": false,
+            "admission_physical_plsn": 41,
+            "voting_granted_by_this_operation": false
+          }
+        ]
+      ],
+      "seconds": 0.42749185767024755
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "state": "active",
+            "status": "present",
+            "node_id": 3,
+            "group_id": 102012,
+            "sequence": 6,
+            "request_id": "e039ca1f-524c-098c-a790-1d0ade909ddf",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102013,
+            "local_incarnation": 1,
+            "system_identifier": "7703647113010010516",
+            "authorization_term": 7,
+            "authorization_index": 11,
+            "authorization_group_id": 102012
+          }
+        ]
+      ],
+      "seconds": 0.501891584135592
+    },
+    {
+      "sql": "SELECT conname FROM pg_constraint WHERE conrelid=%s AND conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence') ORDER BY conname",
+      "args": [
+        26300
+      ],
+      "result": [
+        [
+          "shardpg_learner_write_fence"
+        ],
+        [
+          "shardpg_onboarding_write_fence"
+        ]
+      ],
+      "seconds": 1.1399998227134347
+    },
+    {
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.2726413123309612
+    }
+  ],
+  "previous_failure": {
+    "scope": "Actual data learner activation and automatic restart recovery; voting/route/source cleanup stay unchanged.",
+    "calls": [
+      {
+        "sql": "SELECT partdist.pg_raft_local_incarnation_status(%s)",
+        "args": [
+          102012
+        ],
+        "result": [
+          [
+            {
+              "state": "staging",
+              "status": "present",
+              "node_id": 3,
+              "group_id": 102012,
+              "sequence": 5,
+              "request_id": "1f13642d-4939-4137-8236-6a084f3808bf",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "group_generation": 102013,
+              "local_incarnation": 1,
+              "system_identifier": "7703647113010010516",
+              "authorization_term": 7,
+              "authorization_index": 11,
+              "authorization_group_id": 102012
+            }
+          ]
+        ],
+        "seconds": 0.040688554756343365
+      },
+      {
+        "sql": "SELECT partdist.pg_raft_group_admit_learner(%s,%s,%s::uuid)",
+        "args": [
+          102012,
+          2,
+          "1f13642d-4939-4137-8236-6a084f3808bf"
+        ],
+        "error": {
+          "code": "25001",
+          "message": "pg_raft: learner admission requires standalone autocommit",
+          "detail": null,
+          "hint": null
+        },
+        "seconds": 0.019908848218619823
+      },
+      {
+        "sql": "SELECT partdist.pg_raft_group_admit_learner(%s,%s,%s::uuid)",
+        "args": [
+          102012,
+          2,
+          "1f13642d-4939-4137-8236-6a084f3808bf"
+        ],
+        "error": {
+          "code": "55P03",
+          "message": "pg_raft: learner activation outcome is unknown: Resource temporarily unavailable",
+          "detail": null,
+          "hint": "Retry the same invitation; retain the admission receipt, term/vote history and RDL."
+        },
+        "seconds": 15.689064120873809
+      }
+    ],
+    "before": {
+      "102011": {
+        "oid": 26215,
+        "filenode": 26215,
+        "data": [
+          0,
+          "d751713988987e9331980363e24189ce"
+        ]
+      },
+      "102013": {
+        "oid": 26233,
+        "filenode": 26233,
+        "data": [
+          0,
+          "d751713988987e9331980363e24189ce"
+        ]
+      }
+    },
+    "error": "LockNotAvailable('pg_raft: learner activation outcome is unknown: Resource temporarily unavailable\\nHINT:  Retry the same invitation; retain the admission receipt, term/vote history and RDL.\\n')"
+  },
+  "before": {
+    "102011": {
+      "oid": 26215,
+      "filenode": 26215,
+      "data": [
+        0,
+        "d751713988987e9331980363e24189ce"
+      ]
+    },
+    "102013": {
+      "oid": 26233,
+      "filenode": 26233,
+      "data": [
+        0,
+        "d751713988987e9331980363e24189ce"
+      ]
+    }
+  },
+  "first": {
+    "state": "learner_admitted",
+    "group_id": 102012,
+    "local_oid": 26300,
+    "already_admitted": false,
+    "admission_commit_index": 58,
+    "source_cleanup_allowed": false,
+    "admission_physical_plsn": 41,
+    "voting_granted_by_this_operation": false
+  },
+  "repeat": {
+    "state": "learner_admitted",
+    "group_id": 102012,
+    "local_oid": 26300,
+    "already_admitted": true,
+    "admission_commit_index": 58,
+    "source_cleanup_allowed": false,
+    "admission_physical_plsn": 41,
+    "voting_granted_by_this_operation": false
+  },
+  "identity": {
+    "state": "active",
+    "status": "present",
+    "node_id": 3,
+    "group_id": 102012,
+    "sequence": 6,
+    "request_id": "e039ca1f-524c-098c-a790-1d0ade909ddf",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "group_generation": 102013,
+    "local_incarnation": 1,
+    "system_identifier": "7703647113010010516",
+    "authorization_term": 7,
+    "authorization_index": 11,
+    "authorization_group_id": 102012
+  },
+  "membership": {
+    "role": "follower",
+    "phase": "stable",
+    "source": "durable_config_journal",
+    "group_id": 102012,
+    "learners": [
+      3
+    ],
+    "generation": 102013,
+    "local_node": 3,
+    "config_term": 7,
+    "leader_node": 0,
+    "local_voter": false,
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "config_index": 11,
+    "current_term": 16,
+    "last_applied": 58,
+    "last_log_index": 58,
+    "committed_voters": [
+      2
+    ],
+    "effective_learners": [
+      3
+    ],
+    "committed_new_voters": [],
+    "effective_new_voters": [],
+    "effective_old_voters": [
+      2
+    ],
+    "journal_commit_index": 58,
+    "target_progress_available": false,
+    "configuration_snapshot_kind": "retained_prefix_checkpoint",
+    "configuration_snapshot_term": 7,
+    "membership_change_supported": false,
+    "configuration_snapshot_index": 11
+  },
+  "receipt_hash": "d767ea68f2551e7b0b619cab7d3300d598db98a2397d6aa49b69cc22d162bd05",
+  "automatic_restart_membership": {
+    "role": "follower",
+    "phase": "stable",
+    "source": "durable_config_journal",
+    "group_id": 102012,
+    "learners": [
+      3
+    ],
+    "generation": 102013,
+    "local_node": 3,
+    "config_term": 7,
+    "leader_node": 0,
+    "local_voter": false,
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "config_index": 11,
+    "current_term": 16,
+    "last_applied": 58,
+    "last_log_index": 58,
+    "committed_voters": [
+      2
+    ],
+    "effective_learners": [
+      3
+    ],
+    "committed_new_voters": [],
+    "effective_new_voters": [],
+    "effective_old_voters": [
+      2
+    ],
+    "journal_commit_index": 58,
+    "target_progress_available": false,
+    "configuration_snapshot_kind": "retained_prefix_checkpoint",
+    "configuration_snapshot_term": 7,
+    "membership_change_supported": false,
+    "configuration_snapshot_index": 11
+  },
+  "after_restart": {
+    "state": "learner_admitted",
+    "group_id": 102012,
+    "local_oid": 26300,
+    "already_admitted": true,
+    "admission_commit_index": 58,
+    "source_cleanup_allowed": false,
+    "admission_physical_plsn": 41,
+    "voting_granted_by_this_operation": false
+  },
+  "after": {
+    "102011": {
+      "oid": 26215,
+      "filenode": 26215,
+      "data": [
+        0,
+        "d751713988987e9331980363e24189ce"
+      ]
+    },
+    "102013": {
+      "oid": 26233,
+      "filenode": 26233,
+      "data": [
+        0,
+        "d751713988987e9331980363e24189ce"
+      ]
+    }
+  },
+  "fences": [
+    [
+      "shardpg_learner_write_fence"
+    ],
+    [
+      "shardpg_onboarding_write_fence"
+    ]
+  ],
+  "vacu_prepared": [
+    "on",
+    0
+  ],
+  "passed": true
+}

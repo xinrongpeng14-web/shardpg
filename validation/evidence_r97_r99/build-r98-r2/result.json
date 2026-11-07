@@ -1,0 +1,23 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r98-r2-replay-schema",
+      "code": 0,
+      "seconds": 0.03277386166155338
+    },
+    {
+      "label": "pg-partdist-src-r98-r2-replay-schema",
+      "code": 0,
+      "seconds": 0.774179675616324
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [],
+    "pg-partdist-src": [
+      "Makefile",
+      "src/replay/replay_schema.c"
+    ]
+  },
+  "passed": true
+}

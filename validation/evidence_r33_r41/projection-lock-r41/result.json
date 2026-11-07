@@ -1,0 +1,168 @@
+{
+  "scope": "Real three-voter RDL commit with a locked SQL projection and one voter offline; no business DML.",
+  "steps": [
+    {
+      "node": 3,
+      "action": "stop",
+      "code": 0
+    },
+    {
+      "node": 3,
+      "action": "start",
+      "code": 0
+    }
+  ],
+  "before": {
+    "1": [
+      "leader",
+      140,
+      1,
+      189,
+      189,
+      189
+    ],
+    "2": [
+      "follower",
+      140,
+      1,
+      189,
+      189,
+      189
+    ],
+    "3": [
+      "follower",
+      140,
+      1,
+      189,
+      189,
+      189
+    ],
+    "49": [
+      "follower",
+      140,
+      1,
+      189,
+      189,
+      189
+    ],
+    "51": [
+      "follower",
+      140,
+      1,
+      189,
+      189,
+      189
+    ],
+    "57": [
+      "follower",
+      140,
+      1,
+      189,
+      189,
+      189
+    ]
+  },
+  "prepared_before": [
+    [
+      "r39_data_restore_lock",
+      "64436"
+    ]
+  ],
+  "leader": 1,
+  "keep": 2,
+  "offline": 3,
+  "lock_pid": 337553,
+  "index": 190,
+  "propose_seconds": 8.066261153668165,
+  "leader_with_lock": [
+    "leader",
+    140,
+    1,
+    190,
+    189,
+    190
+  ],
+  "follower_with_lock": [
+    "follower",
+    140,
+    1,
+    189,
+    189,
+    190
+  ],
+  "after_caller_rollback": [
+    "leader",
+    140,
+    1,
+    190,
+    189,
+    190
+  ],
+  "states": {
+    "1": [
+      "leader",
+      140,
+      1,
+      191,
+      191,
+      191
+    ],
+    "2": [
+      "follower",
+      140,
+      1,
+      191,
+      191,
+      191
+    ],
+    "3": [
+      "follower",
+      140,
+      1,
+      191,
+      191,
+      191
+    ],
+    "49": [
+      "follower",
+      140,
+      1,
+      191,
+      191,
+      191
+    ],
+    "51": [
+      "follower",
+      140,
+      1,
+      191,
+      191,
+      191
+    ],
+    "57": [
+      "follower",
+      140,
+      1,
+      191,
+      191,
+      191
+    ]
+  },
+  "mirror": [
+    [
+      140,
+      "OP_NOOP",
+      {
+        "probe": "r41-locked-projection-9b84bdc8-b40b-45e5-9f55-84ed1f9162b3"
+      },
+      true
+    ]
+  ],
+  "prepared_after": [
+    [
+      "r39_data_restore_lock",
+      "64436"
+    ]
+  ],
+  "passed": true
+}

@@ -1,0 +1,236 @@
+{
+  "scope": "Product API prepares one learner's empty catalog in a worker that already owns other shards.",
+  "calls": [
+    {
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off; -- Fixed, local extension schema. No setting disables VACU business transactions.\nCREATE TABLE IF NOT EXISTS partdist.learner_storage_prepare (\n    group_id bigint PRIMARY KEY CHECK (group_id > 0),\n    invitation uuid NOT NULL UNIQUE,\n    source_node integer NOT NULL CHECK (source_node BETWEEN 1 AND 65534),\n    target_node integer NOT NULL CHECK (target_node BETWEEN 1 AND 65534),\n    generation numeric NOT NULL,\n    incarnation numeric NOT NULL,\n    local_oid oid NOT NULL UNIQUE,\n    relfilenode oid NOT NULL,\n    logical_oid oid NOT NULL,\n    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),\n    CHECK (source_node <> target_node AND local_oid <> 0 AND relfilenode <> 0),\n    CHECK (invitation <> '00000000-0000-0000-0000-000000000000'::uuid)\n);\nREVOKE ALL ON partdist.learner_storage_prepare FROM PUBLIC;\n\n-- This creates only the one absent shard's empty schema and records its OID\n-- in the same PG transaction. The independent baseline/import step must run\n-- in a LATER standalone statement and verify committed catalog/WAL plus the\n-- durable RLI/prefix receipt. These SQL rows confer no vote or cleanup right.\nCREATE OR REPLACE FUNCTION partdist.prepare_learner_storage(\n    p_group_id bigint, p_source integer, p_invitation uuid)\nRETURNS jsonb LANGUAGE plpgsql VOLATILE STRICT\nSET search_path=pg_catalog,partdist\nSET citus.override_table_visibility=false\nSET citus.enable_ddl_propagation=off\nAS $fn$\nDECLARE\n    v_stage jsonb;\n    v_identity jsonb;\n    v_old partdist.learner_storage_prepare%ROWTYPE;\n    v_logical oid;\n    v_name text;\n    v_name_parts text[];\n    v_schema name;\n    v_local oid;\n    v_filenode oid;\n    v_target integer := current_setting('pg_raft.node_id')::integer;\nBEGIN\n    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=current_user AND rolsuper) THEN\n        RAISE EXCEPTION USING ERRCODE='42501', MESSAGE='learner storage preparation requires superuser';\n    END IF;\n    -- C endpoint requires autocommit/no prior transaction writes, pulls fresh\n    -- authenticated source evidence, and verifies the entire control allocation.\n    v_stage := partdist.pg_raft_group_stage_learner(p_group_id,p_source,p_invitation);\n    IF v_stage->>'state' <> 'prefix_staged_nonvoting' THEN\n        RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='learner prefix is not durably staged';\n    END IF;\n    v_identity := partdist.pg_raft_local_incarnation_status(p_group_id);\n    IF v_identity->>'state' <> 'staging' OR\n       (v_identity->>'authorization_group_id')::bigint <> p_group_id OR\n       (v_identity->>'request_id')::uuid <> p_invitation THEN\n        RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='learner storage invitation and local incarnation disagree';\n    END IF;\n    PERFORM pg_catalog.pg_advisory_xact_lock(1381190739, (p_group_id % 2147483647)::integer);\n    SELECT logicalrelid INTO STRICT v_logical FROM pg_catalog.pg_dist_shard WHERE shardid=p_group_id;\n    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class WHERE oid=v_logical AND relkind='r' AND relpersistence='p') THEN\n        RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='learner logical table metadata is missing or incompatible',\n            HINT='Synchronize Citus metadata through the coordinator and verify the shard schema; do not create metadata rows manually.';\n    END IF;\n    -- shard_name() can return an unqualified identifier when its namespace\n    -- was visible inside Citus. Never let our security search_path select the\n    -- physical relation's schema (in particular pg_catalog).\n    SELECT n.nspname INTO STRICT v_schema FROM pg_catalog.pg_class c\n      JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE c.oid=v_logical;\n    v_name_parts := pg_catalog.parse_ident(pg_catalog.shard_name(v_logical,p_group_id),true);\n    v_name := format('%I.%I',v_schema,v_name_parts[array_length(v_name_parts,1)]);\n    SELECT * INTO v_old FROM partdist.learner_storage_prepare WHERE group_id=p_group_id;\n    IF FOUND THEN\n        v_local := pg_catalog.to_regclass(v_name)::oid;\n        SELECT relfilenode INTO v_filenode FROM pg_catalog.pg_class WHERE oid=v_local;\n        IF v_old.invitation<>p_invitation OR v_old.source_node<>p_source OR v_old.target_node<>v_target OR\n           v_old.generation<>(v_identity->>'group_generation')::numeric OR\n           v_old.incarnation<>(v_identity->>'local_incarnation')::numeric OR\n           v_old.logical_oid<>v_logical OR v_local IS DISTINCT FROM v_old.local_oid OR\n           v_filenode IS DISTINCT FROM v_old.relfilenode OR\n           NOT EXISTS (SELECT 1 FROM partdist.shard_identity WHERE global_shard_id=p_group_id\n                        AND local_oid=v_old.local_oid AND relfilenode=v_old.relfilenode\n                        AND logical_relid=v_logical) THEN\n            RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='existing learner storage does not match the original preparation',\n                HINT='Preserve existing tables and operation records; use the same invitation and inspect identity/OID/relfilenode changes.';\n        END IF;\n        RETURN jsonb_build_object('state','empty_schema_prepared','group_id',p_group_id,\n            'local_oid',v_local::bigint,'relfilenode',v_filenode::bigint,'already_prepared',true,\n            'baseline_verified',false,'voting',false);\n    END IF;\n    IF pg_catalog.to_regclass(v_name) IS NOT NULL OR\n       EXISTS (SELECT 1 FROM partdist.shard_identity WHERE global_shard_id=p_group_id) THEN\n        RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='target already has this shard without matching preparation provenance',\n            HINT='This operation preserves existing data. Recover or retire that exact replica through the verified rejoin protocol; other shards on this worker are permitted.';\n    END IF;\n    IF EXISTS (SELECT 1 FROM pg_catalog.pg_prepared_xacts) THEN\n        RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='prepared transactions prevent new learner storage preparation',\n            HINT='Resolve pending transactions using their VACU decisions, then retry the same invitation.';\n    END IF;\n    EXECUTE format('CREATE TABLE %s (LIKE %s INCLUDING ALL)',v_name,v_logical::regclass);\n    EXECUTE format('ALTER TABLE %s SET (autovacuum_enabled=off,toast.autovacuum_enabled=off)',v_name);\n    EXECUTE format('ALTER TABLE %s ADD CONSTRAINT shardpg_learner_write_fence CHECK(false) NOT VALID',v_name);\n    v_local := pg_catalog.to_regclass(v_name)::oid;\n    IF partdist.register_shard_identity(v_local) IS DISTINCT FROM p_group_id THEN\n        RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='new target relation does not match the global shard identity';\n    END IF;\n    SELECT relfilenode INTO STRICT v_filenode FROM pg_catalog.pg_class WHERE oid=v_local;\n    IF pg_catalog.pg_relation_size(v_local)<>0 THEN\n        RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='new learner heap is unexpectedly nonempty';\n    END IF;\n    INSERT INTO partdist.learner_storage_prepare\n        (group_id,invitation,source_node,target_node,generation,incarnation,local_oid,relfilenode,logical_oid)\n    VALUES(p_group_id,p_invitation,p_source,v_target,(v_identity->>'group_generation')::numeric,\n        (v_identity->>'local_incarnation')::numeric,v_local,v_filenode,v_logical);\n    RETURN jsonb_build_object('state','empty_schema_prepared','group_id',p_group_id,\n        'local_oid',v_local::bigint,'relfilenode',v_filenode::bigint,'already_prepared',false,\n        'baseline_verified',false,'voting',false);\nEND\n$fn$;\nREVOKE ALL ON FUNCTION partdist.prepare_learner_storage(bigint,integer,uuid) FROM PUBLIC;\nCOMMENT ON FUNCTION partdist.prepare_learner_storage(bigint,integer,uuid) IS\n'Prepare exactly one absent learner shard schema under authenticated durable invitation; atomic catalog/OID receipt and idempotent retry, preserves all other shards. Requires standalone autocommit on target worker. No physical baseline, Raft activation, voting, routing or source-cleanup authorization.';\n\nCOMMIT;",
+      "args": [],
+      "result": null,
+      "seconds": 0.7383866589516401
+    },
+    {
+      "sql": "SELECT partdist.prepare_learner_storage(%s,%s,%s::uuid)",
+      "args": [
+        102012,
+        2,
+        "1f13642d-4939-4137-8236-6a084f3808bf"
+      ],
+      "error": {
+        "code": "25001",
+        "message": "pg_raft: learner staging requires a standalone autocommit statement",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.03307834081351757
+    },
+    {
+      "sql": "SELECT partdist.prepare_learner_storage(%s,%s,%s::uuid)",
+      "args": [
+        102012,
+        2,
+        "1f13642d-4939-4137-8236-6a084f3808bf"
+      ],
+      "result": [
+        [
+          {
+            "state": "empty_schema_prepared",
+            "voting": false,
+            "group_id": 102012,
+            "local_oid": 26300,
+            "relfilenode": 26300,
+            "already_prepared": true,
+            "baseline_verified": false
+          }
+        ]
+      ],
+      "seconds": 4.320559243671596
+    },
+    {
+      "sql": "SELECT partdist.prepare_learner_storage(%s,%s,%s::uuid)",
+      "args": [
+        102012,
+        2,
+        "1f13642d-4939-4137-8236-6a084f3808bf"
+      ],
+      "result": [
+        [
+          {
+            "state": "empty_schema_prepared",
+            "voting": false,
+            "group_id": 102012,
+            "local_oid": 26300,
+            "relfilenode": 26300,
+            "already_prepared": true,
+            "baseline_verified": false
+          }
+        ]
+      ],
+      "seconds": 1.4097565487027168
+    },
+    {
+      "sql": "SELECT local_oid,relfilenode,logical_relid,pg_relation_size(local_oid) FROM partdist.shard_identity WHERE global_shard_id=%s",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          26300,
+          26300,
+          26241,
+          0
+        ]
+      ],
+      "seconds": 0.03482594061642885
+    },
+    {
+      "sql": "SELECT conname,convalidated,pg_get_expr(conbin,conrelid) FROM pg_constraint WHERE conrelid=%s AND conname='shardpg_learner_write_fence'",
+      "args": [
+        26300
+      ],
+      "result": [
+        [
+          "shardpg_learner_write_fence",
+          false,
+          "false"
+        ]
+      ],
+      "seconds": 0.19481957890093327
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "state": "staging",
+            "status": "present",
+            "node_id": 3,
+            "group_id": 102012,
+            "sequence": 5,
+            "request_id": "1f13642d-4939-4137-8236-6a084f3808bf",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102013,
+            "local_incarnation": 1,
+            "system_identifier": "7703647113010010516",
+            "authorization_term": 7,
+            "authorization_index": 11,
+            "authorization_group_id": 102012
+          }
+        ]
+      ],
+      "seconds": 0.5692162839695811
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          null
+        ]
+      ],
+      "seconds": 0.7113986238837242
+    },
+    {
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.020536276511847973
+    }
+  ],
+  "before": {
+    "102011": {
+      "oid": 26215,
+      "filenode": 26215,
+      "data": [
+        0,
+        "d751713988987e9331980363e24189ce"
+      ]
+    },
+    "102013": {
+      "oid": 26233,
+      "filenode": 26233,
+      "data": [
+        0,
+        "d751713988987e9331980363e24189ce"
+      ]
+    }
+  },
+  "first": {
+    "state": "empty_schema_prepared",
+    "voting": false,
+    "group_id": 102012,
+    "local_oid": 26300,
+    "relfilenode": 26300,
+    "already_prepared": true,
+    "baseline_verified": false
+  },
+  "original_creation_evidence": "learner-storage-r54-r2/result.json",
+  "repeat": {
+    "state": "empty_schema_prepared",
+    "voting": false,
+    "group_id": 102012,
+    "local_oid": 26300,
+    "relfilenode": 26300,
+    "already_prepared": true,
+    "baseline_verified": false
+  },
+  "catalog": [
+    26300,
+    26300,
+    26241,
+    0
+  ],
+  "fence": [
+    [
+      "shardpg_learner_write_fence",
+      false,
+      "false"
+    ]
+  ],
+  "after": {
+    "102011": {
+      "oid": 26215,
+      "filenode": 26215,
+      "data": [
+        0,
+        "d751713988987e9331980363e24189ce"
+      ]
+    },
+    "102013": {
+      "oid": 26233,
+      "filenode": 26233,
+      "data": [
+        0,
+        "d751713988987e9331980363e24189ce"
+      ]
+    }
+  },
+  "rli": {
+    "state": "staging",
+    "status": "present",
+    "node_id": 3,
+    "group_id": 102012,
+    "sequence": 5,
+    "request_id": "1f13642d-4939-4137-8236-6a084f3808bf",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "group_generation": 102013,
+    "local_incarnation": 1,
+    "system_identifier": "7703647113010010516",
+    "authorization_term": 7,
+    "authorization_index": 11,
+    "authorization_group_id": 102012
+  },
+  "vacu_prepared": [
+    "on",
+    0
+  ],
+  "passed": true
+}

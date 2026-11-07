@@ -1,0 +1,24 @@
+{
+  "scope": "Sequential build/recovery/acceptance in the one disposable fixture.\nNever compile while dedicated instances run; never time out child cleanup.\n",
+  "steps": [
+    {
+      "script": "quiesce_r159",
+      "at": 1793805210.2074547,
+      "code": 0,
+      "seconds": 34.04371118545532
+    },
+    {
+      "script": "build_r159",
+      "at": 1793805244.2546356,
+      "code": 0,
+      "seconds": 51.2818877696991
+    },
+    {
+      "script": "upgrade_recovery_r159",
+      "at": 1793805295.537193,
+      "code": 1,
+      "seconds": 30.434319972991943
+    }
+  ],
+  "error": "AssertionError('upgrade_recovery_r159')"
+}

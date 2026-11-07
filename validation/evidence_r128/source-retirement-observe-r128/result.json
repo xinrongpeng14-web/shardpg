@@ -1,0 +1,67 @@
+{
+  "scope": "Read original source retirement/slot state after cancellation and restart.",
+  "calls": [
+    {
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(102013)",
+      "at": 1793766402.1750019,
+      "rows": [
+        [
+          {
+            "state": "retired",
+            "status": "present",
+            "node_id": 49,
+            "group_id": 102013,
+            "sequence": 5,
+            "request_id": "d3eebdf9-ffbf-4be4-95ec-2365dc2a9b76",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102014,
+            "local_incarnation": 1,
+            "system_identifier": "7703663248650136432",
+            "authorization_term": 81,
+            "authorization_index": 931,
+            "authorization_group_id": 102013
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102013)",
+      "at": 1793766402.2740562,
+      "rows": [
+        [
+          {
+            "closing": false,
+            "holders": 0,
+            "present": false,
+            "group_id": 102013,
+            "local_scope_pin": false,
+            "slot_generation": 0,
+            "retirement_supported": false,
+            "local_transaction_pin": false
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_membership_status(102013)",
+      "at": 1793766402.7188308,
+      "rows": [
+        [
+          null
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT current_setting('shardpg.test_replica_cleanup_fault'),(SELECT count(*) FROM partdist.replica_cleanup_receipt WHERE group_id=102013),(SELECT count(*) FROM pg_class WHERE oid=18187),(SELECT count(*) FROM partdist.shard_identity WHERE global_shard_id=102013)",
+      "at": 1793766403.9973257,
+      "rows": [
+        [
+          "0",
+          0,
+          1,
+          1
+        ]
+      ]
+    }
+  ]
+}

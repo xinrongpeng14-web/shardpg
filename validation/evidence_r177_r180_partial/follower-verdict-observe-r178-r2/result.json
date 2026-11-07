@@ -1,0 +1,155 @@
+{
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT partdist.shard_clog_recovery_identity(26300,65536)",
+      "at": 1793822671.4867835,
+      "rows": [
+        [
+          {
+            "gxid": 114689,
+            "status": 0,
+            "start_ts": 3400008,
+            "commit_ts": 0
+          }
+        ]
+      ],
+      "seconds": 0.03880763053894043
+    },
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.replay_status() WHERE shard=26300",
+      "at": 1793822671.5261004,
+      "rows": [
+        [
+          26300,
+          true,
+          "idle",
+          978164,
+          0,
+          0,
+          1053,
+          "0/2A28F2F0"
+        ]
+      ],
+      "seconds": 0.004668474197387695
+    },
+    {
+      "node": 3,
+      "sql": "SELECT to_jsonb(p) FROM partdist.follower_partition_map p WHERE partition_id=102012",
+      "at": 1793822671.5312443,
+      "rows": [],
+      "seconds": 0.0028078556060791016
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pending_verdict_replayed(26300,114689,65536,3400008,1,3400009,114689,102012)",
+      "at": 1793822671.53459,
+      "rows": [
+        [
+          false
+        ]
+      ],
+      "seconds": 5.210888862609863
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.shard_clog_recovery_identity(18689,65536)",
+      "at": 1793822677.7494159,
+      "rows": [
+        [
+          {
+            "gxid": 562949953550440,
+            "status": 2,
+            "start_ts": 3400008,
+            "commit_ts": 3400009
+          }
+        ]
+      ],
+      "seconds": 0.05406951904296875
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.replay_status() WHERE shard=18689",
+      "at": 1793822677.8042495,
+      "rows": [
+        [
+          18689,
+          true,
+          "idle",
+          978196,
+          0,
+          0,
+          1060,
+          "0/2B066B18"
+        ]
+      ],
+      "seconds": 0.020238876342773438
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(p) FROM partdist.follower_partition_map p WHERE partition_id=102012",
+      "at": 1793822677.825232,
+      "rows": [],
+      "seconds": 0.1639420986175537
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pending_verdict_replayed(18689,114689,65536,3400008,1,3400009,114689,102012)",
+      "at": 1793822677.9900122,
+      "rows": [
+        [
+          false
+        ]
+      ],
+      "seconds": 6.091747045516968
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_clog_recovery_identity(27042,65536)",
+      "at": 1793822687.0756848,
+      "rows": [
+        [
+          null
+        ]
+      ],
+      "seconds": 0.26172518730163574
+    },
+    {
+      "node": 47,
+      "sql": "SELECT * FROM partdist.replay_status() WHERE shard=27042",
+      "at": 1793822687.4690692,
+      "rows": [
+        [
+          27042,
+          true,
+          "idle",
+          978242,
+          0,
+          0,
+          1054,
+          "0/2B048B30"
+        ]
+      ],
+      "seconds": 0.06180095672607422
+    },
+    {
+      "node": 47,
+      "sql": "SELECT to_jsonb(p) FROM partdist.follower_partition_map p WHERE partition_id=102012",
+      "at": 1793822687.7593539,
+      "rows": [],
+      "seconds": 0.04475116729736328
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pending_verdict_replayed(27042,114689,65536,3400008,1,3400009,114689,102012)",
+      "at": 1793822687.8050263,
+      "rows": [
+        [
+          false
+        ]
+      ],
+      "seconds": 8.501471519470215
+    }
+  ]
+}

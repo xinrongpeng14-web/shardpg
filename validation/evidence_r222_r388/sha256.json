@@ -1,0 +1,40 @@
+{
+  "scope": "Preserve completed original-identity refusal and actual FINAL membership observations. Migration operation still in progress; no cleanup/removal PASS is implied.",
+  "directories": [
+    "identity-delivery-negative-r222",
+    "migration-waits-r387",
+    "migration-observe-r385",
+    "migration-observe-r384"
+  ],
+  "redacted": [],
+  "files": {
+    "identity-delivery-negative-r222/result.json": {
+      "bytes": 8715,
+      "sha256": "d057cb603d15fb5d703b85656ce2001f4b54799b5dc3c82a4214620c5e1b35dc"
+    },
+    "migration-observe-r384/result.json": {
+      "bytes": 2672,
+      "sha256": "3384ac76c34d0dbb0dad6d7a3d1ce981e409559a343f4cdea4db6f212845fba5"
+    },
+    "migration-observe-r385/node3.log": {
+      "bytes": 45000,
+      "sha256": "1dc02c1e2acb3cc5c00fff9710adecbb9b9d436b6ab8a83cebdaddb0db760408"
+    },
+    "migration-observe-r385/node47.log": {
+      "bytes": 45000,
+      "sha256": "6772da6a03797c84ae43081c7d0acbde4d90d2c0a52eb9fdee558336d1ef12e8"
+    },
+    "migration-observe-r385/node51.log": {
+      "bytes": 45000,
+      "sha256": "c04b264b0d091a81ae06b38b382c5115e87d768d644051062587cc4dce902dd1"
+    },
+    "migration-observe-r385/result.json": {
+      "bytes": 2678,
+      "sha256": "33d23e2a6dfc3e5b299510b71c69746eaaac5b517f8b0c67a99d58eb101184a3"
+    },
+    "migration-waits-r387/result.json": {
+      "bytes": 3194,
+      "sha256": "42273d6abbb814a519effacacc3b329e791194940066b0eada8260065123b04c"
+    }
+  }
+}

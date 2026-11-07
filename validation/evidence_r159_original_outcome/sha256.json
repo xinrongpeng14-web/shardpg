@@ -1,0 +1,63 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "Original VACU 102401 client COMMIT returned 08006, but retained coordinator replicas recovered COMMIT CTS 3100003; original rows and checksums verified without repeating writes; first-shard foreground projection failure retained",
+  "redacted": [],
+  "files": {
+    "business-vacu-r151/failure-node3.log": {
+      "sha256": "b77f5cc20cb2c309ec7c8c3ca154fd6cd86ea883566d808e5d9e63e4d4110a10",
+      "bytes": 180000
+    },
+    "business-vacu-r151/failure-node51.log": {
+      "sha256": "48fce41fa3a699f3448e02854dc6df0dda4277a5025ffaf105f4152adc123b95",
+      "bytes": 180000
+    },
+    "business-vacu-r151/failure-node1.log": {
+      "sha256": "33fa48606dd7e6ade549428a6cf3bd9bdfae460baf133b644e5ea9419f689abe",
+      "bytes": 180000
+    },
+    "business-vacu-r151/failure-node2.log": {
+      "sha256": "425ce22f744e2cc7bcc73fffa39e7c826e3f1a836e0e9ed43b2429dd4b939061",
+      "bytes": 180000
+    },
+    "business-vacu-r151/result.json": {
+      "sha256": "8fb560b3a23342e38aafbca51207313e350feb0bcdb0d16dd30383a0e856e1a9",
+      "bytes": 40184
+    },
+    "continue-r158-r2/business_vacu_r151.log": {
+      "sha256": "1e0df60c7d3ff500e04d32faa4b61377c182853a70b67028e2f599b43b35234b",
+      "bytes": 3804
+    },
+    "continue-r158-r2/result.json": {
+      "sha256": "a8f202ffda65ce9f4482a7d734f63006b8e78fdc62c3b954dd3fb955178d8a4c",
+      "bytes": 433
+    },
+    "observe-business-r151-r159/node1.log": {
+      "sha256": "499852be695035dc8420797258224f8bdb638f01ba8147cdd3e888e5e32e6a25",
+      "bytes": 180000
+    },
+    "observe-business-r151-r159/node3.log": {
+      "sha256": "997a8ef5c871467d9ab81db89798557c8c636782c0b3a1f1aab508bb5879e7db",
+      "bytes": 180000
+    },
+    "observe-business-r151-r159/result.json": {
+      "sha256": "96549214d647627c525386d5cda791e70fff699eaac826b0ef62159049fb4086",
+      "bytes": 28362
+    },
+    "observe-business-r151-r159/node51.log": {
+      "sha256": "6da789666af3c7c549a61c89af4d4e9561735eafc78f8f136e8987b27feb70ff",
+      "bytes": 180000
+    },
+    "recover-business-r151-r159/result.json": {
+      "sha256": "73d2f5687aaf52b53c2531c5aa5c4b1813818116ca99ac8e82047d78057aa923",
+      "bytes": 1602
+    },
+    "recover-business-r151-r159-r2/result.json": {
+      "sha256": "0b82afa37892273d02789988fc9f0e4b834f99dab790dd09eaf0da03b0d2558e",
+      "bytes": 2514
+    },
+    "recover-business-r151-r159-r3/result.json": {
+      "sha256": "1a53076195621c1c8a746ba12fa8cfcb0459e2d779f8f2e58b6de4530f16198b",
+      "bytes": 3895
+    }
+  }
+}

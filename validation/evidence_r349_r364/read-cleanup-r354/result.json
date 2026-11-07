@@ -1,0 +1,129 @@
+{
+  "scope": "Read-only observation of r349's successful-read asynchronous cleanup.\nDo not dispatch, alter decisions, close prepared transactions, or issue new\nbusiness reads. Record the original IDs for diagnosis if cleanup stalls.\n",
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT dtxid,coord_gsid,phase,created_at FROM partdist.dtx_coord_tx ORDER BY dtxid",
+      "at": 1793850406.5798466,
+      "rows": [
+        [
+          151554,
+          102012,
+          "OPEN",
+          "2026-11-05 03:46:35.822109+00:00"
+        ]
+      ],
+      "seconds": 0.23898673057556152
+    },
+    {
+      "node": 3,
+      "sql": "SELECT gid,transaction::text,prepared FROM pg_prepared_xacts ORDER BY gid",
+      "at": 1793850406.8239632,
+      "rows": [],
+      "seconds": 0.17849493026733398
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state,wait_event_type,wait_event,left(query,350) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' ORDER BY pid",
+      "at": 1793850407.0033197,
+      "rows": [
+        [
+          1102047,
+          "",
+          "active",
+          null,
+          null,
+          "SELECT partdist.dtx_dispatch()"
+        ],
+        [
+          1106415,
+          "",
+          "active",
+          null,
+          null,
+          "SELECT partdist.pg_raft_apply_committed()"
+        ],
+        [
+          1107019,
+          "pg_raft_rpc",
+          "active",
+          null,
+          null,
+          "SELECT partdist.pg_raft_heartbeat_multi(51, '102013 150 1511 150 1511')"
+        ]
+      ],
+      "seconds": 0.06855630874633789
+    },
+    {
+      "node": 51,
+      "sql": "SELECT dtxid,coord_gsid,phase,created_at FROM partdist.dtx_coord_tx ORDER BY dtxid",
+      "at": 1793850408.7929533,
+      "rows": [],
+      "seconds": 0.2020859718322754
+    },
+    {
+      "node": 51,
+      "sql": "SELECT gid,transaction::text,prepared FROM pg_prepared_xacts ORDER BY gid",
+      "at": 1793850408.9957638,
+      "rows": [],
+      "seconds": 0.07580208778381348
+    },
+    {
+      "node": 51,
+      "sql": "SELECT pid,application_name,state,wait_event_type,wait_event,left(query,350) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' ORDER BY pid",
+      "at": 1793850409.0730622,
+      "rows": [
+        [
+          1101963,
+          "",
+          "active",
+          null,
+          null,
+          "SELECT partdist.dtx_dispatch()"
+        ],
+        [
+          1107053,
+          "pg_raft_rpc",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 137 1372 137 1372')"
+        ],
+        [
+          1107082,
+          "",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          "SELECT partdist.dtx_recover_prepared(30000)"
+        ],
+        [
+          1107102,
+          "pg_raft_rpc",
+          "active",
+          null,
+          null,
+          "SELECT partdist.pg_raft_heartbeat_multi(1, '0 390 900 390 900')"
+        ],
+        [
+          1107225,
+          "",
+          "active",
+          null,
+          null,
+          "SELECT partdist.pg_raft_apply_committed()"
+        ],
+        [
+          1107229,
+          "citus_internal gpid=30001107110",
+          "active",
+          "Extension",
+          "Extension",
+          "UPDATE public.r29_witness_probe_102013 r29_witness_probe SET payload = 'rolled-back-r349'::text WHERE (id OPERATOR(pg_catalog.=) 3160001)"
+        ]
+      ],
+      "seconds": 0.26351237297058105
+    }
+  ],
+  "complete": true
+}

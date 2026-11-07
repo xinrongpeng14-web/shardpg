@@ -1,0 +1,160 @@
+{
+  "scope": "Install only fixed management SQL in the marked disposable cluster, while\nthe r126 switch and its exact retry have completed. Retain the original operation,\nrequest UUIDs, two voting copies and removed source. No binary restart.\n",
+  "calls": [
+    {
+      "node": 1,
+      "at": 1793765099.0843737,
+      "label": null,
+      "sql": "SELECT pid,application_name,left(query,200) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND (query LIKE 'SELECT * FROM shardpg.switch_replica_move(%%' OR query LIKE 'SELECT detail FROM shardpg.activate_table(%%' OR query LIKE 'SELECT detail FROM shardpg.sync_replica_route(%%' OR query LIKE 'SELECT partdist.pg_raft_group_verify_replicas(%%')",
+      "result": [],
+      "seconds": 0.3536052703857422
+    },
+    {
+      "node": 3,
+      "at": 1793765099.4568787,
+      "label": null,
+      "sql": "SELECT pid,application_name,left(query,200) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND (query LIKE 'SELECT * FROM shardpg.switch_replica_move(%%' OR query LIKE 'SELECT detail FROM shardpg.activate_table(%%' OR query LIKE 'SELECT detail FROM shardpg.sync_replica_route(%%' OR query LIKE 'SELECT partdist.pg_raft_group_verify_replicas(%%')",
+      "result": [],
+      "seconds": 0.5553176403045654
+    },
+    {
+      "node": 49,
+      "at": 1793765100.012838,
+      "label": null,
+      "sql": "SELECT pid,application_name,left(query,200) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND (query LIKE 'SELECT * FROM shardpg.switch_replica_move(%%' OR query LIKE 'SELECT detail FROM shardpg.activate_table(%%' OR query LIKE 'SELECT detail FROM shardpg.sync_replica_route(%%' OR query LIKE 'SELECT partdist.pg_raft_group_verify_replicas(%%')",
+      "result": [],
+      "seconds": 0.9631686210632324
+    },
+    {
+      "node": 51,
+      "at": 1793765100.9967535,
+      "label": null,
+      "sql": "SELECT pid,application_name,left(query,200) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND (query LIKE 'SELECT * FROM shardpg.switch_replica_move(%%' OR query LIKE 'SELECT detail FROM shardpg.activate_table(%%' OR query LIKE 'SELECT detail FROM shardpg.sync_replica_route(%%' OR query LIKE 'SELECT partdist.pg_raft_group_verify_replicas(%%')",
+      "result": [],
+      "seconds": 1.7853219509124756
+    },
+    {
+      "node": 1,
+      "at": 1793765102.9205263,
+      "label": null,
+      "sql": "SELECT group_id,change_action,change_id FROM partdist.scale_operation_change WHERE operation_key='move:4:0:49:51' ORDER BY group_id,change_action",
+      "result": [
+        [
+          102013,
+          "learner_add",
+          "72ba70df-7ab8-4a56-93ec-1a15096167f0"
+        ],
+        [
+          102013,
+          "learner_promote",
+          "bfc8e73c-4dcf-409c-af5c-0c5351836ea6"
+        ],
+        [
+          102013,
+          "member_remove",
+          "d3eebdf9-ffbf-4be4-95ec-2365dc2a9b76"
+        ]
+      ],
+      "seconds": 1.0921893119812012
+    },
+    {
+      "node": 1,
+      "at": 1793765104.1906695,
+      "label": "replica_move_cleanup",
+      "sql": null,
+      "result": null,
+      "seconds": 1.3121068477630615
+    },
+    {
+      "node": 2,
+      "at": 1793765105.709697,
+      "label": "replica_move_cleanup",
+      "sql": null,
+      "result": null,
+      "seconds": 1.0177943706512451
+    },
+    {
+      "node": 3,
+      "at": 1793765106.9259746,
+      "label": "replica_move_cleanup",
+      "sql": null,
+      "result": null,
+      "seconds": 1.5392184257507324
+    },
+    {
+      "node": 47,
+      "at": 1793765108.4742768,
+      "label": "replica_move_cleanup",
+      "sql": null,
+      "result": null,
+      "seconds": 1.4582772254943848
+    },
+    {
+      "node": 49,
+      "at": 1793765109.9474466,
+      "label": "replica_move_cleanup",
+      "sql": null,
+      "result": null,
+      "seconds": 1.240424633026123
+    },
+    {
+      "node": 51,
+      "at": 1793765111.258677,
+      "label": "replica_move_cleanup",
+      "sql": null,
+      "result": null,
+      "seconds": 1.9679834842681885
+    },
+    {
+      "node": 57,
+      "at": 1793765113.2296038,
+      "label": "replica_move_cleanup",
+      "sql": null,
+      "result": null,
+      "seconds": 0.5581893920898438
+    },
+    {
+      "node": 49,
+      "at": 1793765113.9826062,
+      "label": null,
+      "sql": "SELECT current_setting('shardpg.test_replica_cleanup_fault')",
+      "result": [
+        [
+          "0"
+        ]
+      ],
+      "seconds": 0.7374744415283203
+    }
+  ],
+  "installed": [
+    1,
+    2,
+    3,
+    47,
+    49,
+    51,
+    57
+  ],
+  "inventory": {},
+  "changes_before": [
+    [
+      102013,
+      "learner_add",
+      "72ba70df-7ab8-4a56-93ec-1a15096167f0"
+    ],
+    [
+      102013,
+      "learner_promote",
+      "bfc8e73c-4dcf-409c-af5c-0c5351836ea6"
+    ],
+    [
+      102013,
+      "member_remove",
+      "d3eebdf9-ffbf-4be4-95ec-2365dc2a9b76"
+    ]
+  ],
+  "source_hashes": {
+    "replica_move_cleanup": "45336a926956e5edf76d4c3f4f650bbde76023bfa6b07144a9dbf18081bf659a"
+  },
+  "passed": true
+}

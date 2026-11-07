@@ -1,0 +1,205 @@
+{
+  "scope": "Real data learner -> JOINT -> FINAL, configuration restart, source removal and old-voter return. Empty onboarding shard; no business migration or cleanup claim.",
+  "requests": {
+    "promote": "2c8a6b60-0946-43ee-ba0a-72786c518f8f",
+    "remove": "7440669f-3be4-4b13-9a24-7f87df44c3e5",
+    "conflict": "efcb9a3f-b4be-4db0-b460-f26c3c9404ee"
+  },
+  "calls": [
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_promote_learner(%s,%s,%s::uuid)",
+      "args": [
+        102012,
+        3,
+        "2c8a6b60-0946-43ee-ba0a-72786c518f8f"
+      ],
+      "result": 73,
+      "seconds": 11.197740513831377
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_add_learner(%s,%s,%s::uuid)",
+      "args": [
+        102012,
+        49,
+        "efcb9a3f-b4be-4db0-b460-f26c3c9404ee"
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: membership request does not match the committed configuration",
+        "detail": null,
+        "hint": "Add a learner before promotion; finish the committed joint change with its original UUID."
+      },
+      "seconds": 3.484999632462859
+    }
+  ],
+  "stages": {
+    "promote_joint": {
+      "2": {
+        "role": "leader",
+        "phase": "joint",
+        "source": "durable_config_journal",
+        "group_id": 102012,
+        "learners": [],
+        "generation": 102013,
+        "local_node": 2,
+        "config_term": 22,
+        "leader_node": 2,
+        "local_voter": true,
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "config_index": 73,
+        "current_term": 22,
+        "last_applied": 73,
+        "last_log_index": 73,
+        "committed_voters": [
+          2
+        ],
+        "effective_learners": [],
+        "committed_new_voters": [
+          2,
+          3
+        ],
+        "effective_new_voters": [
+          2,
+          3
+        ],
+        "effective_old_voters": [
+          2
+        ],
+        "journal_commit_index": 73,
+        "target_progress_available": false,
+        "configuration_snapshot_kind": "retained_prefix_checkpoint",
+        "configuration_snapshot_term": 22,
+        "membership_change_supported": false,
+        "configuration_snapshot_index": 73
+      },
+      "3": {
+        "role": "follower",
+        "phase": "joint",
+        "source": "durable_config_journal",
+        "group_id": 102012,
+        "learners": [],
+        "generation": 102013,
+        "local_node": 3,
+        "config_term": 22,
+        "leader_node": 2,
+        "local_voter": true,
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "config_index": 73,
+        "current_term": 22,
+        "last_applied": 73,
+        "last_log_index": 73,
+        "committed_voters": [
+          2
+        ],
+        "effective_learners": [],
+        "committed_new_voters": [
+          2,
+          3
+        ],
+        "effective_new_voters": [
+          2,
+          3
+        ],
+        "effective_old_voters": [
+          2
+        ],
+        "journal_commit_index": 73,
+        "target_progress_available": false,
+        "configuration_snapshot_kind": "retained_prefix_checkpoint",
+        "configuration_snapshot_term": 22,
+        "membership_change_supported": false,
+        "configuration_snapshot_index": 73
+      }
+    }
+  },
+  "before": {
+    "2": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102012,
+      "learners": [
+        3
+      ],
+      "generation": 102013,
+      "local_node": 2,
+      "config_term": 7,
+      "leader_node": 2,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 11,
+      "current_term": 22,
+      "last_applied": 72,
+      "last_log_index": 72,
+      "committed_voters": [
+        2
+      ],
+      "effective_learners": [
+        3
+      ],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        2
+      ],
+      "journal_commit_index": 72,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 7,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 11
+    },
+    "3": {
+      "role": "follower",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102012,
+      "learners": [
+        3
+      ],
+      "generation": 102013,
+      "local_node": 3,
+      "config_term": 7,
+      "leader_node": 2,
+      "local_voter": false,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 11,
+      "current_term": 22,
+      "last_applied": 72,
+      "last_log_index": 72,
+      "committed_voters": [
+        2
+      ],
+      "effective_learners": [
+        3
+      ],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        2
+      ],
+      "journal_commit_index": 72,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 7,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 11
+    }
+  },
+  "receipt_hash": "d767ea68f2551e7b0b619cab7d3300d598db98a2397d6aa49b69cc22d162bd05",
+  "joint": 73,
+  "interleaving_rejected": true,
+  "restarts": [
+    {
+      "label": "00-stop-3",
+      "code": 0
+    },
+    {
+      "label": "01-start-3",
+      "code": 0
+    }
+  ],
+  "error": "LockNotAvailable('canceling statement due to lock timeout\\n')"
+}

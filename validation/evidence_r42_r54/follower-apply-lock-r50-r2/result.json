@@ -1,0 +1,161 @@
+{
+  "scope": "Real durable follower ACK while its node-map application is blocked and another voter is offline; no business DML.",
+  "steps": [
+    {
+      "node": 2,
+      "action": "stop",
+      "code": 0
+    },
+    {
+      "node": 2,
+      "action": "start",
+      "code": 0
+    }
+  ],
+  "before": {
+    "1": [
+      "follower",
+      178,
+      3,
+      250,
+      250,
+      250
+    ],
+    "2": [
+      "follower",
+      178,
+      3,
+      250,
+      250,
+      250
+    ],
+    "3": [
+      "leader",
+      178,
+      3,
+      250,
+      250,
+      250
+    ],
+    "49": [
+      "follower",
+      178,
+      3,
+      250,
+      250,
+      250
+    ],
+    "51": [
+      "follower",
+      178,
+      3,
+      250,
+      250,
+      250
+    ],
+    "57": [
+      "follower",
+      178,
+      3,
+      250,
+      250,
+      250
+    ]
+  },
+  "prepared_before": [],
+  "leader": 3,
+  "keep": 1,
+  "offline": 2,
+  "lock_pid": 356311,
+  "index": 251,
+  "propose_seconds": 4.570876793004572,
+  "leader_with_lock": [
+    "leader",
+    178,
+    3,
+    251,
+    250,
+    251
+  ],
+  "follower_with_lock": [
+    "follower",
+    178,
+    3,
+    251,
+    250,
+    251
+  ],
+  "blocked_apply": [],
+  "after_caller_rollback": [
+    "leader",
+    178,
+    3,
+    251,
+    251,
+    251
+  ],
+  "states": {
+    "1": [
+      "follower",
+      178,
+      3,
+      252,
+      251,
+      252
+    ],
+    "2": [
+      "follower",
+      178,
+      3,
+      252,
+      251,
+      252
+    ],
+    "3": [
+      "leader",
+      178,
+      3,
+      252,
+      252,
+      252
+    ],
+    "49": [
+      "follower",
+      178,
+      3,
+      252,
+      252,
+      252
+    ],
+    "51": [
+      "follower",
+      178,
+      3,
+      252,
+      252,
+      252
+    ],
+    "57": [
+      "follower",
+      178,
+      3,
+      252,
+      252,
+      252
+    ]
+  },
+  "mirror": [
+    [
+      178,
+      "OP_NODE_STATUS",
+      {
+        "probe": "r50-follower-apply-e3402718-ae53-41d8-8777-d57410d998b0",
+        "status": "active",
+        "node_id": 3
+      },
+      true
+    ]
+  ],
+  "prepared_after": [],
+  "passed": true
+}

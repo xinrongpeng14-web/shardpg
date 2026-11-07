@@ -1,0 +1,368 @@
+{
+  "scope": "Observe the original node51/group102013 promotion divergence and native COMMIT marker evidence. No flag changes, replay enable, row repair or transaction completion.",
+  "calls": [
+    {
+      "sql": "SELECT partdist.pg_raft_check_fastpath_divergence(18496::oid),partdist.shard_divergence(18496::oid),(SELECT to_jsonb(s) FROM partdist.replay_status() s WHERE shard=18496),partdist.shard_baseline_status(18496::oid)",
+      "at": 1793834635.8043585,
+      "rows": [
+        [
+          0,
+          "2026-11-04 21:41:17.27689+00|\u590d\u5236\u6302\u94a9\u5931\u8d25\uff1a\u672c\u4e8b\u52a1\u5df2\u4e2d\u6b62\uff0c\u4f46 leader \u4fa7\u7684\u7269\u7406\u622a\u65ad\u4e0d\u968f\u56de\u6eda\u64a4\u9500\uff0c\u526f\u672c\u53ef\u80fd\u5df2\u5206\u53c9\uff08\u00a713 \u7ea6\u675f 13\uff09",
+          {
+            "armed": false,
+            "shard": "18496",
+            "state": "idle",
+            "target": 0,
+            "applied": 0,
+            "durable": 1112,
+            "max_orig": "0/2D00C7C8",
+            "claimed_by": 0
+          },
+          {
+            "state": "complete",
+            "end_plsn": 697,
+            "base_plsn": 577,
+            "baseline_durable": true,
+            "checkpoint_durable": 1112,
+            "completed_durable_plsn": 697
+          }
+        ]
+      ],
+      "seconds": 1.6846840381622314
+    },
+    {
+      "sql": "SELECT to_jsonb(p) FROM pg_prepared_xacts p",
+      "at": 1793834637.490714,
+      "rows": [],
+      "seconds": 0.04108095169067383
+    },
+    {
+      "sql": "WITH x AS MATERIALIZED (SELECT plsn,descriptor,record_hex FROM partdist.pg_raft_group_committed_records(102013,0,partdist.pg_raft_group_committed_plsn(102013)) WHERE flags=2 AND info=0 ORDER BY plsn DESC LIMIT 20), now_xid AS MATERIALIZED (SELECT pg_current_xact_id()::text::bigint AS xid) SELECT x.*,(((descriptor->>'gxid')::bigint)>>48) AS origin_group, ((descriptor->>'gxid')::bigint & 281474976710655) AS native_xid, pg_xact_status((xid-xid%4294967296+((descriptor->>'gxid')::bigint & 281474976710655)-CASE WHEN xid-xid%4294967296+((descriptor->>'gxid')::bigint & 281474976710655)>xid THEN 4294967296 ELSE 0 END)::text::xid8) FROM x,now_xid",
+      "at": 1793834637.533861,
+      "rows": [
+        [
+          1133,
+          {
+            "gxid": 1407374883679501,
+            "info": 0,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 1133
+          },
+          "0000000000000000e567350000000000000000000b0000000000000000100100",
+          5,
+          126221,
+          "committed"
+        ],
+        [
+          1111,
+          {
+            "gxid": 1407374883678733,
+            "info": 0,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 1111
+          },
+          "000000000000000049e1330000000000000000000b0000000000000001000100",
+          5,
+          125453,
+          "committed"
+        ],
+        [
+          1109,
+          {
+            "gxid": 1407374883667969,
+            "info": 0,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 1109
+          },
+          "48e133000000000049e1330000000000000000000f0000000000010001000100",
+          5,
+          114689,
+          "committed"
+        ],
+        [
+          831,
+          {
+            "gxid": 1407374883676923,
+            "info": 0,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 831
+          },
+          "0000000000000000a25a320000000000000000000b0000000000000001f00000",
+          5,
+          123643,
+          "committed"
+        ],
+        [
+          829,
+          {
+            "gxid": 1407374883676923,
+            "info": 0,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 829
+          },
+          "0000000000000000a25a320000000000000000000b0000000000000001f00000",
+          5,
+          123643,
+          "committed"
+        ],
+        [
+          827,
+          {
+            "gxid": 1407374883663873,
+            "info": 0,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 827
+          },
+          "a15a320000000000a25a320000000000000000000f00000000f0000001f00000",
+          5,
+          110593,
+          "aborted"
+        ],
+        [
+          820,
+          {
+            "gxid": 1407374883676671,
+            "info": 0,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 820
+          },
+          "000000000000000007d4300000000000000000000b0000000000000002e00000",
+          5,
+          123391,
+          "committed"
+        ],
+        [
+          818,
+          {
+            "gxid": 1407374883659780,
+            "info": 0,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 818
+          },
+          "06d430000000000007d4300000000000000000000f00000001e0000002e00000",
+          5,
+          106500,
+          "aborted"
+        ],
+        [
+          812,
+          {
+            "gxid": 1407374883676661,
+            "info": 0,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 812
+          },
+          "000000000000000004d4300000000000000000000b0000000000000002e00000",
+          5,
+          123381,
+          "committed"
+        ],
+        [
+          796,
+          {
+            "gxid": 1407374883676416,
+            "info": 0,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 796
+          },
+          "0000000000000000664d2f0000000000000000000b0000000000000001d00000",
+          5,
+          123136,
+          "committed"
+        ],
+        [
+          794,
+          {
+            "gxid": 1407374883676416,
+            "info": 0,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 794
+          },
+          "0000000000000000664d2f0000000000000000000b0000000000000001d00000",
+          5,
+          123136,
+          "committed"
+        ],
+        [
+          789,
+          {
+            "gxid": 1407374883676244,
+            "info": 0,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 789
+          },
+          "0000000000000000634d2f0000000000000000000b0000000000000001d00000",
+          5,
+          122964,
+          "committed"
+        ],
+        [
+          787,
+          {
+            "gxid": 1407374883655681,
+            "info": 0,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 787
+          },
+          "614d2f0000000000634d2f0000000000000000000f00000000d0000001d00000",
+          5,
+          102401,
+          "aborted"
+        ],
+        [
+          738,
+          {
+            "gxid": 1407374883674197,
+            "info": 0,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 738
+          },
+          "000000000000000052ac270000000000000000000b0000000000000002800000",
+          5,
+          120917,
+          "committed"
+        ],
+        [
+          729,
+          {
+            "gxid": 1407374883673920,
+            "info": 0,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 729
+          },
+          "00000000000000004dac270000000000000000000b0000000000000002800000",
+          5,
+          120640,
+          "committed"
+        ],
+        [
+          722,
+          {
+            "gxid": 1407374883673704,
+            "info": 0,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 722
+          },
+          "000000000000000047ac270000000000000000000b0000000000000001800000",
+          5,
+          120424,
+          "committed"
+        ],
+        [
+          720,
+          {
+            "gxid": 1407374883635201,
+            "info": 0,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 720
+          },
+          "46ac27000000000047ac270000000000000000000f0000000080000001800000",
+          5,
+          81921,
+          "aborted"
+        ],
+        [
+          575,
+          {
+            "gxid": 562949953535172,
+            "info": 0,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 575
+          },
+          "0000000000000000e7fd1c0000000000000000000b0000000000000002700000",
+          2,
+          113860,
+          "aborted"
+        ],
+        [
+          573,
+          {
+            "gxid": 562949953499139,
+            "info": 0,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 573
+          },
+          "e6fd1c0000000000e7fd1c0000000000000000000f0000000170000002700000",
+          2,
+          77827,
+          "aborted"
+        ],
+        [
+          363,
+          {
+            "gxid": 562949953528992,
+            "info": 0,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 363
+          },
+          "0000000000000000854f120000000000000000000b0000000000000000200000",
+          2,
+          107680,
+          "aborted"
+        ]
+      ],
+      "seconds": 7.006780385971069
+    }
+  ],
+  "finished": true
+}

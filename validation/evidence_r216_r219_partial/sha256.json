@@ -1,0 +1,71 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "Archive completed r216/r217 builds, normal quiesce and r219 address/registration recovery observation. Partial evidence only; whole r217 recovery and migration acceptance are still running.",
+  "redacted": [],
+  "files": {
+    "build-r216/pg-partdist-src.log": {
+      "bytes": 175,
+      "sha256": "46f88ebab4dc8685bb424eb9646c1d63b8e9ed3abf34078c2d787dd3690bbaec"
+    },
+    "build-r216/pg-raft-src.log": {
+      "bytes": 2982,
+      "sha256": "10cfcf828a1fcc4b3bf4155081dbc7e6e87d2549aee8e580ad272cffed4d1b61"
+    },
+    "build-r216/result.json": {
+      "bytes": 1652,
+      "sha256": "71f6bf8baf471b72c518d4dc0fc341b3cb6c26b5294555871de518918b2e4d4a"
+    },
+    "build-r216/test_handover_touch_lifetime.log": {
+      "bytes": 88,
+      "sha256": "0a6f2d65550a2c80b9d9f6b3eb1ab2b0e3f2ad8f10564b5638e8e6a8cb1f38f7"
+    },
+    "build-r216/test_pending_verdict_dispatch.log": {
+      "bytes": 210,
+      "sha256": "aa92ba2307512f1336cc30fef2ed8ba84703dd5e3d18441872326e3c8c5e5821"
+    },
+    "build-r216/test_retained_native_decision.log": {
+      "bytes": 97,
+      "sha256": "fd68063939f29b2260dfd2afbd515a2aa1b951a2c9a6e2a56eba2a984fd9a523"
+    },
+    "quiesce-r216/result.json": {
+      "bytes": 27265,
+      "sha256": "cae776c4ce56566c38fbd886bc32769a5dfab06f720f703c15bea9db81a1694d"
+    },
+    "quiesce-r216/stop-1.log": {
+      "bytes": 56,
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d"
+    },
+    "quiesce-r216/stop-2.log": {
+      "bytes": 56,
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d"
+    },
+    "quiesce-r216/stop-3.log": {
+      "bytes": 56,
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d"
+    },
+    "quiesce-r216/stop-47.log": {
+      "bytes": 57,
+      "sha256": "e7b24f63c690806243625ca8cb53f81f1a71a030c6c34a3820e76021c6810564"
+    },
+    "quiesce-r216/stop-51.log": {
+      "bytes": 56,
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d"
+    },
+    "build-r217/pg-partdist-src.log": {
+      "bytes": 2110,
+      "sha256": "9ec77fa96172470e156cd066032c8ffd686818d97f4f6e5ab04e79b931534678"
+    },
+    "build-r217/pg-raft-src.log": {
+      "bytes": 2982,
+      "sha256": "e1f94e0340f4d7f27817139786b39759dad73e22a4897cdd1b3ff8f298c62ca1"
+    },
+    "build-r217/result.json": {
+      "bytes": 983,
+      "sha256": "e57f5f39be2add55b2ad40195fd2cfaa80a2e29ff08c201f9be365dd9b109cdb"
+    },
+    "address-recovery-r219/result.json": {
+      "bytes": 8663,
+      "sha256": "12e98f4d9e6cb93e0ca99c264cfbb114e0d3e9335804d9be8ea1d6947ec3f52d"
+    }
+  }
+}

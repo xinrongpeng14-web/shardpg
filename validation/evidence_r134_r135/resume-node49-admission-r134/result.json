@@ -1,0 +1,311 @@
+{
+  "scope": "Resume the original node49 add request at citus_registered using the real\nCLI. Do not mark its operation complete by hand or recreate cleaned replicas.\nThe existing committed control membership and node identity must stay intact.\n",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT to_jsonb(o) FROM partdist.scale_operation o WHERE target_node=49 AND operation_kind='add_node'",
+      "args": [],
+      "at": 1793778152.9597642,
+      "result": [
+        [
+          {
+            "outcome": "confirmed",
+            "attempts": 8,
+            "evidence": {
+              "phase": "metadata_verification",
+              "identity": {
+                "state": "active",
+                "genesis": [
+                  {
+                    "node_id": 1,
+                    "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                    "system_identifier": "7703647012090128673"
+                  },
+                  {
+                    "node_id": 2,
+                    "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                    "system_identifier": "7703647070037064057"
+                  },
+                  {
+                    "node_id": 3,
+                    "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                    "system_identifier": "7703647113010010516"
+                  }
+                ],
+                "node_id": 49,
+                "incarnation": "41a9f045-2f7e-4ab4-82a6-4d7bf48689ef",
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "system_identifier": "7703663248650136432"
+              },
+              "shard_count": 4,
+              "config_index": 370
+            },
+            "shard_ids": [],
+            "created_at": "2026-11-03T15:08:13.193275+00:00",
+            "updated_at": "2026-11-03T15:08:42.60602+00:00",
+            "source_node": null,
+            "target_node": 49,
+            "operation_key": "add:1dd4d518-2667-43e5-848c-a9fed74262ae:49:41a9f045-2f7e-4ab4-82a6-4d7bf48689ef",
+            "operation_kind": "add_node",
+            "attempted_stage": "citus_registered",
+            "confirmed_stage": "citus_registered"
+          }
+        ]
+      ],
+      "seconds": 0.5418398380279541
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_node_identity_status()",
+      "args": [],
+      "at": 1793778153.512991,
+      "result": [
+        [
+          {
+            "state": "active",
+            "genesis": [
+              {
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "system_identifier": "7703647012090128673"
+              },
+              {
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "system_identifier": "7703647070037064057"
+              },
+              {
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "system_identifier": "7703647113010010516"
+              }
+            ],
+            "node_id": 49,
+            "incarnation": "41a9f045-2f7e-4ab4-82a6-4d7bf48689ef",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703663248650136432"
+          }
+        ]
+      ],
+      "seconds": 1.4726779460906982
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.pg_raft_membership_status(0)",
+      "args": [],
+      "at": 1793778154.9881904,
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 0,
+            "learners": [],
+            "generation": 1,
+            "local_node": 1,
+            "config_term": 324,
+            "leader_node": 1,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 539,
+            "current_term": 343,
+            "last_applied": 669,
+            "last_log_index": 669,
+            "committed_voters": [
+              1,
+              2,
+              3,
+              49,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              1,
+              2,
+              3,
+              49,
+              51
+            ],
+            "journal_commit_index": 669,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 324,
+            "membership_change_supported": true,
+            "configuration_snapshot_index": 539
+          }
+        ]
+      ],
+      "seconds": 2.187762498855591
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.node_retirement_storage_status()",
+      "args": [],
+      "at": 1793778157.184364,
+      "result": [
+        [
+          {
+            "idle": true,
+            "repair": "Resume original migration/cleanup requests, resolve pending transactions, and retain retired history. Do not delete files or manufacture receipts.",
+            "node_id": 49,
+            "blockers": [],
+            "history_retained": true
+          }
+        ]
+      ],
+      "seconds": 1.9880650043487549
+    }
+  ],
+  "operation_before": {
+    "outcome": "confirmed",
+    "attempts": 8,
+    "evidence": {
+      "phase": "metadata_verification",
+      "identity": {
+        "state": "active",
+        "genesis": [
+          {
+            "node_id": 1,
+            "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+            "system_identifier": "7703647012090128673"
+          },
+          {
+            "node_id": 2,
+            "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+            "system_identifier": "7703647070037064057"
+          },
+          {
+            "node_id": 3,
+            "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+            "system_identifier": "7703647113010010516"
+          }
+        ],
+        "node_id": 49,
+        "incarnation": "41a9f045-2f7e-4ab4-82a6-4d7bf48689ef",
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "system_identifier": "7703663248650136432"
+      },
+      "shard_count": 4,
+      "config_index": 370
+    },
+    "shard_ids": [],
+    "created_at": "2026-11-03T15:08:13.193275+00:00",
+    "updated_at": "2026-11-03T15:08:42.60602+00:00",
+    "source_node": null,
+    "target_node": 49,
+    "operation_key": "add:1dd4d518-2667-43e5-848c-a9fed74262ae:49:41a9f045-2f7e-4ab4-82a6-4d7bf48689ef",
+    "operation_kind": "add_node",
+    "attempted_stage": "citus_registered",
+    "confirmed_stage": "citus_registered"
+  },
+  "identity_before": {
+    "state": "active",
+    "genesis": [
+      {
+        "node_id": 1,
+        "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+        "system_identifier": "7703647012090128673"
+      },
+      {
+        "node_id": 2,
+        "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+        "system_identifier": "7703647070037064057"
+      },
+      {
+        "node_id": 3,
+        "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+        "system_identifier": "7703647113010010516"
+      }
+    ],
+    "node_id": 49,
+    "incarnation": "41a9f045-2f7e-4ab4-82a6-4d7bf48689ef",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "system_identifier": "7703663248650136432"
+  },
+  "control_before": {
+    "role": "leader",
+    "phase": "stable",
+    "source": "durable_config_journal",
+    "group_id": 0,
+    "learners": [],
+    "generation": 1,
+    "local_node": 1,
+    "config_term": 324,
+    "leader_node": 1,
+    "local_voter": true,
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "config_index": 539,
+    "current_term": 343,
+    "last_applied": 669,
+    "last_log_index": 669,
+    "committed_voters": [
+      1,
+      2,
+      3,
+      49,
+      51
+    ],
+    "effective_learners": [],
+    "committed_new_voters": [],
+    "effective_new_voters": [],
+    "effective_old_voters": [
+      1,
+      2,
+      3,
+      49,
+      51
+    ],
+    "journal_commit_index": 669,
+    "target_progress_available": false,
+    "configuration_snapshot_kind": "retained_prefix_checkpoint",
+    "configuration_snapshot_term": 324,
+    "membership_change_supported": true,
+    "configuration_snapshot_index": 539
+  },
+  "storage_before": {
+    "idle": true,
+    "repair": "Resume original migration/cleanup requests, resolve pending transactions, and retain retired history. Do not delete files or manufacture receipts.",
+    "node_id": 49,
+    "blockers": [],
+    "history_retained": true
+  },
+  "history_before": {
+    "pg_raft_learner_baseline.102012": "55086ed32d531f0966ab42d25c361a78e12c72f6646c8c7ee4c34021885d620f",
+    "pg_raft_durable_log.102012": "a670506a46b8c07bf52761280378ef7354ba227e4012868203e729c607891648",
+    "pg_raft_seen.102012": "aba51627d665ea2aeb0e12b86668527acec382a781fd1a4ddf179461a8c02ca5",
+    "pg_raft_learner_stage.102012": "0b0174cc19ed8c338e2e8a0c92c73eec1f26177cbc78876e2d2bd7a5f2f31617",
+    "pg_raft_hardstate.102012": "0c579d6381cba8f146a1144567ab47b58dae683f4bc9afd62d24d4f6a1c3e57c",
+    "pg_raft_durable_log.102013": "8541d545a6ef6650a5a44647cc88887558c4a2a061737288fb19ead1ee400b9f",
+    "pg_raft_learner_stage.102013": "ba87be2b2437e76d2bd8aef953b98927c11a91dc36d8d05db6c1f5694c694d02",
+    "pg_raft_learner_baseline.102013": "8153b4b5295f3cb8fdbd7cda798bf2966707708a4507fb174d6290816a048ab1",
+    "pg_raft_hardstate.102013": "0aee9a38bc91917ef9e658ec856606881100a926572e928e1fbda7465616a339",
+    "pg_raft_seen.102013": "d95913b5c41c5be15e8b1b8154053fc76ee1d21e27a4e66d43a379d8f70ad6e1"
+  },
+  "command": [
+    "python3",
+    "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+    "--coordinator-host",
+    "127.0.0.1",
+    "--coordinator-port",
+    "18732",
+    "--user",
+    "postgres",
+    "--psql",
+    "/work/pg-install/bin/psql",
+    "--timeout",
+    "600",
+    "add-node",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "18749"
+  ],
+  "cli": {
+    "code": 1,
+    "seconds": 14.972484350204468
+  },
+  "error": "AssertionError()"
+}

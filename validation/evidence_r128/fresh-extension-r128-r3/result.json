@@ -1,0 +1,86 @@
+{
+  "scope": "Validate the delivered extension scripts in a new database on prepared node57.\nOnly the marked disposable fixture; no change to existing business databases.\nThe database and original/new script hashes remain as evidence on failure.\n",
+  "calls": [
+    {
+      "database": "postgres",
+      "sql": "SELECT partdist.pg_raft_node_identity_status()",
+      "at": 1793765827.4429371,
+      "rows": [
+        [
+          {
+            "state": "active",
+            "genesis": [
+              {
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "system_identifier": "7703647012090128673"
+              },
+              {
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "system_identifier": "7703647070037064057"
+              },
+              {
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "system_identifier": "7703647113010010516"
+              }
+            ],
+            "node_id": 57,
+            "incarnation": "fea4aa25-dee0-4ea3-83d1-25b546cf4126",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703796048602213863"
+          }
+        ]
+      ],
+      "seconds": 1.283017635345459
+    },
+    {
+      "database": "postgres",
+      "sql": "CREATE DATABASE r128_fresh_install TEMPLATE template0",
+      "at": 1793765829.2167375,
+      "rows": null,
+      "seconds": 7.520197153091431
+    },
+    {
+      "database": "r128_fresh_install",
+      "sql": "CREATE EXTENSION citus",
+      "at": 1793765836.7445269
+    }
+  ],
+  "scripts": {
+    "pg_partdist": {
+      "old_sha256": "f217d28eeb51c4731b6d762487a9ec79054dfa725a91e29eceee21ad7c190696",
+      "new_sha256": "47129b77afff0a34f9786513e8b01410079a8a444c7b3020a021f0258f87fb1c"
+    },
+    "pg_raft": {
+      "old_sha256": "a3d2a5e619b7d410b84c90b68df56b2909bda6b195a14707ee0dace8dfe93826",
+      "new_sha256": "a3d2a5e619b7d410b84c90b68df56b2909bda6b195a14707ee0dace8dfe93826"
+    }
+  },
+  "identity_before": {
+    "state": "active",
+    "genesis": [
+      {
+        "node_id": 1,
+        "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+        "system_identifier": "7703647012090128673"
+      },
+      {
+        "node_id": 2,
+        "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+        "system_identifier": "7703647070037064057"
+      },
+      {
+        "node_id": 3,
+        "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+        "system_identifier": "7703647113010010516"
+      }
+    ],
+    "node_id": 57,
+    "incarnation": "fea4aa25-dee0-4ea3-83d1-25b546cf4126",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "system_identifier": "7703796048602213863"
+  },
+  "error": "OperationalError('connection to server at \"127.0.0.1\", port 18757 failed: fe_sendauth: no password supplied\\n')"
+}

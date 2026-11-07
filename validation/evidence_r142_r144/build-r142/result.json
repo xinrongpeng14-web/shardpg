@@ -1,0 +1,40 @@
+{
+  "scope": "Compile the next repair in separate directories; no installation or restart.",
+  "steps": [
+    {
+      "label": "delivery-result",
+      "code": 0,
+      "seconds": 2.93925760127604
+    },
+    {
+      "label": "locator-namespace",
+      "code": 0,
+      "seconds": 9.837573079392314
+    },
+    {
+      "label": "pg-raft-src-r142-native-delivery",
+      "code": 0,
+      "seconds": 3.483625929802656
+    },
+    {
+      "label": "pg-partdist-src-r142-native-delivery",
+      "code": 0,
+      "seconds": 140.91123219765723
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [],
+    "pg-partdist-src": [
+      "src/pg_partdist.c",
+      "src/dtx_pending.c",
+      "src/wal/shard_fileset.c",
+      "src/wal/partwal_sync.c",
+      "src/wal/partition_wal.c",
+      "src/worker/demux_worker.c",
+      "include/partwal_sync.h",
+      "include/dtx_pending.h",
+      "test/test_partwal_locator_namespace.py"
+    ]
+  },
+  "passed": true
+}

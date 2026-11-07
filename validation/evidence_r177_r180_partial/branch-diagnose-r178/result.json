@@ -1,0 +1,38 @@
+{
+  "calls": [
+    {
+      "sql": "SELECT m.*,partdist.shard_clog_recovery_identity(18689,m.sxid) FROM partdist.partwal_prepare_sxid(18689,114689,1064) m",
+      "at": 1793822322.5205338,
+      "rows": [
+        [
+          65536,
+          562949953550440,
+          {
+            "gxid": 562949953550440,
+            "status": 2,
+            "start_ts": 3400008,
+            "commit_ts": 0
+          }
+        ]
+      ],
+      "seconds": 7.5623838901519775
+    },
+    {
+      "sql": "SELECT * FROM partdist.prepared_branch_decision(18689,65536,3400008)",
+      "at": 1793822330.0835433,
+      "rows": [],
+      "seconds": 14.14714002609253
+    },
+    {
+      "sql": "SELECT * FROM partdist.shard_vacuum_watermarks(18689)",
+      "at": 1793822344.231411,
+      "rows": [
+        [
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.014011144638061523
+    }
+  ]
+}

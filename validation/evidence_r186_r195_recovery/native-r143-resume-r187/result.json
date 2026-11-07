@@ -1,0 +1,181 @@
+{
+  "scope": "Complete original failed r143 transaction after r186 repair; never repeat its business writes.\nVerify original data and canonical CTS, old bad descriptor retained alongside\ncorrect committed marker, three real physical replicas, native close, and a\nnormal former-origin restart. This is not a new crash/power-loss experiment.\n",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx),current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "at": 1793825617.0307639,
+      "rows": [
+        [
+          0,
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.5006425380706787
+    },
+    {
+      "node": 2,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx),current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "at": 1793825617.532162,
+      "rows": [
+        [
+          0,
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.6928555965423584
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx),current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "at": 1793825618.226139,
+      "rows": [
+        [
+          0,
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.053198814392089844
+    },
+    {
+      "node": 47,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx),current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "at": 1793825618.284788,
+      "rows": [
+        [
+          0,
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.7121233940124512
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx),current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "at": 1793825618.9978037,
+      "rows": [
+        [
+          0,
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.742790699005127
+    },
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793825619.7414856,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 3.043914794921875
+    },
+    {
+      "node": 47,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793825622.7993407,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 3.957058906555176
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793825626.7576435,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 2.521143913269043
+    },
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1430003,
+          1430001
+        ]
+      ],
+      "at": 1793825629.2836683,
+      "error": {
+        "code": "08006",
+        "message": "DTX control request failed",
+        "detail": "ERROR:  DTX control request failed\nDETAIL:  ERROR:  canceling statement due to statement timeout\n\nCONTEXT:  SQL statement \"SELECT partdist.dtx_self(format('SELECT partdist.dtx_decide(%s,%s,2,%L::bigint[],0)',\n                                            coord,p_xid,shards))\"\nPL/pgSQL function dtx_coordinate(bigint) line 20 at PERFORM\n",
+        "context": "VACU transaction 122881, coordinator shard 102013: the decision may already be durable; determine the original transaction outcome before retrying business writes"
+      },
+      "seconds": 86.03630495071411
+    },
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1430003,
+          1430001
+        ]
+      ],
+      "at": 1793825720.466432
+    }
+  ],
+  "commands": [],
+  "pending": {
+    "1": [
+      0,
+      0,
+      0,
+      "on"
+    ],
+    "2": [
+      0,
+      0,
+      0,
+      "on"
+    ],
+    "3": [
+      0,
+      0,
+      0,
+      "on"
+    ],
+    "47": [
+      0,
+      0,
+      0,
+      "on"
+    ],
+    "51": [
+      0,
+      0,
+      0,
+      "on"
+    ]
+  }
+}

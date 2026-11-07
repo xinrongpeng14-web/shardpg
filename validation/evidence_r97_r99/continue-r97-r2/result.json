@@ -1,0 +1,22 @@
+{
+  "scope": "Finish the existing r95 attempt, then build/test only the marked fixture.",
+  "stages": [
+    {
+      "stage": "quiesce_r97",
+      "start": 1793735858.6327472,
+      "code": 0,
+      "seconds": 23.16217017173767
+    },
+    {
+      "stage": "build_r97",
+      "start": 1793735881.7954848,
+      "code": 1,
+      "seconds": 6.720385789871216
+    }
+  ],
+  "previous_outcome": {
+    "passed": true,
+    "error": null
+  },
+  "error": "AssertionError('build_r97')"
+}

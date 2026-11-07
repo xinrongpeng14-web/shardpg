@@ -1,0 +1,22 @@
+{
+  "source": "/work/scale-e2e-v8/evidence/operation-status-r171",
+  "scope": "Archive completed operation-status evidence only; no PGDATA or credentials.",
+  "files": {
+    "original-in-progress.log": {
+      "sha256": "7d74e0f61f04acdb689fab1793d23d7edeb5744a5eeb149707888ace3f62987b",
+      "bytes": 3673
+    },
+    "result.json": {
+      "sha256": "110bc6c729023447209a4be3bff37bf4c3685055081f3ab024fc2543e73dfd01",
+      "bytes": 30189
+    },
+    "unobserved-key.log": {
+      "sha256": "89adaec6234d42775affe66e4f2c3c83f228b42988fb9b246c6861552557298e",
+      "bytes": 435
+    },
+    "wrong-management-role.log": {
+      "sha256": "6a3c46ed93255fcaa3274bbd8cacc1959575c9f008d918cd0477bb3eca73e3e5",
+      "bytes": 347
+    }
+  }
+}

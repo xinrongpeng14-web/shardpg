@@ -1,0 +1,170 @@
+{
+  "1": {
+    "prepared": [],
+    "decisions": [],
+    "active": [
+      [
+        575270,
+        "",
+        "active",
+        null,
+        null,
+        "SELECT partdist.pg_raft_catchup()"
+      ]
+    ],
+    "clog_functions": [
+      [
+        "shard_clog_status",
+        "p_shard oid, p_xid bigint"
+      ],
+      [
+        "shard_clog_status_full",
+        "p_shard oid, p_xid bigint"
+      ],
+      [
+        "shard_clog_truncate",
+        "p_shard oid, p_trunc_before bigint"
+      ],
+      [
+        "gclog_status",
+        "p_node_id integer, p_local_xid bigint, OUT status text, OUT start_ts bigint, OUT commit_ts bigint"
+      ],
+      [
+        "dtx_apply_decision",
+        "p_dtxid bigint, p_verdict integer, p_commit_ts bigint"
+      ],
+      [
+        "pg_raft_group_peer_decision",
+        "p_group_id bigint, p_dtxid bigint"
+      ],
+      [
+        "dtx_finish_decision",
+        "p_xid bigint, p_coord bigint, p_verdict integer, p_cts bigint"
+      ]
+    ]
+  },
+  "3": {
+    "prepared": [],
+    "decisions": [
+      [
+        61441,
+        102012,
+        2,
+        0,
+        [
+          102012,
+          102013
+        ],
+        281,
+        [],
+        "2026-11-03 22:18:55.735387+00:00"
+      ]
+    ],
+    "active": [
+      [
+        573703,
+        "pg_raft_rpc",
+        "active",
+        null,
+        null,
+        "SELECT partdist.pg_raft_heartbeat_multi(1, '0 327 562 327 562')"
+      ]
+    ],
+    "clog_functions": [
+      [
+        "shard_clog_status",
+        "p_shard oid, p_xid bigint"
+      ],
+      [
+        "shard_clog_status_full",
+        "p_shard oid, p_xid bigint"
+      ],
+      [
+        "shard_clog_truncate",
+        "p_shard oid, p_trunc_before bigint"
+      ],
+      [
+        "gclog_status",
+        "p_node_id integer, p_local_xid bigint, OUT status text, OUT start_ts bigint, OUT commit_ts bigint"
+      ],
+      [
+        "dtx_apply_decision",
+        "p_dtxid bigint, p_verdict integer, p_commit_ts bigint"
+      ],
+      [
+        "pg_raft_group_peer_decision",
+        "p_group_id bigint, p_dtxid bigint"
+      ],
+      [
+        "dtx_finish_decision",
+        "p_xid bigint, p_coord bigint, p_verdict integer, p_cts bigint"
+      ]
+    ]
+  },
+  "49": {
+    "prepared": [],
+    "decisions": [
+      [
+        61441,
+        102012,
+        2,
+        0,
+        [
+          102012,
+          102013
+        ],
+        281,
+        [],
+        "2026-11-03 22:18:57.422997+00:00"
+      ]
+    ],
+    "active": [
+      [
+        574175,
+        "",
+        "active",
+        null,
+        null,
+        "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT NULL"
+      ],
+      [
+        573408,
+        "pg_raft_rpc",
+        "active",
+        null,
+        null,
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 69 364 69 364')"
+      ]
+    ],
+    "clog_functions": [
+      [
+        "shard_clog_truncate",
+        "p_shard oid, p_trunc_before bigint"
+      ],
+      [
+        "shard_clog_status",
+        "p_shard oid, p_xid bigint"
+      ],
+      [
+        "shard_clog_status_full",
+        "p_shard oid, p_xid bigint"
+      ],
+      [
+        "gclog_status",
+        "p_node_id integer, p_local_xid bigint, OUT status text, OUT start_ts bigint, OUT commit_ts bigint"
+      ],
+      [
+        "dtx_apply_decision",
+        "p_dtxid bigint, p_verdict integer, p_commit_ts bigint"
+      ],
+      [
+        "dtx_finish_decision",
+        "p_xid bigint, p_coord bigint, p_verdict integer, p_cts bigint"
+      ],
+      [
+        "pg_raft_group_peer_decision",
+        "p_group_id bigint, p_dtxid bigint"
+      ]
+    ]
+  }
+}

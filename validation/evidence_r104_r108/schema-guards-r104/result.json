@@ -1,0 +1,1019 @@
+{
+  "scope": "Real PG binary-layout inspection and transactional rejection of direct/cascading storage mutations; activation receipts survive normal restart.",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT partdist.replica_binary_format()",
+      "args": [],
+      "at": 1793739683.6366973,
+      "result": [
+        [
+          {
+            "format": 1,
+            "postgres": 160014,
+            "block_size": 8192,
+            "long_bytes": 8,
+            "datum_bytes": 8,
+            "float_radix": 2,
+            "little_endian": true,
+            "maximum_alignment": 8,
+            "double_max_exponent": 1024,
+            "double_mantissa_bits": 53,
+            "relation_segment_blocks": 131072
+          }
+        ]
+      ],
+      "seconds": 0.020938634872436523
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.replica_binary_format()",
+      "args": [],
+      "at": 1793739684.1836145,
+      "result": [
+        [
+          {
+            "format": 1,
+            "postgres": 160014,
+            "block_size": 8192,
+            "long_bytes": 8,
+            "datum_bytes": 8,
+            "float_radix": 2,
+            "little_endian": true,
+            "maximum_alignment": 8,
+            "double_max_exponent": 1024,
+            "double_mantissa_bits": 53,
+            "relation_segment_blocks": 131072
+          }
+        ]
+      ],
+      "seconds": 0.023148059844970703
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.replica_binary_format()",
+      "args": [],
+      "at": 1793739684.4560037,
+      "result": [
+        [
+          {
+            "format": 1,
+            "postgres": 160014,
+            "block_size": 8192,
+            "long_bytes": 8,
+            "datum_bytes": 8,
+            "float_radix": 2,
+            "little_endian": true,
+            "maximum_alignment": 8,
+            "double_max_exponent": 1024,
+            "double_mantissa_bits": 53,
+            "relation_segment_blocks": 131072
+          }
+        ]
+      ],
+      "seconds": 0.015727519989013672
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.replica_binary_format()",
+      "args": [],
+      "at": 1793739684.9315312,
+      "result": [
+        [
+          {
+            "format": 1,
+            "postgres": 160014,
+            "block_size": 8192,
+            "long_bytes": 8,
+            "datum_bytes": 8,
+            "float_radix": 2,
+            "little_endian": true,
+            "maximum_alignment": 8,
+            "double_max_exponent": 1024,
+            "double_mantissa_bits": 53,
+            "relation_segment_blocks": 131072
+          }
+        ]
+      ],
+      "seconds": 0.23428082466125488
+    },
+    {
+      "node": 3,
+      "sql": "SELECT c.oid,c.relfilenode,n.nspname,c.relname FROM partdist.shard_identity s JOIN pg_class c ON c.oid=s.local_oid JOIN pg_namespace n ON n.oid=c.relnamespace ORDER BY 1",
+      "args": [],
+      "at": 1793739685.8988101,
+      "result": [
+        [
+          26215,
+          26215,
+          "public",
+          "r23_recovery_probe_102011"
+        ],
+        [
+          26233,
+          26233,
+          "public",
+          "r29_witness_probe_102013"
+        ],
+        [
+          26300,
+          26300,
+          "public",
+          "r29_witness_probe_102012"
+        ]
+      ],
+      "seconds": 0.2570157051086426
+    },
+    {
+      "node": 3,
+      "sql": "SELECT ns.nspname,c.relname FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace ns ON ns.oid=c.relnamespace WHERE i.indrelid=(SELECT local_oid FROM partdist.shard_identity WHERE global_shard_id=102012) ORDER BY c.oid",
+      "args": [],
+      "at": 1793739686.6730332,
+      "result": [
+        [
+          "public",
+          "r29_witness_probe_102012_pkey"
+        ]
+      ],
+      "seconds": 0.4549832344055176
+    },
+    {
+      "node": 3,
+      "sql": "BEGIN",
+      "args": [],
+      "at": 1793739687.9344964,
+      "result": null,
+      "seconds": 0.22087335586547852
+    },
+    {
+      "node": 3,
+      "sql": "DROP SCHEMA public CASCADE",
+      "args": [],
+      "at": 1793739688.1639655,
+      "error": {
+        "code": "0A000",
+        "message": "storage mutation scope includes immutable replica relation 26215",
+        "detail": null,
+        "hint": "Name an unrelated object, or complete verified schema migration or replica retirement before changing this storage."
+      },
+      "seconds": 0.23674416542053223
+    },
+    {
+      "node": 3,
+      "sql": "ROLLBACK",
+      "args": [],
+      "at": 1793739688.4301083,
+      "result": null,
+      "seconds": 0.21553754806518555
+    },
+    {
+      "node": 3,
+      "sql": "SELECT c.oid,c.relfilenode,n.nspname,c.relname FROM partdist.shard_identity s JOIN pg_class c ON c.oid=s.local_oid JOIN pg_namespace n ON n.oid=c.relnamespace ORDER BY 1",
+      "args": [],
+      "at": 1793739690.4168513,
+      "result": [
+        [
+          26215,
+          26215,
+          "public",
+          "r23_recovery_probe_102011"
+        ],
+        [
+          26233,
+          26233,
+          "public",
+          "r29_witness_probe_102013"
+        ],
+        [
+          26300,
+          26300,
+          "public",
+          "r29_witness_probe_102012"
+        ]
+      ],
+      "seconds": 0.5196092128753662
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.replay_schema_ready(local_oid) FROM partdist.shard_identity",
+      "args": [],
+      "at": 1793739692.3942587,
+      "result": [
+        [
+          true
+        ],
+        [
+          true
+        ],
+        [
+          true
+        ]
+      ],
+      "seconds": 0.3298370838165283
+    },
+    {
+      "node": 3,
+      "sql": "BEGIN",
+      "args": [],
+      "at": 1793739693.6462126,
+      "result": null,
+      "seconds": 0.0018525123596191406
+    },
+    {
+      "node": 3,
+      "sql": "REINDEX SCHEMA public",
+      "args": [],
+      "at": 1793739693.6491814,
+      "error": {
+        "code": "0A000",
+        "message": "storage mutation scope includes immutable replica relation 26215",
+        "detail": null,
+        "hint": "Name an unrelated object, or complete verified schema migration or replica retirement before changing this storage."
+      },
+      "seconds": 0.0016903877258300781
+    },
+    {
+      "node": 3,
+      "sql": "ROLLBACK",
+      "args": [],
+      "at": 1793739693.65186,
+      "result": null,
+      "seconds": 0.002037525177001953
+    },
+    {
+      "node": 3,
+      "sql": "SELECT c.oid,c.relfilenode,n.nspname,c.relname FROM partdist.shard_identity s JOIN pg_class c ON c.oid=s.local_oid JOIN pg_namespace n ON n.oid=c.relnamespace ORDER BY 1",
+      "args": [],
+      "at": 1793739694.1805406,
+      "result": [
+        [
+          26215,
+          26215,
+          "public",
+          "r23_recovery_probe_102011"
+        ],
+        [
+          26233,
+          26233,
+          "public",
+          "r29_witness_probe_102013"
+        ],
+        [
+          26300,
+          26300,
+          "public",
+          "r29_witness_probe_102012"
+        ]
+      ],
+      "seconds": 0.04416346549987793
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.replay_schema_ready(local_oid) FROM partdist.shard_identity",
+      "args": [],
+      "at": 1793739694.70585,
+      "result": [
+        [
+          true
+        ],
+        [
+          true
+        ],
+        [
+          true
+        ]
+      ],
+      "seconds": 0.21939373016357422
+    },
+    {
+      "node": 3,
+      "sql": "BEGIN",
+      "args": [],
+      "at": 1793739695.6345878,
+      "result": null,
+      "seconds": 0.05000805854797363
+    },
+    {
+      "node": 3,
+      "sql": "CLUSTER",
+      "args": [],
+      "at": 1793739695.6910608,
+      "error": {
+        "code": "0A000",
+        "message": "storage mutation scope includes immutable replica relation 26215",
+        "detail": null,
+        "hint": "Name an unrelated object, or complete verified schema migration or replica retirement before changing this storage."
+      },
+      "seconds": 0.017021656036376953
+    },
+    {
+      "node": 3,
+      "sql": "ROLLBACK",
+      "args": [],
+      "at": 1793739695.7100136,
+      "result": null,
+      "seconds": 0.185776948928833
+    },
+    {
+      "node": 3,
+      "sql": "SELECT c.oid,c.relfilenode,n.nspname,c.relname FROM partdist.shard_identity s JOIN pg_class c ON c.oid=s.local_oid JOIN pg_namespace n ON n.oid=c.relnamespace ORDER BY 1",
+      "args": [],
+      "at": 1793739696.4305677,
+      "result": [
+        [
+          26215,
+          26215,
+          "public",
+          "r23_recovery_probe_102011"
+        ],
+        [
+          26233,
+          26233,
+          "public",
+          "r29_witness_probe_102013"
+        ],
+        [
+          26300,
+          26300,
+          "public",
+          "r29_witness_probe_102012"
+        ]
+      ],
+      "seconds": 0.4472780227661133
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.replay_schema_ready(local_oid) FROM partdist.shard_identity",
+      "args": [],
+      "at": 1793739697.8845208,
+      "result": [
+        [
+          true
+        ],
+        [
+          true
+        ],
+        [
+          true
+        ]
+      ],
+      "seconds": 0.6029860973358154
+    },
+    {
+      "node": 3,
+      "sql": "BEGIN",
+      "args": [],
+      "at": 1793739699.1686444,
+      "result": null,
+      "seconds": 0.057411909103393555
+    },
+    {
+      "node": 3,
+      "sql": "ALTER INDEX \"public\".\"r29_witness_probe_102012_pkey\" SET (fillfactor=80)",
+      "args": [],
+      "at": 1793739699.3746395,
+      "error": {
+        "code": "0A000",
+        "message": "relation 26300 has an immutable physical replica schema",
+        "detail": null,
+        "hint": "Use a verified schema migration or replica retirement before changing storage, index layout or deleting this replica. The fixed table-activation operation only removes its own write fences."
+      },
+      "seconds": 0.05622553825378418
+    },
+    {
+      "node": 3,
+      "sql": "ROLLBACK",
+      "args": [],
+      "at": 1793739699.615814,
+      "result": null,
+      "seconds": 0.02663421630859375
+    },
+    {
+      "node": 3,
+      "sql": "SELECT c.oid,c.relfilenode,n.nspname,c.relname FROM partdist.shard_identity s JOIN pg_class c ON c.oid=s.local_oid JOIN pg_namespace n ON n.oid=c.relnamespace ORDER BY 1",
+      "args": [],
+      "at": 1793739701.211904,
+      "result": [
+        [
+          26215,
+          26215,
+          "public",
+          "r23_recovery_probe_102011"
+        ],
+        [
+          26233,
+          26233,
+          "public",
+          "r29_witness_probe_102013"
+        ],
+        [
+          26300,
+          26300,
+          "public",
+          "r29_witness_probe_102012"
+        ]
+      ],
+      "seconds": 1.4722940921783447
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.replay_schema_ready(local_oid) FROM partdist.shard_identity",
+      "args": [],
+      "at": 1793739703.4621713,
+      "result": [
+        [
+          true
+        ],
+        [
+          true
+        ],
+        [
+          true
+        ]
+      ],
+      "seconds": 1.0038597583770752
+    },
+    {
+      "node": 49,
+      "sql": "SELECT c.oid,c.relfilenode,n.nspname,c.relname FROM partdist.shard_identity s JOIN pg_class c ON c.oid=s.local_oid JOIN pg_namespace n ON n.oid=c.relnamespace ORDER BY 1",
+      "args": [],
+      "at": 1793739706.6647623,
+      "result": [
+        [
+          18138,
+          18138,
+          "public",
+          "r29_witness_probe_102012"
+        ],
+        [
+          18187,
+          18187,
+          "public",
+          "r29_witness_probe_102013"
+        ]
+      ],
+      "seconds": 1.0321142673492432
+    },
+    {
+      "node": 49,
+      "sql": "SELECT ns.nspname,c.relname FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace ns ON ns.oid=c.relnamespace WHERE i.indrelid=(SELECT local_oid FROM partdist.shard_identity WHERE global_shard_id=102012) ORDER BY c.oid",
+      "args": [],
+      "at": 1793739710.1853788,
+      "result": [
+        [
+          "public",
+          "r29_witness_probe_102012_pkey"
+        ]
+      ],
+      "seconds": 0.9882943630218506
+    },
+    {
+      "node": 49,
+      "sql": "BEGIN",
+      "args": [],
+      "at": 1793739712.2347941,
+      "result": null,
+      "seconds": 0.1820826530456543
+    },
+    {
+      "node": 49,
+      "sql": "DROP SCHEMA public CASCADE",
+      "args": [],
+      "at": 1793739712.4192493,
+      "error": {
+        "code": "0A000",
+        "message": "storage mutation scope includes immutable replica relation 18187",
+        "detail": null,
+        "hint": "Name an unrelated object, or complete verified schema migration or replica retirement before changing this storage."
+      },
+      "seconds": 0.04420614242553711
+    },
+    {
+      "node": 49,
+      "sql": "ROLLBACK",
+      "args": [],
+      "at": 1793739712.4713323,
+      "result": null,
+      "seconds": 0.4010732173919678
+    },
+    {
+      "node": 49,
+      "sql": "SELECT c.oid,c.relfilenode,n.nspname,c.relname FROM partdist.shard_identity s JOIN pg_class c ON c.oid=s.local_oid JOIN pg_namespace n ON n.oid=c.relnamespace ORDER BY 1",
+      "args": [],
+      "at": 1793739713.869591,
+      "result": [
+        [
+          18138,
+          18138,
+          "public",
+          "r29_witness_probe_102012"
+        ],
+        [
+          18187,
+          18187,
+          "public",
+          "r29_witness_probe_102013"
+        ]
+      ],
+      "seconds": 0.07798123359680176
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.replay_schema_ready(local_oid) FROM partdist.shard_identity",
+      "args": [],
+      "at": 1793739715.2221112,
+      "result": [
+        [
+          true
+        ],
+        [
+          true
+        ]
+      ],
+      "seconds": 0.4803645610809326
+    },
+    {
+      "node": 49,
+      "sql": "BEGIN",
+      "args": [],
+      "at": 1793739718.2327616,
+      "result": null,
+      "seconds": 0.22719168663024902
+    },
+    {
+      "node": 49,
+      "sql": "REINDEX SCHEMA public",
+      "args": [],
+      "at": 1793739718.6290329,
+      "error": {
+        "code": "0A000",
+        "message": "storage mutation scope includes immutable replica relation 18187",
+        "detail": null,
+        "hint": "Name an unrelated object, or complete verified schema migration or replica retirement before changing this storage."
+      },
+      "seconds": 0.26677989959716797
+    },
+    {
+      "node": 49,
+      "sql": "ROLLBACK",
+      "args": [],
+      "at": 1793739719.162439,
+      "result": null,
+      "seconds": 0.06753063201904297
+    },
+    {
+      "node": 49,
+      "sql": "SELECT c.oid,c.relfilenode,n.nspname,c.relname FROM partdist.shard_identity s JOIN pg_class c ON c.oid=s.local_oid JOIN pg_namespace n ON n.oid=c.relnamespace ORDER BY 1",
+      "args": [],
+      "at": 1793739721.4066775,
+      "result": [
+        [
+          18138,
+          18138,
+          "public",
+          "r29_witness_probe_102012"
+        ],
+        [
+          18187,
+          18187,
+          "public",
+          "r29_witness_probe_102013"
+        ]
+      ],
+      "seconds": 0.32723498344421387
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.replay_schema_ready(local_oid) FROM partdist.shard_identity",
+      "args": [],
+      "at": 1793739722.691706,
+      "result": [
+        [
+          true
+        ],
+        [
+          true
+        ]
+      ],
+      "seconds": 0.487011194229126
+    },
+    {
+      "node": 49,
+      "sql": "BEGIN",
+      "args": [],
+      "at": 1793739723.9314156,
+      "result": null,
+      "seconds": 0.00424504280090332
+    },
+    {
+      "node": 49,
+      "sql": "CLUSTER",
+      "args": [],
+      "at": 1793739723.9684443,
+      "error": {
+        "code": "0A000",
+        "message": "storage mutation scope includes immutable replica relation 18187",
+        "detail": null,
+        "hint": "Name an unrelated object, or complete verified schema migration or replica retirement before changing this storage."
+      },
+      "seconds": 0.010424613952636719
+    },
+    {
+      "node": 49,
+      "sql": "ROLLBACK",
+      "args": [],
+      "at": 1793739724.1234767,
+      "result": null,
+      "seconds": 0.011876106262207031
+    },
+    {
+      "node": 49,
+      "sql": "SELECT c.oid,c.relfilenode,n.nspname,c.relname FROM partdist.shard_identity s JOIN pg_class c ON c.oid=s.local_oid JOIN pg_namespace n ON n.oid=c.relnamespace ORDER BY 1",
+      "args": [],
+      "at": 1793739725.161195,
+      "result": [
+        [
+          18138,
+          18138,
+          "public",
+          "r29_witness_probe_102012"
+        ],
+        [
+          18187,
+          18187,
+          "public",
+          "r29_witness_probe_102013"
+        ]
+      ],
+      "seconds": 0.24727392196655273
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.replay_schema_ready(local_oid) FROM partdist.shard_identity",
+      "args": [],
+      "at": 1793739727.642632,
+      "result": [
+        [
+          true
+        ],
+        [
+          true
+        ]
+      ],
+      "seconds": 0.06783080101013184
+    },
+    {
+      "node": 49,
+      "sql": "BEGIN",
+      "args": [],
+      "at": 1793739729.2275543,
+      "result": null,
+      "seconds": 0.19165468215942383
+    },
+    {
+      "node": 49,
+      "sql": "ALTER INDEX \"public\".\"r29_witness_probe_102012_pkey\" SET (fillfactor=80)",
+      "args": [],
+      "at": 1793739729.437672,
+      "error": {
+        "code": "0A000",
+        "message": "relation 18138 has an immutable physical replica schema",
+        "detail": null,
+        "hint": "Use a verified schema migration or replica retirement before changing storage, index layout or deleting this replica. The fixed table-activation operation only removes its own write fences."
+      },
+      "seconds": 0.2577171325683594
+    },
+    {
+      "node": 49,
+      "sql": "ROLLBACK",
+      "args": [],
+      "at": 1793739729.7128904,
+      "result": null,
+      "seconds": 0.006506204605102539
+    },
+    {
+      "node": 49,
+      "sql": "SELECT c.oid,c.relfilenode,n.nspname,c.relname FROM partdist.shard_identity s JOIN pg_class c ON c.oid=s.local_oid JOIN pg_namespace n ON n.oid=c.relnamespace ORDER BY 1",
+      "args": [],
+      "at": 1793739730.1535828,
+      "result": [
+        [
+          18138,
+          18138,
+          "public",
+          "r29_witness_probe_102012"
+        ],
+        [
+          18187,
+          18187,
+          "public",
+          "r29_witness_probe_102013"
+        ]
+      ],
+      "seconds": 0.277909517288208
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.replay_schema_ready(local_oid) FROM partdist.shard_identity",
+      "args": [],
+      "at": 1793739731.2305546,
+      "result": [
+        [
+          true
+        ],
+        [
+          true
+        ]
+      ],
+      "seconds": 0.17753839492797852
+    },
+    {
+      "node": 1,
+      "sql": "SELECT relation_id,relfilenode,system_identifier,incarnation::text FROM partdist.table_activation_local WHERE operation_id=%s::uuid ORDER BY 1",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793739732.2077165,
+      "result": [
+        [
+          19880,
+          19880,
+          "7703647012090128673",
+          "97a2875b-65ef-4c91-818c-7cb424031bb8"
+        ]
+      ],
+      "seconds": 0.7003014087677002
+    },
+    {
+      "node": 2,
+      "sql": "SELECT relation_id,relfilenode,system_identifier,incarnation::text FROM partdist.table_activation_local WHERE operation_id=%s::uuid ORDER BY 1",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793739733.9186764,
+      "result": [
+        [
+          18068,
+          18068,
+          "7703647070037064057",
+          "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be"
+        ]
+      ],
+      "seconds": 0.4868156909942627
+    },
+    {
+      "node": 3,
+      "sql": "SELECT relation_id,relfilenode,system_identifier,incarnation::text FROM partdist.table_activation_local WHERE operation_id=%s::uuid ORDER BY 1",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793739735.142939,
+      "result": [
+        [
+          26233,
+          26233,
+          "7703647113010010516",
+          "81af8b53-2507-4cdb-b39c-78c49b1f2e36"
+        ],
+        [
+          26241,
+          26241,
+          "7703647113010010516",
+          "81af8b53-2507-4cdb-b39c-78c49b1f2e36"
+        ],
+        [
+          26300,
+          26300,
+          "7703647113010010516",
+          "81af8b53-2507-4cdb-b39c-78c49b1f2e36"
+        ]
+      ],
+      "seconds": 0.2773134708404541
+    },
+    {
+      "node": 49,
+      "sql": "SELECT relation_id,relfilenode,system_identifier,incarnation::text FROM partdist.table_activation_local WHERE operation_id=%s::uuid ORDER BY 1",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793739735.9845128,
+      "result": [
+        [
+          18123,
+          18123,
+          "7703663248650136432",
+          "41a9f045-2f7e-4ab4-82a6-4d7bf48689ef"
+        ],
+        [
+          18138,
+          18138,
+          "7703663248650136432",
+          "41a9f045-2f7e-4ab4-82a6-4d7bf48689ef"
+        ],
+        [
+          18187,
+          18187,
+          "7703663248650136432",
+          "41a9f045-2f7e-4ab4-82a6-4d7bf48689ef"
+        ]
+      ],
+      "seconds": 0.7531301975250244
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.replica_schema_readiness(operation_id) FROM partdist.shardpg_onboarding_operation WHERE table_oid='public.r29_witness_probe'::regclass",
+      "args": [],
+      "at": 1793739737.6167703,
+      "result": [
+        [
+          true
+        ]
+      ],
+      "seconds": 14.775437593460083
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793739752.7247248,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.41413068771362305
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793739753.6594534,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.015060186386108398
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793739753.9616098,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.021338462829589844
+    },
+    {
+      "node": 49,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793739754.4458706,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.21718096733093262
+    }
+  ],
+  "binary": {
+    "1": {
+      "format": 1,
+      "postgres": 160014,
+      "block_size": 8192,
+      "long_bytes": 8,
+      "datum_bytes": 8,
+      "float_radix": 2,
+      "little_endian": true,
+      "maximum_alignment": 8,
+      "double_max_exponent": 1024,
+      "double_mantissa_bits": 53,
+      "relation_segment_blocks": 131072
+    },
+    "2": {
+      "format": 1,
+      "postgres": 160014,
+      "block_size": 8192,
+      "long_bytes": 8,
+      "datum_bytes": 8,
+      "float_radix": 2,
+      "little_endian": true,
+      "maximum_alignment": 8,
+      "double_max_exponent": 1024,
+      "double_mantissa_bits": 53,
+      "relation_segment_blocks": 131072
+    },
+    "3": {
+      "format": 1,
+      "postgres": 160014,
+      "block_size": 8192,
+      "long_bytes": 8,
+      "datum_bytes": 8,
+      "float_radix": 2,
+      "little_endian": true,
+      "maximum_alignment": 8,
+      "double_max_exponent": 1024,
+      "double_mantissa_bits": 53,
+      "relation_segment_blocks": 131072
+    },
+    "49": {
+      "format": 1,
+      "postgres": 160014,
+      "block_size": 8192,
+      "long_bytes": 8,
+      "datum_bytes": 8,
+      "float_radix": 2,
+      "little_endian": true,
+      "maximum_alignment": 8,
+      "double_max_exponent": 1024,
+      "double_mantissa_bits": 53,
+      "relation_segment_blocks": 131072
+    }
+  },
+  "activation_receipts": {
+    "1": [
+      [
+        19880,
+        19880,
+        "7703647012090128673",
+        "97a2875b-65ef-4c91-818c-7cb424031bb8"
+      ]
+    ],
+    "2": [
+      [
+        18068,
+        18068,
+        "7703647070037064057",
+        "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be"
+      ]
+    ],
+    "3": [
+      [
+        26233,
+        26233,
+        "7703647113010010516",
+        "81af8b53-2507-4cdb-b39c-78c49b1f2e36"
+      ],
+      [
+        26241,
+        26241,
+        "7703647113010010516",
+        "81af8b53-2507-4cdb-b39c-78c49b1f2e36"
+      ],
+      [
+        26300,
+        26300,
+        "7703647113010010516",
+        "81af8b53-2507-4cdb-b39c-78c49b1f2e36"
+      ]
+    ],
+    "49": [
+      [
+        18123,
+        18123,
+        "7703663248650136432",
+        "41a9f045-2f7e-4ab4-82a6-4d7bf48689ef"
+      ],
+      [
+        18138,
+        18138,
+        "7703663248650136432",
+        "41a9f045-2f7e-4ab4-82a6-4d7bf48689ef"
+      ],
+      [
+        18187,
+        18187,
+        "7703663248650136432",
+        "41a9f045-2f7e-4ab4-82a6-4d7bf48689ef"
+      ]
+    ]
+  },
+  "schema_readiness": true,
+  "vacu_prepared": {
+    "1": [
+      "on",
+      0
+    ],
+    "2": [
+      "on",
+      0
+    ],
+    "3": [
+      "on",
+      0
+    ],
+    "49": [
+      "on",
+      0
+    ]
+  },
+  "passed": true
+}

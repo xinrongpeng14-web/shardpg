@@ -1,0 +1,89 @@
+{
+  "scope": "Real durable follower ACK while its node-map application is blocked and another voter is offline; no business DML.",
+  "steps": [
+    {
+      "node": 2,
+      "action": "stop",
+      "code": 0
+    },
+    {
+      "node": 2,
+      "action": "start",
+      "code": 0
+    }
+  ],
+  "before": {
+    "1": [
+      "follower",
+      178,
+      3,
+      248,
+      248,
+      248
+    ],
+    "2": [
+      "follower",
+      178,
+      3,
+      248,
+      248,
+      248
+    ],
+    "3": [
+      "leader",
+      178,
+      3,
+      248,
+      248,
+      248
+    ],
+    "49": [
+      "follower",
+      178,
+      3,
+      248,
+      248,
+      248
+    ],
+    "51": [
+      "follower",
+      178,
+      3,
+      248,
+      248,
+      248
+    ],
+    "57": [
+      "follower",
+      178,
+      3,
+      248,
+      248,
+      248
+    ]
+  },
+  "prepared_before": [],
+  "leader": 3,
+  "keep": 1,
+  "offline": 2,
+  "lock_pid": 355936,
+  "index": 249,
+  "propose_seconds": 0.9425617000088096,
+  "leader_with_lock": [
+    "leader",
+    178,
+    3,
+    249,
+    248,
+    249
+  ],
+  "follower_with_lock": [
+    "follower",
+    178,
+    3,
+    249,
+    248,
+    249
+  ],
+  "error": "IndexError('tuple index out of range')"
+}

@@ -1,0 +1,66 @@
+{
+  "scope": "Diagnostic-only execution of the current production image verifier on\nthe three original nonempty replicas. The private DSO changes only its SQL\nsymbol name and adds PG_MODULE_MAGIC. It does NOT replace installed libraries,\nenable replay, clear warnings, change membership, or authorize cleanup.\nFormal acceptance must still rebuild/install the production extension and\nexercise its public recovery path. This is not independent consensus proof.\n",
+  "calls": [
+    {
+      "node": 47,
+      "sql": "SET citus.enable_ddl_propagation=off",
+      "args": [],
+      "at": 1793842380.0437272,
+      "rows": null,
+      "seconds": 0.961822509765625
+    },
+    {
+      "node": 47,
+      "sql": "CREATE FUNCTION pg_temp.r293_image(oid,bigint) RETURNS jsonb AS %s,'validation_shard_log_image_status' LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE",
+      "args": [
+        "/work/scale-e2e-v8/evidence/image-diagnostic-r293/image_verifier.so"
+      ],
+      "at": 1793842381.0063636,
+      "error": {
+        "code": "58P01",
+        "message": "could not load library \"/work/scale-e2e-v8/evidence/image-diagnostic-r293/image_verifier.so\": /work/scale-e2e-v8/evidence/image-diagnostic-r293/image_verifier.so: undefined symbol: fileset_exclusive_baseline_max_blocks",
+        "detail": null,
+        "context": null
+      },
+      "seconds": 0.3588142395019531
+    }
+  ],
+  "steps": [
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_log_image_postbaseline.py"
+      ],
+      "code": 0
+    },
+    {
+      "command": [
+        "cc",
+        "-shared",
+        "-fPIC",
+        "-Werror=implicit-function-declaration",
+        "-I/work/pg-install/include/postgresql/server",
+        "-I/work/pg-install/include",
+        "-I/source/pg-partdist-src/include",
+        "/work/scale-e2e-v8/evidence/image-diagnostic-r293/image_verifier.c",
+        "-o",
+        "/work/scale-e2e-v8/evidence/image-diagnostic-r293/image_verifier.so"
+      ],
+      "code": 0
+    }
+  ],
+  "images": {},
+  "production_source_sha256": "51e3ccfa317686ec56ef10b68781429d03443218a305280b1d1f3d67915b0320",
+  "warnings_before": {
+    "47": "43c3b05f1ba2476ce51be78f60bd7cb9c995bfc5a57b4eaef6ca57d293aa537d",
+    "3": "cfd47a392cf102e2c8821543d286ba4b30cc39f8638c688f52a7fdd9413dd059",
+    "51": "e766cbfaf347ce8bb4327e497933c9812c864adbca51767a7c230fe1c2acfae0"
+  },
+  "error": "UndefinedFile('could not load library \"/work/scale-e2e-v8/evidence/image-diagnostic-r293/image_verifier.so\": /work/scale-e2e-v8/evidence/image-diagnostic-r293/image_verifier.so: undefined symbol: fileset_exclusive_baseline_max_blocks\\n')",
+  "production_pipeline_passed": false,
+  "warnings_after": {
+    "47": "43c3b05f1ba2476ce51be78f60bd7cb9c995bfc5a57b4eaef6ca57d293aa537d",
+    "3": "cfd47a392cf102e2c8821543d286ba4b30cc39f8638c688f52a7fdd9413dd059",
+    "51": "e766cbfaf347ce8bb4327e497933c9812c864adbca51767a7c230fe1c2acfae0"
+  }
+}

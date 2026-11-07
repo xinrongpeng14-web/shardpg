@@ -1,0 +1,78 @@
+{
+  "scope": "Run the real read-only image verifier on node51 while all other disposable\nnodes remain stopped. No quorum, no warning archival, no membership mutation.\nThe supplied retained-stream boundary is diagnostic, not recovery authority.\n",
+  "commands": [
+    {
+      "args": [
+        "make",
+        "-C",
+        "/work/pg-raft-src-r124-recovery",
+        "install",
+        "PG_CONFIG=/work/pg-install/bin/pg_config"
+      ],
+      "code": 0
+    },
+    {
+      "args": [
+        "make",
+        "-C",
+        "/work/pg-partdist-src-r124-recovery",
+        "install",
+        "PG_CONFIG=/work/pg-install/bin/pg_config"
+      ],
+      "code": 0
+    },
+    {
+      "args": [
+        "runuser",
+        "-u",
+        "postgres",
+        "--",
+        "env",
+        "PGPASSFILE=/work/scale-e2e-v8/pgpass",
+        "/work/pg-install/bin/pg_ctl",
+        "-D",
+        "/work/scale-e2e-v8/node51",
+        "-w",
+        "-t",
+        "60",
+        "-l",
+        "/work/scale-e2e-v8/node51/server.log",
+        "start"
+      ],
+      "code": 0
+    },
+    {
+      "args": [
+        "runuser",
+        "-u",
+        "postgres",
+        "--",
+        "/work/pg-install/bin/pg_ctl",
+        "-D",
+        "/work/scale-e2e-v8/node51",
+        "-w",
+        "-t",
+        "60",
+        "-m",
+        "fast",
+        "stop"
+      ],
+      "code": 0
+    }
+  ],
+  "warning_before": "2429859acf932b0d5f3f73ebf0203392ca1668881b335b0d9da4975323f14d8b",
+  "proof": {
+    "blocks": 29,
+    "format": "retained_full_images_v1",
+    "baseline_end": 697,
+    "baseline_full": 577,
+    "verified_from_plsn": 1,
+    "implicit_zero_holes": 1,
+    "referenced_outcomes": 6,
+    "verified_through_plsn": 708,
+    "physical_images_verified": true,
+    "warning_archival_authorized": false
+  },
+  "warning_after": "2429859acf932b0d5f3f73ebf0203392ca1668881b335b0d9da4975323f14d8b",
+  "diagnostic_complete": true
+}

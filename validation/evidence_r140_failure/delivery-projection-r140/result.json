@@ -1,0 +1,109 @@
+{
+  "scope": "Real canonical recovery and legacy delivery-cache fault injection.\nSQL cache faults are confined to a transaction that rolls back. No original\nbusiness rows, ParWAL, RDL or membership records are edited or manufactured.\n",
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_membership_status(102012)",
+      "args": [],
+      "at": 1793786417.4776444,
+      "rows": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [],
+            "generation": 102013,
+            "local_node": 3,
+            "config_term": 89,
+            "leader_node": 51,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 740,
+            "current_term": 96,
+            "last_applied": 794,
+            "last_log_index": 794,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 794,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 89,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 740
+          }
+        ]
+      ],
+      "seconds": 6.4778711795806885
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_membership_status(102012)",
+      "args": [],
+      "at": 1793786424.2255607,
+      "rows": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [],
+            "generation": 102013,
+            "local_node": 51,
+            "config_term": 89,
+            "leader_node": 51,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 740,
+            "current_term": 96,
+            "last_applied": 794,
+            "last_log_index": 794,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 794,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 89,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 740
+          }
+        ]
+      ],
+      "seconds": 1.719987154006958
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.dtx_refresh(102012)",
+      "args": [],
+      "at": 1793786426.435588,
+      "rows": [
+        [
+          false
+        ]
+      ],
+      "seconds": 1.7812445163726807
+    }
+  ],
+  "leader": 51,
+  "error": "AssertionError()"
+}

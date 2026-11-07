@@ -1,0 +1,28 @@
+{
+  "1": [
+    [
+      690770,
+      "r127-source-cleanup",
+      "active",
+      "Extension",
+      "Extension",
+      "0:00:08.288188",
+      [],
+      "SELECT * FROM shardpg.cleanup_replica_move('move:4:0:49:51')"
+    ]
+  ],
+  "49": [],
+  "51": [
+    [
+      690787,
+      "citus_run_command gpid=30000690770",
+      "active",
+      null,
+      null,
+      "0:00:09.562710",
+      [],
+      "SELECT partdist.pg_raft_group_verify_replicas(102013)::text"
+    ]
+  ],
+  "3": []
+}

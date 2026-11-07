@@ -1,0 +1,360 @@
+{
+  "node": 47,
+  "calls": [
+    {
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count()",
+      "at": 1793833733.875578,
+      "rows": [
+        [
+          "on",
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.38031864166259766
+    },
+    {
+      "sql": "SELECT to_jsonb(p) FROM pg_prepared_xacts p",
+      "at": 1793833734.2572732,
+      "rows": [],
+      "seconds": 0.0048177242279052734
+    },
+    {
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_coord_tx t WHERE dtxid>=126977 ORDER BY dtxid",
+      "at": 1793833734.263285,
+      "rows": [],
+      "seconds": 0.0022034645080566406
+    },
+    {
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_coord_branch t WHERE dtxid>=126977 ORDER BY dtxid",
+      "at": 1793833734.2676167,
+      "rows": [],
+      "seconds": 0.01055288314819336
+    },
+    {
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_outcome t WHERE dtxid>=126977 ORDER BY dtxid",
+      "at": 1793833734.2788968,
+      "rows": [],
+      "seconds": 0.029302597045898438
+    },
+    {
+      "sql": "SELECT pid,backend_type,application_name,state,wait_event_type,wait_event,pg_blocking_pids(pid),clock_timestamp()-query_start,left(query,600) FROM pg_stat_activity WHERE state='active' AND pid<>pg_backend_pid()",
+      "at": 1793833734.3087733,
+      "rows": [
+        [
+          1022934,
+          "pg_partdist asynchronous commit",
+          "",
+          "active",
+          null,
+          null,
+          [],
+          "0:29:52.464147",
+          "SELECT partdist.dtx_dispatch()"
+        ],
+        [
+          1030570,
+          "client backend",
+          "pg_raft_rpc",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          [],
+          "0:00:00.585051",
+          "SELECT partdist.pg_raft_peer_hello_v2(decode($1,'hex'),$2::integer[],$3::integer,$4::integer,decode($5,'hex'),$6::text,decode($7,'hex'))"
+        ],
+        [
+          1022952,
+          "client backend",
+          "",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          [],
+          "0:00:00.222288",
+          "SELECT partdist.pg_raft_reconcile_group_allocations(32)"
+        ],
+        [
+          1030569,
+          "client backend",
+          "pg_raft_rpc",
+          "active",
+          null,
+          null,
+          [],
+          "0:00:00.484075",
+          "SELECT partdist.pg_raft_peer_hello_v2(decode($1,'hex'),$2::integer[],$3::integer,$4::integer,decode($5,'hex'),$6::text,decode($7,'hex'))"
+        ],
+        [
+          1030556,
+          "client backend",
+          "pg_raft_rpc",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          [],
+          "0:00:00.643617",
+          "SELECT partdist.pg_raft_heartbeat_multi(1, '0 379 840 379 840')"
+        ],
+        [
+          1030347,
+          "client backend",
+          "pg_raft_rpc",
+          "active",
+          null,
+          null,
+          [],
+          "0:00:50.447808",
+          "SELECT partdist.handover_peer_observation(102013)::text"
+        ]
+      ],
+      "seconds": 0.18131113052368164
+    },
+    {
+      "sql": "SELECT to_jsonb(m) FROM partdist.partition_map m WHERE partition_id IN (102012,102013)",
+      "at": 1793833734.4907203,
+      "rows": [
+        [
+          {
+            "version": 144,
+            "shard_mvcc": false,
+            "updated_at": "2026-11-04T22:45:56.393627+00:00",
+            "partition_id": "102012",
+            "primary_node": 51,
+            "primary_term": 124,
+            "secondary_nodes": [
+              3,
+              47
+            ],
+            "replica_generation": 102013,
+            "replica_config_term": 89,
+            "replica_config_index": 740,
+            "replica_primary_term": 110
+          }
+        ],
+        [
+          {
+            "version": 138,
+            "shard_mvcc": false,
+            "updated_at": "2026-11-04T23:06:28.318484+00:00",
+            "partition_id": "102013",
+            "primary_node": 3,
+            "primary_term": 133,
+            "secondary_nodes": [
+              47,
+              51
+            ],
+            "replica_generation": 102014,
+            "replica_config_term": 81,
+            "replica_config_index": 931,
+            "replica_primary_term": 112
+          }
+        ]
+      ],
+      "seconds": 0.015271663665771484
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_membership_status(102012),partdist.pg_raft_membership_status(102013)",
+      "at": 1793833734.5069463,
+      "rows": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [],
+            "generation": 102013,
+            "local_node": 47,
+            "config_term": 113,
+            "leader_node": 51,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 1187,
+            "current_term": 124,
+            "last_applied": 1286,
+            "last_log_index": 1286,
+            "committed_voters": [
+              3,
+              47,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              47,
+              51
+            ],
+            "journal_commit_index": 1286,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 113,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 1187
+          },
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 47,
+            "config_term": 115,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 1367,
+            "current_term": 133,
+            "last_applied": 1434,
+            "last_log_index": 1434,
+            "committed_voters": [
+              3,
+              47,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              47,
+              51
+            ],
+            "journal_commit_index": 1434,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 115,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 1367
+          }
+        ]
+      ],
+      "seconds": 5.827446460723877
+    },
+    {
+      "sql": "SELECT to_jsonb(s) FROM partdist.replay_status() s",
+      "at": 1793833740.3356118,
+      "rows": [
+        [
+          {
+            "armed": false,
+            "shard": "17915",
+            "state": "idle",
+            "target": 0,
+            "applied": 0,
+            "durable": 6,
+            "max_orig": "0/1C57AB8",
+            "claimed_by": 0
+          }
+        ],
+        [
+          {
+            "armed": true,
+            "shard": "27042",
+            "state": "idle",
+            "target": 0,
+            "applied": 0,
+            "durable": 1129,
+            "max_orig": "0/2E4AAAF0",
+            "claimed_by": 1022937
+          }
+        ],
+        [
+          {
+            "armed": true,
+            "shard": "27054",
+            "state": "idle",
+            "target": 0,
+            "applied": 0,
+            "durable": 1148,
+            "max_orig": "0/30009740",
+            "claimed_by": 1022937
+          }
+        ],
+        [
+          {
+            "armed": false,
+            "shard": "17903",
+            "state": "idle",
+            "target": 0,
+            "applied": 0,
+            "durable": 6,
+            "max_orig": "0/1BF5A70",
+            "claimed_by": 0
+          }
+        ]
+      ],
+      "seconds": 0.191148042678833
+    },
+    {
+      "sql": "SELECT global_shard_id,local_oid,partdist.shard_baseline_status(local_oid) FROM partdist.shard_identity WHERE global_shard_id IN (102012,102013)",
+      "at": 1793833740.5281208,
+      "rows": [
+        [
+          102012,
+          27042,
+          {
+            "state": "complete",
+            "end_plsn": 1052,
+            "base_plsn": 788,
+            "baseline_durable": true,
+            "checkpoint_durable": 1129,
+            "completed_durable_plsn": 1052
+          }
+        ],
+        [
+          102013,
+          27054,
+          {
+            "state": "complete",
+            "end_plsn": 1102,
+            "base_plsn": 838,
+            "baseline_durable": true,
+            "checkpoint_durable": 1148,
+            "completed_durable_plsn": 1102
+          }
+        ]
+      ],
+      "seconds": 0.022984027862548828
+    },
+    {
+      "sql": "SELECT to_jsonb(s) FROM partdist.pg_raft_group_status() s WHERE group_id IN (102012,102013)",
+      "at": 1793833740.5685775,
+      "rows": [
+        [
+          {
+            "state": "follower",
+            "group_id": 102012,
+            "base_term": 0,
+            "base_index": 0,
+            "cluster_size": 3,
+            "commit_index": 1286,
+            "current_term": 124,
+            "last_applied": 1286,
+            "last_log_index": 1286,
+            "leader_node_id": 51
+          }
+        ],
+        [
+          {
+            "state": "follower",
+            "group_id": 102013,
+            "base_term": 0,
+            "base_index": 0,
+            "cluster_size": 3,
+            "commit_index": 1434,
+            "current_term": 133,
+            "last_applied": 1434,
+            "last_log_index": 1434,
+            "leader_node_id": 3
+          }
+        ]
+      ],
+      "seconds": 0.7605140209197998
+    }
+  ],
+  "finished": true
+}

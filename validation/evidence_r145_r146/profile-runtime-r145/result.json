@@ -1,0 +1,105 @@
+{
+  "scope": "Read-only identity latency and optional argument-free stack sample.\nOnly a backend opened by this script in disposable node 51 may be attached.\nThis diagnostic pauses that backend briefly; it is not a durability test.\n",
+  "queries": [
+    {
+      "sql": "SELECT partdist.pg_raft_node_identity_status()",
+      "at": 1793789941.5034516,
+      "rows": [
+        [
+          {
+            "state": "active",
+            "genesis": [
+              {
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "system_identifier": "7703647012090128673"
+              },
+              {
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "system_identifier": "7703647070037064057"
+              },
+              {
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "system_identifier": "7703647113010010516"
+              }
+            ],
+            "node_id": 51,
+            "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703775174982876909"
+          }
+        ]
+      ],
+      "seconds": 1.235295295715332
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_node_identity_status()",
+      "at": 1793789942.7604957,
+      "rows": [
+        [
+          {
+            "state": "active",
+            "genesis": [
+              {
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "system_identifier": "7703647012090128673"
+              },
+              {
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "system_identifier": "7703647070037064057"
+              },
+              {
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "system_identifier": "7703647113010010516"
+              }
+            ],
+            "node_id": 51,
+            "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703775174982876909"
+          }
+        ]
+      ],
+      "seconds": 0.18122148513793945
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_node_identity_status()",
+      "at": 1793789942.9417257,
+      "rows": [
+        [
+          {
+            "state": "active",
+            "genesis": [
+              {
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "system_identifier": "7703647012090128673"
+              },
+              {
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "system_identifier": "7703647070037064057"
+              },
+              {
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "system_identifier": "7703647113010010516"
+              }
+            ],
+            "node_id": 51,
+            "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703775174982876909"
+          }
+        ]
+      ],
+      "seconds": 0.8405475616455078
+    }
+  ],
+  "pid": 812566
+}

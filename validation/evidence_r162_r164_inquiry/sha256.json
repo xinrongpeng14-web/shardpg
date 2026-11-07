@@ -1,0 +1,155 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "Original node47 activation paused while passive control prefix caught up; retry6 failed quorum precheck. Those failures preserved. Real replay-row-lock inquiry reproduced old failure; new exact committed descriptor and ParWAL proof passed for COMMIT and ABORT on both replicas, missing outcome stayed unknown, transaction-local false cached timestamp rejected and rolled back. Admission readiness SQL installed, subsequent admission not counted here.",
+  "redacted": [],
+  "files": {
+    "admission-observe-r163/node1.log": {
+      "sha256": "4fb2c0b929129b7021a8e1eeed678abc2dc16b20b30c9dab85bab9dab1014713",
+      "bytes": 180000
+    },
+    "admission-observe-r163/node47.log": {
+      "sha256": "63d1c9e7b6a9e6e5723df331331fdad409f15e1f7a5061a1325d8389cb533605",
+      "bytes": 180000
+    },
+    "admission-observe-r163/result.json": {
+      "sha256": "9d0e8da51b8066a71618a4f9257b630b82614289ab3d01be6c020ec2c87a424f",
+      "bytes": 7010
+    },
+    "admission-observe-r163-r2/node1.log": {
+      "sha256": "38cc8fb095006fc0edaaa86e46d7c93598d3889983cc66df16f9927d3c731685",
+      "bytes": 180000
+    },
+    "admission-observe-r163-r2/node47.log": {
+      "sha256": "dc751d7152810b04dd66ff56a05904377ec5c5281e1a47110a27e3c8062f4f4a",
+      "bytes": 180000
+    },
+    "admission-observe-r163-r2/result.json": {
+      "sha256": "87b57442f7f892df8f0d1c99e0fdec0bd4acb79c4ec36709ecb10917f42a5b9d",
+      "bytes": 5997
+    },
+    "admit-fault-target-r148/node1.log": {
+      "sha256": "7ab2cc064e8462f34d89fac102775dfc1758f8ba0c4ec56231363b639049328e",
+      "bytes": 160000
+    },
+    "admit-fault-target-r148/node3.log": {
+      "sha256": "b774ee5c0c99a84b59181bbdb0c6c9d3581f223e491fdc1f5b518a845c6d06bd",
+      "bytes": 160000
+    },
+    "admit-fault-target-r148/stop-node47.log": {
+      "sha256": "e7b24f63c690806243625ca8cb53f81f1a71a030c6c34a3820e76021c6810564",
+      "bytes": 57
+    },
+    "admit-fault-target-r148/node47.log": {
+      "sha256": "0729532237af0b2b9067d078dd2892753c9e9c4ddd1abfd88186e3dbebde63dc",
+      "bytes": 160000
+    },
+    "admit-fault-target-r148/start-node47.log": {
+      "sha256": "6f050efbda90a3d9802e3f1a47aec135da55a20023c4fb3cee531317eb14de5c",
+      "bytes": 58
+    },
+    "admit-fault-target-r148/node2.log": {
+      "sha256": "41646fe4e42829c1fe14ddeaa80378436a6b4714f8fd55269bb7d818d9b2c6c7",
+      "bytes": 160000
+    },
+    "admit-fault-target-r148/add-precheck.log": {
+      "sha256": "50813873a1b13c3919bb075762dabab5c21810a1e3916b1ad36e70fe124541f1",
+      "bytes": 985
+    },
+    "admit-fault-target-r148/add-first.log": {
+      "sha256": "18f6f5e187b58df8b4678a8144a97ab0c686b8958d0b454a1e808a929e6f5a48",
+      "bytes": 2243
+    },
+    "admit-fault-target-r148/result.json": {
+      "sha256": "80e1b05dbfc91f2929ca2f51d3be5579093ef08515ac29b6f473c4fc8cd70c41",
+      "bytes": 4574
+    },
+    "admit-fault-target-r148/node51.log": {
+      "sha256": "60f1746bbe7c95e4728c77bfc034dc5af45f82e054d153a1ef0da214fe2f1816",
+      "bytes": 160000
+    },
+    "admit-fault-target-r162-resume/node1.log": {
+      "sha256": "c9a8ce4b5be13ac9d713909109b05b94490fc04cfcc916c4192ceaceccc7392e",
+      "bytes": 160000
+    },
+    "admit-fault-target-r162-resume/add-original-retry-2.log": {
+      "sha256": "18f6f5e187b58df8b4678a8144a97ab0c686b8958d0b454a1e808a929e6f5a48",
+      "bytes": 2243
+    },
+    "admit-fault-target-r162-resume/add-original-retry-4.log": {
+      "sha256": "18f6f5e187b58df8b4678a8144a97ab0c686b8958d0b454a1e808a929e6f5a48",
+      "bytes": 2243
+    },
+    "admit-fault-target-r162-resume/node3.log": {
+      "sha256": "88233857737e1bf33b43d722605ec9c2ef19c7cb2dad7583be64ebfa9484c503",
+      "bytes": 160000
+    },
+    "admit-fault-target-r162-resume/node47.log": {
+      "sha256": "bbd9deb810483d524cd690789348238fdbcdaea3f608560104c56ba2a50cb3c3",
+      "bytes": 160000
+    },
+    "admit-fault-target-r162-resume/add-original-retry-3.log": {
+      "sha256": "18f6f5e187b58df8b4678a8144a97ab0c686b8958d0b454a1e808a929e6f5a48",
+      "bytes": 2243
+    },
+    "admit-fault-target-r162-resume/add-original-retry-1.log": {
+      "sha256": "18f6f5e187b58df8b4678a8144a97ab0c686b8958d0b454a1e808a929e6f5a48",
+      "bytes": 2243
+    },
+    "admit-fault-target-r162-resume/node2.log": {
+      "sha256": "2583ce7f62af609185c40e41c80c66e741022c54b03aa9750428154369def329",
+      "bytes": 160000
+    },
+    "admit-fault-target-r162-resume/add-original-retry-6.log": {
+      "sha256": "f9424966c18f2e49128fc396f6132a64c2373bdd7364471fe8e0bffa60ef3481",
+      "bytes": 307
+    },
+    "admit-fault-target-r162-resume/result.json": {
+      "sha256": "71a31ff718d8d5b7747e19821bd39f70f95a29c3ab7f56bee5613dbfd979e1e1",
+      "bytes": 9085
+    },
+    "admit-fault-target-r162-resume/add-original-retry-5.log": {
+      "sha256": "18f6f5e187b58df8b4678a8144a97ab0c686b8958d0b454a1e808a929e6f5a48",
+      "bytes": 2243
+    },
+    "admit-fault-target-r162-resume/node51.log": {
+      "sha256": "d093740c1794f144efa64ccaf6a55e0cae401d6fee2299cdbe1be3ab0bc631e0",
+      "bytes": 160000
+    },
+    "continue-r162/admit_fault_target_r148.log": {
+      "sha256": "4bac01b26d90f05d93a9b658ec6c6dd2db52e503110e159380414792cc72746e",
+      "bytes": 428
+    },
+    "continue-r162/resume_business_r161_r162.log": {
+      "sha256": "f7dc2d504df3c54d4b53cf0fe758ae15dd1d74070811dc6fac8d983c111c768e",
+      "bytes": 86
+    },
+    "continue-r162/result.json": {
+      "sha256": "35adef9581519d4fbdd9333c37636acdad2b6fb2b46c7ebf42d419426bfd5a68",
+      "bytes": 518
+    },
+    "continue-r162-admission/admit_fault_target_r162_resume.log": {
+      "sha256": "07a23376a1cd24cfd21e3880626cb6eac7984f837f4a9d5cee86684194f93d3b",
+      "bytes": 1046
+    },
+    "continue-r162-admission/result.json": {
+      "sha256": "3e0c1dacf6596360a45fb485e0247155410827dc6e60755a7174b4aad4127bae",
+      "bytes": 389
+    },
+    "outcome-read-lock-r162/node3.log": {
+      "sha256": "1957c0a420f52e6a75e61b26ec27c43c06ca1c106484bb9ee17e61f9610c7674",
+      "bytes": 160000
+    },
+    "outcome-read-lock-r162/result.json": {
+      "sha256": "1f83429f55265398c446ee5aa4c76ad1fb1a627465ac10d83a93a345c8ad226e",
+      "bytes": 51675
+    },
+    "outcome-read-lock-r162/node51.log": {
+      "sha256": "b296d84bd96e7878eee7b36172b5922efb34820b11a1da8c17692c7da1dc2d73",
+      "bytes": 160000
+    },
+    "upgrade-admission-r164/result.json": {
+      "sha256": "a25f4f32ceca4e13149e5c90ad8137eafd9fa0dde66362cfd68d4965646109ae",
+      "bytes": 1487
+    }
+  }
+}

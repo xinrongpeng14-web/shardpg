@@ -1,0 +1,213 @@
+{
+  "scope": "Read-only wait and lock observation of the existing disposable fixture.\nNo process signal, configuration change, business write or protocol bypass.\n",
+  "nodes": {
+    "1": {
+      "activity": [
+        [
+          811952,
+          "",
+          "client backend",
+          "active",
+          null,
+          null,
+          "0.520355",
+          [],
+          "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT NULL"
+        ],
+        [
+          816158,
+          "r145-real-vacu",
+          "client backend",
+          "active",
+          "Extension",
+          "Extension",
+          "135.102543",
+          [],
+          "SELECT * FROM shardpg.sync_replica_route(102013)"
+        ],
+        [
+          816884,
+          "shardpg_dtx_internal",
+          "client backend",
+          "active",
+          null,
+          null,
+          "0.998043",
+          [],
+          "SELECT partdist.dtx_finish_decision(61441,102012,2,0)"
+        ],
+        [
+          816889,
+          "",
+          "client backend",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          "0.528409",
+          [],
+          "SELECT partdist.pg_raft_force_probe()"
+        ]
+      ],
+      "advisory_locks": [
+        [
+          "advisory",
+          811946,
+          1936745540,
+          1,
+          2,
+          "ExclusiveLock",
+          true
+        ],
+        [
+          "advisory",
+          816158,
+          1936748898,
+          102013,
+          2,
+          "ExclusiveLock",
+          true
+        ]
+      ]
+    },
+    "3": {
+      "activity": [
+        [
+          813445,
+          "",
+          "client backend",
+          "active",
+          null,
+          null,
+          "3.744732",
+          [],
+          "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT NULL"
+        ],
+        [
+          816628,
+          "citus_run_command gpid=30000816158",
+          "client backend",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          "59.559510",
+          [],
+          "SELECT partdist.replica_route_evidence(102013)::text"
+        ],
+        [
+          816857,
+          "pg_raft_rpc",
+          "client backend",
+          "active",
+          null,
+          null,
+          "5.196169",
+          [],
+          "SELECT partdist.pg_raft_heartbeat_multi(51, '102012 99 801 99 801')"
+        ],
+        [
+          816860,
+          "",
+          "client backend",
+          "active",
+          null,
+          null,
+          "8.543195",
+          [],
+          "SELECT partdist.pg_raft_catchup()"
+        ],
+        [
+          816883,
+          "pg_raft_rpc",
+          "client backend",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          "0.978273",
+          [],
+          "SELECT partdist.pg_raft_heartbeat_multi(51, '102012 99 801 99 801')"
+        ],
+        [
+          816886,
+          "pg_raft_rpc",
+          "client backend",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          "1.217688",
+          [],
+          "SELECT partdist.pg_raft_heartbeat_multi(1, '0 358 714 358 714')"
+        ],
+        [
+          816893,
+          "shardpg_dtx_internal",
+          "client backend",
+          "active",
+          null,
+          null,
+          "0.491312",
+          [],
+          "SELECT partdist.dtx_refresh(102013)"
+        ]
+      ],
+      "advisory_locks": [
+        [
+          "advisory",
+          811978,
+          1936745540,
+          1,
+          2,
+          "ExclusiveLock",
+          true
+        ]
+      ]
+    },
+    "51": {
+      "activity": [
+        [
+          812055,
+          "",
+          "client backend",
+          "active",
+          null,
+          null,
+          "0.250548",
+          [],
+          "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT NULL"
+        ],
+        [
+          816873,
+          "",
+          "client backend",
+          "active",
+          null,
+          null,
+          "16.931825",
+          [],
+          "SELECT partdist.pg_raft_catchup()"
+        ],
+        [
+          816918,
+          "pg_partdist_reprovision",
+          "client backend",
+          "active",
+          null,
+          null,
+          "0.705592",
+          [],
+          "SELECT partdist.reprovision_demoted(102012, 3)"
+        ]
+      ],
+      "advisory_locks": [
+        [
+          "advisory",
+          812048,
+          1936745540,
+          1,
+          2,
+          "ExclusiveLock",
+          true
+        ]
+      ]
+    }
+  }
+}

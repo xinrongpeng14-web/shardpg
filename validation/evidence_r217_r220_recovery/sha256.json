@@ -1,0 +1,43 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "Archive passed original-directory r217 recovery and r220 SQL guard installation. Business replica and migration closure tests are separate and remain pending.",
+  "redacted": [],
+  "files": {
+    "upgrade-recovery-r217/install-pg-partdist-src.log": {
+      "bytes": 1668,
+      "sha256": "be6b638d5f8a114581b719b514f1678fd8968ce17a641085970a67c599a3f3c9"
+    },
+    "upgrade-recovery-r217/install-pg-raft-src.log": {
+      "bytes": 2325,
+      "sha256": "8c3f59d98c3c52f02f3fbc7104a75e09392eb29de363de24c43e15cde0e79392"
+    },
+    "upgrade-recovery-r217/result.json": {
+      "bytes": 2090740,
+      "sha256": "66beff4cc0b21fecd822ba892c978690fa84492384564edfdc64f69f5e563989"
+    },
+    "upgrade-recovery-r217/start-1.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "upgrade-recovery-r217/start-2.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "upgrade-recovery-r217/start-3.log": {
+      "bytes": 56,
+      "sha256": "a7c848fe2ff1f483e5a29033ba640dbaa2e758cf011e959494e7ef3b08412ade"
+    },
+    "upgrade-recovery-r217/start-47.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "upgrade-recovery-r217/start-51.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "install-dispatch-r220/result.json": {
+      "bytes": 76121,
+      "sha256": "70cc4e3c9d33b18628a4dc63ce0eed30ba9212874aa887defbf9350f452fe32d"
+    }
+  }
+}

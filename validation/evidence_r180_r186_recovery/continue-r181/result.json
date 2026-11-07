@@ -1,0 +1,16 @@
+{
+  "scope": "Continue original native recovery, real VACU durability and original migration closure.\nEach script preserves its own commands, returns, state and failures. Never rerun\nan existing business script or repeat a possibly committed business transaction.\n",
+  "steps": [
+    {
+      "name": "resume_native_r181",
+      "command": [
+        "python3",
+        "/source/validation/resume_native_r181.py"
+      ],
+      "at": 1793823874.2329662,
+      "code": -15,
+      "seconds": 630.8122730255127
+    }
+  ],
+  "error": "AssertionError('resume_native_r181')"
+}

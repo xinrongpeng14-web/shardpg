@@ -1,0 +1,5 @@
+{
+  "scope": "Continue original native recovery, real VACU durability and original migration closure.\nEach script preserves its own commands, returns, state and failures. Never rerun\nan existing business script or repeat a possibly committed business transaction.\n",
+  "steps": [],
+  "error": "FileNotFoundError(2, 'No such file or directory')"
+}

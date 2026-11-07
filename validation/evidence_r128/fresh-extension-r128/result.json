@@ -1,0 +1,41 @@
+{
+  "scope": "Validate the delivered extension scripts in a new database on prepared node57.\nOnly the marked disposable fixture; no change to existing business databases.\nThe database and original/new script hashes remain as evidence on failure.\n",
+  "calls": [
+    {
+      "database": "postgres",
+      "sql": "SELECT partdist.pg_raft_node_identity_status()",
+      "at": 1793765750.4641306,
+      "rows": [
+        [
+          {
+            "state": "active",
+            "genesis": [
+              {
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "system_identifier": "7703647012090128673"
+              },
+              {
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "system_identifier": "7703647070037064057"
+              },
+              {
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "system_identifier": "7703647113010010516"
+              }
+            ],
+            "node_id": 57,
+            "incarnation": "fea4aa25-dee0-4ea3-83d1-25b546cf4126",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703796048602213863"
+          }
+        ]
+      ],
+      "seconds": 2.9813175201416016
+    }
+  ],
+  "scripts": {},
+  "error": "AssertionError()"
+}

@@ -1,0 +1,980 @@
+{
+  "scope": "Install SQL projection suffix cleanup without holding a consensus transition lock.",
+  "steps": [
+    {
+      "label": "offline-control-1",
+      "code": 0,
+      "seconds": 0.021253769285976887
+    },
+    {
+      "label": "offline-control-2",
+      "code": 0,
+      "seconds": 0.022544384002685547
+    },
+    {
+      "label": "offline-control-3",
+      "code": 0,
+      "seconds": 0.026569997891783714
+    },
+    {
+      "label": "offline-control-49",
+      "code": 0,
+      "seconds": 0.026884824968874454
+    },
+    {
+      "label": "offline-control-51",
+      "code": 0,
+      "seconds": 0.022699791006743908
+    },
+    {
+      "label": "offline-control-57",
+      "code": 0,
+      "seconds": 0.022045631892979145
+    },
+    {
+      "label": "install-r50",
+      "code": 0,
+      "seconds": 0.06372439302504063
+    },
+    {
+      "label": "start-1",
+      "code": 0,
+      "seconds": 0.2238557394593954
+    },
+    {
+      "label": "start-2",
+      "code": 0,
+      "seconds": 0.26585911959409714
+    },
+    {
+      "label": "start-3",
+      "code": 0,
+      "seconds": 0.5592561671510339
+    },
+    {
+      "label": "start-47",
+      "code": 0,
+      "seconds": 0.34665139578282833
+    },
+    {
+      "label": "start-49",
+      "code": 0,
+      "seconds": 0.44626122433692217
+    },
+    {
+      "label": "start-51",
+      "code": 0,
+      "seconds": 0.49356377590447664
+    },
+    {
+      "label": "start-57",
+      "code": 0,
+      "seconds": 1.0085166078060865
+    }
+  ],
+  "previous_r49_passed": true,
+  "previous_r49_error": "",
+  "stop_evidence": {
+    "steps": [
+      {
+        "node": 1,
+        "code": 0,
+        "seconds": 1.5003144023939967
+      },
+      {
+        "node": 2,
+        "code": 0,
+        "seconds": 1.5456020319834352
+      },
+      {
+        "node": 3,
+        "code": 0,
+        "seconds": 2.055855910293758
+      },
+      {
+        "node": 47,
+        "code": 0,
+        "seconds": 0.9109391691163182
+      },
+      {
+        "node": 49,
+        "code": 0,
+        "seconds": 0.9894570652395487
+      },
+      {
+        "node": 51,
+        "code": 0,
+        "seconds": 0.5847724648192525
+      },
+      {
+        "node": 57,
+        "code": 0,
+        "seconds": 0.5018359301611781
+      }
+    ],
+    "prepared": [],
+    "passed": true
+  },
+  "before": {
+    "1:0": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 0,
+      "learners": [],
+      "generation": 1,
+      "local_node": 1,
+      "config_term": 128,
+      "leader_node": 1,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 153,
+      "current_term": 175,
+      "last_applied": 244,
+      "last_log_index": 244,
+      "committed_voters": [
+        1,
+        2,
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        1,
+        2,
+        3
+      ],
+      "journal_commit_index": 244,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 128,
+      "membership_change_supported": true,
+      "configuration_snapshot_index": 153
+    },
+    "2:0": {
+      "role": "follower",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 0,
+      "learners": [],
+      "generation": 1,
+      "local_node": 2,
+      "config_term": 128,
+      "leader_node": 1,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 153,
+      "current_term": 175,
+      "last_applied": 244,
+      "last_log_index": 244,
+      "committed_voters": [
+        1,
+        2,
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        1,
+        2,
+        3
+      ],
+      "journal_commit_index": 244,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 128,
+      "membership_change_supported": true,
+      "configuration_snapshot_index": 153
+    },
+    "2:102010": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102010,
+      "learners": [],
+      "generation": 102011,
+      "local_node": 2,
+      "config_term": 0,
+      "leader_node": 2,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 0,
+      "current_term": 15,
+      "last_applied": 46,
+      "last_log_index": 46,
+      "committed_voters": [
+        2
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        2
+      ],
+      "journal_commit_index": 46,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 1,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 1
+    },
+    "2:102012": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102012,
+      "learners": [],
+      "generation": 102013,
+      "local_node": 2,
+      "config_term": 0,
+      "leader_node": 2,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 0,
+      "current_term": 6,
+      "last_applied": 7,
+      "last_log_index": 7,
+      "committed_voters": [
+        2
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        2
+      ],
+      "journal_commit_index": 7,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 1,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 1
+    },
+    "3:0": {
+      "role": "follower",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 0,
+      "learners": [],
+      "generation": 1,
+      "local_node": 3,
+      "config_term": 128,
+      "leader_node": 1,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 153,
+      "current_term": 175,
+      "last_applied": 244,
+      "last_log_index": 244,
+      "committed_voters": [
+        1,
+        2,
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        1,
+        2,
+        3
+      ],
+      "journal_commit_index": 244,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 128,
+      "membership_change_supported": true,
+      "configuration_snapshot_index": 153
+    },
+    "3:102011": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102011,
+      "learners": [],
+      "generation": 102012,
+      "local_node": 3,
+      "config_term": 0,
+      "leader_node": 3,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 0,
+      "current_term": 10,
+      "last_applied": 36,
+      "last_log_index": 36,
+      "committed_voters": [
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3
+      ],
+      "journal_commit_index": 36,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 1,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 1
+    },
+    "3:102013": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102013,
+      "learners": [],
+      "generation": 102014,
+      "local_node": 3,
+      "config_term": 0,
+      "leader_node": 3,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 0,
+      "current_term": 5,
+      "last_applied": 7,
+      "last_log_index": 7,
+      "committed_voters": [
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3
+      ],
+      "journal_commit_index": 7,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 1,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 1
+    },
+    "49:0": {
+      "role": "follower",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 0,
+      "learners": [],
+      "generation": 1,
+      "local_node": 49,
+      "config_term": 128,
+      "leader_node": 1,
+      "local_voter": false,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 153,
+      "current_term": 175,
+      "last_applied": 244,
+      "last_log_index": 244,
+      "committed_voters": [
+        1,
+        2,
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        1,
+        2,
+        3
+      ],
+      "journal_commit_index": 244,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 128,
+      "membership_change_supported": true,
+      "configuration_snapshot_index": 153
+    },
+    "51:0": {
+      "role": "follower",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 0,
+      "learners": [],
+      "generation": 1,
+      "local_node": 51,
+      "config_term": 128,
+      "leader_node": 1,
+      "local_voter": false,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 153,
+      "current_term": 175,
+      "last_applied": 244,
+      "last_log_index": 244,
+      "committed_voters": [
+        1,
+        2,
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        1,
+        2,
+        3
+      ],
+      "journal_commit_index": 244,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 128,
+      "membership_change_supported": true,
+      "configuration_snapshot_index": 153
+    },
+    "57:0": {
+      "role": "follower",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 0,
+      "learners": [],
+      "generation": 1,
+      "local_node": 57,
+      "config_term": 128,
+      "leader_node": 1,
+      "local_voter": false,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 153,
+      "current_term": 175,
+      "last_applied": 244,
+      "last_log_index": 244,
+      "committed_voters": [
+        1,
+        2,
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        1,
+        2,
+        3
+      ],
+      "journal_commit_index": 244,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 128,
+      "membership_change_supported": true,
+      "configuration_snapshot_index": 153
+    }
+  },
+  "source_hashes": {
+    "src/raft_consensus.c": "c7057a8c9eac15683a1034d471b26faf259453fdf368433d7588057ede57c859",
+    "src/raft_durable_log.c": "1571a8d77ea6db7e616d63496fcc33a2a59d173ca12eefb5ebcdff93f4453918",
+    "src/raft_node_identity_rdl.c": "1a364ebe5719c8440140df118b0c5b57e821b865dddbc6b6326939f8de3c7264",
+    "src/raft_control_membership.c": "d335731de9fa3aca17a4dec8754d5f9cc60b8b8eb2dbb6599419583e23b4065b",
+    "include/raft_control_membership.h": "544e8a330de4d9801ba4862c68469cc7ffb31bd2ce2f8140359e69cff2912ba8",
+    "sql/pg_raft--1.0.sql": "7c2d45d639be8ddb42dd4d672bb8321faad8d134ec9f3fc66d3c855cae2ebaf9",
+    "sql/data_group_admission.sql": "47cdb01edda1e12edf9cdd3b93f69bd6b67c57c39bf55b3ab6549107439bb95f"
+  },
+  "offline_control": {
+    "1": {
+      "snapshot_index": 153,
+      "snapshot_term": 128,
+      "config_index": 153,
+      "config_term": 128,
+      "phase": 1,
+      "commit": 244,
+      "last": 244,
+      "identity_events": 13,
+      "node_count": 7
+    },
+    "2": {
+      "snapshot_index": 153,
+      "snapshot_term": 128,
+      "config_index": 153,
+      "config_term": 128,
+      "phase": 1,
+      "commit": 244,
+      "last": 244,
+      "identity_events": 13,
+      "node_count": 7
+    },
+    "3": {
+      "snapshot_index": 153,
+      "snapshot_term": 128,
+      "config_index": 153,
+      "config_term": 128,
+      "phase": 1,
+      "commit": 244,
+      "last": 244,
+      "identity_events": 13,
+      "node_count": 7
+    },
+    "49": {
+      "snapshot_index": 153,
+      "snapshot_term": 128,
+      "config_index": 153,
+      "config_term": 128,
+      "phase": 1,
+      "commit": 244,
+      "last": 244,
+      "identity_events": 13,
+      "node_count": 7
+    },
+    "51": {
+      "snapshot_index": 153,
+      "snapshot_term": 128,
+      "config_index": 153,
+      "config_term": 128,
+      "phase": 1,
+      "commit": 244,
+      "last": 244,
+      "identity_events": 13,
+      "node_count": 7
+    },
+    "57": {
+      "snapshot_index": 153,
+      "snapshot_term": 128,
+      "config_index": 153,
+      "config_term": 128,
+      "phase": 1,
+      "commit": 244,
+      "last": 244,
+      "identity_events": 13,
+      "node_count": 7
+    }
+  },
+  "memberships": {
+    "1:0": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 0,
+      "learners": [],
+      "generation": 1,
+      "local_node": 1,
+      "config_term": 128,
+      "leader_node": 1,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 153,
+      "current_term": 176,
+      "last_applied": 246,
+      "last_log_index": 246,
+      "committed_voters": [
+        1,
+        2,
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        1,
+        2,
+        3
+      ],
+      "journal_commit_index": 246,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 128,
+      "membership_change_supported": true,
+      "configuration_snapshot_index": 153
+    },
+    "2:0": {
+      "role": "follower",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 0,
+      "learners": [],
+      "generation": 1,
+      "local_node": 2,
+      "config_term": 128,
+      "leader_node": 1,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 153,
+      "current_term": 176,
+      "last_applied": 246,
+      "last_log_index": 246,
+      "committed_voters": [
+        1,
+        2,
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        1,
+        2,
+        3
+      ],
+      "journal_commit_index": 246,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 128,
+      "membership_change_supported": true,
+      "configuration_snapshot_index": 153
+    },
+    "2:102010": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102010,
+      "learners": [],
+      "generation": 102011,
+      "local_node": 2,
+      "config_term": 0,
+      "leader_node": 2,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 0,
+      "current_term": 16,
+      "last_applied": 48,
+      "last_log_index": 48,
+      "committed_voters": [
+        2
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        2
+      ],
+      "journal_commit_index": 48,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 1,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 1
+    },
+    "2:102012": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102012,
+      "learners": [],
+      "generation": 102013,
+      "local_node": 2,
+      "config_term": 0,
+      "leader_node": 2,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 0,
+      "current_term": 7,
+      "last_applied": 10,
+      "last_log_index": 10,
+      "committed_voters": [
+        2
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        2
+      ],
+      "journal_commit_index": 10,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 1,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 1
+    },
+    "3:0": {
+      "role": "follower",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 0,
+      "learners": [],
+      "generation": 1,
+      "local_node": 3,
+      "config_term": 128,
+      "leader_node": 1,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 153,
+      "current_term": 176,
+      "last_applied": 246,
+      "last_log_index": 246,
+      "committed_voters": [
+        1,
+        2,
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        1,
+        2,
+        3
+      ],
+      "journal_commit_index": 246,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 128,
+      "membership_change_supported": true,
+      "configuration_snapshot_index": 153
+    },
+    "3:102011": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102011,
+      "learners": [],
+      "generation": 102012,
+      "local_node": 3,
+      "config_term": 0,
+      "leader_node": 3,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 0,
+      "current_term": 11,
+      "last_applied": 39,
+      "last_log_index": 39,
+      "committed_voters": [
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3
+      ],
+      "journal_commit_index": 39,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 1,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 1
+    },
+    "3:102013": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102013,
+      "learners": [],
+      "generation": 102014,
+      "local_node": 3,
+      "config_term": 0,
+      "leader_node": 3,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 0,
+      "current_term": 6,
+      "last_applied": 10,
+      "last_log_index": 10,
+      "committed_voters": [
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3
+      ],
+      "journal_commit_index": 10,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 1,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 1
+    },
+    "49:0": {
+      "role": "follower",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 0,
+      "learners": [],
+      "generation": 1,
+      "local_node": 49,
+      "config_term": 128,
+      "leader_node": 1,
+      "local_voter": false,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 153,
+      "current_term": 176,
+      "last_applied": 246,
+      "last_log_index": 246,
+      "committed_voters": [
+        1,
+        2,
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        1,
+        2,
+        3
+      ],
+      "journal_commit_index": 246,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 128,
+      "membership_change_supported": true,
+      "configuration_snapshot_index": 153
+    },
+    "51:0": {
+      "role": "follower",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 0,
+      "learners": [],
+      "generation": 1,
+      "local_node": 51,
+      "config_term": 128,
+      "leader_node": 1,
+      "local_voter": false,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 153,
+      "current_term": 176,
+      "last_applied": 246,
+      "last_log_index": 246,
+      "committed_voters": [
+        1,
+        2,
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        1,
+        2,
+        3
+      ],
+      "journal_commit_index": 246,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 128,
+      "membership_change_supported": true,
+      "configuration_snapshot_index": 153
+    },
+    "57:0": {
+      "role": "follower",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 0,
+      "learners": [],
+      "generation": 1,
+      "local_node": 57,
+      "config_term": 128,
+      "leader_node": 1,
+      "local_voter": false,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 153,
+      "current_term": 176,
+      "last_applied": 246,
+      "last_log_index": 246,
+      "committed_voters": [
+        1,
+        2,
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        1,
+        2,
+        3
+      ],
+      "journal_commit_index": 246,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 128,
+      "membership_change_supported": true,
+      "configuration_snapshot_index": 153
+    }
+  },
+  "control_request": {
+    "state": "final_committed",
+    "group_id": 0,
+    "generation": 1,
+    "final_index": 122,
+    "target_node": 49,
+    "origin_event": 2,
+    "origin_index": 121,
+    "local_last_index": 246,
+    "local_commit_index": 246,
+    "local_observation_only": true
+  },
+  "data_requests": {
+    "102010": {
+      "state": "not_observed_locally",
+      "group_id": 102010,
+      "generation": 102011,
+      "final_index": 0,
+      "target_node": 0,
+      "origin_event": 0,
+      "origin_index": 0,
+      "local_last_index": 48,
+      "local_commit_index": 48,
+      "local_observation_only": true
+    },
+    "102012": {
+      "state": "not_observed_locally",
+      "group_id": 102012,
+      "generation": 102013,
+      "final_index": 0,
+      "target_node": 0,
+      "origin_event": 0,
+      "origin_index": 0,
+      "local_last_index": 10,
+      "local_commit_index": 10,
+      "local_observation_only": true
+    },
+    "102011": {
+      "state": "not_observed_locally",
+      "group_id": 102011,
+      "generation": 102012,
+      "final_index": 0,
+      "target_node": 0,
+      "origin_event": 0,
+      "origin_index": 0,
+      "local_last_index": 39,
+      "local_commit_index": 39,
+      "local_observation_only": true
+    },
+    "102013": {
+      "state": "not_observed_locally",
+      "group_id": 102013,
+      "generation": 102014,
+      "final_index": 0,
+      "target_node": 0,
+      "origin_event": 0,
+      "origin_index": 0,
+      "local_last_index": 10,
+      "local_commit_index": 10,
+      "local_observation_only": true
+    }
+  },
+  "vacu_prepared": {
+    "1": [
+      "on",
+      0
+    ],
+    "2": [
+      "on",
+      0
+    ],
+    "3": [
+      "on",
+      0
+    ],
+    "47": [
+      "on",
+      0
+    ],
+    "49": [
+      "on",
+      0
+    ],
+    "51": [
+      "on",
+      0
+    ],
+    "57": [
+      "on",
+      0
+    ]
+  },
+  "passed": true
+}

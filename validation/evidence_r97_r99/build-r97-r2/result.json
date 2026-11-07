@@ -1,0 +1,38 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "test_control_request_rdl",
+      "code": 0,
+      "seconds": 0.769727224484086
+    },
+    {
+      "label": "test_control_request_confirmation",
+      "code": 0,
+      "seconds": 0.9718036679551005
+    },
+    {
+      "label": "test_control_apply_wal_boundary",
+      "code": 0,
+      "seconds": 0.16639849729835987
+    },
+    {
+      "label": "pg-raft-src-r97-table-activation",
+      "code": 0,
+      "seconds": 31.55523655563593
+    },
+    {
+      "label": "pg-partdist-src-r97-table-activation",
+      "code": 0,
+      "seconds": 3.199165769852698
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "test/test_control_request_rdl.py",
+      "test/test_control_request_confirmation.py"
+    ],
+    "pg-partdist-src": []
+  },
+  "passed": true
+}

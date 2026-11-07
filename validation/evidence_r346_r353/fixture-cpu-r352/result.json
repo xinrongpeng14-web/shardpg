@@ -1,0 +1,191 @@
+{
+  "scope": "Read-only CPU sampling of descendants of the five dedicated postmasters.\nNo SQL, signals, compiler or resource changes. This observation cannot prove\nthe cause of a failed transaction by itself.\n",
+  "elapsed": 10.189493915066123,
+  "top": [
+    {
+      "pid": 1102311,
+      "node": 3,
+      "title": "postgres: postgres postgres 127.0.0.1(39566) SELECT",
+      "cpu_seconds": 1.19
+    },
+    {
+      "pid": 1101909,
+      "node": 1,
+      "title": "postgres: postgres postgres 127.0.0.1(57796) idle",
+      "cpu_seconds": 0.58
+    },
+    {
+      "pid": 1103836,
+      "node": 51,
+      "title": "postgres: postgres postgres 127.0.0.1(59244) SELECT",
+      "cpu_seconds": 0.58
+    },
+    {
+      "pid": 1102016,
+      "node": 47,
+      "title": "postgres: postgres postgres 127.0.0.1(56950) idle",
+      "cpu_seconds": 0.47
+    },
+    {
+      "pid": 1101963,
+      "node": 51,
+      "title": "postgres: pg_partdist asynchronous commit",
+      "cpu_seconds": 0.37
+    },
+    {
+      "pid": 1103148,
+      "node": 51,
+      "title": "postgres: postgres postgres 127.0.0.1(50058) idle",
+      "cpu_seconds": 0.35
+    },
+    {
+      "pid": 1103795,
+      "node": 3,
+      "title": "postgres: postgres postgres 127.0.0.1(38904) SELECT",
+      "cpu_seconds": 0.33
+    },
+    {
+      "pid": 1101977,
+      "node": 51,
+      "title": "postgres: postgres postgres 127.0.0.1(32944) idle",
+      "cpu_seconds": 0.29
+    },
+    {
+      "pid": 1103801,
+      "node": 47,
+      "title": "postgres: postgres postgres 127.0.0.1(57138) idle",
+      "cpu_seconds": 0.27
+    },
+    {
+      "pid": 1101943,
+      "node": 2,
+      "title": "postgres: postgres postgres 127.0.0.1(49598) idle",
+      "cpu_seconds": 0.25
+    },
+    {
+      "pid": 1102442,
+      "node": 3,
+      "title": "postgres: postgres postgres 127.0.0.1(59890) SELECT",
+      "cpu_seconds": 0.24
+    },
+    {
+      "pid": 1103235,
+      "node": 47,
+      "title": "postgres: postgres postgres 127.0.0.1(40126) idle",
+      "cpu_seconds": 0.23
+    },
+    {
+      "pid": 1101903,
+      "node": 1,
+      "title": "postgres: pg_partdist asynchronous commit",
+      "cpu_seconds": 0.22
+    },
+    {
+      "pid": 1101998,
+      "node": 47,
+      "title": "postgres: pg_raft topology monitor",
+      "cpu_seconds": 0.21
+    },
+    {
+      "pid": 1103136,
+      "node": 2,
+      "title": "postgres: postgres postgres 127.0.0.1(35422) idle",
+      "cpu_seconds": 0.21
+    },
+    {
+      "pid": 1103144,
+      "node": 3,
+      "title": "postgres: postgres postgres 127.0.0.1(41174) idle",
+      "cpu_seconds": 0.21
+    },
+    {
+      "pid": 1103491,
+      "node": 3,
+      "title": "postgres: postgres postgres 127.0.0.1(54592) SELECT",
+      "cpu_seconds": 0.21
+    },
+    {
+      "pid": 1101931,
+      "node": 2,
+      "title": "postgres: pg_raft topology monitor",
+      "cpu_seconds": 0.19
+    },
+    {
+      "pid": 1101915,
+      "node": 1,
+      "title": "postgres: postgres postgres 127.0.0.1(57824) idle",
+      "cpu_seconds": 0.14
+    },
+    {
+      "pid": 1102065,
+      "node": 3,
+      "title": "postgres: postgres postgres 127.0.0.1(59242) idle",
+      "cpu_seconds": 0.14
+    },
+    {
+      "pid": 1101905,
+      "node": 1,
+      "title": "postgres: Citus Maintenance Daemon: 5/10",
+      "cpu_seconds": 0.13
+    },
+    {
+      "pid": 1102047,
+      "node": 3,
+      "title": "postgres: pg_partdist asynchronous commit",
+      "cpu_seconds": 0.09
+    },
+    {
+      "pid": 1102002,
+      "node": 47,
+      "title": "postgres: pg_partdist asynchronous commit",
+      "cpu_seconds": 0.08
+    },
+    {
+      "pid": 1101899,
+      "node": 1,
+      "title": "postgres: pg_raft topology monitor",
+      "cpu_seconds": 0.07
+    },
+    {
+      "pid": 1101935,
+      "node": 2,
+      "title": "postgres: pg_partdist asynchronous commit",
+      "cpu_seconds": 0.06
+    },
+    {
+      "pid": 1101958,
+      "node": 51,
+      "title": "postgres: pg_raft maintenance",
+      "cpu_seconds": 0.06
+    },
+    {
+      "pid": 1101959,
+      "node": 51,
+      "title": "postgres: pg_raft topology monitor",
+      "cpu_seconds": 0.06
+    },
+    {
+      "pid": 1102043,
+      "node": 3,
+      "title": "postgres: pg_raft topology monitor",
+      "cpu_seconds": 0.06
+    },
+    {
+      "pid": 1101981,
+      "node": 51,
+      "title": "postgres: postgres postgres 127.0.0.1(32974) idle",
+      "cpu_seconds": 0.04
+    },
+    {
+      "pid": 1101997,
+      "node": 47,
+      "title": "postgres: pg_raft maintenance",
+      "cpu_seconds": 0.04
+    }
+  ],
+  "total_cpu_seconds": 7.579999999999995,
+  "complete": true,
+  "cpu.pressure": "some avg10=93.02 avg60=92.07 avg300=91.53 total=153249874318\nfull avg10=39.08 avg60=36.90 avg300=37.87 total=76400242189\n",
+  "cpu.stat": "usage_usec 184266295567\nuser_usec 111214956405\nsystem_usec 73051339162\ncore_sched.force_idle_usec 0\nnr_periods 2096239\nnr_throttled 77156\nthrottled_usec 7146453903\nnr_bursts 0\nburst_usec 0\n",
+  "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n"
+}

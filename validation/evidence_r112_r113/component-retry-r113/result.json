@@ -1,0 +1,11 @@
+{
+  "previous_fixture_failure": "Missing C stub header, extracted-function newline and misleading-indentation errors. Both product extension builds passed.",
+  "steps": [
+    {
+      "name": "test_ingress_reconcile_batch",
+      "code": 1,
+      "seconds": 0.9216398783028126
+    }
+  ],
+  "error": "AssertionError('test_ingress_reconcile_batch')"
+}

@@ -1,0 +1,301 @@
+{
+  "scope": "Read-only CPU accounting; only fixture descendants identified by PID, other processes aggregated without command lines. No signals or configuration changes.",
+  "seconds": 5,
+  "items": [
+    {
+      "pid": null,
+      "node": null,
+      "name": "python3",
+      "ticks": 137
+    },
+    {
+      "pid": 1035002,
+      "node": 51,
+      "name": "postgres",
+      "ticks": 62
+    },
+    {
+      "pid": null,
+      "node": null,
+      "name": "python3",
+      "ticks": 62
+    },
+    {
+      "pid": 1032960,
+      "node": 1,
+      "name": "postgres",
+      "ticks": 32
+    },
+    {
+      "pid": 1032954,
+      "node": 1,
+      "name": "postgres",
+      "ticks": 31
+    },
+    {
+      "pid": 1033008,
+      "node": 2,
+      "name": "postgres",
+      "ticks": 29
+    },
+    {
+      "pid": 1033060,
+      "node": 51,
+      "name": "postgres",
+      "ticks": 26
+    },
+    {
+      "pid": 1033017,
+      "node": 2,
+      "name": "postgres",
+      "ticks": 23
+    },
+    {
+      "pid": null,
+      "node": null,
+      "name": "postgres",
+      "ticks": 22
+    },
+    {
+      "pid": 1033186,
+      "node": 47,
+      "name": "postgres",
+      "ticks": 22
+    },
+    {
+      "pid": 1033190,
+      "node": 47,
+      "name": "postgres",
+      "ticks": 21
+    },
+    {
+      "pid": 1033018,
+      "node": 2,
+      "name": "postgres",
+      "ticks": 14
+    },
+    {
+      "pid": 1033398,
+      "node": 3,
+      "name": "postgres",
+      "ticks": 14
+    },
+    {
+      "pid": 1033056,
+      "node": 51,
+      "name": "postgres",
+      "ticks": 11
+    },
+    {
+      "pid": 1032950,
+      "node": 1,
+      "name": "postgres",
+      "ticks": 9
+    },
+    {
+      "pid": null,
+      "node": null,
+      "name": "postgres",
+      "ticks": 8
+    },
+    {
+      "pid": 1033185,
+      "node": 47,
+      "name": "postgres",
+      "ticks": 7
+    },
+    {
+      "pid": 1033004,
+      "node": 2,
+      "name": "postgres",
+      "ticks": 6
+    },
+    {
+      "pid": 1033231,
+      "node": 47,
+      "name": "postgres",
+      "ticks": 6
+    },
+    {
+      "pid": 1033448,
+      "node": 3,
+      "name": "postgres",
+      "ticks": 6
+    },
+    {
+      "pid": null,
+      "node": null,
+      "name": "postgres",
+      "ticks": 4
+    },
+    {
+      "pid": 1033394,
+      "node": 3,
+      "name": "postgres",
+      "ticks": 4
+    },
+    {
+      "pid": null,
+      "node": null,
+      "name": "postgres",
+      "ticks": 3
+    },
+    {
+      "pid": 1033055,
+      "node": 51,
+      "name": "postgres",
+      "ticks": 3
+    },
+    {
+      "pid": 1033423,
+      "node": 3,
+      "name": "postgres",
+      "ticks": 3
+    },
+    {
+      "pid": null,
+      "node": null,
+      "name": "postgres",
+      "ticks": 2
+    },
+    {
+      "pid": 1033003,
+      "node": 2,
+      "name": "postgres",
+      "ticks": 2
+    },
+    {
+      "pid": 1033393,
+      "node": 3,
+      "name": "postgres",
+      "ticks": 2
+    },
+    {
+      "pid": 1036314,
+      "node": 1,
+      "name": "postgres",
+      "ticks": 2
+    },
+    {
+      "pid": null,
+      "node": null,
+      "name": "postgres",
+      "ticks": 1
+    },
+    {
+      "pid": null,
+      "node": null,
+      "name": "postgres",
+      "ticks": 1
+    },
+    {
+      "pid": null,
+      "node": null,
+      "name": "postgres",
+      "ticks": 1
+    },
+    {
+      "pid": null,
+      "node": null,
+      "name": "postgres",
+      "ticks": 1
+    },
+    {
+      "pid": 1032940,
+      "node": 1,
+      "name": "postgres",
+      "ticks": 1
+    },
+    {
+      "pid": 1032956,
+      "node": 1,
+      "name": "postgres",
+      "ticks": 1
+    },
+    {
+      "pid": 1032996,
+      "node": 2,
+      "name": "postgres",
+      "ticks": 1
+    },
+    {
+      "pid": 1033010,
+      "node": 2,
+      "name": "postgres",
+      "ticks": 1
+    },
+    {
+      "pid": 1033015,
+      "node": 2,
+      "name": "postgres",
+      "ticks": 1
+    },
+    {
+      "pid": 1033046,
+      "node": 51,
+      "name": "postgres",
+      "ticks": 1
+    },
+    {
+      "pid": 1033166,
+      "node": 47,
+      "name": "postgres",
+      "ticks": 1
+    },
+    {
+      "pid": 1033180,
+      "node": 47,
+      "name": "postgres",
+      "ticks": 1
+    },
+    {
+      "pid": 1033193,
+      "node": 47,
+      "name": "postgres",
+      "ticks": 1
+    },
+    {
+      "pid": 1033207,
+      "node": 47,
+      "name": "postgres",
+      "ticks": 1
+    },
+    {
+      "pid": 1033374,
+      "node": 3,
+      "name": "postgres",
+      "ticks": 1
+    },
+    {
+      "pid": 1033397,
+      "node": 3,
+      "name": "postgres",
+      "ticks": 1
+    },
+    {
+      "pid": 1033408,
+      "node": 3,
+      "name": "postgres",
+      "ticks": 1
+    },
+    {
+      "pid": 1035448,
+      "node": 2,
+      "name": "postgres",
+      "ticks": 1
+    },
+    {
+      "pid": 1035868,
+      "node": 51,
+      "name": "postgres",
+      "ticks": 1
+    },
+    {
+      "pid": 1035874,
+      "node": 3,
+      "name": "postgres",
+      "ticks": 1
+    }
+  ],
+  "cpu_pressure": "some avg10=93.73 avg60=92.76 avg300=91.25 total=139922407230\nfull avg10=50.32 avg60=58.86 avg300=50.66 total=70618067274\n"
+}

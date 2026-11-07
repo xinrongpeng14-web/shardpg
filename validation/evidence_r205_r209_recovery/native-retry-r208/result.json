@@ -1,0 +1,49 @@
+{
+  "scope": "Retry the public original-GID recovery entrypoint on retained node51 branches.\nNo manual COMMIT/ROLLBACK PREPARED, data rewrite, metadata patch or new business request.\n",
+  "calls": [
+    {
+      "label": "before",
+      "sql": "SELECT gid,transaction::text FROM pg_prepared_xacts ORDER BY gid",
+      "at": 1793829217.4948492,
+      "rows": [
+        [
+          "shardpg_fc_122881_102013_2",
+          "126554"
+        ],
+        [
+          "shardpg_fc_122882_102013_2",
+          "126567"
+        ]
+      ],
+      "seconds": 0.28670287132263184
+    },
+    {
+      "label": "recover",
+      "sql": "SELECT partdist.dtx_recover_prepared(0)",
+      "at": 1793829217.7820666,
+      "rows": [
+        [
+          0
+        ]
+      ],
+      "seconds": 3.983522891998291
+    },
+    {
+      "label": "after",
+      "sql": "SELECT gid,transaction::text FROM pg_prepared_xacts ORDER BY gid",
+      "at": 1793829221.7661376,
+      "rows": [
+        [
+          "shardpg_fc_122881_102013_2",
+          "126554"
+        ],
+        [
+          "shardpg_fc_122882_102013_2",
+          "126567"
+        ]
+      ],
+      "seconds": 0.026054859161376953
+    }
+  ],
+  "finished": true
+}

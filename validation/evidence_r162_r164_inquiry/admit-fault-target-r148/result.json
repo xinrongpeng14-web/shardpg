@@ -1,0 +1,173 @@
+{
+  "scope": "Join prepared node47 through the real CLI for the three-voter business tests.\nThe local instance was never admitted. Preserve its original identity and\nPGDATA, start with the existing cluster service credentials (same password),\nthen use precheck/add/retry; no peers, votes or metadata are patched manually.\n",
+  "calls": [
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_node_identity_status()",
+      "args": [],
+      "at": 1793808754.229362,
+      "rows": [
+        [
+          {
+            "state": "not_admitted",
+            "genesis": [
+              {
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "system_identifier": "7703647012090128673"
+              },
+              {
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "system_identifier": "7703647070037064057"
+              },
+              {
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "system_identifier": "7703647113010010516"
+              }
+            ],
+            "node_id": 47,
+            "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703653417874925446"
+          }
+        ]
+      ],
+      "seconds": 0.7624878883361816
+    }
+  ],
+  "commands": [
+    {
+      "command": [
+        "runuser",
+        "-u",
+        "postgres",
+        "--",
+        "env",
+        "PGPASSFILE=/work/scale-e2e-v8/pgpass",
+        "/work/pg-install/bin/pg_ctl",
+        "-D",
+        "/work/scale-e2e-v8/node47",
+        "-w",
+        "-t",
+        "60",
+        "-m",
+        "fast",
+        "stop"
+      ],
+      "label": "stop-node47",
+      "at": 1793808754.9945421,
+      "code": 0,
+      "seconds": 2.5523648262023926
+    },
+    {
+      "command": [
+        "runuser",
+        "-u",
+        "postgres",
+        "--",
+        "env",
+        "PGPASSFILE=/work/scale-e2e-v8/pgpass",
+        "/work/pg-install/bin/pg_ctl",
+        "-D",
+        "/work/scale-e2e-v8/node47",
+        "-w",
+        "-t",
+        "60",
+        "-l",
+        "/work/scale-e2e-v8/node47/server.log",
+        "start"
+      ],
+      "label": "start-node47",
+      "at": 1793808757.5555513,
+      "code": 0,
+      "seconds": 15.170545101165771
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "--connect-timeout",
+        "20",
+        "add-node",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18747",
+        "--node-name",
+        "edge47",
+        "--check"
+      ],
+      "label": "add-precheck",
+      "at": 1793808772.727115,
+      "code": 0,
+      "seconds": 54.98377704620361
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "--connect-timeout",
+        "20",
+        "add-node",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18747",
+        "--node-name",
+        "edge47"
+      ],
+      "label": "add-first",
+      "at": 1793808827.717119,
+      "code": 1,
+      "seconds": 118.24362325668335
+    }
+  ],
+  "service_credential_equivalence_checked": true,
+  "original_identity": {
+    "state": "not_admitted",
+    "genesis": [
+      {
+        "node_id": 1,
+        "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+        "system_identifier": "7703647012090128673"
+      },
+      {
+        "node_id": 2,
+        "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+        "system_identifier": "7703647070037064057"
+      },
+      {
+        "node_id": 3,
+        "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+        "system_identifier": "7703647113010010516"
+      }
+    ],
+    "node_id": 47,
+    "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "system_identifier": "7703653417874925446"
+  },
+  "error": "AssertionError(('add-first', 1))"
+}

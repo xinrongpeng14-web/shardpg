@@ -1,0 +1,113 @@
+{
+  "scope": "Capture original VACU 102401 after COMMIT returned outcome unknown.\nRead original state and decisions; do not reinsert, commit/abort prepared,\nreset cursors, clear warnings, or change membership to obtain a result.\n",
+  "driver_pid": 887272,
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,102401)",
+      "args": [],
+      "at": 1793805151.255097,
+      "result": [
+        [
+          1,
+          3100003
+        ]
+      ],
+      "seconds": 1.2766225337982178
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,102401)",
+      "args": [],
+      "at": 1793805152.532789,
+      "result": [
+        [
+          1,
+          3100003
+        ]
+      ],
+      "seconds": 3.0074496269226074
+    },
+    {
+      "node": 1,
+      "sql": "BEGIN",
+      "args": [],
+      "at": 1793805155.5412257,
+      "result": null,
+      "seconds": 0.2181854248046875
+    },
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1510001,
+          1510003
+        ]
+      ],
+      "at": 1793805155.7601511,
+      "result": [
+        [
+          1510001,
+          256,
+          "5053dda5c781dc2c1e14bf309fce566d"
+        ],
+        [
+          1510003,
+          256,
+          "c6c0ba32559689eefa2104dd91c52428"
+        ]
+      ],
+      "seconds": 3.9693100452423096
+    },
+    {
+      "node": 1,
+      "sql": "ROLLBACK",
+      "args": [],
+      "at": 1793805159.7302763,
+      "result": null,
+      "seconds": 1.3177759647369385
+    },
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793805161.1930237,
+      "result": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.08486557006835938
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793805161.279478,
+      "result": [
+        [
+          0,
+          0,
+          1
+        ]
+      ],
+      "seconds": 0.17059993743896484
+    }
+  ],
+  "nodes": {},
+  "actual": [
+    [
+      1510001,
+      256,
+      "5053dda5c781dc2c1e14bf309fce566d"
+    ],
+    [
+      1510003,
+      256,
+      "c6c0ba32559689eefa2104dd91c52428"
+    ]
+  ]
+}

@@ -1,0 +1,159 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "complete JSON and bounded log tails r95 serialized batches, original baseline/replay/retry progress, all-voter readiness timeout, intentional test cancellation and real historical batch RPC retry (initial missing-handshake fixture failure and corrected success); original full files remain in source",
+  "redacted": [],
+  "files": {
+    "append-batch-live-r95/failure-node3.log": {
+      "sha256": "3bdf882cf86d5e6fdd0daf63530cc032c974346ca0347b412445114a60809f4a",
+      "bytes": 180000
+    },
+    "append-batch-live-r95/failure-node49.log": {
+      "sha256": "dace82dc47698007e66d4e65a8c994807dd996d4ecf86d617e2eac98215ed00a",
+      "bytes": 180000
+    },
+    "append-batch-live-r95/result.json": {
+      "sha256": "1d9810ac670a25c9b2c7674ec90effb87d32dbe213ece2f2091cda10ed4f47c9",
+      "bytes": 6166
+    },
+    "append-batch-live-r95-r2/result.json": {
+      "sha256": "4f2b12d31eae453b7bb5b463dc502e97e4fc19be6fd029d30b169b06d242e4ac",
+      "bytes": 15420
+    },
+    "build-r95/pg-raft-src-r95-batch-scope.log": {
+      "sha256": "681de8b2e0aa1e494590edfde56a92a59b32adf0019a371d574e695e2ff0af29",
+      "bytes": 2021
+    },
+    "build-r95/test_follower_append_term_fence.log": {
+      "sha256": "431a565cd81267047d38c0cb51f346c575c258826d4227e2fc1e2a43ca795935",
+      "bytes": 182
+    },
+    "build-r95/test_append_batch_scope.log": {
+      "sha256": "24e212aaf2e8a62435ff0c28493fb2bf85a39935533ea430b54c991d562f7d86",
+      "bytes": 135
+    },
+    "build-r95/test_durable_prefix_visit.log": {
+      "sha256": "e4b10f59f3753e5f3a651e0ac3cdd1c963e65e2a009948f2c46e995ed6892257",
+      "bytes": 142
+    },
+    "build-r95/result.json": {
+      "sha256": "7c2bc0bb3448f90c2b0eeffb09be4296ca9c726f1b1f644b222618e0cc51ea31",
+      "bytes": 851
+    },
+    "build-r95/test_ingress_batch_retry.log": {
+      "sha256": "52be92ef8a8f47c77400791467caa5e9763a5c8e20e6e59a99a9cb26a2cc5d65",
+      "bytes": 159
+    },
+    "continue-r95/build_r95.log": {
+      "sha256": "799476531cb8955947eaa72ffb5a3c89c89aed2f932c3759af82c8cbea4ea18b",
+      "bytes": 160
+    },
+    "continue-r95/original_replica_recovery_r95.log": {
+      "sha256": "197a783cbc6b4a0d7c1d25156bc5b44ee19ef69c58595fe88fb26f4fea62abe1",
+      "bytes": 378
+    },
+    "continue-r95/upgrade_original_recovery_r95.log": {
+      "sha256": "3838599d63e1825e1c87b20a9fef0eb6264c972dc1a2ece02a0382861236efda",
+      "bytes": 90
+    },
+    "continue-r95/result.json": {
+      "sha256": "611c40f98691a419f654b5d8ab357a939e24e2e9242df01a272867d3a8703bb8",
+      "bytes": 907
+    },
+    "continue-r95/quiesce_r95.log": {
+      "sha256": "5090996daf36dd7a7ffac1f7b0c672ab2ed1f30e4984e64f3ff14fdb31adf744",
+      "bytes": 74
+    },
+    "original-replica-recovery-r95/failure-node3.log": {
+      "sha256": "c06ea1e56d8e17fcdc61588774fe7a5c5eab43649be4eb506bfa1f10623562bf",
+      "bytes": 180000
+    },
+    "original-replica-recovery-r95/failure-node1.log": {
+      "sha256": "c845458e23bbe503a8a9ad1db8399be0824dbd4d0b640a99bf72339438452624",
+      "bytes": 180000
+    },
+    "original-replica-recovery-r95/failure-node2.log": {
+      "sha256": "523e7ace6780affc58f1717461ebc984d34031da5de6d72f422daeacf09fa499",
+      "bytes": 180000
+    },
+    "original-replica-recovery-r95/failure-node49.log": {
+      "sha256": "3ff889ec8e9ffd4c04dbe50f11625d75c0e3fd9ad2e9a67fd6a1bfb65853de2e",
+      "bytes": 180000
+    },
+    "original-replica-recovery-r95/result.json": {
+      "sha256": "7cf79e6150f25f919b4b5ef4916c4cc4dbc15513378d00971f631b49b3b556db",
+      "bytes": 29010
+    },
+    "quiesce-r95/stop-51.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r95/stop-47.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r95/stop-3.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r95/stop-2.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r95/stop-1.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r95/stop-57.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r95/stop-49.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r95/result.json": {
+      "sha256": "1e1e2e7880026f1e4009b61522900770a7bea98199deeb5ee0947ebef4242401",
+      "bytes": 892
+    },
+    "stop-repeated-readiness-r95/result.json": {
+      "sha256": "2943ebeb0ff0978c41456e31f4ec097a79678a62db1f5f4cf7f7b8b339287d58",
+      "bytes": 395
+    },
+    "upgrade-original-recovery-r95/7-start-57.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-original-recovery-r95/3-start-49.log": {
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2",
+      "bytes": 53
+    },
+    "upgrade-original-recovery-r95/6-start-51.log": {
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2",
+      "bytes": 53
+    },
+    "upgrade-original-recovery-r95/install-raft.log": {
+      "sha256": "be641c4c059ac32005f9e43177db3688e08a89cec7b95de572ae73fbeb04b72e",
+      "bytes": 2157
+    },
+    "upgrade-original-recovery-r95/5-start-47.log": {
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2",
+      "bytes": 53
+    },
+    "upgrade-original-recovery-r95/2-start-2.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-original-recovery-r95/4-start-3.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-original-recovery-r95/result.json": {
+      "sha256": "c1617e74b0ddd9c0f53d71e1ae2fee41e478c551071e9050028a9409e825598b",
+      "bytes": 231279
+    },
+    "upgrade-original-recovery-r95/1-start-1.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    }
+  }
+}

@@ -1,0 +1,92 @@
+{
+  "scope": "Read-only data membership latency and optional argument-free stack sample.\nOnly a backend opened by this script in disposable node 51 may be attached.\nThis diagnostic pauses that backend briefly; it is not a durability test.\n",
+  "queries": [
+    {
+      "sql": "SELECT partdist.pg_raft_membership_status(102013)",
+      "at": 1793790070.2129102,
+      "rows": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 51,
+            "config_term": 81,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 931,
+            "current_term": 99,
+            "last_applied": 990,
+            "last_log_index": 990,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 990,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 81,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 931
+          }
+        ]
+      ],
+      "seconds": 1.9909930229187012
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_membership_status(102013)",
+      "at": 1793790072.204017,
+      "rows": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 51,
+            "config_term": 81,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 931,
+            "current_term": 99,
+            "last_applied": 990,
+            "last_log_index": 990,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 990,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 81,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 931
+          }
+        ]
+      ],
+      "seconds": 1.4725978374481201
+    }
+  ],
+  "pid": 813265
+}

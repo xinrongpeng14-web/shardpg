@@ -1,0 +1,454 @@
+{
+  "scope": "Actual JOINT/FINAL business replica replacement, same-key retry and reads after a protocol-driven target leader transfer. Source storage remains until a separate cleanup test.",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.switch_replica_move(%s)",
+      "args": [
+        "move:4:0:49:51"
+      ],
+      "at": 1793763966.0197845,
+      "result": [
+        [
+          "route_committed",
+          {
+            "shards": [
+              102013
+            ],
+            "target_node": 51,
+            "operation_key": "move:4:0:49:51",
+            "removed_source": 49,
+            "source_cleanup_allowed": false,
+            "source_storage_retained": true
+          }
+        ]
+      ],
+      "seconds": 209.92742204666138
+    },
+    {
+      "node": 1,
+      "sql": "SELECT group_id,change_action,change_id FROM partdist.scale_operation_change WHERE operation_key=%s ORDER BY group_id,change_action",
+      "args": [
+        "move:4:0:49:51"
+      ],
+      "at": 1793764175.9481847,
+      "result": [
+        [
+          102013,
+          "learner_add",
+          "72ba70df-7ab8-4a56-93ec-1a15096167f0"
+        ],
+        [
+          102013,
+          "learner_promote",
+          "bfc8e73c-4dcf-409c-af5c-0c5351836ea6"
+        ],
+        [
+          102013,
+          "member_remove",
+          "d3eebdf9-ffbf-4be4-95ec-2365dc2a9b76"
+        ]
+      ],
+      "seconds": 1.2393834590911865
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.switch_replica_move(%s)",
+      "args": [
+        "move:4:0:49:51"
+      ],
+      "at": 1793764177.1887085,
+      "result": [
+        [
+          "route_committed",
+          {
+            "shards": [
+              102013
+            ],
+            "target_node": 51,
+            "operation_key": "move:4:0:49:51",
+            "removed_source": 49,
+            "source_cleanup_allowed": false,
+            "source_storage_retained": true
+          }
+        ]
+      ],
+      "seconds": 271.79228472709656
+    },
+    {
+      "node": 1,
+      "sql": "SELECT group_id,change_action,change_id FROM partdist.scale_operation_change WHERE operation_key=%s ORDER BY group_id,change_action",
+      "args": [
+        "move:4:0:49:51"
+      ],
+      "at": 1793764449.0129557,
+      "result": [
+        [
+          102013,
+          "learner_add",
+          "72ba70df-7ab8-4a56-93ec-1a15096167f0"
+        ],
+        [
+          102013,
+          "learner_promote",
+          "bfc8e73c-4dcf-409c-af5c-0c5351836ea6"
+        ],
+        [
+          102013,
+          "member_remove",
+          "d3eebdf9-ffbf-4be4-95ec-2365dc2a9b76"
+        ]
+      ],
+      "seconds": 0.5201900005340576
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_membership_status(102013)",
+      "args": [],
+      "at": 1793764449.536028,
+      "result": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 3,
+            "config_term": 81,
+            "leader_node": 51,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 931,
+            "current_term": 86,
+            "last_applied": 942,
+            "last_log_index": 942,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 942,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 81,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 931
+          }
+        ]
+      ],
+      "seconds": 2.1523735523223877
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_membership_status(102013)",
+      "args": [],
+      "at": 1793764451.6910312,
+      "result": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 49,
+            "config_term": 81,
+            "leader_node": 51,
+            "local_voter": false,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 931,
+            "current_term": 86,
+            "last_applied": 942,
+            "last_log_index": 942,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 942,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 81,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 931
+          }
+        ]
+      ],
+      "seconds": 1.7310576438903809
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_membership_status(102013)",
+      "args": [],
+      "at": 1793764453.4237602,
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 51,
+            "config_term": 81,
+            "leader_node": 51,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 931,
+            "current_term": 86,
+            "last_applied": 942,
+            "last_log_index": 942,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 942,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 81,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 931
+          }
+        ]
+      ],
+      "seconds": 1.5577197074890137
+    },
+    {
+      "node": 49,
+      "sql": "SELECT local_oid,relfilenode,EXISTS(SELECT 1 FROM pg_class c WHERE c.oid=i.local_oid) FROM partdist.shard_identity i WHERE global_shard_id=102013",
+      "args": [],
+      "at": 1793764454.9993472,
+      "result": [
+        [
+          18187,
+          18187,
+          false
+        ]
+      ],
+      "seconds": 0.5591335296630859
+    }
+  ],
+  "cli_attempts": [
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "switch-replica",
+        "--operation-key",
+        "move:4:0:49:51"
+      ],
+      "code": 0,
+      "seconds": 265.99873876571655,
+      "log": "cli-switch-1.log"
+    }
+  ],
+  "inflight_command": [
+    "python3",
+    "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+    "--coordinator-host",
+    "127.0.0.1",
+    "--coordinator-port",
+    "18732",
+    "--user",
+    "postgres",
+    "--psql",
+    "/work/pg-install/bin/psql",
+    "--timeout",
+    "600",
+    "switch-replica",
+    "--operation-key",
+    "move:4:0:49:51"
+  ],
+  "switched": [
+    [
+      "route_committed",
+      {
+        "shards": [
+          102013
+        ],
+        "target_node": 51,
+        "operation_key": "move:4:0:49:51",
+        "removed_source": 49,
+        "source_cleanup_allowed": false,
+        "source_storage_retained": true
+      }
+    ]
+  ],
+  "changes": [
+    [
+      102013,
+      "learner_add",
+      "72ba70df-7ab8-4a56-93ec-1a15096167f0"
+    ],
+    [
+      102013,
+      "learner_promote",
+      "bfc8e73c-4dcf-409c-af5c-0c5351836ea6"
+    ],
+    [
+      102013,
+      "member_remove",
+      "d3eebdf9-ffbf-4be4-95ec-2365dc2a9b76"
+    ]
+  ],
+  "retry": [
+    [
+      "route_committed",
+      {
+        "shards": [
+          102013
+        ],
+        "target_node": 51,
+        "operation_key": "move:4:0:49:51",
+        "removed_source": 49,
+        "source_cleanup_allowed": false,
+        "source_storage_retained": true
+      }
+    ]
+  ],
+  "membership": {
+    "3": {
+      "role": "follower",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102013,
+      "learners": [],
+      "generation": 102014,
+      "local_node": 3,
+      "config_term": 81,
+      "leader_node": 51,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 931,
+      "current_term": 86,
+      "last_applied": 942,
+      "last_log_index": 942,
+      "committed_voters": [
+        3,
+        51
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3,
+        51
+      ],
+      "journal_commit_index": 942,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 81,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 931
+    },
+    "49": {
+      "role": "follower",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102013,
+      "learners": [],
+      "generation": 102014,
+      "local_node": 49,
+      "config_term": 81,
+      "leader_node": 51,
+      "local_voter": false,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 931,
+      "current_term": 86,
+      "last_applied": 942,
+      "last_log_index": 942,
+      "committed_voters": [
+        3,
+        51
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3,
+        51
+      ],
+      "journal_commit_index": 942,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 81,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 931
+    },
+    "51": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102013,
+      "learners": [],
+      "generation": 102014,
+      "local_node": 51,
+      "config_term": 81,
+      "leader_node": 51,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 931,
+      "current_term": 86,
+      "last_applied": 942,
+      "last_log_index": 942,
+      "committed_voters": [
+        3,
+        51
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3,
+        51
+      ],
+      "journal_commit_index": 942,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 81,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 931
+    }
+  },
+  "source_storage": [
+    [
+      18187,
+      18187,
+      false
+    ]
+  ],
+  "error": "AssertionError()"
+}

@@ -1,0 +1,6 @@
+{
+  "reason": "First baseline emission exceeded 120s with 32 CLOG chunks acknowledged individually. Preserve partial history and same UUID, apply bounded batching fix before another emission.",
+  "pids": [
+    495561
+  ]
+}

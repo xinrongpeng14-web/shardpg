@@ -1,0 +1,55 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "Ongoing migration snapshot: group102012 original baseline receipt and invitation preserved across source leader transfer and target normal restart. Original JOINT1186 initially durable-uncommitted, then committed and FINAL1187 committed with same UUID. Three voting replicas physically verified and original business row checked. Group102013 targets the same already-nonempty node47; first request emitted baseline at PLSN838 and returned baseline_pending. No source cleanup/shrink or comprehensive fault acceptance yet. New diagnostics installed on five active nodes with identical membership acceptance predicate; old failures retained.",
+  "redacted": [],
+  "files": {
+    "migration-observe-r170/result.json": {
+      "sha256": "7f28880cc3b010a2de90923ae290c59aff13a819859b84e80ee6c844984a5839",
+      "bytes": 5475
+    },
+    "prepare-fault-replicas-r149/102012-prepare-3.log": {
+      "sha256": "b23e4e92fffbcc29483517aaccfb33a6ac28e1894885ff37db49cd5f39afbb81",
+      "bytes": 1593
+    },
+    "prepare-fault-replicas-r149/102012-learner-start.log": {
+      "sha256": "55cbef0d0d6fa340b7c897beeb2d1f44d9d9da284c9db7ffbadbd3c18661762c",
+      "bytes": 54
+    },
+    "prepare-fault-replicas-r149/102013-prepare-1.log": {
+      "sha256": "d508e02de78cf911ae1db81d4312210c0790f0defa3bc945b4e403483d1e916c",
+      "bytes": 463
+    },
+    "prepare-fault-replicas-r149/102012-prepare-4.log": {
+      "sha256": "20671b9e66092f36a9fb94e7c57d2ccfd7932bd7b66b4d0bfbbb0a8bca3345ea",
+      "bytes": 460
+    },
+    "prepare-fault-replicas-r149/102012-resumed-1.log": {
+      "sha256": "d4d71d2ba5f4be33c2df37b82e024c9cb08fc1c37975f4bcc48c8ba46318c729",
+      "bytes": 300
+    },
+    "prepare-fault-replicas-r149/102012-new-leader-1.log": {
+      "sha256": "20671b9e66092f36a9fb94e7c57d2ccfd7932bd7b66b4d0bfbbb0a8bca3345ea",
+      "bytes": 460
+    },
+    "prepare-fault-replicas-r149/102012-prepare-1.log": {
+      "sha256": "5a0b6f203baf2f40be0aed535eac07cc2dc160ea1c647b1297f821076ec6b706",
+      "bytes": 473
+    },
+    "prepare-fault-replicas-r149/102012-prepare-2.log": {
+      "sha256": "2db34278c40271b5148817fa1914392e19e9d183720bbc7e9545fdc02ad20ba8",
+      "bytes": 1593
+    },
+    "prepare-fault-replicas-r149/result.json": {
+      "sha256": "eaa3a1cbdddea960a295abf0f8e2f8337b193aa544e2941f1c53928709add0cb",
+      "bytes": 34426
+    },
+    "prepare-fault-replicas-r149/102012-learner-stop.log": {
+      "sha256": "e7b24f63c690806243625ca8cb53f81f1a71a030c6c34a3820e76021c6810564",
+      "bytes": 57
+    },
+    "upgrade-membership-diagnostics-r169/result.json": {
+      "sha256": "61b34c77bbc4b47efe2ed66123a5fba314ee82d034ec35026327249f7f228e83",
+      "bytes": 1639
+    }
+  }
+}

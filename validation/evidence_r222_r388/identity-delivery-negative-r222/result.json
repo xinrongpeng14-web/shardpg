@@ -1,0 +1,301 @@
+{
+  "scope": "Real SQL boundary test of r220: an unregistered original branch blocks fanout.\nUse the public enlist function in a transaction that is always rolled back.\nThis is a negative protocol-input fixture, not a real business transaction or\nproof of a concurrent membership fault. No prepared transaction is completed,\nno metadata is repaired, and no durable decision is created for the fixture ID.\n",
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_membership_status(102013)",
+      "args": [],
+      "at": 1793853458.0041146,
+      "rows": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 3,
+            "config_term": 115,
+            "leader_node": 51,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 1367,
+            "current_term": 151,
+            "last_applied": 1524,
+            "last_log_index": 1524,
+            "committed_voters": [
+              3,
+              47,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              47,
+              51
+            ],
+            "journal_commit_index": 1524,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 115,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 1367
+          }
+        ]
+      ],
+      "seconds": 5.823999881744385
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_membership_status(102013)",
+      "args": [],
+      "at": 1793853463.829704,
+      "rows": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 47,
+            "config_term": 115,
+            "leader_node": 51,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 1367,
+            "current_term": 151,
+            "last_applied": 1524,
+            "last_log_index": 1524,
+            "committed_voters": [
+              3,
+              47,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              47,
+              51
+            ],
+            "journal_commit_index": 1524,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 115,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 1367
+          }
+        ]
+      ],
+      "seconds": 5.738083124160767
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_membership_status(102013)",
+      "args": [],
+      "at": 1793853469.5747323,
+      "rows": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 51,
+            "config_term": 115,
+            "leader_node": 51,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 1367,
+            "current_term": 151,
+            "last_applied": 1524,
+            "last_log_index": 1524,
+            "committed_voters": [
+              3,
+              47,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              47,
+              51
+            ],
+            "journal_commit_index": 1524,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 115,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 1367
+          }
+        ]
+      ],
+      "seconds": 6.450064420700073
+    },
+    {
+      "node": 3,
+      "sql": "SELECT EXISTS(SELECT FROM partdist.dtx_coord_tx WHERE dtxid=%s),EXISTS(SELECT FROM partdist.dtx_outcome WHERE dtxid=%s),current_setting('shardpg.first_shard_coordinator')",
+      "args": [
+        9000000222001,
+        9000000222001
+      ],
+      "at": 1793853476.0261168,
+      "rows": [
+        [
+          false,
+          false,
+          "on"
+        ]
+      ],
+      "seconds": 0.0037941932678222656
+    },
+    {
+      "node": 47,
+      "sql": "SELECT EXISTS(SELECT FROM partdist.dtx_coord_tx WHERE dtxid=%s),EXISTS(SELECT FROM partdist.dtx_outcome WHERE dtxid=%s),current_setting('shardpg.first_shard_coordinator')",
+      "args": [
+        9000000222001,
+        9000000222001
+      ],
+      "at": 1793853476.0331497,
+      "rows": [
+        [
+          false,
+          false,
+          "on"
+        ]
+      ],
+      "seconds": 0.014264106750488281
+    },
+    {
+      "node": 51,
+      "sql": "SELECT EXISTS(SELECT FROM partdist.dtx_coord_tx WHERE dtxid=%s),EXISTS(SELECT FROM partdist.dtx_outcome WHERE dtxid=%s),current_setting('shardpg.first_shard_coordinator')",
+      "args": [
+        9000000222001,
+        9000000222001
+      ],
+      "at": 1793853476.0611145,
+      "rows": [
+        [
+          false,
+          false,
+          "on"
+        ]
+      ],
+      "seconds": 0.17284250259399414
+    },
+    {
+      "node": 51,
+      "sql": "BEGIN",
+      "args": [],
+      "at": 1793853476.2361917,
+      "rows": null,
+      "seconds": 0.03161478042602539
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.dtx_enlist(%s,102013,%s,%s,18799,ARRAY[102013]::bigint[])",
+      "args": [
+        9000000222001,
+        "shardpg_fc_9000000222001_102013_1",
+        "unregistered-r222.invalid"
+      ],
+      "at": 1793853476.2689495,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.46741724014282227
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.dtx_deliver_terminal(%s,102013,2,0)",
+      "args": [
+        9000000222001
+      ],
+      "at": 1793853476.7379665,
+      "error": {
+        "code": "55000",
+        "message": "decision identity inventory does not cover every original enrolled endpoint",
+        "detail": null
+      },
+      "seconds": 0.7389390468597412
+    },
+    {
+      "node": 51,
+      "sql": "ROLLBACK",
+      "args": [],
+      "at": 1793853477.4796813,
+      "rows": null,
+      "seconds": 0.002833843231201172
+    },
+    {
+      "node": 3,
+      "sql": "SELECT EXISTS(SELECT FROM partdist.dtx_coord_tx WHERE dtxid=%s),EXISTS(SELECT FROM partdist.dtx_coord_branch WHERE dtxid=%s),EXISTS(SELECT FROM partdist.dtx_outcome WHERE dtxid=%s)",
+      "args": [
+        9000000222001,
+        9000000222001,
+        9000000222001
+      ],
+      "at": 1793853477.4836047,
+      "rows": [
+        [
+          false,
+          false,
+          false
+        ]
+      ],
+      "seconds": 0.028890371322631836
+    },
+    {
+      "node": 47,
+      "sql": "SELECT EXISTS(SELECT FROM partdist.dtx_coord_tx WHERE dtxid=%s),EXISTS(SELECT FROM partdist.dtx_coord_branch WHERE dtxid=%s),EXISTS(SELECT FROM partdist.dtx_outcome WHERE dtxid=%s)",
+      "args": [
+        9000000222001,
+        9000000222001,
+        9000000222001
+      ],
+      "at": 1793853477.5141604,
+      "rows": [
+        [
+          false,
+          false,
+          false
+        ]
+      ],
+      "seconds": 0.023993253707885742
+    },
+    {
+      "node": 51,
+      "sql": "SELECT EXISTS(SELECT FROM partdist.dtx_coord_tx WHERE dtxid=%s),EXISTS(SELECT FROM partdist.dtx_coord_branch WHERE dtxid=%s),EXISTS(SELECT FROM partdist.dtx_outcome WHERE dtxid=%s)",
+      "args": [
+        9000000222001,
+        9000000222001,
+        9000000222001
+      ],
+      "at": 1793853477.5399294,
+      "rows": [
+        [
+          false,
+          false,
+          false
+        ]
+      ],
+      "seconds": 0.02924323081970215
+    }
+  ],
+  "leader": 51,
+  "missing_original_endpoint_rejected": true,
+  "rolled_back_without_decision": true,
+  "passed": true
+}

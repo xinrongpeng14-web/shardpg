@@ -1,0 +1,143 @@
+{
+  "scope": "Stop only the owned r218 repeated read client after two preserved PREPARE failures.\nA possible third read is interrupted and recorded as such. Do not signal any\nPostgreSQL server, complete PREPARED manually, delete rows or repeat writes.\n",
+  "at": 1793833240.2946057,
+  "reads": [
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1430003,
+          1430001
+        ]
+      ],
+      "at": 1793833034.0355408,
+      "error": {
+        "code": "08006",
+        "message": "DTX control request failed",
+        "detail": "ERROR:  participant prepare failed or timed out\nCONTEXT:  PL/pgSQL function dtx_coordinate(bigint) line 22 at RAISE\n",
+        "context": "VACU transaction 126977, coordinator shard 102012: the decision may already be durable; determine the original transaction outcome before retrying business writes"
+      },
+      "seconds": 70.18928265571594
+    },
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1430003,
+          1430001
+        ]
+      ],
+      "at": 1793833109.3073697,
+      "error": {
+        "code": "08006",
+        "message": "DTX control request failed",
+        "detail": "ERROR:  participant prepare failed or timed out\nCONTEXT:  PL/pgSQL function dtx_coordinate(bigint) line 22 at RAISE\n",
+        "context": "VACU transaction 126978, coordinator shard 102012: the decision may already be durable; determine the original transaction outcome before retrying business writes"
+      },
+      "seconds": 69.50326490402222
+    },
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1430003,
+          1430001
+        ]
+      ],
+      "at": 1793833184.0142822,
+      "error": {
+        "code": "08006",
+        "message": "DTX control request failed",
+        "detail": "ERROR:  this node is not the coordinator shard leader\nCONTEXT:  PL/pgSQL function dtx_enlist(bigint,bigint,text,text,integer,bigint[]) line 6 at RAISE\n",
+        "context": "while executing command on 127.0.0.1:18747"
+      },
+      "seconds": 10.48169994354248
+    },
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1430003,
+          1430001
+        ]
+      ],
+      "at": 1793833199.5341496,
+      "error": {
+        "code": "40001",
+        "message": "\u672c\u8282\u70b9\u6b64\u523b\u4e0d\u662f\u5206\u7247 102013 \u7684\u4e3b\uff08Raft \u7ec4\u4efb\u671f 132\uff09\uff0c\u4e0d\u80fd\u5728\u8fd9\u91cc\u67e5\u8be2",
+        "detail": "\u672c\u5730\u6570\u636e\u53ef\u80fd\u843d\u540e\u4e8e\u73b0\u4efb\u4e3b\uff08\u4f8b\u5982\u672c\u8282\u70b9\u65ad\u7535\u540e\u521a\u88ab\u62c9\u8d77\uff0c\u800c\u8def\u7531\u8fd8\u6ca1\u5207\u5230\u65b0\u4e3b\uff09\u3002",
+        "context": "while executing command on 127.0.0.1:18747"
+      },
+      "seconds": 5.328625440597534
+    },
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1430003,
+          1430001
+        ]
+      ],
+      "at": 1793833209.9693584,
+      "error": {
+        "code": "08006",
+        "message": "DTX control request failed",
+        "detail": "ERROR:  this node is not the coordinator shard leader\nCONTEXT:  PL/pgSQL function dtx_enlist(bigint,bigint,text,text,integer,bigint[]) line 6 at RAISE\n",
+        "context": "while executing command on 127.0.0.1:18747"
+      },
+      "seconds": 4.835386037826538
+    },
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1430003,
+          1430001
+        ]
+      ],
+      "at": 1793833219.8303375,
+      "error": {
+        "code": "40001",
+        "message": "\u672c\u8282\u70b9\u6b64\u523b\u4e0d\u662f\u5206\u7247 102013 \u7684\u4e3b\uff08Raft \u7ec4\u4efb\u671f 132\uff09\uff0c\u4e0d\u80fd\u5728\u8fd9\u91cc\u67e5\u8be2",
+        "detail": "\u672c\u5730\u6570\u636e\u53ef\u80fd\u843d\u540e\u4e8e\u73b0\u4efb\u4e3b\uff08\u4f8b\u5982\u672c\u8282\u70b9\u65ad\u7535\u540e\u521a\u88ab\u62c9\u8d77\uff0c\u800c\u8def\u7531\u8fd8\u6ca1\u5207\u5230\u65b0\u4e3b\uff09\u3002",
+        "context": "while executing command on 127.0.0.1:18747"
+      },
+      "seconds": 6.195474624633789
+    },
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1430003,
+          1430001
+        ]
+      ],
+      "at": 1793833231.2307713,
+      "error": {
+        "code": "08006",
+        "message": "DTX control request failed",
+        "detail": "ERROR:  this node is not the coordinator shard leader\nCONTEXT:  PL/pgSQL function dtx_enlist(bigint,bigint,text,text,integer,bigint[]) line 6 at RAISE\n",
+        "context": "while executing command on 127.0.0.1:18751"
+      },
+      "seconds": 5.072730779647827
+    }
+  ],
+  "signals": [
+    {
+      "pid": 1027313,
+      "command": [
+        "python3",
+        "/source/validation/resume_native_r218.py"
+      ],
+      "signal": "SIGTERM"
+    }
+  ],
+  "client_stop_requested": true
+}

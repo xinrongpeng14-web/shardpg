@@ -1,0 +1,296 @@
+{
+  "scope": "Real source cleanup through the coordinator API, rollback at three product\nfault points, exact retry and normal source restart. Only the marked fixture.\nSimulated errors and process stops are not real power loss.\n",
+  "calls": [
+    {
+      "node": 49,
+      "sql": "SELECT local_oid::bigint FROM partdist.shard_identity WHERE global_shard_id=102013",
+      "args": [],
+      "at": 1793766693.2551746,
+      "result": [
+        [
+          18187
+        ]
+      ],
+      "seconds": 5.0255701541900635
+    },
+    {
+      "node": 49,
+      "sql": "SELECT to_jsonb(i) FROM partdist.shard_identity i WHERE global_shard_id=102012",
+      "args": [],
+      "at": 1793766698.2864866,
+      "result": [
+        [
+          {
+            "local_oid": "18138",
+            "relfilenode": "18138",
+            "local_relname": "r29_witness_probe_102012",
+            "logical_relid": "18123",
+            "registered_at": "2026-11-03T15:09:28.871046+00:00",
+            "global_shard_id": 102012
+          }
+        ]
+      ],
+      "seconds": 2.429100513458252
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(i) FROM partdist.shard_identity i ORDER BY global_shard_id",
+      "args": [],
+      "at": 1793766700.7399364,
+      "result": [
+        [
+          {
+            "local_oid": "18496",
+            "relfilenode": "18496",
+            "local_relname": "r29_witness_probe_102013",
+            "logical_relid": "18363",
+            "registered_at": "2026-11-04T00:06:00.240374+00:00",
+            "global_shard_id": 102013
+          }
+        ]
+      ],
+      "seconds": 7.691993474960327
+    },
+    {
+      "node": 49,
+      "sql": "SELECT EXISTS(SELECT 1 FROM pg_class WHERE oid=%s),EXISTS(SELECT 1 FROM partdist.shard_identity WHERE global_shard_id=102013),EXISTS(SELECT 1 FROM partdist.replica_cleanup_receipt WHERE operation_key=%s AND group_id=102013)",
+      "args": [
+        18187,
+        "move:4:0:49:51"
+      ],
+      "at": 1793766708.98289,
+      "result": [
+        [
+          true,
+          true,
+          false
+        ]
+      ],
+      "seconds": 6.542529821395874
+    },
+    {
+      "node": 49,
+      "sql": "ALTER SYSTEM SET shardpg.test_replica_cleanup_fault = 1",
+      "args": [],
+      "at": 1793766715.5264404,
+      "result": null,
+      "seconds": 7.177203178405762
+    },
+    {
+      "node": 49,
+      "sql": "SELECT pg_reload_conf()",
+      "args": [],
+      "at": 1793766722.7089057,
+      "result": [
+        [
+          true
+        ]
+      ],
+      "seconds": 5.010778427124023
+    },
+    {
+      "node": 49,
+      "sql": "SELECT current_setting('shardpg.test_replica_cleanup_fault')",
+      "args": [],
+      "at": 1793766727.7210538,
+      "result": [
+        [
+          "1"
+        ]
+      ],
+      "seconds": 3.229503870010376
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.cleanup_replica_move(%s)",
+      "args": [
+        "move:4:0:49:51"
+      ],
+      "at": 1793766730.9516547,
+      "result": [
+        [
+          "source_draining",
+          {
+            "group_id": 102013,
+            "progress": {
+              "state": "replay_draining",
+              "group_id": 102013,
+              "local_oid": 18187,
+              "source_storage_retained": true
+            },
+            "operation_key": "move:4:0:49:51",
+            "retry_same_request": true
+          }
+        ]
+      ],
+      "seconds": 253.82962346076965
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.cleanup_replica_move(%s)",
+      "args": [
+        "move:4:0:49:51"
+      ],
+      "at": 1793766989.9241052,
+      "error": {
+        "code": "55000",
+        "message": "replica cleanup stopped at source_storage_cleanup: 127.0.0.1:18749 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  test-only failure after retired replay fence, before relation drop",
+        "detail": "{\"phase\": \"source_storage_cleanup\", \"group_id\": 102013, \"operation_key\": \"move:4:0:49:51\", \"remote_detail\": \"\", \"removal_request\": \"d3eebdf9-ffbf-4be4-95ec-2365dc2a9b76\", \"wrapper_SQLSTATE\": \"P0001\", \"remote_outcome_may_be_committed\": true}",
+        "hint": "Retain both replicas and all original request IDs. Restore the reported prerequisite and retry the same cleanup key; a timeout or lost reply does not prove rollback."
+      },
+      "seconds": 227.07289958000183
+    },
+    {
+      "node": 49,
+      "sql": "ALTER SYSTEM SET shardpg.test_replica_cleanup_fault = 0",
+      "args": [],
+      "at": 1793767217.0065384,
+      "result": null,
+      "seconds": 1.2651042938232422
+    },
+    {
+      "node": 49,
+      "sql": "SELECT pg_reload_conf()",
+      "args": [],
+      "at": 1793767218.2755017,
+      "result": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.9450023174285889
+    },
+    {
+      "node": 49,
+      "sql": "SELECT current_setting('shardpg.test_replica_cleanup_fault')",
+      "args": [],
+      "at": 1793767219.2218752,
+      "result": [
+        [
+          "0"
+        ]
+      ],
+      "seconds": 1.7830662727355957
+    },
+    {
+      "node": 49,
+      "sql": "SELECT EXISTS(SELECT 1 FROM pg_class WHERE oid=%s),EXISTS(SELECT 1 FROM partdist.shard_identity WHERE global_shard_id=102013),EXISTS(SELECT 1 FROM partdist.replica_cleanup_receipt WHERE operation_key=%s AND group_id=102013)",
+      "args": [
+        18187,
+        "move:4:0:49:51"
+      ],
+      "at": 1793767221.0276606,
+      "result": [
+        [
+          true,
+          true,
+          false
+        ]
+      ],
+      "seconds": 1.4008755683898926
+    },
+    {
+      "node": 49,
+      "sql": "SELECT EXISTS(SELECT 1 FROM pg_class WHERE oid=%s),EXISTS(SELECT 1 FROM partdist.shard_identity WHERE global_shard_id=102013),EXISTS(SELECT 1 FROM partdist.replica_cleanup_receipt WHERE operation_key=%s AND group_id=102013)",
+      "args": [
+        18187,
+        "move:4:0:49:51"
+      ],
+      "at": 1793767222.6833818,
+      "result": [
+        [
+          true,
+          true,
+          false
+        ]
+      ],
+      "seconds": 1.8341114521026611
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(102013)",
+      "args": [],
+      "at": 1793767224.5209866,
+      "result": [
+        [
+          {
+            "state": "retired",
+            "status": "present",
+            "node_id": 49,
+            "group_id": 102013,
+            "sequence": 5,
+            "request_id": "d3eebdf9-ffbf-4be4-95ec-2365dc2a9b76",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102014,
+            "local_incarnation": 1,
+            "system_identifier": "7703663248650136432",
+            "authorization_term": 81,
+            "authorization_index": 931,
+            "authorization_group_id": 102013
+          }
+        ]
+      ],
+      "seconds": 1.4948806762695312
+    },
+    {
+      "node": 49,
+      "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 1",
+      "args": [],
+      "at": 1793767227.511424,
+      "error": {
+        "code": "0A000",
+        "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 18187\uff09\u6267\u884c\u67e5\u8be2",
+        "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002",
+        "hint": "\u8981\u770b\u526f\u672c\u5185\u5bb9\u8bf7\u5728**\u6587\u4ef6\u7ea7**\u6bd4\u5bf9\uff08\u89c1 tests/pagecmp.py\uff09\uff0c\u6216\u5347\u4e3b\u540e\u518d\u8bfb\u3002\u786e\u9700\u5c31\u5730\u53d6\u8bc1\u65f6\u7531\u8d85\u7ea7\u7528\u6237\u663e\u5f0f\u6253\u5f00 pg_partdist.allow_replica_access \u2014\u2014 \u90a3\u610f\u5473\u7740\u4f60\u63a5\u53d7\u4e0a\u8ff0\u540e\u679c\u3002"
+      },
+      "seconds": 2.4723002910614014
+    }
+  ],
+  "faults": [
+    {
+      "point": 1,
+      "observed": {
+        "expected_error": "replica cleanup stopped at source_storage_cleanup: 127.0.0.1:18749 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  test-only failure after retired replay fence, before relation drop\nDETAIL:  {\"phase\": \"source_storage_cleanup\", \"group_id\": 102013, \"operation_key\": \"move:4:0:49:51\", \"remote_detail\": \"\", \"removal_request\": \"d3eebdf9-ffbf-4be4-95ec-2365dc2a9b76\", \"wrapper_SQLSTATE\": \"P0001\", \"remote_outcome_may_be_committed\": true}\nHINT:  Retain both replicas and all original request IDs. Restore the reported prerequisite and retry the same cleanup key; a timeout or lost reply does not prove rollback.\nCONTEXT:  PL/pgSQL function shardpg.cleanup_replica_move(text) line 66 at RAISE\n"
+      },
+      "source_after_rollback": [
+        true,
+        true,
+        false
+      ]
+    }
+  ],
+  "restarts": [],
+  "source_oid": 18187,
+  "other_source_identity": [
+    [
+      {
+        "local_oid": "18138",
+        "relfilenode": "18138",
+        "local_relname": "r29_witness_probe_102012",
+        "logical_relid": "18123",
+        "registered_at": "2026-11-03T15:09:28.871046+00:00",
+        "global_shard_id": 102012
+      }
+    ]
+  ],
+  "target_identity": [
+    [
+      {
+        "local_oid": "18496",
+        "relfilenode": "18496",
+        "local_relname": "r29_witness_probe_102013",
+        "logical_relid": "18363",
+        "registered_at": "2026-11-04T00:06:00.240374+00:00",
+        "global_shard_id": 102013
+      }
+    ]
+  ],
+  "retired_history": {
+    "pg_raft_durable_log.102013": "8541d545a6ef6650a5a44647cc88887558c4a2a061737288fb19ead1ee400b9f",
+    "pg_raft_learner_stage.102013": "ba87be2b2437e76d2bd8aef953b98927c11a91dc36d8d05db6c1f5694c694d02",
+    "pg_raft_learner_baseline.102013": "8153b4b5295f3cb8fdbd7cda798bf2966707708a4507fb174d6290816a048ab1",
+    "pg_raft_hardstate.102013": "0aee9a38bc91917ef9e658ec856606881100a926572e928e1fbda7465616a339",
+    "pg_raft_seen.102013": "d95913b5c41c5be15e8b1b8154053fc76ee1d21e27a4e66d43a379d8f70ad6e1"
+  },
+  "error": "AssertionError('retired source must be fenced explicitly')"
+}

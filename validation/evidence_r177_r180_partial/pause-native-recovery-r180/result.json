@@ -1,0 +1,104 @@
+{
+  "scope": "Cancel only our r177 acceptance statement after the next identity defect was reproduced.\nNo background workers, business sessions, transaction decisions or data changed.\nThe original native PREPARE remains for the next binary's normal retry.\n",
+  "reason": "r177 cannot adopt the independently verified physical representation of the original logical pending branch; r180 reproduced after durable replay1065",
+  "observations": [
+    {
+      "node": 3,
+      "rows": []
+    },
+    {
+      "node": 51,
+      "rows": []
+    },
+    {
+      "node": 47,
+      "rows": []
+    },
+    {
+      "node": 1,
+      "rows": []
+    },
+    {
+      "node": 2,
+      "rows": []
+    },
+    {
+      "node": 3,
+      "rows": []
+    },
+    {
+      "node": 51,
+      "rows": []
+    },
+    {
+      "node": 47,
+      "rows": []
+    },
+    {
+      "node": 1,
+      "rows": []
+    },
+    {
+      "node": 2,
+      "rows": []
+    },
+    {
+      "node": 3,
+      "rows": []
+    },
+    {
+      "node": 51,
+      "rows": []
+    },
+    {
+      "node": 47,
+      "rows": []
+    },
+    {
+      "node": 1,
+      "rows": []
+    },
+    {
+      "node": 2,
+      "rows": []
+    },
+    {
+      "node": 3,
+      "rows": []
+    },
+    {
+      "node": 51,
+      "rows": []
+    },
+    {
+      "node": 47,
+      "rows": []
+    },
+    {
+      "node": 1,
+      "rows": []
+    },
+    {
+      "node": 2,
+      "rows": []
+    },
+    {
+      "node": 3,
+      "rows": [
+        [
+          978168,
+          "SELECT partdist.pg_raft_membership_status(102012)"
+        ]
+      ]
+    }
+  ],
+  "canceled": {
+    "node": 3,
+    "pid": 978168,
+    "statement": "SELECT partdist.pg_raft_membership_status(102012)",
+    "answer": [
+      true
+    ]
+  },
+  "passed": true
+}

@@ -1,0 +1,99 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "r158 restart, real leadership transfer, all-voter abort metadata repair and retained-prefix/descriptor/full-proof/idempotent continuation passed; actual pre-slot-write and post-first-slot-sync errors on both followers retained warnings; original fixture expected all slots after first-slot error and failed, retained separately; original records resumed automatically; whole-record reply loss and real power loss not tested",
+  "redacted": [],
+  "files": {
+    "abort-metadata-recovery-r158/node3.log": {
+      "sha256": "1ff9811597f93147562d4736d8c62691c81add51bfec8a2adaa51d714c0d37be",
+      "bytes": 180000
+    },
+    "abort-metadata-recovery-r158/result.json": {
+      "sha256": "2d07752818eda87271e29eabc96a245ae658d06a9e76c012227ed111af094a7c",
+      "bytes": 652583
+    },
+    "abort-metadata-recovery-r158/node51.log": {
+      "sha256": "47c575988688af78541c04c4fbd7ac52add0b80cbc9ce4a2552d0b32abf90bf0",
+      "bytes": 180000
+    },
+    "abort-metadata-resume-r158/result.json": {
+      "sha256": "6a5f045247f0d3716a1ceadcd9dad33dc479e448567141ab5ead15208f85e783",
+      "bytes": 32192
+    },
+    "build-resume-r158/build_r158.log": {
+      "sha256": "be7ba723f05afe7809cd830818221664ba7846fe3c2035bc5eae52ede19dd79f",
+      "bytes": 105
+    },
+    "build-resume-r158/continue_r158.log": {
+      "sha256": "5e1120d09b4e4742efcbff8342154608ab628ce749eb74dab51a29d884fdcd17",
+      "bytes": 282
+    },
+    "build-resume-r158/upgrade_recovery_r158.log": {
+      "sha256": "35dbff0c1299ffeeaff10fc46d0be5d8a306ff74fbb1c92b9fabaa364d5eae8f",
+      "bytes": 156
+    },
+    "build-resume-r158/result.json": {
+      "sha256": "53e46cb9a540214c7370b20495046c517555a4f1ef4c9fcd000875470645984a",
+      "bytes": 619
+    },
+    "continue-r158/result.json": {
+      "sha256": "a690b35cc235fc2711897a774ee5f18338740e22c34978aebadf43e7c04432a3",
+      "bytes": 452
+    },
+    "continue-r158/abort_metadata_recovery_r158.log": {
+      "sha256": "6c942a30dcbc86af306987c14f24510227df961e7b0aff833934f51055dc9867",
+      "bytes": 195
+    },
+    "observe-handover-r158/node3.log": {
+      "sha256": "032c5ed39a4e29459dc6cd64b7b7ee4768b6b5de9ff4d0566829182539364efe",
+      "bytes": 180000
+    },
+    "observe-handover-r158/result.json": {
+      "sha256": "f3e9987c4e2c8cca7b736d50acc0f604aa207cd9435a31ea15cf70f42eb1bc55",
+      "bytes": 4084
+    },
+    "observe-handover-r158/node51.log": {
+      "sha256": "47ce9a6c7a51d1c41b21cf3db10406d2cbe9a543dbe0bd1518df07f83af96660",
+      "bytes": 180000
+    },
+    "upgrade-recovery-r158/install-pg-raft-src.log": {
+      "sha256": "b289bc21bb8b5dce7ff4a995998a85b9631fbcc485dadbf5cfb48ad2ea37b981",
+      "bytes": 2286
+    },
+    "upgrade-recovery-r158/start-47.log": {
+      "sha256": "6f050efbda90a3d9802e3f1a47aec135da55a20023c4fb3cee531317eb14de5c",
+      "bytes": 58
+    },
+    "upgrade-recovery-r158/start-49.log": {
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2",
+      "bytes": 53
+    },
+    "upgrade-recovery-r158/start-3.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-recovery-r158/install-pg-partdist-src.log": {
+      "sha256": "0d4bb40b9a349c025437e8f9285e0ed1d58a78800fc0f071181feba5d71ca00c",
+      "bytes": 1425
+    },
+    "upgrade-recovery-r158/start-51.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-recovery-r158/start-1.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-recovery-r158/start-2.log": {
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2",
+      "bytes": 53
+    },
+    "upgrade-recovery-r158/start-57.log": {
+      "sha256": "55cbef0d0d6fa340b7c897beeb2d1f44d9d9da284c9db7ffbadbd3c18661762c",
+      "bytes": 54
+    },
+    "upgrade-recovery-r158/result.json": {
+      "sha256": "fa323cf581fde6e18291e3bc69d7d1905be522081486b88d6c529ee42b731aac",
+      "bytes": 1397715
+    }
+  }
+}

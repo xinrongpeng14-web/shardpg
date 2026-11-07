@@ -1,0 +1,14 @@
+{
+  "scope": "Continue the original recovery, all-members-online VACU work and public migration/cleanup/removal stages only after full original-image proof passes.",
+  "steps": [
+    {
+      "command": [
+        "python3",
+        "/source/validation/resume_native_r329.py"
+      ],
+      "code": 1
+    }
+  ],
+  "previous_failure": "r311 original read failed during private compile; verify canonical ABORT and pending0, then retry only read with no build load",
+  "error": "AssertionError('resume_native_r329')"
+}

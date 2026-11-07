@@ -1,0 +1,23 @@
+{
+  "1": [
+    "2026-11-04 20:26:19.363 UTC [987443] DETAIL:  ERROR:  participant prepare failed or timed out",
+    "2026-11-04 20:27:38.795 UTC [987926] DETAIL:  ERROR:  participant prepare failed or timed out",
+    "2026-11-04 20:55:15.305 UTC [995241] CONTEXT:  VACU transaction 122881, coordinator shard 102013: the decision may already be durable; determine the original transaction outcome before retrying business writes",
+    "2026-11-04 20:56:24.483 UTC [995828] CONTEXT:  VACU transaction 122882, coordinator shard 102013: the decision may already be durable; determine the original transaction outcome before retrying business writes"
+  ],
+  "3": [],
+  "47": [
+    "2026-11-04 20:56:24.015 UTC [995883] STATEMENT:  SELECT partdist.dtx_coordinate(122882)",
+    "2026-11-04 20:56:27.309 UTC [996128] STATEMENT:  SELECT partdist.dtx_status(102013, 122881)",
+    "2026-11-04 20:56:38.987 UTC [996166] STATEMENT:  SELECT partdist.dtx_status(102013, 122881)",
+    "2026-11-04 20:56:53.059 UTC [996273] STATEMENT:  SELECT partdist.dtx_status(102013, 122881)",
+    "2026-11-04 20:57:13.872 UTC [996387] STATEMENT:  SELECT partdist.dtx_status(102013, 122881)",
+    "2026-11-04 20:57:14.741 UTC [996405] STATEMENT:  SELECT partdist.dtx_status(102013, 122881)",
+    "2026-11-04 20:57:15.514 UTC [996447] STATEMENT:  SELECT partdist.dtx_status(102013, 122882)",
+    "2026-11-04 20:57:15.557 UTC [996418] STATEMENT:  SELECT partdist.dtx_status(102013, 122882)"
+  ],
+  "51": [
+    "2026-11-04 20:26:18.769 UTC [987571] ERROR:  participant prepare failed or timed out",
+    "2026-11-04 20:27:37.753 UTC [987971] ERROR:  participant prepare failed or timed out"
+  ]
+}

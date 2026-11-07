@@ -1,0 +1,167 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "Original add retry, removal call-shape fixture error, FINAL application lag and original removal continuation, retired endpoint and cached-RPC fencing, offline CLI cleanup/removal retries",
+  "redacted": [],
+  "files": {
+    "install-removal-wait-r135/result.json": {
+      "sha256": "f2af9ba0c281680f9f819b1f051e2b9b40674626033afb52c2554a46d87ef42d",
+      "bytes": 1269
+    },
+    "removal-final-observation-r135/result.json": {
+      "sha256": "25e8ec5301d042da823411eebdb28918bf1d5a67080ee56d51fd4b572853df31",
+      "bytes": 6425
+    },
+    "remove-node-protocol-r130/failure-node57.log": {
+      "sha256": "0514ebfb51d8395a74fffccc26661c99dc833183e019220f4ea4714db4afd86b",
+      "bytes": 180000
+    },
+    "remove-node-protocol-r130/failure-node3.log": {
+      "sha256": "5ebf2ac078a7e31b1cf19c2a3e3d29b96582ed7a7ec6da770570d49c02460529",
+      "bytes": 180000
+    },
+    "remove-node-protocol-r130/failure-node47.log": {
+      "sha256": "2c5b3fc047c03f39c3e805e33c36c06f48f9790d468a6c3a39e46865d83797af",
+      "bytes": 180000
+    },
+    "remove-node-protocol-r130/failure-node51.log": {
+      "sha256": "0d01906f4cebd5ac95ea16dabf86e2ccd90630a64eee1e9d46e26991f1e5eb5f",
+      "bytes": 180000
+    },
+    "remove-node-protocol-r130/failure-node1.log": {
+      "sha256": "999c36c69722ea8556f4448bf28e3996b70a564c5f386914a4587a8610f3a172",
+      "bytes": 180000
+    },
+    "remove-node-protocol-r130/failure-node2.log": {
+      "sha256": "dcf6176499fd4633730be328532ad3b29abd87e564b728fcaa57d568b2c88dd9",
+      "bytes": 180000
+    },
+    "remove-node-protocol-r130/failure-node49.log": {
+      "sha256": "ef70209723220247038ed13499385eeb21111ca161b2b2e2852feec879dd7d34",
+      "bytes": 180000
+    },
+    "remove-node-protocol-r130/result.json": {
+      "sha256": "083570afc2416fb3b458a57d66961910d396f4820994d635d5c8390900b6a786",
+      "bytes": 15620
+    },
+    "remove-node-protocol-r134/failure-node57.log": {
+      "sha256": "79a6fc04540545ff34efdfd8162507ee9be25b2813e00dbdf56b8798dcef7ff0",
+      "bytes": 180000
+    },
+    "remove-node-protocol-r134/failure-node3.log": {
+      "sha256": "5031b0a98a4762f7dd5cf23bd9f27bf67d4ad42f207fd8fc30638c527399613a",
+      "bytes": 180000
+    },
+    "remove-node-protocol-r134/failure-node47.log": {
+      "sha256": "2c5b3fc047c03f39c3e805e33c36c06f48f9790d468a6c3a39e46865d83797af",
+      "bytes": 180000
+    },
+    "remove-node-protocol-r134/failure-node51.log": {
+      "sha256": "12206179879a6f70da3cc0c290d8dc035004d07dda3ac0d57b85c3f5c937e2ad",
+      "bytes": 180000
+    },
+    "remove-node-protocol-r134/failure-node1.log": {
+      "sha256": "bbf184380b5cc35a9c5ccba0861c6572146f8b193f9a53eb8776b09b16567ddc",
+      "bytes": 180000
+    },
+    "remove-node-protocol-r134/failure-node2.log": {
+      "sha256": "5b6f3375be732484e7a0d4fcb836aec06d313de90c34dd8f8f24d062a70ce044",
+      "bytes": 180000
+    },
+    "remove-node-protocol-r134/failure-node49.log": {
+      "sha256": "c637de790b177444275189f5d5531df8e7260a2bd26303a49644abd47d17f3d7",
+      "bytes": 180000
+    },
+    "remove-node-protocol-r134/result.json": {
+      "sha256": "e93c4cd4aaa206caf97c356006e089895965198798786bc57d91524e3e4b15ec",
+      "bytes": 32255
+    },
+    "remove-node-protocol-r134-r2/failure-node57.log": {
+      "sha256": "9a4d4d4766835325da4f2a906211eb7ab3f730a6de8529873827bfe71b019e6b",
+      "bytes": 180000
+    },
+    "remove-node-protocol-r134-r2/failure-node3.log": {
+      "sha256": "722ed35769d2405d9e541cde39b4d0853766ce085a4784990fe34103d42fc789",
+      "bytes": 180000
+    },
+    "remove-node-protocol-r134-r2/failure-node47.log": {
+      "sha256": "aeb6b303025848f7e0f3418e48adb5c00aee3bf7de48d543b361f96204da2e9b",
+      "bytes": 180000
+    },
+    "remove-node-protocol-r134-r2/failure-node51.log": {
+      "sha256": "92cd013038eb23ffc4e74196c5bedf92dbeef5bf21e03b80b553e4fe87278084",
+      "bytes": 180000
+    },
+    "remove-node-protocol-r134-r2/failure-node1.log": {
+      "sha256": "ca60a8fb4dcbe0eb77570f154807cda8296c9405bf74125114d8e09eb417620c",
+      "bytes": 180000
+    },
+    "remove-node-protocol-r134-r2/failure-node2.log": {
+      "sha256": "923997237b03a90ff3093de31d0dac0595309f991dcb03bfb96ec7f015667bc7",
+      "bytes": 180000
+    },
+    "remove-node-protocol-r134-r2/failure-node49.log": {
+      "sha256": "3aa88532112306530263e4afea4e0a5b469875478c311cf6c1dd2203d533fa01",
+      "bytes": 180000
+    },
+    "remove-node-protocol-r134-r2/result.json": {
+      "sha256": "32beffe06ab2926ca63c308e0276b29552c6d4b4dcbe8f25c45833889905ddad",
+      "bytes": 32359
+    },
+    "remove-node-protocol-r135/cli-migration-102013-retired-offline.log": {
+      "sha256": "6ee3ee06c4e487fd692a56f53624d14461bd9c1ae97d271011041476f1aeed39",
+      "bytes": 586
+    },
+    "remove-node-protocol-r135/stop.log": {
+      "sha256": "e7b24f63c690806243625ca8cb53f81f1a71a030c6c34a3820e76021c6810564",
+      "bytes": 57
+    },
+    "remove-node-protocol-r135/cli-completed-offline.log": {
+      "sha256": "0b0c2c858cd89570aef3e4afd1dc1d8b730406ea520ba7c1aaad03a19089e284",
+      "bytes": 460
+    },
+    "remove-node-protocol-r135/cli-migration-102012-retired-offline.log": {
+      "sha256": "754057e728513672c4b6e94aea47e8ac05494788f0b8c3a444da9723d5e9685a",
+      "bytes": 596
+    },
+    "remove-node-protocol-r135/start.log": {
+      "sha256": "bc228c1ba1a32b12ccae408c67850f0f5ff2f8f26dc9010ab00350feb68007bf",
+      "bytes": 55
+    },
+    "remove-node-protocol-r135/result.json": {
+      "sha256": "a12ffa436d16a7d96f4beec5486fc1e1b5e1f7e05347a1d4c02512b01c2e2dfb",
+      "bytes": 68602
+    },
+    "resume-node49-admission-r134/original-add-retry.log": {
+      "sha256": "855bc79cd661f2460aad9714667c06ccf30309cb519baeefc06b0fb0b59a363f",
+      "bytes": 235
+    },
+    "resume-node49-admission-r134/node1.log": {
+      "sha256": "619e89e74bfb39ea25449e01fa69c0bb0b25b4bffccb3d3fe896805b2dc301e6",
+      "bytes": 180000
+    },
+    "resume-node49-admission-r134/node49.log": {
+      "sha256": "6446afd985fbfe36a767b6edec351faf025abc748a47b663d386c11cbceb73bb",
+      "bytes": 180000
+    },
+    "resume-node49-admission-r134/result.json": {
+      "sha256": "b7538bacfde9006aafdea5a94841c0b2f4f5c1a682d043c3c74b1a4bd580fcbc",
+      "bytes": 10213
+    },
+    "resume-node49-admission-r134-r2/original-add-retry.log": {
+      "sha256": "7a6e6086c8c325cdef19f808ce814a4b7372d3d2e98a0732280d23f8b9150b83",
+      "bytes": 2392
+    },
+    "resume-node49-admission-r134-r2/node1.log": {
+      "sha256": "5470191d742d5ad40131dde983ea8a434b56d88374652ca9b341683a8f656ea1",
+      "bytes": 180000
+    },
+    "resume-node49-admission-r134-r2/node49.log": {
+      "sha256": "957a1b0e39c6093d285f75ecdb683cc58ea9c739c5ce6b1014a72ec051641290",
+      "bytes": 180000
+    },
+    "resume-node49-admission-r134-r2/result.json": {
+      "sha256": "634f01bcdbfb23f8a4f15516e26ef506fa0d6f0f13b57fe197057da86396c4c1",
+      "bytes": 15361
+    }
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "scope": "Offline build and semantic configuration regression in the disposable fixture.",
+  "steps": [
+    {
+      "label": "test_native_result_boundary",
+      "code": 0,
+      "seconds": 0.7158183716237545
+    },
+    {
+      "label": "test_rpc_result_boundary",
+      "code": 0,
+      "seconds": 0.4029946057125926
+    },
+    {
+      "label": "test_dtx_recovery_connection",
+      "code": 0,
+      "seconds": 0.44732844084501266
+    },
+    {
+      "label": "test_handover_retry",
+      "code": 0,
+      "seconds": 1.7597674950957298
+    },
+    {
+      "label": "test_local_epoch_scan",
+      "code": 0,
+      "seconds": 2.2375491922721267
+    },
+    {
+      "label": "test_membership_state_equivalence",
+      "code": 0,
+      "seconds": 1.199347672984004
+    },
+    {
+      "label": "test_membership_replay_journal",
+      "code": 0,
+      "seconds": 1.7002538051456213
+    },
+    {
+      "label": "pg-raft-src-r147-recovery-bounds",
+      "code": 0,
+      "seconds": 50.80449899379164
+    },
+    {
+      "label": "pg-partdist-src-r147-recovery-bounds",
+      "code": 0,
+      "seconds": 1.9953450979664922
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c",
+      "test/test_local_epoch_scan.py",
+      "test/test_native_result_boundary.py",
+      "test/test_handover_retry.py"
+    ],
+    "pg-partdist-src": [
+      "src/dtx/dtx_coordinator.c",
+      "sql/pg_partdist--1.0.sql",
+      "sql/first_shard_coordinator.sql"
+    ]
+  },
+  "passed": true
+}

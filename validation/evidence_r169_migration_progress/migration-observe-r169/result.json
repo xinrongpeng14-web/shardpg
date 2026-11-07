@@ -1,0 +1,338 @@
+{
+  "calls": [
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(r) FROM partdist.replay_status() r",
+      "at": 1793815210.5511887,
+      "rows": [
+        [
+          {
+            "armed": true,
+            "shard": "18496",
+            "state": "idle",
+            "target": 0,
+            "applied": 0,
+            "durable": 780,
+            "max_orig": "0/29002358",
+            "claimed_by": 935604
+          }
+        ],
+        [
+          {
+            "armed": true,
+            "shard": "18689",
+            "state": "idle",
+            "target": 1052,
+            "applied": 1052,
+            "durable": 1052,
+            "max_orig": "0/292F6370",
+            "claimed_by": 935604
+          }
+        ]
+      ],
+      "seconds": 0.16240572929382324
+    },
+    {
+      "node": 51,
+      "sql": "SELECT pid,backend_type,state,wait_event_type,wait_event,pg_blocking_pids(pid),left(query,300) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND (state='active' OR backend_type LIKE '%replay%')",
+      "at": 1793815210.7141552,
+      "rows": [
+        [
+          935604,
+          "pg_partdist replay worker",
+          null,
+          "Extension",
+          "Extension",
+          [],
+          ""
+        ],
+        [
+          949364,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "SELECT partdist.pg_raft_heartbeat_multi(1, '0 370 794 370 794')"
+        ],
+        [
+          949368,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "SELECT partdist.pg_raft_catchup()"
+        ]
+      ],
+      "seconds": 0.02669048309326172
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(s) FROM partdist.pg_raft_group_status() s WHERE group_id IN (102012,102013)",
+      "at": 1793815210.7418945,
+      "rows": [
+        [
+          {
+            "state": "follower",
+            "group_id": 102012,
+            "base_term": 0,
+            "base_index": 0,
+            "cluster_size": 2,
+            "commit_index": 1183,
+            "current_term": 112,
+            "last_applied": 1183,
+            "last_log_index": 1183,
+            "leader_node_id": 3
+          }
+        ],
+        [
+          {
+            "state": "leader",
+            "group_id": 102013,
+            "base_term": 0,
+            "base_index": 0,
+            "cluster_size": 2,
+            "commit_index": 1097,
+            "current_term": 114,
+            "last_applied": 1097,
+            "last_log_index": 1097,
+            "leader_node_id": 51
+          }
+        ]
+      ],
+      "seconds": 0.22591304779052734
+    },
+    {
+      "node": 47,
+      "sql": "SELECT to_jsonb(r) FROM partdist.replay_status() r",
+      "at": 1793815211.7084208,
+      "rows": [
+        [
+          {
+            "armed": false,
+            "shard": "17915",
+            "state": "idle",
+            "target": 0,
+            "applied": 0,
+            "durable": 6,
+            "max_orig": "0/1C57AB8",
+            "claimed_by": 0
+          }
+        ],
+        [
+          {
+            "armed": false,
+            "shard": "17903",
+            "state": "idle",
+            "target": 0,
+            "applied": 0,
+            "durable": 6,
+            "max_orig": "0/1BF5A70",
+            "claimed_by": 0
+          }
+        ],
+        [
+          {
+            "armed": true,
+            "shard": "27042",
+            "state": "idle",
+            "target": 1052,
+            "applied": 1052,
+            "durable": 1052,
+            "max_orig": "0/292F6370",
+            "claimed_by": 946784
+          }
+        ]
+      ],
+      "seconds": 0.04617595672607422
+    },
+    {
+      "node": 47,
+      "sql": "SELECT pid,backend_type,state,wait_event_type,wait_event,pg_blocking_pids(pid),left(query,300) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND (state='active' OR backend_type LIKE '%replay%')",
+      "at": 1793815211.759271,
+      "rows": [
+        [
+          949347,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "SELECT partdist.pg_raft_heartbeat_multi(1, '0 370 794 370 794')"
+        ],
+        [
+          946784,
+          "pg_partdist replay worker",
+          null,
+          "Extension",
+          "Extension",
+          [],
+          ""
+        ]
+      ],
+      "seconds": 0.01317739486694336
+    },
+    {
+      "node": 47,
+      "sql": "SELECT to_jsonb(s) FROM partdist.pg_raft_group_status() s WHERE group_id IN (102012,102013)",
+      "at": 1793815211.7816005,
+      "rows": [
+        [
+          {
+            "state": "follower",
+            "group_id": 102012,
+            "base_term": 0,
+            "base_index": 0,
+            "cluster_size": 2,
+            "commit_index": 1183,
+            "current_term": 112,
+            "last_applied": 1183,
+            "last_log_index": 1183,
+            "leader_node_id": 3
+          }
+        ]
+      ],
+      "seconds": 0.5054349899291992
+    },
+    {
+      "node": 3,
+      "sql": "SELECT to_jsonb(r) FROM partdist.replay_status() r",
+      "at": 1793815212.974776,
+      "rows": [
+        [
+          {
+            "armed": true,
+            "shard": "26233",
+            "state": "idle",
+            "target": 0,
+            "applied": 0,
+            "durable": 822,
+            "max_orig": "0/2A0EBAA0",
+            "claimed_by": 935542
+          }
+        ],
+        [
+          {
+            "armed": true,
+            "shard": "26300",
+            "state": "idle",
+            "target": 0,
+            "applied": 0,
+            "durable": 711,
+            "max_orig": "0/2201C258",
+            "claimed_by": 935542
+          }
+        ]
+      ],
+      "seconds": 0.04367971420288086
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,backend_type,state,wait_event_type,wait_event,pg_blocking_pids(pid),left(query,300) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND (state='active' OR backend_type LIKE '%replay%')",
+      "at": 1793815213.0196528,
+      "rows": [
+        [
+          935542,
+          "pg_partdist replay worker",
+          null,
+          "Extension",
+          "Extension",
+          [],
+          ""
+        ],
+        [
+          949139,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "SELECT partdist.pg_raft_group_verify_replicas(102012)"
+        ],
+        [
+          949423,
+          "client backend",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          [],
+          "SELECT partdist.pg_raft_peer_hello_v2(decode($1,'hex'),$2::integer[],$3::integer,$4::integer,decode($5,'hex'),$6::text,decode($7,'hex'))"
+        ],
+        [
+          949425,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "SELECT partdist.dtx_refresh(102011)"
+        ],
+        [
+          947671,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "SELECT partdist.pg_raft_catchup()"
+        ],
+        [
+          945841,
+          "client backend",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          [],
+          "SELECT partdist.pg_raft_apply_committed()"
+        ],
+        [
+          949318,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "SELECT partdist.pg_raft_heartbeat_multi(51, '102013 114 1097 114 1097')"
+        ]
+      ],
+      "seconds": 0.1999964714050293
+    },
+    {
+      "node": 3,
+      "sql": "SELECT to_jsonb(s) FROM partdist.pg_raft_group_status() s WHERE group_id IN (102012,102013)",
+      "at": 1793815213.221985,
+      "rows": [
+        [
+          {
+            "state": "leader",
+            "group_id": 102012,
+            "base_term": 0,
+            "base_index": 0,
+            "cluster_size": 2,
+            "commit_index": 1183,
+            "current_term": 112,
+            "last_applied": 1183,
+            "last_log_index": 1183,
+            "leader_node_id": 3
+          }
+        ],
+        [
+          {
+            "state": "follower",
+            "group_id": 102013,
+            "base_term": 0,
+            "base_index": 0,
+            "cluster_size": 2,
+            "commit_index": 1097,
+            "current_term": 114,
+            "last_applied": 1097,
+            "last_log_index": 1097,
+            "leader_node_id": 51
+          }
+        ]
+      ],
+      "seconds": 0.7758386135101318
+    }
+  ]
+}

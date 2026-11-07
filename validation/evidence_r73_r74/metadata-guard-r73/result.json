@@ -1,0 +1,1208 @@
+{
+  "scope": "Exercise actual PostgreSQL parser/transaction guards and metadata observations, before control join of node49.",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT partdist.node_metadata_observation()",
+      "args": [],
+      "error": {
+        "code": "0A000",
+        "message": "cannot accept a value of type pg_node_tree",
+        "hint": null,
+        "detail": null
+      }
+    },
+    {
+      "node": 1,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off; -- This is the fixed Citus metadata phase of node addition. It does not grant\n-- Raft membership, provision a replica, move business data or authorize cleanup.\nCREATE OR REPLACE FUNCTION partdist.dtx_assert_metadata_command() RETURNS void\nAS '$libdir/pg_partdist', 'partdist_dtx_assert_metadata_command' LANGUAGE C VOLATILE;\nREVOKE ALL ON FUNCTION partdist.dtx_assert_metadata_command() FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.node_metadata_observation()\nRETURNS jsonb LANGUAGE sql VOLATILE SET search_path=pg_catalog,partdist AS $q$\nSELECT jsonb_build_object(\n 'identity',partdist.pg_raft_node_identity_status(),\n 'user',current_user,'database',current_database(),\n 'superuser',EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper),\n 'coordinator',citus_is_coordinator(),\n 'vacu',current_setting('shardpg.first_shard_coordinator',true),\n 'hooks',partdist.dtx_router_hooks_ready(),\n 'prepared',(SELECT count(*) FROM pg_prepared_xacts),\n 'versions',(SELECT jsonb_object_agg(extname,extversion) FROM pg_extension WHERE extname IN ('citus','pg_raft','pg_partdist')),\n 'nodes',coalesce((SELECT jsonb_agg(jsonb_build_array(nodeid,groupid,nodename,nodeport,noderole,isactive,hasmetadata,metadatasynced) ORDER BY nodeid) FROM pg_dist_node),'[]'::jsonb),\n 'shards',coalesce((SELECT jsonb_agg(jsonb_build_array(s.shardid,n.nspname,c.relname,s.shardstorage,s.shardminvalue,s.shardmaxvalue,p.partmethod,p.repmodel,p.colocationid,column_to_column_name(p.logicalrelid,p.partkey)) ORDER BY s.shardid)\n  FROM pg_dist_shard s JOIN pg_class c ON c.oid=s.logicalrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_dist_partition p ON p.logicalrelid=c.oid),'[]'::jsonb))\n$q$;\nREVOKE ALL ON FUNCTION partdist.node_metadata_observation() FROM PUBLIC;\n\n-- Invoked in its OWN fresh coordinator connection. Only these three fixed\n-- Citus calls may use native Citus commit. Reference/replicated tables are\n-- rejected: activation can copy their data and is outside this exception.\nCREATE OR REPLACE FUNCTION partdist.node_metadata_command(\n p_action text,p_host text,p_port integer,p_identity jsonb,p_user text,p_database text)\nRETURNS text LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE v_node integer; v_registered jsonb; v_coord record; v_existing record; v_remote jsonb; v_local jsonb;\nBEGIN\n PERFORM partdist.dtx_assert_metadata_command();\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)\n    OR current_user::text IS DISTINCT FROM p_user OR current_database()::text IS DISTINCT FROM p_database\n    OR NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='metadata command requires the authenticated coordinator connection';\n END IF;\n IF p_action NOT IN ('coordinator','register','sync') OR p_action IS NULL THEN\n  RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='unknown fixed metadata command';\n END IF;\n v_node:=(p_identity->>'node_id')::integer;\n v_registered:=partdist.pg_raft_registered_node_identity(v_node);\n IF v_registered IS NULL OR v_registered->>'state'<>'active'\n    OR v_registered->>'hostname' IS DISTINCT FROM p_host OR (v_registered->>'port')::integer IS DISTINCT FROM p_port\n    OR v_registered->>'cluster_uuid' IS DISTINCT FROM p_identity->>'cluster_uuid'\n    OR v_registered->>'system_identifier' IS DISTINCT FROM p_identity->>'system_identifier'\n    OR v_registered->>'incarnation' IS DISTINCT FROM p_identity->>'incarnation' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='metadata command target is not the committed active node identity';\n END IF;\n IF EXISTS(SELECT 1 FROM pg_prepared_xacts) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='prepared transactions prevent metadata registration';\n END IF;\n -- Prevent a concurrent reference-table definition crossing this fixed phase.\n LOCK TABLE pg_catalog.pg_dist_partition IN SHARE MODE;\n IF EXISTS(SELECT 1 FROM pg_dist_partition WHERE partmethod='n' AND repmodel='t') THEN\n  RAISE EXCEPTION USING ERRCODE='0A000',MESSAGE='reference-table activation requires a VACU data-copy protocol',\n   HINT='This metadata-only phase does not copy reference-table data. Keep the operation pending until reference-table migration is implemented.';\n END IF;\n SELECT hostname,port INTO v_coord FROM partdist.node_map\n WHERE node_id=current_setting('pg_raft.coordinator_node_id')::integer AND status='active';\n IF v_coord.hostname IS NULL THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='active coordinator endpoint is unavailable';\n END IF;\n -- A process-local setting is confined to this independently committed fixed\n -- metadata command. No caller-provided SQL or business relation is executed.\n PERFORM set_config('shardpg.first_shard_coordinator','off',true);\n PERFORM set_config('citus.metadata_sync_mode','transactional',true);\n IF p_action='coordinator' THEN\n  SELECT * INTO v_existing FROM pg_dist_node WHERE groupid=0 AND noderole='primary';\n  IF FOUND THEN\n   IF v_existing.nodename<>v_coord.hostname OR v_existing.nodeport<>v_coord.port OR NOT v_existing.isactive THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='existing Citus coordinator endpoint conflicts with management identity';\n   END IF;\n  ELSE\n   PERFORM citus_set_coordinator_host(v_coord.hostname,v_coord.port);\n  END IF;\n ELSE\n  SELECT * INTO v_existing FROM pg_dist_node WHERE nodename=p_host AND nodeport=p_port;\n  IF FOUND AND (v_existing.noderole<>'primary' OR NOT v_existing.isactive OR v_existing.groupid=0) THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='existing Citus target is inactive, secondary or coordinator; automatic activation is refused';\n  END IF;\n  IF p_action='register' THEN\n   IF NOT FOUND THEN PERFORM citus_add_node(p_host,p_port); END IF;\n  ELSE\n   IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='Citus target registration is not committed'; END IF;\n   v_remote:=partdist.addr_exec(p_host,p_port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n   v_local:=partdist.node_metadata_observation();\n   IF NOT v_existing.hasmetadata OR NOT v_existing.metadatasynced\n      OR v_remote->'nodes' IS DISTINCT FROM v_local->'nodes'\n      OR v_remote->'shards' IS DISTINCT FROM v_local->'shards' THEN\n    PERFORM start_metadata_sync_to_node(p_host,p_port);\n   END IF;\n  END IF;\n END IF;\n RETURN 'completed';\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.node_metadata_command(text,text,integer,jsonb,text,text) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION shardpg.sync_node_metadata(p_host text,p_port integer)\nRETURNS TABLE(step text,detail jsonb) LANGUAGE plpgsql VOLATILE\nSET search_path=pg_catalog,partdist AS $fn$\nDECLARE\n v_target jsonb; v_local jsonb; v_registered jsonb; v_before jsonb; v_after jsonb;\n v_members jsonb; v_coord record; v_node integer; v_key text; v_stage text;\n v_error text; v_code text; v_raw text; v_action text; v_ok boolean; v_fresh jsonb; v_target_members jsonb; v_note_stage text; v_peer jsonb; v_peer_observation jsonb;\nBEGIN\n PERFORM partdist.dtx_assert_standalone_add();\n IF NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='node metadata reconciliation must connect to the Citus coordinator';\n END IF;\n IF p_host IS NULL OR p_host !~ '^[A-Za-z0-9][A-Za-z0-9_.-]{0,126}$' OR p_port IS NULL OR p_port NOT BETWEEN 1 AND 65535 THEN\n  RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid metadata target endpoint';\n END IF;\n PERFORM pg_advisory_xact_lock(1936748897,1);\n SELECT hostname,port INTO v_coord FROM partdist.node_map\n WHERE node_id=current_setting('pg_raft.coordinator_node_id')::integer AND status='active';\n IF v_coord.hostname IS NULL THEN RAISE EXCEPTION 'active coordinator address is unavailable'; END IF;\n v_stage:='identity_preflight';\n v_local:=partdist.node_metadata_observation();\n v_target:=partdist.addr_exec(p_host,p_port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n v_node:=(v_target->'identity'->>'node_id')::integer;\n v_registered:=partdist.pg_raft_registered_node_identity(v_node);\n IF v_node=current_setting('pg_raft.node_id')::integer OR v_registered IS NULL\n    OR v_registered->>'state'<>'active' OR v_target->'identity'->>'state'<>'active'\n    OR v_registered->>'hostname' IS DISTINCT FROM p_host OR (v_registered->>'port')::integer IS DISTINCT FROM p_port\n    OR v_registered->>'cluster_uuid' IS DISTINCT FROM v_target->'identity'->>'cluster_uuid'\n    OR v_registered->>'system_identifier' IS DISTINCT FROM v_target->'identity'->>'system_identifier'\n    OR v_registered->>'incarnation' IS DISTINCT FROM v_target->'identity'->>'incarnation'\n    OR v_target->>'user' IS DISTINCT FROM current_user::text OR v_target->>'database' IS DISTINCT FROM current_database()::text\n    OR v_target->>'superuser' IS DISTINCT FROM 'true' OR v_target->>'prepared' IS DISTINCT FROM '0'\n    OR v_local->>'prepared' IS DISTINCT FROM '0' OR v_target->>'vacu' IS DISTINCT FROM 'on' OR v_local->>'vacu' IS DISTINCT FROM 'on'\n    OR v_target->>'hooks' IS DISTINCT FROM 'true' OR v_local->>'hooks' IS DISTINCT FROM 'true'\n    OR v_target->'versions' IS DISTINCT FROM v_local->'versions' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='metadata preflight failed: identity, address, authentication, VACU hooks, versions or prepared transactions disagree',\n   HINT='Inspect node_metadata_observation on both endpoints and the committed registered identity; no metadata registration was attempted.';\n END IF;\n v_members:=partdist.pg_raft_membership_status(0);\n IF v_members->>'phase'<>'stable' OR NOT (v_members->'committed_voters' @> to_jsonb(ARRAY[v_node]))\n    OR v_members->'effective_old_voters' IS DISTINCT FROM v_members->'committed_voters'\n    OR v_members->'effective_new_voters'<>'[]'::jsonb THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='metadata registration requires a committed stable control voter',\n   HINT='Finish authenticated learner catch-up and JOINT/FINAL using the existing request UUID before this phase.';\n END IF;\n v_key:=format('add:%s:%s:%s',v_registered->>'cluster_uuid',v_node,v_registered->>'incarnation');\n v_target_members:=partdist.addr_exec(p_host,p_port,'SELECT partdist.pg_raft_membership_status(0)::text')::jsonb;\n IF v_target_members->>'local_voter' IS DISTINCT FROM 'true' OR v_target_members->>'phase'<>'stable'\n    OR v_target_members->'config_index' IS DISTINCT FROM v_members->'config_index'\n    OR v_target_members->'committed_voters' IS DISTINCT FROM v_members->'committed_voters'\n    OR (v_target_members->>'last_applied')::bigint < (v_members->>'config_index')::bigint THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='target has not applied the committed stable control membership';\n END IF;\n -- A later caller can reconcile completed joins from actual durable FINAL\n -- and the target's applied configuration. Observations grant no membership.\n FOREACH v_note_stage IN ARRAY ARRAY['intent','address_registered','learner_ready','membership_committed'] LOOP\n  PERFORM partdist.scale_operation_note_remote(v_key,'add_node',NULL,v_node,'{}',v_note_stage,'confirmed',\n   jsonb_build_object('basis','validated_final_configuration','config_index',v_members->'config_index','identity',v_target->'identity'));\n END LOOP;\n FOREACH v_action IN ARRAY ARRAY['coordinator','register','sync'] LOOP\n  v_stage:='citus_'||v_action; v_error:=NULL; v_code:=NULL;\n  -- Record unknown BEFORE issuing an independently committed command.\n  PERFORM partdist.scale_operation_note_remote(v_key,'add_node',NULL,v_node,'{}','citus_registered','unknown',jsonb_build_object('phase',v_stage));\n  BEGIN\n   v_raw:=partdist.addr_exec(v_coord.hostname,v_coord.port,format(\n     'SELECT partdist.node_metadata_command(%L,%L,%s,%L,%L,%L)',\n      v_action,p_host,p_port,(v_target->'identity')::text,current_user,current_database()));\n   IF v_raw IS DISTINCT FROM 'completed' THEN v_error:='no confirmed command response'; END IF;\n  EXCEPTION WHEN OTHERS THEN\n   GET STACKED DIAGNOSTICS v_code=RETURNED_SQLSTATE;\n   v_error:='command failed or its response was lost';\n  END;\n  -- The issuing statement's MVCC snapshot cannot confirm an autonomous commit.\n  v_fresh:=partdist.addr_exec(v_coord.hostname,v_coord.port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n  SELECT count(*)=1 INTO v_ok FROM jsonb_array_elements(v_fresh->'nodes') n\n   WHERE n->>2=CASE WHEN v_action='coordinator' THEN v_coord.hostname ELSE p_host END\n     AND (n->>3)::integer=CASE WHEN v_action='coordinator' THEN v_coord.port ELSE p_port END\n     AND n->>4='primary' AND n->>5='true'\n     AND (v_action<>'coordinator' OR n->>1='0')\n     AND (v_action<>'sync' OR (n->>6='true' AND n->>7='true'));\n  IF v_ok IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('node metadata phase %s is incomplete or its result is unknown',v_stage),\n    DETAIL=format('operation=%s; SQLSTATE=%s; %s',v_key,coalesce(v_code,'none'),coalesce(v_error,'fresh metadata does not confirm the phase')),\n    HINT='Inspect the operation journal, coordinator/target logs, authentication and prepared transactions; restore connectivity and repeat the same endpoint. Do not delete registration rows.';\n  END IF;\n  step:=v_stage;detail:=jsonb_build_object('state','observed_committed','operation_key',v_key,'reply_lost_or_error',v_error IS NOT NULL);RETURN NEXT;\n END LOOP;\n v_stage:='metadata_verification';\n v_before:=partdist.addr_exec(v_coord.hostname,v_coord.port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n v_after:=partdist.addr_exec(p_host,p_port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n IF v_after->'identity' IS DISTINCT FROM v_target->'identity' OR v_after->'nodes' IS DISTINCT FROM v_before->'nodes'\n    OR v_after->'shards' IS DISTINCT FROM v_before->'shards' OR v_after->>'prepared'<>'0' OR v_before->>'prepared'<>'0'\n    OR v_after->>'vacu'<>'on' OR v_before->>'vacu'<>'on' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='Citus metadata registration exists but target metadata or transaction state is not converged',\n   HINT='Keep the operation pending; verify metadata and prepared transactions, then repeat the same endpoint.';\n END IF;\n -- Verify every active metadata participant, not just coordinator flags.\n FOR v_peer IN SELECT value FROM jsonb_array_elements(v_before->'nodes') LOOP\n  IF v_peer->>6='true' THEN\n   IF v_peer->>5<>'true' OR v_peer->>7<>'true' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='a Citus metadata participant is inactive or unsynchronized';\n   END IF;\n   v_peer_observation:=partdist.addr_exec(v_peer->>2,(v_peer->>3)::integer,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n   IF v_peer_observation->'nodes' IS DISTINCT FROM v_before->'nodes'\n      OR v_peer_observation->'shards' IS DISTINCT FROM v_before->'shards'\n      OR v_peer_observation->>'prepared' IS DISTINCT FROM '0'\n      OR v_peer_observation->>'vacu' IS DISTINCT FROM 'on' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('metadata participant %s:%s has not converged',v_peer->>2,v_peer->>3);\n   END IF;\n  END IF;\n END LOOP;\n v_members:=partdist.pg_raft_membership_status(0);\n IF v_members->>'phase'<>'stable' OR NOT(v_members->'committed_voters' @> to_jsonb(ARRAY[v_node])) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='control membership changed during metadata synchronization';\n END IF;\n PERFORM partdist.scale_operation_note_remote(v_key,'add_node',NULL,v_node,'{}','citus_registered','confirmed',\n  jsonb_build_object('phase',v_stage,'identity',v_target->'identity','config_index',v_members->'config_index','shard_count',jsonb_array_length(v_after->'shards')));\n step:='metadata_verified';detail:=jsonb_build_object('operation_key',v_key,'node_id',v_node,'state','metadata_verified','replicas_moved',false);RETURN NEXT;\nEND $fn$;\nREVOKE ALL ON FUNCTION shardpg.sync_node_metadata(text,integer) FROM PUBLIC;\n\nCOMMIT;",
+      "args": [],
+      "result": null
+    },
+    {
+      "node": 2,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off; -- This is the fixed Citus metadata phase of node addition. It does not grant\n-- Raft membership, provision a replica, move business data or authorize cleanup.\nCREATE OR REPLACE FUNCTION partdist.dtx_assert_metadata_command() RETURNS void\nAS '$libdir/pg_partdist', 'partdist_dtx_assert_metadata_command' LANGUAGE C VOLATILE;\nREVOKE ALL ON FUNCTION partdist.dtx_assert_metadata_command() FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.node_metadata_observation()\nRETURNS jsonb LANGUAGE sql VOLATILE SET search_path=pg_catalog,partdist AS $q$\nSELECT jsonb_build_object(\n 'identity',partdist.pg_raft_node_identity_status(),\n 'user',current_user,'database',current_database(),\n 'superuser',EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper),\n 'coordinator',citus_is_coordinator(),\n 'vacu',current_setting('shardpg.first_shard_coordinator',true),\n 'hooks',partdist.dtx_router_hooks_ready(),\n 'prepared',(SELECT count(*) FROM pg_prepared_xacts),\n 'versions',(SELECT jsonb_object_agg(extname,extversion) FROM pg_extension WHERE extname IN ('citus','pg_raft','pg_partdist')),\n 'nodes',coalesce((SELECT jsonb_agg(jsonb_build_array(nodeid,groupid,nodename,nodeport,noderole,isactive,hasmetadata,metadatasynced) ORDER BY nodeid) FROM pg_dist_node),'[]'::jsonb),\n 'shards',coalesce((SELECT jsonb_agg(jsonb_build_array(s.shardid,n.nspname,c.relname,s.shardstorage,s.shardminvalue,s.shardmaxvalue,p.partmethod,p.repmodel,p.colocationid,column_to_column_name(p.logicalrelid,p.partkey)) ORDER BY s.shardid)\n  FROM pg_dist_shard s JOIN pg_class c ON c.oid=s.logicalrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_dist_partition p ON p.logicalrelid=c.oid),'[]'::jsonb))\n$q$;\nREVOKE ALL ON FUNCTION partdist.node_metadata_observation() FROM PUBLIC;\n\n-- Invoked in its OWN fresh coordinator connection. Only these three fixed\n-- Citus calls may use native Citus commit. Reference/replicated tables are\n-- rejected: activation can copy their data and is outside this exception.\nCREATE OR REPLACE FUNCTION partdist.node_metadata_command(\n p_action text,p_host text,p_port integer,p_identity jsonb,p_user text,p_database text)\nRETURNS text LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE v_node integer; v_registered jsonb; v_coord record; v_existing record; v_remote jsonb; v_local jsonb;\nBEGIN\n PERFORM partdist.dtx_assert_metadata_command();\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)\n    OR current_user::text IS DISTINCT FROM p_user OR current_database()::text IS DISTINCT FROM p_database\n    OR NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='metadata command requires the authenticated coordinator connection';\n END IF;\n IF p_action NOT IN ('coordinator','register','sync') OR p_action IS NULL THEN\n  RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='unknown fixed metadata command';\n END IF;\n v_node:=(p_identity->>'node_id')::integer;\n v_registered:=partdist.pg_raft_registered_node_identity(v_node);\n IF v_registered IS NULL OR v_registered->>'state'<>'active'\n    OR v_registered->>'hostname' IS DISTINCT FROM p_host OR (v_registered->>'port')::integer IS DISTINCT FROM p_port\n    OR v_registered->>'cluster_uuid' IS DISTINCT FROM p_identity->>'cluster_uuid'\n    OR v_registered->>'system_identifier' IS DISTINCT FROM p_identity->>'system_identifier'\n    OR v_registered->>'incarnation' IS DISTINCT FROM p_identity->>'incarnation' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='metadata command target is not the committed active node identity';\n END IF;\n IF EXISTS(SELECT 1 FROM pg_prepared_xacts) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='prepared transactions prevent metadata registration';\n END IF;\n -- Prevent a concurrent reference-table definition crossing this fixed phase.\n LOCK TABLE pg_catalog.pg_dist_partition IN SHARE MODE;\n IF EXISTS(SELECT 1 FROM pg_dist_partition WHERE partmethod='n' AND repmodel='t') THEN\n  RAISE EXCEPTION USING ERRCODE='0A000',MESSAGE='reference-table activation requires a VACU data-copy protocol',\n   HINT='This metadata-only phase does not copy reference-table data. Keep the operation pending until reference-table migration is implemented.';\n END IF;\n SELECT hostname,port INTO v_coord FROM partdist.node_map\n WHERE node_id=current_setting('pg_raft.coordinator_node_id')::integer AND status='active';\n IF v_coord.hostname IS NULL THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='active coordinator endpoint is unavailable';\n END IF;\n -- A process-local setting is confined to this independently committed fixed\n -- metadata command. No caller-provided SQL or business relation is executed.\n PERFORM set_config('shardpg.first_shard_coordinator','off',true);\n PERFORM set_config('citus.metadata_sync_mode','transactional',true);\n IF p_action='coordinator' THEN\n  SELECT * INTO v_existing FROM pg_dist_node WHERE groupid=0 AND noderole='primary';\n  IF FOUND THEN\n   IF v_existing.nodename<>v_coord.hostname OR v_existing.nodeport<>v_coord.port OR NOT v_existing.isactive THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='existing Citus coordinator endpoint conflicts with management identity';\n   END IF;\n  ELSE\n   PERFORM citus_set_coordinator_host(v_coord.hostname,v_coord.port);\n  END IF;\n ELSE\n  SELECT * INTO v_existing FROM pg_dist_node WHERE nodename=p_host AND nodeport=p_port;\n  IF FOUND AND (v_existing.noderole<>'primary' OR NOT v_existing.isactive OR v_existing.groupid=0) THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='existing Citus target is inactive, secondary or coordinator; automatic activation is refused';\n  END IF;\n  IF p_action='register' THEN\n   IF NOT FOUND THEN PERFORM citus_add_node(p_host,p_port); END IF;\n  ELSE\n   IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='Citus target registration is not committed'; END IF;\n   v_remote:=partdist.addr_exec(p_host,p_port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n   v_local:=partdist.node_metadata_observation();\n   IF NOT v_existing.hasmetadata OR NOT v_existing.metadatasynced\n      OR v_remote->'nodes' IS DISTINCT FROM v_local->'nodes'\n      OR v_remote->'shards' IS DISTINCT FROM v_local->'shards' THEN\n    PERFORM start_metadata_sync_to_node(p_host,p_port);\n   END IF;\n  END IF;\n END IF;\n RETURN 'completed';\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.node_metadata_command(text,text,integer,jsonb,text,text) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION shardpg.sync_node_metadata(p_host text,p_port integer)\nRETURNS TABLE(step text,detail jsonb) LANGUAGE plpgsql VOLATILE\nSET search_path=pg_catalog,partdist AS $fn$\nDECLARE\n v_target jsonb; v_local jsonb; v_registered jsonb; v_before jsonb; v_after jsonb;\n v_members jsonb; v_coord record; v_node integer; v_key text; v_stage text;\n v_error text; v_code text; v_raw text; v_action text; v_ok boolean; v_fresh jsonb; v_target_members jsonb; v_note_stage text; v_peer jsonb; v_peer_observation jsonb;\nBEGIN\n PERFORM partdist.dtx_assert_standalone_add();\n IF NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='node metadata reconciliation must connect to the Citus coordinator';\n END IF;\n IF p_host IS NULL OR p_host !~ '^[A-Za-z0-9][A-Za-z0-9_.-]{0,126}$' OR p_port IS NULL OR p_port NOT BETWEEN 1 AND 65535 THEN\n  RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid metadata target endpoint';\n END IF;\n PERFORM pg_advisory_xact_lock(1936748897,1);\n SELECT hostname,port INTO v_coord FROM partdist.node_map\n WHERE node_id=current_setting('pg_raft.coordinator_node_id')::integer AND status='active';\n IF v_coord.hostname IS NULL THEN RAISE EXCEPTION 'active coordinator address is unavailable'; END IF;\n v_stage:='identity_preflight';\n v_local:=partdist.node_metadata_observation();\n v_target:=partdist.addr_exec(p_host,p_port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n v_node:=(v_target->'identity'->>'node_id')::integer;\n v_registered:=partdist.pg_raft_registered_node_identity(v_node);\n IF v_node=current_setting('pg_raft.node_id')::integer OR v_registered IS NULL\n    OR v_registered->>'state'<>'active' OR v_target->'identity'->>'state'<>'active'\n    OR v_registered->>'hostname' IS DISTINCT FROM p_host OR (v_registered->>'port')::integer IS DISTINCT FROM p_port\n    OR v_registered->>'cluster_uuid' IS DISTINCT FROM v_target->'identity'->>'cluster_uuid'\n    OR v_registered->>'system_identifier' IS DISTINCT FROM v_target->'identity'->>'system_identifier'\n    OR v_registered->>'incarnation' IS DISTINCT FROM v_target->'identity'->>'incarnation'\n    OR v_target->>'user' IS DISTINCT FROM current_user::text OR v_target->>'database' IS DISTINCT FROM current_database()::text\n    OR v_target->>'superuser' IS DISTINCT FROM 'true' OR v_target->>'prepared' IS DISTINCT FROM '0'\n    OR v_local->>'prepared' IS DISTINCT FROM '0' OR v_target->>'vacu' IS DISTINCT FROM 'on' OR v_local->>'vacu' IS DISTINCT FROM 'on'\n    OR v_target->>'hooks' IS DISTINCT FROM 'true' OR v_local->>'hooks' IS DISTINCT FROM 'true'\n    OR v_target->'versions' IS DISTINCT FROM v_local->'versions' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='metadata preflight failed: identity, address, authentication, VACU hooks, versions or prepared transactions disagree',\n   HINT='Inspect node_metadata_observation on both endpoints and the committed registered identity; no metadata registration was attempted.';\n END IF;\n v_members:=partdist.pg_raft_membership_status(0);\n IF v_members->>'phase'<>'stable' OR NOT (v_members->'committed_voters' @> to_jsonb(ARRAY[v_node]))\n    OR v_members->'effective_old_voters' IS DISTINCT FROM v_members->'committed_voters'\n    OR v_members->'effective_new_voters'<>'[]'::jsonb THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='metadata registration requires a committed stable control voter',\n   HINT='Finish authenticated learner catch-up and JOINT/FINAL using the existing request UUID before this phase.';\n END IF;\n v_key:=format('add:%s:%s:%s',v_registered->>'cluster_uuid',v_node,v_registered->>'incarnation');\n v_target_members:=partdist.addr_exec(p_host,p_port,'SELECT partdist.pg_raft_membership_status(0)::text')::jsonb;\n IF v_target_members->>'local_voter' IS DISTINCT FROM 'true' OR v_target_members->>'phase'<>'stable'\n    OR v_target_members->'config_index' IS DISTINCT FROM v_members->'config_index'\n    OR v_target_members->'committed_voters' IS DISTINCT FROM v_members->'committed_voters'\n    OR (v_target_members->>'last_applied')::bigint < (v_members->>'config_index')::bigint THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='target has not applied the committed stable control membership';\n END IF;\n -- A later caller can reconcile completed joins from actual durable FINAL\n -- and the target's applied configuration. Observations grant no membership.\n FOREACH v_note_stage IN ARRAY ARRAY['intent','address_registered','learner_ready','membership_committed'] LOOP\n  PERFORM partdist.scale_operation_note_remote(v_key,'add_node',NULL,v_node,'{}',v_note_stage,'confirmed',\n   jsonb_build_object('basis','validated_final_configuration','config_index',v_members->'config_index','identity',v_target->'identity'));\n END LOOP;\n FOREACH v_action IN ARRAY ARRAY['coordinator','register','sync'] LOOP\n  v_stage:='citus_'||v_action; v_error:=NULL; v_code:=NULL;\n  -- Record unknown BEFORE issuing an independently committed command.\n  PERFORM partdist.scale_operation_note_remote(v_key,'add_node',NULL,v_node,'{}','citus_registered','unknown',jsonb_build_object('phase',v_stage));\n  BEGIN\n   v_raw:=partdist.addr_exec(v_coord.hostname,v_coord.port,format(\n     'SELECT partdist.node_metadata_command(%L,%L,%s,%L,%L,%L)',\n      v_action,p_host,p_port,(v_target->'identity')::text,current_user,current_database()));\n   IF v_raw IS DISTINCT FROM 'completed' THEN v_error:='no confirmed command response'; END IF;\n  EXCEPTION WHEN OTHERS THEN\n   GET STACKED DIAGNOSTICS v_code=RETURNED_SQLSTATE;\n   v_error:='command failed or its response was lost';\n  END;\n  -- The issuing statement's MVCC snapshot cannot confirm an autonomous commit.\n  v_fresh:=partdist.addr_exec(v_coord.hostname,v_coord.port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n  SELECT count(*)=1 INTO v_ok FROM jsonb_array_elements(v_fresh->'nodes') n\n   WHERE n->>2=CASE WHEN v_action='coordinator' THEN v_coord.hostname ELSE p_host END\n     AND (n->>3)::integer=CASE WHEN v_action='coordinator' THEN v_coord.port ELSE p_port END\n     AND n->>4='primary' AND n->>5='true'\n     AND (v_action<>'coordinator' OR n->>1='0')\n     AND (v_action<>'sync' OR (n->>6='true' AND n->>7='true'));\n  IF v_ok IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('node metadata phase %s is incomplete or its result is unknown',v_stage),\n    DETAIL=format('operation=%s; SQLSTATE=%s; %s',v_key,coalesce(v_code,'none'),coalesce(v_error,'fresh metadata does not confirm the phase')),\n    HINT='Inspect the operation journal, coordinator/target logs, authentication and prepared transactions; restore connectivity and repeat the same endpoint. Do not delete registration rows.';\n  END IF;\n  step:=v_stage;detail:=jsonb_build_object('state','observed_committed','operation_key',v_key,'reply_lost_or_error',v_error IS NOT NULL);RETURN NEXT;\n END LOOP;\n v_stage:='metadata_verification';\n v_before:=partdist.addr_exec(v_coord.hostname,v_coord.port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n v_after:=partdist.addr_exec(p_host,p_port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n IF v_after->'identity' IS DISTINCT FROM v_target->'identity' OR v_after->'nodes' IS DISTINCT FROM v_before->'nodes'\n    OR v_after->'shards' IS DISTINCT FROM v_before->'shards' OR v_after->>'prepared'<>'0' OR v_before->>'prepared'<>'0'\n    OR v_after->>'vacu'<>'on' OR v_before->>'vacu'<>'on' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='Citus metadata registration exists but target metadata or transaction state is not converged',\n   HINT='Keep the operation pending; verify metadata and prepared transactions, then repeat the same endpoint.';\n END IF;\n -- Verify every active metadata participant, not just coordinator flags.\n FOR v_peer IN SELECT value FROM jsonb_array_elements(v_before->'nodes') LOOP\n  IF v_peer->>6='true' THEN\n   IF v_peer->>5<>'true' OR v_peer->>7<>'true' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='a Citus metadata participant is inactive or unsynchronized';\n   END IF;\n   v_peer_observation:=partdist.addr_exec(v_peer->>2,(v_peer->>3)::integer,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n   IF v_peer_observation->'nodes' IS DISTINCT FROM v_before->'nodes'\n      OR v_peer_observation->'shards' IS DISTINCT FROM v_before->'shards'\n      OR v_peer_observation->>'prepared' IS DISTINCT FROM '0'\n      OR v_peer_observation->>'vacu' IS DISTINCT FROM 'on' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('metadata participant %s:%s has not converged',v_peer->>2,v_peer->>3);\n   END IF;\n  END IF;\n END LOOP;\n v_members:=partdist.pg_raft_membership_status(0);\n IF v_members->>'phase'<>'stable' OR NOT(v_members->'committed_voters' @> to_jsonb(ARRAY[v_node])) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='control membership changed during metadata synchronization';\n END IF;\n PERFORM partdist.scale_operation_note_remote(v_key,'add_node',NULL,v_node,'{}','citus_registered','confirmed',\n  jsonb_build_object('phase',v_stage,'identity',v_target->'identity','config_index',v_members->'config_index','shard_count',jsonb_array_length(v_after->'shards')));\n step:='metadata_verified';detail:=jsonb_build_object('operation_key',v_key,'node_id',v_node,'state','metadata_verified','replicas_moved',false);RETURN NEXT;\nEND $fn$;\nREVOKE ALL ON FUNCTION shardpg.sync_node_metadata(text,integer) FROM PUBLIC;\n\nCOMMIT;",
+      "args": [],
+      "result": null
+    },
+    {
+      "node": 3,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off; -- This is the fixed Citus metadata phase of node addition. It does not grant\n-- Raft membership, provision a replica, move business data or authorize cleanup.\nCREATE OR REPLACE FUNCTION partdist.dtx_assert_metadata_command() RETURNS void\nAS '$libdir/pg_partdist', 'partdist_dtx_assert_metadata_command' LANGUAGE C VOLATILE;\nREVOKE ALL ON FUNCTION partdist.dtx_assert_metadata_command() FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.node_metadata_observation()\nRETURNS jsonb LANGUAGE sql VOLATILE SET search_path=pg_catalog,partdist AS $q$\nSELECT jsonb_build_object(\n 'identity',partdist.pg_raft_node_identity_status(),\n 'user',current_user,'database',current_database(),\n 'superuser',EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper),\n 'coordinator',citus_is_coordinator(),\n 'vacu',current_setting('shardpg.first_shard_coordinator',true),\n 'hooks',partdist.dtx_router_hooks_ready(),\n 'prepared',(SELECT count(*) FROM pg_prepared_xacts),\n 'versions',(SELECT jsonb_object_agg(extname,extversion) FROM pg_extension WHERE extname IN ('citus','pg_raft','pg_partdist')),\n 'nodes',coalesce((SELECT jsonb_agg(jsonb_build_array(nodeid,groupid,nodename,nodeport,noderole,isactive,hasmetadata,metadatasynced) ORDER BY nodeid) FROM pg_dist_node),'[]'::jsonb),\n 'shards',coalesce((SELECT jsonb_agg(jsonb_build_array(s.shardid,n.nspname,c.relname,s.shardstorage,s.shardminvalue,s.shardmaxvalue,p.partmethod,p.repmodel,p.colocationid,column_to_column_name(p.logicalrelid,p.partkey)) ORDER BY s.shardid)\n  FROM pg_dist_shard s JOIN pg_class c ON c.oid=s.logicalrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_dist_partition p ON p.logicalrelid=c.oid),'[]'::jsonb))\n$q$;\nREVOKE ALL ON FUNCTION partdist.node_metadata_observation() FROM PUBLIC;\n\n-- Invoked in its OWN fresh coordinator connection. Only these three fixed\n-- Citus calls may use native Citus commit. Reference/replicated tables are\n-- rejected: activation can copy their data and is outside this exception.\nCREATE OR REPLACE FUNCTION partdist.node_metadata_command(\n p_action text,p_host text,p_port integer,p_identity jsonb,p_user text,p_database text)\nRETURNS text LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE v_node integer; v_registered jsonb; v_coord record; v_existing record; v_remote jsonb; v_local jsonb;\nBEGIN\n PERFORM partdist.dtx_assert_metadata_command();\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)\n    OR current_user::text IS DISTINCT FROM p_user OR current_database()::text IS DISTINCT FROM p_database\n    OR NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='metadata command requires the authenticated coordinator connection';\n END IF;\n IF p_action NOT IN ('coordinator','register','sync') OR p_action IS NULL THEN\n  RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='unknown fixed metadata command';\n END IF;\n v_node:=(p_identity->>'node_id')::integer;\n v_registered:=partdist.pg_raft_registered_node_identity(v_node);\n IF v_registered IS NULL OR v_registered->>'state'<>'active'\n    OR v_registered->>'hostname' IS DISTINCT FROM p_host OR (v_registered->>'port')::integer IS DISTINCT FROM p_port\n    OR v_registered->>'cluster_uuid' IS DISTINCT FROM p_identity->>'cluster_uuid'\n    OR v_registered->>'system_identifier' IS DISTINCT FROM p_identity->>'system_identifier'\n    OR v_registered->>'incarnation' IS DISTINCT FROM p_identity->>'incarnation' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='metadata command target is not the committed active node identity';\n END IF;\n IF EXISTS(SELECT 1 FROM pg_prepared_xacts) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='prepared transactions prevent metadata registration';\n END IF;\n -- Prevent a concurrent reference-table definition crossing this fixed phase.\n LOCK TABLE pg_catalog.pg_dist_partition IN SHARE MODE;\n IF EXISTS(SELECT 1 FROM pg_dist_partition WHERE partmethod='n' AND repmodel='t') THEN\n  RAISE EXCEPTION USING ERRCODE='0A000',MESSAGE='reference-table activation requires a VACU data-copy protocol',\n   HINT='This metadata-only phase does not copy reference-table data. Keep the operation pending until reference-table migration is implemented.';\n END IF;\n SELECT hostname,port INTO v_coord FROM partdist.node_map\n WHERE node_id=current_setting('pg_raft.coordinator_node_id')::integer AND status='active';\n IF v_coord.hostname IS NULL THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='active coordinator endpoint is unavailable';\n END IF;\n -- A process-local setting is confined to this independently committed fixed\n -- metadata command. No caller-provided SQL or business relation is executed.\n PERFORM set_config('shardpg.first_shard_coordinator','off',true);\n PERFORM set_config('citus.metadata_sync_mode','transactional',true);\n IF p_action='coordinator' THEN\n  SELECT * INTO v_existing FROM pg_dist_node WHERE groupid=0 AND noderole='primary';\n  IF FOUND THEN\n   IF v_existing.nodename<>v_coord.hostname OR v_existing.nodeport<>v_coord.port OR NOT v_existing.isactive THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='existing Citus coordinator endpoint conflicts with management identity';\n   END IF;\n  ELSE\n   PERFORM citus_set_coordinator_host(v_coord.hostname,v_coord.port);\n  END IF;\n ELSE\n  SELECT * INTO v_existing FROM pg_dist_node WHERE nodename=p_host AND nodeport=p_port;\n  IF FOUND AND (v_existing.noderole<>'primary' OR NOT v_existing.isactive OR v_existing.groupid=0) THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='existing Citus target is inactive, secondary or coordinator; automatic activation is refused';\n  END IF;\n  IF p_action='register' THEN\n   IF NOT FOUND THEN PERFORM citus_add_node(p_host,p_port); END IF;\n  ELSE\n   IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='Citus target registration is not committed'; END IF;\n   v_remote:=partdist.addr_exec(p_host,p_port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n   v_local:=partdist.node_metadata_observation();\n   IF NOT v_existing.hasmetadata OR NOT v_existing.metadatasynced\n      OR v_remote->'nodes' IS DISTINCT FROM v_local->'nodes'\n      OR v_remote->'shards' IS DISTINCT FROM v_local->'shards' THEN\n    PERFORM start_metadata_sync_to_node(p_host,p_port);\n   END IF;\n  END IF;\n END IF;\n RETURN 'completed';\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.node_metadata_command(text,text,integer,jsonb,text,text) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION shardpg.sync_node_metadata(p_host text,p_port integer)\nRETURNS TABLE(step text,detail jsonb) LANGUAGE plpgsql VOLATILE\nSET search_path=pg_catalog,partdist AS $fn$\nDECLARE\n v_target jsonb; v_local jsonb; v_registered jsonb; v_before jsonb; v_after jsonb;\n v_members jsonb; v_coord record; v_node integer; v_key text; v_stage text;\n v_error text; v_code text; v_raw text; v_action text; v_ok boolean; v_fresh jsonb; v_target_members jsonb; v_note_stage text; v_peer jsonb; v_peer_observation jsonb;\nBEGIN\n PERFORM partdist.dtx_assert_standalone_add();\n IF NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='node metadata reconciliation must connect to the Citus coordinator';\n END IF;\n IF p_host IS NULL OR p_host !~ '^[A-Za-z0-9][A-Za-z0-9_.-]{0,126}$' OR p_port IS NULL OR p_port NOT BETWEEN 1 AND 65535 THEN\n  RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid metadata target endpoint';\n END IF;\n PERFORM pg_advisory_xact_lock(1936748897,1);\n SELECT hostname,port INTO v_coord FROM partdist.node_map\n WHERE node_id=current_setting('pg_raft.coordinator_node_id')::integer AND status='active';\n IF v_coord.hostname IS NULL THEN RAISE EXCEPTION 'active coordinator address is unavailable'; END IF;\n v_stage:='identity_preflight';\n v_local:=partdist.node_metadata_observation();\n v_target:=partdist.addr_exec(p_host,p_port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n v_node:=(v_target->'identity'->>'node_id')::integer;\n v_registered:=partdist.pg_raft_registered_node_identity(v_node);\n IF v_node=current_setting('pg_raft.node_id')::integer OR v_registered IS NULL\n    OR v_registered->>'state'<>'active' OR v_target->'identity'->>'state'<>'active'\n    OR v_registered->>'hostname' IS DISTINCT FROM p_host OR (v_registered->>'port')::integer IS DISTINCT FROM p_port\n    OR v_registered->>'cluster_uuid' IS DISTINCT FROM v_target->'identity'->>'cluster_uuid'\n    OR v_registered->>'system_identifier' IS DISTINCT FROM v_target->'identity'->>'system_identifier'\n    OR v_registered->>'incarnation' IS DISTINCT FROM v_target->'identity'->>'incarnation'\n    OR v_target->>'user' IS DISTINCT FROM current_user::text OR v_target->>'database' IS DISTINCT FROM current_database()::text\n    OR v_target->>'superuser' IS DISTINCT FROM 'true' OR v_target->>'prepared' IS DISTINCT FROM '0'\n    OR v_local->>'prepared' IS DISTINCT FROM '0' OR v_target->>'vacu' IS DISTINCT FROM 'on' OR v_local->>'vacu' IS DISTINCT FROM 'on'\n    OR v_target->>'hooks' IS DISTINCT FROM 'true' OR v_local->>'hooks' IS DISTINCT FROM 'true'\n    OR v_target->'versions' IS DISTINCT FROM v_local->'versions' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='metadata preflight failed: identity, address, authentication, VACU hooks, versions or prepared transactions disagree',\n   HINT='Inspect node_metadata_observation on both endpoints and the committed registered identity; no metadata registration was attempted.';\n END IF;\n v_members:=partdist.pg_raft_membership_status(0);\n IF v_members->>'phase'<>'stable' OR NOT (v_members->'committed_voters' @> to_jsonb(ARRAY[v_node]))\n    OR v_members->'effective_old_voters' IS DISTINCT FROM v_members->'committed_voters'\n    OR v_members->'effective_new_voters'<>'[]'::jsonb THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='metadata registration requires a committed stable control voter',\n   HINT='Finish authenticated learner catch-up and JOINT/FINAL using the existing request UUID before this phase.';\n END IF;\n v_key:=format('add:%s:%s:%s',v_registered->>'cluster_uuid',v_node,v_registered->>'incarnation');\n v_target_members:=partdist.addr_exec(p_host,p_port,'SELECT partdist.pg_raft_membership_status(0)::text')::jsonb;\n IF v_target_members->>'local_voter' IS DISTINCT FROM 'true' OR v_target_members->>'phase'<>'stable'\n    OR v_target_members->'config_index' IS DISTINCT FROM v_members->'config_index'\n    OR v_target_members->'committed_voters' IS DISTINCT FROM v_members->'committed_voters'\n    OR (v_target_members->>'last_applied')::bigint < (v_members->>'config_index')::bigint THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='target has not applied the committed stable control membership';\n END IF;\n -- A later caller can reconcile completed joins from actual durable FINAL\n -- and the target's applied configuration. Observations grant no membership.\n FOREACH v_note_stage IN ARRAY ARRAY['intent','address_registered','learner_ready','membership_committed'] LOOP\n  PERFORM partdist.scale_operation_note_remote(v_key,'add_node',NULL,v_node,'{}',v_note_stage,'confirmed',\n   jsonb_build_object('basis','validated_final_configuration','config_index',v_members->'config_index','identity',v_target->'identity'));\n END LOOP;\n FOREACH v_action IN ARRAY ARRAY['coordinator','register','sync'] LOOP\n  v_stage:='citus_'||v_action; v_error:=NULL; v_code:=NULL;\n  -- Record unknown BEFORE issuing an independently committed command.\n  PERFORM partdist.scale_operation_note_remote(v_key,'add_node',NULL,v_node,'{}','citus_registered','unknown',jsonb_build_object('phase',v_stage));\n  BEGIN\n   v_raw:=partdist.addr_exec(v_coord.hostname,v_coord.port,format(\n     'SELECT partdist.node_metadata_command(%L,%L,%s,%L,%L,%L)',\n      v_action,p_host,p_port,(v_target->'identity')::text,current_user,current_database()));\n   IF v_raw IS DISTINCT FROM 'completed' THEN v_error:='no confirmed command response'; END IF;\n  EXCEPTION WHEN OTHERS THEN\n   GET STACKED DIAGNOSTICS v_code=RETURNED_SQLSTATE;\n   v_error:='command failed or its response was lost';\n  END;\n  -- The issuing statement's MVCC snapshot cannot confirm an autonomous commit.\n  v_fresh:=partdist.addr_exec(v_coord.hostname,v_coord.port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n  SELECT count(*)=1 INTO v_ok FROM jsonb_array_elements(v_fresh->'nodes') n\n   WHERE n->>2=CASE WHEN v_action='coordinator' THEN v_coord.hostname ELSE p_host END\n     AND (n->>3)::integer=CASE WHEN v_action='coordinator' THEN v_coord.port ELSE p_port END\n     AND n->>4='primary' AND n->>5='true'\n     AND (v_action<>'coordinator' OR n->>1='0')\n     AND (v_action<>'sync' OR (n->>6='true' AND n->>7='true'));\n  IF v_ok IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('node metadata phase %s is incomplete or its result is unknown',v_stage),\n    DETAIL=format('operation=%s; SQLSTATE=%s; %s',v_key,coalesce(v_code,'none'),coalesce(v_error,'fresh metadata does not confirm the phase')),\n    HINT='Inspect the operation journal, coordinator/target logs, authentication and prepared transactions; restore connectivity and repeat the same endpoint. Do not delete registration rows.';\n  END IF;\n  step:=v_stage;detail:=jsonb_build_object('state','observed_committed','operation_key',v_key,'reply_lost_or_error',v_error IS NOT NULL);RETURN NEXT;\n END LOOP;\n v_stage:='metadata_verification';\n v_before:=partdist.addr_exec(v_coord.hostname,v_coord.port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n v_after:=partdist.addr_exec(p_host,p_port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n IF v_after->'identity' IS DISTINCT FROM v_target->'identity' OR v_after->'nodes' IS DISTINCT FROM v_before->'nodes'\n    OR v_after->'shards' IS DISTINCT FROM v_before->'shards' OR v_after->>'prepared'<>'0' OR v_before->>'prepared'<>'0'\n    OR v_after->>'vacu'<>'on' OR v_before->>'vacu'<>'on' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='Citus metadata registration exists but target metadata or transaction state is not converged',\n   HINT='Keep the operation pending; verify metadata and prepared transactions, then repeat the same endpoint.';\n END IF;\n -- Verify every active metadata participant, not just coordinator flags.\n FOR v_peer IN SELECT value FROM jsonb_array_elements(v_before->'nodes') LOOP\n  IF v_peer->>6='true' THEN\n   IF v_peer->>5<>'true' OR v_peer->>7<>'true' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='a Citus metadata participant is inactive or unsynchronized';\n   END IF;\n   v_peer_observation:=partdist.addr_exec(v_peer->>2,(v_peer->>3)::integer,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n   IF v_peer_observation->'nodes' IS DISTINCT FROM v_before->'nodes'\n      OR v_peer_observation->'shards' IS DISTINCT FROM v_before->'shards'\n      OR v_peer_observation->>'prepared' IS DISTINCT FROM '0'\n      OR v_peer_observation->>'vacu' IS DISTINCT FROM 'on' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('metadata participant %s:%s has not converged',v_peer->>2,v_peer->>3);\n   END IF;\n  END IF;\n END LOOP;\n v_members:=partdist.pg_raft_membership_status(0);\n IF v_members->>'phase'<>'stable' OR NOT(v_members->'committed_voters' @> to_jsonb(ARRAY[v_node])) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='control membership changed during metadata synchronization';\n END IF;\n PERFORM partdist.scale_operation_note_remote(v_key,'add_node',NULL,v_node,'{}','citus_registered','confirmed',\n  jsonb_build_object('phase',v_stage,'identity',v_target->'identity','config_index',v_members->'config_index','shard_count',jsonb_array_length(v_after->'shards')));\n step:='metadata_verified';detail:=jsonb_build_object('operation_key',v_key,'node_id',v_node,'state','metadata_verified','replicas_moved',false);RETURN NEXT;\nEND $fn$;\nREVOKE ALL ON FUNCTION shardpg.sync_node_metadata(text,integer) FROM PUBLIC;\n\nCOMMIT;",
+      "args": [],
+      "result": null
+    },
+    {
+      "node": 47,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off; -- This is the fixed Citus metadata phase of node addition. It does not grant\n-- Raft membership, provision a replica, move business data or authorize cleanup.\nCREATE OR REPLACE FUNCTION partdist.dtx_assert_metadata_command() RETURNS void\nAS '$libdir/pg_partdist', 'partdist_dtx_assert_metadata_command' LANGUAGE C VOLATILE;\nREVOKE ALL ON FUNCTION partdist.dtx_assert_metadata_command() FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.node_metadata_observation()\nRETURNS jsonb LANGUAGE sql VOLATILE SET search_path=pg_catalog,partdist AS $q$\nSELECT jsonb_build_object(\n 'identity',partdist.pg_raft_node_identity_status(),\n 'user',current_user,'database',current_database(),\n 'superuser',EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper),\n 'coordinator',citus_is_coordinator(),\n 'vacu',current_setting('shardpg.first_shard_coordinator',true),\n 'hooks',partdist.dtx_router_hooks_ready(),\n 'prepared',(SELECT count(*) FROM pg_prepared_xacts),\n 'versions',(SELECT jsonb_object_agg(extname,extversion) FROM pg_extension WHERE extname IN ('citus','pg_raft','pg_partdist')),\n 'nodes',coalesce((SELECT jsonb_agg(jsonb_build_array(nodeid,groupid,nodename,nodeport,noderole,isactive,hasmetadata,metadatasynced) ORDER BY nodeid) FROM pg_dist_node),'[]'::jsonb),\n 'shards',coalesce((SELECT jsonb_agg(jsonb_build_array(s.shardid,n.nspname,c.relname,s.shardstorage,s.shardminvalue,s.shardmaxvalue,p.partmethod,p.repmodel,p.colocationid,column_to_column_name(p.logicalrelid,p.partkey)) ORDER BY s.shardid)\n  FROM pg_dist_shard s JOIN pg_class c ON c.oid=s.logicalrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_dist_partition p ON p.logicalrelid=c.oid),'[]'::jsonb))\n$q$;\nREVOKE ALL ON FUNCTION partdist.node_metadata_observation() FROM PUBLIC;\n\n-- Invoked in its OWN fresh coordinator connection. Only these three fixed\n-- Citus calls may use native Citus commit. Reference/replicated tables are\n-- rejected: activation can copy their data and is outside this exception.\nCREATE OR REPLACE FUNCTION partdist.node_metadata_command(\n p_action text,p_host text,p_port integer,p_identity jsonb,p_user text,p_database text)\nRETURNS text LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE v_node integer; v_registered jsonb; v_coord record; v_existing record; v_remote jsonb; v_local jsonb;\nBEGIN\n PERFORM partdist.dtx_assert_metadata_command();\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)\n    OR current_user::text IS DISTINCT FROM p_user OR current_database()::text IS DISTINCT FROM p_database\n    OR NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='metadata command requires the authenticated coordinator connection';\n END IF;\n IF p_action NOT IN ('coordinator','register','sync') OR p_action IS NULL THEN\n  RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='unknown fixed metadata command';\n END IF;\n v_node:=(p_identity->>'node_id')::integer;\n v_registered:=partdist.pg_raft_registered_node_identity(v_node);\n IF v_registered IS NULL OR v_registered->>'state'<>'active'\n    OR v_registered->>'hostname' IS DISTINCT FROM p_host OR (v_registered->>'port')::integer IS DISTINCT FROM p_port\n    OR v_registered->>'cluster_uuid' IS DISTINCT FROM p_identity->>'cluster_uuid'\n    OR v_registered->>'system_identifier' IS DISTINCT FROM p_identity->>'system_identifier'\n    OR v_registered->>'incarnation' IS DISTINCT FROM p_identity->>'incarnation' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='metadata command target is not the committed active node identity';\n END IF;\n IF EXISTS(SELECT 1 FROM pg_prepared_xacts) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='prepared transactions prevent metadata registration';\n END IF;\n -- Prevent a concurrent reference-table definition crossing this fixed phase.\n LOCK TABLE pg_catalog.pg_dist_partition IN SHARE MODE;\n IF EXISTS(SELECT 1 FROM pg_dist_partition WHERE partmethod='n' AND repmodel='t') THEN\n  RAISE EXCEPTION USING ERRCODE='0A000',MESSAGE='reference-table activation requires a VACU data-copy protocol',\n   HINT='This metadata-only phase does not copy reference-table data. Keep the operation pending until reference-table migration is implemented.';\n END IF;\n SELECT hostname,port INTO v_coord FROM partdist.node_map\n WHERE node_id=current_setting('pg_raft.coordinator_node_id')::integer AND status='active';\n IF v_coord.hostname IS NULL THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='active coordinator endpoint is unavailable';\n END IF;\n -- A process-local setting is confined to this independently committed fixed\n -- metadata command. No caller-provided SQL or business relation is executed.\n PERFORM set_config('shardpg.first_shard_coordinator','off',true);\n PERFORM set_config('citus.metadata_sync_mode','transactional',true);\n IF p_action='coordinator' THEN\n  SELECT * INTO v_existing FROM pg_dist_node WHERE groupid=0 AND noderole='primary';\n  IF FOUND THEN\n   IF v_existing.nodename<>v_coord.hostname OR v_existing.nodeport<>v_coord.port OR NOT v_existing.isactive THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='existing Citus coordinator endpoint conflicts with management identity';\n   END IF;\n  ELSE\n   PERFORM citus_set_coordinator_host(v_coord.hostname,v_coord.port);\n  END IF;\n ELSE\n  SELECT * INTO v_existing FROM pg_dist_node WHERE nodename=p_host AND nodeport=p_port;\n  IF FOUND AND (v_existing.noderole<>'primary' OR NOT v_existing.isactive OR v_existing.groupid=0) THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='existing Citus target is inactive, secondary or coordinator; automatic activation is refused';\n  END IF;\n  IF p_action='register' THEN\n   IF NOT FOUND THEN PERFORM citus_add_node(p_host,p_port); END IF;\n  ELSE\n   IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='Citus target registration is not committed'; END IF;\n   v_remote:=partdist.addr_exec(p_host,p_port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n   v_local:=partdist.node_metadata_observation();\n   IF NOT v_existing.hasmetadata OR NOT v_existing.metadatasynced\n      OR v_remote->'nodes' IS DISTINCT FROM v_local->'nodes'\n      OR v_remote->'shards' IS DISTINCT FROM v_local->'shards' THEN\n    PERFORM start_metadata_sync_to_node(p_host,p_port);\n   END IF;\n  END IF;\n END IF;\n RETURN 'completed';\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.node_metadata_command(text,text,integer,jsonb,text,text) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION shardpg.sync_node_metadata(p_host text,p_port integer)\nRETURNS TABLE(step text,detail jsonb) LANGUAGE plpgsql VOLATILE\nSET search_path=pg_catalog,partdist AS $fn$\nDECLARE\n v_target jsonb; v_local jsonb; v_registered jsonb; v_before jsonb; v_after jsonb;\n v_members jsonb; v_coord record; v_node integer; v_key text; v_stage text;\n v_error text; v_code text; v_raw text; v_action text; v_ok boolean; v_fresh jsonb; v_target_members jsonb; v_note_stage text; v_peer jsonb; v_peer_observation jsonb;\nBEGIN\n PERFORM partdist.dtx_assert_standalone_add();\n IF NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='node metadata reconciliation must connect to the Citus coordinator';\n END IF;\n IF p_host IS NULL OR p_host !~ '^[A-Za-z0-9][A-Za-z0-9_.-]{0,126}$' OR p_port IS NULL OR p_port NOT BETWEEN 1 AND 65535 THEN\n  RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid metadata target endpoint';\n END IF;\n PERFORM pg_advisory_xact_lock(1936748897,1);\n SELECT hostname,port INTO v_coord FROM partdist.node_map\n WHERE node_id=current_setting('pg_raft.coordinator_node_id')::integer AND status='active';\n IF v_coord.hostname IS NULL THEN RAISE EXCEPTION 'active coordinator address is unavailable'; END IF;\n v_stage:='identity_preflight';\n v_local:=partdist.node_metadata_observation();\n v_target:=partdist.addr_exec(p_host,p_port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n v_node:=(v_target->'identity'->>'node_id')::integer;\n v_registered:=partdist.pg_raft_registered_node_identity(v_node);\n IF v_node=current_setting('pg_raft.node_id')::integer OR v_registered IS NULL\n    OR v_registered->>'state'<>'active' OR v_target->'identity'->>'state'<>'active'\n    OR v_registered->>'hostname' IS DISTINCT FROM p_host OR (v_registered->>'port')::integer IS DISTINCT FROM p_port\n    OR v_registered->>'cluster_uuid' IS DISTINCT FROM v_target->'identity'->>'cluster_uuid'\n    OR v_registered->>'system_identifier' IS DISTINCT FROM v_target->'identity'->>'system_identifier'\n    OR v_registered->>'incarnation' IS DISTINCT FROM v_target->'identity'->>'incarnation'\n    OR v_target->>'user' IS DISTINCT FROM current_user::text OR v_target->>'database' IS DISTINCT FROM current_database()::text\n    OR v_target->>'superuser' IS DISTINCT FROM 'true' OR v_target->>'prepared' IS DISTINCT FROM '0'\n    OR v_local->>'prepared' IS DISTINCT FROM '0' OR v_target->>'vacu' IS DISTINCT FROM 'on' OR v_local->>'vacu' IS DISTINCT FROM 'on'\n    OR v_target->>'hooks' IS DISTINCT FROM 'true' OR v_local->>'hooks' IS DISTINCT FROM 'true'\n    OR v_target->'versions' IS DISTINCT FROM v_local->'versions' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='metadata preflight failed: identity, address, authentication, VACU hooks, versions or prepared transactions disagree',\n   HINT='Inspect node_metadata_observation on both endpoints and the committed registered identity; no metadata registration was attempted.';\n END IF;\n v_members:=partdist.pg_raft_membership_status(0);\n IF v_members->>'phase'<>'stable' OR NOT (v_members->'committed_voters' @> to_jsonb(ARRAY[v_node]))\n    OR v_members->'effective_old_voters' IS DISTINCT FROM v_members->'committed_voters'\n    OR v_members->'effective_new_voters'<>'[]'::jsonb THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='metadata registration requires a committed stable control voter',\n   HINT='Finish authenticated learner catch-up and JOINT/FINAL using the existing request UUID before this phase.';\n END IF;\n v_key:=format('add:%s:%s:%s',v_registered->>'cluster_uuid',v_node,v_registered->>'incarnation');\n v_target_members:=partdist.addr_exec(p_host,p_port,'SELECT partdist.pg_raft_membership_status(0)::text')::jsonb;\n IF v_target_members->>'local_voter' IS DISTINCT FROM 'true' OR v_target_members->>'phase'<>'stable'\n    OR v_target_members->'config_index' IS DISTINCT FROM v_members->'config_index'\n    OR v_target_members->'committed_voters' IS DISTINCT FROM v_members->'committed_voters'\n    OR (v_target_members->>'last_applied')::bigint < (v_members->>'config_index')::bigint THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='target has not applied the committed stable control membership';\n END IF;\n -- A later caller can reconcile completed joins from actual durable FINAL\n -- and the target's applied configuration. Observations grant no membership.\n FOREACH v_note_stage IN ARRAY ARRAY['intent','address_registered','learner_ready','membership_committed'] LOOP\n  PERFORM partdist.scale_operation_note_remote(v_key,'add_node',NULL,v_node,'{}',v_note_stage,'confirmed',\n   jsonb_build_object('basis','validated_final_configuration','config_index',v_members->'config_index','identity',v_target->'identity'));\n END LOOP;\n FOREACH v_action IN ARRAY ARRAY['coordinator','register','sync'] LOOP\n  v_stage:='citus_'||v_action; v_error:=NULL; v_code:=NULL;\n  -- Record unknown BEFORE issuing an independently committed command.\n  PERFORM partdist.scale_operation_note_remote(v_key,'add_node',NULL,v_node,'{}','citus_registered','unknown',jsonb_build_object('phase',v_stage));\n  BEGIN\n   v_raw:=partdist.addr_exec(v_coord.hostname,v_coord.port,format(\n     'SELECT partdist.node_metadata_command(%L,%L,%s,%L,%L,%L)',\n      v_action,p_host,p_port,(v_target->'identity')::text,current_user,current_database()));\n   IF v_raw IS DISTINCT FROM 'completed' THEN v_error:='no confirmed command response'; END IF;\n  EXCEPTION WHEN OTHERS THEN\n   GET STACKED DIAGNOSTICS v_code=RETURNED_SQLSTATE;\n   v_error:='command failed or its response was lost';\n  END;\n  -- The issuing statement's MVCC snapshot cannot confirm an autonomous commit.\n  v_fresh:=partdist.addr_exec(v_coord.hostname,v_coord.port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n  SELECT count(*)=1 INTO v_ok FROM jsonb_array_elements(v_fresh->'nodes') n\n   WHERE n->>2=CASE WHEN v_action='coordinator' THEN v_coord.hostname ELSE p_host END\n     AND (n->>3)::integer=CASE WHEN v_action='coordinator' THEN v_coord.port ELSE p_port END\n     AND n->>4='primary' AND n->>5='true'\n     AND (v_action<>'coordinator' OR n->>1='0')\n     AND (v_action<>'sync' OR (n->>6='true' AND n->>7='true'));\n  IF v_ok IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('node metadata phase %s is incomplete or its result is unknown',v_stage),\n    DETAIL=format('operation=%s; SQLSTATE=%s; %s',v_key,coalesce(v_code,'none'),coalesce(v_error,'fresh metadata does not confirm the phase')),\n    HINT='Inspect the operation journal, coordinator/target logs, authentication and prepared transactions; restore connectivity and repeat the same endpoint. Do not delete registration rows.';\n  END IF;\n  step:=v_stage;detail:=jsonb_build_object('state','observed_committed','operation_key',v_key,'reply_lost_or_error',v_error IS NOT NULL);RETURN NEXT;\n END LOOP;\n v_stage:='metadata_verification';\n v_before:=partdist.addr_exec(v_coord.hostname,v_coord.port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n v_after:=partdist.addr_exec(p_host,p_port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n IF v_after->'identity' IS DISTINCT FROM v_target->'identity' OR v_after->'nodes' IS DISTINCT FROM v_before->'nodes'\n    OR v_after->'shards' IS DISTINCT FROM v_before->'shards' OR v_after->>'prepared'<>'0' OR v_before->>'prepared'<>'0'\n    OR v_after->>'vacu'<>'on' OR v_before->>'vacu'<>'on' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='Citus metadata registration exists but target metadata or transaction state is not converged',\n   HINT='Keep the operation pending; verify metadata and prepared transactions, then repeat the same endpoint.';\n END IF;\n -- Verify every active metadata participant, not just coordinator flags.\n FOR v_peer IN SELECT value FROM jsonb_array_elements(v_before->'nodes') LOOP\n  IF v_peer->>6='true' THEN\n   IF v_peer->>5<>'true' OR v_peer->>7<>'true' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='a Citus metadata participant is inactive or unsynchronized';\n   END IF;\n   v_peer_observation:=partdist.addr_exec(v_peer->>2,(v_peer->>3)::integer,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n   IF v_peer_observation->'nodes' IS DISTINCT FROM v_before->'nodes'\n      OR v_peer_observation->'shards' IS DISTINCT FROM v_before->'shards'\n      OR v_peer_observation->>'prepared' IS DISTINCT FROM '0'\n      OR v_peer_observation->>'vacu' IS DISTINCT FROM 'on' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('metadata participant %s:%s has not converged',v_peer->>2,v_peer->>3);\n   END IF;\n  END IF;\n END LOOP;\n v_members:=partdist.pg_raft_membership_status(0);\n IF v_members->>'phase'<>'stable' OR NOT(v_members->'committed_voters' @> to_jsonb(ARRAY[v_node])) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='control membership changed during metadata synchronization';\n END IF;\n PERFORM partdist.scale_operation_note_remote(v_key,'add_node',NULL,v_node,'{}','citus_registered','confirmed',\n  jsonb_build_object('phase',v_stage,'identity',v_target->'identity','config_index',v_members->'config_index','shard_count',jsonb_array_length(v_after->'shards')));\n step:='metadata_verified';detail:=jsonb_build_object('operation_key',v_key,'node_id',v_node,'state','metadata_verified','replicas_moved',false);RETURN NEXT;\nEND $fn$;\nREVOKE ALL ON FUNCTION shardpg.sync_node_metadata(text,integer) FROM PUBLIC;\n\nCOMMIT;",
+      "args": [],
+      "result": null
+    },
+    {
+      "node": 49,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off; -- This is the fixed Citus metadata phase of node addition. It does not grant\n-- Raft membership, provision a replica, move business data or authorize cleanup.\nCREATE OR REPLACE FUNCTION partdist.dtx_assert_metadata_command() RETURNS void\nAS '$libdir/pg_partdist', 'partdist_dtx_assert_metadata_command' LANGUAGE C VOLATILE;\nREVOKE ALL ON FUNCTION partdist.dtx_assert_metadata_command() FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.node_metadata_observation()\nRETURNS jsonb LANGUAGE sql VOLATILE SET search_path=pg_catalog,partdist AS $q$\nSELECT jsonb_build_object(\n 'identity',partdist.pg_raft_node_identity_status(),\n 'user',current_user,'database',current_database(),\n 'superuser',EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper),\n 'coordinator',citus_is_coordinator(),\n 'vacu',current_setting('shardpg.first_shard_coordinator',true),\n 'hooks',partdist.dtx_router_hooks_ready(),\n 'prepared',(SELECT count(*) FROM pg_prepared_xacts),\n 'versions',(SELECT jsonb_object_agg(extname,extversion) FROM pg_extension WHERE extname IN ('citus','pg_raft','pg_partdist')),\n 'nodes',coalesce((SELECT jsonb_agg(jsonb_build_array(nodeid,groupid,nodename,nodeport,noderole,isactive,hasmetadata,metadatasynced) ORDER BY nodeid) FROM pg_dist_node),'[]'::jsonb),\n 'shards',coalesce((SELECT jsonb_agg(jsonb_build_array(s.shardid,n.nspname,c.relname,s.shardstorage,s.shardminvalue,s.shardmaxvalue,p.partmethod,p.repmodel,p.colocationid,column_to_column_name(p.logicalrelid,p.partkey)) ORDER BY s.shardid)\n  FROM pg_dist_shard s JOIN pg_class c ON c.oid=s.logicalrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_dist_partition p ON p.logicalrelid=c.oid),'[]'::jsonb))\n$q$;\nREVOKE ALL ON FUNCTION partdist.node_metadata_observation() FROM PUBLIC;\n\n-- Invoked in its OWN fresh coordinator connection. Only these three fixed\n-- Citus calls may use native Citus commit. Reference/replicated tables are\n-- rejected: activation can copy their data and is outside this exception.\nCREATE OR REPLACE FUNCTION partdist.node_metadata_command(\n p_action text,p_host text,p_port integer,p_identity jsonb,p_user text,p_database text)\nRETURNS text LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE v_node integer; v_registered jsonb; v_coord record; v_existing record; v_remote jsonb; v_local jsonb;\nBEGIN\n PERFORM partdist.dtx_assert_metadata_command();\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)\n    OR current_user::text IS DISTINCT FROM p_user OR current_database()::text IS DISTINCT FROM p_database\n    OR NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='metadata command requires the authenticated coordinator connection';\n END IF;\n IF p_action NOT IN ('coordinator','register','sync') OR p_action IS NULL THEN\n  RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='unknown fixed metadata command';\n END IF;\n v_node:=(p_identity->>'node_id')::integer;\n v_registered:=partdist.pg_raft_registered_node_identity(v_node);\n IF v_registered IS NULL OR v_registered->>'state'<>'active'\n    OR v_registered->>'hostname' IS DISTINCT FROM p_host OR (v_registered->>'port')::integer IS DISTINCT FROM p_port\n    OR v_registered->>'cluster_uuid' IS DISTINCT FROM p_identity->>'cluster_uuid'\n    OR v_registered->>'system_identifier' IS DISTINCT FROM p_identity->>'system_identifier'\n    OR v_registered->>'incarnation' IS DISTINCT FROM p_identity->>'incarnation' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='metadata command target is not the committed active node identity';\n END IF;\n IF EXISTS(SELECT 1 FROM pg_prepared_xacts) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='prepared transactions prevent metadata registration';\n END IF;\n -- Prevent a concurrent reference-table definition crossing this fixed phase.\n LOCK TABLE pg_catalog.pg_dist_partition IN SHARE MODE;\n IF EXISTS(SELECT 1 FROM pg_dist_partition WHERE partmethod='n' AND repmodel='t') THEN\n  RAISE EXCEPTION USING ERRCODE='0A000',MESSAGE='reference-table activation requires a VACU data-copy protocol',\n   HINT='This metadata-only phase does not copy reference-table data. Keep the operation pending until reference-table migration is implemented.';\n END IF;\n SELECT hostname,port INTO v_coord FROM partdist.node_map\n WHERE node_id=current_setting('pg_raft.coordinator_node_id')::integer AND status='active';\n IF v_coord.hostname IS NULL THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='active coordinator endpoint is unavailable';\n END IF;\n -- A process-local setting is confined to this independently committed fixed\n -- metadata command. No caller-provided SQL or business relation is executed.\n PERFORM set_config('shardpg.first_shard_coordinator','off',true);\n PERFORM set_config('citus.metadata_sync_mode','transactional',true);\n IF p_action='coordinator' THEN\n  SELECT * INTO v_existing FROM pg_dist_node WHERE groupid=0 AND noderole='primary';\n  IF FOUND THEN\n   IF v_existing.nodename<>v_coord.hostname OR v_existing.nodeport<>v_coord.port OR NOT v_existing.isactive THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='existing Citus coordinator endpoint conflicts with management identity';\n   END IF;\n  ELSE\n   PERFORM citus_set_coordinator_host(v_coord.hostname,v_coord.port);\n  END IF;\n ELSE\n  SELECT * INTO v_existing FROM pg_dist_node WHERE nodename=p_host AND nodeport=p_port;\n  IF FOUND AND (v_existing.noderole<>'primary' OR NOT v_existing.isactive OR v_existing.groupid=0) THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='existing Citus target is inactive, secondary or coordinator; automatic activation is refused';\n  END IF;\n  IF p_action='register' THEN\n   IF NOT FOUND THEN PERFORM citus_add_node(p_host,p_port); END IF;\n  ELSE\n   IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='Citus target registration is not committed'; END IF;\n   v_remote:=partdist.addr_exec(p_host,p_port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n   v_local:=partdist.node_metadata_observation();\n   IF NOT v_existing.hasmetadata OR NOT v_existing.metadatasynced\n      OR v_remote->'nodes' IS DISTINCT FROM v_local->'nodes'\n      OR v_remote->'shards' IS DISTINCT FROM v_local->'shards' THEN\n    PERFORM start_metadata_sync_to_node(p_host,p_port);\n   END IF;\n  END IF;\n END IF;\n RETURN 'completed';\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.node_metadata_command(text,text,integer,jsonb,text,text) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION shardpg.sync_node_metadata(p_host text,p_port integer)\nRETURNS TABLE(step text,detail jsonb) LANGUAGE plpgsql VOLATILE\nSET search_path=pg_catalog,partdist AS $fn$\nDECLARE\n v_target jsonb; v_local jsonb; v_registered jsonb; v_before jsonb; v_after jsonb;\n v_members jsonb; v_coord record; v_node integer; v_key text; v_stage text;\n v_error text; v_code text; v_raw text; v_action text; v_ok boolean; v_fresh jsonb; v_target_members jsonb; v_note_stage text; v_peer jsonb; v_peer_observation jsonb;\nBEGIN\n PERFORM partdist.dtx_assert_standalone_add();\n IF NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='node metadata reconciliation must connect to the Citus coordinator';\n END IF;\n IF p_host IS NULL OR p_host !~ '^[A-Za-z0-9][A-Za-z0-9_.-]{0,126}$' OR p_port IS NULL OR p_port NOT BETWEEN 1 AND 65535 THEN\n  RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid metadata target endpoint';\n END IF;\n PERFORM pg_advisory_xact_lock(1936748897,1);\n SELECT hostname,port INTO v_coord FROM partdist.node_map\n WHERE node_id=current_setting('pg_raft.coordinator_node_id')::integer AND status='active';\n IF v_coord.hostname IS NULL THEN RAISE EXCEPTION 'active coordinator address is unavailable'; END IF;\n v_stage:='identity_preflight';\n v_local:=partdist.node_metadata_observation();\n v_target:=partdist.addr_exec(p_host,p_port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n v_node:=(v_target->'identity'->>'node_id')::integer;\n v_registered:=partdist.pg_raft_registered_node_identity(v_node);\n IF v_node=current_setting('pg_raft.node_id')::integer OR v_registered IS NULL\n    OR v_registered->>'state'<>'active' OR v_target->'identity'->>'state'<>'active'\n    OR v_registered->>'hostname' IS DISTINCT FROM p_host OR (v_registered->>'port')::integer IS DISTINCT FROM p_port\n    OR v_registered->>'cluster_uuid' IS DISTINCT FROM v_target->'identity'->>'cluster_uuid'\n    OR v_registered->>'system_identifier' IS DISTINCT FROM v_target->'identity'->>'system_identifier'\n    OR v_registered->>'incarnation' IS DISTINCT FROM v_target->'identity'->>'incarnation'\n    OR v_target->>'user' IS DISTINCT FROM current_user::text OR v_target->>'database' IS DISTINCT FROM current_database()::text\n    OR v_target->>'superuser' IS DISTINCT FROM 'true' OR v_target->>'prepared' IS DISTINCT FROM '0'\n    OR v_local->>'prepared' IS DISTINCT FROM '0' OR v_target->>'vacu' IS DISTINCT FROM 'on' OR v_local->>'vacu' IS DISTINCT FROM 'on'\n    OR v_target->>'hooks' IS DISTINCT FROM 'true' OR v_local->>'hooks' IS DISTINCT FROM 'true'\n    OR v_target->'versions' IS DISTINCT FROM v_local->'versions' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='metadata preflight failed: identity, address, authentication, VACU hooks, versions or prepared transactions disagree',\n   HINT='Inspect node_metadata_observation on both endpoints and the committed registered identity; no metadata registration was attempted.';\n END IF;\n v_members:=partdist.pg_raft_membership_status(0);\n IF v_members->>'phase'<>'stable' OR NOT (v_members->'committed_voters' @> to_jsonb(ARRAY[v_node]))\n    OR v_members->'effective_old_voters' IS DISTINCT FROM v_members->'committed_voters'\n    OR v_members->'effective_new_voters'<>'[]'::jsonb THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='metadata registration requires a committed stable control voter',\n   HINT='Finish authenticated learner catch-up and JOINT/FINAL using the existing request UUID before this phase.';\n END IF;\n v_key:=format('add:%s:%s:%s',v_registered->>'cluster_uuid',v_node,v_registered->>'incarnation');\n v_target_members:=partdist.addr_exec(p_host,p_port,'SELECT partdist.pg_raft_membership_status(0)::text')::jsonb;\n IF v_target_members->>'local_voter' IS DISTINCT FROM 'true' OR v_target_members->>'phase'<>'stable'\n    OR v_target_members->'config_index' IS DISTINCT FROM v_members->'config_index'\n    OR v_target_members->'committed_voters' IS DISTINCT FROM v_members->'committed_voters'\n    OR (v_target_members->>'last_applied')::bigint < (v_members->>'config_index')::bigint THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='target has not applied the committed stable control membership';\n END IF;\n -- A later caller can reconcile completed joins from actual durable FINAL\n -- and the target's applied configuration. Observations grant no membership.\n FOREACH v_note_stage IN ARRAY ARRAY['intent','address_registered','learner_ready','membership_committed'] LOOP\n  PERFORM partdist.scale_operation_note_remote(v_key,'add_node',NULL,v_node,'{}',v_note_stage,'confirmed',\n   jsonb_build_object('basis','validated_final_configuration','config_index',v_members->'config_index','identity',v_target->'identity'));\n END LOOP;\n FOREACH v_action IN ARRAY ARRAY['coordinator','register','sync'] LOOP\n  v_stage:='citus_'||v_action; v_error:=NULL; v_code:=NULL;\n  -- Record unknown BEFORE issuing an independently committed command.\n  PERFORM partdist.scale_operation_note_remote(v_key,'add_node',NULL,v_node,'{}','citus_registered','unknown',jsonb_build_object('phase',v_stage));\n  BEGIN\n   v_raw:=partdist.addr_exec(v_coord.hostname,v_coord.port,format(\n     'SELECT partdist.node_metadata_command(%L,%L,%s,%L,%L,%L)',\n      v_action,p_host,p_port,(v_target->'identity')::text,current_user,current_database()));\n   IF v_raw IS DISTINCT FROM 'completed' THEN v_error:='no confirmed command response'; END IF;\n  EXCEPTION WHEN OTHERS THEN\n   GET STACKED DIAGNOSTICS v_code=RETURNED_SQLSTATE;\n   v_error:='command failed or its response was lost';\n  END;\n  -- The issuing statement's MVCC snapshot cannot confirm an autonomous commit.\n  v_fresh:=partdist.addr_exec(v_coord.hostname,v_coord.port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n  SELECT count(*)=1 INTO v_ok FROM jsonb_array_elements(v_fresh->'nodes') n\n   WHERE n->>2=CASE WHEN v_action='coordinator' THEN v_coord.hostname ELSE p_host END\n     AND (n->>3)::integer=CASE WHEN v_action='coordinator' THEN v_coord.port ELSE p_port END\n     AND n->>4='primary' AND n->>5='true'\n     AND (v_action<>'coordinator' OR n->>1='0')\n     AND (v_action<>'sync' OR (n->>6='true' AND n->>7='true'));\n  IF v_ok IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('node metadata phase %s is incomplete or its result is unknown',v_stage),\n    DETAIL=format('operation=%s; SQLSTATE=%s; %s',v_key,coalesce(v_code,'none'),coalesce(v_error,'fresh metadata does not confirm the phase')),\n    HINT='Inspect the operation journal, coordinator/target logs, authentication and prepared transactions; restore connectivity and repeat the same endpoint. Do not delete registration rows.';\n  END IF;\n  step:=v_stage;detail:=jsonb_build_object('state','observed_committed','operation_key',v_key,'reply_lost_or_error',v_error IS NOT NULL);RETURN NEXT;\n END LOOP;\n v_stage:='metadata_verification';\n v_before:=partdist.addr_exec(v_coord.hostname,v_coord.port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n v_after:=partdist.addr_exec(p_host,p_port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n IF v_after->'identity' IS DISTINCT FROM v_target->'identity' OR v_after->'nodes' IS DISTINCT FROM v_before->'nodes'\n    OR v_after->'shards' IS DISTINCT FROM v_before->'shards' OR v_after->>'prepared'<>'0' OR v_before->>'prepared'<>'0'\n    OR v_after->>'vacu'<>'on' OR v_before->>'vacu'<>'on' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='Citus metadata registration exists but target metadata or transaction state is not converged',\n   HINT='Keep the operation pending; verify metadata and prepared transactions, then repeat the same endpoint.';\n END IF;\n -- Verify every active metadata participant, not just coordinator flags.\n FOR v_peer IN SELECT value FROM jsonb_array_elements(v_before->'nodes') LOOP\n  IF v_peer->>6='true' THEN\n   IF v_peer->>5<>'true' OR v_peer->>7<>'true' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='a Citus metadata participant is inactive or unsynchronized';\n   END IF;\n   v_peer_observation:=partdist.addr_exec(v_peer->>2,(v_peer->>3)::integer,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n   IF v_peer_observation->'nodes' IS DISTINCT FROM v_before->'nodes'\n      OR v_peer_observation->'shards' IS DISTINCT FROM v_before->'shards'\n      OR v_peer_observation->>'prepared' IS DISTINCT FROM '0'\n      OR v_peer_observation->>'vacu' IS DISTINCT FROM 'on' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('metadata participant %s:%s has not converged',v_peer->>2,v_peer->>3);\n   END IF;\n  END IF;\n END LOOP;\n v_members:=partdist.pg_raft_membership_status(0);\n IF v_members->>'phase'<>'stable' OR NOT(v_members->'committed_voters' @> to_jsonb(ARRAY[v_node])) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='control membership changed during metadata synchronization';\n END IF;\n PERFORM partdist.scale_operation_note_remote(v_key,'add_node',NULL,v_node,'{}','citus_registered','confirmed',\n  jsonb_build_object('phase',v_stage,'identity',v_target->'identity','config_index',v_members->'config_index','shard_count',jsonb_array_length(v_after->'shards')));\n step:='metadata_verified';detail:=jsonb_build_object('operation_key',v_key,'node_id',v_node,'state','metadata_verified','replicas_moved',false);RETURN NEXT;\nEND $fn$;\nREVOKE ALL ON FUNCTION shardpg.sync_node_metadata(text,integer) FROM PUBLIC;\n\nCOMMIT;",
+      "args": [],
+      "result": null
+    },
+    {
+      "node": 51,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off; -- This is the fixed Citus metadata phase of node addition. It does not grant\n-- Raft membership, provision a replica, move business data or authorize cleanup.\nCREATE OR REPLACE FUNCTION partdist.dtx_assert_metadata_command() RETURNS void\nAS '$libdir/pg_partdist', 'partdist_dtx_assert_metadata_command' LANGUAGE C VOLATILE;\nREVOKE ALL ON FUNCTION partdist.dtx_assert_metadata_command() FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.node_metadata_observation()\nRETURNS jsonb LANGUAGE sql VOLATILE SET search_path=pg_catalog,partdist AS $q$\nSELECT jsonb_build_object(\n 'identity',partdist.pg_raft_node_identity_status(),\n 'user',current_user,'database',current_database(),\n 'superuser',EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper),\n 'coordinator',citus_is_coordinator(),\n 'vacu',current_setting('shardpg.first_shard_coordinator',true),\n 'hooks',partdist.dtx_router_hooks_ready(),\n 'prepared',(SELECT count(*) FROM pg_prepared_xacts),\n 'versions',(SELECT jsonb_object_agg(extname,extversion) FROM pg_extension WHERE extname IN ('citus','pg_raft','pg_partdist')),\n 'nodes',coalesce((SELECT jsonb_agg(jsonb_build_array(nodeid,groupid,nodename,nodeport,noderole,isactive,hasmetadata,metadatasynced) ORDER BY nodeid) FROM pg_dist_node),'[]'::jsonb),\n 'shards',coalesce((SELECT jsonb_agg(jsonb_build_array(s.shardid,n.nspname,c.relname,s.shardstorage,s.shardminvalue,s.shardmaxvalue,p.partmethod,p.repmodel,p.colocationid,column_to_column_name(p.logicalrelid,p.partkey)) ORDER BY s.shardid)\n  FROM pg_dist_shard s JOIN pg_class c ON c.oid=s.logicalrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_dist_partition p ON p.logicalrelid=c.oid),'[]'::jsonb))\n$q$;\nREVOKE ALL ON FUNCTION partdist.node_metadata_observation() FROM PUBLIC;\n\n-- Invoked in its OWN fresh coordinator connection. Only these three fixed\n-- Citus calls may use native Citus commit. Reference/replicated tables are\n-- rejected: activation can copy their data and is outside this exception.\nCREATE OR REPLACE FUNCTION partdist.node_metadata_command(\n p_action text,p_host text,p_port integer,p_identity jsonb,p_user text,p_database text)\nRETURNS text LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE v_node integer; v_registered jsonb; v_coord record; v_existing record; v_remote jsonb; v_local jsonb;\nBEGIN\n PERFORM partdist.dtx_assert_metadata_command();\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)\n    OR current_user::text IS DISTINCT FROM p_user OR current_database()::text IS DISTINCT FROM p_database\n    OR NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='metadata command requires the authenticated coordinator connection';\n END IF;\n IF p_action NOT IN ('coordinator','register','sync') OR p_action IS NULL THEN\n  RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='unknown fixed metadata command';\n END IF;\n v_node:=(p_identity->>'node_id')::integer;\n v_registered:=partdist.pg_raft_registered_node_identity(v_node);\n IF v_registered IS NULL OR v_registered->>'state'<>'active'\n    OR v_registered->>'hostname' IS DISTINCT FROM p_host OR (v_registered->>'port')::integer IS DISTINCT FROM p_port\n    OR v_registered->>'cluster_uuid' IS DISTINCT FROM p_identity->>'cluster_uuid'\n    OR v_registered->>'system_identifier' IS DISTINCT FROM p_identity->>'system_identifier'\n    OR v_registered->>'incarnation' IS DISTINCT FROM p_identity->>'incarnation' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='metadata command target is not the committed active node identity';\n END IF;\n IF EXISTS(SELECT 1 FROM pg_prepared_xacts) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='prepared transactions prevent metadata registration';\n END IF;\n -- Prevent a concurrent reference-table definition crossing this fixed phase.\n LOCK TABLE pg_catalog.pg_dist_partition IN SHARE MODE;\n IF EXISTS(SELECT 1 FROM pg_dist_partition WHERE partmethod='n' AND repmodel='t') THEN\n  RAISE EXCEPTION USING ERRCODE='0A000',MESSAGE='reference-table activation requires a VACU data-copy protocol',\n   HINT='This metadata-only phase does not copy reference-table data. Keep the operation pending until reference-table migration is implemented.';\n END IF;\n SELECT hostname,port INTO v_coord FROM partdist.node_map\n WHERE node_id=current_setting('pg_raft.coordinator_node_id')::integer AND status='active';\n IF v_coord.hostname IS NULL THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='active coordinator endpoint is unavailable';\n END IF;\n -- A process-local setting is confined to this independently committed fixed\n -- metadata command. No caller-provided SQL or business relation is executed.\n PERFORM set_config('shardpg.first_shard_coordinator','off',true);\n PERFORM set_config('citus.metadata_sync_mode','transactional',true);\n IF p_action='coordinator' THEN\n  SELECT * INTO v_existing FROM pg_dist_node WHERE groupid=0 AND noderole='primary';\n  IF FOUND THEN\n   IF v_existing.nodename<>v_coord.hostname OR v_existing.nodeport<>v_coord.port OR NOT v_existing.isactive THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='existing Citus coordinator endpoint conflicts with management identity';\n   END IF;\n  ELSE\n   PERFORM citus_set_coordinator_host(v_coord.hostname,v_coord.port);\n  END IF;\n ELSE\n  SELECT * INTO v_existing FROM pg_dist_node WHERE nodename=p_host AND nodeport=p_port;\n  IF FOUND AND (v_existing.noderole<>'primary' OR NOT v_existing.isactive OR v_existing.groupid=0) THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='existing Citus target is inactive, secondary or coordinator; automatic activation is refused';\n  END IF;\n  IF p_action='register' THEN\n   IF NOT FOUND THEN PERFORM citus_add_node(p_host,p_port); END IF;\n  ELSE\n   IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='Citus target registration is not committed'; END IF;\n   v_remote:=partdist.addr_exec(p_host,p_port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n   v_local:=partdist.node_metadata_observation();\n   IF NOT v_existing.hasmetadata OR NOT v_existing.metadatasynced\n      OR v_remote->'nodes' IS DISTINCT FROM v_local->'nodes'\n      OR v_remote->'shards' IS DISTINCT FROM v_local->'shards' THEN\n    PERFORM start_metadata_sync_to_node(p_host,p_port);\n   END IF;\n  END IF;\n END IF;\n RETURN 'completed';\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.node_metadata_command(text,text,integer,jsonb,text,text) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION shardpg.sync_node_metadata(p_host text,p_port integer)\nRETURNS TABLE(step text,detail jsonb) LANGUAGE plpgsql VOLATILE\nSET search_path=pg_catalog,partdist AS $fn$\nDECLARE\n v_target jsonb; v_local jsonb; v_registered jsonb; v_before jsonb; v_after jsonb;\n v_members jsonb; v_coord record; v_node integer; v_key text; v_stage text;\n v_error text; v_code text; v_raw text; v_action text; v_ok boolean; v_fresh jsonb; v_target_members jsonb; v_note_stage text; v_peer jsonb; v_peer_observation jsonb;\nBEGIN\n PERFORM partdist.dtx_assert_standalone_add();\n IF NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='node metadata reconciliation must connect to the Citus coordinator';\n END IF;\n IF p_host IS NULL OR p_host !~ '^[A-Za-z0-9][A-Za-z0-9_.-]{0,126}$' OR p_port IS NULL OR p_port NOT BETWEEN 1 AND 65535 THEN\n  RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid metadata target endpoint';\n END IF;\n PERFORM pg_advisory_xact_lock(1936748897,1);\n SELECT hostname,port INTO v_coord FROM partdist.node_map\n WHERE node_id=current_setting('pg_raft.coordinator_node_id')::integer AND status='active';\n IF v_coord.hostname IS NULL THEN RAISE EXCEPTION 'active coordinator address is unavailable'; END IF;\n v_stage:='identity_preflight';\n v_local:=partdist.node_metadata_observation();\n v_target:=partdist.addr_exec(p_host,p_port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n v_node:=(v_target->'identity'->>'node_id')::integer;\n v_registered:=partdist.pg_raft_registered_node_identity(v_node);\n IF v_node=current_setting('pg_raft.node_id')::integer OR v_registered IS NULL\n    OR v_registered->>'state'<>'active' OR v_target->'identity'->>'state'<>'active'\n    OR v_registered->>'hostname' IS DISTINCT FROM p_host OR (v_registered->>'port')::integer IS DISTINCT FROM p_port\n    OR v_registered->>'cluster_uuid' IS DISTINCT FROM v_target->'identity'->>'cluster_uuid'\n    OR v_registered->>'system_identifier' IS DISTINCT FROM v_target->'identity'->>'system_identifier'\n    OR v_registered->>'incarnation' IS DISTINCT FROM v_target->'identity'->>'incarnation'\n    OR v_target->>'user' IS DISTINCT FROM current_user::text OR v_target->>'database' IS DISTINCT FROM current_database()::text\n    OR v_target->>'superuser' IS DISTINCT FROM 'true' OR v_target->>'prepared' IS DISTINCT FROM '0'\n    OR v_local->>'prepared' IS DISTINCT FROM '0' OR v_target->>'vacu' IS DISTINCT FROM 'on' OR v_local->>'vacu' IS DISTINCT FROM 'on'\n    OR v_target->>'hooks' IS DISTINCT FROM 'true' OR v_local->>'hooks' IS DISTINCT FROM 'true'\n    OR v_target->'versions' IS DISTINCT FROM v_local->'versions' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='metadata preflight failed: identity, address, authentication, VACU hooks, versions or prepared transactions disagree',\n   HINT='Inspect node_metadata_observation on both endpoints and the committed registered identity; no metadata registration was attempted.';\n END IF;\n v_members:=partdist.pg_raft_membership_status(0);\n IF v_members->>'phase'<>'stable' OR NOT (v_members->'committed_voters' @> to_jsonb(ARRAY[v_node]))\n    OR v_members->'effective_old_voters' IS DISTINCT FROM v_members->'committed_voters'\n    OR v_members->'effective_new_voters'<>'[]'::jsonb THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='metadata registration requires a committed stable control voter',\n   HINT='Finish authenticated learner catch-up and JOINT/FINAL using the existing request UUID before this phase.';\n END IF;\n v_key:=format('add:%s:%s:%s',v_registered->>'cluster_uuid',v_node,v_registered->>'incarnation');\n v_target_members:=partdist.addr_exec(p_host,p_port,'SELECT partdist.pg_raft_membership_status(0)::text')::jsonb;\n IF v_target_members->>'local_voter' IS DISTINCT FROM 'true' OR v_target_members->>'phase'<>'stable'\n    OR v_target_members->'config_index' IS DISTINCT FROM v_members->'config_index'\n    OR v_target_members->'committed_voters' IS DISTINCT FROM v_members->'committed_voters'\n    OR (v_target_members->>'last_applied')::bigint < (v_members->>'config_index')::bigint THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='target has not applied the committed stable control membership';\n END IF;\n -- A later caller can reconcile completed joins from actual durable FINAL\n -- and the target's applied configuration. Observations grant no membership.\n FOREACH v_note_stage IN ARRAY ARRAY['intent','address_registered','learner_ready','membership_committed'] LOOP\n  PERFORM partdist.scale_operation_note_remote(v_key,'add_node',NULL,v_node,'{}',v_note_stage,'confirmed',\n   jsonb_build_object('basis','validated_final_configuration','config_index',v_members->'config_index','identity',v_target->'identity'));\n END LOOP;\n FOREACH v_action IN ARRAY ARRAY['coordinator','register','sync'] LOOP\n  v_stage:='citus_'||v_action; v_error:=NULL; v_code:=NULL;\n  -- Record unknown BEFORE issuing an independently committed command.\n  PERFORM partdist.scale_operation_note_remote(v_key,'add_node',NULL,v_node,'{}','citus_registered','unknown',jsonb_build_object('phase',v_stage));\n  BEGIN\n   v_raw:=partdist.addr_exec(v_coord.hostname,v_coord.port,format(\n     'SELECT partdist.node_metadata_command(%L,%L,%s,%L,%L,%L)',\n      v_action,p_host,p_port,(v_target->'identity')::text,current_user,current_database()));\n   IF v_raw IS DISTINCT FROM 'completed' THEN v_error:='no confirmed command response'; END IF;\n  EXCEPTION WHEN OTHERS THEN\n   GET STACKED DIAGNOSTICS v_code=RETURNED_SQLSTATE;\n   v_error:='command failed or its response was lost';\n  END;\n  -- The issuing statement's MVCC snapshot cannot confirm an autonomous commit.\n  v_fresh:=partdist.addr_exec(v_coord.hostname,v_coord.port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n  SELECT count(*)=1 INTO v_ok FROM jsonb_array_elements(v_fresh->'nodes') n\n   WHERE n->>2=CASE WHEN v_action='coordinator' THEN v_coord.hostname ELSE p_host END\n     AND (n->>3)::integer=CASE WHEN v_action='coordinator' THEN v_coord.port ELSE p_port END\n     AND n->>4='primary' AND n->>5='true'\n     AND (v_action<>'coordinator' OR n->>1='0')\n     AND (v_action<>'sync' OR (n->>6='true' AND n->>7='true'));\n  IF v_ok IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('node metadata phase %s is incomplete or its result is unknown',v_stage),\n    DETAIL=format('operation=%s; SQLSTATE=%s; %s',v_key,coalesce(v_code,'none'),coalesce(v_error,'fresh metadata does not confirm the phase')),\n    HINT='Inspect the operation journal, coordinator/target logs, authentication and prepared transactions; restore connectivity and repeat the same endpoint. Do not delete registration rows.';\n  END IF;\n  step:=v_stage;detail:=jsonb_build_object('state','observed_committed','operation_key',v_key,'reply_lost_or_error',v_error IS NOT NULL);RETURN NEXT;\n END LOOP;\n v_stage:='metadata_verification';\n v_before:=partdist.addr_exec(v_coord.hostname,v_coord.port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n v_after:=partdist.addr_exec(p_host,p_port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n IF v_after->'identity' IS DISTINCT FROM v_target->'identity' OR v_after->'nodes' IS DISTINCT FROM v_before->'nodes'\n    OR v_after->'shards' IS DISTINCT FROM v_before->'shards' OR v_after->>'prepared'<>'0' OR v_before->>'prepared'<>'0'\n    OR v_after->>'vacu'<>'on' OR v_before->>'vacu'<>'on' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='Citus metadata registration exists but target metadata or transaction state is not converged',\n   HINT='Keep the operation pending; verify metadata and prepared transactions, then repeat the same endpoint.';\n END IF;\n -- Verify every active metadata participant, not just coordinator flags.\n FOR v_peer IN SELECT value FROM jsonb_array_elements(v_before->'nodes') LOOP\n  IF v_peer->>6='true' THEN\n   IF v_peer->>5<>'true' OR v_peer->>7<>'true' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='a Citus metadata participant is inactive or unsynchronized';\n   END IF;\n   v_peer_observation:=partdist.addr_exec(v_peer->>2,(v_peer->>3)::integer,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n   IF v_peer_observation->'nodes' IS DISTINCT FROM v_before->'nodes'\n      OR v_peer_observation->'shards' IS DISTINCT FROM v_before->'shards'\n      OR v_peer_observation->>'prepared' IS DISTINCT FROM '0'\n      OR v_peer_observation->>'vacu' IS DISTINCT FROM 'on' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('metadata participant %s:%s has not converged',v_peer->>2,v_peer->>3);\n   END IF;\n  END IF;\n END LOOP;\n v_members:=partdist.pg_raft_membership_status(0);\n IF v_members->>'phase'<>'stable' OR NOT(v_members->'committed_voters' @> to_jsonb(ARRAY[v_node])) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='control membership changed during metadata synchronization';\n END IF;\n PERFORM partdist.scale_operation_note_remote(v_key,'add_node',NULL,v_node,'{}','citus_registered','confirmed',\n  jsonb_build_object('phase',v_stage,'identity',v_target->'identity','config_index',v_members->'config_index','shard_count',jsonb_array_length(v_after->'shards')));\n step:='metadata_verified';detail:=jsonb_build_object('operation_key',v_key,'node_id',v_node,'state','metadata_verified','replicas_moved',false);RETURN NEXT;\nEND $fn$;\nREVOKE ALL ON FUNCTION shardpg.sync_node_metadata(text,integer) FROM PUBLIC;\n\nCOMMIT;",
+      "args": [],
+      "result": null
+    },
+    {
+      "node": 57,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off; -- This is the fixed Citus metadata phase of node addition. It does not grant\n-- Raft membership, provision a replica, move business data or authorize cleanup.\nCREATE OR REPLACE FUNCTION partdist.dtx_assert_metadata_command() RETURNS void\nAS '$libdir/pg_partdist', 'partdist_dtx_assert_metadata_command' LANGUAGE C VOLATILE;\nREVOKE ALL ON FUNCTION partdist.dtx_assert_metadata_command() FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.node_metadata_observation()\nRETURNS jsonb LANGUAGE sql VOLATILE SET search_path=pg_catalog,partdist AS $q$\nSELECT jsonb_build_object(\n 'identity',partdist.pg_raft_node_identity_status(),\n 'user',current_user,'database',current_database(),\n 'superuser',EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper),\n 'coordinator',citus_is_coordinator(),\n 'vacu',current_setting('shardpg.first_shard_coordinator',true),\n 'hooks',partdist.dtx_router_hooks_ready(),\n 'prepared',(SELECT count(*) FROM pg_prepared_xacts),\n 'versions',(SELECT jsonb_object_agg(extname,extversion) FROM pg_extension WHERE extname IN ('citus','pg_raft','pg_partdist')),\n 'nodes',coalesce((SELECT jsonb_agg(jsonb_build_array(nodeid,groupid,nodename,nodeport,noderole,isactive,hasmetadata,metadatasynced) ORDER BY nodeid) FROM pg_dist_node),'[]'::jsonb),\n 'shards',coalesce((SELECT jsonb_agg(jsonb_build_array(s.shardid,n.nspname,c.relname,s.shardstorage,s.shardminvalue,s.shardmaxvalue,p.partmethod,p.repmodel,p.colocationid,column_to_column_name(p.logicalrelid,p.partkey)) ORDER BY s.shardid)\n  FROM pg_dist_shard s JOIN pg_class c ON c.oid=s.logicalrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_dist_partition p ON p.logicalrelid=c.oid),'[]'::jsonb))\n$q$;\nREVOKE ALL ON FUNCTION partdist.node_metadata_observation() FROM PUBLIC;\n\n-- Invoked in its OWN fresh coordinator connection. Only these three fixed\n-- Citus calls may use native Citus commit. Reference/replicated tables are\n-- rejected: activation can copy their data and is outside this exception.\nCREATE OR REPLACE FUNCTION partdist.node_metadata_command(\n p_action text,p_host text,p_port integer,p_identity jsonb,p_user text,p_database text)\nRETURNS text LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE v_node integer; v_registered jsonb; v_coord record; v_existing record; v_remote jsonb; v_local jsonb;\nBEGIN\n PERFORM partdist.dtx_assert_metadata_command();\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)\n    OR current_user::text IS DISTINCT FROM p_user OR current_database()::text IS DISTINCT FROM p_database\n    OR NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='metadata command requires the authenticated coordinator connection';\n END IF;\n IF p_action NOT IN ('coordinator','register','sync') OR p_action IS NULL THEN\n  RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='unknown fixed metadata command';\n END IF;\n v_node:=(p_identity->>'node_id')::integer;\n v_registered:=partdist.pg_raft_registered_node_identity(v_node);\n IF v_registered IS NULL OR v_registered->>'state'<>'active'\n    OR v_registered->>'hostname' IS DISTINCT FROM p_host OR (v_registered->>'port')::integer IS DISTINCT FROM p_port\n    OR v_registered->>'cluster_uuid' IS DISTINCT FROM p_identity->>'cluster_uuid'\n    OR v_registered->>'system_identifier' IS DISTINCT FROM p_identity->>'system_identifier'\n    OR v_registered->>'incarnation' IS DISTINCT FROM p_identity->>'incarnation' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='metadata command target is not the committed active node identity';\n END IF;\n IF EXISTS(SELECT 1 FROM pg_prepared_xacts) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='prepared transactions prevent metadata registration';\n END IF;\n -- Prevent a concurrent reference-table definition crossing this fixed phase.\n LOCK TABLE pg_catalog.pg_dist_partition IN SHARE MODE;\n IF EXISTS(SELECT 1 FROM pg_dist_partition WHERE partmethod='n' AND repmodel='t') THEN\n  RAISE EXCEPTION USING ERRCODE='0A000',MESSAGE='reference-table activation requires a VACU data-copy protocol',\n   HINT='This metadata-only phase does not copy reference-table data. Keep the operation pending until reference-table migration is implemented.';\n END IF;\n SELECT hostname,port INTO v_coord FROM partdist.node_map\n WHERE node_id=current_setting('pg_raft.coordinator_node_id')::integer AND status='active';\n IF v_coord.hostname IS NULL THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='active coordinator endpoint is unavailable';\n END IF;\n -- A process-local setting is confined to this independently committed fixed\n -- metadata command. No caller-provided SQL or business relation is executed.\n PERFORM set_config('shardpg.first_shard_coordinator','off',true);\n PERFORM set_config('citus.metadata_sync_mode','transactional',true);\n IF p_action='coordinator' THEN\n  SELECT * INTO v_existing FROM pg_dist_node WHERE groupid=0 AND noderole='primary';\n  IF FOUND THEN\n   IF v_existing.nodename<>v_coord.hostname OR v_existing.nodeport<>v_coord.port OR NOT v_existing.isactive THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='existing Citus coordinator endpoint conflicts with management identity';\n   END IF;\n  ELSE\n   PERFORM citus_set_coordinator_host(v_coord.hostname,v_coord.port);\n  END IF;\n ELSE\n  SELECT * INTO v_existing FROM pg_dist_node WHERE nodename=p_host AND nodeport=p_port;\n  IF FOUND AND (v_existing.noderole<>'primary' OR NOT v_existing.isactive OR v_existing.groupid=0) THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='existing Citus target is inactive, secondary or coordinator; automatic activation is refused';\n  END IF;\n  IF p_action='register' THEN\n   IF NOT FOUND THEN PERFORM citus_add_node(p_host,p_port); END IF;\n  ELSE\n   IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='Citus target registration is not committed'; END IF;\n   v_remote:=partdist.addr_exec(p_host,p_port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n   v_local:=partdist.node_metadata_observation();\n   IF NOT v_existing.hasmetadata OR NOT v_existing.metadatasynced\n      OR v_remote->'nodes' IS DISTINCT FROM v_local->'nodes'\n      OR v_remote->'shards' IS DISTINCT FROM v_local->'shards' THEN\n    PERFORM start_metadata_sync_to_node(p_host,p_port);\n   END IF;\n  END IF;\n END IF;\n RETURN 'completed';\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.node_metadata_command(text,text,integer,jsonb,text,text) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION shardpg.sync_node_metadata(p_host text,p_port integer)\nRETURNS TABLE(step text,detail jsonb) LANGUAGE plpgsql VOLATILE\nSET search_path=pg_catalog,partdist AS $fn$\nDECLARE\n v_target jsonb; v_local jsonb; v_registered jsonb; v_before jsonb; v_after jsonb;\n v_members jsonb; v_coord record; v_node integer; v_key text; v_stage text;\n v_error text; v_code text; v_raw text; v_action text; v_ok boolean; v_fresh jsonb; v_target_members jsonb; v_note_stage text; v_peer jsonb; v_peer_observation jsonb;\nBEGIN\n PERFORM partdist.dtx_assert_standalone_add();\n IF NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='node metadata reconciliation must connect to the Citus coordinator';\n END IF;\n IF p_host IS NULL OR p_host !~ '^[A-Za-z0-9][A-Za-z0-9_.-]{0,126}$' OR p_port IS NULL OR p_port NOT BETWEEN 1 AND 65535 THEN\n  RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid metadata target endpoint';\n END IF;\n PERFORM pg_advisory_xact_lock(1936748897,1);\n SELECT hostname,port INTO v_coord FROM partdist.node_map\n WHERE node_id=current_setting('pg_raft.coordinator_node_id')::integer AND status='active';\n IF v_coord.hostname IS NULL THEN RAISE EXCEPTION 'active coordinator address is unavailable'; END IF;\n v_stage:='identity_preflight';\n v_local:=partdist.node_metadata_observation();\n v_target:=partdist.addr_exec(p_host,p_port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n v_node:=(v_target->'identity'->>'node_id')::integer;\n v_registered:=partdist.pg_raft_registered_node_identity(v_node);\n IF v_node=current_setting('pg_raft.node_id')::integer OR v_registered IS NULL\n    OR v_registered->>'state'<>'active' OR v_target->'identity'->>'state'<>'active'\n    OR v_registered->>'hostname' IS DISTINCT FROM p_host OR (v_registered->>'port')::integer IS DISTINCT FROM p_port\n    OR v_registered->>'cluster_uuid' IS DISTINCT FROM v_target->'identity'->>'cluster_uuid'\n    OR v_registered->>'system_identifier' IS DISTINCT FROM v_target->'identity'->>'system_identifier'\n    OR v_registered->>'incarnation' IS DISTINCT FROM v_target->'identity'->>'incarnation'\n    OR v_target->>'user' IS DISTINCT FROM current_user::text OR v_target->>'database' IS DISTINCT FROM current_database()::text\n    OR v_target->>'superuser' IS DISTINCT FROM 'true' OR v_target->>'prepared' IS DISTINCT FROM '0'\n    OR v_local->>'prepared' IS DISTINCT FROM '0' OR v_target->>'vacu' IS DISTINCT FROM 'on' OR v_local->>'vacu' IS DISTINCT FROM 'on'\n    OR v_target->>'hooks' IS DISTINCT FROM 'true' OR v_local->>'hooks' IS DISTINCT FROM 'true'\n    OR v_target->'versions' IS DISTINCT FROM v_local->'versions' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='metadata preflight failed: identity, address, authentication, VACU hooks, versions or prepared transactions disagree',\n   HINT='Inspect node_metadata_observation on both endpoints and the committed registered identity; no metadata registration was attempted.';\n END IF;\n v_members:=partdist.pg_raft_membership_status(0);\n IF v_members->>'phase'<>'stable' OR NOT (v_members->'committed_voters' @> to_jsonb(ARRAY[v_node]))\n    OR v_members->'effective_old_voters' IS DISTINCT FROM v_members->'committed_voters'\n    OR v_members->'effective_new_voters'<>'[]'::jsonb THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='metadata registration requires a committed stable control voter',\n   HINT='Finish authenticated learner catch-up and JOINT/FINAL using the existing request UUID before this phase.';\n END IF;\n v_key:=format('add:%s:%s:%s',v_registered->>'cluster_uuid',v_node,v_registered->>'incarnation');\n v_target_members:=partdist.addr_exec(p_host,p_port,'SELECT partdist.pg_raft_membership_status(0)::text')::jsonb;\n IF v_target_members->>'local_voter' IS DISTINCT FROM 'true' OR v_target_members->>'phase'<>'stable'\n    OR v_target_members->'config_index' IS DISTINCT FROM v_members->'config_index'\n    OR v_target_members->'committed_voters' IS DISTINCT FROM v_members->'committed_voters'\n    OR (v_target_members->>'last_applied')::bigint < (v_members->>'config_index')::bigint THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='target has not applied the committed stable control membership';\n END IF;\n -- A later caller can reconcile completed joins from actual durable FINAL\n -- and the target's applied configuration. Observations grant no membership.\n FOREACH v_note_stage IN ARRAY ARRAY['intent','address_registered','learner_ready','membership_committed'] LOOP\n  PERFORM partdist.scale_operation_note_remote(v_key,'add_node',NULL,v_node,'{}',v_note_stage,'confirmed',\n   jsonb_build_object('basis','validated_final_configuration','config_index',v_members->'config_index','identity',v_target->'identity'));\n END LOOP;\n FOREACH v_action IN ARRAY ARRAY['coordinator','register','sync'] LOOP\n  v_stage:='citus_'||v_action; v_error:=NULL; v_code:=NULL;\n  -- Record unknown BEFORE issuing an independently committed command.\n  PERFORM partdist.scale_operation_note_remote(v_key,'add_node',NULL,v_node,'{}','citus_registered','unknown',jsonb_build_object('phase',v_stage));\n  BEGIN\n   v_raw:=partdist.addr_exec(v_coord.hostname,v_coord.port,format(\n     'SELECT partdist.node_metadata_command(%L,%L,%s,%L,%L,%L)',\n      v_action,p_host,p_port,(v_target->'identity')::text,current_user,current_database()));\n   IF v_raw IS DISTINCT FROM 'completed' THEN v_error:='no confirmed command response'; END IF;\n  EXCEPTION WHEN OTHERS THEN\n   GET STACKED DIAGNOSTICS v_code=RETURNED_SQLSTATE;\n   v_error:='command failed or its response was lost';\n  END;\n  -- The issuing statement's MVCC snapshot cannot confirm an autonomous commit.\n  v_fresh:=partdist.addr_exec(v_coord.hostname,v_coord.port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n  SELECT count(*)=1 INTO v_ok FROM jsonb_array_elements(v_fresh->'nodes') n\n   WHERE n->>2=CASE WHEN v_action='coordinator' THEN v_coord.hostname ELSE p_host END\n     AND (n->>3)::integer=CASE WHEN v_action='coordinator' THEN v_coord.port ELSE p_port END\n     AND n->>4='primary' AND n->>5='true'\n     AND (v_action<>'coordinator' OR n->>1='0')\n     AND (v_action<>'sync' OR (n->>6='true' AND n->>7='true'));\n  IF v_ok IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('node metadata phase %s is incomplete or its result is unknown',v_stage),\n    DETAIL=format('operation=%s; SQLSTATE=%s; %s',v_key,coalesce(v_code,'none'),coalesce(v_error,'fresh metadata does not confirm the phase')),\n    HINT='Inspect the operation journal, coordinator/target logs, authentication and prepared transactions; restore connectivity and repeat the same endpoint. Do not delete registration rows.';\n  END IF;\n  step:=v_stage;detail:=jsonb_build_object('state','observed_committed','operation_key',v_key,'reply_lost_or_error',v_error IS NOT NULL);RETURN NEXT;\n END LOOP;\n v_stage:='metadata_verification';\n v_before:=partdist.addr_exec(v_coord.hostname,v_coord.port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n v_after:=partdist.addr_exec(p_host,p_port,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n IF v_after->'identity' IS DISTINCT FROM v_target->'identity' OR v_after->'nodes' IS DISTINCT FROM v_before->'nodes'\n    OR v_after->'shards' IS DISTINCT FROM v_before->'shards' OR v_after->>'prepared'<>'0' OR v_before->>'prepared'<>'0'\n    OR v_after->>'vacu'<>'on' OR v_before->>'vacu'<>'on' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='Citus metadata registration exists but target metadata or transaction state is not converged',\n   HINT='Keep the operation pending; verify metadata and prepared transactions, then repeat the same endpoint.';\n END IF;\n -- Verify every active metadata participant, not just coordinator flags.\n FOR v_peer IN SELECT value FROM jsonb_array_elements(v_before->'nodes') LOOP\n  IF v_peer->>6='true' THEN\n   IF v_peer->>5<>'true' OR v_peer->>7<>'true' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='a Citus metadata participant is inactive or unsynchronized';\n   END IF;\n   v_peer_observation:=partdist.addr_exec(v_peer->>2,(v_peer->>3)::integer,'SELECT partdist.node_metadata_observation()::text')::jsonb;\n   IF v_peer_observation->'nodes' IS DISTINCT FROM v_before->'nodes'\n      OR v_peer_observation->'shards' IS DISTINCT FROM v_before->'shards'\n      OR v_peer_observation->>'prepared' IS DISTINCT FROM '0'\n      OR v_peer_observation->>'vacu' IS DISTINCT FROM 'on' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('metadata participant %s:%s has not converged',v_peer->>2,v_peer->>3);\n   END IF;\n  END IF;\n END LOOP;\n v_members:=partdist.pg_raft_membership_status(0);\n IF v_members->>'phase'<>'stable' OR NOT(v_members->'committed_voters' @> to_jsonb(ARRAY[v_node])) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='control membership changed during metadata synchronization';\n END IF;\n PERFORM partdist.scale_operation_note_remote(v_key,'add_node',NULL,v_node,'{}','citus_registered','confirmed',\n  jsonb_build_object('phase',v_stage,'identity',v_target->'identity','config_index',v_members->'config_index','shard_count',jsonb_array_length(v_after->'shards')));\n step:='metadata_verified';detail:=jsonb_build_object('operation_key',v_key,'node_id',v_node,'state','metadata_verified','replicas_moved',false);RETURN NEXT;\nEND $fn$;\nREVOKE ALL ON FUNCTION shardpg.sync_node_metadata(text,integer) FROM PUBLIC;\n\nCOMMIT;",
+      "args": [],
+      "result": null
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.node_metadata_observation()",
+      "args": [],
+      "result": [
+        [
+          {
+            "user": "postgres",
+            "vacu": "on",
+            "hooks": true,
+            "nodes": [
+              [
+                1,
+                1,
+                "127.0.0.1",
+                18733,
+                "primary",
+                true,
+                true,
+                true
+              ],
+              [
+                2,
+                2,
+                "127.0.0.1",
+                18734,
+                "primary",
+                true,
+                true,
+                true
+              ]
+            ],
+            "shards": [
+              [
+                102010,
+                "public",
+                "r23_recovery_probe",
+                "t",
+                "-2147483648",
+                "-1",
+                "h",
+                "s",
+                3,
+                "id"
+              ],
+              [
+                102011,
+                "public",
+                "r23_recovery_probe",
+                "t",
+                "0",
+                "2147483647",
+                "h",
+                "s",
+                3,
+                "id"
+              ],
+              [
+                102012,
+                "public",
+                "r29_witness_probe",
+                "t",
+                "-2147483648",
+                "-1",
+                "h",
+                "s",
+                4,
+                "id"
+              ],
+              [
+                102013,
+                "public",
+                "r29_witness_probe",
+                "t",
+                "0",
+                "2147483647",
+                "h",
+                "s",
+                4,
+                "id"
+              ]
+            ],
+            "database": "postgres",
+            "identity": {
+              "state": "active",
+              "genesis": [
+                {
+                  "node_id": 1,
+                  "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                  "system_identifier": "7703647012090128673"
+                },
+                {
+                  "node_id": 2,
+                  "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                  "system_identifier": "7703647070037064057"
+                },
+                {
+                  "node_id": 3,
+                  "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                  "system_identifier": "7703647113010010516"
+                }
+              ],
+              "node_id": 1,
+              "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "system_identifier": "7703647012090128673"
+            },
+            "prepared": 0,
+            "versions": {
+              "citus": "13.1-1",
+              "pg_raft": "1.0",
+              "pg_partdist": "1.0"
+            },
+            "superuser": true,
+            "coordinator": true
+          }
+        ]
+      ]
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.node_metadata_observation()",
+      "args": [],
+      "result": [
+        [
+          {
+            "user": "postgres",
+            "vacu": "on",
+            "hooks": true,
+            "nodes": [
+              [
+                1,
+                1,
+                "127.0.0.1",
+                18733,
+                "primary",
+                true,
+                true,
+                true
+              ],
+              [
+                2,
+                2,
+                "127.0.0.1",
+                18734,
+                "primary",
+                true,
+                true,
+                true
+              ]
+            ],
+            "shards": [
+              [
+                102010,
+                "public",
+                "r23_recovery_probe",
+                "t",
+                "-2147483648",
+                "-1",
+                "h",
+                "s",
+                3,
+                "id"
+              ],
+              [
+                102011,
+                "public",
+                "r23_recovery_probe",
+                "t",
+                "0",
+                "2147483647",
+                "h",
+                "s",
+                3,
+                "id"
+              ],
+              [
+                102012,
+                "public",
+                "r29_witness_probe",
+                "t",
+                "-2147483648",
+                "-1",
+                "h",
+                "s",
+                4,
+                "id"
+              ],
+              [
+                102013,
+                "public",
+                "r29_witness_probe",
+                "t",
+                "0",
+                "2147483647",
+                "h",
+                "s",
+                4,
+                "id"
+              ]
+            ],
+            "database": "postgres",
+            "identity": {
+              "state": "active",
+              "genesis": [
+                {
+                  "node_id": 1,
+                  "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                  "system_identifier": "7703647012090128673"
+                },
+                {
+                  "node_id": 2,
+                  "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                  "system_identifier": "7703647070037064057"
+                },
+                {
+                  "node_id": 3,
+                  "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                  "system_identifier": "7703647113010010516"
+                }
+              ],
+              "node_id": 2,
+              "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "system_identifier": "7703647070037064057"
+            },
+            "prepared": 0,
+            "versions": {
+              "citus": "13.1-1",
+              "pg_raft": "1.0",
+              "pg_partdist": "1.0"
+            },
+            "superuser": true,
+            "coordinator": false
+          }
+        ]
+      ]
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.node_metadata_observation()",
+      "args": [],
+      "result": [
+        [
+          {
+            "user": "postgres",
+            "vacu": "on",
+            "hooks": true,
+            "nodes": [
+              [
+                1,
+                1,
+                "127.0.0.1",
+                18733,
+                "primary",
+                true,
+                true,
+                true
+              ],
+              [
+                2,
+                2,
+                "127.0.0.1",
+                18734,
+                "primary",
+                true,
+                true,
+                true
+              ]
+            ],
+            "shards": [
+              [
+                102010,
+                "public",
+                "r23_recovery_probe",
+                "t",
+                "-2147483648",
+                "-1",
+                "h",
+                "s",
+                3,
+                "id"
+              ],
+              [
+                102011,
+                "public",
+                "r23_recovery_probe",
+                "t",
+                "0",
+                "2147483647",
+                "h",
+                "s",
+                3,
+                "id"
+              ],
+              [
+                102012,
+                "public",
+                "r29_witness_probe",
+                "t",
+                "-2147483648",
+                "-1",
+                "h",
+                "s",
+                4,
+                "id"
+              ],
+              [
+                102013,
+                "public",
+                "r29_witness_probe",
+                "t",
+                "0",
+                "2147483647",
+                "h",
+                "s",
+                4,
+                "id"
+              ]
+            ],
+            "database": "postgres",
+            "identity": {
+              "state": "active",
+              "genesis": [
+                {
+                  "node_id": 1,
+                  "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                  "system_identifier": "7703647012090128673"
+                },
+                {
+                  "node_id": 2,
+                  "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                  "system_identifier": "7703647070037064057"
+                },
+                {
+                  "node_id": 3,
+                  "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                  "system_identifier": "7703647113010010516"
+                }
+              ],
+              "node_id": 3,
+              "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "system_identifier": "7703647113010010516"
+            },
+            "prepared": 0,
+            "versions": {
+              "citus": "13.1-1",
+              "pg_raft": "1.0",
+              "pg_partdist": "1.0"
+            },
+            "superuser": true,
+            "coordinator": false
+          }
+        ]
+      ]
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.node_metadata_observation()",
+      "args": [],
+      "result": [
+        [
+          {
+            "user": "postgres",
+            "vacu": "on",
+            "hooks": true,
+            "nodes": [],
+            "shards": [],
+            "database": "postgres",
+            "identity": {
+              "state": "active",
+              "genesis": [
+                {
+                  "node_id": 1,
+                  "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                  "system_identifier": "7703647012090128673"
+                },
+                {
+                  "node_id": 2,
+                  "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                  "system_identifier": "7703647070037064057"
+                },
+                {
+                  "node_id": 3,
+                  "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                  "system_identifier": "7703647113010010516"
+                }
+              ],
+              "node_id": 49,
+              "incarnation": "41a9f045-2f7e-4ab4-82a6-4d7bf48689ef",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "system_identifier": "7703663248650136432"
+            },
+            "prepared": 0,
+            "versions": {
+              "citus": "13.1-1",
+              "pg_raft": "1.0",
+              "pg_partdist": "1.0"
+            },
+            "superuser": true,
+            "coordinator": false
+          }
+        ]
+      ]
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.pg_raft_registered_node_identity(49)",
+      "args": [],
+      "result": [
+        [
+          {
+            "port": 18749,
+            "state": "active",
+            "node_id": 49,
+            "hostname": "127.0.0.1",
+            "last_term": 37,
+            "last_index": 70,
+            "incarnation": "41a9f045-2f7e-4ab4-82a6-4d7bf48689ef",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703663248650136432",
+            "ledger_commit_index": 145
+          }
+        ]
+      ]
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.pg_raft_registered_node_identity(65000)",
+      "args": [],
+      "result": [
+        [
+          null
+        ]
+      ]
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.sync_node_metadata('127.0.0.1',18749)",
+      "args": [],
+      "error": {
+        "code": "25001",
+        "message": "node addition requires a standalone top-level management statement",
+        "hint": "Use a single SELECT * FROM shardpg.add_node(host, port) or shardpg.sync_node_metadata(host, port) with literal or bound values, outside any transaction block; do not combine it with other statements or data operations.",
+        "detail": null
+      }
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.sync_node_metadata(lower('127.0.0.1'),18749)",
+      "args": [],
+      "error": {
+        "code": "25001",
+        "message": "node addition requires a standalone top-level management statement",
+        "hint": "Use a single SELECT * FROM shardpg.add_node(host, port) or shardpg.sync_node_metadata(host, port) with literal or bound values, outside any transaction block; do not combine it with other statements or data operations.",
+        "detail": null
+      }
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.sync_node_metadata('127.0.0.1',18749); SELECT 1",
+      "args": [],
+      "error": {
+        "code": "25001",
+        "message": "node addition requires a standalone top-level management statement",
+        "hint": "Use a single SELECT * FROM shardpg.add_node(host, port) or shardpg.sync_node_metadata(host, port) with literal or bound values, outside any transaction block; do not combine it with other statements or data operations.",
+        "detail": null
+      }
+    },
+    {
+      "node": 2,
+      "sql": "SELECT * FROM shardpg.sync_node_metadata('127.0.0.1',18749)",
+      "args": [],
+      "error": {
+        "code": "55000",
+        "message": "node metadata reconciliation must connect to the Citus coordinator",
+        "hint": null,
+        "detail": null
+      }
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.sync_node_metadata('127.0.0.1',18749)",
+      "args": [],
+      "error": {
+        "code": "55000",
+        "message": "metadata registration requires a committed stable control voter",
+        "hint": "Finish authenticated learner catch-up and JOINT/FINAL using the existing request UUID before this phase.",
+        "detail": null
+      }
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.node_metadata_command('bogus','127.0.0.1',18749,'{}','postgres','postgres')",
+      "args": [],
+      "error": {
+        "code": "22023",
+        "message": "unknown fixed metadata command",
+        "hint": null,
+        "detail": null
+      }
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.node_metadata_command('bogus','127.0.0.1',18749,'{}','postgres','postgres')",
+      "args": [],
+      "error": {
+        "code": "25001",
+        "message": "fixed metadata command requires its own standalone fresh connection",
+        "hint": "Use shardpg.sync_node_metadata through the coordinator; do not call its internal command from business transactions, wrappers or multi-statement batches.",
+        "detail": null
+      }
+    },
+    {
+      "node": 1,
+      "sql": "SELECT coalesce(partdist.node_metadata_command('bogus','127.0.0.1',18749,'{}','postgres','postgres'),'x')",
+      "args": [],
+      "error": {
+        "code": "25001",
+        "message": "fixed metadata command requires its own standalone fresh connection",
+        "hint": "Use shardpg.sync_node_metadata through the coordinator; do not call its internal command from business transactions, wrappers or multi-statement batches.",
+        "detail": null
+      }
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.node_metadata_command('bogus','127.0.0.1',18749,'{}','postgres','postgres'); SELECT 1",
+      "args": [],
+      "error": {
+        "code": "25001",
+        "message": "fixed metadata command requires its own standalone fresh connection",
+        "hint": "Use shardpg.sync_node_metadata through the coordinator; do not call its internal command from business transactions, wrappers or multi-statement batches.",
+        "detail": null
+      }
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.node_metadata_observation()",
+      "args": [],
+      "result": [
+        [
+          {
+            "user": "postgres",
+            "vacu": "on",
+            "hooks": true,
+            "nodes": [
+              [
+                1,
+                1,
+                "127.0.0.1",
+                18733,
+                "primary",
+                true,
+                true,
+                true
+              ],
+              [
+                2,
+                2,
+                "127.0.0.1",
+                18734,
+                "primary",
+                true,
+                true,
+                true
+              ]
+            ],
+            "shards": [
+              [
+                102010,
+                "public",
+                "r23_recovery_probe",
+                "t",
+                "-2147483648",
+                "-1",
+                "h",
+                "s",
+                3,
+                "id"
+              ],
+              [
+                102011,
+                "public",
+                "r23_recovery_probe",
+                "t",
+                "0",
+                "2147483647",
+                "h",
+                "s",
+                3,
+                "id"
+              ],
+              [
+                102012,
+                "public",
+                "r29_witness_probe",
+                "t",
+                "-2147483648",
+                "-1",
+                "h",
+                "s",
+                4,
+                "id"
+              ],
+              [
+                102013,
+                "public",
+                "r29_witness_probe",
+                "t",
+                "0",
+                "2147483647",
+                "h",
+                "s",
+                4,
+                "id"
+              ]
+            ],
+            "database": "postgres",
+            "identity": {
+              "state": "active",
+              "genesis": [
+                {
+                  "node_id": 1,
+                  "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                  "system_identifier": "7703647012090128673"
+                },
+                {
+                  "node_id": 2,
+                  "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                  "system_identifier": "7703647070037064057"
+                },
+                {
+                  "node_id": 3,
+                  "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                  "system_identifier": "7703647113010010516"
+                }
+              ],
+              "node_id": 1,
+              "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "system_identifier": "7703647012090128673"
+            },
+            "prepared": 0,
+            "versions": {
+              "citus": "13.1-1",
+              "pg_raft": "1.0",
+              "pg_partdist": "1.0"
+            },
+            "superuser": true,
+            "coordinator": true
+          }
+        ]
+      ]
+    }
+  ],
+  "observations": {
+    "1": {
+      "user": "postgres",
+      "vacu": "on",
+      "hooks": true,
+      "nodes": [
+        [
+          1,
+          1,
+          "127.0.0.1",
+          18733,
+          "primary",
+          true,
+          true,
+          true
+        ],
+        [
+          2,
+          2,
+          "127.0.0.1",
+          18734,
+          "primary",
+          true,
+          true,
+          true
+        ]
+      ],
+      "shards": [
+        [
+          102010,
+          "public",
+          "r23_recovery_probe",
+          "t",
+          "-2147483648",
+          "-1",
+          "h",
+          "s",
+          3,
+          "id"
+        ],
+        [
+          102011,
+          "public",
+          "r23_recovery_probe",
+          "t",
+          "0",
+          "2147483647",
+          "h",
+          "s",
+          3,
+          "id"
+        ],
+        [
+          102012,
+          "public",
+          "r29_witness_probe",
+          "t",
+          "-2147483648",
+          "-1",
+          "h",
+          "s",
+          4,
+          "id"
+        ],
+        [
+          102013,
+          "public",
+          "r29_witness_probe",
+          "t",
+          "0",
+          "2147483647",
+          "h",
+          "s",
+          4,
+          "id"
+        ]
+      ],
+      "database": "postgres",
+      "identity": {
+        "state": "active",
+        "genesis": [
+          {
+            "node_id": 1,
+            "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+            "system_identifier": "7703647012090128673"
+          },
+          {
+            "node_id": 2,
+            "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+            "system_identifier": "7703647070037064057"
+          },
+          {
+            "node_id": 3,
+            "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+            "system_identifier": "7703647113010010516"
+          }
+        ],
+        "node_id": 1,
+        "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "system_identifier": "7703647012090128673"
+      },
+      "prepared": 0,
+      "versions": {
+        "citus": "13.1-1",
+        "pg_raft": "1.0",
+        "pg_partdist": "1.0"
+      },
+      "superuser": true,
+      "coordinator": true
+    },
+    "2": {
+      "user": "postgres",
+      "vacu": "on",
+      "hooks": true,
+      "nodes": [
+        [
+          1,
+          1,
+          "127.0.0.1",
+          18733,
+          "primary",
+          true,
+          true,
+          true
+        ],
+        [
+          2,
+          2,
+          "127.0.0.1",
+          18734,
+          "primary",
+          true,
+          true,
+          true
+        ]
+      ],
+      "shards": [
+        [
+          102010,
+          "public",
+          "r23_recovery_probe",
+          "t",
+          "-2147483648",
+          "-1",
+          "h",
+          "s",
+          3,
+          "id"
+        ],
+        [
+          102011,
+          "public",
+          "r23_recovery_probe",
+          "t",
+          "0",
+          "2147483647",
+          "h",
+          "s",
+          3,
+          "id"
+        ],
+        [
+          102012,
+          "public",
+          "r29_witness_probe",
+          "t",
+          "-2147483648",
+          "-1",
+          "h",
+          "s",
+          4,
+          "id"
+        ],
+        [
+          102013,
+          "public",
+          "r29_witness_probe",
+          "t",
+          "0",
+          "2147483647",
+          "h",
+          "s",
+          4,
+          "id"
+        ]
+      ],
+      "database": "postgres",
+      "identity": {
+        "state": "active",
+        "genesis": [
+          {
+            "node_id": 1,
+            "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+            "system_identifier": "7703647012090128673"
+          },
+          {
+            "node_id": 2,
+            "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+            "system_identifier": "7703647070037064057"
+          },
+          {
+            "node_id": 3,
+            "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+            "system_identifier": "7703647113010010516"
+          }
+        ],
+        "node_id": 2,
+        "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "system_identifier": "7703647070037064057"
+      },
+      "prepared": 0,
+      "versions": {
+        "citus": "13.1-1",
+        "pg_raft": "1.0",
+        "pg_partdist": "1.0"
+      },
+      "superuser": true,
+      "coordinator": false
+    },
+    "3": {
+      "user": "postgres",
+      "vacu": "on",
+      "hooks": true,
+      "nodes": [
+        [
+          1,
+          1,
+          "127.0.0.1",
+          18733,
+          "primary",
+          true,
+          true,
+          true
+        ],
+        [
+          2,
+          2,
+          "127.0.0.1",
+          18734,
+          "primary",
+          true,
+          true,
+          true
+        ]
+      ],
+      "shards": [
+        [
+          102010,
+          "public",
+          "r23_recovery_probe",
+          "t",
+          "-2147483648",
+          "-1",
+          "h",
+          "s",
+          3,
+          "id"
+        ],
+        [
+          102011,
+          "public",
+          "r23_recovery_probe",
+          "t",
+          "0",
+          "2147483647",
+          "h",
+          "s",
+          3,
+          "id"
+        ],
+        [
+          102012,
+          "public",
+          "r29_witness_probe",
+          "t",
+          "-2147483648",
+          "-1",
+          "h",
+          "s",
+          4,
+          "id"
+        ],
+        [
+          102013,
+          "public",
+          "r29_witness_probe",
+          "t",
+          "0",
+          "2147483647",
+          "h",
+          "s",
+          4,
+          "id"
+        ]
+      ],
+      "database": "postgres",
+      "identity": {
+        "state": "active",
+        "genesis": [
+          {
+            "node_id": 1,
+            "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+            "system_identifier": "7703647012090128673"
+          },
+          {
+            "node_id": 2,
+            "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+            "system_identifier": "7703647070037064057"
+          },
+          {
+            "node_id": 3,
+            "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+            "system_identifier": "7703647113010010516"
+          }
+        ],
+        "node_id": 3,
+        "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "system_identifier": "7703647113010010516"
+      },
+      "prepared": 0,
+      "versions": {
+        "citus": "13.1-1",
+        "pg_raft": "1.0",
+        "pg_partdist": "1.0"
+      },
+      "superuser": true,
+      "coordinator": false
+    },
+    "49": {
+      "user": "postgres",
+      "vacu": "on",
+      "hooks": true,
+      "nodes": [],
+      "shards": [],
+      "database": "postgres",
+      "identity": {
+        "state": "active",
+        "genesis": [
+          {
+            "node_id": 1,
+            "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+            "system_identifier": "7703647012090128673"
+          },
+          {
+            "node_id": 2,
+            "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+            "system_identifier": "7703647070037064057"
+          },
+          {
+            "node_id": 3,
+            "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+            "system_identifier": "7703647113010010516"
+          }
+        ],
+        "node_id": 49,
+        "incarnation": "41a9f045-2f7e-4ab4-82a6-4d7bf48689ef",
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "system_identifier": "7703663248650136432"
+      },
+      "prepared": 0,
+      "versions": {
+        "citus": "13.1-1",
+        "pg_raft": "1.0",
+        "pg_partdist": "1.0"
+      },
+      "superuser": true,
+      "coordinator": false
+    }
+  },
+  "identity": {
+    "port": 18749,
+    "state": "active",
+    "node_id": 49,
+    "hostname": "127.0.0.1",
+    "last_term": 37,
+    "last_index": 70,
+    "incarnation": "41a9f045-2f7e-4ab4-82a6-4d7bf48689ef",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "system_identifier": "7703663248650136432",
+    "ledger_commit_index": 145
+  },
+  "after": {
+    "user": "postgres",
+    "vacu": "on",
+    "hooks": true,
+    "nodes": [
+      [
+        1,
+        1,
+        "127.0.0.1",
+        18733,
+        "primary",
+        true,
+        true,
+        true
+      ],
+      [
+        2,
+        2,
+        "127.0.0.1",
+        18734,
+        "primary",
+        true,
+        true,
+        true
+      ]
+    ],
+    "shards": [
+      [
+        102010,
+        "public",
+        "r23_recovery_probe",
+        "t",
+        "-2147483648",
+        "-1",
+        "h",
+        "s",
+        3,
+        "id"
+      ],
+      [
+        102011,
+        "public",
+        "r23_recovery_probe",
+        "t",
+        "0",
+        "2147483647",
+        "h",
+        "s",
+        3,
+        "id"
+      ],
+      [
+        102012,
+        "public",
+        "r29_witness_probe",
+        "t",
+        "-2147483648",
+        "-1",
+        "h",
+        "s",
+        4,
+        "id"
+      ],
+      [
+        102013,
+        "public",
+        "r29_witness_probe",
+        "t",
+        "0",
+        "2147483647",
+        "h",
+        "s",
+        4,
+        "id"
+      ]
+    ],
+    "database": "postgres",
+    "identity": {
+      "state": "active",
+      "genesis": [
+        {
+          "node_id": 1,
+          "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+          "system_identifier": "7703647012090128673"
+        },
+        {
+          "node_id": 2,
+          "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+          "system_identifier": "7703647070037064057"
+        },
+        {
+          "node_id": 3,
+          "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+          "system_identifier": "7703647113010010516"
+        }
+      ],
+      "node_id": 1,
+      "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "system_identifier": "7703647012090128673"
+    },
+    "prepared": 0,
+    "versions": {
+      "citus": "13.1-1",
+      "pg_raft": "1.0",
+      "pg_partdist": "1.0"
+    },
+    "superuser": true,
+    "coordinator": true
+  },
+  "passed": true
+}

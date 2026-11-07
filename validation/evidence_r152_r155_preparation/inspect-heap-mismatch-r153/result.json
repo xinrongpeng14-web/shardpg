@@ -1,0 +1,969 @@
+{
+  "scope": "Offline byte diagnosis of the four exact disposable heaps, read only.\nRaw snapshots and differences are retained before any normalization or repair.\n",
+  "groups": {
+    "102012": {
+      "sha256": {
+        "3": "404d12f02748396b39eb4d46758fe9ca03ded1c96286eba3f7d8466ecffdace1",
+        "51": "12df838e22553c4bb72f293272a9eaf6893283669963cb4024bce744ff1e9df3"
+      },
+      "differing_offsets": [
+        7958,
+        7959,
+        8014,
+        8015,
+        8070,
+        8071,
+        8126,
+        8127,
+        8182,
+        8183
+      ],
+      "tuples": [
+        {
+          "line_pointer": 1,
+          "nodes": {
+            "3": {
+              "offset": 8136,
+              "length": 50,
+              "xmin": 8192,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2054,
+              "hoff": 24,
+              "header_hex": "002000000000000000000000000000000100020006081800",
+              "xmin_slot": [
+                562949953531547,
+                1500001,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "05b2be15a859c0f69a23ab3e5ee854d94c623587db0aafe6c4828ee69c5646ab"
+            },
+            "51": {
+              "offset": 8136,
+              "length": 50,
+              "xmin": 8192,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2054,
+              "hoff": 24,
+              "header_hex": "002000000000000000000000000000000100020006081800",
+              "xmin_slot": [
+                562949953531547,
+                1500001,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "0df362dd22b30fcc91abddcc798d672964778b7259e879f1aa1879a300196170"
+            }
+          }
+        },
+        {
+          "line_pointer": 2,
+          "nodes": {
+            "3": {
+              "offset": 8080,
+              "length": 50,
+              "xmin": 16384,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2054,
+              "hoff": 24,
+              "header_hex": "004000000000000000000000000000000200020006081800",
+              "xmin_slot": [
+                0,
+                1600001,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "ce859ca9ac0e271f06564b6a1c92ccd8e519c5ab733972d289374e61907e087f"
+            },
+            "51": {
+              "offset": 8080,
+              "length": 50,
+              "xmin": 16384,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2054,
+              "hoff": 24,
+              "header_hex": "004000000000000000000000000000000200020006081800",
+              "xmin_slot": [
+                0,
+                1600001,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "efe5ba951827576433a307c342187e00429f0e5db3ed7a6f10c1dadb1af00b8b"
+            }
+          }
+        },
+        {
+          "line_pointer": 3,
+          "nodes": {
+            "3": {
+              "offset": 8024,
+              "length": 50,
+              "xmin": 20480,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2054,
+              "hoff": 24,
+              "header_hex": "005000000000000000000000000000000300020006081800",
+              "xmin_slot": [
+                562949953533597,
+                1700003,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "9dce89a0a6e726a56f22f6873e12071cd521913d66f626d9e380d70c5a2c61ca"
+            },
+            "51": {
+              "offset": 8024,
+              "length": 50,
+              "xmin": 20480,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2054,
+              "hoff": 24,
+              "header_hex": "005000000000000000000000000000000300020006081800",
+              "xmin_slot": [
+                562949953533597,
+                1700003,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "7e8c54a2873580b94954d692900c9177efe76b2f547522f3301e4665b9e15381"
+            }
+          }
+        },
+        {
+          "line_pointer": 4,
+          "nodes": {
+            "3": {
+              "offset": 7968,
+              "length": 50,
+              "xmin": 24576,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2054,
+              "hoff": 24,
+              "header_hex": "006000000000000000000000000000000400020006081800",
+              "xmin_slot": [
+                844424930241654,
+                1800001,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "f9bdbbe28ead69c13e89b659ecc2b965bbc187d43b48933e5a48009cbbae16c7"
+            },
+            "51": {
+              "offset": 7968,
+              "length": 50,
+              "xmin": 24576,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2054,
+              "hoff": 24,
+              "header_hex": "006000000000000000000000000000000400020006081800",
+              "xmin_slot": [
+                844424930241654,
+                1800001,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "c99f48674a7db1f463c048691810e11ef5f31cc0fa68ed8d67e6bb3a08ebcf6b"
+            }
+          }
+        },
+        {
+          "line_pointer": 5,
+          "nodes": {
+            "3": {
+              "offset": 7912,
+              "length": 50,
+              "xmin": 28672,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2054,
+              "hoff": 24,
+              "header_hex": "007000000000000000000000000000000500020006081800",
+              "xmin_slot": [
+                844424930241828,
+                1900002,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "dca149bfc83416b9c66de3bc4dd7021c500f3fed1a2b2a0d8fb964260bcecdb7"
+            },
+            "51": {
+              "offset": 7912,
+              "length": 50,
+              "xmin": 28672,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2054,
+              "hoff": 24,
+              "header_hex": "007000000000000000000000000000000500020006081800",
+              "xmin_slot": [
+                844424930241828,
+                1900002,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "4b46103f9cfab43528c4f4599ee91555be4ed6f0e5a7265db306dc40a0602575"
+            }
+          }
+        },
+        {
+          "line_pointer": 6,
+          "nodes": {
+            "3": {
+              "offset": 7616,
+              "length": 292,
+              "xmin": 28673,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2050,
+              "hoff": 24,
+              "header_hex": "017000000000000000000000000000000600020002081800",
+              "xmin_slot": [
+                844424930241882,
+                1900006,
+                1900007,
+                2,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "6d32b5fb35dfa6ede48dfbdac8ec446c37737a8250067cf8969095eb6bb0d41a"
+            },
+            "51": {
+              "offset": 7616,
+              "length": 292,
+              "xmin": 28673,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2050,
+              "hoff": 24,
+              "header_hex": "017000000000000000000000000000000600020002081800",
+              "xmin_slot": [
+                844424930241882,
+                1900006,
+                1900007,
+                2,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "6d32b5fb35dfa6ede48dfbdac8ec446c37737a8250067cf8969095eb6bb0d41a"
+            }
+          }
+        },
+        {
+          "line_pointer": 7,
+          "nodes": {
+            "3": {
+              "offset": 7320,
+              "length": 292,
+              "xmin": 36864,
+              "xmax": 36865,
+              "cid_or_xvac": 0,
+              "infomask2": 16386,
+              "infomask": 2,
+              "hoff": 24,
+              "header_hex": "009000000190000000000000000000000800024002001800",
+              "xmin_slot": [
+                562949953541900,
+                2600006,
+                2600007,
+                2,
+                0
+              ],
+              "xmax_slot": [
+                0,
+                2600014,
+                0,
+                3,
+                0
+              ],
+              "payload_sha256": "5996e9663e5f91626ffb43312226143fbb1b5d804bdbc427b5834a5e081a3e6f"
+            },
+            "51": {
+              "offset": 7320,
+              "length": 292,
+              "xmin": 36864,
+              "xmax": 36865,
+              "cid_or_xvac": 0,
+              "infomask2": 16386,
+              "infomask": 2,
+              "hoff": 24,
+              "header_hex": "009000000190000000000000000000000800024002001800",
+              "xmin_slot": [
+                562949953541900,
+                2600006,
+                2600007,
+                2,
+                0
+              ],
+              "xmax_slot": [
+                0,
+                0,
+                0,
+                3,
+                0
+              ],
+              "payload_sha256": "5996e9663e5f91626ffb43312226143fbb1b5d804bdbc427b5834a5e081a3e6f"
+            }
+          }
+        },
+        {
+          "line_pointer": 8,
+          "nodes": {
+            "3": {
+              "offset": 7264,
+              "length": 49,
+              "xmin": 36865,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 32770,
+              "infomask": 10242,
+              "hoff": 24,
+              "header_hex": "019000000000000000000000000000000800028002281800",
+              "xmin_slot": [
+                0,
+                2600014,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "a1d4937f51ba75fb9bef3d55dc97506d6fd302cf81a7d6d63b972e11b81f9b78"
+            },
+            "51": {
+              "offset": 7264,
+              "length": 49,
+              "xmin": 36865,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 32770,
+              "infomask": 10242,
+              "hoff": 24,
+              "header_hex": "019000000000000000000000000000000800028002281800",
+              "xmin_slot": [
+                0,
+                0,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "a1d4937f51ba75fb9bef3d55dc97506d6fd302cf81a7d6d63b972e11b81f9b78"
+            }
+          }
+        },
+        {
+          "line_pointer": 9,
+          "nodes": {
+            "3": {
+              "offset": 6968,
+              "length": 292,
+              "xmin": 45056,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2050,
+              "hoff": 24,
+              "header_hex": "00b000000000000000000000000000000900020002081800",
+              "xmin_slot": [
+                1407374883674970,
+                2900001,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "f8b6f934c88ec79ad42d521a0f95b690ffb081e722ae3a6e93862305564f39c4"
+            },
+            "51": {
+              "offset": 6968,
+              "length": 292,
+              "xmin": 45056,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2050,
+              "hoff": 24,
+              "header_hex": "00b000000000000000000000000000000900020002081800",
+              "xmin_slot": [
+                1407374883674970,
+                2900001,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "f8b6f934c88ec79ad42d521a0f95b690ffb081e722ae3a6e93862305564f39c4"
+            }
+          }
+        },
+        {
+          "line_pointer": 10,
+          "nodes": {
+            "3": {
+              "offset": 6672,
+              "length": 292,
+              "xmin": 49152,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2050,
+              "hoff": 24,
+              "header_hex": "00c000000000000000000000000000000a00020002081800",
+              "xmin_slot": [
+                1407374883675188,
+                3000001,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "4fe7376afee7b0d96c45a3898ca1df59086eac21f3f2aa74d9f5d34fb7e6bf76"
+            },
+            "51": {
+              "offset": 6672,
+              "length": 292,
+              "xmin": 49152,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2050,
+              "hoff": 24,
+              "header_hex": "00c000000000000000000000000000000a00020002081800",
+              "xmin_slot": [
+                1407374883675188,
+                3000001,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "4fe7376afee7b0d96c45a3898ca1df59086eac21f3f2aa74d9f5d34fb7e6bf76"
+            }
+          }
+        }
+      ]
+    },
+    "102013": {
+      "sha256": {
+        "3": "7482c6e9ae5934c49095522315eae512eb03923ff1bfeb2975e7f068e172dd84",
+        "51": "fbbeec515072074134abce9ccd1e0ca070fcd3efefc896bd61122af3e612a780"
+      },
+      "differing_offsets": [
+        7958,
+        7959,
+        8014,
+        8015,
+        8070,
+        8071,
+        8126,
+        8127,
+        8182,
+        8183
+      ],
+      "tuples": [
+        {
+          "line_pointer": 1,
+          "nodes": {
+            "3": {
+              "offset": 8136,
+              "length": 50,
+              "xmin": 8192,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2054,
+              "hoff": 24,
+              "header_hex": "002000000000000000000000000000000100020006081800",
+              "xmin_slot": [
+                0,
+                0,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "1dde1ac05249ac756fe38819a69e7c0501d3a32d6aefa295802bd998a61d6747"
+            },
+            "51": {
+              "offset": 8136,
+              "length": 50,
+              "xmin": 8192,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2054,
+              "hoff": 24,
+              "header_hex": "002000000000000000000000000000000100020006081800",
+              "xmin_slot": [
+                0,
+                0,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "3bd27208a8be6d2a92848673b6f1a591c32eab6b2a6b8312e4a01be90bc7e8ee"
+            }
+          }
+        },
+        {
+          "line_pointer": 2,
+          "nodes": {
+            "3": {
+              "offset": 8080,
+              "length": 50,
+              "xmin": 12288,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2054,
+              "hoff": 24,
+              "header_hex": "003000000000000000000000000000000200020006081800",
+              "xmin_slot": [
+                0,
+                0,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "d48b50345dae83155480294191acfae46dc759de71ca3ba4b842a6862be0f25d"
+            },
+            "51": {
+              "offset": 8080,
+              "length": 50,
+              "xmin": 12288,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2054,
+              "hoff": 24,
+              "header_hex": "003000000000000000000000000000000200020006081800",
+              "xmin_slot": [
+                0,
+                0,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "a771434a447516dff6218130ea2a4fed46e5c044066faaf7ce503b8a3c472415"
+            }
+          }
+        },
+        {
+          "line_pointer": 3,
+          "nodes": {
+            "3": {
+              "offset": 8024,
+              "length": 50,
+              "xmin": 16384,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2054,
+              "hoff": 24,
+              "header_hex": "004000000000000000000000000000000300020006081800",
+              "xmin_slot": [
+                0,
+                0,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "3beef78458151aee905db79d7c65ff8f33e5b96760b0870ed79ce6705688c5d4"
+            },
+            "51": {
+              "offset": 8024,
+              "length": 50,
+              "xmin": 16384,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2054,
+              "hoff": 24,
+              "header_hex": "004000000000000000000000000000000300020006081800",
+              "xmin_slot": [
+                0,
+                0,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "0f424410ce070f8746af194f16958f9b3a7edea41286a32420cbc7be66c23d1f"
+            }
+          }
+        },
+        {
+          "line_pointer": 4,
+          "nodes": {
+            "3": {
+              "offset": 7968,
+              "length": 50,
+              "xmin": 24576,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2054,
+              "hoff": 24,
+              "header_hex": "006000000000000000000000000000000400020006081800",
+              "xmin_slot": [
+                0,
+                1800001,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "21c2282885020411465267a3b0ef2d86551060ddc4fbc60f84caeb3675cd0483"
+            },
+            "51": {
+              "offset": 7968,
+              "length": 50,
+              "xmin": 24576,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2054,
+              "hoff": 24,
+              "header_hex": "006000000000000000000000000000000400020006081800",
+              "xmin_slot": [
+                0,
+                1800001,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "5778fc11653b54a0c0df70a2383ea4d79fb74f19f9d9f210fcc8cf94ef3b6027"
+            }
+          }
+        },
+        {
+          "line_pointer": 5,
+          "nodes": {
+            "3": {
+              "offset": 7912,
+              "length": 50,
+              "xmin": 28672,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2054,
+              "hoff": 24,
+              "header_hex": "007000000000000000000000000000000500020006081800",
+              "xmin_slot": [
+                0,
+                1900002,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "86b2778782bc2882fc28cc33a57e6a8ec76a9adcd591137e9ca7e397c7d2c2e3"
+            },
+            "51": {
+              "offset": 7912,
+              "length": 50,
+              "xmin": 28672,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2054,
+              "hoff": 24,
+              "header_hex": "007000000000000000000000000000000500020006081800",
+              "xmin_slot": [
+                0,
+                1900002,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "ca2fe8de03d5144aad7cf9ae963fbb3df29d6fec0389c3a1e3d0204dc56ee999"
+            }
+          }
+        },
+        {
+          "line_pointer": 6,
+          "nodes": {
+            "3": {
+              "offset": 7616,
+              "length": 292,
+              "xmin": 28673,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2050,
+              "hoff": 24,
+              "header_hex": "017000000000000000000000000000000600020002081800",
+              "xmin_slot": [
+                77827,
+                1900006,
+                1900007,
+                2,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "a71b02ec234b3eb27925053a99f4237fb4b14d596c389356532c4dffff5c2975"
+            },
+            "51": {
+              "offset": 7616,
+              "length": 292,
+              "xmin": 28673,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2050,
+              "hoff": 24,
+              "header_hex": "017000000000000000000000000000000600020002081800",
+              "xmin_slot": [
+                77827,
+                1900006,
+                1900007,
+                2,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "a71b02ec234b3eb27925053a99f4237fb4b14d596c389356532c4dffff5c2975"
+            }
+          }
+        },
+        {
+          "line_pointer": 7,
+          "nodes": {
+            "3": {
+              "offset": 7320,
+              "length": 292,
+              "xmin": 32768,
+              "xmax": 32769,
+              "cid_or_xvac": 0,
+              "infomask2": 16386,
+              "infomask": 2,
+              "hoff": 24,
+              "header_hex": "008000000180000000000000000000000800024002001800",
+              "xmin_slot": [
+                1407374883673704,
+                2600006,
+                2600007,
+                2,
+                0
+              ],
+              "xmax_slot": [
+                0,
+                0,
+                0,
+                3,
+                0
+              ],
+              "payload_sha256": "b2760c8f794941aa7f03b6148644459ce6816ed445e3c4c8ee3bd367755366ad"
+            },
+            "51": {
+              "offset": 7320,
+              "length": 292,
+              "xmin": 32768,
+              "xmax": 32769,
+              "cid_or_xvac": 0,
+              "infomask2": 16386,
+              "infomask": 2,
+              "hoff": 24,
+              "header_hex": "008000000180000000000000000000000800024002001800",
+              "xmin_slot": [
+                1407374883673704,
+                2600006,
+                2600007,
+                2,
+                0
+              ],
+              "xmax_slot": [
+                0,
+                2600014,
+                0,
+                3,
+                0
+              ],
+              "payload_sha256": "b2760c8f794941aa7f03b6148644459ce6816ed445e3c4c8ee3bd367755366ad"
+            }
+          }
+        },
+        {
+          "line_pointer": 8,
+          "nodes": {
+            "3": {
+              "offset": 7264,
+              "length": 49,
+              "xmin": 32769,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 32770,
+              "infomask": 10242,
+              "hoff": 24,
+              "header_hex": "018000000000000000000000000000000800028002281800",
+              "xmin_slot": [
+                0,
+                0,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "0d1d53592b0f790b1b7134b94b19de34b53ccb26f47b9abf0aa7abf7600f8788"
+            },
+            "51": {
+              "offset": 7264,
+              "length": 49,
+              "xmin": 32769,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 32770,
+              "infomask": 10242,
+              "hoff": 24,
+              "header_hex": "018000000000000000000000000000000800028002281800",
+              "xmin_slot": [
+                0,
+                2600014,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "0d1d53592b0f790b1b7134b94b19de34b53ccb26f47b9abf0aa7abf7600f8788"
+            }
+          }
+        },
+        {
+          "line_pointer": 9,
+          "nodes": {
+            "3": {
+              "offset": 6968,
+              "length": 292,
+              "xmin": 40960,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2050,
+              "hoff": 24,
+              "header_hex": "00a000000000000000000000000000000900020002081800",
+              "xmin_slot": [
+                562949953543393,
+                2900001,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "10a628c696f2a67e3b81f499a9a758f65ee866dd1ede23b0bdcae414a5e3f7fb"
+            },
+            "51": {
+              "offset": 6968,
+              "length": 292,
+              "xmin": 40960,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2050,
+              "hoff": 24,
+              "header_hex": "00a000000000000000000000000000000900020002081800",
+              "xmin_slot": [
+                562949953543393,
+                2900001,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "10a628c696f2a67e3b81f499a9a758f65ee866dd1ede23b0bdcae414a5e3f7fb"
+            }
+          }
+        },
+        {
+          "line_pointer": 10,
+          "nodes": {
+            "3": {
+              "offset": 6672,
+              "length": 292,
+              "xmin": 45056,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2050,
+              "hoff": 24,
+              "header_hex": "00b000000000000000000000000000000a00020002081800",
+              "xmin_slot": [
+                562949953543826,
+                3000001,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "3f1bc9d69455a31df2fdbff0301357984d46c14a6de5747381d374ccd661afbd"
+            },
+            "51": {
+              "offset": 6672,
+              "length": 292,
+              "xmin": 45056,
+              "xmax": 0,
+              "cid_or_xvac": 0,
+              "infomask2": 2,
+              "infomask": 2050,
+              "hoff": 24,
+              "header_hex": "00b000000000000000000000000000000a00020002081800",
+              "xmin_slot": [
+                562949953543826,
+                3000001,
+                0,
+                3,
+                0
+              ],
+              "xmax_slot": null,
+              "payload_sha256": "3f1bc9d69455a31df2fdbff0301357984d46c14a6de5747381d374ccd661afbd"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

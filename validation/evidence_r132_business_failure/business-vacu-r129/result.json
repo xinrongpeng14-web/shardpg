@@ -1,0 +1,674 @@
+{
+  "scope": "Real two-shard VACU commit and rollback with 256-byte values. Run after both real replica moves and source cleanups. Separate workers remain real VACU participants; unknown COMMIT is recorded and never retried as a new insert.",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793774761.5545511,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.1728813648223877
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793774762.2749178,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.6847982406616211
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793774764.0200074,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.4149329662322998
+    },
+    {
+      "node": 49,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793774765.1830869,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.1040194034576416
+    },
+    {
+      "node": 51,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793774765.7737744,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.1727588176727295
+    },
+    {
+      "node": 1,
+      "sql": "SELECT primary_node FROM partdist.partition_map WHERE partition_id=%s::oid",
+      "args": [
+        102012
+      ],
+      "at": 1793774766.4635854,
+      "result": [
+        [
+          3
+        ]
+      ],
+      "seconds": 0.23648667335510254
+    },
+    {
+      "node": 1,
+      "sql": "SELECT primary_node FROM partdist.partition_map WHERE partition_id=%s::oid",
+      "args": [
+        102013
+      ],
+      "at": 1793774767.2769713,
+      "result": [
+        [
+          51
+        ]
+      ],
+      "seconds": 0.17240428924560547
+    },
+    {
+      "node": 1,
+      "sql": "SELECT primary_node FROM partdist.partition_map WHERE partition_id=%s::oid",
+      "args": [
+        102012
+      ],
+      "at": 1793774767.709467,
+      "result": [
+        [
+          3
+        ]
+      ],
+      "seconds": 0.042261362075805664
+    },
+    {
+      "node": 1,
+      "sql": "SELECT primary_node FROM partdist.partition_map WHERE partition_id=%s::oid",
+      "args": [
+        102013
+      ],
+      "at": 1793774768.039481,
+      "result": [
+        [
+          51
+        ]
+      ],
+      "seconds": 0.026785612106323242
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793774768.717111,
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "state": "voting_replicas_verified",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [],
+            "generation": 102013,
+            "local_node": 3,
+            "config_term": 89,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 740,
+            "current_term": 92,
+            "last_applied": 749,
+            "physical_plsn": 639,
+            "last_log_index": 749,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 749,
+            "verified_commit_index": 749,
+            "source_cleanup_allowed": false,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 89,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 740
+          }
+        ]
+      ],
+      "seconds": 31.337883949279785
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.sync_replica_route(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793774800.4468803,
+      "result": [
+        [
+          "replica_route_verified",
+          {
+            "route": {
+              "config_term": 89,
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "config_index": 740,
+              "partition_id": 102012,
+              "primary_node": 3,
+              "primary_term": 92,
+              "secondary_nodes": [
+                51
+              ],
+              "config_generation": 102013
+            },
+            "control_index": 668,
+            "operation_key": "replica-config:102012:3f1c42950fb7bff7e30cbd6391247ef1",
+            "source_cleanup_allowed": false
+          }
+        ]
+      ],
+      "seconds": 47.51342797279358
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793774848.9446466,
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "state": "voting_replicas_verified",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 51,
+            "config_term": 81,
+            "leader_node": 51,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 931,
+            "current_term": 92,
+            "last_applied": 954,
+            "physical_plsn": 715,
+            "last_log_index": 954,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 954,
+            "verified_commit_index": 954,
+            "source_cleanup_allowed": false,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 81,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 931
+          }
+        ]
+      ],
+      "seconds": 98.32137989997864
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.sync_replica_route(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793774948.7375603,
+      "result": [
+        [
+          "replica_route_verified",
+          {
+            "route": {
+              "config_term": 81,
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "config_index": 931,
+              "partition_id": 102013,
+              "primary_node": 51,
+              "primary_term": 92,
+              "secondary_nodes": [
+                3
+              ],
+              "config_generation": 102014
+            },
+            "control_index": 669,
+            "operation_key": "replica-config:102013:771bc96c64a0c40e586964a3be7b5c56",
+            "source_cleanup_allowed": false
+          }
+        ]
+      ],
+      "seconds": 108.83243083953857
+    },
+    {
+      "node": 1,
+      "sql": "SELECT i,get_shard_id_for_distribution_column('public.r29_witness_probe'::regclass,i::bigint) FROM generate_series(1290001,1290040) i",
+      "args": [],
+      "at": 1793775058.047481,
+      "result": [
+        [
+          1290001,
+          102012
+        ],
+        [
+          1290002,
+          102012
+        ],
+        [
+          1290003,
+          102012
+        ],
+        [
+          1290004,
+          102013
+        ],
+        [
+          1290005,
+          102012
+        ],
+        [
+          1290006,
+          102013
+        ],
+        [
+          1290007,
+          102012
+        ],
+        [
+          1290008,
+          102013
+        ],
+        [
+          1290009,
+          102013
+        ],
+        [
+          1290010,
+          102013
+        ],
+        [
+          1290011,
+          102013
+        ],
+        [
+          1290012,
+          102013
+        ],
+        [
+          1290013,
+          102012
+        ],
+        [
+          1290014,
+          102012
+        ],
+        [
+          1290015,
+          102013
+        ],
+        [
+          1290016,
+          102013
+        ],
+        [
+          1290017,
+          102013
+        ],
+        [
+          1290018,
+          102012
+        ],
+        [
+          1290019,
+          102013
+        ],
+        [
+          1290020,
+          102013
+        ],
+        [
+          1290021,
+          102012
+        ],
+        [
+          1290022,
+          102013
+        ],
+        [
+          1290023,
+          102013
+        ],
+        [
+          1290024,
+          102013
+        ],
+        [
+          1290025,
+          102012
+        ],
+        [
+          1290026,
+          102013
+        ],
+        [
+          1290027,
+          102012
+        ],
+        [
+          1290028,
+          102012
+        ],
+        [
+          1290029,
+          102012
+        ],
+        [
+          1290030,
+          102012
+        ],
+        [
+          1290031,
+          102013
+        ],
+        [
+          1290032,
+          102012
+        ],
+        [
+          1290033,
+          102013
+        ],
+        [
+          1290034,
+          102012
+        ],
+        [
+          1290035,
+          102012
+        ],
+        [
+          1290036,
+          102012
+        ],
+        [
+          1290037,
+          102012
+        ],
+        [
+          1290038,
+          102013
+        ],
+        [
+          1290039,
+          102013
+        ],
+        [
+          1290040,
+          102013
+        ]
+      ],
+      "seconds": 0.40901660919189453
+    },
+    {
+      "node": 1,
+      "sql": "SELECT pg_backend_pid()",
+      "args": [],
+      "at": 1793775058.9927022,
+      "result": [
+        [
+          733719
+        ]
+      ],
+      "seconds": 0.5034890174865723
+    },
+    {
+      "node": 1,
+      "sql": "BEGIN",
+      "args": [],
+      "at": 1793775059.6984668,
+      "result": null,
+      "seconds": 0.03697514533996582
+    },
+    {
+      "node": 1,
+      "sql": "SELECT count(*) FROM public.r29_witness_probe WHERE id=%s",
+      "args": [
+        1290001
+      ],
+      "at": 1793775059.9307086,
+      "result": [
+        [
+          0
+        ]
+      ],
+      "seconds": 2.8532066345214844
+    },
+    {
+      "node": 1,
+      "sql": "SELECT count(*) FROM public.r29_witness_probe WHERE id=%s",
+      "args": [
+        1290004
+      ],
+      "at": 1793775062.956068,
+      "result": [
+        [
+          0
+        ]
+      ],
+      "seconds": 2.771921396255493
+    },
+    {
+      "node": 1,
+      "sql": "INSERT INTO public.r29_witness_probe(id,payload) VALUES(%s,%s)",
+      "args": [
+        1290001,
+        "046814630907185a7fa55a1e21891dd458c2c478f0fe89b017a546b04b6a0be20b750c7cc3845223a773c08ee57625dd8cde4b1f3fcefc68902a0335b46fecc028fc62243c626b3e4b5f94cdd3cf28d195f0b6f9e4312e21ba7ab1329354caff8286ed877e712344604e2a0d5128f485e06a3e1d5024cd5970bc49a3a559e7df"
+      ],
+      "at": 1793775065.7455318,
+      "result": null,
+      "seconds": 0.17982053756713867
+    },
+    {
+      "node": 1,
+      "sql": "INSERT INTO public.r29_witness_probe(id,payload) VALUES(%s,%s)",
+      "args": [
+        1290004,
+        "dd29cb04ce613fd28398cd8c9eaa85413000ba8a43edae2b665b0e49866e7466225f183341c46f0334b8963359ad466eda563b5b1da3ac8b9e6d9ee2d4c694d1fa295e9c7becaa9b77ce7627ccc3bf6bc84fa2a8f6d62ce2890d9a9f9b422e286a4d8f0e027e368a83b0584370279afb3a3dd30da77d0a810d5f417ef344561f"
+      ],
+      "at": 1793775065.9328356,
+      "result": null,
+      "seconds": 0.10265374183654785
+    },
+    {
+      "node": 1,
+      "sql": "COMMIT",
+      "args": [],
+      "at": 1793775066.444907,
+      "result": null,
+      "seconds": 76.11274337768555
+    },
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1290001,
+          1290004
+        ]
+      ],
+      "at": 1793775142.694696,
+      "error": {
+        "code": "40001",
+        "message": "\u5206\u7247 18496 \u4e0a\u6709\u4e00\u7b14\u5206\u5e03\u5f0f\u4e8b\u52a1\uff08gxid 81921\uff09\u7684\u5224\u51b3\u6682\u65f6\u65e0\u6cd5\u786e\u5b9a\uff0c\u672c\u6b21\u8bfb\u53d6\u7ed9\u4e0d\u51fa\u4e00\u81f4\u7684\u7ed3\u679c",
+        "detail": "\u8fd9\u7b14\u4e8b\u52a1\u5728\u672c\u5206\u7247\u4e0a\u8fd8\u662f PREPARED\uff0c\u534f\u8c03\u7ec4\u7684\u51b3\u8bae\u6ca1\u53d6\u5230\uff08\u95ee\u8be2\u534f\u8c03\u7ec4\u6ca1\u6709\u7b54\u590d\uff09\u3002",
+        "hint": "\u7a0d\u540e\u91cd\u8bd5\u672c\u4e8b\u52a1\uff08P7-N52\uff09\u3002"
+      },
+      "seconds": 4.726907730102539
+    }
+  ],
+  "vacu_before": {
+    "1": [
+      "on",
+      0
+    ],
+    "2": [
+      "on",
+      0
+    ],
+    "3": [
+      "on",
+      0
+    ],
+    "49": [
+      "on",
+      0
+    ],
+    "51": [
+      "on",
+      0
+    ]
+  },
+  "primary_before": {
+    "102012": 3,
+    "102013": 51
+  },
+  "primary_at_write": {
+    "102012": 3,
+    "102013": 51
+  },
+  "pre_write_proofs": {
+    "102012": {
+      "role": "leader",
+      "phase": "stable",
+      "state": "voting_replicas_verified",
+      "source": "durable_config_journal",
+      "group_id": 102012,
+      "learners": [],
+      "generation": 102013,
+      "local_node": 3,
+      "config_term": 89,
+      "leader_node": 3,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 740,
+      "current_term": 92,
+      "last_applied": 749,
+      "physical_plsn": 639,
+      "last_log_index": 749,
+      "committed_voters": [
+        3,
+        51
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3,
+        51
+      ],
+      "journal_commit_index": 749,
+      "verified_commit_index": 749,
+      "source_cleanup_allowed": false,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 89,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 740
+    },
+    "102013": {
+      "role": "leader",
+      "phase": "stable",
+      "state": "voting_replicas_verified",
+      "source": "durable_config_journal",
+      "group_id": 102013,
+      "learners": [],
+      "generation": 102014,
+      "local_node": 51,
+      "config_term": 81,
+      "leader_node": 51,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 931,
+      "current_term": 92,
+      "last_applied": 954,
+      "physical_plsn": 715,
+      "last_log_index": 954,
+      "committed_voters": [
+        3,
+        51
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3,
+        51
+      ],
+      "journal_commit_index": 954,
+      "verified_commit_index": 954,
+      "source_cleanup_allowed": false,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 81,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 931
+    }
+  },
+  "chosen": {
+    "102012": 1290001,
+    "102013": 1290004
+  },
+  "payload_checksums": {
+    "102012": "36d891cf528510148a57ef01241bd076",
+    "102013": "cf310cf464f3c031ddd0649a615dffd4"
+  },
+  "driver_pid": 733719,
+  "committed": true,
+  "error": "SerializationFailure('\u5206\u7247 18496 \u4e0a\u6709\u4e00\u7b14\u5206\u5e03\u5f0f\u4e8b\u52a1\uff08gxid 81921\uff09\u7684\u5224\u51b3\u6682\u65f6\u65e0\u6cd5\u786e\u5b9a\uff0c\u672c\u6b21\u8bfb\u53d6\u7ed9\u4e0d\u51fa\u4e00\u81f4\u7684\u7ed3\u679c\\nDETAIL:  \u8fd9\u7b14\u4e8b\u52a1\u5728\u672c\u5206\u7247\u4e0a\u8fd8\u662f PREPARED\uff0c\u534f\u8c03\u7ec4\u7684\u51b3\u8bae\u6ca1\u53d6\u5230\uff08\u95ee\u8be2\u534f\u8c03\u7ec4\u6ca1\u6709\u7b54\u590d\uff09\u3002\\nHINT:  \u7a0d\u540e\u91cd\u8bd5\u672c\u4e8b\u52a1\uff08P7-N52\uff09\u3002\\nCONTEXT:  while executing command on 127.0.0.1:18751\\n')"
+}

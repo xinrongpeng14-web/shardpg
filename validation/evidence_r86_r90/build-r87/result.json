@@ -1,0 +1,15 @@
+{
+  "steps": [
+    {
+      "label": "build",
+      "code": 0,
+      "seconds": 226.96080827713013
+    },
+    {
+      "label": "barrier",
+      "code": 0,
+      "seconds": 0.3224916458129883
+    }
+  ],
+  "passed": true
+}

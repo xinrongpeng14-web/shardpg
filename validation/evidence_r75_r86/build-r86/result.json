@@ -1,0 +1,40 @@
+{
+  "steps": [
+    {
+      "label": "build",
+      "code": 0,
+      "seconds": 44.84254717826843
+    },
+    {
+      "label": "durable_log_crc_compatibility",
+      "code": 0,
+      "seconds": 6.9797282218933105
+    },
+    {
+      "label": "durable_log_read_window",
+      "code": 0,
+      "seconds": 2.4659695625305176
+    },
+    {
+      "label": "control_term_barrier",
+      "code": 0,
+      "seconds": 0.29653334617614746
+    },
+    {
+      "label": "original_recovery_plan",
+      "code": 0,
+      "seconds": 2.510666847229004
+    },
+    {
+      "label": "local_ingress_journal",
+      "code": 0,
+      "seconds": 1.161665439605713
+    },
+    {
+      "label": "control_config_checkpoint",
+      "code": 0,
+      "seconds": 2.2279129028320312
+    }
+  ],
+  "passed": true
+}

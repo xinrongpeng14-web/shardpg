@@ -1,0 +1,118 @@
+{
+  "scope": "Offline private build for exact native-close verification and actual-role branch dispatch; no existing environment writes.",
+  "steps": [
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_native_clog_sync.py"
+      ],
+      "code": 0,
+      "seconds": 0.4407773381099105
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_parwal_read_window.py"
+      ],
+      "code": 0,
+      "seconds": 1.0481727728620172
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_parwal_batch_verification.py"
+      ],
+      "code": 0,
+      "seconds": 0.6522530959919095
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-raft-src/test/test_native_result_boundary.py"
+      ],
+      "code": 0,
+      "seconds": 0.7452737279236317
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_native_prepared_identity.py"
+      ],
+      "code": 0,
+      "seconds": 0.3483077045530081
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_pending_verdict_dispatch.py"
+      ],
+      "code": 0,
+      "seconds": 0.6996518392115831
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_replayed_verdict.py"
+      ],
+      "code": 0,
+      "seconds": 0.7490615053102374
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_pending_branch_journal.py"
+      ],
+      "code": 0,
+      "seconds": 0.8001670949161053
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-raft-src/test/test_replica_verification_barrier.py"
+      ],
+      "code": 0,
+      "seconds": 0.44733436591923237
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-raft-src-r189-native-finish",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 0.06656667403876781
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-partdist-src-r189-native-finish",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 14.236156707629561
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [],
+    "pg-partdist-src": [
+      "Makefile",
+      "src/raft_boundary.c",
+      "src/shard_clog.c",
+      "src/dtx_pending.c",
+      "src/dtx/dtx_coordinator.c",
+      "sql/native_prepared_verdict.sql",
+      "sql/pg_partdist--1.0.sql",
+      "sql/replayed_verdict.sql",
+      "include/shard_clog.h",
+      "test/test_replayed_verdict.py",
+      "test/test_native_clog_sync.py"
+    ]
+  },
+  "passed": true
+}

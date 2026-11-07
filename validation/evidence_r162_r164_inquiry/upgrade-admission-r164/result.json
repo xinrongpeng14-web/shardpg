@@ -1,0 +1,86 @@
+{
+  "scope": "Install the exact passive-prefix admission readiness function in isolation.\nNo membership, address, identity, progress or operation rows are edited.\n",
+  "calls": [
+    {
+      "node": 1,
+      "at": 1793810007.9561076,
+      "state": [
+        "on",
+        0,
+        0
+      ],
+      "seconds": 0.771540641784668
+    },
+    {
+      "node": 2,
+      "at": 1793810009.012591,
+      "state": [
+        "on",
+        0,
+        0
+      ],
+      "seconds": 0.46907496452331543
+    },
+    {
+      "node": 3,
+      "at": 1793810009.7984614,
+      "state": [
+        "on",
+        0,
+        0
+      ],
+      "seconds": 0.5140950679779053
+    },
+    {
+      "node": 47,
+      "at": 1793810011.768951,
+      "state": [
+        "on",
+        0,
+        0
+      ],
+      "seconds": 0.7053866386413574
+    },
+    {
+      "node": 49,
+      "at": 1793810014.759128,
+      "state": [
+        "on",
+        0,
+        0
+      ],
+      "seconds": 1.032292366027832
+    },
+    {
+      "node": 51,
+      "at": 1793810016.2469985,
+      "state": [
+        "on",
+        0,
+        0
+      ],
+      "seconds": 0.3100109100341797
+    },
+    {
+      "node": 57,
+      "at": 1793810017.2344496,
+      "state": [
+        "on",
+        0,
+        0
+      ],
+      "seconds": 0.7404472827911377
+    }
+  ],
+  "installed_nodes": [
+    1,
+    2,
+    3,
+    47,
+    49,
+    51,
+    57
+  ],
+  "definition_sha256": "3e2b885c163f32a76b9d400235f1cc7845ddd175a4a72add36d3c9229da275aa",
+  "passed": true
+}

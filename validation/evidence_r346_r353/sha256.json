@@ -1,0 +1,84 @@
+{
+  "scope": "Preserve matching r342 original-directory restart, exact mixed outcomes of\ntimed-out reads and the read-only dedicated-postmaster CPU sample.\nThis does not claim the subsequent business/migration closure has passed.\n",
+  "directories": [
+    "fixture-cpu-r352",
+    "quiesce-r346",
+    "upgrade-recovery-r347",
+    "continue-recovery-r348"
+  ],
+  "redacted": [],
+  "files": {
+    "continue-recovery-r348/quiesce_r346.log": {
+      "bytes": 73,
+      "sha256": "c10089307bcc313212d93bbee4db3cb86e659115f7716d817cb07a00b236d738"
+    },
+    "continue-recovery-r348/result.json": {
+      "bytes": 288,
+      "sha256": "c1ad255d9cbad226e925600ffdbdba21e0039af56cdc5c285ede33217191674b"
+    },
+    "continue-recovery-r348/upgrade_recovery_r347.log": {
+      "bytes": 204,
+      "sha256": "ae784791bec37e88bf6212df6dc23c8506988c26745bf6dfbc29c6b4a279ca7b"
+    },
+    "fixture-cpu-r352/result.json": {
+      "bytes": 5007,
+      "sha256": "5a491d7a08b8ad7d64158a7a9c61e74f9df9636364ad0a60a90b966b9fb360cd"
+    },
+    "quiesce-r346/result.json": {
+      "bytes": 62208,
+      "sha256": "49942ef80496319c0483369c8f34dc30d2a7c8334822a8433209448f88a13c26"
+    },
+    "quiesce-r346/stop-1.log": {
+      "bytes": 56,
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d"
+    },
+    "quiesce-r346/stop-2.log": {
+      "bytes": 56,
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d"
+    },
+    "quiesce-r346/stop-3.log": {
+      "bytes": 56,
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d"
+    },
+    "quiesce-r346/stop-47.log": {
+      "bytes": 57,
+      "sha256": "e7b24f63c690806243625ca8cb53f81f1a71a030c6c34a3820e76021c6810564"
+    },
+    "quiesce-r346/stop-51.log": {
+      "bytes": 57,
+      "sha256": "e7b24f63c690806243625ca8cb53f81f1a71a030c6c34a3820e76021c6810564"
+    },
+    "upgrade-recovery-r347/install-pg-partdist-src.log": {
+      "bytes": 1766,
+      "sha256": "523d3f80a6f4f37fb59afc37dc1f7391f6629e05b916ad70cff381d59f541184"
+    },
+    "upgrade-recovery-r347/install-pg-raft-src.log": {
+      "bytes": 2327,
+      "sha256": "d1c77c86be7428b8dfcb0012f860a770fc34f5efe3cf94476c264cf77f911142"
+    },
+    "upgrade-recovery-r347/result.json": {
+      "bytes": 1783159,
+      "sha256": "89d7a15c641948fe183d862d1fdce966c3314cecd21c5cd6563a09b2e77aaa5c"
+    },
+    "upgrade-recovery-r347/start-1.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "upgrade-recovery-r347/start-2.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "upgrade-recovery-r347/start-3.log": {
+      "bytes": 53,
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2"
+    },
+    "upgrade-recovery-r347/start-47.log": {
+      "bytes": 53,
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2"
+    },
+    "upgrade-recovery-r347/start-51.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    }
+  }
+}

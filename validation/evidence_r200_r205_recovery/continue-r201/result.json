@@ -1,0 +1,23 @@
+{
+  "scope": "Continue original native recovery, real VACU durability and original migration closure.\nEach script preserves its own commands, returns, state and failures. Never rerun\nan existing business script or repeat a possibly committed business transaction.\n",
+  "steps": [
+    {
+      "name": "build_r200",
+      "command": [
+        "python3",
+        "/source/validation/build_r200.py"
+      ],
+      "at": 1793828156.3162448,
+      "code": 0,
+      "seconds": 62.94694948196411
+    },
+    {
+      "name": "upgrade_recovery_r200",
+      "command": [
+        "python3",
+        "/source/validation/upgrade_recovery_r200.py"
+      ],
+      "at": 1793828219.2640698
+    }
+  ]
+}

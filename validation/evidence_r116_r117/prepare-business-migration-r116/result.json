@@ -1,0 +1,265 @@
+{
+  "scope": "Product learner preparation of a nonempty business shard, exact retry and controlled target restart. Input transaction had a lost COMMIT response; its durable COMMIT and data were independently resolved before this test. No cleanup claim.",
+  "calls": [
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(i) FROM partdist.shard_identity i ORDER BY global_shard_id",
+      "args": [],
+      "at": 1793750653.471863,
+      "result": [],
+      "seconds": 1.447763442993164
+    },
+    {
+      "node": 1,
+      "sql": "SELECT primary_node FROM partdist.partition_map WHERE partition_id=102013",
+      "args": [],
+      "at": 1793750654.9216547,
+      "result": [
+        [
+          3
+        ]
+      ],
+      "seconds": 0.5204660892486572
+    },
+    {
+      "node": 3,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe_102013 WHERE id=%s",
+      "args": [
+        1160001
+      ],
+      "at": 1793750655.443027,
+      "result": [
+        [
+          1160001,
+          256,
+          "574dad855b32bfa22524df8afdc57097"
+        ]
+      ],
+      "seconds": 0.7195696830749512
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.prepare_replica_move(%s,%s,%s,%s,%s)",
+      "args": [
+        "102013",
+        "127.0.0.1",
+        18749,
+        "127.0.0.1",
+        18751
+      ],
+      "at": 1793750656.1679313,
+      "error": {
+        "code": "55000",
+        "message": "replica preparation storage is pending or its outcome is unknown",
+        "detail": "{\"hint\": \"\", \"node\": 51, \"detail\": \"\", \"message\": \"127.0.0.1:18751 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: learner intent persistence outcome is uncertain: Resource temporarily unavailable\", \"SQLSTATE\": \"P0001\", \"group_id\": 102013, \"operation\": \"move:4:0:49:51\", \"invitation\": \"72ba70df-7ab8-4a56-93ec-1a15096167f0\"}",
+        "hint": "Retain source and target. Restore connectivity or the diagnosed prerequisite, then repeat the same move endpoints. Do not initialize a new copy or delete data after a timeout."
+      },
+      "seconds": 33.80666732788086
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.prepare_replica_move(%s,%s,%s,%s,%s)",
+      "args": [
+        "102013",
+        "127.0.0.1",
+        18749,
+        "127.0.0.1",
+        18751
+      ],
+      "at": 1793750695.0025573,
+      "error": {
+        "code": "55000",
+        "message": "replica preparation storage is pending or its outcome is unknown",
+        "detail": "{\"hint\": \"\", \"node\": 51, \"detail\": \"\", \"message\": \"127.0.0.1:18751 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: learner intent persistence outcome is uncertain: Resource temporarily unavailable\", \"SQLSTATE\": \"P0001\", \"group_id\": 102013, \"operation\": \"move:4:0:49:51\", \"invitation\": \"72ba70df-7ab8-4a56-93ec-1a15096167f0\"}",
+        "hint": "Retain source and target. Restore connectivity or the diagnosed prerequisite, then repeat the same move endpoints. Do not initialize a new copy or delete data after a timeout."
+      },
+      "seconds": 25.637012720108032
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.prepare_replica_move(%s,%s,%s,%s,%s)",
+      "args": [
+        "102013",
+        "127.0.0.1",
+        18749,
+        "127.0.0.1",
+        18751
+      ],
+      "at": 1793750725.6703372,
+      "error": {
+        "code": "55000",
+        "message": "replica preparation storage is pending or its outcome is unknown",
+        "detail": "{\"hint\": \"\", \"node\": 51, \"detail\": \"\", \"message\": \"127.0.0.1:18751 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: data prefix request timed out or lost its reply\", \"SQLSTATE\": \"P0001\", \"group_id\": 102013, \"operation\": \"move:4:0:49:51\", \"invitation\": \"72ba70df-7ab8-4a56-93ec-1a15096167f0\"}",
+        "hint": "Retain source and target. Restore connectivity or the diagnosed prerequisite, then repeat the same move endpoints. Do not initialize a new copy or delete data after a timeout."
+      },
+      "seconds": 17.770357131958008
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.prepare_replica_move(%s,%s,%s,%s,%s)",
+      "args": [
+        "102013",
+        "127.0.0.1",
+        18749,
+        "127.0.0.1",
+        18751
+      ],
+      "at": 1793750748.748583,
+      "error": {
+        "code": "55000",
+        "message": "replica preparation baseline is pending or its outcome is unknown",
+        "detail": "{\"hint\": \"\", \"node\": 3, \"detail\": \"\", \"message\": \"127.0.0.1:18734 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: \u5206\u533a 26233(\u7ec4 102013) record 697 \u672a\u8fbe\u591a\u6570\u6d3e\", \"SQLSTATE\": \"P0001\", \"group_id\": 102013, \"operation\": \"move:4:0:49:51\", \"invitation\": \"72ba70df-7ab8-4a56-93ec-1a15096167f0\"}",
+        "hint": "Retain source and target. Restore connectivity or the diagnosed prerequisite, then repeat the same move endpoints. Do not initialize a new copy or delete data after a timeout."
+      },
+      "seconds": 301.7321012020111
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.prepare_replica_move(%s,%s,%s,%s,%s)",
+      "args": [
+        "102013",
+        "127.0.0.1",
+        18749,
+        "127.0.0.1",
+        18751
+      ],
+      "at": 1793751055.6673496,
+      "error": {
+        "code": "55000",
+        "message": "replica preparation storage is pending or its outcome is unknown",
+        "detail": "{\"hint\": \"\", \"node\": 51, \"detail\": \"\", \"message\": \"127.0.0.1:18751 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: data prefix request timed out or lost its reply\", \"SQLSTATE\": \"P0001\", \"group_id\": 102013, \"operation\": \"move:4:0:49:51\", \"invitation\": \"72ba70df-7ab8-4a56-93ec-1a15096167f0\"}",
+        "hint": "Retain source and target. Restore connectivity or the diagnosed prerequisite, then repeat the same move endpoints. Do not initialize a new copy or delete data after a timeout."
+      },
+      "seconds": 24.979528665542603
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.prepare_replica_move(%s,%s,%s,%s,%s)",
+      "args": [
+        "102013",
+        "127.0.0.1",
+        18749,
+        "127.0.0.1",
+        18751
+      ],
+      "at": 1793751085.7087562,
+      "error": {
+        "code": "55000",
+        "message": "replica preparation storage is pending or its outcome is unknown",
+        "detail": "{\"hint\": \"\", \"node\": 51, \"detail\": \"\", \"message\": \"127.0.0.1:18751 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: data prefix request timed out or lost its reply\", \"SQLSTATE\": \"P0001\", \"group_id\": 102013, \"operation\": \"move:4:0:49:51\", \"invitation\": \"72ba70df-7ab8-4a56-93ec-1a15096167f0\"}",
+        "hint": "Retain source and target. Restore connectivity or the diagnosed prerequisite, then repeat the same move endpoints. Do not initialize a new copy or delete data after a timeout."
+      },
+      "seconds": 47.207393646240234
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.prepare_replica_move(%s,%s,%s,%s,%s)",
+      "args": [
+        "102013",
+        "127.0.0.1",
+        18749,
+        "127.0.0.1",
+        18751
+      ],
+      "at": 1793751138.1365921,
+      "error": {
+        "code": "55000",
+        "message": "replica preparation storage is pending or its outcome is unknown",
+        "detail": "{\"hint\": \"\", \"node\": 51, \"detail\": \"\", \"message\": \"127.0.0.1:18751 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: data prefix request timed out or lost its reply\", \"SQLSTATE\": \"P0001\", \"group_id\": 102013, \"operation\": \"move:4:0:49:51\", \"invitation\": \"72ba70df-7ab8-4a56-93ec-1a15096167f0\"}",
+        "hint": "Retain source and target. Restore connectivity or the diagnosed prerequisite, then repeat the same move endpoints. Do not initialize a new copy or delete data after a timeout."
+      },
+      "seconds": 22.61097502708435
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.prepare_replica_move(%s,%s,%s,%s,%s)",
+      "args": [
+        "102013",
+        "127.0.0.1",
+        18749,
+        "127.0.0.1",
+        18751
+      ],
+      "at": 1793751165.8953526,
+      "error": {
+        "code": "55000",
+        "message": "replica preparation storage is pending or its outcome is unknown",
+        "detail": "{\"hint\": \"\", \"node\": 51, \"detail\": \"\", \"message\": \"127.0.0.1:18751 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: data prefix request timed out or lost its reply\", \"SQLSTATE\": \"P0001\", \"group_id\": 102013, \"operation\": \"move:4:0:49:51\", \"invitation\": \"72ba70df-7ab8-4a56-93ec-1a15096167f0\"}",
+        "hint": "Retain source and target. Restore connectivity or the diagnosed prerequisite, then repeat the same move endpoints. Do not initialize a new copy or delete data after a timeout."
+      },
+      "seconds": 22.30232286453247
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.prepare_replica_move(%s,%s,%s,%s,%s)",
+      "args": [
+        "102013",
+        "127.0.0.1",
+        18749,
+        "127.0.0.1",
+        18751
+      ],
+      "at": 1793751193.3821516,
+      "error": {
+        "code": "55000",
+        "message": "replica preparation storage is pending or its outcome is unknown",
+        "detail": "{\"hint\": \"\", \"node\": 51, \"detail\": \"\", \"message\": \"127.0.0.1:18751 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: data prefix request timed out or lost its reply\", \"SQLSTATE\": \"P0001\", \"group_id\": 102013, \"operation\": \"move:4:0:49:51\", \"invitation\": \"72ba70df-7ab8-4a56-93ec-1a15096167f0\"}",
+        "hint": "Retain source and target. Restore connectivity or the diagnosed prerequisite, then repeat the same move endpoints. Do not initialize a new copy or delete data after a timeout."
+      },
+      "seconds": 19.2875235080719
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.prepare_replica_move(%s,%s,%s,%s,%s)",
+      "args": [
+        "102013",
+        "127.0.0.1",
+        18749,
+        "127.0.0.1",
+        18751
+      ],
+      "at": 1793751217.7193465,
+      "error": {
+        "code": "55000",
+        "message": "replica preparation storage is pending or its outcome is unknown",
+        "detail": "{\"hint\": \"\", \"node\": 51, \"detail\": \"\", \"message\": \"127.0.0.1:18751 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: data prefix request timed out or lost its reply\", \"SQLSTATE\": \"P0001\", \"group_id\": 102013, \"operation\": \"move:4:0:49:51\", \"invitation\": \"72ba70df-7ab8-4a56-93ec-1a15096167f0\"}",
+        "hint": "Retain source and target. Restore connectivity or the diagnosed prerequisite, then repeat the same move endpoints. Do not initialize a new copy or delete data after a timeout."
+      },
+      "seconds": 28.425776958465576
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.prepare_replica_move(%s,%s,%s,%s,%s)",
+      "args": [
+        "102013",
+        "127.0.0.1",
+        18749,
+        "127.0.0.1",
+        18751
+      ],
+      "at": 1793751251.151874,
+      "error": {
+        "code": "55000",
+        "message": "replica preparation storage is pending or its outcome is unknown",
+        "detail": "{\"hint\": \"\", \"node\": 51, \"detail\": \"\", \"message\": \"127.0.0.1:18751 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: data prefix request timed out or lost its reply\", \"SQLSTATE\": \"P0001\", \"group_id\": 102013, \"operation\": \"move:4:0:49:51\", \"invitation\": \"72ba70df-7ab8-4a56-93ec-1a15096167f0\"}",
+        "hint": "Retain source and target. Restore connectivity or the diagnosed prerequisite, then repeat the same move endpoints. Do not initialize a new copy or delete data after a timeout."
+      },
+      "seconds": 20.084505558013916
+    }
+  ],
+  "restarts": [],
+  "target_before": [],
+  "route": [
+    [
+      3
+    ]
+  ],
+  "business_before": [
+    [
+      1160001,
+      256,
+      "574dad855b32bfa22524df8afdc57097"
+    ]
+  ],
+  "error": "AssertionError('product preparation did not converge; original requests and copies retained')"
+}

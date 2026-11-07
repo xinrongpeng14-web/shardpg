@@ -1,0 +1,39 @@
+{
+  "scope": "Private build for scoped autonomous DTX polling and complete response boundary. No install or running library mutation.",
+  "steps": [
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-raft-src-r242-scoped-control",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 1.9705522870644927
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-partdist-src-r242-scoped-control",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 21.716137578710914
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [],
+    "pg-partdist-src": [
+      "src/dtx/dtx_coordinator.c",
+      "sql/dtx_scoped_poll.sql",
+      "sql/pg_partdist--1.0.sql",
+      "sql/first_shard_coordinator.sql"
+    ]
+  },
+  "passed": true
+}

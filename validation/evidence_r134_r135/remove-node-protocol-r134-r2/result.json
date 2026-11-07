@@ -1,0 +1,729 @@
+{
+  "scope": "Exercise the real guarded node-removal implementation after both business\nreplicas have moved and been cleaned. The public CLI validation flag stays\nclosed during this protocol acceptance; no runtime safety check is replaced.\nThis is not a claim that the CLI's first removal has already been accepted.\nOnly the explicitly marked disposable fixture is eligible.\n",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.remove_node_check('127.0.0.1',18749)",
+      "args": [],
+      "at": 1793778977.4333289,
+      "result": [
+        [
+          "unique_endpoint",
+          true,
+          "1 matching node_map entries; an absent endpoint requires its original completed removal record"
+        ],
+        [
+          "target",
+          true,
+          "node 49 at 127.0.0.1:18749; only workers may be removed"
+        ],
+        [
+          "citus_registration",
+          true,
+          "1 matching Citus registrations; absence requires an original removal intent"
+        ],
+        [
+          "registered_shards",
+          true,
+          "0 routes still name this node; finish their original replica moves"
+        ],
+        [
+          "citus_placements",
+          true,
+          "0 Citus placements still name this node"
+        ],
+        [
+          "unfinished_scale_operations",
+          true,
+          "0 other unfinished scale requests; resume their original keys through cleanup"
+        ],
+        [
+          "target_local_replicas",
+          true,
+          "{\"idle\": true, \"repair\": \"Resume original migration/cleanup requests, resolve pending transactions, and retain retired history. Do not delete files or manufacture receipts.\", \"node_id\": 49, \"blockers\": [], \"history_retained\": true}"
+        ],
+        [
+          "target_physical_shard_tables",
+          true,
+          "Actual local shard relation inventory is included in target_local_replicas; unknown inventory blocks removal"
+        ],
+        [
+          "target_parwal_directories",
+          true,
+          "ParWAL history is retained only with matching retired incarnation, absent storage and committed cleanup receipt; never delete directories to pass"
+        ],
+        [
+          "target_data_hardstate",
+          true,
+          "Retained data RDL/hardstate requires the original cleanup receipt; live groups or unexplained history block removal"
+        ],
+        [
+          "node_1_raft_groups",
+          true,
+          "{\"routes\": 0, \"pending\": 0, \"identity\": {\"state\": \"active\", \"genesis\": [{\"node_id\": 1, \"incarnation\": \"97a2875b-65ef-4c91-818c-7cb424031bb8\", \"system_identifier\": \"7703647012090128673\"}, {\"node_id\": 2, \"incarnation\": \"e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be\", \"system_identifier\": \"7703647070037064057\"}, {\"node_id\": 3, \"incarnation\": \"81af8b53-2507-4cdb-b39c-78c49b1f2e36\", \"system_identifier\": \"7703647113010010516\"}], \"node_id\": 1, \"incarnation\": \"97a2875b-65ef-4c91-818c-7cb424031bb8\", \"cluster_uuid\": \"1dd4d518-2667-43e5-848c-a9fed74262ae\", \"system_identifier\": \"7703647012090128673\"}, \"prepared\": 0, \"placements\": 0, \"data_groups\": [], \"coordinator_pending\": 0, \"membership_blockers\": []}"
+        ],
+        [
+          "node_1_transactions",
+          true,
+          "prepared=0 pending=0 coordinator registrations=0; resolve through their VACU decisions before removal"
+        ],
+        [
+          "node_2_raft_groups",
+          true,
+          "{\"routes\": 0, \"pending\": 0, \"identity\": {\"state\": \"active\", \"genesis\": [{\"node_id\": 1, \"incarnation\": \"97a2875b-65ef-4c91-818c-7cb424031bb8\", \"system_identifier\": \"7703647012090128673\"}, {\"node_id\": 2, \"incarnation\": \"e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be\", \"system_identifier\": \"7703647070037064057\"}, {\"node_id\": 3, \"incarnation\": \"81af8b53-2507-4cdb-b39c-78c49b1f2e36\", \"system_identifier\": \"7703647113010010516\"}], \"node_id\": 2, \"incarnation\": \"e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be\", \"cluster_uuid\": \"1dd4d518-2667-43e5-848c-a9fed74262ae\", \"system_identifier\": \"7703647070037064057\"}, \"prepared\": 0, \"placements\": 0, \"data_groups\": [{\"group_id\": 102010, \"config_index\": 0}, {\"group_id\": 102012, \"locally_retired\": true}], \"coordinator_pending\": 0, \"membership_blockers\": []}"
+        ],
+        [
+          "node_2_transactions",
+          true,
+          "prepared=0 pending=0 coordinator registrations=0; resolve through their VACU decisions before removal"
+        ],
+        [
+          "node_3_raft_groups",
+          true,
+          "{\"routes\": 0, \"pending\": 0, \"identity\": {\"state\": \"active\", \"genesis\": [{\"node_id\": 1, \"incarnation\": \"97a2875b-65ef-4c91-818c-7cb424031bb8\", \"system_identifier\": \"7703647012090128673\"}, {\"node_id\": 2, \"incarnation\": \"e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be\", \"system_identifier\": \"7703647070037064057\"}, {\"node_id\": 3, \"incarnation\": \"81af8b53-2507-4cdb-b39c-78c49b1f2e36\", \"system_identifier\": \"7703647113010010516\"}], \"node_id\": 3, \"incarnation\": \"81af8b53-2507-4cdb-b39c-78c49b1f2e36\", \"cluster_uuid\": \"1dd4d518-2667-43e5-848c-a9fed74262ae\", \"system_identifier\": \"7703647113010010516\"}, \"prepared\": 0, \"placements\": 0, \"data_groups\": [{\"group_id\": 102011, \"config_index\": 0}, {\"group_id\": 102012, \"config_index\": 740}, {\"group_id\": 102013, \"config_index\": 931}], \"coordinator_pending\": 0, \"membership_blockers\": []}"
+        ],
+        [
+          "node_3_transactions",
+          true,
+          "prepared=0 pending=0 coordinator registrations=0; resolve through their VACU decisions before removal"
+        ],
+        [
+          "node_49_raft_groups",
+          true,
+          "{\"routes\": 0, \"pending\": 0, \"identity\": {\"state\": \"active\", \"genesis\": [{\"node_id\": 1, \"incarnation\": \"97a2875b-65ef-4c91-818c-7cb424031bb8\", \"system_identifier\": \"7703647012090128673\"}, {\"node_id\": 2, \"incarnation\": \"e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be\", \"system_identifier\": \"7703647070037064057\"}, {\"node_id\": 3, \"incarnation\": \"81af8b53-2507-4cdb-b39c-78c49b1f2e36\", \"system_identifier\": \"7703647113010010516\"}], \"node_id\": 49, \"incarnation\": \"41a9f045-2f7e-4ab4-82a6-4d7bf48689ef\", \"cluster_uuid\": \"1dd4d518-2667-43e5-848c-a9fed74262ae\", \"system_identifier\": \"7703663248650136432\"}, \"prepared\": 0, \"placements\": 0, \"data_groups\": [], \"coordinator_pending\": 0, \"membership_blockers\": []}"
+        ],
+        [
+          "node_49_transactions",
+          true,
+          "prepared=0 pending=0 coordinator registrations=0; resolve through their VACU decisions before removal"
+        ],
+        [
+          "node_51_raft_groups",
+          true,
+          "{\"routes\": 0, \"pending\": 0, \"identity\": {\"state\": \"active\", \"genesis\": [{\"node_id\": 1, \"incarnation\": \"97a2875b-65ef-4c91-818c-7cb424031bb8\", \"system_identifier\": \"7703647012090128673\"}, {\"node_id\": 2, \"incarnation\": \"e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be\", \"system_identifier\": \"7703647070037064057\"}, {\"node_id\": 3, \"incarnation\": \"81af8b53-2507-4cdb-b39c-78c49b1f2e36\", \"system_identifier\": \"7703647113010010516\"}], \"node_id\": 51, \"incarnation\": \"39aae49a-dd9e-481b-8102-b5184bac7823\", \"cluster_uuid\": \"1dd4d518-2667-43e5-848c-a9fed74262ae\", \"system_identifier\": \"7703775174982876909\"}, \"prepared\": 0, \"placements\": 0, \"data_groups\": [{\"group_id\": 102012, \"config_index\": 740}, {\"group_id\": 102013, \"config_index\": 931}], \"coordinator_pending\": 0, \"membership_blockers\": []}"
+        ],
+        [
+          "node_51_transactions",
+          true,
+          "prepared=0 pending=0 coordinator registrations=0; resolve through their VACU decisions before removal"
+        ],
+        [
+          "control_group_removal_supported",
+          false,
+          "real node seal, identity retirement and end-to-end removal acceptance is still pending; preserve the drained node and original history"
+        ]
+      ],
+      "seconds": 12.82430624961853
+    },
+    {
+      "node": 1,
+      "sql": "SELECT node_id,hostname,port,status FROM partdist.node_map ORDER BY node_id",
+      "args": [],
+      "at": 1793778990.2587738,
+      "result": [
+        [
+          1,
+          "127.0.0.1",
+          18732,
+          "active"
+        ],
+        [
+          2,
+          "127.0.0.1",
+          18733,
+          "active"
+        ],
+        [
+          3,
+          "127.0.0.1",
+          18734,
+          "active"
+        ],
+        [
+          49,
+          "127.0.0.1",
+          18749,
+          "active"
+        ],
+        [
+          51,
+          "127.0.0.1",
+          18751,
+          "active"
+        ]
+      ],
+      "seconds": 0.7019238471984863
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.pg_raft_registered_node_identity(49)",
+      "args": [],
+      "at": 1793778990.9648492,
+      "result": [
+        [
+          {
+            "port": 18749,
+            "state": "active",
+            "node_id": 49,
+            "hostname": "127.0.0.1",
+            "last_term": 37,
+            "last_index": 70,
+            "incarnation": "41a9f045-2f7e-4ab4-82a6-4d7bf48689ef",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703663248650136432",
+            "ledger_commit_index": 145
+          }
+        ]
+      ],
+      "seconds": 0.5502490997314453
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.pg_raft_membership_status(0)",
+      "args": [],
+      "at": 1793778991.5175734,
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 0,
+            "learners": [],
+            "generation": 1,
+            "local_node": 1,
+            "config_term": 324,
+            "leader_node": 1,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 539,
+            "current_term": 343,
+            "last_applied": 669,
+            "last_log_index": 669,
+            "committed_voters": [
+              1,
+              2,
+              3,
+              49,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              1,
+              2,
+              3,
+              49,
+              51
+            ],
+            "journal_commit_index": 669,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 324,
+            "membership_change_supported": true,
+            "configuration_snapshot_index": 539
+          }
+        ]
+      ],
+      "seconds": 1.4740197658538818
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.node_retirement_storage_status()",
+      "args": [],
+      "at": 1793778992.9936562,
+      "result": [
+        [
+          {
+            "idle": true,
+            "repair": "Resume original migration/cleanup requests, resolve pending transactions, and retain retired history. Do not delete files or manufacture receipts.",
+            "node_id": 49,
+            "blockers": [],
+            "history_retained": true
+          }
+        ]
+      ],
+      "seconds": 1.7389552593231201
+    },
+    {
+      "node": 49,
+      "sql": "SELECT to_jsonb(r) FROM partdist.replica_cleanup_receipt r ORDER BY group_id",
+      "args": [],
+      "at": 1793778996.1901448,
+      "result": [
+        [
+          {
+            "evidence": {
+              "group_id": 102012,
+              "generation": 102013,
+              "source_node": 49,
+              "target_node": 51,
+              "config_index": 740,
+              "operation_key": "move:4:-2147483648:49:51",
+              "removal_index": 740,
+              "removal_request": "2f767c7f-a26b-4211-9523-081e5cdec07b",
+              "target_identity": {
+                "port": 18751,
+                "state": "active",
+                "node_id": 51,
+                "hostname": "127.0.0.1",
+                "last_term": 37,
+                "last_index": 69,
+                "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "system_identifier": "7703775174982876909",
+                "ledger_commit_index": 145
+              },
+              "target_physical_plsn": 636,
+              "verified_commit_index": 745
+            },
+            "group_id": 102012,
+            "local_oid": "18138",
+            "cleaned_at": "2026-11-04T06:33:07.550182+00:00",
+            "relfilenode": "18138",
+            "operation_key": "move:4:-2147483648:49:51",
+            "removal_request": "2f767c7f-a26b-4211-9523-081e5cdec07b",
+            "local_incarnation": {
+              "state": "retired",
+              "status": "present",
+              "node_id": 49,
+              "group_id": 102012,
+              "sequence": 6,
+              "request_id": "2f767c7f-a26b-4211-9523-081e5cdec07b",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "group_generation": 102013,
+              "local_incarnation": 1,
+              "system_identifier": "7703663248650136432",
+              "authorization_term": 89,
+              "authorization_index": 740,
+              "authorization_group_id": 102012
+            }
+          }
+        ],
+        [
+          {
+            "evidence": {
+              "group_id": 102013,
+              "generation": 102014,
+              "source_node": 49,
+              "target_node": 51,
+              "config_index": 931,
+              "operation_key": "move:4:0:49:51",
+              "removal_index": 931,
+              "removal_request": "d3eebdf9-ffbf-4be4-95ec-2365dc2a9b76",
+              "target_identity": {
+                "port": 18751,
+                "state": "active",
+                "node_id": 51,
+                "hostname": "127.0.0.1",
+                "last_term": 37,
+                "last_index": 69,
+                "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "system_identifier": "7703775174982876909",
+                "ledger_commit_index": 145
+              },
+              "target_physical_plsn": 710,
+              "verified_commit_index": 944
+            },
+            "group_id": 102013,
+            "local_oid": "18187",
+            "cleaned_at": "2026-11-04T04:49:01.974764+00:00",
+            "relfilenode": "18187",
+            "operation_key": "move:4:0:49:51",
+            "removal_request": "d3eebdf9-ffbf-4be4-95ec-2365dc2a9b76",
+            "local_incarnation": {
+              "state": "retired",
+              "status": "present",
+              "node_id": 49,
+              "group_id": 102013,
+              "sequence": 5,
+              "request_id": "d3eebdf9-ffbf-4be4-95ec-2365dc2a9b76",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "group_generation": 102014,
+              "local_incarnation": 1,
+              "system_identifier": "7703663248650136432",
+              "authorization_term": 81,
+              "authorization_index": 931,
+              "authorization_group_id": 102013
+            }
+          }
+        ]
+      ],
+      "seconds": 0.5928924083709717
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_node_identity_status()",
+      "args": [],
+      "at": 1793778996.979616,
+      "result": [
+        [
+          {
+            "state": "active",
+            "genesis": [
+              {
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "system_identifier": "7703647012090128673"
+              },
+              {
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "system_identifier": "7703647070037064057"
+              },
+              {
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "system_identifier": "7703647113010010516"
+              }
+            ],
+            "node_id": 3,
+            "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703647113010010516"
+          }
+        ]
+      ],
+      "seconds": 0.494457483291626
+    },
+    {
+      "node": 49,
+      "connection": "pre-removal-authenticated-peer",
+      "sql": "SELECT partdist.pg_raft_peer_hello_v2(%s,%s,3,49,%s,%s,%s)",
+      "at": 1793778998.2173886,
+      "result": [
+        [
+          "49:7703663248650136432:41a9f045-2f7e-4ab4-82a6-4d7bf48689ef"
+        ]
+      ],
+      "seconds": 0.5523018836975098
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.remove_node('127.0.0.1',18749)",
+      "args": [],
+      "at": 1793778998.779713,
+      "error": {
+        "code": "P0001",
+        "message": "node removal stopped at local_retirement: 127.0.0.1:18749 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: local node retirement requires its applied stable control FINAL removal",
+        "detail": "{\"cause\": \"\", \"phase\": \"local_retirement\", \"endpoint\": \"127.0.0.1:18749\", \"request_id\": \"fde12bf8-73f9-45a2-baed-fc8f26912ddc\", \"operation_key\": \"remove:1dd4d518-2667-43e5-848c-a9fed74262ae:49:41a9f045-2f7e-4ab4-82a6-4d7bf48689ef\", \"remote_outcome_may_be_committed\": true}",
+        "hint": "Preserve the node, original operation and all history. Restore the reported prerequisite and retry the identical endpoint; do not remove Citus entries or files manually."
+      },
+      "seconds": 54.99934959411621
+    }
+  ],
+  "restarts": [],
+  "precheck": [
+    [
+      "unique_endpoint",
+      true,
+      "1 matching node_map entries; an absent endpoint requires its original completed removal record"
+    ],
+    [
+      "target",
+      true,
+      "node 49 at 127.0.0.1:18749; only workers may be removed"
+    ],
+    [
+      "citus_registration",
+      true,
+      "1 matching Citus registrations; absence requires an original removal intent"
+    ],
+    [
+      "registered_shards",
+      true,
+      "0 routes still name this node; finish their original replica moves"
+    ],
+    [
+      "citus_placements",
+      true,
+      "0 Citus placements still name this node"
+    ],
+    [
+      "unfinished_scale_operations",
+      true,
+      "0 other unfinished scale requests; resume their original keys through cleanup"
+    ],
+    [
+      "target_local_replicas",
+      true,
+      "{\"idle\": true, \"repair\": \"Resume original migration/cleanup requests, resolve pending transactions, and retain retired history. Do not delete files or manufacture receipts.\", \"node_id\": 49, \"blockers\": [], \"history_retained\": true}"
+    ],
+    [
+      "target_physical_shard_tables",
+      true,
+      "Actual local shard relation inventory is included in target_local_replicas; unknown inventory blocks removal"
+    ],
+    [
+      "target_parwal_directories",
+      true,
+      "ParWAL history is retained only with matching retired incarnation, absent storage and committed cleanup receipt; never delete directories to pass"
+    ],
+    [
+      "target_data_hardstate",
+      true,
+      "Retained data RDL/hardstate requires the original cleanup receipt; live groups or unexplained history block removal"
+    ],
+    [
+      "node_1_raft_groups",
+      true,
+      "{\"routes\": 0, \"pending\": 0, \"identity\": {\"state\": \"active\", \"genesis\": [{\"node_id\": 1, \"incarnation\": \"97a2875b-65ef-4c91-818c-7cb424031bb8\", \"system_identifier\": \"7703647012090128673\"}, {\"node_id\": 2, \"incarnation\": \"e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be\", \"system_identifier\": \"7703647070037064057\"}, {\"node_id\": 3, \"incarnation\": \"81af8b53-2507-4cdb-b39c-78c49b1f2e36\", \"system_identifier\": \"7703647113010010516\"}], \"node_id\": 1, \"incarnation\": \"97a2875b-65ef-4c91-818c-7cb424031bb8\", \"cluster_uuid\": \"1dd4d518-2667-43e5-848c-a9fed74262ae\", \"system_identifier\": \"7703647012090128673\"}, \"prepared\": 0, \"placements\": 0, \"data_groups\": [], \"coordinator_pending\": 0, \"membership_blockers\": []}"
+    ],
+    [
+      "node_1_transactions",
+      true,
+      "prepared=0 pending=0 coordinator registrations=0; resolve through their VACU decisions before removal"
+    ],
+    [
+      "node_2_raft_groups",
+      true,
+      "{\"routes\": 0, \"pending\": 0, \"identity\": {\"state\": \"active\", \"genesis\": [{\"node_id\": 1, \"incarnation\": \"97a2875b-65ef-4c91-818c-7cb424031bb8\", \"system_identifier\": \"7703647012090128673\"}, {\"node_id\": 2, \"incarnation\": \"e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be\", \"system_identifier\": \"7703647070037064057\"}, {\"node_id\": 3, \"incarnation\": \"81af8b53-2507-4cdb-b39c-78c49b1f2e36\", \"system_identifier\": \"7703647113010010516\"}], \"node_id\": 2, \"incarnation\": \"e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be\", \"cluster_uuid\": \"1dd4d518-2667-43e5-848c-a9fed74262ae\", \"system_identifier\": \"7703647070037064057\"}, \"prepared\": 0, \"placements\": 0, \"data_groups\": [{\"group_id\": 102010, \"config_index\": 0}, {\"group_id\": 102012, \"locally_retired\": true}], \"coordinator_pending\": 0, \"membership_blockers\": []}"
+    ],
+    [
+      "node_2_transactions",
+      true,
+      "prepared=0 pending=0 coordinator registrations=0; resolve through their VACU decisions before removal"
+    ],
+    [
+      "node_3_raft_groups",
+      true,
+      "{\"routes\": 0, \"pending\": 0, \"identity\": {\"state\": \"active\", \"genesis\": [{\"node_id\": 1, \"incarnation\": \"97a2875b-65ef-4c91-818c-7cb424031bb8\", \"system_identifier\": \"7703647012090128673\"}, {\"node_id\": 2, \"incarnation\": \"e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be\", \"system_identifier\": \"7703647070037064057\"}, {\"node_id\": 3, \"incarnation\": \"81af8b53-2507-4cdb-b39c-78c49b1f2e36\", \"system_identifier\": \"7703647113010010516\"}], \"node_id\": 3, \"incarnation\": \"81af8b53-2507-4cdb-b39c-78c49b1f2e36\", \"cluster_uuid\": \"1dd4d518-2667-43e5-848c-a9fed74262ae\", \"system_identifier\": \"7703647113010010516\"}, \"prepared\": 0, \"placements\": 0, \"data_groups\": [{\"group_id\": 102011, \"config_index\": 0}, {\"group_id\": 102012, \"config_index\": 740}, {\"group_id\": 102013, \"config_index\": 931}], \"coordinator_pending\": 0, \"membership_blockers\": []}"
+    ],
+    [
+      "node_3_transactions",
+      true,
+      "prepared=0 pending=0 coordinator registrations=0; resolve through their VACU decisions before removal"
+    ],
+    [
+      "node_49_raft_groups",
+      true,
+      "{\"routes\": 0, \"pending\": 0, \"identity\": {\"state\": \"active\", \"genesis\": [{\"node_id\": 1, \"incarnation\": \"97a2875b-65ef-4c91-818c-7cb424031bb8\", \"system_identifier\": \"7703647012090128673\"}, {\"node_id\": 2, \"incarnation\": \"e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be\", \"system_identifier\": \"7703647070037064057\"}, {\"node_id\": 3, \"incarnation\": \"81af8b53-2507-4cdb-b39c-78c49b1f2e36\", \"system_identifier\": \"7703647113010010516\"}], \"node_id\": 49, \"incarnation\": \"41a9f045-2f7e-4ab4-82a6-4d7bf48689ef\", \"cluster_uuid\": \"1dd4d518-2667-43e5-848c-a9fed74262ae\", \"system_identifier\": \"7703663248650136432\"}, \"prepared\": 0, \"placements\": 0, \"data_groups\": [], \"coordinator_pending\": 0, \"membership_blockers\": []}"
+    ],
+    [
+      "node_49_transactions",
+      true,
+      "prepared=0 pending=0 coordinator registrations=0; resolve through their VACU decisions before removal"
+    ],
+    [
+      "node_51_raft_groups",
+      true,
+      "{\"routes\": 0, \"pending\": 0, \"identity\": {\"state\": \"active\", \"genesis\": [{\"node_id\": 1, \"incarnation\": \"97a2875b-65ef-4c91-818c-7cb424031bb8\", \"system_identifier\": \"7703647012090128673\"}, {\"node_id\": 2, \"incarnation\": \"e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be\", \"system_identifier\": \"7703647070037064057\"}, {\"node_id\": 3, \"incarnation\": \"81af8b53-2507-4cdb-b39c-78c49b1f2e36\", \"system_identifier\": \"7703647113010010516\"}], \"node_id\": 51, \"incarnation\": \"39aae49a-dd9e-481b-8102-b5184bac7823\", \"cluster_uuid\": \"1dd4d518-2667-43e5-848c-a9fed74262ae\", \"system_identifier\": \"7703775174982876909\"}, \"prepared\": 0, \"placements\": 0, \"data_groups\": [{\"group_id\": 102012, \"config_index\": 740}, {\"group_id\": 102013, \"config_index\": 931}], \"coordinator_pending\": 0, \"membership_blockers\": []}"
+    ],
+    [
+      "node_51_transactions",
+      true,
+      "prepared=0 pending=0 coordinator registrations=0; resolve through their VACU decisions before removal"
+    ],
+    [
+      "control_group_removal_supported",
+      false,
+      "real node seal, identity retirement and end-to-end removal acceptance is still pending; preserve the drained node and original history"
+    ]
+  ],
+  "registered_nodes": [
+    [
+      1,
+      "127.0.0.1",
+      18732,
+      "active"
+    ],
+    [
+      2,
+      "127.0.0.1",
+      18733,
+      "active"
+    ],
+    [
+      3,
+      "127.0.0.1",
+      18734,
+      "active"
+    ],
+    [
+      49,
+      "127.0.0.1",
+      18749,
+      "active"
+    ],
+    [
+      51,
+      "127.0.0.1",
+      18751,
+      "active"
+    ]
+  ],
+  "registered_before": {
+    "port": 18749,
+    "state": "active",
+    "node_id": 49,
+    "hostname": "127.0.0.1",
+    "last_term": 37,
+    "last_index": 70,
+    "incarnation": "41a9f045-2f7e-4ab4-82a6-4d7bf48689ef",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "system_identifier": "7703663248650136432",
+    "ledger_commit_index": 145
+  },
+  "control_before": {
+    "role": "leader",
+    "phase": "stable",
+    "source": "durable_config_journal",
+    "group_id": 0,
+    "learners": [],
+    "generation": 1,
+    "local_node": 1,
+    "config_term": 324,
+    "leader_node": 1,
+    "local_voter": true,
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "config_index": 539,
+    "current_term": 343,
+    "last_applied": 669,
+    "last_log_index": 669,
+    "committed_voters": [
+      1,
+      2,
+      3,
+      49,
+      51
+    ],
+    "effective_learners": [],
+    "committed_new_voters": [],
+    "effective_new_voters": [],
+    "effective_old_voters": [
+      1,
+      2,
+      3,
+      49,
+      51
+    ],
+    "journal_commit_index": 669,
+    "target_progress_available": false,
+    "configuration_snapshot_kind": "retained_prefix_checkpoint",
+    "configuration_snapshot_term": 324,
+    "membership_change_supported": true,
+    "configuration_snapshot_index": 539
+  },
+  "storage_before": {
+    "idle": true,
+    "repair": "Resume original migration/cleanup requests, resolve pending transactions, and retain retired history. Do not delete files or manufacture receipts.",
+    "node_id": 49,
+    "blockers": [],
+    "history_retained": true
+  },
+  "data_history": {
+    "pg_raft_learner_baseline.102012": "55086ed32d531f0966ab42d25c361a78e12c72f6646c8c7ee4c34021885d620f",
+    "pg_raft_durable_log.102012": "a670506a46b8c07bf52761280378ef7354ba227e4012868203e729c607891648",
+    "pg_raft_seen.102012": "aba51627d665ea2aeb0e12b86668527acec382a781fd1a4ddf179461a8c02ca5",
+    "pg_raft_learner_stage.102012": "0b0174cc19ed8c338e2e8a0c92c73eec1f26177cbc78876e2d2bd7a5f2f31617",
+    "pg_raft_hardstate.102012": "0c579d6381cba8f146a1144567ab47b58dae683f4bc9afd62d24d4f6a1c3e57c",
+    "pg_raft_durable_log.102013": "8541d545a6ef6650a5a44647cc88887558c4a2a061737288fb19ead1ee400b9f",
+    "pg_raft_learner_stage.102013": "ba87be2b2437e76d2bd8aef953b98927c11a91dc36d8d05db6c1f5694c694d02",
+    "pg_raft_learner_baseline.102013": "8153b4b5295f3cb8fdbd7cda798bf2966707708a4507fb174d6290816a048ab1",
+    "pg_raft_hardstate.102013": "0aee9a38bc91917ef9e658ec856606881100a926572e928e1fbda7465616a339",
+    "pg_raft_seen.102013": "d95913b5c41c5be15e8b1b8154053fc76ee1d21e27a4e66d43a379d8f70ad6e1"
+  },
+  "cleanup_receipts": [
+    [
+      {
+        "evidence": {
+          "group_id": 102012,
+          "generation": 102013,
+          "source_node": 49,
+          "target_node": 51,
+          "config_index": 740,
+          "operation_key": "move:4:-2147483648:49:51",
+          "removal_index": 740,
+          "removal_request": "2f767c7f-a26b-4211-9523-081e5cdec07b",
+          "target_identity": {
+            "port": 18751,
+            "state": "active",
+            "node_id": 51,
+            "hostname": "127.0.0.1",
+            "last_term": 37,
+            "last_index": 69,
+            "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703775174982876909",
+            "ledger_commit_index": 145
+          },
+          "target_physical_plsn": 636,
+          "verified_commit_index": 745
+        },
+        "group_id": 102012,
+        "local_oid": "18138",
+        "cleaned_at": "2026-11-04T06:33:07.550182+00:00",
+        "relfilenode": "18138",
+        "operation_key": "move:4:-2147483648:49:51",
+        "removal_request": "2f767c7f-a26b-4211-9523-081e5cdec07b",
+        "local_incarnation": {
+          "state": "retired",
+          "status": "present",
+          "node_id": 49,
+          "group_id": 102012,
+          "sequence": 6,
+          "request_id": "2f767c7f-a26b-4211-9523-081e5cdec07b",
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "group_generation": 102013,
+          "local_incarnation": 1,
+          "system_identifier": "7703663248650136432",
+          "authorization_term": 89,
+          "authorization_index": 740,
+          "authorization_group_id": 102012
+        }
+      }
+    ],
+    [
+      {
+        "evidence": {
+          "group_id": 102013,
+          "generation": 102014,
+          "source_node": 49,
+          "target_node": 51,
+          "config_index": 931,
+          "operation_key": "move:4:0:49:51",
+          "removal_index": 931,
+          "removal_request": "d3eebdf9-ffbf-4be4-95ec-2365dc2a9b76",
+          "target_identity": {
+            "port": 18751,
+            "state": "active",
+            "node_id": 51,
+            "hostname": "127.0.0.1",
+            "last_term": 37,
+            "last_index": 69,
+            "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703775174982876909",
+            "ledger_commit_index": 145
+          },
+          "target_physical_plsn": 710,
+          "verified_commit_index": 944
+        },
+        "group_id": 102013,
+        "local_oid": "18187",
+        "cleaned_at": "2026-11-04T04:49:01.974764+00:00",
+        "relfilenode": "18187",
+        "operation_key": "move:4:0:49:51",
+        "removal_request": "d3eebdf9-ffbf-4be4-95ec-2365dc2a9b76",
+        "local_incarnation": {
+          "state": "retired",
+          "status": "present",
+          "node_id": 49,
+          "group_id": 102013,
+          "sequence": 5,
+          "request_id": "d3eebdf9-ffbf-4be4-95ec-2365dc2a9b76",
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "group_generation": 102014,
+          "local_incarnation": 1,
+          "system_identifier": "7703663248650136432",
+          "authorization_term": 81,
+          "authorization_index": 931,
+          "authorization_group_id": 102013
+        }
+      }
+    ]
+  ],
+  "error": "RaiseException('node removal stopped at local_retirement: 127.0.0.1:18749 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: local node retirement requires its applied stable control FINAL removal\\nDETAIL:  {\"cause\": \"\", \"phase\": \"local_retirement\", \"endpoint\": \"127.0.0.1:18749\", \"request_id\": \"fde12bf8-73f9-45a2-baed-fc8f26912ddc\", \"operation_key\": \"remove:1dd4d518-2667-43e5-848c-a9fed74262ae:49:41a9f045-2f7e-4ab4-82a6-4d7bf48689ef\", \"remote_outcome_may_be_committed\": true}\\nHINT:  Preserve the node, original operation and all history. Restore the reported prerequisite and retry the identical endpoint; do not remove Citus entries or files manually.\\nCONTEXT:  PL/pgSQL function shardpg.remove_node(text,integer) line 133 at RAISE\\n')"
+}

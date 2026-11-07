@@ -1,0 +1,589 @@
+{
+  "scope": "Real two-shard VACU commit, update rollback and large external values after product activation. Not a migration/retirement acceptance test.",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793739869.7027607,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.19492483139038086
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793739870.6354015,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.0676412582397461
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793739870.9697106,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.17302203178405762
+    },
+    {
+      "node": 49,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793739871.9224458,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.031877756118774414
+    },
+    {
+      "node": 1,
+      "sql": "SELECT primary_node FROM partdist.partition_map WHERE partition_id=%s::oid",
+      "args": [
+        102012
+      ],
+      "at": 1793739872.395755,
+      "result": [
+        [
+          3
+        ]
+      ],
+      "seconds": 0.009998083114624023
+    },
+    {
+      "node": 1,
+      "sql": "SELECT primary_node FROM partdist.partition_map WHERE partition_id=%s::oid",
+      "args": [
+        102013
+      ],
+      "at": 1793739872.6714613,
+      "result": [
+        [
+          49
+        ]
+      ],
+      "seconds": 0.055815696716308594
+    },
+    {
+      "node": 1,
+      "sql": "SELECT primary_node FROM partdist.partition_map WHERE partition_id=%s::oid",
+      "args": [
+        102012
+      ],
+      "at": 1793739873.1782057,
+      "result": [
+        [
+          3
+        ]
+      ],
+      "seconds": 0.3013191223144531
+    },
+    {
+      "node": 1,
+      "sql": "SELECT primary_node FROM partdist.partition_map WHERE partition_id=%s::oid",
+      "args": [
+        102013
+      ],
+      "at": 1793739874.135173,
+      "result": [
+        [
+          49
+        ]
+      ],
+      "seconds": 0.0371708869934082
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793739874.486536,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: voting replica 49 is not physically ready",
+        "detail": "target has not durably acknowledged the exact committed data prefix",
+        "hint": "Preserve every replica. Restore connectivity and replay, then retry the verification."
+      },
+      "seconds": 8.188017845153809
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793739886.9811082,
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "state": "voting_replicas_verified",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [],
+            "generation": 102013,
+            "local_node": 3,
+            "config_term": 37,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 198,
+            "current_term": 61,
+            "last_applied": 282,
+            "physical_plsn": 208,
+            "last_log_index": 282,
+            "committed_voters": [
+              3,
+              49
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              49
+            ],
+            "journal_commit_index": 282,
+            "verified_commit_index": 282,
+            "source_cleanup_allowed": false,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 37,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 198
+          }
+        ]
+      ],
+      "seconds": 17.144803524017334
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.sync_replica_route(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793739904.4512706,
+      "result": [
+        [
+          "replica_route_verified",
+          {
+            "route": {
+              "config_term": 37,
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "config_index": 198,
+              "partition_id": 102012,
+              "primary_node": 3,
+              "primary_term": 61,
+              "secondary_nodes": [
+                49
+              ],
+              "config_generation": 102013
+            },
+            "control_index": 527,
+            "operation_key": "replica-config:102012:6816e8b95d14955046eb84a0b5643c90",
+            "source_cleanup_allowed": false
+          }
+        ]
+      ],
+      "seconds": 34.68849182128906
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793739939.9349499,
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "state": "voting_replicas_verified",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 49,
+            "config_term": 42,
+            "leader_node": 49,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 106,
+            "current_term": 67,
+            "last_applied": 563,
+            "physical_plsn": 354,
+            "last_log_index": 563,
+            "committed_voters": [
+              3,
+              49
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              49
+            ],
+            "journal_commit_index": 563,
+            "verified_commit_index": 563,
+            "source_cleanup_allowed": false,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 42,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 106
+          }
+        ]
+      ],
+      "seconds": 59.968161821365356
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.sync_replica_route(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793740000.2062504,
+      "result": [
+        [
+          "replica_route_verified",
+          {
+            "route": {
+              "config_term": 42,
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "config_index": 106,
+              "partition_id": 102013,
+              "primary_node": 49,
+              "primary_term": 67,
+              "secondary_nodes": [
+                3
+              ],
+              "config_generation": 102014
+            },
+            "control_index": 528,
+            "operation_key": "replica-config:102013:2bcf45c00edee2e2e1fff59683fee2fb",
+            "source_cleanup_allowed": false
+          }
+        ]
+      ],
+      "seconds": 80.01729774475098
+    },
+    {
+      "node": 1,
+      "sql": "SELECT i,get_shard_id_for_distribution_column('public.r29_witness_probe'::regclass,i::bigint) FROM generate_series(1010001,1010040) i",
+      "args": [],
+      "at": 1793740081.150121,
+      "result": [
+        [
+          1010001,
+          102013
+        ],
+        [
+          1010002,
+          102012
+        ],
+        [
+          1010003,
+          102012
+        ],
+        [
+          1010004,
+          102012
+        ],
+        [
+          1010005,
+          102012
+        ],
+        [
+          1010006,
+          102013
+        ],
+        [
+          1010007,
+          102013
+        ],
+        [
+          1010008,
+          102013
+        ],
+        [
+          1010009,
+          102013
+        ],
+        [
+          1010010,
+          102013
+        ],
+        [
+          1010011,
+          102013
+        ],
+        [
+          1010012,
+          102012
+        ],
+        [
+          1010013,
+          102013
+        ],
+        [
+          1010014,
+          102012
+        ],
+        [
+          1010015,
+          102013
+        ],
+        [
+          1010016,
+          102012
+        ],
+        [
+          1010017,
+          102012
+        ],
+        [
+          1010018,
+          102013
+        ],
+        [
+          1010019,
+          102013
+        ],
+        [
+          1010020,
+          102013
+        ],
+        [
+          1010021,
+          102013
+        ],
+        [
+          1010022,
+          102012
+        ],
+        [
+          1010023,
+          102012
+        ],
+        [
+          1010024,
+          102013
+        ],
+        [
+          1010025,
+          102013
+        ],
+        [
+          1010026,
+          102013
+        ],
+        [
+          1010027,
+          102012
+        ],
+        [
+          1010028,
+          102012
+        ],
+        [
+          1010029,
+          102012
+        ],
+        [
+          1010030,
+          102012
+        ],
+        [
+          1010031,
+          102013
+        ],
+        [
+          1010032,
+          102012
+        ],
+        [
+          1010033,
+          102012
+        ],
+        [
+          1010034,
+          102012
+        ],
+        [
+          1010035,
+          102012
+        ],
+        [
+          1010036,
+          102013
+        ],
+        [
+          1010037,
+          102013
+        ],
+        [
+          1010038,
+          102012
+        ],
+        [
+          1010039,
+          102013
+        ],
+        [
+          1010040,
+          102013
+        ]
+      ],
+      "seconds": 0.3135955333709717
+    },
+    {
+      "node": 1,
+      "sql": "SELECT count(*) FROM public.r29_witness_probe WHERE id=%s",
+      "args": [
+        1010002
+      ],
+      "at": 1793740081.9211018,
+      "error": {
+        "code": "08006",
+        "message": "DTX control request failed",
+        "detail": "ERROR:  participant prepare failed or timed out\nCONTEXT:  PL/pgSQL function dtx_coordinate(bigint) line 22 at RAISE\n",
+        "hint": null
+      },
+      "seconds": 20.47806668281555
+    }
+  ],
+  "vacu_before": {
+    "1": [
+      "on",
+      0
+    ],
+    "2": [
+      "on",
+      0
+    ],
+    "3": [
+      "on",
+      0
+    ],
+    "49": [
+      "on",
+      0
+    ]
+  },
+  "primary_before": {
+    "102012": 3,
+    "102013": 49
+  },
+  "primary_at_write": {
+    "102012": 3,
+    "102013": 49
+  },
+  "pre_write_proofs": {
+    "102012": {
+      "role": "leader",
+      "phase": "stable",
+      "state": "voting_replicas_verified",
+      "source": "durable_config_journal",
+      "group_id": 102012,
+      "learners": [],
+      "generation": 102013,
+      "local_node": 3,
+      "config_term": 37,
+      "leader_node": 3,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 198,
+      "current_term": 61,
+      "last_applied": 282,
+      "physical_plsn": 208,
+      "last_log_index": 282,
+      "committed_voters": [
+        3,
+        49
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3,
+        49
+      ],
+      "journal_commit_index": 282,
+      "verified_commit_index": 282,
+      "source_cleanup_allowed": false,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 37,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 198
+    },
+    "102013": {
+      "role": "leader",
+      "phase": "stable",
+      "state": "voting_replicas_verified",
+      "source": "durable_config_journal",
+      "group_id": 102013,
+      "learners": [],
+      "generation": 102014,
+      "local_node": 49,
+      "config_term": 42,
+      "leader_node": 49,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 106,
+      "current_term": 67,
+      "last_applied": 563,
+      "physical_plsn": 354,
+      "last_log_index": 563,
+      "committed_voters": [
+        3,
+        49
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3,
+        49
+      ],
+      "journal_commit_index": 563,
+      "verified_commit_index": 563,
+      "source_cleanup_allowed": false,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 42,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 106
+    }
+  },
+  "chosen": {
+    "102012": 1010002,
+    "102013": 1010001
+  },
+  "payload_checksums": {
+    "102012": "0f54ca04c2d84f3a74b9ef50967706f6",
+    "102013": "4e144441c735abd429ec1bdde80c2375"
+  },
+  "error": "ConnectionFailure('DTX control request failed\\nDETAIL:  ERROR:  participant prepare failed or timed out\\nCONTEXT:  PL/pgSQL function dtx_coordinate(bigint) line 22 at RAISE\\n\\n')"
+}

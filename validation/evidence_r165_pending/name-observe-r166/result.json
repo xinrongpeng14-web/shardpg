@@ -1,0 +1,47 @@
+{
+  "calls": [
+    {
+      "sql": "SELECT to_jsonb(x) FROM partdist.control_proposal_intent x WHERE operation_key='node-name:47:edge47'",
+      "at": 1793811601.492369,
+      "rows": [
+        [
+          {
+            "applied": false,
+            "payload": {
+              "port": 18747,
+              "status": "active",
+              "node_id": 47,
+              "hostname": "127.0.0.1",
+              "display_name": "edge47"
+            },
+            "evidence": {},
+            "created_at": "2026-11-04T16:40:36.75186+00:00",
+            "updated_at": "2026-11-04T16:40:36.75186+00:00",
+            "journal_index": null,
+            "operation_key": "node-name:47:edge47",
+            "operation_type": "OP_NODE_STATUS"
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT node_id,display_name,status FROM partdist.node_map WHERE node_id=47",
+      "at": 1793811601.5193498,
+      "rows": [
+        [
+          47,
+          "edge47",
+          "active"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT index,term,op_type,payload,committed FROM partdist.raft_log WHERE group_id=0 AND index>=775 ORDER BY index",
+      "at": 1793811601.5473802,
+      "error": {
+        "code": "42703",
+        "message": "column \"index\" does not exist"
+      }
+    }
+  ]
+}

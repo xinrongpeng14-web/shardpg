@@ -1,0 +1,528 @@
+{
+  "scope": "Read-only production verifier diagnosis for the retained native read-only branches. Verifiers sync existing bytes; no terminal is appended.",
+  "calls": [
+    {
+      "node": 51,
+      "label": "prepared",
+      "sql": "SELECT gid,transaction::text FROM pg_prepared_xacts ORDER BY gid",
+      "args": [],
+      "at": 1793828617.2435315,
+      "rows": [
+        [
+          "shardpg_fc_122881_102013_2",
+          "126554"
+        ],
+        [
+          "shardpg_fc_122882_102013_2",
+          "126567"
+        ]
+      ],
+      "seconds": 0.3199198246002197
+    },
+    {
+      "node": 51,
+      "label": "warning",
+      "sql": "SELECT partdist.shard_divergence(%s::oid)",
+      "args": [
+        18689
+      ],
+      "at": 1793828617.5640588,
+      "rows": [
+        [
+          "2026-11-04 21:29:28.556915+00|\u590d\u5236\u6302\u94a9\u5931\u8d25\uff1a\u672c\u4e8b\u52a1\u5df2\u4e2d\u6b62\uff0c\u4f46 leader \u4fa7\u7684\u7269\u7406\u622a\u65ad\u4e0d\u968f\u56de\u6eda\u64a4\u9500\uff0c\u526f\u672c\u53ef\u80fd\u5df2\u5206\u53c9\uff08\u00a713 \u7ea6\u675f 13\uff09"
+        ]
+      ],
+      "seconds": 0.1708822250366211
+    },
+    {
+      "node": 51,
+      "label": "records-122881",
+      "sql": "SELECT * FROM partdist.pg_raft_group_committed_writer_records(%s,0,partdist.pg_raft_group_committed_plsn(%s),%s) ORDER BY plsn",
+      "args": [
+        102012,
+        102012,
+        1407374883679834
+      ],
+      "at": 1793828617.7355814,
+      "rows": [
+        [
+          1119,
+          1,
+          8,
+          "01e00100000000007d8e01000000000000000000000000000000000000000000",
+          {
+            "gxid": 1407374883679834,
+            "info": 1,
+            "rmid": 1,
+            "flags": 8,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 1119
+          }
+        ],
+        [
+          1120,
+          16,
+          2,
+          "83ee36000000000000000000000000000000000004000000",
+          {
+            "gxid": 1407374883679834,
+            "info": 16,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 24,
+            "orig_lsn": "0/0",
+            "partition_lsn": 1120
+          }
+        ]
+      ],
+      "seconds": 1.5756690502166748
+    },
+    {
+      "node": 51,
+      "label": "verify-122881",
+      "sql": "SELECT partdist.native_branch_verdict_verified(%s::oid,%s,102013,%s,2,0)",
+      "args": [
+        18689,
+        122881,
+        1407374883679834
+      ],
+      "at": 1793828619.3119495,
+      "rows": [
+        [
+          false
+        ]
+      ],
+      "seconds": 8.012477159500122
+    },
+    {
+      "node": 51,
+      "label": "records-122882",
+      "sql": "SELECT * FROM partdist.pg_raft_group_committed_writer_records(%s,0,partdist.pg_raft_group_committed_plsn(%s),%s) ORDER BY plsn",
+      "args": [
+        102012,
+        102012,
+        1407374883679847
+      ],
+      "at": 1793828627.3320587,
+      "rows": [
+        [
+          1121,
+          1,
+          8,
+          "02e00100000000007d8e01000000000000000000000000000000000000000000",
+          {
+            "gxid": 1407374883679847,
+            "info": 1,
+            "rmid": 1,
+            "flags": 8,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 1121
+          }
+        ],
+        [
+          1122,
+          16,
+          2,
+          "84ee36000000000000000000000000000000000004000000",
+          {
+            "gxid": 1407374883679847,
+            "info": 16,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 24,
+            "orig_lsn": "0/0",
+            "partition_lsn": 1122
+          }
+        ],
+        [
+          1125,
+          32,
+          2,
+          "84ee36000000000000000000000000000000000004000000",
+          {
+            "gxid": 1407374883679847,
+            "info": 32,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 24,
+            "orig_lsn": "0/0",
+            "partition_lsn": 1125
+          }
+        ]
+      ],
+      "seconds": 6.473522186279297
+    },
+    {
+      "node": 51,
+      "label": "verify-122882",
+      "sql": "SELECT partdist.native_branch_verdict_verified(%s::oid,%s,102013,%s,2,0)",
+      "args": [
+        18689,
+        122882,
+        1407374883679847
+      ],
+      "at": 1793828633.8065293,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 4.468645334243774
+    },
+    {
+      "node": 47,
+      "label": "prepared",
+      "sql": "SELECT gid,transaction::text FROM pg_prepared_xacts ORDER BY gid",
+      "args": [],
+      "at": 1793828639.4974215,
+      "rows": [],
+      "seconds": 0.26206088066101074
+    },
+    {
+      "node": 47,
+      "label": "warning",
+      "sql": "SELECT partdist.shard_divergence(%s::oid)",
+      "args": [
+        27054
+      ],
+      "at": 1793828640.0061834,
+      "rows": [
+        [
+          "2026-11-04 21:34:39.508419+00|\u590d\u5236\u6302\u94a9\u5931\u8d25\uff1a\u672c\u4e8b\u52a1\u5df2\u4e2d\u6b62\uff0c\u4f46 leader \u4fa7\u7684\u7269\u7406\u622a\u65ad\u4e0d\u968f\u56de\u6eda\u64a4\u9500\uff0c\u526f\u672c\u53ef\u80fd\u5df2\u5206\u53c9\uff08\u00a713 \u7ea6\u675f 13\uff09"
+        ]
+      ],
+      "seconds": 0.07613921165466309
+    },
+    {
+      "node": 47,
+      "label": "records-122881",
+      "sql": "SELECT * FROM partdist.pg_raft_group_committed_writer_records(%s,0,partdist.pg_raft_group_committed_plsn(%s),%s) ORDER BY plsn",
+      "args": [
+        102013,
+        102013,
+        1970324837102873
+      ],
+      "at": 1793828640.2147667,
+      "rows": [
+        [
+          1137,
+          1,
+          8,
+          "01e00100000000007d8e01000000000000000000000000000000000000000000",
+          {
+            "gxid": 1970324837102873,
+            "info": 1,
+            "rmid": 1,
+            "flags": 8,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 1137
+          }
+        ],
+        [
+          1138,
+          16,
+          2,
+          "83ee36000000000000000000000000000000000004000000",
+          {
+            "gxid": 1970324837102873,
+            "info": 16,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 24,
+            "orig_lsn": "0/0",
+            "partition_lsn": 1138
+          }
+        ],
+        [
+          1146,
+          32,
+          2,
+          "83ee36000000000000000000000000000000000004000000",
+          {
+            "gxid": 1970324837102873,
+            "info": 32,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 24,
+            "orig_lsn": "0/0",
+            "partition_lsn": 1146
+          }
+        ]
+      ],
+      "seconds": 6.294949054718018
+    },
+    {
+      "node": 47,
+      "label": "verify-122881",
+      "sql": "SELECT partdist.native_branch_verdict_verified(%s::oid,%s,102013,%s,2,0)",
+      "args": [
+        27054,
+        122881,
+        1970324837102873
+      ],
+      "at": 1793828646.542869,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 5.715124607086182
+    },
+    {
+      "node": 47,
+      "label": "records-122882",
+      "sql": "SELECT * FROM partdist.pg_raft_group_committed_writer_records(%s,0,partdist.pg_raft_group_committed_plsn(%s),%s) ORDER BY plsn",
+      "args": [
+        102013,
+        102013,
+        1970324837102896
+      ],
+      "at": 1793828652.260515,
+      "rows": [
+        [
+          1141,
+          1,
+          8,
+          "02e00100000000007d8e01000000000000000000000000000000000000000000",
+          {
+            "gxid": 1970324837102896,
+            "info": 1,
+            "rmid": 1,
+            "flags": 8,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 1141
+          }
+        ],
+        [
+          1142,
+          16,
+          2,
+          "84ee36000000000000000000000000000000000004000000",
+          {
+            "gxid": 1970324837102896,
+            "info": 16,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 24,
+            "orig_lsn": "0/0",
+            "partition_lsn": 1142
+          }
+        ],
+        [
+          1147,
+          32,
+          2,
+          "84ee36000000000000000000000000000000000004000000",
+          {
+            "gxid": 1970324837102896,
+            "info": 32,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 24,
+            "orig_lsn": "0/0",
+            "partition_lsn": 1147
+          }
+        ]
+      ],
+      "seconds": 3.2542104721069336
+    },
+    {
+      "node": 47,
+      "label": "verify-122882",
+      "sql": "SELECT partdist.native_branch_verdict_verified(%s::oid,%s,102013,%s,2,0)",
+      "args": [
+        27054,
+        122882,
+        1970324837102896
+      ],
+      "at": 1793828655.516323,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 3.2773489952087402
+    },
+    {
+      "node": 3,
+      "label": "prepared",
+      "sql": "SELECT gid,transaction::text FROM pg_prepared_xacts ORDER BY gid",
+      "args": [],
+      "at": 1793828659.4745104,
+      "rows": [],
+      "seconds": 0.05466461181640625
+    },
+    {
+      "node": 3,
+      "label": "warning",
+      "sql": "SELECT partdist.shard_divergence(%s::oid)",
+      "args": [
+        26233
+      ],
+      "at": 1793828659.530748,
+      "rows": [
+        [
+          "2026-11-04 21:31:41.294442+00|\u590d\u5236\u6302\u94a9\u5931\u8d25\uff1a\u672c\u4e8b\u52a1\u5df2\u4e2d\u6b62\uff0c\u4f46 leader \u4fa7\u7684\u7269\u7406\u622a\u65ad\u4e0d\u968f\u56de\u6eda\u64a4\u9500\uff0c\u526f\u672c\u53ef\u80fd\u5df2\u5206\u53c9\uff08\u00a713 \u7ea6\u675f 13\uff09"
+        ]
+      ],
+      "seconds": 0.020862579345703125
+    },
+    {
+      "node": 3,
+      "label": "records-122881",
+      "sql": "SELECT * FROM partdist.pg_raft_group_committed_writer_records(%s,0,partdist.pg_raft_group_committed_plsn(%s),%s) ORDER BY plsn",
+      "args": [
+        102013,
+        102013,
+        1970324837102873
+      ],
+      "at": 1793828659.569627,
+      "rows": [
+        [
+          1137,
+          1,
+          8,
+          "01e00100000000007d8e01000000000000000000000000000000000000000000",
+          {
+            "gxid": 1970324837102873,
+            "info": 1,
+            "rmid": 1,
+            "flags": 8,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 1137
+          }
+        ],
+        [
+          1138,
+          16,
+          2,
+          "83ee36000000000000000000000000000000000004000000",
+          {
+            "gxid": 1970324837102873,
+            "info": 16,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 24,
+            "orig_lsn": "0/0",
+            "partition_lsn": 1138
+          }
+        ],
+        [
+          1146,
+          32,
+          2,
+          "83ee36000000000000000000000000000000000004000000",
+          {
+            "gxid": 1970324837102873,
+            "info": 32,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 24,
+            "orig_lsn": "0/0",
+            "partition_lsn": 1146
+          }
+        ]
+      ],
+      "seconds": 4.260369777679443
+    },
+    {
+      "node": 3,
+      "label": "verify-122881",
+      "sql": "SELECT partdist.native_branch_verdict_verified(%s::oid,%s,102013,%s,2,0)",
+      "args": [
+        26233,
+        122881,
+        1970324837102873
+      ],
+      "at": 1793828663.8358727,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 3.9809043407440186
+    },
+    {
+      "node": 3,
+      "label": "records-122882",
+      "sql": "SELECT * FROM partdist.pg_raft_group_committed_writer_records(%s,0,partdist.pg_raft_group_committed_plsn(%s),%s) ORDER BY plsn",
+      "args": [
+        102013,
+        102013,
+        1970324837102896
+      ],
+      "at": 1793828667.8188431,
+      "rows": [
+        [
+          1141,
+          1,
+          8,
+          "02e00100000000007d8e01000000000000000000000000000000000000000000",
+          {
+            "gxid": 1970324837102896,
+            "info": 1,
+            "rmid": 1,
+            "flags": 8,
+            "nbytes": 32,
+            "orig_lsn": "0/0",
+            "partition_lsn": 1141
+          }
+        ],
+        [
+          1142,
+          16,
+          2,
+          "84ee36000000000000000000000000000000000004000000",
+          {
+            "gxid": 1970324837102896,
+            "info": 16,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 24,
+            "orig_lsn": "0/0",
+            "partition_lsn": 1142
+          }
+        ],
+        [
+          1147,
+          32,
+          2,
+          "84ee36000000000000000000000000000000000004000000",
+          {
+            "gxid": 1970324837102896,
+            "info": 32,
+            "rmid": 1,
+            "flags": 2,
+            "nbytes": 24,
+            "orig_lsn": "0/0",
+            "partition_lsn": 1147
+          }
+        ]
+      ],
+      "seconds": 2.1549172401428223
+    },
+    {
+      "node": 3,
+      "label": "verify-122882",
+      "sql": "SELECT partdist.native_branch_verdict_verified(%s::oid,%s,102013,%s,2,0)",
+      "args": [
+        26233,
+        122882,
+        1970324837102896
+      ],
+      "at": 1793828669.9816885,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 3.2848503589630127
+    }
+  ],
+  "finished": true
+}

@@ -1,0 +1,6 @@
+{
+  "reason": "Repeated product promotion failure: shard26300 claim interval exceeds half-circle; stop test polling, retain live database history. No business INSERT yet.",
+  "pids": [
+    577703
+  ]
+}

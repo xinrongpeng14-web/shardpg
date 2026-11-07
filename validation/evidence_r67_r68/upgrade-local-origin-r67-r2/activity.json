@@ -1,0 +1,88 @@
+{
+  "2": [
+    [
+      412285,
+      "client backend",
+      "",
+      "active",
+      null,
+      null,
+      "0:00:00.704529",
+      "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT NULL",
+      []
+    ]
+  ],
+  "3": [
+    [
+      412586,
+      "pg_partdist asynchronous commit",
+      "",
+      null,
+      "Lock",
+      "advisory",
+      null,
+      "",
+      [
+        412719
+      ]
+    ],
+    [
+      412635,
+      "client backend",
+      "",
+      "active",
+      "LWLock",
+      "pg_raft_durable_log",
+      "0:00:00.027283",
+      "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT NULL",
+      []
+    ],
+    [
+      412789,
+      "client backend",
+      "pg_raft_rpc",
+      "active",
+      null,
+      null,
+      "0:00:00.816554",
+      "SELECT partdist.pg_raft_heartbeat_multi(1, '0 217 325 217 325')",
+      []
+    ],
+    [
+      412799,
+      "client backend",
+      "",
+      "active",
+      "LWLock",
+      "pg_partdist_sync",
+      "0:00:00.087186",
+      "SELECT 1",
+      []
+    ],
+    [
+      412719,
+      "client backend",
+      "",
+      "active",
+      null,
+      null,
+      "0:00:12.055442",
+      "SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END",
+      []
+    ],
+    [
+      412704,
+      "client backend",
+      "",
+      "active",
+      "Lock",
+      "advisory",
+      "0:00:00.541231",
+      "SELECT partdist.pg_raft_promote_prepare_ex(102012, 2000, false)",
+      [
+        412719,
+        412586
+      ]
+    ]
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "scope": "Install the matching repair build after normal quiescence; continue with\nreal original-branch, full-image and replay-resume verification. No business writes.\n",
+  "steps": [
+    {
+      "command": [
+        "python3",
+        "/source/validation/upgrade_recovery_r268.py"
+      ],
+      "code": 0
+    },
+    {
+      "command": [
+        "python3",
+        "/source/validation/recover_original_images_r270.py"
+      ],
+      "code": -15
+    }
+  ],
+  "error": "AssertionError('recover_original_images_r270')"
+}

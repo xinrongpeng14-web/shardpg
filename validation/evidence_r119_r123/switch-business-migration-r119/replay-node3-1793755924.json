@@ -1,0 +1,41 @@
+{
+  "slots": [
+    [
+      {
+        "armed": true,
+        "shard": "26233",
+        "state": "idle",
+        "target": 703,
+        "applied": 703,
+        "durable": 703,
+        "max_orig": "0/17339750",
+        "claimed_by": 628238
+      }
+    ],
+    [
+      {
+        "armed": true,
+        "shard": "26300",
+        "state": "idle",
+        "target": 0,
+        "applied": 0,
+        "durable": 457,
+        "max_orig": "0/1718B758",
+        "claimed_by": 628238
+      }
+    ]
+  ],
+  "identity": [
+    [
+      {
+        "local_oid": "26233",
+        "relfilenode": "26233",
+        "local_relname": "r29_witness_probe_102013",
+        "logical_relid": "26241",
+        "registered_at": "2026-11-03T10:08:02.344841+00:00",
+        "global_shard_id": 102013
+      }
+    ]
+  ],
+  "mapping": []
+}

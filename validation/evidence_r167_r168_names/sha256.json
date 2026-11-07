@@ -1,0 +1,15 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "Actual five-member name management: original lost response reconciled against RDL, identical repeats add no command, A-B-A uses distinct committed request versions. Cancelled client after durable reservation left original intent; another node name claim and removal were rejected, original request resumed. Separate cancellation after observed RDL commit recovered identical original index without duplicate command. These are management cancellation tests, not power loss or completed data migration.",
+  "redacted": [],
+  "files": {
+    "node-name-retry-r167/result.json": {
+      "sha256": "1d1e01e7210c15294b739614850c80b2fc9d1fbafff3b4ccec0c577d423b6d86",
+      "bytes": 22439
+    },
+    "upgrade-name-claims-r168/result.json": {
+      "sha256": "bdac5ce85a6f5d3c69130e19f18285a486848ab6558a0e4952d7061145ce85f6",
+      "bytes": 1465
+    }
+  }
+}

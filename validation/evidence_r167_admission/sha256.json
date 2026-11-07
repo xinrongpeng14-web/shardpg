@@ -1,0 +1,63 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "r167 exact name retry definition installed on all seven dedicated instances. Original node47 CLI endpoint/identity/request completed with exit 0. Immediate completed-state CLI repeat failed the unchanged recent-majority health precheck before any mutation; retain this failure and original completion separately. Later parking, inquiry, retry and migration are not included.",
+  "redacted": [],
+  "files": {
+    "admit-fault-target-r167-resume/node1.log": {
+      "sha256": "a2bace000bb557b8420c19917670376a6e07c6ae5189a9f678bab991097da2f1",
+      "bytes": 160000
+    },
+    "admit-fault-target-r167-resume/node3.log": {
+      "sha256": "3c27f7328291d822f1662585ec6e997ade9c0ce528f048c84f0e92e9fb789841",
+      "bytes": 160000
+    },
+    "admit-fault-target-r167-resume/node47.log": {
+      "sha256": "f6a662ed4cc93ea08038d548a20b5229b4371177c9233f10876045bb16810352",
+      "bytes": 160000
+    },
+    "admit-fault-target-r167-resume/add-completed-repeat.log": {
+      "sha256": "f9424966c18f2e49128fc396f6132a64c2373bdd7364471fe8e0bffa60ef3481",
+      "bytes": 307
+    },
+    "admit-fault-target-r167-resume/add-original-retry-1.log": {
+      "sha256": "f398e3d13464cd6a45309e1b906d2633ed1ef490dbc2bf8e8e8f76dfcc04385f",
+      "bytes": 2455
+    },
+    "admit-fault-target-r167-resume/node2.log": {
+      "sha256": "db5f8256e60e910647c3f7af32b740d9da575ffbaee141da0c4e9da8603be8ea",
+      "bytes": 160000
+    },
+    "admit-fault-target-r167-resume/result.json": {
+      "sha256": "dbeea6264b02384fca52280df305dfbf035bed143110fb4026cf1426626298a6",
+      "bytes": 5911
+    },
+    "admit-fault-target-r167-resume/node51.log": {
+      "sha256": "40c2cc729f220ef2a21117a3be0a40f647388a80ff63ceb2996ded69cafbf4bf",
+      "bytes": 160000
+    },
+    "continue-r167-resume/upgrade_name_retry_r167.log": {
+      "sha256": "cb4ac8dfa5edb3fc6558412a1c7e72c7b8be05ea0af3978002854213f73d2c0b",
+      "bytes": 84
+    },
+    "continue-r167-resume/admit_fault_target_r167_resume.log": {
+      "sha256": "9b0aa5490f7fad6f5921f0897d21bcfd54064b3220f6aa7c69211773f2531c52",
+      "bytes": 428
+    },
+    "continue-r167-resume/build_r167_resume.log": {
+      "sha256": "9c9bd7800e8c96ec970ba29a1843788d0f1a010e57d250232b1fd9c1d5c0b0d0",
+      "bytes": 96
+    },
+    "continue-r167-resume/upgrade_recovery_r167.log": {
+      "sha256": "14e8a66d11f9560b7bb3826ccc7267501344d30587196e48a222428cbba3b37d",
+      "bytes": 156
+    },
+    "continue-r167-resume/result.json": {
+      "sha256": "1059b91543a3ad26429b222173a861bdff043af8f07f83c0681fdf6a1b34d320",
+      "bytes": 800
+    },
+    "upgrade-name-retry-r167/result.json": {
+      "sha256": "42c04633f351a1cd93eaabe365e0241f3b304b8cffe3a353cd56a8cf27af145e",
+      "bytes": 1492
+    }
+  }
+}

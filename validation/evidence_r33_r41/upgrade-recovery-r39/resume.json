@@ -1,0 +1,478 @@
+{
+  "scope": "Install r39 only in the marked disposable fixture; preserve prepared xact and failed ingress.",
+  "steps": [
+    {
+      "label": "stop-1",
+      "code": 0
+    },
+    {
+      "label": "stop-2",
+      "code": 1
+    }
+  ],
+  "prepared_before": [
+    [
+      "r39_data_restore_lock",
+      "64436"
+    ]
+  ],
+  "physical_before": {
+    "2": {
+      "inventory": {
+        "prefix_count": 0,
+        "physical_max_plsn": 16,
+        "verified_from_plsn": 1,
+        "verified_through_plsn": 0
+      },
+      "records": [
+        [
+          1,
+          "0/4B72D18",
+          255,
+          1,
+          4,
+          281474976775085,
+          "04000000040000007f0600000500000076460000000000007f060000050000007c460000010000007f060000050000007a460000020000007f060000050000007b46000003000000"
+        ],
+        [
+          2,
+          "0/4B73418",
+          255,
+          1,
+          4,
+          281474976775090,
+          "04000000040000007f0600000500000076460000000000007f060000050000007c460000010000007f060000050000007a460000020000007f060000050000007b46000003000000"
+        ],
+        [
+          3,
+          "0/4B7B2F0",
+          255,
+          2,
+          4,
+          281474976710656,
+          "020000000000000000000000f0d900000100000002000000f0d9000001000000"
+        ],
+        [
+          4,
+          "0/4B7B2F0",
+          255,
+          2,
+          4,
+          281474976710656,
+          "020000000000000000000000f0d900000100000002000000f0d9000001000000"
+        ],
+        [
+          5,
+          "0/4B7B2F0",
+          255,
+          2,
+          4,
+          281474976710656,
+          "020000000000000000000000f0d900000100000002000000f0d9000001000000"
+        ],
+        [
+          6,
+          "0/4B7B2F0",
+          255,
+          2,
+          4,
+          281474976710656,
+          "020000000000000000000000f0d900000100000002000000f0d9000001000000"
+        ],
+        [
+          7,
+          "0/4B7B2F0",
+          255,
+          2,
+          4,
+          281474976710656,
+          "020000000000000000000000f0d900000100000002000000f0d9000001000000"
+        ],
+        [
+          8,
+          "0/4B7B3D8",
+          255,
+          2,
+          4,
+          281474976710656,
+          "020000000000000000000000f0d900000100000002000000f0d9000001000000"
+        ],
+        [
+          9,
+          "0/4B7D808",
+          255,
+          2,
+          4,
+          281474976710656,
+          "020000000000000000000000f0d900000100000002000000f0d9000001000000"
+        ],
+        [
+          10,
+          "0/4B7D808",
+          255,
+          2,
+          4,
+          281474976710656,
+          "020000000000000000000000f0d900000100000002000000f0d9000001000000"
+        ],
+        [
+          11,
+          "0/4B7D808",
+          255,
+          2,
+          4,
+          281474976710656,
+          "020000000000000000000000f0d900000100000002000000f0d9000001000000"
+        ],
+        [
+          12,
+          "0/4B7D8B8",
+          255,
+          2,
+          4,
+          281474976710656,
+          "020000000000000000000000f0d900000100000002000000f0d9000001000000"
+        ],
+        [
+          13,
+          "0/4B7D8F0",
+          255,
+          2,
+          4,
+          281474976710656,
+          "020000000000000000000000f0d900000100000002000000f0d9000001000000"
+        ],
+        [
+          14,
+          "0/4B7DB50",
+          255,
+          2,
+          4,
+          281474976710656,
+          "020000000000000000000000f0d900000100000002000000f0d9000001000000"
+        ],
+        [
+          15,
+          "0/4B7DB88",
+          255,
+          2,
+          4,
+          281474976710656,
+          "020000000000000000000000f0d900000100000002000000f0d9000001000000"
+        ],
+        [
+          16,
+          "0/4B7DB88",
+          255,
+          2,
+          4,
+          281474976710656,
+          "020000000000000000000000f0d900000100000002000000f0d9000001000000"
+        ]
+      ]
+    },
+    "3": {
+      "inventory": {
+        "prefix_count": 0,
+        "physical_max_plsn": 14,
+        "verified_from_plsn": 1,
+        "verified_through_plsn": 0
+      },
+      "records": [
+        [
+          1,
+          "0/4AB0358",
+          255,
+          2,
+          4,
+          562949953421312,
+          "02000000000000000000000094d60000010000000200000094d6000001000000"
+        ],
+        [
+          2,
+          "0/4AC0028",
+          255,
+          2,
+          4,
+          562949953421312,
+          "02000000000000000000000094d60000010000000200000094d6000001000000"
+        ],
+        [
+          3,
+          "0/4AC7A98",
+          255,
+          2,
+          4,
+          562949953421312,
+          "02000000000000000000000094d60000010000000200000094d6000001000000"
+        ],
+        [
+          4,
+          "0/4AD22B0",
+          255,
+          2,
+          4,
+          562949953421312,
+          "02000000000000000000000094d60000010000000200000094d6000001000000"
+        ],
+        [
+          5,
+          "0/4ADABD0",
+          255,
+          2,
+          4,
+          562949953421312,
+          "02000000000000000000000094d60000010000000200000094d6000001000000"
+        ],
+        [
+          6,
+          "0/4AE35D0",
+          255,
+          2,
+          4,
+          562949953421312,
+          "02000000000000000000000094d60000010000000200000094d6000001000000"
+        ],
+        [
+          7,
+          "0/4AF0F88",
+          255,
+          2,
+          4,
+          562949953421312,
+          "02000000000000000000000094d60000010000000200000094d6000001000000"
+        ],
+        [
+          8,
+          "0/4AF98D8",
+          255,
+          2,
+          4,
+          562949953421312,
+          "02000000000000000000000094d60000010000000200000094d6000001000000"
+        ],
+        [
+          9,
+          "0/4B031D8",
+          255,
+          2,
+          4,
+          562949953421312,
+          "02000000000000000000000094d60000010000000200000094d6000001000000"
+        ],
+        [
+          10,
+          "0/4B0BB28",
+          255,
+          2,
+          4,
+          562949953421312,
+          "02000000000000000000000094d60000010000000200000094d6000001000000"
+        ],
+        [
+          11,
+          "0/4B13660",
+          255,
+          2,
+          4,
+          562949953421312,
+          "02000000000000000000000094d60000010000000200000094d6000001000000"
+        ],
+        [
+          12,
+          "0/4B20088",
+          255,
+          2,
+          4,
+          562949953421312,
+          "02000000000000000000000094d60000010000000200000094d6000001000000"
+        ],
+        [
+          13,
+          "0/4B25C80",
+          255,
+          2,
+          4,
+          562949953421312,
+          "02000000000000000000000094d60000010000000200000094d6000001000000"
+        ],
+        [
+          14,
+          "0/4B2B098",
+          255,
+          2,
+          4,
+          562949953421312,
+          "02000000000000000000000094d60000010000000200000094d6000001000000"
+        ]
+      ]
+    }
+  },
+  "original_failure": "AssertionError('stop-2')",
+  "resume_steps": [
+    {
+      "label": "crash-stop-2",
+      "code": 0
+    },
+    {
+      "label": "stop-3",
+      "code": 0
+    },
+    {
+      "label": "stop-47",
+      "code": 0
+    },
+    {
+      "label": "stop-49",
+      "code": 0
+    },
+    {
+      "label": "stop-51",
+      "code": 0
+    },
+    {
+      "label": "stop-57",
+      "code": 0
+    },
+    {
+      "label": "install-raft",
+      "code": 0
+    },
+    {
+      "label": "install-partdist",
+      "code": 2
+    }
+  ],
+  "process_crash_for_old_shutdown_deadlock": true,
+  "stopped_hashes": {
+    "1": {
+      "pg_raft_seen_index.experimental": "6b069c8366965e92879fc004874232b2922a52d47731e32fc9290d887656b118",
+      "pg_raft_node_genesis.guard": "c53a5fa6c0ea5af9b2241ccac22e480271331444d9926faae14cc9cdc21cd74c",
+      "pg_raft_local_incarnation.lock": "ef70c09433c48c19b09279abe812a4cbd80e4878c6d4551e30b6d4e4dafe496e",
+      "pg_raft_seen_anchor.experimental": "3d70f350bdfb7041c3dccc3a80ccddcd6c4d99c8530cdb55c8dae6bcbce60905",
+      "pg_raft_local_incarnation.witness": "18500400c9f6773d4da6d1af92d801899103e54528788e3f12b039a4262ca3e7",
+      "pg_raft_seen": "31792d1f916e790d2f0fd8a62033809e95fd72e0fdf1da145bd3d35f780482de",
+      "pg_raft_node_identity.guard": "d7bcede24353207a6720cb18edbca06bbd73c700b3afc4fff4e6691f82e16417",
+      "pg_raft_hardstate": "55195899b334de26aebd617cec14a625e94b419ac122ff3bfb666cbb7c16e4c1",
+      "pg_raft_node_identity": "d7bcede24353207a6720cb18edbca06bbd73c700b3afc4fff4e6691f82e16417",
+      "pg_raft_node_genesis": "c53a5fa6c0ea5af9b2241ccac22e480271331444d9926faae14cc9cdc21cd74c",
+      "pg_raft_seen_index.lock.experimental": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "pg_raft_local_incarnation.history": "0f0782bb117f75281792fcb1ef2bd0f269bb8821709ebc7f59e9c652396ce621",
+      "pg_raft_cluster_identity": "52a2694a600920bed694e9da40bd3079fea40db8358bdade9ebe4889c81149ae",
+      "pg_raft_durable_log.0": "42608d231268d87980f905c5973a068f8642091a6a55cf92b733b1dbf9dcbcd6"
+    },
+    "2": {
+      "pg_raft_seen_index.experimental": "91f7fc3f95ef1e90ffcae2541f66b579cc1588dacf84bc7aada3f3142d7eff00",
+      "pg_raft_node_genesis.guard": "c53a5fa6c0ea5af9b2241ccac22e480271331444d9926faae14cc9cdc21cd74c",
+      "pg_raft_local_incarnation.lock": "5ce70913d9d52aece0c71e1bbf74474fa0f7d9aa61e76f8ab6aff8d6db168a8f",
+      "pg_raft_seen_anchor.experimental": "1135a49ce5c460a8c34fa8657584bf2e03df3d9714f7b97540786d928b1bbaf2",
+      "pg_raft_durable_log.102012": "5c6c23753aff2546a9c4d8dac258ee335e5582954c7288c0bec3f0fd109e1d00",
+      "pg_raft_durable_log.102010": "03e32e338acfbcfd16045ccf50d198162981b995224ba7bd4d3b189252cb426d",
+      "pg_raft_seen.102012": "2735fe9861aa3097dec806f2878b6ee98b95d355bb0c5ad66e7862c4302760dd",
+      "pg_raft_local_incarnation.witness": "70f8693989ef0379fe735b933ae77faf458b0415d4564a0968873a46eb8ad8f2",
+      "pg_raft_seen": "fd0c32400c1a99b87b5bbc11e8c4349b7f5fb67c505c99a21c4692d231da83a3",
+      "pg_raft_seen.102010": "065dd376bb204cb5a34a2f2b9b2b9f5981b55ddee7a6e883826068a70aa9f858",
+      "pg_raft_initial_baseline.102010": "60c22db01ef34829d0eeb6e2f8f7b55f409edab434d28874502e9e096b4ee4f0",
+      "pg_raft_node_identity.guard": "63267bd3a5e93b1d76c61b095a81705971041dfbae8aebe215df067a4d24e370",
+      "pg_raft_hardstate": "61a080e8a3a27f259446f865ea34ec7c231c8e24b34e7a1c4ed9b8300fd4ac80",
+      "pg_raft_hardstate.102012": "3e08c36dd9f0e7644d0b9b84fda3fdaa4503fae61c962a2dcfa13008657041c2",
+      "pg_raft_initial_baseline.102012": "322a12d9511476649bcc7dbe6600b7dcfa6c9a418425f28fd262cc5fb42711be",
+      "pg_raft_node_identity": "63267bd3a5e93b1d76c61b095a81705971041dfbae8aebe215df067a4d24e370",
+      "pg_raft_node_genesis": "c53a5fa6c0ea5af9b2241ccac22e480271331444d9926faae14cc9cdc21cd74c",
+      "pg_raft_seen_index.lock.experimental": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "pg_raft_local_incarnation.history": "08110c23df304d3b688b6ca3f01dba6283242f2e92a2c09f3a022e0ef9ea4fe9",
+      "pg_raft_hardstate.102010": "008d881e99e8539c83ee20ae0c2cc0e75828ac3f7c1261bca1126c93f5b97d30",
+      "pg_raft_cluster_identity": "a0c9dce31e2c1ae893f55fd80e3a7240663deefebca2fe9261294765884af46f",
+      "pg_raft_durable_log.0": "ba0ce118a3d62f20ecfbfe9f75fa4a7ecd6a87dc3057b9816d88024f15269195"
+    },
+    "3": {
+      "pg_raft_durable_log.102013": "59693e7519adb2c81f00437632cb23dea3385ce638ca1063a1c2decd5a357d54",
+      "pg_raft_seen_index.experimental": "2b758ffe84647fc7f9fdd51a565615da713dbc84876510f01a0a6dbad8a2ac4a",
+      "pg_raft_node_genesis.guard": "c53a5fa6c0ea5af9b2241ccac22e480271331444d9926faae14cc9cdc21cd74c",
+      "pg_raft_local_incarnation.lock": "00c7f07d3b24fe8b4a57b9917bd3fd64a4f466bdffecc2726c23fd9b4fc792bd",
+      "pg_raft_durable_log.102011": "cc465c63b35e61d98ef6c28816ebbc3983cf40aced6a92cf680725c4b7bb9aaa",
+      "pg_raft_seen_anchor.experimental": "ecef64401f096f5bedb98de8d54ed5a3225b49fd5a4121c82466d7f0e6240829",
+      "pg_raft_initial_baseline.102013": "d15857a202986e20e66248bc1f014f41c9dd7249e92a64e67940985a71eaecfb",
+      "pg_raft_local_incarnation.witness": "d02a838cd02071c6242c18cd560e3f335cafcd7044e81bb57ee41a0d8ccb681a",
+      "pg_raft_hardstate.102011": "ff3ee1f106541e54db00757331050a3a71d7b60b1e715b78520a3d0643d0cbc0",
+      "pg_raft_seen.102011": "341289e180bb2f0833a5b7b5b39ae57e0f4f9af756cc400bcd397e8520dcb19a",
+      "pg_raft_hardstate.102013": "3e08c36dd9f0e7644d0b9b84fda3fdaa4503fae61c962a2dcfa13008657041c2",
+      "pg_raft_seen.102013": "b2148c3c5cf8a862fc509345ce26e74461c4333be4f64290f0065be826f26b06",
+      "pg_raft_initial_baseline.102011": "e84a66dbe9d67fdc6e42d34d0b4a19bb650725c8f3af35ee802f67ce1a1b8aba",
+      "pg_raft_seen": "f95a7ce4f852ef618e89b64c8981f491ead758ec5f86a5c28b586f82edfa9453",
+      "pg_raft_node_identity.guard": "b8970bcfbe7b00f992740789313c1f8c83a28125fb68f1a4106679f77f10dd95",
+      "pg_raft_hardstate": "55195899b334de26aebd617cec14a625e94b419ac122ff3bfb666cbb7c16e4c1",
+      "pg_raft_node_identity": "b8970bcfbe7b00f992740789313c1f8c83a28125fb68f1a4106679f77f10dd95",
+      "pg_raft_node_genesis": "c53a5fa6c0ea5af9b2241ccac22e480271331444d9926faae14cc9cdc21cd74c",
+      "pg_raft_seen_index.lock.experimental": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "pg_raft_local_incarnation.history": "f22b6a4984dad4b44a60660d032eccd0b683899cb3de068f9216196ad91e208f",
+      "pg_raft_cluster_identity": "ff80ebd732c75cd160178c84b8fc676373e4d867f363a352ed544faeebee9bb9",
+      "pg_raft_durable_log.0": "8a190e56ce217a987e0e7a54c4a8c61f70cb11030a2248d33a4e31f5ef8f4a66"
+    },
+    "47": {
+      "pg_raft_seen_index.experimental": "8295dc1a4044b9d423f1b6e5afd92597bc00631d899edd199e088284575183ce",
+      "pg_raft_node_genesis.guard": "c53a5fa6c0ea5af9b2241ccac22e480271331444d9926faae14cc9cdc21cd74c",
+      "pg_raft_local_incarnation.lock": "ccdb6d33751b84d343b3c4858c4a8751a7a85bc1fdae011b44c9aebb78ea7c08",
+      "pg_raft_seen_anchor.experimental": "e345a21deb95dcc10a9ad4ac4fc5561cab0da4ac6466f77fc469239ec30718c5",
+      "pg_raft_local_incarnation.witness": "18e11861430bd8a78276eae20ff915aa58f1840426626612c22a69a91c0ca238",
+      "pg_raft_seen": "170e748fe823db6812476e2c4518b8b0d6faf846e78c80eb3f4be419f910c5f9",
+      "pg_raft_node_identity.guard": "13388b3ce06f3b646532d52b6e499cd7f781e21872622ea86de319f56d610590",
+      "pg_raft_hardstate": "3e08c36dd9f0e7644d0b9b84fda3fdaa4503fae61c962a2dcfa13008657041c2",
+      "pg_raft_node_identity": "13388b3ce06f3b646532d52b6e499cd7f781e21872622ea86de319f56d610590",
+      "pg_raft_node_genesis": "c53a5fa6c0ea5af9b2241ccac22e480271331444d9926faae14cc9cdc21cd74c",
+      "pg_raft_seen_index.lock.experimental": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "pg_raft_local_incarnation.history": "0f22db1f07973b163889937085925b7859ae7c6fd145d4a7e1af43e28e30e867",
+      "pg_raft_cluster_identity": "20bf97c832054a50e5681a6b354f280b574d05830f045e5764f9fbb31ac84896",
+      "pg_raft_durable_log.0": "cd55914d40124adfc8b3ddc4b331e9e941bf2ea4f1cd259e926544eda95627d2"
+    },
+    "49": {
+      "pg_raft_seen_index.experimental": "0b9c7100a140bf0c0eb3dea78d67272e05bc0a6413c0b34daadeac71c1a74501",
+      "pg_raft_node_genesis.guard": "c53a5fa6c0ea5af9b2241ccac22e480271331444d9926faae14cc9cdc21cd74c",
+      "pg_raft_local_incarnation.lock": "5cbff877e00e4f9f7b541215f0dac50dcfe692b4446003f4813883b1965a45f0",
+      "pg_raft_seen_anchor.experimental": "409c5dbe8f99c4e308c94a6a6a33b43f8c6e64fca7fe53f40d62ac8d09017bfb",
+      "pg_raft_local_incarnation.witness": "a3bd0035339ea07c316198e6000568dea9604630c4a07615d1bb9c5285cd49bb",
+      "pg_raft_seen": "4ff5ff8a0a0ff8631b251ec9da8ba49a0e959b43ad13a3b80d03fe2c013b2a87",
+      "pg_raft_node_identity.guard": "4d3bba885fd441c7ad04d9ebb3777d71280e511208aa3483cd4b8aafb04feafd",
+      "pg_raft_hardstate": "98b6bbda9279ac479d825149262742bcb660ac48c1d93fa1ee5717f3a13d81f0",
+      "pg_raft_node_identity": "4d3bba885fd441c7ad04d9ebb3777d71280e511208aa3483cd4b8aafb04feafd",
+      "pg_raft_node_genesis": "c53a5fa6c0ea5af9b2241ccac22e480271331444d9926faae14cc9cdc21cd74c",
+      "pg_raft_seen_index.lock.experimental": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "pg_raft_local_incarnation.history": "c7bd9eb3b4ea81b9111459a2d76791d0cdaaa0cdfd2f44536000a04ce8e081b5",
+      "pg_raft_cluster_identity": "a69b47c0104ded43b625b14836d5093d6a85a066e02173b552f40da59179c5f9",
+      "pg_raft_durable_log.0": "da4cc929c8b0068bc4e0b42cd5f395c2d1442c28297e93d6ea63f5642132afb9"
+    },
+    "51": {
+      "pg_raft_seen_index.experimental": "24aebcb6dc3450a2c5d5703af1726f6302f4ce654a9c297a886231b181946adf",
+      "pg_raft_node_genesis.guard": "c53a5fa6c0ea5af9b2241ccac22e480271331444d9926faae14cc9cdc21cd74c",
+      "pg_raft_local_incarnation.lock": "8dbb62fc4e2d1e03a3dc3477f10b38a77769d9a8f7b5d0577ddded8a6fd49d67",
+      "pg_raft_seen_anchor.experimental": "0693e94ff951627a830628ee99b9e613b32783232ba1e8b468c066a854c810ff",
+      "pg_raft_local_incarnation.witness": "081e2a3efa0dcd0686a0cc5f02283b69705a1fc990395a4537dbb8a943e5a682",
+      "pg_raft_seen": "7e84965dd95759a7dcf97d7415acdee12ee840d2fc91bcc6dca91a843c9f84dd",
+      "pg_raft_node_identity.guard": "4baadbe2f9be43bb9dc39fd140dc3d18d7c126ec1a80ea65749f59138f98ec95",
+      "pg_raft_hardstate": "98b6bbda9279ac479d825149262742bcb660ac48c1d93fa1ee5717f3a13d81f0",
+      "pg_raft_node_identity": "4baadbe2f9be43bb9dc39fd140dc3d18d7c126ec1a80ea65749f59138f98ec95",
+      "pg_raft_node_genesis": "c53a5fa6c0ea5af9b2241ccac22e480271331444d9926faae14cc9cdc21cd74c",
+      "pg_raft_seen_index.lock.experimental": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "pg_raft_local_incarnation.history": "7812fd7d6b9c4b5739adbf770866ecae40d4605d72c61e402904b5e5defe1d5d",
+      "pg_raft_cluster_identity": "e93bfd7512e23448dd20f15e1bf314ccc36e6add8cac364d4e973df7ef512c30",
+      "pg_raft_durable_log.0": "64737a1f9c628b22223c2907d5b72faf0b793220c42631d3399b49f7bdd39840"
+    },
+    "57": {
+      "pg_raft_seen_index.experimental": "0ca95d5814fb5da4db12e5d1c0b8e6aba56d18f3e11109032c6cda55f7f92eb9",
+      "pg_raft_node_genesis.guard": "c53a5fa6c0ea5af9b2241ccac22e480271331444d9926faae14cc9cdc21cd74c",
+      "pg_raft_local_incarnation.lock": "84c0f0c05cf2870be8e31e73a079ec94f2f32afdb7acc1ff0d0e8503dbf14706",
+      "pg_raft_seen_anchor.experimental": "3f16618e3a8230ea53e5a42cbe51b3d2d853f74956233d75525b9971e549af8e",
+      "pg_raft_local_incarnation.witness": "39c6b0376f9fc9e0f5aa5ce976e9d0a752dd86fd646ce11b39714f002906e79a",
+      "pg_raft_seen": "7dfb5419b028f245351ed74decc199f8887a88f9697f247285465cb15e7fe1ee",
+      "pg_raft_node_identity.guard": "397925ccea25061a34c8d8e08dbf008f03f9498872fc143308b3821468c85abe",
+      "pg_raft_hardstate": "98b6bbda9279ac479d825149262742bcb660ac48c1d93fa1ee5717f3a13d81f0",
+      "pg_raft_node_identity": "397925ccea25061a34c8d8e08dbf008f03f9498872fc143308b3821468c85abe",
+      "pg_raft_node_genesis": "c53a5fa6c0ea5af9b2241ccac22e480271331444d9926faae14cc9cdc21cd74c",
+      "pg_raft_seen_index.lock.experimental": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "pg_raft_local_incarnation.history": "633e491e7695cea74cf10cd205ba7a95c3fef06aa46ab3af92cd4816d41e3a8b",
+      "pg_raft_cluster_identity": "279045a0feed7dee9bac7048002d25236665f64fb05911b589525de3bc4048b8",
+      "pg_raft_durable_log.0": "da4cc929c8b0068bc4e0b42cd5f395c2d1442c28297e93d6ea63f5642132afb9"
+    }
+  },
+  "error": "AssertionError('install-partdist')"
+}

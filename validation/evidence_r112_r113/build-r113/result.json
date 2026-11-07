@@ -1,0 +1,39 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r113-recovery",
+      "code": 0,
+      "seconds": 51.60570524353534
+    },
+    {
+      "label": "pg-partdist-src-r113-recovery",
+      "code": 0,
+      "seconds": 0.1318662902340293
+    },
+    {
+      "label": "test_ingress_reconcile_batch",
+      "code": 1,
+      "seconds": 2.2611777996644378
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_durable_log.c",
+      "src/raft_consensus.c",
+      "sql/pg_raft--1.0.sql",
+      "sql/data_learner_readiness.sql",
+      "include/raft_crc32_tables.h",
+      "test/test_ingress_reconcile_batch.py",
+      "test/test_durable_log_crc_compatibility.py"
+    ],
+    "pg-partdist-src": [
+      "Makefile",
+      "sql/replica_recovery.sql",
+      "sql/pg_partdist--1.0.sql",
+      "sql/replica_move_prepare.sql",
+      "sql/scale_operations.sql"
+    ]
+  },
+  "error": "AssertionError('test_ingress_reconcile_batch')"
+}

@@ -1,0 +1,185 @@
+{
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT partdist.pg_raft_membership_status(0)",
+      "at": 1793810521.2395253,
+      "rows": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 0,
+            "learners": [],
+            "generation": 1,
+            "local_node": 1,
+            "config_term": 368,
+            "leader_node": 1,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 778,
+            "current_term": 368,
+            "last_applied": 779,
+            "last_log_index": 779,
+            "committed_voters": [
+              1,
+              2,
+              3,
+              47,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              1,
+              2,
+              3,
+              47,
+              51
+            ],
+            "journal_commit_index": 779,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 368,
+            "membership_change_supported": true,
+            "configuration_snapshot_index": 778
+          }
+        ]
+      ]
+    },
+    {
+      "node": 1,
+      "sql": "SELECT to_jsonb(o) FROM partdist.scale_operation o WHERE operation_kind='add_node' AND target_node=47",
+      "at": 1793810522.985694,
+      "rows": [
+        [
+          {
+            "outcome": "confirmed",
+            "attempts": 17,
+            "evidence": {
+              "identity": {
+                "node_id": 47,
+                "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "system_identifier": "7703653417874925446"
+              },
+              "metadata_verified": true
+            },
+            "shard_ids": [],
+            "created_at": "2026-11-04T16:14:37.306862+00:00",
+            "updated_at": "2026-11-04T16:40:34.993265+00:00",
+            "source_node": null,
+            "target_node": 47,
+            "operation_key": "add:1dd4d518-2667-43e5-848c-a9fed74262ae:47:fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+            "operation_kind": "add_node",
+            "attempted_stage": "complete",
+            "confirmed_stage": "complete"
+          }
+        ]
+      ]
+    },
+    {
+      "node": 1,
+      "sql": "SELECT pid,application_name,state,wait_event_type,wait_event,left(query,300) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state<>'idle'",
+      "at": 1793810523.0305972,
+      "rows": [
+        [
+          907853,
+          "",
+          "active",
+          null,
+          null,
+          "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT NULL"
+        ],
+        [
+          922817,
+          "",
+          "active",
+          null,
+          null,
+          "SELECT partdist.pg_raft_force_probe()"
+        ]
+      ]
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_membership_status(0)",
+      "at": 1793810524.5628386,
+      "rows": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 0,
+            "learners": [],
+            "generation": 1,
+            "local_node": 47,
+            "config_term": 368,
+            "leader_node": 1,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 778,
+            "current_term": 368,
+            "last_applied": 779,
+            "last_log_index": 779,
+            "committed_voters": [
+              1,
+              2,
+              3,
+              47,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              1,
+              2,
+              3,
+              47,
+              51
+            ],
+            "journal_commit_index": 779,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 368,
+            "membership_change_supported": true,
+            "configuration_snapshot_index": 778
+          }
+        ]
+      ]
+    },
+    {
+      "node": 47,
+      "sql": "SELECT to_jsonb(o) FROM partdist.scale_operation o WHERE operation_kind='add_node' AND target_node=47",
+      "at": 1793810527.3043447,
+      "rows": []
+    },
+    {
+      "node": 47,
+      "sql": "SELECT pid,application_name,state,wait_event_type,wait_event,left(query,300) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state<>'idle'",
+      "at": 1793810527.4670467,
+      "rows": [
+        [
+          912005,
+          "",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          "SELECT partdist.pg_raft_apply_committed()"
+        ],
+        [
+          922840,
+          "pg_raft_rpc",
+          "active",
+          null,
+          null,
+          "SELECT partdist.pg_raft_heartbeat_multi(1, '0 368 779 368 779')"
+        ]
+      ]
+    }
+  ]
+}

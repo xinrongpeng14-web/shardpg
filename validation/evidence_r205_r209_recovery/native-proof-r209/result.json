@@ -1,0 +1,114 @@
+{
+  "scope": "Observe original native branch proof and retry public recovery without new business writes.\nThe native verifier may ask the identity-bound current leader to complete the\nsame original read-only parent through normal Raft confirmation.\n",
+  "calls": [
+    {
+      "label": "prepared",
+      "sql": "SELECT gid,transaction::text FROM pg_prepared_xacts ORDER BY gid",
+      "args": [],
+      "at": 1793829544.870129,
+      "rows": [
+        [
+          "shardpg_fc_122881_102013_2",
+          "126554"
+        ]
+      ],
+      "seconds": 0.13805651664733887
+    },
+    {
+      "label": "routes",
+      "sql": "SELECT partition_id,primary_node FROM partdist.partition_map WHERE partition_id IN (102012,102013)",
+      "args": [],
+      "at": 1793829545.0091982,
+      "rows": [
+        [
+          102012,
+          51
+        ],
+        [
+          102013,
+          47
+        ]
+      ],
+      "seconds": 0.050078630447387695
+    },
+    {
+      "label": "peek-122881",
+      "sql": "SELECT * FROM partdist.dtx_peek(102013,%s)",
+      "args": [
+        122881
+      ],
+      "at": 1793829545.0818558,
+      "rows": [
+        [
+          2,
+          0
+        ]
+      ],
+      "seconds": 1.6631197929382324
+    },
+    {
+      "label": "proof-122881",
+      "sql": "SELECT partdist.native_prepared_verdict_verified(%s,5,false)",
+      "args": [
+        "shardpg_fc_122881_102013_2"
+      ],
+      "at": 1793829546.745704,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 121.80178499221802
+    },
+    {
+      "label": "peek-122882",
+      "sql": "SELECT * FROM partdist.dtx_peek(102013,%s)",
+      "args": [
+        122882
+      ],
+      "at": 1793829668.5483792,
+      "rows": [
+        [
+          2,
+          0
+        ]
+      ],
+      "seconds": 1.6899728775024414
+    },
+    {
+      "label": "proof-122882",
+      "sql": "SELECT partdist.native_prepared_verdict_verified(%s,5,false)",
+      "args": [
+        "shardpg_fc_122882_102013_2"
+      ],
+      "at": 1793829670.2394156,
+      "rows": [
+        [
+          false
+        ]
+      ],
+      "seconds": 0.022021770477294922
+    },
+    {
+      "label": "recover",
+      "sql": "SELECT partdist.dtx_recover_prepared(0)",
+      "args": [],
+      "at": 1793829670.2632196,
+      "rows": [
+        [
+          0
+        ]
+      ],
+      "seconds": 15.724337339401245
+    },
+    {
+      "label": "after",
+      "sql": "SELECT gid,transaction::text FROM pg_prepared_xacts ORDER BY gid",
+      "args": [],
+      "at": 1793829685.9888735,
+      "rows": [],
+      "seconds": 0.010220766067504883
+    }
+  ],
+  "finished": true
+}

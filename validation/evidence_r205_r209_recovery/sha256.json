@@ -1,0 +1,83 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "Archive the completed r205 recovery attempt, original native registration and public recovery/proof retries. Keep the transient leader-observation assertion distinct from product recovery latency; no migration closure claimed.",
+  "redacted": [],
+  "files": {
+    "upgrade-recovery-r205/failure-node1.log": {
+      "bytes": 180000,
+      "sha256": "066faa04911652953aaad7f1bb3a4702566b5ab993391d65aaa5e1c4c83f9277"
+    },
+    "upgrade-recovery-r205/failure-node2.log": {
+      "bytes": 180000,
+      "sha256": "758b3b1ecf3b762736a8a8546f944980ab17735d8c7d3130d19a7b82ddbc5905"
+    },
+    "upgrade-recovery-r205/failure-node3.log": {
+      "bytes": 180000,
+      "sha256": "a0d91af1debe3d5d4df5ea4f6bb55f0c7d8991d03e29e28b31c2d8ea733eefc5"
+    },
+    "upgrade-recovery-r205/failure-node47.log": {
+      "bytes": 180000,
+      "sha256": "4b77e72a0e81b0c3f0ca9fbfcc129de8408ffabefa262ff1f44ef6d4905f979b"
+    },
+    "upgrade-recovery-r205/failure-node51.log": {
+      "bytes": 180000,
+      "sha256": "89fe3d738e70bcff53379f5582f1bd1fcaff173796cf2024514388ab7be209bd"
+    },
+    "upgrade-recovery-r205/install-pg-partdist-src.log": {
+      "bytes": 1632,
+      "sha256": "78e159c9830b7b582f1cd4a9530c7ceb3f2f87e8075a48ef6efd68a251ba022d"
+    },
+    "upgrade-recovery-r205/install-pg-raft-src.log": {
+      "bytes": 2288,
+      "sha256": "36a85c73bd9f361024f8a7d7ea6dc1f6d524d16a6b5b192411a067e43b7f6363"
+    },
+    "upgrade-recovery-r205/result.json": {
+      "bytes": 1937821,
+      "sha256": "abe87b615a86e2d528397a014a84216ade8c2717948f55745b7e3176c4744167"
+    },
+    "upgrade-recovery-r205/start-1.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "upgrade-recovery-r205/start-2.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "upgrade-recovery-r205/start-3.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "upgrade-recovery-r205/start-47.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "upgrade-recovery-r205/start-51.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "continue-r206/build_r205.log": {
+      "bytes": 72,
+      "sha256": "be5e25dc12cee8fb9a5f88fc23fc60e6794ea1c5eabf3e0fc7d0502309ee45b1"
+    },
+    "continue-r206/result.json": {
+      "bytes": 794,
+      "sha256": "ec359b66562e81b3f0da4daf5829fae18f45e697157b1e649a71adb1a837edfb"
+    },
+    "continue-r206/upgrade_recovery_r205.log": {
+      "bytes": 337,
+      "sha256": "89cf10adec4d6d4f4d0da30b01dd5bd3d355281ce8dbfa26654c595b83bd0e52"
+    },
+    "native-registration-r207/result.json": {
+      "bytes": 4992,
+      "sha256": "0eb548ef326b9fff94d558373a5db3010025c8153d7f5ba5af93556ab9f8c69a"
+    },
+    "native-retry-r208/result.json": {
+      "bytes": 1188,
+      "sha256": "75df8b8a86a5bdf396f73f98657cd8c0eb0b0a7318b6def4ac9a2092c5d3bf69"
+    },
+    "native-proof-r209/result.json": {
+      "bytes": 2618,
+      "sha256": "7fc48989fc518b8a755b2b9fc0ed1c4eeff829ea8e0955b752c80de1649ad994"
+    }
+  }
+}

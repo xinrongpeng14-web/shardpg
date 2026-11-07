@@ -1,0 +1,90 @@
+{
+  "scope": "Actual identity-bound terminal inquiry with its production 2s SQL budget.\nRead the same original COMMIT on both replicas; no business write, outcome\nrepair, timeout change, cache edit or new decision. Keep failed samples.\n",
+  "calls": [
+    {
+      "node": 3,
+      "round": 0,
+      "at": 1793811350.2024775,
+      "error": {
+        "code": "57014",
+        "message": "canceling statement due to statement timeout"
+      },
+      "seconds": 3.7427399158477783
+    },
+    {
+      "node": 51,
+      "round": 0,
+      "at": 1793811353.9463599,
+      "error": {
+        "code": "57014",
+        "message": "canceling statement due to statement timeout"
+      },
+      "seconds": 2.847172975540161
+    },
+    {
+      "node": 3,
+      "round": 1,
+      "at": 1793811356.803926,
+      "error": {
+        "code": "57014",
+        "message": "canceling statement due to statement timeout"
+      },
+      "seconds": 2.501035690307617
+    },
+    {
+      "node": 51,
+      "round": 1,
+      "at": 1793811359.305693,
+      "rows": [
+        [
+          1,
+          3300002
+        ]
+      ],
+      "seconds": 3.1621053218841553
+    },
+    {
+      "node": 3,
+      "round": 2,
+      "at": 1793811362.4862306,
+      "error": {
+        "code": "57014",
+        "message": "canceling statement due to statement timeout"
+      },
+      "seconds": 2.535414457321167
+    },
+    {
+      "node": 51,
+      "round": 2,
+      "at": 1793811365.0247424,
+      "rows": [
+        [
+          1,
+          3300002
+        ]
+      ],
+      "seconds": 2.227686643600464
+    }
+  ],
+  "rounds": [
+    {
+      "round": 0,
+      "answered_nodes": []
+    },
+    {
+      "round": 1,
+      "answered_nodes": [
+        51
+      ]
+    },
+    {
+      "round": 2,
+      "answered_nodes": [
+        51
+      ]
+    }
+  ],
+  "passed": false,
+  "all_samples_answered": false,
+  "error": "AssertionError('at least one inquiry round had no available coordinator replica')"
+}

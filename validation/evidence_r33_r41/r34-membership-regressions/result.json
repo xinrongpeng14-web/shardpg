@@ -1,0 +1,22 @@
+[
+  {
+    "test": "test_control_request_confirmation.py",
+    "code": 0
+  },
+  {
+    "test": "test_control_membership_protocol.py",
+    "code": 0
+  },
+  {
+    "test": "test_control_request_rdl.py",
+    "code": 0
+  },
+  {
+    "test": "test_membership_replay_journal.py",
+    "code": 0
+  },
+  {
+    "test": "test_membership_journal_mutations.py",
+    "code": 1
+  }
+]

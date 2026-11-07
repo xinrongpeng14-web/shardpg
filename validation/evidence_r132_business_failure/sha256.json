@@ -1,0 +1,47 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "Original acknowledged VACU COMMIT 81921, immediate asynchronous read failure, persistent negative-vote OPEN 81922; read-only outcome diagnosis before automatic cleanup fix",
+  "redacted": [],
+  "files": {
+    "business-vacu-r129/failure-node3.log": {
+      "sha256": "62f3c97a13b9715744aa88486be2974c89681affd241f184192999bd4ba234bf",
+      "bytes": 180000
+    },
+    "business-vacu-r129/failure-node51.log": {
+      "sha256": "630971a6c990b3bd985dbbeb6372054b6be302e0b83f6307475092b2a1f14d45",
+      "bytes": 180000
+    },
+    "business-vacu-r129/failure-node1.log": {
+      "sha256": "1c2274465b74b4411d792273e6233a9e1cff0e2d448821ca52cf6f1218eb61b6",
+      "bytes": 180000
+    },
+    "business-vacu-r129/failure-node2.log": {
+      "sha256": "f8917fac45fcd1cf936cac6cb1decbf0019a9f16ad915d12b90b791dbebdbdc0",
+      "bytes": 180000
+    },
+    "business-vacu-r129/failure-node49.log": {
+      "sha256": "dd9ca395c6e4d15a26fb670902ee55e15999af1a3694a8db83fa293306a584e7",
+      "bytes": 180000
+    },
+    "business-vacu-r129/result.json": {
+      "sha256": "58ceb1202119465b2eaf9b2a2fea7fbaff0b7532181438506cec0d15e89ff221",
+      "bytes": 16827
+    },
+    "observe-business-r129-r132/node1.log": {
+      "sha256": "4a1b245ef8ce4e5f8b7e34f042fb086c345316d705b12eb50122c7392bdc6486",
+      "bytes": 180000
+    },
+    "observe-business-r129-r132/node3.log": {
+      "sha256": "5d9f34a1b86cb4d1e3edd0f181c62ca08f3cb72f6e9f33f6e68cbfe5acd7fbe5",
+      "bytes": 180000
+    },
+    "observe-business-r129-r132/result.json": {
+      "sha256": "e8fbe6ec7b13d19aece193fc79e5fb473baf8f827731498f96dc87f33da1e71a",
+      "bytes": 37768
+    },
+    "observe-business-r129-r132/node51.log": {
+      "sha256": "63f0178be1d25a3a9d03e9ce153cffc1190a9722d2e3dad120697c595b39c396",
+      "bytes": 180000
+    }
+  }
+}

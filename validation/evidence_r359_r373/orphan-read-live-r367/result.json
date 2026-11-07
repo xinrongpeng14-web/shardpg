@@ -1,0 +1,144 @@
+{
+  "scope": "Exercise the installed C orphan reader using real self-connections and the\nretained 114689 branch (data group102013, original coordinator102012).\nr362 stopped before calling the C reader because its fixture incorrectly\nqueried the data group as coordinator; its empty result is preserved. A committed answer must match the original CTS; a\nmissing branch must remain unknown. This does not manufacture a CLOG slot.\n",
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('unix_socket_directories'),current_setting('shardpg.first_shard_coordinator'),(SELECT setting FROM pg_settings WHERE name='shardpg.prepare_timeout_ms')",
+      "args": [],
+      "at": 1793851827.8405383,
+      "rows": [
+        [
+          "/work/scale-e2e-v8/socket",
+          "on",
+          "120000"
+        ]
+      ],
+      "seconds": 0.0601191520690918
+    },
+    {
+      "node": 3,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off; CREATE FUNCTION public.r367_orphan_read(oid,bigint,bigint) RETURNS jsonb AS '$libdir/pg_partdist','pg_partdist_test_orphan_read' LANGUAGE c STRICT VOLATILE; REVOKE ALL ON FUNCTION public.r367_orphan_read(oid,bigint,bigint) FROM PUBLIC; COMMIT;",
+      "args": [],
+      "at": 1793851827.9032187,
+      "rows": null,
+      "seconds": 0.10229873657226562
+    },
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793851828.0062795,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 0.7183852195739746
+    },
+    {
+      "node": 3,
+      "sql": "SELECT public.r367_orphan_read(%s::oid,65536,3400008)",
+      "args": [
+        26233
+      ],
+      "at": 1793851828.7394092,
+      "rows": [
+        [
+          {
+            "verdict": 1,
+            "commit_ts": 3400009
+          }
+        ]
+      ],
+      "seconds": 4.2700722217559814
+    },
+    {
+      "node": 3,
+      "sql": "SELECT public.r367_orphan_read(%s::oid,65536,3400007)",
+      "args": [
+        26233
+      ],
+      "at": 1793851833.0105543,
+      "rows": [
+        [
+          {
+            "verdict": 4,
+            "commit_ts": 0
+          }
+        ]
+      ],
+      "seconds": 2.9614431858062744
+    },
+    {
+      "node": 3,
+      "sql": "SELECT public.r367_orphan_read(%s::oid,65536,0)",
+      "args": [
+        26233
+      ],
+      "at": 1793851835.9729533,
+      "rows": [
+        [
+          {
+            "verdict": 4,
+            "commit_ts": 0
+          }
+        ]
+      ],
+      "seconds": 0.013536691665649414
+    },
+    {
+      "node": 47,
+      "sql": "SELECT current_setting('unix_socket_directories'),current_setting('shardpg.first_shard_coordinator'),(SELECT setting FROM pg_settings WHERE name='shardpg.prepare_timeout_ms')",
+      "args": [],
+      "at": 1793851836.4677517,
+      "rows": [
+        [
+          "/tmp",
+          "on",
+          "120000"
+        ]
+      ],
+      "seconds": 0.09242463111877441
+    },
+    {
+      "node": 47,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off; CREATE FUNCTION public.r367_orphan_read(oid,bigint,bigint) RETURNS jsonb AS '$libdir/pg_partdist','pg_partdist_test_orphan_read' LANGUAGE c STRICT VOLATILE; REVOKE ALL ON FUNCTION public.r367_orphan_read(oid,bigint,bigint) FROM PUBLIC; COMMIT;",
+      "args": [],
+      "at": 1793851836.562849,
+      "rows": null,
+      "seconds": 0.27813100814819336
+    },
+    {
+      "node": 47,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793851836.8419926,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 2.4684572219848633
+    },
+    {
+      "node": 47,
+      "sql": "SELECT public.r367_orphan_read(%s::oid,65536,3400008)",
+      "args": [
+        27054
+      ],
+      "at": 1793851839.311597,
+      "rows": [
+        [
+          {
+            "verdict": 4,
+            "commit_ts": 0
+          }
+        ]
+      ],
+      "seconds": 10.687927722930908
+    }
+  ],
+  "error": "AssertionError(('exact branch proof did not return original decision', 47, {'verdict': 4, 'commit_ts': 0}))"
+}

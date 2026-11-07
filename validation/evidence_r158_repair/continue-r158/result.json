@@ -1,0 +1,12 @@
+{
+  "scope": "Continue only after original-directory recovery, then actual negative proof,\nautomatic reconciliation, VACU and real node/membership acceptance succeed.\nNever kill a child fault cleanup with a parent timeout.\n",
+  "steps": [
+    {
+      "script": "abort_metadata_recovery_r158",
+      "at": 1793802442.4768863,
+      "code": 1,
+      "seconds": 924.9669950008392
+    }
+  ],
+  "error": "AssertionError('abort_metadata_recovery_r158')"
+}

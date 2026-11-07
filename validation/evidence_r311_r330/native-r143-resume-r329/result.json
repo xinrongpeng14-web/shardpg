@@ -1,0 +1,612 @@
+{
+  "scope": "Complete original failed r143 transaction after r305 coherent recovery catalog plus ordered physical-history proof and original terminal repair; never repeat its business writes.\nVerify original data and canonical CTS, old bad descriptor retained alongside\ncorrect committed marker, three real physical replicas, native close, and a\nnormal former-origin restart. This is not a new crash/power-loss experiment.\n",
+  "runtime": "r305 C + r307 coherent recovery catalog SQL",
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_group_service_ready(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793845850.4787238,
+      "rows": [
+        [
+          false
+        ]
+      ],
+      "seconds": 0.5887234210968018
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_service_ready(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793845851.0682294,
+      "rows": [
+        [
+          false
+        ]
+      ],
+      "seconds": 0.7140383720397949
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_service_ready(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793845851.7833781,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.7661261558532715
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_group_service_ready(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793845852.5604908,
+      "rows": [
+        [
+          false
+        ]
+      ],
+      "seconds": 0.010473966598510742
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_service_ready(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793845852.806585,
+      "rows": [
+        [
+          false
+        ]
+      ],
+      "seconds": 0.03156566619873047
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_service_ready(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793845852.83925,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.018964290618896484
+    },
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx),current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "at": 1793845852.8792686,
+      "rows": [
+        [
+          0,
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.45021820068359375
+    },
+    {
+      "node": 2,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx),current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "at": 1793845853.3309033,
+      "rows": [
+        [
+          0,
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.25016164779663086
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx),current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "at": 1793845853.582457,
+      "rows": [
+        [
+          0,
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.22069931030273438
+    },
+    {
+      "node": 47,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx),current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "at": 1793845853.8055518,
+      "rows": [
+        [
+          0,
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.016689300537109375
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx),current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "at": 1793845853.8271127,
+      "rows": [
+        [
+          0,
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.039849042892456055
+    },
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793845853.876613,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 1.64585542678833
+    },
+    {
+      "node": 47,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793845855.5279315,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 1.3042452335357666
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793845856.8337631,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 0.9868314266204834
+    },
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,135169)",
+      "args": [],
+      "at": 1793845857.82392,
+      "rows": [
+        [
+          2,
+          0
+        ]
+      ],
+      "seconds": 0.6825811862945557
+    },
+    {
+      "node": 47,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,135169)",
+      "args": [],
+      "at": 1793845858.508183,
+      "rows": [
+        [
+          2,
+          0
+        ]
+      ],
+      "seconds": 0.8460662364959717
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,135169)",
+      "args": [],
+      "at": 1793845859.362598,
+      "rows": [
+        [
+          2,
+          0
+        ]
+      ],
+      "seconds": 0.9655420780181885
+    },
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,139265)",
+      "args": [],
+      "at": 1793845860.3301914,
+      "rows": [
+        [
+          2,
+          0
+        ]
+      ],
+      "seconds": 0.7108423709869385
+    },
+    {
+      "node": 47,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,139265)",
+      "args": [],
+      "at": 1793845861.0430794,
+      "rows": [
+        [
+          2,
+          0
+        ]
+      ],
+      "seconds": 0.4463837146759033
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,139265)",
+      "args": [],
+      "at": 1793845861.4945052,
+      "rows": [
+        [
+          2,
+          0
+        ]
+      ],
+      "seconds": 0.7640221118927002
+    },
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,143361)",
+      "args": [],
+      "at": 1793845862.2854755,
+      "rows": [
+        [
+          2,
+          0
+        ]
+      ],
+      "seconds": 0.7211174964904785
+    },
+    {
+      "node": 47,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,143361)",
+      "args": [],
+      "at": 1793845863.008471,
+      "rows": [
+        [
+          2,
+          0
+        ]
+      ],
+      "seconds": 0.35297203063964844
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,143361)",
+      "args": [],
+      "at": 1793845863.3655093,
+      "rows": [
+        [
+          2,
+          0
+        ]
+      ],
+      "seconds": 1.3964838981628418
+    },
+    {
+      "node": 3,
+      "sql": "SELECT group_id,state,current_term,partdist.pg_raft_group_service_ready(group_id) FROM partdist.pg_raft_group_status() WHERE group_id IN (102012,102013)",
+      "args": [],
+      "at": 1793845864.7663758,
+      "rows": [
+        [
+          102012,
+          "follower",
+          133,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          148,
+          false
+        ]
+      ],
+      "seconds": 0.07007598876953125
+    },
+    {
+      "node": 47,
+      "sql": "SELECT group_id,state,current_term,partdist.pg_raft_group_service_ready(group_id) FROM partdist.pg_raft_group_status() WHERE group_id IN (102012,102013)",
+      "args": [],
+      "at": 1793845864.9668105,
+      "rows": [
+        [
+          102012,
+          "follower",
+          133,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          148,
+          false
+        ]
+      ],
+      "seconds": 0.04520440101623535
+    },
+    {
+      "node": 51,
+      "sql": "SELECT group_id,state,current_term,partdist.pg_raft_group_service_ready(group_id) FROM partdist.pg_raft_group_status() WHERE group_id IN (102012,102013)",
+      "args": [],
+      "at": 1793845865.0154943,
+      "rows": [
+        [
+          102012,
+          "leader",
+          133,
+          true
+        ],
+        [
+          102013,
+          "leader",
+          148,
+          true
+        ]
+      ],
+      "seconds": 0.04105782508850098
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partition_id::bigint,primary_node,primary_term FROM partdist.partition_map WHERE partition_id IN (102012,102013) ORDER BY partition_id",
+      "args": [],
+      "at": 1793845865.0608602,
+      "rows": [
+        [
+          102012,
+          51,
+          133
+        ],
+        [
+          102013,
+          51,
+          148
+        ]
+      ],
+      "seconds": 0.255232572555542
+    },
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1430003,
+          1430001
+        ]
+      ],
+      "at": 1793845865.3233206,
+      "error": {
+        "code": "08006",
+        "message": "DTX control request failed",
+        "detail": "ERROR:  DTX control response wait timed out\nHINT:  A sent request may already have committed. Inspect the original transaction before retrying.\nCONTEXT:  SQL statement \"SELECT partdist.dtx_self(format('SELECT partdist.dtx_decide(%s,%s,2,%L::bigint[],0)',\n                                        coord,p_xid,shards))\"\nPL/pgSQL function dtx_coordinate(bigint) line 23 at PERFORM\n",
+        "context": "VACU transaction 143362, coordinator shard 102012: the decision may already be durable; determine the original transaction outcome before retrying business writes"
+      },
+      "seconds": 76.57358527183533
+    }
+  ],
+  "commands": [],
+  "service_ready": {
+    "102012": {
+      "3": false,
+      "47": false,
+      "51": true
+    },
+    "102013": {
+      "3": false,
+      "47": false,
+      "51": true
+    }
+  },
+  "three_voter_proofs_before_business_read": {
+    "102012": {
+      "role": "leader",
+      "phase": "stable",
+      "state": "voting_replicas_verified",
+      "source": "durable_config_journal",
+      "group_id": 102012,
+      "learners": [],
+      "generation": 102013,
+      "local_node": 51,
+      "config_term": 113,
+      "leader_node": 51,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 1187,
+      "current_term": 133,
+      "last_applied": 1315,
+      "physical_plsn": 1161,
+      "last_log_index": 1315,
+      "committed_voters": [
+        3,
+        47,
+        51
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3,
+        47,
+        51
+      ],
+      "journal_commit_index": 1315,
+      "verified_commit_index": 1315,
+      "source_cleanup_allowed": false,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 113,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 1187
+    },
+    "102013": {
+      "role": "leader",
+      "phase": "stable",
+      "state": "voting_replicas_verified",
+      "source": "durable_config_journal",
+      "group_id": 102013,
+      "learners": [],
+      "generation": 102014,
+      "local_node": 51,
+      "config_term": 115,
+      "leader_node": 51,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 1367,
+      "current_term": 148,
+      "last_applied": 1467,
+      "physical_plsn": 1171,
+      "last_log_index": 1467,
+      "committed_voters": [
+        3,
+        47,
+        51
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3,
+        47,
+        51
+      ],
+      "journal_commit_index": 1467,
+      "verified_commit_index": 1467,
+      "source_cleanup_allowed": false,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 115,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 1367
+    }
+  },
+  "inherited_proof": "r311 actual unchanged-runtime three-voter proofs; no new business writes since then",
+  "prior_failure": "r311 READ 143361 ABORT; private build overlapped the request, so this retry runs after build completion without compilation",
+  "pending": {
+    "1": [
+      0,
+      0,
+      0,
+      "on"
+    ],
+    "2": [
+      0,
+      0,
+      0,
+      "on"
+    ],
+    "3": [
+      0,
+      0,
+      0,
+      "on"
+    ],
+    "47": [
+      0,
+      0,
+      0,
+      "on"
+    ],
+    "51": [
+      0,
+      0,
+      0,
+      "on"
+    ]
+  },
+  "original_135169_abort_verified": true,
+  "original_139265_abort_verified": true,
+  "original_143361_abort_verified": true,
+  "read_route_observation": {
+    "statuses": {
+      "3": [
+        [
+          102012,
+          "follower",
+          133,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          148,
+          false
+        ]
+      ],
+      "47": [
+        [
+          102012,
+          "follower",
+          133,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          148,
+          false
+        ]
+      ],
+      "51": [
+        [
+          102012,
+          "leader",
+          133,
+          true
+        ],
+        [
+          102013,
+          "leader",
+          148,
+          true
+        ]
+      ]
+    },
+    "routes": [
+      [
+        102012,
+        51,
+        133
+      ],
+      [
+        102013,
+        51,
+        148
+      ]
+    ]
+  },
+  "error": "ConnectionFailure('DTX control request failed\\nDETAIL:  ERROR:  DTX control response wait timed out\\nHINT:  A sent request may already have committed. Inspect the original transaction before retrying.\\nCONTEXT:  SQL statement \"SELECT partdist.dtx_self(format(\\'SELECT partdist.dtx_decide(%s,%s,2,%L::bigint[],0)\\',\\n                                        coord,p_xid,shards))\"\\nPL/pgSQL function dtx_coordinate(bigint) line 23 at PERFORM\\n\\nCONTEXT:  VACU transaction 143362, coordinator shard 102012: the decision may already be durable; determine the original transaction outcome before retrying business writes\\n')"
+}

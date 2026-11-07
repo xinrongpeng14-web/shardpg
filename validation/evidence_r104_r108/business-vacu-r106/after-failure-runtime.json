@@ -1,0 +1,165 @@
+{
+  "1": {
+    "activity": [
+      [
+        557700,
+        "client backend",
+        "",
+        "active",
+        null,
+        null,
+        "SELECT partdist.pg_raft_catchup()",
+        []
+      ]
+    ],
+    "prepared": [],
+    "locks": [
+      [
+        554012,
+        "advisory",
+        "ExclusiveLock",
+        true,
+        1936745540,
+        1,
+        2,
+        null
+      ]
+    ]
+  },
+  "3": {
+    "activity": [
+      [
+        557702,
+        "client backend",
+        "",
+        "active",
+        null,
+        null,
+        "SELECT partdist.dtx_ack(102013, 49154, '{102013}'::bigint[])",
+        []
+      ],
+      [
+        557544,
+        "client backend",
+        "",
+        "active",
+        null,
+        null,
+        "SELECT partdist.dtx_recover_prepared(30000)",
+        []
+      ],
+      [
+        557728,
+        "client backend",
+        "shardpg_dtx_internal",
+        "active",
+        null,
+        null,
+        "SELECT partdist.dtx_refresh(102013)",
+        []
+      ],
+      [
+        556908,
+        "client backend",
+        "pg_raft_rpc",
+        "active",
+        null,
+        null,
+        "SELECT partdist.pg_raft_heartbeat_multi(49, '102012 63 295 63 295')",
+        []
+      ],
+      [
+        557751,
+        "client backend",
+        "pg_partdist_reprovision",
+        "active",
+        null,
+        null,
+        "SELECT partdist.reprovision_demoted(102013, 49)",
+        []
+      ]
+    ],
+    "prepared": [],
+    "locks": [
+      [
+        556908,
+        "advisory",
+        "ExclusiveLock",
+        true,
+        0,
+        102012,
+        21062,
+        null
+      ],
+      [
+        557702,
+        "advisory",
+        "ExclusiveLock",
+        true,
+        0,
+        49154,
+        1,
+        null
+      ],
+      [
+        554102,
+        "advisory",
+        "ExclusiveLock",
+        true,
+        1936745540,
+        1,
+        2,
+        null
+      ]
+    ]
+  },
+  "49": {
+    "activity": [
+      [
+        557523,
+        "client backend",
+        "pg_raft_rpc",
+        "active",
+        "Lock",
+        "advisory",
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102013 68 573 68 573')",
+        [
+          557740
+        ]
+      ],
+      [
+        557183,
+        "client backend",
+        "",
+        "active",
+        null,
+        null,
+        "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT NULL",
+        []
+      ],
+      [
+        557740,
+        "client backend",
+        "pg_raft_rpc",
+        "active",
+        null,
+        null,
+        "SELECT partdist.pg_raft_append_entries_batch(68::bigint, 3, 573::bigint, 68::bigint, 573::bigint, 102013::bigint, ARRAY[574,575]::bigint[], 68::bigint, ARRAY['{\"partition_lsn\":364,\"orig_lsn\":\"0/0\",\"rmid\":1,\"info\":3,\"flags\":8,\"gxid\":0,\"nbytes\":32}','{\"partition_lsn\":365,\"orig_lsn\":\"0/0\",\"rmid\":1,\"info\":5,\"flags\":8,\"gxid\":0,\"nbytes\":32}']::text[], ARRAY['02c00000000000007d8e01000000000000000000000000000000000000000000','02c00000000000007d8e01000000000000000000000000000000000000000000']::text[])",
+        []
+      ]
+    ],
+    "prepared": [],
+    "locks": [
+      [
+        557523,
+        "advisory",
+        "ExclusiveLock",
+        true,
+        0,
+        102013,
+        21062,
+        null
+      ]
+    ]
+  }
+}

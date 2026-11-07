@@ -1,0 +1,69 @@
+{
+  "scope": "Private build for committed identity fanout and replay-safe address projection. No install or running library mutation.",
+  "steps": [
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_handover_touch_lifetime.py"
+      ],
+      "code": 0,
+      "seconds": 7.546243609860539
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_pending_verdict_dispatch.py"
+      ],
+      "code": 0,
+      "seconds": 14.394505329430103
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-raft-src/test/test_retained_native_decision.py"
+      ],
+      "code": 0,
+      "seconds": 10.581772807054222
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-raft-src-r216-identity-fanout",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 507.9758374709636
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-partdist-src-r216-identity-fanout",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 2.049793016165495
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "Makefile",
+      "src/raft_consensus.c",
+      "sql/pg_raft--1.0.sql",
+      "sql/node_identity_inventory.sql"
+    ],
+    "pg-partdist-src": [
+      "Makefile",
+      "sql/node_address_inventory.sql",
+      "sql/pg_partdist--1.0.sql",
+      "sql/former_coordinator_dispatch.sql",
+      "sql/first_shard_coordinator.sql"
+    ]
+  },
+  "passed": true
+}

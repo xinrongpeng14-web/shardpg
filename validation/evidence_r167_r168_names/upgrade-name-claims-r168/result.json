@@ -1,0 +1,68 @@
+{
+  "scope": "Install exact durable-name claim/removal guards after original CLI recovery.\nOnly fixed function definitions change, with local Citus DDL propagation off.\nNo intent, membership, routing or application row is repaired or manufactured.\n",
+  "calls": [
+    {
+      "node": 1,
+      "at": 1793813957.0192132,
+      "state": [
+        "on",
+        0,
+        0
+      ],
+      "seconds": 1.012455701828003
+    },
+    {
+      "node": 2,
+      "at": 1793813958.5230393,
+      "state": [
+        "on",
+        0,
+        0
+      ],
+      "seconds": 0.7522375583648682
+    },
+    {
+      "node": 3,
+      "at": 1793813959.7444668,
+      "state": [
+        "on",
+        0,
+        0
+      ],
+      "seconds": 0.21969938278198242
+    },
+    {
+      "node": 47,
+      "at": 1793813960.497079,
+      "state": [
+        "on",
+        0,
+        0
+      ],
+      "seconds": 0.23684191703796387
+    },
+    {
+      "node": 51,
+      "at": 1793813961.221622,
+      "state": [
+        "on",
+        0,
+        0
+      ],
+      "seconds": 0.4797372817993164
+    }
+  ],
+  "installed_nodes": [
+    1,
+    2,
+    3,
+    47,
+    51
+  ],
+  "definitions": {
+    "shardpg.set_node_name": "aff5f01791ff7ba10011b337d224accf536e31654045df202074235171299172",
+    "shardpg.remove_node_check": "9de7f7d0803499c5f442d94f559fde436ecaadf70918ba59f0498bc615188ca7",
+    "shardpg.remove_node": "872134fcc93df536c0622dc165183f40d9fa9059e76d4c8d93f92bacd5152d5e"
+  },
+  "passed": true
+}

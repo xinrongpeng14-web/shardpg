@@ -1,0 +1,161 @@
+{
+  "scope": "Capture original VACU 102401 after COMMIT returned outcome unknown.\nRead original state and decisions; do not reinsert, commit/abort prepared,\nreset cursors, clear warnings, or change membership to obtain a result.\n",
+  "driver_pid": 887272,
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,102401)",
+      "args": [],
+      "at": 1793805190.2434795,
+      "result": [
+        [
+          1,
+          3100003
+        ]
+      ],
+      "seconds": 1.9801714420318604
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,102401)",
+      "args": [],
+      "at": 1793805192.2244868,
+      "result": [
+        [
+          1,
+          3100003
+        ]
+      ],
+      "seconds": 3.24906063079834
+    },
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793805195.4769237,
+      "result": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.49666905403137207
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793805195.976154,
+      "result": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.03251767158508301
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793805196.010025,
+      "result": [
+        [
+          0,
+          0,
+          1
+        ]
+      ],
+      "seconds": 0.00438237190246582
+    },
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793805199.0187974,
+      "result": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.005560636520385742
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793805199.0251715,
+      "result": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.0042841434478759766
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793805199.0307949,
+      "result": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.1601104736328125
+    }
+  ],
+  "nodes": {},
+  "actual": [
+    [
+      1510001,
+      256,
+      "5053dda5c781dc2c1e14bf309fce566d"
+    ],
+    [
+      1510003,
+      256,
+      "c6c0ba32559689eefa2104dd91c52428"
+    ]
+  ],
+  "data_verified_in": "recover-business-r151-r159-r2",
+  "cleanup": {
+    "1": [
+      [
+        0,
+        0,
+        0
+      ]
+    ],
+    "3": [
+      [
+        0,
+        0,
+        0
+      ]
+    ],
+    "51": [
+      [
+        0,
+        0,
+        0
+      ]
+    ]
+  },
+  "prior_autocommit_read_also_failed": {
+    "code": "08006",
+    "message": "DTX control request failed",
+    "detail": "ERROR:  DTX control request failed\nDETAIL:  ERROR:  COMMIT decision must precede its timestamp with the original coordinator and participants\nCONTEXT:  PL/pgSQL function dtx_record_commit(bigint,bigint,bigint[],bigint) line 10 at RAISE\n\nCONTEXT:  PL/pgSQL function dtx_complete_commit(bigint) line 12 at RETURN\nPL/pgSQL function dtx_coordinate(bigint) line 32 at RETURN\n"
+  },
+  "original_transaction_committed": true,
+  "original_timestamp": 3100003,
+  "passed": true
+}

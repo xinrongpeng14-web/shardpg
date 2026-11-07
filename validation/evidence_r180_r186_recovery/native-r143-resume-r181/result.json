@@ -1,0 +1,271 @@
+{
+  "scope": "Complete original failed r143 transaction after r180 repair; never repeat its business writes.\nVerify original data and canonical CTS, old bad descriptor retained alongside\ncorrect committed marker, three real physical replicas, native close, and a\nnormal former-origin restart. This is not a new crash/power-loss experiment.\n",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx),current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "at": 1793823876.5489907,
+      "rows": [
+        [
+          0,
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.7086038589477539
+    },
+    {
+      "node": 2,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx),current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "at": 1793823877.2583442,
+      "rows": [
+        [
+          0,
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.4765479564666748
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx),current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "at": 1793823877.7375574,
+      "rows": [
+        [
+          0,
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 1.3470592498779297
+    },
+    {
+      "node": 47,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx),current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "at": 1793823879.0855713,
+      "rows": [
+        [
+          0,
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 4.893763780593872
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx),current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "at": 1793823883.9801483,
+      "rows": [
+        [
+          0,
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 2.5715572834014893
+    },
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793823886.5553672,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 5.676194906234741
+    },
+    {
+      "node": 47,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793823892.241239,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 6.2698564529418945
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793823898.5121307,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 1.99831223487854
+    },
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1430003,
+          1430001
+        ]
+      ],
+      "at": 1793823900.511735,
+      "error": {
+        "code": "08006",
+        "message": "DTX control request failed",
+        "detail": "ERROR:  participant prepare failed or timed out\nCONTEXT:  PL/pgSQL function dtx_coordinate(bigint) line 22 at RAISE\n",
+        "context": "VACU transaction 118785, coordinator shard 102012: the decision may already be durable; determine the original transaction outcome before retrying business writes"
+      },
+      "seconds": 78.85240936279297
+    },
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1430003,
+          1430001
+        ]
+      ],
+      "at": 1793823984.5223668,
+      "error": {
+        "code": "08006",
+        "message": "DTX control request failed",
+        "detail": "ERROR:  participant prepare failed or timed out\nCONTEXT:  PL/pgSQL function dtx_coordinate(bigint) line 22 at RAISE\n",
+        "context": "VACU transaction 118786, coordinator shard 102012: the decision may already be durable; determine the original transaction outcome before retrying business writes"
+      },
+      "seconds": 74.28716707229614
+    },
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1430003,
+          1430001
+        ]
+      ],
+      "at": 1793824063.8362854,
+      "error": {
+        "code": "08006",
+        "message": "DTX control request failed",
+        "detail": "ERROR:  DTX control request failed\nDETAIL:  ERROR:  canceling statement due to statement timeout\nCONTEXT:  PL/pgSQL function dtx_record_commit(bigint,bigint,bigint[],bigint) line 18 at assignment\n\nCONTEXT:  PL/pgSQL function dtx_complete_commit(bigint) line 12 at RETURN\nPL/pgSQL function dtx_coordinate(bigint) line 32 at RETURN\n",
+        "context": "VACU transaction 118787, coordinator shard 102012: the decision may already be durable; determine the original transaction outcome before retrying business writes"
+      },
+      "seconds": 103.45639133453369
+    },
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1430003,
+          1430001
+        ]
+      ],
+      "at": 1793824172.324928,
+      "error": {
+        "code": "08006",
+        "message": "DTX control request failed",
+        "detail": "ERROR:  DTX control request failed\nDETAIL:  ERROR:  canceling statement due to statement timeout\nCONTEXT:  PL/pgSQL function dtx_record_commit(bigint,bigint,bigint[],bigint) line 18 at assignment\n\nCONTEXT:  PL/pgSQL function dtx_complete_commit(bigint) line 12 at RETURN\nPL/pgSQL function dtx_coordinate(bigint) line 32 at RETURN\n",
+        "context": "VACU transaction 118788, coordinator shard 102012: the decision may already be durable; determine the original transaction outcome before retrying business writes"
+      },
+      "seconds": 101.23409867286682
+    },
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1430003,
+          1430001
+        ]
+      ],
+      "at": 1793824278.5683699,
+      "error": {
+        "code": "08006",
+        "message": "DTX control request failed",
+        "detail": "ERROR:  DTX control request failed\nDETAIL:  ERROR:  canceling statement due to statement timeout\n\nCONTEXT:  SQL statement \"SELECT partdist.dtx_self(format('SELECT partdist.dtx_decide(%s,%s,2,%L::bigint[],0)',\n                                            coord,p_xid,shards))\"\nPL/pgSQL function dtx_coordinate(bigint) line 20 at PERFORM\n",
+        "context": "VACU transaction 118789, coordinator shard 102012: the decision may already be durable; determine the original transaction outcome before retrying business writes"
+      },
+      "seconds": 89.97244787216187
+    },
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1430003,
+          1430001
+        ]
+      ],
+      "at": 1793824373.7758777,
+      "error": {
+        "code": "08006",
+        "message": "DTX control request failed",
+        "detail": "ERROR:  DTX control request failed\nDETAIL:  ERROR:  canceling statement due to statement timeout\nCONTEXT:  PL/pgSQL function dtx_record_commit(bigint,bigint,bigint[],bigint) line 18 at assignment\n\nCONTEXT:  PL/pgSQL function dtx_complete_commit(bigint) line 12 at RETURN\nPL/pgSQL function dtx_coordinate(bigint) line 32 at RETURN\n",
+        "context": "VACU transaction 118790, coordinator shard 102012: the decision may already be durable; determine the original transaction outcome before retrying business writes"
+      },
+      "seconds": 106.72369813919067
+    },
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1430003,
+          1430001
+        ]
+      ],
+      "at": 1793824485.5383883
+    }
+  ],
+  "commands": [],
+  "pending": {
+    "1": [
+      0,
+      0,
+      0,
+      "on"
+    ],
+    "2": [
+      0,
+      0,
+      0,
+      "on"
+    ],
+    "3": [
+      0,
+      0,
+      0,
+      "on"
+    ],
+    "47": [
+      0,
+      0,
+      0,
+      "on"
+    ],
+    "51": [
+      0,
+      0,
+      0,
+      "on"
+    ]
+  }
+}

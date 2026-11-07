@@ -1,0 +1,173 @@
+{
+  "scope": "Continue assertions after the original acknowledged 81921 COMMIT and\nasynchronous read failure. Do not repeat its inserts or COMMIT. Exercise a new\nreal two-worker ROLLBACK, then require automatic coordinator/native cleanup.\n",
+  "original_commit_dtxid": 81921,
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1290001,
+          1290004
+        ]
+      ],
+      "at": 1793776209.9594922,
+      "result": [
+        [
+          1290001,
+          256,
+          "36d891cf528510148a57ef01241bd076"
+        ],
+        [
+          1290004,
+          256,
+          "cf310cf464f3c031ddd0649a615dffd4"
+        ]
+      ],
+      "seconds": 59.04285144805908
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partition_id,primary_node FROM partdist.partition_map WHERE partition_id IN (102012,102013) ORDER BY partition_id",
+      "args": [],
+      "at": 1793776269.2405174,
+      "result": [
+        [
+          102012,
+          3
+        ],
+        [
+          102013,
+          51
+        ]
+      ],
+      "seconds": 0.017421483993530273
+    },
+    {
+      "node": 1,
+      "sql": "SELECT pg_backend_pid()",
+      "args": [],
+      "at": 1793776270.0475652,
+      "result": [
+        [
+          740004
+        ]
+      ],
+      "seconds": 0.03537440299987793
+    },
+    {
+      "node": 1,
+      "sql": "BEGIN",
+      "args": [],
+      "at": 1793776270.0842028,
+      "result": null,
+      "seconds": 0.10275816917419434
+    },
+    {
+      "node": 1,
+      "sql": "UPDATE public.r29_witness_probe SET payload='rolled-back-r132' WHERE id=%s",
+      "args": [
+        1290001
+      ],
+      "at": 1793776270.198336,
+      "result": null,
+      "seconds": 4.0306947231292725
+    },
+    {
+      "node": 1,
+      "sql": "UPDATE public.r29_witness_probe SET payload='rolled-back-r132' WHERE id=%s",
+      "args": [
+        1290004
+      ],
+      "at": 1793776274.2300508,
+      "result": null,
+      "seconds": 3.2644360065460205
+    },
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1290001,
+          1290004
+        ]
+      ],
+      "at": 1793776277.4956014,
+      "result": [
+        [
+          1290001,
+          16,
+          "b068e4c6df7e79a5892a7d64f36c8692"
+        ],
+        [
+          1290004,
+          16,
+          "b068e4c6df7e79a5892a7d64f36c8692"
+        ]
+      ],
+      "seconds": 0.033812761306762695
+    },
+    {
+      "node": 1,
+      "sql": "ROLLBACK",
+      "args": [],
+      "at": 1793776277.5335183,
+      "result": null,
+      "seconds": 1.2301826477050781
+    },
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1290001,
+          1290004
+        ]
+      ],
+      "at": 1793776279.5232668,
+      "error": {
+        "code": "08006",
+        "message": "DTX control request failed",
+        "detail": "ERROR:  DTX control connection failed\nDETAIL:  connection to server at \"127.0.0.1\", port 18751 failed: timeout expired\n\nCONTEXT:  PL/pgSQL function dtx_coordinate(bigint) line 17 at assignment\n"
+      },
+      "seconds": 38.700454235076904
+    }
+  ],
+  "after_original_commit": [
+    [
+      1290001,
+      256,
+      "36d891cf528510148a57ef01241bd076"
+    ],
+    [
+      1290004,
+      256,
+      "cf310cf464f3c031ddd0649a615dffd4"
+    ]
+  ],
+  "leaders": [
+    [
+      102012,
+      3
+    ],
+    [
+      102013,
+      51
+    ]
+  ],
+  "rollback_driver_pid": 740004,
+  "inside_rollback": [
+    [
+      1290001,
+      16,
+      "b068e4c6df7e79a5892a7d64f36c8692"
+    ],
+    [
+      1290004,
+      16,
+      "b068e4c6df7e79a5892a7d64f36c8692"
+    ]
+  ],
+  "rollback_acknowledged": true,
+  "error": "ConnectionFailure('DTX control request failed\\nDETAIL:  ERROR:  DTX control connection failed\\nDETAIL:  connection to server at \"127.0.0.1\", port 18751 failed: timeout expired\\n\\nCONTEXT:  PL/pgSQL function dtx_coordinate(bigint) line 17 at assignment\\n\\nCONTEXT:  VACU transaction 81925, coordinator shard 102013: the decision may already be durable; determine the original transaction outcome before retrying business writes\\n')"
+}

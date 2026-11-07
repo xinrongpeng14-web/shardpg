@@ -1,0 +1,954 @@
+{
+  "scope": "Real nonvoting data invitation, exact retry and source restart; target baseline is still pending.",
+  "request": "1f13642d-4939-4137-8236-6a084f3808bf",
+  "calls": [
+    {
+      "node": 2,
+      "query": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [],
+            "generation": 102013,
+            "local_node": 2,
+            "config_term": 0,
+            "leader_node": 2,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 0,
+            "current_term": 7,
+            "last_applied": 10,
+            "last_log_index": 10,
+            "committed_voters": [
+              2
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              2
+            ],
+            "journal_commit_index": 10,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 1,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 1
+          }
+        ]
+      ],
+      "seconds": 2.4387050550431013
+    },
+    {
+      "node": 3,
+      "query": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102011
+      ],
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102011,
+            "learners": [],
+            "generation": 102012,
+            "local_node": 3,
+            "config_term": 0,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 0,
+            "current_term": 11,
+            "last_applied": 39,
+            "last_log_index": 39,
+            "committed_voters": [
+              3
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3
+            ],
+            "journal_commit_index": 39,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 1,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 1
+          }
+        ]
+      ],
+      "seconds": 2.747186901047826
+    },
+    {
+      "node": 3,
+      "query": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102013
+      ],
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 3,
+            "config_term": 0,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 0,
+            "current_term": 6,
+            "last_applied": 10,
+            "last_log_index": 10,
+            "committed_voters": [
+              3
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3
+            ],
+            "journal_commit_index": 10,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 1,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 1
+          }
+        ]
+      ],
+      "seconds": 2.298547358252108
+    },
+    {
+      "node": 3,
+      "query": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          null
+        ]
+      ],
+      "seconds": 1.322480077855289
+    },
+    {
+      "node": 2,
+      "query": "SELECT partdist.pg_raft_group_add_learner(%s,%s,%s::uuid)",
+      "args": [
+        102012,
+        3,
+        "1f13642d-4939-4137-8236-6a084f3808bf"
+      ],
+      "error": {
+        "code": "25001",
+        "message": "pg_raft: membership change requires a standalone autocommit statement",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.1774477493017912
+    },
+    {
+      "node": 2,
+      "query": "SELECT partdist.pg_raft_group_add_learner(%s,%s,%s::uuid)",
+      "args": [
+        102012,
+        3,
+        "1f13642d-4939-4137-8236-6a084f3808bf"
+      ],
+      "result": [
+        [
+          11
+        ]
+      ],
+      "seconds": 6.43142029736191
+    },
+    {
+      "node": 2,
+      "query": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [
+              3
+            ],
+            "generation": 102013,
+            "local_node": 2,
+            "config_term": 7,
+            "leader_node": 2,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 11,
+            "current_term": 7,
+            "last_applied": 10,
+            "last_log_index": 11,
+            "committed_voters": [
+              2
+            ],
+            "effective_learners": [
+              3
+            ],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              2
+            ],
+            "journal_commit_index": 11,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 7,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 11
+          }
+        ]
+      ],
+      "seconds": 1.797649030573666
+    },
+    {
+      "node": 2,
+      "query": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [
+              3
+            ],
+            "generation": 102013,
+            "local_node": 2,
+            "config_term": 7,
+            "leader_node": 2,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 11,
+            "current_term": 7,
+            "last_applied": 11,
+            "last_log_index": 11,
+            "committed_voters": [
+              2
+            ],
+            "effective_learners": [
+              3
+            ],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              2
+            ],
+            "journal_commit_index": 11,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 7,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 11
+          }
+        ]
+      ],
+      "seconds": 1.2884559808298945
+    },
+    {
+      "node": 2,
+      "query": "SELECT partdist.pg_raft_group_add_learner(%s,%s,%s::uuid)",
+      "args": [
+        102012,
+        3,
+        "1f13642d-4939-4137-8236-6a084f3808bf"
+      ],
+      "result": [
+        [
+          11
+        ]
+      ],
+      "seconds": 0.7155602630227804
+    },
+    {
+      "node": 2,
+      "query": "SELECT partdist.pg_raft_group_add_learner(%s,%s,%s::uuid)",
+      "args": [
+        102012,
+        51,
+        "1f13642d-4939-4137-8236-6a084f3808bf"
+      ],
+      "error": {
+        "code": "23505",
+        "message": "pg_raft: request UUID belongs to a different membership change",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.4456882458180189
+    },
+    {
+      "node": 2,
+      "query": "SELECT partdist.pg_raft_group_membership_request_status(%s,%s::uuid)",
+      "args": [
+        102012,
+        "1f13642d-4939-4137-8236-6a084f3808bf"
+      ],
+      "result": [
+        [
+          {
+            "state": "learner_committed",
+            "group_id": 102012,
+            "generation": 102013,
+            "final_index": 0,
+            "target_node": 3,
+            "origin_event": 1,
+            "origin_index": 11,
+            "local_last_index": 11,
+            "local_commit_index": 11,
+            "local_observation_only": true
+          }
+        ]
+      ],
+      "seconds": 0.5575094986706972
+    },
+    {
+      "node": 2,
+      "query": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [
+              3
+            ],
+            "generation": 102013,
+            "local_node": 2,
+            "config_term": 7,
+            "leader_node": 0,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 11,
+            "current_term": 7,
+            "last_applied": 11,
+            "last_log_index": 11,
+            "committed_voters": [
+              2
+            ],
+            "effective_learners": [
+              3
+            ],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              2
+            ],
+            "journal_commit_index": 11,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 7,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 11
+          }
+        ]
+      ],
+      "seconds": 2.698496057651937
+    },
+    {
+      "node": 2,
+      "query": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [
+              3
+            ],
+            "generation": 102013,
+            "local_node": 2,
+            "config_term": 7,
+            "leader_node": 0,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 11,
+            "current_term": 7,
+            "last_applied": 11,
+            "last_log_index": 11,
+            "committed_voters": [
+              2
+            ],
+            "effective_learners": [
+              3
+            ],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              2
+            ],
+            "journal_commit_index": 11,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 7,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 11
+          }
+        ]
+      ],
+      "seconds": 0.49683839548379183
+    },
+    {
+      "node": 2,
+      "query": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [
+              3
+            ],
+            "generation": 102013,
+            "local_node": 2,
+            "config_term": 7,
+            "leader_node": 0,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 11,
+            "current_term": 7,
+            "last_applied": 11,
+            "last_log_index": 11,
+            "committed_voters": [
+              2
+            ],
+            "effective_learners": [
+              3
+            ],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              2
+            ],
+            "journal_commit_index": 11,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 7,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 11
+          }
+        ]
+      ],
+      "seconds": 0.34139339812099934
+    },
+    {
+      "node": 2,
+      "query": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [
+              3
+            ],
+            "generation": 102013,
+            "local_node": 2,
+            "config_term": 7,
+            "leader_node": 2,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 11,
+            "current_term": 8,
+            "last_applied": 11,
+            "last_log_index": 12,
+            "committed_voters": [
+              2
+            ],
+            "effective_learners": [
+              3
+            ],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              2
+            ],
+            "journal_commit_index": 12,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 7,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 11
+          }
+        ]
+      ],
+      "seconds": 1.276111257262528
+    },
+    {
+      "node": 2,
+      "query": "SELECT partdist.pg_raft_group_add_learner(%s,%s,%s::uuid)",
+      "args": [
+        102012,
+        3,
+        "1f13642d-4939-4137-8236-6a084f3808bf"
+      ],
+      "result": [
+        [
+          11
+        ]
+      ],
+      "seconds": 0.9543576613068581
+    },
+    {
+      "node": 3,
+      "query": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          null
+        ]
+      ],
+      "seconds": 2.0414191288873553
+    },
+    {
+      "node": 3,
+      "query": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102011
+      ],
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102011,
+            "learners": [],
+            "generation": 102012,
+            "local_node": 3,
+            "config_term": 0,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 0,
+            "current_term": 11,
+            "last_applied": 39,
+            "last_log_index": 39,
+            "committed_voters": [
+              3
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3
+            ],
+            "journal_commit_index": 39,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 1,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 1
+          }
+        ]
+      ],
+      "seconds": 1.7852003248408437
+    },
+    {
+      "node": 3,
+      "query": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102013
+      ],
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 3,
+            "config_term": 0,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 0,
+            "current_term": 6,
+            "last_applied": 10,
+            "last_log_index": 10,
+            "committed_voters": [
+              3
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3
+            ],
+            "journal_commit_index": 10,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 1,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 1
+          }
+        ]
+      ],
+      "seconds": 1.946260447613895
+    },
+    {
+      "node": 1,
+      "query": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.41928662080317736
+    },
+    {
+      "node": 2,
+      "query": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.02749471738934517
+    },
+    {
+      "node": 3,
+      "query": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.22826332226395607
+    }
+  ],
+  "commands": [
+    {
+      "action": "stop",
+      "code": 0,
+      "seconds": 0.7250403538346291
+    },
+    {
+      "action": "start",
+      "code": 0,
+      "seconds": 1.6583305764943361
+    }
+  ],
+  "before": {
+    "role": "leader",
+    "phase": "stable",
+    "source": "durable_config_journal",
+    "group_id": 102012,
+    "learners": [],
+    "generation": 102013,
+    "local_node": 2,
+    "config_term": 0,
+    "leader_node": 2,
+    "local_voter": true,
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "config_index": 0,
+    "current_term": 7,
+    "last_applied": 10,
+    "last_log_index": 10,
+    "committed_voters": [
+      2
+    ],
+    "effective_learners": [],
+    "committed_new_voters": [],
+    "effective_new_voters": [],
+    "effective_old_voters": [
+      2
+    ],
+    "journal_commit_index": 10,
+    "target_progress_available": false,
+    "configuration_snapshot_kind": "retained_prefix_checkpoint",
+    "configuration_snapshot_term": 1,
+    "membership_change_supported": false,
+    "configuration_snapshot_index": 1
+  },
+  "target_other_before": {
+    "102011": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102011,
+      "learners": [],
+      "generation": 102012,
+      "local_node": 3,
+      "config_term": 0,
+      "leader_node": 3,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 0,
+      "current_term": 11,
+      "last_applied": 39,
+      "last_log_index": 39,
+      "committed_voters": [
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3
+      ],
+      "journal_commit_index": 39,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 1,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 1
+    },
+    "102013": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102013,
+      "learners": [],
+      "generation": 102014,
+      "local_node": 3,
+      "config_term": 0,
+      "leader_node": 3,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 0,
+      "current_term": 6,
+      "last_applied": 10,
+      "last_log_index": 10,
+      "committed_voters": [
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3
+      ],
+      "journal_commit_index": 10,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 1,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 1
+    }
+  },
+  "index": 11,
+  "after_invite": {
+    "role": "leader",
+    "phase": "stable",
+    "source": "durable_config_journal",
+    "group_id": 102012,
+    "learners": [
+      3
+    ],
+    "generation": 102013,
+    "local_node": 2,
+    "config_term": 7,
+    "leader_node": 2,
+    "local_voter": true,
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "config_index": 11,
+    "current_term": 7,
+    "last_applied": 11,
+    "last_log_index": 11,
+    "committed_voters": [
+      2
+    ],
+    "effective_learners": [
+      3
+    ],
+    "committed_new_voters": [],
+    "effective_new_voters": [],
+    "effective_old_voters": [
+      2
+    ],
+    "journal_commit_index": 11,
+    "target_progress_available": false,
+    "configuration_snapshot_kind": "retained_prefix_checkpoint",
+    "configuration_snapshot_term": 7,
+    "membership_change_supported": false,
+    "configuration_snapshot_index": 11
+  },
+  "request_status": {
+    "state": "learner_committed",
+    "group_id": 102012,
+    "generation": 102013,
+    "final_index": 0,
+    "target_node": 3,
+    "origin_event": 1,
+    "origin_index": 11,
+    "local_last_index": 11,
+    "local_commit_index": 11,
+    "local_observation_only": true
+  },
+  "after_restart": {
+    "role": "leader",
+    "phase": "stable",
+    "source": "durable_config_journal",
+    "group_id": 102012,
+    "learners": [
+      3
+    ],
+    "generation": 102013,
+    "local_node": 2,
+    "config_term": 7,
+    "leader_node": 2,
+    "local_voter": true,
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "config_index": 11,
+    "current_term": 8,
+    "last_applied": 11,
+    "last_log_index": 12,
+    "committed_voters": [
+      2
+    ],
+    "effective_learners": [
+      3
+    ],
+    "committed_new_voters": [],
+    "effective_new_voters": [],
+    "effective_old_voters": [
+      2
+    ],
+    "journal_commit_index": 12,
+    "target_progress_available": false,
+    "configuration_snapshot_kind": "retained_prefix_checkpoint",
+    "configuration_snapshot_term": 7,
+    "membership_change_supported": false,
+    "configuration_snapshot_index": 11
+  },
+  "target_other_after": {
+    "102011": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102011,
+      "learners": [],
+      "generation": 102012,
+      "local_node": 3,
+      "config_term": 0,
+      "leader_node": 3,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 0,
+      "current_term": 11,
+      "last_applied": 39,
+      "last_log_index": 39,
+      "committed_voters": [
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3
+      ],
+      "journal_commit_index": 39,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 1,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 1
+    },
+    "102013": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102013,
+      "learners": [],
+      "generation": 102014,
+      "local_node": 3,
+      "config_term": 0,
+      "leader_node": 3,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 0,
+      "current_term": 6,
+      "last_applied": 10,
+      "last_log_index": 10,
+      "committed_voters": [
+        3
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3
+      ],
+      "journal_commit_index": 10,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 1,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 1
+    }
+  },
+  "vacu_prepared": {
+    "1": [
+      "on",
+      0
+    ],
+    "2": [
+      "on",
+      0
+    ],
+    "3": [
+      "on",
+      0
+    ]
+  },
+  "passed": true
+}

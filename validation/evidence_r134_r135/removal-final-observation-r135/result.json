@@ -1,0 +1,215 @@
+{
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT partdist.pg_raft_membership_status(0)",
+      "at": 1793779256.1707835,
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 0,
+            "learners": [],
+            "generation": 1,
+            "local_node": 1,
+            "config_term": 343,
+            "leader_node": 1,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 671,
+            "current_term": 343,
+            "last_applied": 671,
+            "last_log_index": 671,
+            "committed_voters": [
+              1,
+              2,
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              1,
+              2,
+              3,
+              51
+            ],
+            "journal_commit_index": 671,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 343,
+            "membership_change_supported": true,
+            "configuration_snapshot_index": 671
+          }
+        ]
+      ]
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.pg_raft_control_membership_request_status('fde12bf8-73f9-45a2-baed-fc8f26912ddc'::uuid)",
+      "at": 1793779256.958842,
+      "result": [
+        [
+          {
+            "state": "final_committed",
+            "group_id": 0,
+            "generation": 1,
+            "final_index": 671,
+            "target_node": 49,
+            "origin_event": 3,
+            "origin_index": 670,
+            "local_last_index": 671,
+            "local_commit_index": 671,
+            "local_observation_only": true
+          }
+        ]
+      ]
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.pg_raft_node_retirement_status()",
+      "at": 1793779257.93136,
+      "result": [
+        [
+          {
+            "state": "not_retired",
+            "node_id": 1,
+            "final_term": 0,
+            "final_index": 0,
+            "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "removal_request": "00000000-0000-0000-0000-000000000000",
+            "history_retained": true,
+            "history_sequence": 0,
+            "system_identifier": "7703647012090128673"
+          }
+        ]
+      ]
+    },
+    {
+      "node": 1,
+      "sql": "SELECT to_jsonb(o) FROM partdist.scale_operation o WHERE operation_kind='remove_node' AND target_node=49",
+      "at": 1793779257.9434986,
+      "result": [
+        [
+          {
+            "outcome": "unknown",
+            "attempts": 4,
+            "evidence": {
+              "final": true,
+              "request_id": "fde12bf8-73f9-45a2-baed-fc8f26912ddc"
+            },
+            "shard_ids": [],
+            "created_at": "2026-11-04T07:57:01.69278+00:00",
+            "updated_at": "2026-11-04T07:57:22.256183+00:00",
+            "source_node": null,
+            "target_node": 49,
+            "operation_key": "remove:1dd4d518-2667-43e5-848c-a9fed74262ae:49:41a9f045-2f7e-4ab4-82a6-4d7bf48689ef",
+            "operation_kind": "remove_node",
+            "attempted_stage": "membership_committed",
+            "confirmed_stage": "drained"
+          }
+        ]
+      ]
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_membership_status(0)",
+      "at": 1793779258.7004776,
+      "result": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 0,
+            "learners": [],
+            "generation": 1,
+            "local_node": 49,
+            "config_term": 343,
+            "leader_node": 1,
+            "local_voter": false,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 671,
+            "current_term": 343,
+            "last_applied": 671,
+            "last_log_index": 671,
+            "committed_voters": [
+              1,
+              2,
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              1,
+              2,
+              3,
+              51
+            ],
+            "journal_commit_index": 671,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 343,
+            "membership_change_supported": true,
+            "configuration_snapshot_index": 671
+          }
+        ]
+      ]
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_control_membership_request_status('fde12bf8-73f9-45a2-baed-fc8f26912ddc'::uuid)",
+      "at": 1793779258.9578884,
+      "result": [
+        [
+          {
+            "state": "final_committed",
+            "group_id": 0,
+            "generation": 1,
+            "final_index": 671,
+            "target_node": 49,
+            "origin_event": 3,
+            "origin_index": 670,
+            "local_last_index": 671,
+            "local_commit_index": 671,
+            "local_observation_only": true
+          }
+        ]
+      ]
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_node_retirement_status()",
+      "at": 1793779259.9434774,
+      "result": [
+        [
+          {
+            "state": "not_retired",
+            "node_id": 49,
+            "final_term": 0,
+            "final_index": 0,
+            "incarnation": "41a9f045-2f7e-4ab4-82a6-4d7bf48689ef",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "removal_request": "00000000-0000-0000-0000-000000000000",
+            "history_retained": true,
+            "history_sequence": 0,
+            "system_identifier": "7703663248650136432"
+          }
+        ]
+      ]
+    },
+    {
+      "node": 49,
+      "sql": "SELECT to_jsonb(o) FROM partdist.scale_operation o WHERE operation_kind='remove_node' AND target_node=49",
+      "at": 1793779259.9935553,
+      "result": []
+    }
+  ],
+  "observation_complete": true
+}

@@ -1,0 +1,5 @@
+{
+  "scope": "Sequential isolated upgrade, unchanged-history checks and real VACU tests.\nNo parent timeout kills fault-test cleanup. Each SQL, pg_ctl and build has\nits own bounded wait, and failure stops dependent stages with evidence.\n",
+  "steps": [],
+  "error": "AssertionError('KeyboardInterrupt()')"
+}

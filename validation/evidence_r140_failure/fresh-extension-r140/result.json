@@ -1,0 +1,95 @@
+{
+  "scope": "Validate the delivered extension scripts in a new database on prepared node2.\nOnly the marked disposable fixture; no change to existing business databases.\nThe database and original/new script hashes remain as evidence on failure.\n",
+  "calls": [
+    {
+      "database": "postgres",
+      "sql": "SELECT partdist.pg_raft_node_identity_status()",
+      "at": 1793786585.2475536,
+      "rows": [
+        [
+          {
+            "state": "active",
+            "genesis": [
+              {
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "system_identifier": "7703647012090128673"
+              },
+              {
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "system_identifier": "7703647070037064057"
+              },
+              {
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "system_identifier": "7703647113010010516"
+              }
+            ],
+            "node_id": 2,
+            "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703647070037064057"
+          }
+        ]
+      ],
+      "seconds": 2.4556074142456055
+    },
+    {
+      "database": "postgres",
+      "sql": "SELECT count(*) FROM pg_database WHERE datname='r140_fresh_install'",
+      "at": 1793786587.7037034,
+      "rows": [
+        [
+          0
+        ]
+      ],
+      "seconds": 0.5258607864379883
+    },
+    {
+      "database": "postgres",
+      "sql": "CREATE DATABASE r140_fresh_install TEMPLATE template0",
+      "at": 1793786588.2472246,
+      "rows": null,
+      "seconds": 7.493780136108398
+    },
+    {
+      "database": "r140_fresh_install",
+      "sql": "CREATE EXTENSION citus",
+      "at": 1793786595.7418015,
+      "error": {
+        "code": "3F000",
+        "message": "schema \"partdist\" does not exist",
+        "detail": null,
+        "context": null
+      },
+      "seconds": 20.487789392471313
+    }
+  ],
+  "scripts": {},
+  "identity_before": {
+    "state": "active",
+    "genesis": [
+      {
+        "node_id": 1,
+        "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+        "system_identifier": "7703647012090128673"
+      },
+      {
+        "node_id": 2,
+        "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+        "system_identifier": "7703647070037064057"
+      },
+      {
+        "node_id": 3,
+        "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+        "system_identifier": "7703647113010010516"
+      }
+    ],
+    "node_id": 2,
+    "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "system_identifier": "7703647070037064057"
+  },
+  "error": "InvalidSchemaName('schema \"partdist\" does not exist\\nLINE 1: SELECT partdist.global_id_for_partition(18038::oid)::bigint,...\\n               ^\\nQUERY:  SELECT partdist.global_id_for_partition(18038::oid)::bigint,        partdist.get_partition_flush_lsn(18038::oid)\\n')"
+}

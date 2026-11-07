@@ -1,0 +1,38 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "test_append_batch_scope",
+      "code": 0,
+      "seconds": 1.3554128604009748
+    },
+    {
+      "label": "test_follower_append_term_fence",
+      "code": 0,
+      "seconds": 1.492257454432547
+    },
+    {
+      "label": "test_ingress_batch_retry",
+      "code": 0,
+      "seconds": 1.2538956254720688
+    },
+    {
+      "label": "test_durable_prefix_visit",
+      "code": 0,
+      "seconds": 4.194643629714847
+    },
+    {
+      "label": "pg-raft-src-r95-batch-scope",
+      "code": 0,
+      "seconds": 33.80075474269688
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c",
+      "test/test_append_batch_scope.py",
+      "test/test_follower_append_term_fence.py"
+    ]
+  },
+  "passed": true
+}

@@ -1,0 +1,43 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "test_node_identity_rdl.py",
+      "code": 0,
+      "seconds": 3.29178826790303
+    },
+    {
+      "label": "test_node_identity_rdl_verifier.py",
+      "code": 0,
+      "seconds": 2.1503054667264223
+    },
+    {
+      "label": "test_durable_prefix_visit.py",
+      "code": 0,
+      "seconds": 2.053352491930127
+    },
+    {
+      "label": "test_quorum_liveness.py",
+      "code": 0,
+      "seconds": 1.744739062152803
+    },
+    {
+      "label": "pg-raft-src-r138-prefix",
+      "code": 0,
+      "seconds": 37.199712119065225
+    },
+    {
+      "label": "pg-partdist-src-r138-prefix",
+      "code": 0,
+      "seconds": 0.06796534359455109
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_node_identity_rdl.c",
+      "src/raft_consensus.c"
+    ],
+    "pg-partdist-src": []
+  },
+  "passed": true
+}

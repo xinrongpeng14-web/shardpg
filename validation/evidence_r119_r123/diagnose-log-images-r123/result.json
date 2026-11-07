@@ -1,0 +1,380 @@
+{
+  "scope": "Read-only record-header diagnostic in the sole disposable fixture.\nDoes not authenticate WAL, grant recovery permission, or edit data.\n",
+  "last_full": 577,
+  "records": 708,
+  "pages": 28,
+  "maxima": {
+    "(1, 0, 0)": 2,
+    "(3, 0, 0)": 2,
+    "(2, 0, 0)": 21,
+    "(0, 0, 0)": 1,
+    "(2, 0, 1)": 3
+  },
+  "missing_final_images": [],
+  "images": [
+    {
+      "key": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "plsn": 578,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 16
+    },
+    {
+      "key": [
+        1,
+        0,
+        0,
+        0
+      ],
+      "plsn": 579,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 16
+    },
+    {
+      "key": [
+        1,
+        0,
+        0,
+        1
+      ],
+      "plsn": 579,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 144
+    },
+    {
+      "key": [
+        2,
+        0,
+        0,
+        0
+      ],
+      "plsn": 580,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 16
+    },
+    {
+      "key": [
+        2,
+        0,
+        0,
+        1
+      ],
+      "plsn": 580,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 144
+    },
+    {
+      "key": [
+        2,
+        0,
+        0,
+        2
+      ],
+      "plsn": 580,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 144
+    },
+    {
+      "key": [
+        2,
+        0,
+        0,
+        3
+      ],
+      "plsn": 580,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 144
+    },
+    {
+      "key": [
+        2,
+        0,
+        0,
+        4
+      ],
+      "plsn": 580,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 144
+    },
+    {
+      "key": [
+        2,
+        0,
+        0,
+        5
+      ],
+      "plsn": 580,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 144
+    },
+    {
+      "key": [
+        2,
+        0,
+        0,
+        6
+      ],
+      "plsn": 580,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 144
+    },
+    {
+      "key": [
+        2,
+        0,
+        0,
+        7
+      ],
+      "plsn": 580,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 144
+    },
+    {
+      "key": [
+        2,
+        0,
+        0,
+        8
+      ],
+      "plsn": 580,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 144
+    },
+    {
+      "key": [
+        2,
+        0,
+        0,
+        9
+      ],
+      "plsn": 580,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 144
+    },
+    {
+      "key": [
+        2,
+        0,
+        0,
+        10
+      ],
+      "plsn": 580,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 144
+    },
+    {
+      "key": [
+        2,
+        0,
+        0,
+        11
+      ],
+      "plsn": 580,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 144
+    },
+    {
+      "key": [
+        2,
+        0,
+        0,
+        12
+      ],
+      "plsn": 580,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 144
+    },
+    {
+      "key": [
+        2,
+        0,
+        0,
+        13
+      ],
+      "plsn": 580,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 144
+    },
+    {
+      "key": [
+        2,
+        0,
+        0,
+        14
+      ],
+      "plsn": 580,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 144
+    },
+    {
+      "key": [
+        2,
+        0,
+        0,
+        15
+      ],
+      "plsn": 580,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 144
+    },
+    {
+      "key": [
+        2,
+        0,
+        0,
+        16
+      ],
+      "plsn": 580,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 144
+    },
+    {
+      "key": [
+        2,
+        0,
+        0,
+        17
+      ],
+      "plsn": 580,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 144
+    },
+    {
+      "key": [
+        2,
+        0,
+        0,
+        18
+      ],
+      "plsn": 580,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 144
+    },
+    {
+      "key": [
+        2,
+        0,
+        0,
+        19
+      ],
+      "plsn": 580,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 144
+    },
+    {
+      "key": [
+        2,
+        0,
+        0,
+        20
+      ],
+      "plsn": 580,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 144
+    },
+    {
+      "key": [
+        2,
+        0,
+        1,
+        0
+      ],
+      "plsn": 581,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 17
+    },
+    {
+      "key": [
+        2,
+        0,
+        1,
+        2
+      ],
+      "plsn": 581,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 145
+    },
+    {
+      "key": [
+        3,
+        0,
+        0,
+        0
+      ],
+      "plsn": 582,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 16
+    },
+    {
+      "key": [
+        3,
+        0,
+        0,
+        1
+      ],
+      "plsn": 582,
+      "rmid": 0,
+      "info": 176,
+      "bimg_info": 2,
+      "fork_flags": 144
+    }
+  ]
+}

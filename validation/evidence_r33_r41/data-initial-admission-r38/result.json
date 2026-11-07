@@ -1,0 +1,392 @@
+{
+  "scope": "fenced real empty placements: explicit initial admission, singleton election, exact retries and normal restart; not business/migration evidence",
+  "calls": [
+    {
+      "node": 2,
+      "query": "SELECT partdist.pg_raft_group_bootstrap_allocated(%s)",
+      "args": [
+        102010
+      ],
+      "result": [
+        [
+          {
+            "state": "prepared_nonvoting",
+            "group_id": 102010,
+            "local_oid": 18038,
+            "already_prepared": true,
+            "local_incarnation": 1
+          }
+        ]
+      ]
+    },
+    {
+      "node": 3,
+      "query": "SELECT partdist.pg_raft_group_bootstrap_allocated(%s)",
+      "args": [
+        102011
+      ],
+      "result": [
+        [
+          {
+            "state": "prepared_nonvoting",
+            "group_id": 102011,
+            "local_oid": 26215,
+            "already_prepared": true,
+            "local_incarnation": 1
+          }
+        ]
+      ]
+    },
+    {
+      "node": 2,
+      "query": "BEGIN; SELECT partdist.pg_raft_group_admit_initial(%s)",
+      "args": [
+        102010
+      ],
+      "sqlstate": "25001",
+      "message": "pg_raft: data bootstrap requires one standalone autocommit statement",
+      "detail": null,
+      "hint": null
+    },
+    {
+      "node": 2,
+      "query": "SELECT partdist.pg_raft_group_admit_initial(%s)",
+      "args": [
+        102010
+      ],
+      "result": [
+        [
+          {
+            "state": "initial_admitted",
+            "group_id": 102010,
+            "initial_voter": 2,
+            "already_admitted": false,
+            "local_incarnation": 1
+          }
+        ]
+      ]
+    },
+    {
+      "node": 2,
+      "query": "SELECT partdist.pg_raft_group_admit_initial(%s)",
+      "args": [
+        102010
+      ],
+      "result": [
+        [
+          {
+            "state": "initial_admitted",
+            "group_id": 102010,
+            "initial_voter": 2,
+            "already_admitted": true,
+            "local_incarnation": 1
+          }
+        ]
+      ]
+    },
+    {
+      "node": 3,
+      "query": "BEGIN; SELECT partdist.pg_raft_group_admit_initial(%s)",
+      "args": [
+        102011
+      ],
+      "sqlstate": "25001",
+      "message": "pg_raft: data bootstrap requires one standalone autocommit statement",
+      "detail": null,
+      "hint": null
+    },
+    {
+      "node": 3,
+      "query": "SELECT partdist.pg_raft_group_admit_initial(%s)",
+      "args": [
+        102011
+      ],
+      "result": [
+        [
+          {
+            "state": "initial_admitted",
+            "group_id": 102011,
+            "initial_voter": 3,
+            "already_admitted": false,
+            "local_incarnation": 1
+          }
+        ]
+      ]
+    },
+    {
+      "node": 3,
+      "query": "SELECT partdist.pg_raft_group_admit_initial(%s)",
+      "args": [
+        102011
+      ],
+      "result": [
+        [
+          {
+            "state": "initial_admitted",
+            "group_id": 102011,
+            "initial_voter": 3,
+            "already_admitted": true,
+            "local_incarnation": 1
+          }
+        ]
+      ]
+    },
+    {
+      "node": 2,
+      "query": "SELECT partdist.pg_raft_group_propose(%s,'OP_NOOP','{}')",
+      "args": [
+        102010
+      ],
+      "result": [
+        [
+          2
+        ]
+      ]
+    },
+    {
+      "node": 2,
+      "query": "SELECT partdist.pg_raft_group_admit_initial(%s)",
+      "args": [
+        102010
+      ],
+      "result": [
+        [
+          {
+            "state": "initial_admitted",
+            "group_id": 102010,
+            "initial_voter": 2,
+            "already_admitted": true,
+            "local_incarnation": 1
+          }
+        ]
+      ]
+    },
+    {
+      "node": 3,
+      "query": "SELECT partdist.pg_raft_group_propose(%s,'OP_NOOP','{}')",
+      "args": [
+        102011
+      ],
+      "result": [
+        [
+          2
+        ]
+      ]
+    }
+  ],
+  "before": {
+    "2": {
+      "state": "prepared_nonvoting",
+      "group_id": 102010,
+      "local_oid": 18038,
+      "already_prepared": true,
+      "local_incarnation": 1
+    },
+    "3": {
+      "state": "prepared_nonvoting",
+      "group_id": 102011,
+      "local_oid": 26215,
+      "already_prepared": true,
+      "local_incarnation": 1
+    }
+  },
+  "admitted": {
+    "2": [
+      {
+        "phase": "stable",
+        "source": "durable_config_journal",
+        "group_id": 102010,
+        "learners": [],
+        "generation": 102011,
+        "local_node": 2,
+        "config_term": 0,
+        "local_voter": true,
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "config_index": 0,
+        "last_applied": 0,
+        "last_log_index": 0,
+        "committed_voters": [
+          2
+        ],
+        "effective_learners": [],
+        "committed_new_voters": [],
+        "effective_new_voters": [],
+        "effective_old_voters": [
+          2
+        ],
+        "journal_commit_index": 0,
+        "target_progress_available": false,
+        "configuration_snapshot_kind": "retained_prefix_checkpoint",
+        "configuration_snapshot_term": 0,
+        "membership_change_supported": false,
+        "configuration_snapshot_index": 0
+      },
+      [
+        "leader",
+        1,
+        0,
+        0,
+        0
+      ]
+    ],
+    "3": [
+      {
+        "phase": "stable",
+        "source": "durable_config_journal",
+        "group_id": 102011,
+        "learners": [],
+        "generation": 102012,
+        "local_node": 3,
+        "config_term": 0,
+        "local_voter": true,
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "config_index": 0,
+        "last_applied": 0,
+        "last_log_index": 1,
+        "committed_voters": [
+          3
+        ],
+        "effective_learners": [],
+        "committed_new_voters": [],
+        "effective_new_voters": [],
+        "effective_old_voters": [
+          3
+        ],
+        "journal_commit_index": 1,
+        "target_progress_available": false,
+        "configuration_snapshot_kind": "retained_prefix_checkpoint",
+        "configuration_snapshot_term": 1,
+        "membership_change_supported": false,
+        "configuration_snapshot_index": 1
+      },
+      [
+        "leader",
+        1,
+        1,
+        0,
+        1
+      ]
+    ]
+  },
+  "committed": {
+    "2": {
+      "index": 2,
+      "status": {
+        "phase": "stable",
+        "source": "durable_config_journal",
+        "group_id": 102010,
+        "learners": [],
+        "generation": 102011,
+        "local_node": 2,
+        "config_term": 0,
+        "local_voter": true,
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "config_index": 0,
+        "last_applied": 2,
+        "last_log_index": 2,
+        "committed_voters": [
+          2
+        ],
+        "effective_learners": [],
+        "committed_new_voters": [],
+        "effective_new_voters": [],
+        "effective_old_voters": [
+          2
+        ],
+        "journal_commit_index": 2,
+        "target_progress_available": false,
+        "configuration_snapshot_kind": "retained_prefix_checkpoint",
+        "configuration_snapshot_term": 1,
+        "membership_change_supported": false,
+        "configuration_snapshot_index": 1
+      }
+    },
+    "3": {
+      "index": 2,
+      "status": {
+        "phase": "stable",
+        "source": "durable_config_journal",
+        "group_id": 102011,
+        "learners": [],
+        "generation": 102012,
+        "local_node": 3,
+        "config_term": 0,
+        "local_voter": true,
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "config_index": 0,
+        "last_applied": 2,
+        "last_log_index": 2,
+        "committed_voters": [
+          3
+        ],
+        "effective_learners": [],
+        "committed_new_voters": [],
+        "effective_new_voters": [],
+        "effective_old_voters": [
+          3
+        ],
+        "journal_commit_index": 2,
+        "target_progress_available": false,
+        "configuration_snapshot_kind": "retained_prefix_checkpoint",
+        "configuration_snapshot_term": 1,
+        "membership_change_supported": false,
+        "configuration_snapshot_index": 1
+      }
+    }
+  },
+  "stopped_hashes": {
+    "2": {
+      "pg_raft_durable_log.102010": "5935aae6d78d107a662a561089b91c6b115643d974002e2f113f7df464989bff",
+      "pg_raft_seen.102010": "065dd376bb204cb5a34a2f2b9b2b9f5981b55ddee7a6e883826068a70aa9f858",
+      "pg_raft_initial_baseline.102010": "60c22db01ef34829d0eeb6e2f8f7b55f409edab434d28874502e9e096b4ee4f0",
+      "pg_raft_hardstate.102010": "63c381acb10e6a37ed6c58d492218b1d745e9a86632a8a7dbe352b569f340709"
+    },
+    "3": {
+      "pg_raft_durable_log.102011": "cc465c63b35e61d98ef6c28816ebbc3983cf40aced6a92cf680725c4b7bb9aaa",
+      "pg_raft_hardstate.102011": "ff3ee1f106541e54db00757331050a3a71d7b60b1e715b78520a3d0643d0cbc0",
+      "pg_raft_seen.102011": "341289e180bb2f0833a5b7b5b39ae57e0f4f9af756cc400bcd397e8520dcb19a",
+      "pg_raft_initial_baseline.102011": "e84a66dbe9d67fdc6e42d34d0b4a19bb650725c8f3af35ee802f67ce1a1b8aba"
+    }
+  },
+  "restarted": {
+    "2": [
+      {
+        "phase": "stable",
+        "source": "durable_config_journal",
+        "group_id": 102010,
+        "learners": [],
+        "generation": 102011,
+        "local_node": 2,
+        "config_term": 0,
+        "local_voter": true,
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "config_index": 0,
+        "last_applied": 2,
+        "last_log_index": 2,
+        "committed_voters": [
+          2
+        ],
+        "effective_learners": [],
+        "committed_new_voters": [],
+        "effective_new_voters": [],
+        "effective_old_voters": [
+          2
+        ],
+        "journal_commit_index": 2,
+        "target_progress_available": false,
+        "configuration_snapshot_kind": "retained_prefix_checkpoint",
+        "configuration_snapshot_term": 1,
+        "membership_change_supported": false,
+        "configuration_snapshot_index": 1
+      },
+      [
+        "leader",
+        2,
+        2,
+        2,
+        2
+      ]
+    ]
+  },
+  "error": "AssertionError((3, 102011, None, ('hardstate_error', 1, 2, 2, 0)))"
+}

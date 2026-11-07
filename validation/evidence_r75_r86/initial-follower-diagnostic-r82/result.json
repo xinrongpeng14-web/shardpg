@@ -1,0 +1,213 @@
+{
+  "3": {
+    "membership": [
+      [
+        {
+          "role": "follower",
+          "phase": "stable",
+          "source": "durable_config_journal",
+          "group_id": 102013,
+          "learners": [],
+          "generation": 102014,
+          "local_node": 3,
+          "config_term": 42,
+          "leader_node": 49,
+          "local_voter": true,
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "config_index": 106,
+          "current_term": 43,
+          "last_applied": 108,
+          "last_log_index": 109,
+          "committed_voters": [
+            3,
+            49
+          ],
+          "effective_learners": [],
+          "committed_new_voters": [],
+          "effective_new_voters": [],
+          "effective_old_voters": [
+            3,
+            49
+          ],
+          "journal_commit_index": 108,
+          "target_progress_available": false,
+          "configuration_snapshot_kind": "retained_prefix_checkpoint",
+          "configuration_snapshot_term": 42,
+          "membership_change_supported": false,
+          "configuration_snapshot_index": 106
+        }
+      ]
+    ],
+    "rli": [
+      [
+        {
+          "state": "active",
+          "status": "present",
+          "node_id": 3,
+          "group_id": 102013,
+          "sequence": 4,
+          "request_id": "7058e4dd-1963-a100-bb3e-1dc99ee442d8",
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "group_generation": 102014,
+          "local_incarnation": 1,
+          "system_identifier": "7703647113010010516",
+          "authorization_term": 96,
+          "authorization_index": 101,
+          "authorization_group_id": 0
+        }
+      ]
+    ],
+    "baseline": [
+      [
+        {
+          "state": "missing",
+          "baseline_durable": false,
+          "checkpoint_durable": null
+        }
+      ]
+    ],
+    "map": [
+      [
+        {
+          "state": "missing"
+        }
+      ]
+    ],
+    "replay": []
+  },
+  "49": {
+    "membership": [
+      [
+        {
+          "role": "leader",
+          "phase": "stable",
+          "source": "durable_config_journal",
+          "group_id": 102013,
+          "learners": [],
+          "generation": 102014,
+          "local_node": 49,
+          "config_term": 42,
+          "leader_node": 49,
+          "local_voter": true,
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "config_index": 106,
+          "current_term": 43,
+          "last_applied": 109,
+          "last_log_index": 109,
+          "committed_voters": [
+            3,
+            49
+          ],
+          "effective_learners": [],
+          "committed_new_voters": [],
+          "effective_new_voters": [],
+          "effective_old_voters": [
+            3,
+            49
+          ],
+          "journal_commit_index": 109,
+          "target_progress_available": false,
+          "configuration_snapshot_kind": "retained_prefix_checkpoint",
+          "configuration_snapshot_term": 42,
+          "membership_change_supported": false,
+          "configuration_snapshot_index": 106
+        }
+      ]
+    ],
+    "rli": [
+      [
+        {
+          "state": "active",
+          "status": "present",
+          "node_id": 49,
+          "group_id": 102013,
+          "sequence": 4,
+          "request_id": "c058ff98-59bd-cc3f-263c-5e4ceea0d3f3",
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "group_generation": 102014,
+          "local_incarnation": 1,
+          "system_identifier": "7703663248650136432",
+          "authorization_term": 42,
+          "authorization_index": 100,
+          "authorization_group_id": 102013
+        }
+      ]
+    ],
+    "baseline": [
+      [
+        {
+          "state": "complete",
+          "end_plsn": 63,
+          "base_plsn": 60,
+          "baseline_durable": true,
+          "checkpoint_durable": 63,
+          "completed_durable_plsn": 63
+        }
+      ]
+    ],
+    "map": [
+      [
+        {
+          "state": "present",
+          "fileset": [
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 0,
+              "relnum": 26233,
+              "local_db": 5,
+              "local_spc": 1663,
+              "local_relnum": 18187
+            },
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 1,
+              "relnum": 26239,
+              "local_db": 5,
+              "local_spc": 1663,
+              "local_relnum": 18193
+            },
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 2,
+              "relnum": 26237,
+              "local_db": 5,
+              "local_spc": 1663,
+              "local_relnum": 18190
+            },
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 3,
+              "relnum": 26238,
+              "local_db": 5,
+              "local_spc": 1663,
+              "local_relnum": 18191
+            }
+          ],
+          "base_plsn": 60
+        }
+      ]
+    ],
+    "replay": [
+      [
+        {
+          "armed": true,
+          "shard": "18187",
+          "state": "idle",
+          "target": 0,
+          "applied": 0,
+          "durable": 63,
+          "max_orig": "0/679BC50",
+          "claimed_by": 471867
+        }
+      ]
+    ]
+  }
+}

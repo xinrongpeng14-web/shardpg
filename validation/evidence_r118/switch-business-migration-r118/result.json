@@ -1,0 +1,183 @@
+{
+  "scope": "Actual JOINT/FINAL business replica replacement, same-key retry and reads after a protocol-driven target leader transfer. Source storage remains until a separate cleanup test.",
+  "calls": [],
+  "cli_attempts": [
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "switch-replica",
+        "--operation-key",
+        "move:4:0:49:51"
+      ],
+      "code": 1,
+      "seconds": 185.03621435165405,
+      "log": "cli-switch-1.log"
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "switch-replica",
+        "--operation-key",
+        "move:4:0:49:51"
+      ],
+      "code": 1,
+      "seconds": 73.06988549232483,
+      "log": "cli-switch-2.log"
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "switch-replica",
+        "--operation-key",
+        "move:4:0:49:51"
+      ],
+      "code": 1,
+      "seconds": 37.99449944496155,
+      "log": "cli-switch-3.log"
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "switch-replica",
+        "--operation-key",
+        "move:4:0:49:51"
+      ],
+      "code": 1,
+      "seconds": 75.43759799003601,
+      "log": "cli-switch-4.log"
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "switch-replica",
+        "--operation-key",
+        "move:4:0:49:51"
+      ],
+      "code": 1,
+      "seconds": 241.16357469558716,
+      "log": "cli-switch-5.log"
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "switch-replica",
+        "--operation-key",
+        "move:4:0:49:51"
+      ],
+      "code": 1,
+      "seconds": 211.56927514076233,
+      "log": "cli-switch-6.log"
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "switch-replica",
+        "--operation-key",
+        "move:4:0:49:51"
+      ],
+      "code": 1,
+      "seconds": 76.58302402496338,
+      "log": "cli-switch-7.log"
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "switch-replica",
+        "--operation-key",
+        "move:4:0:49:51"
+      ],
+      "code": 1,
+      "seconds": 19.692280292510986,
+      "log": "cli-switch-8.log"
+    }
+  ],
+  "error": "KeyboardInterrupt()"
+}

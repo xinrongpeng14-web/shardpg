@@ -1,0 +1,72 @@
+{
+  "calls": [
+    {
+      "sql": "SELECT partdist.shard_clog_recovery_identity(26300,65536)",
+      "at": 1793822941.5499823,
+      "rows": [
+        [
+          {
+            "gxid": 562949953550440,
+            "status": 2,
+            "start_ts": 3400008,
+            "commit_ts": 3400009
+          }
+        ]
+      ],
+      "seconds": 0.273576021194458
+    },
+    {
+      "sql": "SELECT * FROM partdist.replay_status() WHERE shard=26300",
+      "at": 1793822941.8240836,
+      "rows": [
+        [
+          26300,
+          true,
+          "idle",
+          978164,
+          1065,
+          1065,
+          1065,
+          "0/2C0825E0"
+        ]
+      ],
+      "seconds": 0.016988039016723633
+    },
+    {
+      "sql": "SELECT to_jsonb(p) FROM pg_prepared_xacts p",
+      "at": 1793822941.845466,
+      "rows": [
+        [
+          {
+            "gid": "shardpg_fc_114689_102012_1",
+            "owner": "postgres",
+            "database": "postgres",
+            "prepared": "2026-11-04T19:17:25.25407+00:00",
+            "transaction": "129128"
+          }
+        ]
+      ],
+      "seconds": 0.01806473731994629
+    },
+    {
+      "sql": "SELECT partdist.dtx_pending_count()",
+      "at": 1793822941.8641288,
+      "rows": [
+        [
+          1
+        ]
+      ],
+      "seconds": 0.15433382987976074
+    },
+    {
+      "sql": "SELECT partdist.pending_verdict_replayed(26300,114689,65536,3400008,1,3400009,114689,102012)",
+      "at": 1793822942.0190845,
+      "rows": [
+        [
+          false
+        ]
+      ],
+      "seconds": 2.799382448196411
+    }
+  ]
+}

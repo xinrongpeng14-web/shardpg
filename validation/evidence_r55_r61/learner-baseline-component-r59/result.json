@@ -1,0 +1,742 @@
+{
+  "scope": "Targeted baseline component on onboarding-fenced empty heaps: restart and retry only; NOT the required business migration acceptance.",
+  "calls": [
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_prepare_learner_baseline(%s,%s,%s::uuid)",
+      "args": [
+        102012,
+        3,
+        "1f13642d-4939-4137-8236-6a084f3808bf"
+      ],
+      "result": {
+        "state": "baseline_emitted_verify_on_retry",
+        "target": 3,
+        "group_id": 102012,
+        "baseline_plan": null,
+        "emitted_base_plsn": 36,
+        "target_recovery_verified": false
+      }
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_prepare_learner_baseline(%s,%s,%s::uuid)",
+      "args": [
+        102012,
+        3,
+        "1f13642d-4939-4137-8236-6a084f3808bf"
+      ],
+      "result": {
+        "state": "baseline_committed",
+        "target": 3,
+        "group_id": 102012,
+        "baseline_plan": {
+          "fileset": [
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 0,
+              "relnum": 18060
+            },
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 1,
+              "relnum": 18066
+            },
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 2,
+              "relnum": 18064
+            },
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 3,
+              "relnum": 18065
+            }
+          ],
+          "end_plsn": 39,
+          "base_plsn": 36,
+          "end_index": 55,
+          "base_index": 52
+        },
+        "emitted_base_plsn": 0,
+        "target_recovery_verified": false
+      }
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_prepare_learner_baseline(%s,%s,%s::uuid)",
+      "args": [
+        102012,
+        3,
+        "1f13642d-4939-4137-8236-6a084f3808bf"
+      ],
+      "result": {
+        "state": "baseline_committed",
+        "target": 3,
+        "group_id": 102012,
+        "baseline_plan": {
+          "fileset": [
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 0,
+              "relnum": 18060
+            },
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 1,
+              "relnum": 18066
+            },
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 2,
+              "relnum": 18064
+            },
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 3,
+              "relnum": 18065
+            }
+          ],
+          "end_plsn": 39,
+          "base_plsn": 36,
+          "end_index": 55,
+          "base_index": 52
+        },
+        "emitted_base_plsn": 0,
+        "target_recovery_verified": false
+      }
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_import_learner(%s,%s,%s::uuid)",
+      "args": [
+        102012,
+        2,
+        "1f13642d-4939-4137-8236-6a084f3808bf"
+      ],
+      "result": [
+        [
+          {
+            "state": "prefix_imported_nonvoting",
+            "voting": false,
+            "group_id": 102012,
+            "local_oid": 26300,
+            "baseline_plan": {
+              "fileset": [
+                {
+                  "db": 5,
+                  "ord": 0,
+                  "spc": 1663,
+                  "role": 0,
+                  "relnum": 18060
+                },
+                {
+                  "db": 5,
+                  "ord": 0,
+                  "spc": 1663,
+                  "role": 1,
+                  "relnum": 18066
+                },
+                {
+                  "db": 5,
+                  "ord": 0,
+                  "spc": 1663,
+                  "role": 2,
+                  "relnum": 18064
+                },
+                {
+                  "db": 5,
+                  "ord": 0,
+                  "spc": 1663,
+                  "role": 3,
+                  "relnum": 18065
+                }
+              ],
+              "end_plsn": 39,
+              "base_plsn": 36,
+              "end_index": 55,
+              "base_index": 52
+            },
+            "physical_plsn": 39,
+            "baseline_verified": false,
+            "journal_commit_index": 55
+          }
+        ]
+      ],
+      "seconds": 9.30525875557214
+    },
+    {
+      "sql": "SELECT partdist.restore_learner_baseline(%s,%s,%s::uuid,90000)",
+      "args": [
+        102012,
+        2,
+        "1f13642d-4939-4137-8236-6a084f3808bf"
+      ],
+      "result": [
+        [
+          {
+            "state": "baseline_restored_nonvoting",
+            "voting": false,
+            "baseline": {
+              "state": "complete",
+              "end_plsn": 39,
+              "base_plsn": 36,
+              "baseline_durable": true,
+              "checkpoint_durable": 39,
+              "completed_durable_plsn": 39
+            },
+            "group_id": 102012,
+            "local_oid": 26300,
+            "applied_plsn": 39,
+            "baseline_plan": {
+              "fileset": [
+                {
+                  "db": 5,
+                  "ord": 0,
+                  "spc": 1663,
+                  "role": 0,
+                  "relnum": 18060
+                },
+                {
+                  "db": 5,
+                  "ord": 0,
+                  "spc": 1663,
+                  "role": 1,
+                  "relnum": 18066
+                },
+                {
+                  "db": 5,
+                  "ord": 0,
+                  "spc": 1663,
+                  "role": 2,
+                  "relnum": 18064
+                },
+                {
+                  "db": 5,
+                  "ord": 0,
+                  "spc": 1663,
+                  "role": 3,
+                  "relnum": 18065
+                }
+              ],
+              "end_plsn": 39,
+              "base_plsn": 36,
+              "end_index": 55,
+              "base_index": 52
+            },
+            "restart_verified": false,
+            "source_cleanup_allowed": false
+          }
+        ]
+      ],
+      "seconds": 10.313352420926094
+    },
+    {
+      "sql": "SELECT partdist.restore_learner_baseline(%s,%s,%s::uuid,90000)",
+      "args": [
+        102012,
+        2,
+        "1f13642d-4939-4137-8236-6a084f3808bf"
+      ],
+      "result": [
+        [
+          {
+            "state": "baseline_restored_nonvoting",
+            "voting": false,
+            "baseline": {
+              "state": "complete",
+              "end_plsn": 39,
+              "base_plsn": 36,
+              "baseline_durable": true,
+              "checkpoint_durable": 39,
+              "completed_durable_plsn": 39
+            },
+            "group_id": 102012,
+            "local_oid": 26300,
+            "applied_plsn": 39,
+            "baseline_plan": {
+              "fileset": [
+                {
+                  "db": 5,
+                  "ord": 0,
+                  "spc": 1663,
+                  "role": 0,
+                  "relnum": 18060
+                },
+                {
+                  "db": 5,
+                  "ord": 0,
+                  "spc": 1663,
+                  "role": 1,
+                  "relnum": 18066
+                },
+                {
+                  "db": 5,
+                  "ord": 0,
+                  "spc": 1663,
+                  "role": 2,
+                  "relnum": 18064
+                },
+                {
+                  "db": 5,
+                  "ord": 0,
+                  "spc": 1663,
+                  "role": 3,
+                  "relnum": 18065
+                }
+              ],
+              "end_plsn": 39,
+              "base_plsn": 36,
+              "end_index": 55,
+              "base_index": 52
+            },
+            "restart_verified": false,
+            "source_cleanup_allowed": false
+          }
+        ]
+      ],
+      "seconds": 8.98691831715405
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          null
+        ]
+      ],
+      "seconds": 0.4670665040612221
+    },
+    {
+      "sql": "SELECT count(*) FROM pg_prepared_xacts",
+      "args": [],
+      "result": [
+        [
+          0
+        ]
+      ],
+      "seconds": 0.047466001473367214
+    },
+    {
+      "sql": "SELECT partdist.restore_learner_baseline(%s,%s,%s::uuid,90000)",
+      "args": [
+        102012,
+        2,
+        "1f13642d-4939-4137-8236-6a084f3808bf"
+      ],
+      "result": [
+        [
+          {
+            "state": "baseline_restored_nonvoting",
+            "voting": false,
+            "baseline": {
+              "state": "complete",
+              "end_plsn": 39,
+              "base_plsn": 36,
+              "baseline_durable": true,
+              "checkpoint_durable": 39,
+              "completed_durable_plsn": 39
+            },
+            "group_id": 102012,
+            "local_oid": 26300,
+            "applied_plsn": 39,
+            "baseline_plan": {
+              "fileset": [
+                {
+                  "db": 5,
+                  "ord": 0,
+                  "spc": 1663,
+                  "role": 0,
+                  "relnum": 18060
+                },
+                {
+                  "db": 5,
+                  "ord": 0,
+                  "spc": 1663,
+                  "role": 1,
+                  "relnum": 18066
+                },
+                {
+                  "db": 5,
+                  "ord": 0,
+                  "spc": 1663,
+                  "role": 2,
+                  "relnum": 18064
+                },
+                {
+                  "db": 5,
+                  "ord": 0,
+                  "spc": 1663,
+                  "role": 3,
+                  "relnum": 18065
+                }
+              ],
+              "end_plsn": 39,
+              "base_plsn": 36,
+              "end_index": 55,
+              "base_index": 52
+            },
+            "restart_verified": false,
+            "source_cleanup_allowed": false
+          }
+        ]
+      ],
+      "seconds": 14.806059670634568
+    }
+  ],
+  "business_acceptance_blocked_by": "onboarding membership incomplete; do not remove fence manually",
+  "before": {
+    "102011": {
+      "oid": 26215,
+      "filenode": 26215,
+      "data": [
+        0,
+        "d751713988987e9331980363e24189ce"
+      ]
+    },
+    "102013": {
+      "oid": 26233,
+      "filenode": 26233,
+      "data": [
+        0,
+        "d751713988987e9331980363e24189ce"
+      ]
+    }
+  },
+  "source_rows": [],
+  "source_first": {
+    "state": "baseline_emitted_verify_on_retry",
+    "target": 3,
+    "group_id": 102012,
+    "baseline_plan": null,
+    "emitted_base_plsn": 36,
+    "target_recovery_verified": false
+  },
+  "source_verified": {
+    "state": "baseline_committed",
+    "target": 3,
+    "group_id": 102012,
+    "baseline_plan": {
+      "fileset": [
+        {
+          "db": 5,
+          "ord": 0,
+          "spc": 1663,
+          "role": 0,
+          "relnum": 18060
+        },
+        {
+          "db": 5,
+          "ord": 0,
+          "spc": 1663,
+          "role": 1,
+          "relnum": 18066
+        },
+        {
+          "db": 5,
+          "ord": 0,
+          "spc": 1663,
+          "role": 2,
+          "relnum": 18064
+        },
+        {
+          "db": 5,
+          "ord": 0,
+          "spc": 1663,
+          "role": 3,
+          "relnum": 18065
+        }
+      ],
+      "end_plsn": 39,
+      "base_plsn": 36,
+      "end_index": 55,
+      "base_index": 52
+    },
+    "emitted_base_plsn": 0,
+    "target_recovery_verified": false
+  },
+  "source_repeat": {
+    "state": "baseline_committed",
+    "target": 3,
+    "group_id": 102012,
+    "baseline_plan": {
+      "fileset": [
+        {
+          "db": 5,
+          "ord": 0,
+          "spc": 1663,
+          "role": 0,
+          "relnum": 18060
+        },
+        {
+          "db": 5,
+          "ord": 0,
+          "spc": 1663,
+          "role": 1,
+          "relnum": 18066
+        },
+        {
+          "db": 5,
+          "ord": 0,
+          "spc": 1663,
+          "role": 2,
+          "relnum": 18064
+        },
+        {
+          "db": 5,
+          "ord": 0,
+          "spc": 1663,
+          "role": 3,
+          "relnum": 18065
+        }
+      ],
+      "end_plsn": 39,
+      "base_plsn": 36,
+      "end_index": 55,
+      "base_index": 52
+    },
+    "emitted_base_plsn": 0,
+    "target_recovery_verified": false
+  },
+  "import": {
+    "state": "prefix_imported_nonvoting",
+    "voting": false,
+    "group_id": 102012,
+    "local_oid": 26300,
+    "baseline_plan": {
+      "fileset": [
+        {
+          "db": 5,
+          "ord": 0,
+          "spc": 1663,
+          "role": 0,
+          "relnum": 18060
+        },
+        {
+          "db": 5,
+          "ord": 0,
+          "spc": 1663,
+          "role": 1,
+          "relnum": 18066
+        },
+        {
+          "db": 5,
+          "ord": 0,
+          "spc": 1663,
+          "role": 2,
+          "relnum": 18064
+        },
+        {
+          "db": 5,
+          "ord": 0,
+          "spc": 1663,
+          "role": 3,
+          "relnum": 18065
+        }
+      ],
+      "end_plsn": 39,
+      "base_plsn": 36,
+      "end_index": 55,
+      "base_index": 52
+    },
+    "physical_plsn": 39,
+    "baseline_verified": false,
+    "journal_commit_index": 55
+  },
+  "restore": {
+    "state": "baseline_restored_nonvoting",
+    "voting": false,
+    "baseline": {
+      "state": "complete",
+      "end_plsn": 39,
+      "base_plsn": 36,
+      "baseline_durable": true,
+      "checkpoint_durable": 39,
+      "completed_durable_plsn": 39
+    },
+    "group_id": 102012,
+    "local_oid": 26300,
+    "applied_plsn": 39,
+    "baseline_plan": {
+      "fileset": [
+        {
+          "db": 5,
+          "ord": 0,
+          "spc": 1663,
+          "role": 0,
+          "relnum": 18060
+        },
+        {
+          "db": 5,
+          "ord": 0,
+          "spc": 1663,
+          "role": 1,
+          "relnum": 18066
+        },
+        {
+          "db": 5,
+          "ord": 0,
+          "spc": 1663,
+          "role": 2,
+          "relnum": 18064
+        },
+        {
+          "db": 5,
+          "ord": 0,
+          "spc": 1663,
+          "role": 3,
+          "relnum": 18065
+        }
+      ],
+      "end_plsn": 39,
+      "base_plsn": 36,
+      "end_index": 55,
+      "base_index": 52
+    },
+    "restart_verified": false,
+    "source_cleanup_allowed": false
+  },
+  "target_rows_forensic": [],
+  "repeat": {
+    "state": "baseline_restored_nonvoting",
+    "voting": false,
+    "baseline": {
+      "state": "complete",
+      "end_plsn": 39,
+      "base_plsn": 36,
+      "baseline_durable": true,
+      "checkpoint_durable": 39,
+      "completed_durable_plsn": 39
+    },
+    "group_id": 102012,
+    "local_oid": 26300,
+    "applied_plsn": 39,
+    "baseline_plan": {
+      "fileset": [
+        {
+          "db": 5,
+          "ord": 0,
+          "spc": 1663,
+          "role": 0,
+          "relnum": 18060
+        },
+        {
+          "db": 5,
+          "ord": 0,
+          "spc": 1663,
+          "role": 1,
+          "relnum": 18066
+        },
+        {
+          "db": 5,
+          "ord": 0,
+          "spc": 1663,
+          "role": 2,
+          "relnum": 18064
+        },
+        {
+          "db": 5,
+          "ord": 0,
+          "spc": 1663,
+          "role": 3,
+          "relnum": 18065
+        }
+      ],
+      "end_plsn": 39,
+      "base_plsn": 36,
+      "end_index": 55,
+      "base_index": 52
+    },
+    "restart_verified": false,
+    "source_cleanup_allowed": false
+  },
+  "after": {
+    "102011": {
+      "oid": 26215,
+      "filenode": 26215,
+      "data": [
+        0,
+        "d751713988987e9331980363e24189ce"
+      ]
+    },
+    "102013": {
+      "oid": 26233,
+      "filenode": 26233,
+      "data": [
+        0,
+        "d751713988987e9331980363e24189ce"
+      ]
+    }
+  },
+  "after_restart": {
+    "state": "baseline_restored_nonvoting",
+    "voting": false,
+    "baseline": {
+      "state": "complete",
+      "end_plsn": 39,
+      "base_plsn": 36,
+      "baseline_durable": true,
+      "checkpoint_durable": 39,
+      "completed_durable_plsn": 39
+    },
+    "group_id": 102012,
+    "local_oid": 26300,
+    "applied_plsn": 39,
+    "baseline_plan": {
+      "fileset": [
+        {
+          "db": 5,
+          "ord": 0,
+          "spc": 1663,
+          "role": 0,
+          "relnum": 18060
+        },
+        {
+          "db": 5,
+          "ord": 0,
+          "spc": 1663,
+          "role": 1,
+          "relnum": 18066
+        },
+        {
+          "db": 5,
+          "ord": 0,
+          "spc": 1663,
+          "role": 2,
+          "relnum": 18064
+        },
+        {
+          "db": 5,
+          "ord": 0,
+          "spc": 1663,
+          "role": 3,
+          "relnum": 18065
+        }
+      ],
+      "end_plsn": 39,
+      "base_plsn": 36,
+      "end_index": 55,
+      "base_index": 52
+    },
+    "restart_verified": false,
+    "source_cleanup_allowed": false
+  },
+  "passed": true
+}

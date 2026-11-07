@@ -1,0 +1,721 @@
+{
+  "scope": "Read-only locked descriptor inventory for diagnosis, not a CRC/physical recovery proof",
+  "commit": 1440,
+  "records_after_baseline": [
+    {
+      "index": 1365,
+      "term": 115,
+      "descriptor": {
+        "partition_lsn": 1103,
+        "orig_lsn": "0/2B00E758",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 562949953549971,
+        "nbytes": 72
+      }
+    },
+    {
+      "index": 1369,
+      "term": 116,
+      "descriptor": {
+        "partition_lsn": 1104,
+        "orig_lsn": "0/2C0069F0",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 1407374883678673,
+        "nbytes": 72
+      }
+    },
+    {
+      "index": 1370,
+      "term": 116,
+      "descriptor": {
+        "partition_lsn": 1105,
+        "orig_lsn": "0/2C013000",
+        "rmid": 10,
+        "info": 0,
+        "flags": 1,
+        "gxid": 1407374883678733,
+        "nbytes": 3202
+      }
+    },
+    {
+      "index": 1371,
+      "term": 116,
+      "descriptor": {
+        "partition_lsn": 1106,
+        "orig_lsn": "0/2C013178",
+        "rmid": 11,
+        "info": 0,
+        "flags": 1,
+        "gxid": 1407374883678733,
+        "nbytes": 373
+      }
+    },
+    {
+      "index": 1372,
+      "term": 116,
+      "descriptor": {
+        "partition_lsn": 1107,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 1,
+        "flags": 8,
+        "gxid": 1407374883678733,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1373,
+      "term": 116,
+      "descriptor": {
+        "partition_lsn": 1108,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 16,
+        "flags": 2,
+        "gxid": 1407374883678733,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1374,
+      "term": 116,
+      "descriptor": {
+        "partition_lsn": 1109,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 0,
+        "flags": 2,
+        "gxid": 1407374883667969,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1375,
+      "term": 116,
+      "descriptor": {
+        "partition_lsn": 1110,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 3,
+        "flags": 8,
+        "gxid": 1407374883678733,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1376,
+      "term": 116,
+      "descriptor": {
+        "partition_lsn": 1111,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 0,
+        "flags": 2,
+        "gxid": 1407374883678733,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1378,
+      "term": 117,
+      "descriptor": {
+        "partition_lsn": 1112,
+        "orig_lsn": "0/2D00C7C8",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 562949953550875,
+        "nbytes": 72
+      }
+    },
+    {
+      "index": 1380,
+      "term": 118,
+      "descriptor": {
+        "partition_lsn": 1113,
+        "orig_lsn": "0/2E006FB0",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 1407374883679381,
+        "nbytes": 72
+      }
+    },
+    {
+      "index": 1381,
+      "term": 118,
+      "descriptor": {
+        "partition_lsn": 1114,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 1,
+        "flags": 8,
+        "gxid": 1407374883679453,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1382,
+      "term": 118,
+      "descriptor": {
+        "partition_lsn": 1115,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 16,
+        "flags": 2,
+        "gxid": 1407374883679453,
+        "nbytes": 24
+      }
+    },
+    {
+      "index": 1383,
+      "term": 118,
+      "descriptor": {
+        "partition_lsn": 1116,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 1,
+        "flags": 8,
+        "gxid": 1407374883679476,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1384,
+      "term": 118,
+      "descriptor": {
+        "partition_lsn": 1117,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 16,
+        "flags": 2,
+        "gxid": 1407374883679476,
+        "nbytes": 24
+      }
+    },
+    {
+      "index": 1385,
+      "term": 118,
+      "descriptor": {
+        "partition_lsn": 1118,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 4,
+        "flags": 8,
+        "gxid": 1407374883679453,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1386,
+      "term": 118,
+      "descriptor": {
+        "partition_lsn": 1119,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 32,
+        "flags": 2,
+        "gxid": 1407374883679453,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1387,
+      "term": 118,
+      "descriptor": {
+        "partition_lsn": 1120,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 1,
+        "flags": 8,
+        "gxid": 1407374883679501,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1388,
+      "term": 118,
+      "descriptor": {
+        "partition_lsn": 1121,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 16,
+        "flags": 2,
+        "gxid": 1407374883679501,
+        "nbytes": 24
+      }
+    },
+    {
+      "index": 1389,
+      "term": 118,
+      "descriptor": {
+        "partition_lsn": 1122,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 4,
+        "flags": 8,
+        "gxid": 1407374883679476,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1390,
+      "term": 118,
+      "descriptor": {
+        "partition_lsn": 1123,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 32,
+        "flags": 2,
+        "gxid": 1407374883679476,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1391,
+      "term": 118,
+      "descriptor": {
+        "partition_lsn": 1124,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 1,
+        "flags": 8,
+        "gxid": 1407374883679526,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1392,
+      "term": 118,
+      "descriptor": {
+        "partition_lsn": 1125,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 16,
+        "flags": 2,
+        "gxid": 1407374883679526,
+        "nbytes": 24
+      }
+    },
+    {
+      "index": 1393,
+      "term": 118,
+      "descriptor": {
+        "partition_lsn": 1126,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 1,
+        "flags": 8,
+        "gxid": 1407374883679555,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1394,
+      "term": 118,
+      "descriptor": {
+        "partition_lsn": 1127,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 16,
+        "flags": 2,
+        "gxid": 1407374883679555,
+        "nbytes": 24
+      }
+    },
+    {
+      "index": 1395,
+      "term": 118,
+      "descriptor": {
+        "partition_lsn": 1128,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 1,
+        "flags": 8,
+        "gxid": 1407374883679570,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1396,
+      "term": 118,
+      "descriptor": {
+        "partition_lsn": 1129,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 16,
+        "flags": 2,
+        "gxid": 1407374883679570,
+        "nbytes": 24
+      }
+    },
+    {
+      "index": 1397,
+      "term": 118,
+      "descriptor": {
+        "partition_lsn": 1130,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 1,
+        "flags": 8,
+        "gxid": 1407374883679603,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1398,
+      "term": 118,
+      "descriptor": {
+        "partition_lsn": 1131,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 16,
+        "flags": 2,
+        "gxid": 1407374883679603,
+        "nbytes": 24
+      }
+    },
+    {
+      "index": 1399,
+      "term": 118,
+      "descriptor": {
+        "partition_lsn": 1132,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 3,
+        "flags": 8,
+        "gxid": 1407374883679501,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1400,
+      "term": 118,
+      "descriptor": {
+        "partition_lsn": 1133,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 0,
+        "flags": 2,
+        "gxid": 1407374883679501,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1402,
+      "term": 120,
+      "descriptor": {
+        "partition_lsn": 1134,
+        "orig_lsn": "0/2F004770",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 1970324837102790,
+        "nbytes": 72
+      }
+    },
+    {
+      "index": 1403,
+      "term": 120,
+      "descriptor": {
+        "partition_lsn": 1135,
+        "orig_lsn": "0/2F009F48",
+        "rmid": 255,
+        "info": 2,
+        "flags": 4,
+        "gxid": 1970324836974592,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1404,
+      "term": 120,
+      "descriptor": {
+        "partition_lsn": 1136,
+        "orig_lsn": "0/2F011968",
+        "rmid": 255,
+        "info": 2,
+        "flags": 4,
+        "gxid": 1970324836974592,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1405,
+      "term": 120,
+      "descriptor": {
+        "partition_lsn": 1137,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 1,
+        "flags": 8,
+        "gxid": 1970324837102873,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1406,
+      "term": 120,
+      "descriptor": {
+        "partition_lsn": 1138,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 16,
+        "flags": 2,
+        "gxid": 1970324837102873,
+        "nbytes": 24
+      }
+    },
+    {
+      "index": 1407,
+      "term": 120,
+      "descriptor": {
+        "partition_lsn": 1139,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 2,
+        "flags": 8,
+        "gxid": 0,
+        "nbytes": 48
+      }
+    },
+    {
+      "index": 1408,
+      "term": 120,
+      "descriptor": {
+        "partition_lsn": 1140,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 2,
+        "flags": 8,
+        "gxid": 0,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1409,
+      "term": 120,
+      "descriptor": {
+        "partition_lsn": 1141,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 1,
+        "flags": 8,
+        "gxid": 1970324837102896,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1410,
+      "term": 120,
+      "descriptor": {
+        "partition_lsn": 1142,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 16,
+        "flags": 2,
+        "gxid": 1970324837102896,
+        "nbytes": 24
+      }
+    },
+    {
+      "index": 1413,
+      "term": 122,
+      "descriptor": {
+        "partition_lsn": 1143,
+        "orig_lsn": "0/2F0788D8",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 1970324837103104,
+        "nbytes": 72
+      }
+    },
+    {
+      "index": 1415,
+      "term": 123,
+      "descriptor": {
+        "partition_lsn": 1144,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 2,
+        "flags": 8,
+        "gxid": 0,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1417,
+      "term": 124,
+      "descriptor": {
+        "partition_lsn": 1145,
+        "orig_lsn": "0/2D1D1560",
+        "rmid": 255,
+        "info": 2,
+        "flags": 4,
+        "gxid": 562949953421312,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1418,
+      "term": 124,
+      "descriptor": {
+        "partition_lsn": 1146,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 32,
+        "flags": 2,
+        "gxid": 1970324837102873,
+        "nbytes": 24
+      }
+    },
+    {
+      "index": 1420,
+      "term": 125,
+      "descriptor": {
+        "partition_lsn": 1147,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 32,
+        "flags": 2,
+        "gxid": 1970324837102896,
+        "nbytes": 24
+      }
+    },
+    {
+      "index": 1425,
+      "term": 129,
+      "descriptor": {
+        "partition_lsn": 1148,
+        "orig_lsn": "0/30009740",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 562949953552323,
+        "nbytes": 72
+      }
+    },
+    {
+      "index": 1427,
+      "term": 130,
+      "descriptor": {
+        "partition_lsn": 1149,
+        "orig_lsn": "0/31003F50",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 1970324837103686,
+        "nbytes": 72
+      }
+    },
+    {
+      "index": 1429,
+      "term": 131,
+      "descriptor": {
+        "partition_lsn": 1150,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 1,
+        "flags": 8,
+        "gxid": 1970324837103942,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1430,
+      "term": 131,
+      "descriptor": {
+        "partition_lsn": 1151,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 16,
+        "flags": 2,
+        "gxid": 1970324837103942,
+        "nbytes": 24
+      }
+    },
+    {
+      "index": 1431,
+      "term": 131,
+      "descriptor": {
+        "partition_lsn": 1152,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 1,
+        "flags": 8,
+        "gxid": 1970324837103949,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1434,
+      "term": 133,
+      "descriptor": {
+        "partition_lsn": 1153,
+        "orig_lsn": "0/32008900",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 562949953552888,
+        "nbytes": 72
+      }
+    },
+    {
+      "index": 1437,
+      "term": 135,
+      "descriptor": {
+        "partition_lsn": 1154,
+        "orig_lsn": "0/330062D0",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 1970324837104028,
+        "nbytes": 72
+      }
+    },
+    {
+      "index": 1438,
+      "term": 135,
+      "descriptor": {
+        "partition_lsn": 1155,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 1,
+        "flags": 8,
+        "gxid": 1970324837104090,
+        "nbytes": 32
+      }
+    },
+    {
+      "index": 1439,
+      "term": 135,
+      "descriptor": {
+        "partition_lsn": 1156,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 16,
+        "flags": 2,
+        "gxid": 1970324837104090,
+        "nbytes": 24
+      }
+    },
+    {
+      "index": 1440,
+      "term": 135,
+      "descriptor": {
+        "partition_lsn": 1157,
+        "orig_lsn": "0/0",
+        "rmid": 1,
+        "info": 2,
+        "flags": 8,
+        "gxid": 0,
+        "nbytes": 48
+      }
+    }
+  ]
+}

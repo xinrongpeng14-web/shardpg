@@ -1,0 +1,14 @@
+{
+  "scope": "Install only the migration retry for the exact durable, uncommitted JOINT in the fixture.\nNo data, operation stage, configuration or capability is manually changed.\n",
+  "source_hash": "54fca1eeb624ccd7ee324426ad57818593c6c8c5f4cb8700ce36948a0f515edf",
+  "nodes": [
+    1,
+    2,
+    3,
+    47,
+    49,
+    51,
+    57
+  ],
+  "passed": true
+}

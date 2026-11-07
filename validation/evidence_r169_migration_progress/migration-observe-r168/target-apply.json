@@ -1,0 +1,44 @@
+[
+  {
+    "sql": "SELECT to_jsonb(s) FROM partdist.pg_raft_group_status() s WHERE group_id=102012",
+    "at": 1793814956.2872329,
+    "rows": [
+      [
+        {
+          "state": "follower",
+          "group_id": 102012,
+          "base_term": 0,
+          "base_index": 0,
+          "cluster_size": 2,
+          "commit_index": 1183,
+          "current_term": 112,
+          "last_applied": 1183,
+          "last_log_index": 1183,
+          "leader_node_id": 3
+        }
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT to_jsonb(s) FROM partdist.pg_raft_group_flow_stats() s WHERE group_id=102012",
+    "at": 1793814957.2287781,
+    "rows": [
+      [
+        {
+          "group_id": 102012,
+          "ring_depth": 0,
+          "quorum_drops": 0,
+          "ring_capacity": 128,
+          "last_drop_plsn": 0,
+          "ring_full_drops": 0,
+          "ring_full_waits": 0
+        }
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT to_jsonb(f) FROM partdist.follower_partition_map f",
+    "at": 1793814957.2549498,
+    "rows": []
+  }
+]

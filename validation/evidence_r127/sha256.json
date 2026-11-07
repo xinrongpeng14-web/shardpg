@@ -1,0 +1,63 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "r127 completion receipt and diagnostic SQL installation; original cleanup failures and unknown retirement outcome preserved",
+  "redacted": [],
+  "files": {
+    "cleanup-business-migration-r127/failure-node3.log": {
+      "sha256": "c7d76a187cc4ca7eccbc07b536b3fa3d0fd21ed0c9c3f2c9df41c49a7df75ea3",
+      "bytes": 180000
+    },
+    "cleanup-business-migration-r127/failure-node51.log": {
+      "sha256": "579655e2cd84b04cf4c0bf8ccd901844734f3df7a6b402005bde455455e518c2",
+      "bytes": 180000
+    },
+    "cleanup-business-migration-r127/failure-node1.log": {
+      "sha256": "813a9a7365de039cbe07668de4f43fb735f78a992659d16b244098cbe16bd4ce",
+      "bytes": 180000
+    },
+    "cleanup-business-migration-r127/failure-node49.log": {
+      "sha256": "38bc17c5dc0d493bd10570fe1992a2640baf697bab7830a842972cee33ea6ed0",
+      "bytes": 180000
+    },
+    "cleanup-business-migration-r127/result.json": {
+      "sha256": "bef254ba9f6ff15ab694509befb59c44c2258f8073746c41fffd247df984ab11",
+      "bytes": 5337
+    },
+    "cleanup-business-migration-r127-r2/failure-node3.log": {
+      "sha256": "80eba2c8c1b2eb40b3fe28de2953a17b7a1a0cee5f725250a222b19b244f1487",
+      "bytes": 180000
+    },
+    "cleanup-business-migration-r127-r2/failure-node51.log": {
+      "sha256": "07b88fec3e636067e4f4b760741dd1c1098bdaa66fc1a2f9dd346e2d4b764a9a",
+      "bytes": 180000
+    },
+    "cleanup-business-migration-r127-r2/failure-node1.log": {
+      "sha256": "23ba92ea1b40aa1658e915aca3a3f5ac3ddaef0a96c88ba0a1f600c945d105a1",
+      "bytes": 180000
+    },
+    "cleanup-business-migration-r127-r2/diagnostic-cancellation.json": {
+      "sha256": "366bda1a07885c0bcc8a0903617e2657b0d2102b47fe9ff02523fd2b21513485",
+      "bytes": 1170
+    },
+    "cleanup-business-migration-r127-r2/failure-node49.log": {
+      "sha256": "4e0321aedb3573cdedfad50a20f15435350530e5f9875bb2064188c56a8cbb05",
+      "bytes": 180000
+    },
+    "cleanup-business-migration-r127-r2/result.json": {
+      "sha256": "b93db792b6bfa00a94caf1dc41ab1ddbf3817223d6ceaed35129e5b09014eb16",
+      "bytes": 9056
+    },
+    "install-cleanup-diagnostics-r127/result.json": {
+      "sha256": "35f5a7da5ab659ac729db5a4afa4e1c55398fe19da50f6d304858bc8cb1fd3c0",
+      "bytes": 5059
+    },
+    "install-completion-r127/result.json": {
+      "sha256": "100e0310663b80bbee7232dbce1cec31a6f0656a16186f3789f61e4766dc4454",
+      "bytes": 47693
+    },
+    "management-helpers-audit-r127/result.json": {
+      "sha256": "22c5fd25e3185e5a74c9e80bdeb5e0d1527f64ce1b469a0882d89da047286d32",
+      "bytes": 9691
+    }
+  }
+}

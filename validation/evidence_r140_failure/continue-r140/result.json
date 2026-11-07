@@ -1,0 +1,36 @@
+{
+  "scope": "Strictly sequential isolated recovery, real outcome and CLI acceptance.",
+  "steps": [
+    {
+      "script": "archive_evidence_r138_r139",
+      "at": 1793786048.5429766,
+      "seconds": 5.896681785583496,
+      "code": 0
+    },
+    {
+      "script": "quiesce_r140",
+      "at": 1793786054.4401925,
+      "seconds": 50.77987480163574,
+      "code": 0
+    },
+    {
+      "script": "build_r140",
+      "at": 1793786105.222336,
+      "seconds": 52.24834656715393,
+      "code": 0
+    },
+    {
+      "script": "upgrade_delivery_r140",
+      "at": 1793786157.471157,
+      "seconds": 256.20346212387085,
+      "code": 0
+    },
+    {
+      "script": "delivery_projection_r140",
+      "at": 1793786413.6754735,
+      "seconds": 15.092795133590698,
+      "code": 1
+    }
+  ],
+  "error": "AssertionError('delivery_projection_r140')"
+}

@@ -1,0 +1,446 @@
+{
+  "scope": "Recover original 114689/102013 physical terminal through ordinary Raft,\nverify original nonempty page images/CLOG, resume a previously disabled voter\nfrom authenticated history, and reconcile warnings only with all-voter proof.\nNo business write is repeated and no checkpoint or metadata row is edited.\n",
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793842041.9926395,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 2.3522613048553467
+    },
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,139265)",
+      "args": [],
+      "at": 1793842044.3461375,
+      "rows": [
+        [
+          2,
+          0
+        ]
+      ],
+      "seconds": 1.1793103218078613
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793842045.5262787,
+      "rows": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.21399188041687012
+    },
+    {
+      "node": 47,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793842045.741122,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 1.5069053173065186
+    },
+    {
+      "node": 47,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,139265)",
+      "args": [],
+      "at": 1793842047.2489057,
+      "rows": [
+        [
+          2,
+          0
+        ]
+      ],
+      "seconds": 0.2885749340057373
+    },
+    {
+      "node": 47,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793842047.547531,
+      "rows": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.1689906120300293
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793842047.727601,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 2.7606306076049805
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,139265)",
+      "args": [],
+      "at": 1793842050.4900095,
+      "rows": [
+        [
+          2,
+          0
+        ]
+      ],
+      "seconds": 0.8614404201507568
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793842051.3526392,
+      "rows": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.13220453262329102
+    },
+    {
+      "node": 3,
+      "sql": "SELECT state,partdist.pg_raft_group_service_ready(102013) FROM partdist.pg_raft_group_status() WHERE group_id=102013",
+      "args": [],
+      "at": 1793842051.4861002,
+      "rows": [
+        [
+          "follower",
+          false
+        ]
+      ],
+      "seconds": 0.4788641929626465
+    },
+    {
+      "node": 47,
+      "sql": "SELECT state,partdist.pg_raft_group_service_ready(102013) FROM partdist.pg_raft_group_status() WHERE group_id=102013",
+      "args": [],
+      "at": 1793842051.9661374,
+      "rows": [
+        [
+          "leader",
+          true
+        ]
+      ],
+      "seconds": 0.05029773712158203
+    },
+    {
+      "node": 51,
+      "sql": "SELECT state,partdist.pg_raft_group_service_ready(102013) FROM partdist.pg_raft_group_status() WHERE group_id=102013",
+      "args": [],
+      "at": 1793842052.0175939,
+      "rows": [
+        [
+          "follower",
+          false
+        ]
+      ],
+      "seconds": 0.2781810760498047
+    },
+    {
+      "node": 47,
+      "sql": "SELECT plsn,info,record_hex FROM partdist.pg_raft_group_committed_writer_records(102013,0,partdist.pg_raft_group_committed_plsn(102013),1407374883678733) WHERE flags=2 ORDER BY plsn",
+      "args": [],
+      "at": 1793842052.298139,
+      "rows": [
+        [
+          1108,
+          16,
+          "48e1330000000000000000000000000000000000070000000000010001000100"
+        ],
+        [
+          1111,
+          0,
+          "000000000000000049e1330000000000000000000b0000000000000001000100"
+        ],
+        [
+          1166,
+          0,
+          "48e133000000000049e1330000000000000000000f0000000000010000100100"
+        ]
+      ],
+      "seconds": 2.025648832321167
+    },
+    {
+      "node": 47,
+      "sql": "BEGIN",
+      "args": [],
+      "at": 1793842054.326464,
+      "rows": null,
+      "seconds": 0.051200151443481445
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.repair_branch_terminal(102013,65536,3400008)",
+      "args": [],
+      "at": 1793842054.3917289,
+      "error": {
+        "code": "25001",
+        "message": "branch recovery requires a fresh standalone transaction",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.0759737491607666
+    },
+    {
+      "node": 47,
+      "sql": "ROLLBACK",
+      "args": [],
+      "at": 1793842054.4702835,
+      "rows": null,
+      "seconds": 0.028810977935791016
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.repair_branch_terminal(102013,65536,3400007)",
+      "args": [],
+      "at": 1793842054.5200422,
+      "error": {
+        "code": "55000",
+        "message": "original PREPARE has no independently verified terminal VACU decision",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 3.0268595218658447
+    },
+    {
+      "node": 47,
+      "sql": "SELECT plsn,info,record_hex FROM partdist.pg_raft_group_committed_writer_records(102013,0,partdist.pg_raft_group_committed_plsn(102013),1407374883678733) WHERE flags=2 ORDER BY plsn",
+      "args": [],
+      "at": 1793842057.5530715,
+      "rows": [
+        [
+          1108,
+          16,
+          "48e1330000000000000000000000000000000000070000000000010001000100"
+        ],
+        [
+          1111,
+          0,
+          "000000000000000049e1330000000000000000000b0000000000000001000100"
+        ],
+        [
+          1166,
+          0,
+          "48e133000000000049e1330000000000000000000f0000000000010000100100"
+        ]
+      ],
+      "seconds": 2.5351831912994385
+    },
+    {
+      "node": 3,
+      "sql": "SELECT state,partdist.pg_raft_group_service_ready(102013) FROM partdist.pg_raft_group_status() WHERE group_id=102013",
+      "args": [],
+      "at": 1793842060.3215337,
+      "rows": [
+        [
+          "follower",
+          false
+        ]
+      ],
+      "seconds": 1.507477045059204
+    },
+    {
+      "node": 47,
+      "sql": "SELECT state,partdist.pg_raft_group_service_ready(102013) FROM partdist.pg_raft_group_status() WHERE group_id=102013",
+      "args": [],
+      "at": 1793842061.835167,
+      "rows": [
+        [
+          "leader",
+          true
+        ]
+      ],
+      "seconds": 0.668879508972168
+    },
+    {
+      "node": 51,
+      "sql": "SELECT state,partdist.pg_raft_group_service_ready(102013) FROM partdist.pg_raft_group_status() WHERE group_id=102013",
+      "args": [],
+      "at": 1793842062.5058765,
+      "rows": [
+        [
+          "follower",
+          false
+        ]
+      ],
+      "seconds": 0.5638010501861572
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.repair_branch_terminal(102013,65536,3400008)",
+      "args": [],
+      "at": 1793842063.0816362,
+      "rows": [
+        [
+          {
+            "dtxid": 114689,
+            "state": "original_terminal_already_verified",
+            "verdict": 1,
+            "group_id": 102013,
+            "start_ts": 3400008,
+            "commit_ts": 3400009,
+            "shard_xid": 65536,
+            "coord_gsid": 102012,
+            "physical_writer": 1407374883678733,
+            "warning_retained": true,
+            "source_cleanup_allowed": false
+          }
+        ]
+      ],
+      "seconds": 25.15996479988098
+    },
+    {
+      "node": 47,
+      "sql": "SELECT plsn,info,record_hex FROM partdist.pg_raft_group_committed_writer_records(102013,0,partdist.pg_raft_group_committed_plsn(102013),1407374883678733) WHERE flags=2 ORDER BY plsn",
+      "args": [],
+      "at": 1793842088.2608283,
+      "rows": [
+        [
+          1108,
+          16,
+          "48e1330000000000000000000000000000000000070000000000010001000100"
+        ],
+        [
+          1111,
+          0,
+          "000000000000000049e1330000000000000000000b0000000000000001000100"
+        ],
+        [
+          1166,
+          0,
+          "48e133000000000049e1330000000000000000000f0000000000010000100100"
+        ]
+      ],
+      "seconds": 2.565749168395996
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.repair_branch_terminal(102013,65536,3400008)",
+      "args": [],
+      "at": 1793842090.967604,
+      "rows": [
+        [
+          {
+            "dtxid": 114689,
+            "state": "original_terminal_already_verified",
+            "verdict": 1,
+            "group_id": 102013,
+            "start_ts": 3400008,
+            "commit_ts": 3400009,
+            "shard_xid": 65536,
+            "coord_gsid": 102012,
+            "physical_writer": 1407374883678733,
+            "warning_retained": true,
+            "source_cleanup_allowed": false
+          }
+        ]
+      ],
+      "seconds": 13.336912631988525
+    },
+    {
+      "node": 47,
+      "sql": "SELECT plsn,info,record_hex FROM partdist.pg_raft_group_committed_writer_records(102013,0,partdist.pg_raft_group_committed_plsn(102013),1407374883678733) WHERE flags=2 ORDER BY plsn",
+      "args": [],
+      "at": 1793842104.311572,
+      "rows": [
+        [
+          1108,
+          16,
+          "48e1330000000000000000000000000000000000070000000000010001000100"
+        ],
+        [
+          1111,
+          0,
+          "000000000000000049e1330000000000000000000b0000000000000001000100"
+        ],
+        [
+          1166,
+          0,
+          "48e133000000000049e1330000000000000000000f0000000000010000100100"
+        ]
+      ],
+      "seconds": 0.9869527816772461
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793842105.486365,
+      "rows": [
+        [
+          1168
+        ]
+      ],
+      "seconds": 0.7993557453155518
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1168
+      ],
+      "at": 1793842106.289796,
+      "error": {
+        "code": "XX000",
+        "message": "unsupported control record in logged-image recovery: 10",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.5336880683898926
+    }
+  ],
+  "warnings_before": {
+    "3": "cfd47a392cf102e2c8821543d286ba4b30cc39f8638c688f52a7fdd9413dd059",
+    "47": "43c3b05f1ba2476ce51be78f60bd7cb9c995bfc5a57b4eaef6ca57d293aa537d",
+    "51": "e766cbfaf347ce8bb4327e497933c9812c864adbca51767a7c230fe1c2acfae0"
+  },
+  "original_markers_before": [
+    1166
+  ],
+  "repair_transaction_rejected": true,
+  "wrong_sts_rejected": true,
+  "repair": {
+    "dtxid": 114689,
+    "state": "original_terminal_already_verified",
+    "verdict": 1,
+    "group_id": 102013,
+    "start_ts": 3400008,
+    "commit_ts": 3400009,
+    "shard_xid": 65536,
+    "coord_gsid": 102012,
+    "physical_writer": 1407374883678733,
+    "warning_retained": true,
+    "source_cleanup_allowed": false
+  },
+  "correct_original_markers": [
+    1166
+  ],
+  "same_request_no_duplicate_terminal": true,
+  "images": {},
+  "error": "InternalError_('unsupported control record in logged-image recovery: 10\\n')"
+}

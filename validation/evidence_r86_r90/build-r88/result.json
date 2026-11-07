@@ -1,0 +1,19 @@
+{
+  "steps": [
+    {
+      "label": "full_window_barrier",
+      "code": 0,
+      "seconds": 0.6511330604553223
+    },
+    {
+      "label": "membership_journal_mutations",
+      "code": 1,
+      "seconds": 0.7445433139801025
+    }
+  ],
+  "changed": [
+    "src/raft_consensus.c",
+    "test/test_full_window_barrier.py",
+    "test/test_membership_journal_mutations.py"
+  ]
+}

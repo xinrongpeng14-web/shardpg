@@ -1,0 +1,58 @@
+{
+  "scope": "Actual SQL recovery serialization: same group, distinct group, cancellation,\ntransaction rollback and client backend termination. No replica is provisioned;\nabsent test group ids return not_leader after the production lock boundary.\n",
+  "cases": [
+    {
+      "action": "normal_completion",
+      "pid": 1055379,
+      "same_group": "retry: another recovery attempt is active for this group; preserve the original request",
+      "seconds": 0.0015431903302669525,
+      "different_group": "not_leader",
+      "holder_result": {
+        "rows": [
+          [
+            "not_leader"
+          ]
+        ]
+      },
+      "retry": [
+        [
+          "not_leader"
+        ]
+      ]
+    },
+    {
+      "action": "cancel",
+      "pid": 1055558,
+      "same_group": "retry: another recovery attempt is active for this group; preserve the original request",
+      "seconds": 0.00043910928070545197,
+      "different_group": "not_leader",
+      "holder_result": {
+        "code": "57014",
+        "message": "canceling statement due to user request"
+      },
+      "retry": [
+        [
+          "not_leader"
+        ]
+      ]
+    },
+    {
+      "action": "terminate",
+      "pid": 1055566,
+      "same_group": "retry: another recovery attempt is active for this group; preserve the original request",
+      "seconds": 0.004127871245145798,
+      "different_group": "not_leader",
+      "holder_result": {
+        "code": null,
+        "message": null
+      },
+      "retry": [
+        [
+          "not_leader"
+        ]
+      ]
+    }
+  ],
+  "transaction_rejected": "25001",
+  "passed": true
+}

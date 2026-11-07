@@ -1,0 +1,134 @@
+{
+  "3:102012": {
+    "sha256": "287a6b38fb0ce5ee591ca4a46e0c7390e2b2710ce297947c02f5e5b53f4c8c9a",
+    "commit": 1266,
+    "records": [
+      {
+        "index": 1193,
+        "plsn": 1058,
+        "transport": 562949953550440,
+        "sxid": 65536,
+        "prepare_sts": 3400008,
+        "clog": {
+          "gxid": 562949953550440,
+          "sts": 3400008,
+          "cts": 3400009,
+          "status": 2,
+          "parent": 0
+        },
+        "slot_hex": "68f801000000020048e133000000000049e13300000000000200000000000000",
+        "file": "/work/scale-e2e-v8/node3/pg_shard_clog/26300/00000000"
+      }
+    ]
+  },
+  "3:102013": {
+    "sha256": "4eb8b90c63338b84925d735491612b2b04c6bbd9069f5d76d2b211ab988287a6",
+    "commit": 1419,
+    "records": [
+      {
+        "index": 1373,
+        "plsn": 1108,
+        "transport": 1407374883678733,
+        "sxid": 65536,
+        "prepare_sts": 3400008,
+        "clog": {
+          "gxid": 1407374883678733,
+          "sts": 3400008,
+          "cts": 3400009,
+          "status": 2,
+          "parent": 0
+        },
+        "slot_hex": "0dea01000000050048e133000000000049e13300000000000200000000000000",
+        "file": "/work/scale-e2e-v8/node3/pg_shard_clog/26233/00000000"
+      }
+    ]
+  },
+  "47:102012": {
+    "sha256": "b2674a2799e7a8e6d031fa41e1bc9fa0b70f1cefeab44df93a296f8f4963b240",
+    "commit": 1266,
+    "records": [
+      {
+        "index": 1193,
+        "plsn": 1058,
+        "transport": 562949953550440,
+        "sxid": 65536,
+        "prepare_sts": 3400008,
+        "clog": {
+          "gxid": 562949953550440,
+          "sts": 3400008,
+          "cts": 3400009,
+          "status": 2,
+          "parent": 0
+        },
+        "slot_hex": "68f801000000020048e133000000000049e13300000000000200000000000000",
+        "file": "/work/scale-e2e-v8/node47/pg_shard_clog/27042/00000000"
+      }
+    ]
+  },
+  "47:102013": {
+    "sha256": "644d8da33db4e39e236464d25f082d307c26549bcd208991174ea87fd60fbe42",
+    "commit": 1419,
+    "records": [
+      {
+        "index": 1373,
+        "plsn": 1108,
+        "transport": 1407374883678733,
+        "sxid": 65536,
+        "prepare_sts": 3400008,
+        "clog": {
+          "gxid": 1407374883678733,
+          "sts": 3400008,
+          "cts": 3400009,
+          "status": 2,
+          "parent": 0
+        },
+        "slot_hex": "0dea01000000050048e133000000000049e13300000000000200000000000000",
+        "file": "/work/scale-e2e-v8/node47/pg_shard_clog/27054/00000000"
+      }
+    ]
+  },
+  "51:102012": {
+    "sha256": "dcb2dd192bd839fa88faf03b816418d0047fcc970373d1f1ddaac504520ce86c",
+    "commit": 1266,
+    "records": [
+      {
+        "index": 1193,
+        "plsn": 1058,
+        "transport": 562949953550440,
+        "sxid": 65536,
+        "prepare_sts": 3400008,
+        "clog": {
+          "gxid": 562949953550440,
+          "sts": 3400008,
+          "cts": 3400009,
+          "status": 2,
+          "parent": 0
+        },
+        "slot_hex": "68f801000000020048e133000000000049e13300000000000200000000000000",
+        "file": "/work/scale-e2e-v8/node51/pg_shard_clog/18689/00000000"
+      }
+    ]
+  },
+  "51:102013": {
+    "sha256": "fdd237b1b403fb060a35bdccd9fcd6ebe628fd1d1fffe9b5d622f53bbd5a7e61",
+    "commit": 1419,
+    "records": [
+      {
+        "index": 1373,
+        "plsn": 1108,
+        "transport": 1407374883678733,
+        "sxid": 65536,
+        "prepare_sts": 3400008,
+        "clog": {
+          "gxid": 1407374883678733,
+          "sts": 3400008,
+          "cts": 3400009,
+          "status": 2,
+          "parent": 0
+        },
+        "slot_hex": "0dea01000000050048e133000000000049e13300000000000200000000000000",
+        "file": "/work/scale-e2e-v8/node51/pg_shard_clog/18496/00000000"
+      }
+    ]
+  }
+}

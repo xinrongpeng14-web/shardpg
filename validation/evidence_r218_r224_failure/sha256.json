@@ -1,0 +1,75 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "Archive real r218 PREPARE/read failures, exact client interruption and r224 read-only diagnosis. No business or closure success claimed.",
+  "redacted": [],
+  "files": {
+    "native-r143-resume-r218/result.json": {
+      "bytes": 47927,
+      "sha256": "23d62244d3349150eba508948ca07b1ccc6df7750e83bd6e801ede3c963d724d"
+    },
+    "continue-r218/finalize_build_r217.log": {
+      "bytes": 38,
+      "sha256": "00e31e7a516321938095ffe42b2d931a2c7ad4519e6cf15e1c1c84c2601ef291"
+    },
+    "continue-r218/quiesce_r216.log": {
+      "bytes": 52,
+      "sha256": "cda5a9965cd6593969c2b9ff4261c3de8525a7b6101332029e1b26004f85229b"
+    },
+    "continue-r218/result.json": {
+      "bytes": 1260,
+      "sha256": "a444bd58f5b79b144218aa1bf76a6998f3d959b86723be603d6a619a9cc35592"
+    },
+    "continue-r218/resume_native_r218.log": {
+      "bytes": 62,
+      "sha256": "432fc12015a75baa668f121d552fd5412dffb7cbd1f1a30ac28406650ec16626"
+    },
+    "continue-r218/upgrade_recovery_r217.log": {
+      "bytes": 204,
+      "sha256": "60ec100f5bfcf84ffcf1e76f18432cbdb3740de29708b3be06566705bebad636"
+    },
+    "stop-failed-read-r223/result.json": {
+      "bytes": 5586,
+      "sha256": "b5e6fd2be11485b2dd6a19e391db581998bdf0c948cffcf0c267e681f7b35c37"
+    },
+    "prepare-diagnosis-r224/current-tail-node3.log": {
+      "bytes": 180000,
+      "sha256": "f2308c7d8961827a3f5685a53e9a111f084f4a724b6e96d73ec01377f36423f9"
+    },
+    "prepare-diagnosis-r224/current-tail-node47.log": {
+      "bytes": 180000,
+      "sha256": "c90d6779418ee983a40715a9d3fc44a759135bc3131fea5fbcdea58d3bfad283"
+    },
+    "prepare-diagnosis-r224/current-tail-node51.log": {
+      "bytes": 180000,
+      "sha256": "4246e4f4b3c0446b028f99c79d2facae73c31718c5d86107d0cdedc4c938f3de"
+    },
+    "prepare-diagnosis-r224/failure-window-node3.log": {
+      "bytes": 31085,
+      "sha256": "ce6428355b128778ac5ebb0b256d927001fc770d0794b395bda05ae79e7e56be"
+    },
+    "prepare-diagnosis-r224/failure-window-node47.log": {
+      "bytes": 37942,
+      "sha256": "327985c49218d9329b554ec0921bada613f9126c938b7e4dccdf4a25a152ea7e"
+    },
+    "prepare-diagnosis-r224/failure-window-node51.log": {
+      "bytes": 16445,
+      "sha256": "b57adb7944c100ff76d9d78c56a1b805ec62c2a8d3ab19de02ef79976bdb29c0"
+    },
+    "prepare-diagnosis-r224/node3.json": {
+      "bytes": 9538,
+      "sha256": "c19a08757c12d7340e623aa558a8e4a9084a99ee8f698b843cdbbde9bbabc335"
+    },
+    "prepare-diagnosis-r224/node47.json": {
+      "bytes": 10145,
+      "sha256": "7b2cf711bb1055bf4b5ca6e0c2cbf2f49b38efff363bcc76e967d83a4e36fc15"
+    },
+    "prepare-diagnosis-r224/node51.json": {
+      "bytes": 11187,
+      "sha256": "c12f02b6d1871f35dd00f4fbe9bb2ba13f1acd774dc19bc7e10fdce1057608b7"
+    },
+    "prepare-diagnosis-r224/result.json": {
+      "bytes": 199,
+      "sha256": "7a9213559f0740071e94a6876c21e4a5e79f3cd3ee3364155d70dd9202b38c85"
+    }
+  }
+}

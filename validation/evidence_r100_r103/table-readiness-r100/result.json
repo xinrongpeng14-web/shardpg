@@ -1,0 +1,1631 @@
+{
+  "scope": "Real table-level readiness over both admitted data groups; preserve all business write fences. Not table activation or business migration.",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SET citus.enable_ddl_propagation=off;-- Binary-compatible heap/btree subset. Unsupported types/access methods are\n-- diagnosed before admission; equal file counts or equal SQL row counts are\n-- not proofs that raw heap/index bytes can be interpreted on another node.\nCREATE OR REPLACE FUNCTION partdist.prepare_replay_schema(oid) RETURNS boolean\nAS '$libdir/pg_partdist','pg_partdist_prepare_replay_schema' LANGUAGE C STRICT VOLATILE;\nREVOKE ALL ON FUNCTION partdist.prepare_replay_schema(oid) FROM PUBLIC;\nCREATE OR REPLACE FUNCTION partdist.replay_schema_ready(oid) RETURNS boolean\nAS '$libdir/pg_partdist','pg_partdist_replay_schema_ready' LANGUAGE C STRICT VOLATILE;\nREVOKE ALL ON FUNCTION partdist.replay_schema_ready(oid) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.replica_schema_signature(p_rel oid)\nRETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist\nSET citus.override_table_visibility=false AS $fn$\nDECLARE columns jsonb; indexes jsonb; unsupported text;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper) THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='replica binary schema inspection requires superuser';\n END IF;\n IF NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_am a ON a.oid=c.relam WHERE c.oid=p_rel\n   AND c.relkind='r' AND c.relpersistence='p' AND a.amname='heap' AND NOT c.relrowsecurity AND NOT c.relforcerowsecurity)\n   OR EXISTS(SELECT 1 FROM pg_inherits WHERE inhrelid=p_rel OR inhparent=p_rel)\n   OR EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=p_rel AND contype='f') THEN\n  RAISE EXCEPTION USING ERRCODE='0A000',MESSAGE='physical replica requires a permanent heap without inheritance, row policies or foreign keys';\n END IF;\n SELECT string_agg(attname,', ' ORDER BY attnum) INTO unsupported FROM pg_attribute\n WHERE attrelid=p_rel AND attnum>0 AND (attisdropped OR atthasmissing OR attgenerated<>'' OR attidentity<>'' OR\n  atttypid<>ALL(ARRAY['bool'::regtype,'int2'::regtype,'int4'::regtype,'int8'::regtype,'float4'::regtype,'float8'::regtype,\n    'text'::regtype,'varchar'::regtype,'bpchar'::regtype,'bytea'::regtype,'numeric'::regtype,'date'::regtype,\n    'time'::regtype,'timetz'::regtype,'timestamp'::regtype,'timestamptz'::regtype,'interval'::regtype,\n    'uuid'::regtype,'json'::regtype,'jsonb'::regtype,'inet'::regtype,'cidr'::regtype,'macaddr'::regtype,\n    'macaddr8'::regtype,'bit'::regtype,'varbit'::regtype,'money'::regtype]::oid[])\n  OR attcollation>=16384);\n IF unsupported IS NOT NULL THEN\n  RAISE EXCEPTION USING ERRCODE='0A000',MESSAGE='physical replica has unsupported column layout or catalog-dependent values',\n   DETAIL='columns='||unsupported,HINT='Inspect types, collations, dropped/missing columns and generated/identity values. This protocol currently supports the listed built-in scalar types; it does not copy catalog OIDs between nodes.';\n END IF;\n IF EXISTS(SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_am a ON a.oid=c.relam\n  WHERE i.indrelid=p_rel AND (a.amname<>'btree' OR i.indexprs IS NOT NULL OR i.indpred IS NOT NULL OR\n    NOT i.indisvalid OR NOT i.indisready OR NOT i.indislive OR i.indisexclusion OR\n    EXISTS(SELECT 1 FROM unnest(i.indclass::oid[]) x(v) WHERE v>=16384) OR\n    EXISTS(SELECT 1 FROM unnest(i.indcollation::oid[]) x(v) WHERE v>=16384))) THEN\n  RAISE EXCEPTION USING ERRCODE='0A000',MESSAGE='physical replica index is not a supported ready plain btree',\n   HINT='Expression, partial, extension-defined and non-btree indexes need their own physical compatibility and replay validation.';\n END IF;\n SELECT jsonb_agg(jsonb_build_array(a.attnum,a.attname,a.atttypid::bigint,a.atttypmod,a.attlen,\n  a.attbyval,a.attalign,a.attstorage,a.attcompression,a.attnotnull,a.attcollation::bigint,\n  coalesce(c.collversion,''),coalesce(pg_collation_actual_version(c.oid),''),\n  coalesce(pg_get_expr(d.adbin,d.adrelid),'')) ORDER BY a.attnum) INTO columns\n FROM pg_attribute a LEFT JOIN pg_collation c ON c.oid=a.attcollation\n LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum WHERE a.attrelid=p_rel AND a.attnum>0;\n -- fileset ordinals currently enumerate indexes by relation OID. Compare\n -- that exact order, not just a set of definitions. A mismatch is recoverable\n -- by preparing a matching schema, never by swapping physical files blindly.\n SELECT coalesce(jsonb_agg(jsonb_build_array(i.indnatts,i.indnkeyatts,i.indisunique,i.indnullsnotdistinct,\n  i.indisprimary,i.indimmediate,i.indkey::text,i.indcollation::text,i.indclass::text,i.indoption::text,\n  a.amname,coalesce(c.reloptions,'{}'::text[])) ORDER BY i.indexrelid),'[]'::jsonb) INTO indexes\n FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_am a ON a.oid=c.relam WHERE i.indrelid=p_rel;\n RETURN jsonb_build_object('format',1,'server',current_setting('server_version_num'),\n  'block_size',current_setting('block_size'),'encoding',current_setting('server_encoding'),\n  'database_locale',(SELECT jsonb_build_array(datlocprovider,datcollate,datctype,daticulocale,\n    coalesce(datcollversion,''),coalesce(pg_database_collation_actual_version(oid),''))\n    FROM pg_database WHERE datname=current_database()),\n  'columns',columns,'indexes',indexes,'toast',(SELECT reltoastrelid<>0 FROM pg_class WHERE oid=p_rel));\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.replica_schema_signature(oid) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.replica_schema_source(p_group bigint)\nRETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE loc oid;\nBEGIN\n SELECT local_oid INTO STRICT loc FROM partdist.shard_identity WHERE global_shard_id=p_group;\n RETURN jsonb_build_object('identity',partdist.pg_raft_node_identity_status(),'group',p_group,\n  'schema',partdist.replica_schema_signature(loc));\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.replica_schema_source(bigint) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.verify_local_replica_schema(p_local oid,p_group bigint,p_source integer)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE source jsonb; registered jsonb; expected jsonb;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper) OR NOT EXISTS(\n  SELECT 1 FROM partdist.shard_identity WHERE local_oid=p_local AND global_shard_id=p_group) THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='replica schema check requires the registered shard and superuser';\n END IF;\n registered:=partdist.pg_raft_registered_node_identity(p_source);\n IF registered->>'state' IS DISTINCT FROM 'active' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica schema source has no active committed identity';\n END IF;\n source:=partdist.addr_exec(registered->>'hostname',(registered->>'port')::integer,\n  format('SELECT partdist.replica_schema_source(%s)::text',p_group))::jsonb;\n IF source->'identity'->>'state' IS DISTINCT FROM 'active'\n    OR source->'identity'->>'node_id' IS DISTINCT FROM p_source::text\n    OR source->'identity'->>'cluster_uuid' IS DISTINCT FROM registered->>'cluster_uuid'\n    OR source->'identity'->>'system_identifier' IS DISTINCT FROM registered->>'system_identifier'\n    OR source->'identity'->>'incarnation' IS DISTINCT FROM registered->>'incarnation'\n    OR source->>'group' IS DISTINCT FROM p_group::text THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica schema source identity changed';\n END IF;\n expected:=partdist.replica_schema_signature(p_local);\n IF expected IS DISTINCT FROM source->'schema' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica heap or index layout is not binary-compatible with its source',\n   DETAIL=format('group=%s local=%s source=%s expected=%s received=%s',p_group,p_local,p_source,expected,source->'schema');\n END IF;\n RETURN partdist.prepare_replay_schema(p_local);\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.verify_local_replica_schema(oid,bigint,integer) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.replica_schema_readiness(p_operation uuid)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE op partdist.shardpg_onboarding_operation%ROWTYPE; expected jsonb; actual jsonb; status jsonb;\n shard record; voter integer; local_id oid; raw text; owner integer;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper) OR NOT citus_is_coordinator()\n    OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='table replica schema verification requires the coordinator';\n END IF;\n SELECT * INTO STRICT op FROM partdist.shardpg_onboarding_operation WHERE operation_id=p_operation;\n expected:=partdist.replica_schema_signature(op.table_oid);\n FOR shard IN SELECT shard_id FROM partdist.shardpg_onboarding_shard WHERE operation_id=p_operation ORDER BY shard_id LOOP\n  SELECT primary_node INTO STRICT owner FROM partdist.partition_map WHERE partition_id=shard.shard_id::oid;\n  status:=partdist.node_exec(owner,format('SELECT partdist.pg_raft_membership_status(%s)::text',shard.shard_id))::jsonb;\n  IF status->>'role' IS DISTINCT FROM 'leader' OR status->>'phase' IS DISTINCT FROM 'stable'\n     OR status->'learners'<>'[]'::jsonb OR jsonb_array_length(status->'committed_voters')<>op.requested_replicas+1 THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica schema verification requires stable final members and current primary routing';\n  END IF;\n  FOR voter IN SELECT value::integer FROM jsonb_array_elements_text(status->'committed_voters') LOOP\n   local_id:=partdist.node_exec(voter,format('SELECT local_oid::text FROM partdist.shard_identity WHERE global_shard_id=%s',shard.shard_id))::oid;\n   actual:=partdist.node_exec(voter,format('SELECT partdist.replica_schema_signature(%s::oid)::text',local_id))::jsonb;\n   IF actual IS DISTINCT FROM expected THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica heap layout, index order or binary compatibility differs',\n     DETAIL=format('shard=%s node=%s expected=%s actual=%s',shard.shard_id,voter,expected,actual),\n     HINT='Keep the existing replicas. Inspect column layouts, index ordinals, collations and server versions before resuming; do not replace other shards on the target worker.';\n   END IF;\n   raw:=partdist.node_exec(voter,format('SELECT partdist.prepare_replay_schema(%s::oid)::text',local_id));\n   IF raw IS DISTINCT FROM 'true' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica tuple-layout persistence is not confirmed',\n     DETAIL=format('shard=%s node=%s operation=%s',shard.shard_id,voter,p_operation),HINT='Retry the unchanged operation after storage and connectivity recover.';\n   END IF;\n   -- VACU requires the shared shard-XID universe, not a source PostgreSQL\n   -- cluster's native CLOG. Existing native-XID rows cannot be relabelled.\n   raw:=partdist.node_exec(voter,format('SELECT partdist.shard_mvcc_status(%s::oid)',local_id));\n   IF raw IS NULL OR raw NOT LIKE '%evidence=yes%' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica lacks the VACU shard-XID visibility evidence',\n     DETAIL=format('shard=%s node=%s observation=%s',shard.shard_id,voter,raw),\n     HINT='Register the empty source through shard_mvcc_register and replicate its committed SHARD_MVCC record before activation. Never relabel existing native-XID business rows.';\n   END IF;\n  END LOOP;\n END LOOP;\n RETURN true;\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.replica_schema_readiness(uuid) FROM PUBLIC;\n",
+      "args": [],
+      "at": 1793737945.9458127,
+      "result": null,
+      "seconds": 0.7109434604644775
+    },
+    {
+      "node": 2,
+      "sql": "SET citus.enable_ddl_propagation=off;-- Binary-compatible heap/btree subset. Unsupported types/access methods are\n-- diagnosed before admission; equal file counts or equal SQL row counts are\n-- not proofs that raw heap/index bytes can be interpreted on another node.\nCREATE OR REPLACE FUNCTION partdist.prepare_replay_schema(oid) RETURNS boolean\nAS '$libdir/pg_partdist','pg_partdist_prepare_replay_schema' LANGUAGE C STRICT VOLATILE;\nREVOKE ALL ON FUNCTION partdist.prepare_replay_schema(oid) FROM PUBLIC;\nCREATE OR REPLACE FUNCTION partdist.replay_schema_ready(oid) RETURNS boolean\nAS '$libdir/pg_partdist','pg_partdist_replay_schema_ready' LANGUAGE C STRICT VOLATILE;\nREVOKE ALL ON FUNCTION partdist.replay_schema_ready(oid) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.replica_schema_signature(p_rel oid)\nRETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist\nSET citus.override_table_visibility=false AS $fn$\nDECLARE columns jsonb; indexes jsonb; unsupported text;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper) THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='replica binary schema inspection requires superuser';\n END IF;\n IF NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_am a ON a.oid=c.relam WHERE c.oid=p_rel\n   AND c.relkind='r' AND c.relpersistence='p' AND a.amname='heap' AND NOT c.relrowsecurity AND NOT c.relforcerowsecurity)\n   OR EXISTS(SELECT 1 FROM pg_inherits WHERE inhrelid=p_rel OR inhparent=p_rel)\n   OR EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=p_rel AND contype='f') THEN\n  RAISE EXCEPTION USING ERRCODE='0A000',MESSAGE='physical replica requires a permanent heap without inheritance, row policies or foreign keys';\n END IF;\n SELECT string_agg(attname,', ' ORDER BY attnum) INTO unsupported FROM pg_attribute\n WHERE attrelid=p_rel AND attnum>0 AND (attisdropped OR atthasmissing OR attgenerated<>'' OR attidentity<>'' OR\n  atttypid<>ALL(ARRAY['bool'::regtype,'int2'::regtype,'int4'::regtype,'int8'::regtype,'float4'::regtype,'float8'::regtype,\n    'text'::regtype,'varchar'::regtype,'bpchar'::regtype,'bytea'::regtype,'numeric'::regtype,'date'::regtype,\n    'time'::regtype,'timetz'::regtype,'timestamp'::regtype,'timestamptz'::regtype,'interval'::regtype,\n    'uuid'::regtype,'json'::regtype,'jsonb'::regtype,'inet'::regtype,'cidr'::regtype,'macaddr'::regtype,\n    'macaddr8'::regtype,'bit'::regtype,'varbit'::regtype,'money'::regtype]::oid[])\n  OR attcollation>=16384);\n IF unsupported IS NOT NULL THEN\n  RAISE EXCEPTION USING ERRCODE='0A000',MESSAGE='physical replica has unsupported column layout or catalog-dependent values',\n   DETAIL='columns='||unsupported,HINT='Inspect types, collations, dropped/missing columns and generated/identity values. This protocol currently supports the listed built-in scalar types; it does not copy catalog OIDs between nodes.';\n END IF;\n IF EXISTS(SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_am a ON a.oid=c.relam\n  WHERE i.indrelid=p_rel AND (a.amname<>'btree' OR i.indexprs IS NOT NULL OR i.indpred IS NOT NULL OR\n    NOT i.indisvalid OR NOT i.indisready OR NOT i.indislive OR i.indisexclusion OR\n    EXISTS(SELECT 1 FROM unnest(i.indclass::oid[]) x(v) WHERE v>=16384) OR\n    EXISTS(SELECT 1 FROM unnest(i.indcollation::oid[]) x(v) WHERE v>=16384))) THEN\n  RAISE EXCEPTION USING ERRCODE='0A000',MESSAGE='physical replica index is not a supported ready plain btree',\n   HINT='Expression, partial, extension-defined and non-btree indexes need their own physical compatibility and replay validation.';\n END IF;\n SELECT jsonb_agg(jsonb_build_array(a.attnum,a.attname,a.atttypid::bigint,a.atttypmod,a.attlen,\n  a.attbyval,a.attalign,a.attstorage,a.attcompression,a.attnotnull,a.attcollation::bigint,\n  coalesce(c.collversion,''),coalesce(pg_collation_actual_version(c.oid),''),\n  coalesce(pg_get_expr(d.adbin,d.adrelid),'')) ORDER BY a.attnum) INTO columns\n FROM pg_attribute a LEFT JOIN pg_collation c ON c.oid=a.attcollation\n LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum WHERE a.attrelid=p_rel AND a.attnum>0;\n -- fileset ordinals currently enumerate indexes by relation OID. Compare\n -- that exact order, not just a set of definitions. A mismatch is recoverable\n -- by preparing a matching schema, never by swapping physical files blindly.\n SELECT coalesce(jsonb_agg(jsonb_build_array(i.indnatts,i.indnkeyatts,i.indisunique,i.indnullsnotdistinct,\n  i.indisprimary,i.indimmediate,i.indkey::text,i.indcollation::text,i.indclass::text,i.indoption::text,\n  a.amname,coalesce(c.reloptions,'{}'::text[])) ORDER BY i.indexrelid),'[]'::jsonb) INTO indexes\n FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_am a ON a.oid=c.relam WHERE i.indrelid=p_rel;\n RETURN jsonb_build_object('format',1,'server',current_setting('server_version_num'),\n  'block_size',current_setting('block_size'),'encoding',current_setting('server_encoding'),\n  'database_locale',(SELECT jsonb_build_array(datlocprovider,datcollate,datctype,daticulocale,\n    coalesce(datcollversion,''),coalesce(pg_database_collation_actual_version(oid),''))\n    FROM pg_database WHERE datname=current_database()),\n  'columns',columns,'indexes',indexes,'toast',(SELECT reltoastrelid<>0 FROM pg_class WHERE oid=p_rel));\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.replica_schema_signature(oid) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.replica_schema_source(p_group bigint)\nRETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE loc oid;\nBEGIN\n SELECT local_oid INTO STRICT loc FROM partdist.shard_identity WHERE global_shard_id=p_group;\n RETURN jsonb_build_object('identity',partdist.pg_raft_node_identity_status(),'group',p_group,\n  'schema',partdist.replica_schema_signature(loc));\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.replica_schema_source(bigint) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.verify_local_replica_schema(p_local oid,p_group bigint,p_source integer)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE source jsonb; registered jsonb; expected jsonb;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper) OR NOT EXISTS(\n  SELECT 1 FROM partdist.shard_identity WHERE local_oid=p_local AND global_shard_id=p_group) THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='replica schema check requires the registered shard and superuser';\n END IF;\n registered:=partdist.pg_raft_registered_node_identity(p_source);\n IF registered->>'state' IS DISTINCT FROM 'active' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica schema source has no active committed identity';\n END IF;\n source:=partdist.addr_exec(registered->>'hostname',(registered->>'port')::integer,\n  format('SELECT partdist.replica_schema_source(%s)::text',p_group))::jsonb;\n IF source->'identity'->>'state' IS DISTINCT FROM 'active'\n    OR source->'identity'->>'node_id' IS DISTINCT FROM p_source::text\n    OR source->'identity'->>'cluster_uuid' IS DISTINCT FROM registered->>'cluster_uuid'\n    OR source->'identity'->>'system_identifier' IS DISTINCT FROM registered->>'system_identifier'\n    OR source->'identity'->>'incarnation' IS DISTINCT FROM registered->>'incarnation'\n    OR source->>'group' IS DISTINCT FROM p_group::text THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica schema source identity changed';\n END IF;\n expected:=partdist.replica_schema_signature(p_local);\n IF expected IS DISTINCT FROM source->'schema' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica heap or index layout is not binary-compatible with its source',\n   DETAIL=format('group=%s local=%s source=%s expected=%s received=%s',p_group,p_local,p_source,expected,source->'schema');\n END IF;\n RETURN partdist.prepare_replay_schema(p_local);\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.verify_local_replica_schema(oid,bigint,integer) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.replica_schema_readiness(p_operation uuid)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE op partdist.shardpg_onboarding_operation%ROWTYPE; expected jsonb; actual jsonb; status jsonb;\n shard record; voter integer; local_id oid; raw text; owner integer;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper) OR NOT citus_is_coordinator()\n    OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='table replica schema verification requires the coordinator';\n END IF;\n SELECT * INTO STRICT op FROM partdist.shardpg_onboarding_operation WHERE operation_id=p_operation;\n expected:=partdist.replica_schema_signature(op.table_oid);\n FOR shard IN SELECT shard_id FROM partdist.shardpg_onboarding_shard WHERE operation_id=p_operation ORDER BY shard_id LOOP\n  SELECT primary_node INTO STRICT owner FROM partdist.partition_map WHERE partition_id=shard.shard_id::oid;\n  status:=partdist.node_exec(owner,format('SELECT partdist.pg_raft_membership_status(%s)::text',shard.shard_id))::jsonb;\n  IF status->>'role' IS DISTINCT FROM 'leader' OR status->>'phase' IS DISTINCT FROM 'stable'\n     OR status->'learners'<>'[]'::jsonb OR jsonb_array_length(status->'committed_voters')<>op.requested_replicas+1 THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica schema verification requires stable final members and current primary routing';\n  END IF;\n  FOR voter IN SELECT value::integer FROM jsonb_array_elements_text(status->'committed_voters') LOOP\n   local_id:=partdist.node_exec(voter,format('SELECT local_oid::text FROM partdist.shard_identity WHERE global_shard_id=%s',shard.shard_id))::oid;\n   actual:=partdist.node_exec(voter,format('SELECT partdist.replica_schema_signature(%s::oid)::text',local_id))::jsonb;\n   IF actual IS DISTINCT FROM expected THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica heap layout, index order or binary compatibility differs',\n     DETAIL=format('shard=%s node=%s expected=%s actual=%s',shard.shard_id,voter,expected,actual),\n     HINT='Keep the existing replicas. Inspect column layouts, index ordinals, collations and server versions before resuming; do not replace other shards on the target worker.';\n   END IF;\n   raw:=partdist.node_exec(voter,format('SELECT partdist.prepare_replay_schema(%s::oid)::text',local_id));\n   IF raw IS DISTINCT FROM 'true' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica tuple-layout persistence is not confirmed',\n     DETAIL=format('shard=%s node=%s operation=%s',shard.shard_id,voter,p_operation),HINT='Retry the unchanged operation after storage and connectivity recover.';\n   END IF;\n   -- VACU requires the shared shard-XID universe, not a source PostgreSQL\n   -- cluster's native CLOG. Existing native-XID rows cannot be relabelled.\n   raw:=partdist.node_exec(voter,format('SELECT partdist.shard_mvcc_status(%s::oid)',local_id));\n   IF raw IS NULL OR raw NOT LIKE '%evidence=yes%' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica lacks the VACU shard-XID visibility evidence',\n     DETAIL=format('shard=%s node=%s observation=%s',shard.shard_id,voter,raw),\n     HINT='Register the empty source through shard_mvcc_register and replicate its committed SHARD_MVCC record before activation. Never relabel existing native-XID business rows.';\n   END IF;\n  END LOOP;\n END LOOP;\n RETURN true;\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.replica_schema_readiness(uuid) FROM PUBLIC;\n",
+      "args": [],
+      "at": 1793737946.661673,
+      "result": null,
+      "seconds": 0.2311086654663086
+    },
+    {
+      "node": 3,
+      "sql": "SET citus.enable_ddl_propagation=off;-- Binary-compatible heap/btree subset. Unsupported types/access methods are\n-- diagnosed before admission; equal file counts or equal SQL row counts are\n-- not proofs that raw heap/index bytes can be interpreted on another node.\nCREATE OR REPLACE FUNCTION partdist.prepare_replay_schema(oid) RETURNS boolean\nAS '$libdir/pg_partdist','pg_partdist_prepare_replay_schema' LANGUAGE C STRICT VOLATILE;\nREVOKE ALL ON FUNCTION partdist.prepare_replay_schema(oid) FROM PUBLIC;\nCREATE OR REPLACE FUNCTION partdist.replay_schema_ready(oid) RETURNS boolean\nAS '$libdir/pg_partdist','pg_partdist_replay_schema_ready' LANGUAGE C STRICT VOLATILE;\nREVOKE ALL ON FUNCTION partdist.replay_schema_ready(oid) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.replica_schema_signature(p_rel oid)\nRETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist\nSET citus.override_table_visibility=false AS $fn$\nDECLARE columns jsonb; indexes jsonb; unsupported text;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper) THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='replica binary schema inspection requires superuser';\n END IF;\n IF NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_am a ON a.oid=c.relam WHERE c.oid=p_rel\n   AND c.relkind='r' AND c.relpersistence='p' AND a.amname='heap' AND NOT c.relrowsecurity AND NOT c.relforcerowsecurity)\n   OR EXISTS(SELECT 1 FROM pg_inherits WHERE inhrelid=p_rel OR inhparent=p_rel)\n   OR EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=p_rel AND contype='f') THEN\n  RAISE EXCEPTION USING ERRCODE='0A000',MESSAGE='physical replica requires a permanent heap without inheritance, row policies or foreign keys';\n END IF;\n SELECT string_agg(attname,', ' ORDER BY attnum) INTO unsupported FROM pg_attribute\n WHERE attrelid=p_rel AND attnum>0 AND (attisdropped OR atthasmissing OR attgenerated<>'' OR attidentity<>'' OR\n  atttypid<>ALL(ARRAY['bool'::regtype,'int2'::regtype,'int4'::regtype,'int8'::regtype,'float4'::regtype,'float8'::regtype,\n    'text'::regtype,'varchar'::regtype,'bpchar'::regtype,'bytea'::regtype,'numeric'::regtype,'date'::regtype,\n    'time'::regtype,'timetz'::regtype,'timestamp'::regtype,'timestamptz'::regtype,'interval'::regtype,\n    'uuid'::regtype,'json'::regtype,'jsonb'::regtype,'inet'::regtype,'cidr'::regtype,'macaddr'::regtype,\n    'macaddr8'::regtype,'bit'::regtype,'varbit'::regtype,'money'::regtype]::oid[])\n  OR attcollation>=16384);\n IF unsupported IS NOT NULL THEN\n  RAISE EXCEPTION USING ERRCODE='0A000',MESSAGE='physical replica has unsupported column layout or catalog-dependent values',\n   DETAIL='columns='||unsupported,HINT='Inspect types, collations, dropped/missing columns and generated/identity values. This protocol currently supports the listed built-in scalar types; it does not copy catalog OIDs between nodes.';\n END IF;\n IF EXISTS(SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_am a ON a.oid=c.relam\n  WHERE i.indrelid=p_rel AND (a.amname<>'btree' OR i.indexprs IS NOT NULL OR i.indpred IS NOT NULL OR\n    NOT i.indisvalid OR NOT i.indisready OR NOT i.indislive OR i.indisexclusion OR\n    EXISTS(SELECT 1 FROM unnest(i.indclass::oid[]) x(v) WHERE v>=16384) OR\n    EXISTS(SELECT 1 FROM unnest(i.indcollation::oid[]) x(v) WHERE v>=16384))) THEN\n  RAISE EXCEPTION USING ERRCODE='0A000',MESSAGE='physical replica index is not a supported ready plain btree',\n   HINT='Expression, partial, extension-defined and non-btree indexes need their own physical compatibility and replay validation.';\n END IF;\n SELECT jsonb_agg(jsonb_build_array(a.attnum,a.attname,a.atttypid::bigint,a.atttypmod,a.attlen,\n  a.attbyval,a.attalign,a.attstorage,a.attcompression,a.attnotnull,a.attcollation::bigint,\n  coalesce(c.collversion,''),coalesce(pg_collation_actual_version(c.oid),''),\n  coalesce(pg_get_expr(d.adbin,d.adrelid),'')) ORDER BY a.attnum) INTO columns\n FROM pg_attribute a LEFT JOIN pg_collation c ON c.oid=a.attcollation\n LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum WHERE a.attrelid=p_rel AND a.attnum>0;\n -- fileset ordinals currently enumerate indexes by relation OID. Compare\n -- that exact order, not just a set of definitions. A mismatch is recoverable\n -- by preparing a matching schema, never by swapping physical files blindly.\n SELECT coalesce(jsonb_agg(jsonb_build_array(i.indnatts,i.indnkeyatts,i.indisunique,i.indnullsnotdistinct,\n  i.indisprimary,i.indimmediate,i.indkey::text,i.indcollation::text,i.indclass::text,i.indoption::text,\n  a.amname,coalesce(c.reloptions,'{}'::text[])) ORDER BY i.indexrelid),'[]'::jsonb) INTO indexes\n FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_am a ON a.oid=c.relam WHERE i.indrelid=p_rel;\n RETURN jsonb_build_object('format',1,'server',current_setting('server_version_num'),\n  'block_size',current_setting('block_size'),'encoding',current_setting('server_encoding'),\n  'database_locale',(SELECT jsonb_build_array(datlocprovider,datcollate,datctype,daticulocale,\n    coalesce(datcollversion,''),coalesce(pg_database_collation_actual_version(oid),''))\n    FROM pg_database WHERE datname=current_database()),\n  'columns',columns,'indexes',indexes,'toast',(SELECT reltoastrelid<>0 FROM pg_class WHERE oid=p_rel));\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.replica_schema_signature(oid) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.replica_schema_source(p_group bigint)\nRETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE loc oid;\nBEGIN\n SELECT local_oid INTO STRICT loc FROM partdist.shard_identity WHERE global_shard_id=p_group;\n RETURN jsonb_build_object('identity',partdist.pg_raft_node_identity_status(),'group',p_group,\n  'schema',partdist.replica_schema_signature(loc));\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.replica_schema_source(bigint) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.verify_local_replica_schema(p_local oid,p_group bigint,p_source integer)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE source jsonb; registered jsonb; expected jsonb;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper) OR NOT EXISTS(\n  SELECT 1 FROM partdist.shard_identity WHERE local_oid=p_local AND global_shard_id=p_group) THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='replica schema check requires the registered shard and superuser';\n END IF;\n registered:=partdist.pg_raft_registered_node_identity(p_source);\n IF registered->>'state' IS DISTINCT FROM 'active' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica schema source has no active committed identity';\n END IF;\n source:=partdist.addr_exec(registered->>'hostname',(registered->>'port')::integer,\n  format('SELECT partdist.replica_schema_source(%s)::text',p_group))::jsonb;\n IF source->'identity'->>'state' IS DISTINCT FROM 'active'\n    OR source->'identity'->>'node_id' IS DISTINCT FROM p_source::text\n    OR source->'identity'->>'cluster_uuid' IS DISTINCT FROM registered->>'cluster_uuid'\n    OR source->'identity'->>'system_identifier' IS DISTINCT FROM registered->>'system_identifier'\n    OR source->'identity'->>'incarnation' IS DISTINCT FROM registered->>'incarnation'\n    OR source->>'group' IS DISTINCT FROM p_group::text THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica schema source identity changed';\n END IF;\n expected:=partdist.replica_schema_signature(p_local);\n IF expected IS DISTINCT FROM source->'schema' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica heap or index layout is not binary-compatible with its source',\n   DETAIL=format('group=%s local=%s source=%s expected=%s received=%s',p_group,p_local,p_source,expected,source->'schema');\n END IF;\n RETURN partdist.prepare_replay_schema(p_local);\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.verify_local_replica_schema(oid,bigint,integer) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.replica_schema_readiness(p_operation uuid)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE op partdist.shardpg_onboarding_operation%ROWTYPE; expected jsonb; actual jsonb; status jsonb;\n shard record; voter integer; local_id oid; raw text; owner integer;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper) OR NOT citus_is_coordinator()\n    OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='table replica schema verification requires the coordinator';\n END IF;\n SELECT * INTO STRICT op FROM partdist.shardpg_onboarding_operation WHERE operation_id=p_operation;\n expected:=partdist.replica_schema_signature(op.table_oid);\n FOR shard IN SELECT shard_id FROM partdist.shardpg_onboarding_shard WHERE operation_id=p_operation ORDER BY shard_id LOOP\n  SELECT primary_node INTO STRICT owner FROM partdist.partition_map WHERE partition_id=shard.shard_id::oid;\n  status:=partdist.node_exec(owner,format('SELECT partdist.pg_raft_membership_status(%s)::text',shard.shard_id))::jsonb;\n  IF status->>'role' IS DISTINCT FROM 'leader' OR status->>'phase' IS DISTINCT FROM 'stable'\n     OR status->'learners'<>'[]'::jsonb OR jsonb_array_length(status->'committed_voters')<>op.requested_replicas+1 THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica schema verification requires stable final members and current primary routing';\n  END IF;\n  FOR voter IN SELECT value::integer FROM jsonb_array_elements_text(status->'committed_voters') LOOP\n   local_id:=partdist.node_exec(voter,format('SELECT local_oid::text FROM partdist.shard_identity WHERE global_shard_id=%s',shard.shard_id))::oid;\n   actual:=partdist.node_exec(voter,format('SELECT partdist.replica_schema_signature(%s::oid)::text',local_id))::jsonb;\n   IF actual IS DISTINCT FROM expected THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica heap layout, index order or binary compatibility differs',\n     DETAIL=format('shard=%s node=%s expected=%s actual=%s',shard.shard_id,voter,expected,actual),\n     HINT='Keep the existing replicas. Inspect column layouts, index ordinals, collations and server versions before resuming; do not replace other shards on the target worker.';\n   END IF;\n   raw:=partdist.node_exec(voter,format('SELECT partdist.prepare_replay_schema(%s::oid)::text',local_id));\n   IF raw IS DISTINCT FROM 'true' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica tuple-layout persistence is not confirmed',\n     DETAIL=format('shard=%s node=%s operation=%s',shard.shard_id,voter,p_operation),HINT='Retry the unchanged operation after storage and connectivity recover.';\n   END IF;\n   -- VACU requires the shared shard-XID universe, not a source PostgreSQL\n   -- cluster's native CLOG. Existing native-XID rows cannot be relabelled.\n   raw:=partdist.node_exec(voter,format('SELECT partdist.shard_mvcc_status(%s::oid)',local_id));\n   IF raw IS NULL OR raw NOT LIKE '%evidence=yes%' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica lacks the VACU shard-XID visibility evidence',\n     DETAIL=format('shard=%s node=%s observation=%s',shard.shard_id,voter,raw),\n     HINT='Register the empty source through shard_mvcc_register and replicate its committed SHARD_MVCC record before activation. Never relabel existing native-XID business rows.';\n   END IF;\n  END LOOP;\n END LOOP;\n RETURN true;\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.replica_schema_readiness(uuid) FROM PUBLIC;\n",
+      "args": [],
+      "at": 1793737946.893879,
+      "result": null,
+      "seconds": 0.9784998893737793
+    },
+    {
+      "node": 49,
+      "sql": "SET citus.enable_ddl_propagation=off;-- Binary-compatible heap/btree subset. Unsupported types/access methods are\n-- diagnosed before admission; equal file counts or equal SQL row counts are\n-- not proofs that raw heap/index bytes can be interpreted on another node.\nCREATE OR REPLACE FUNCTION partdist.prepare_replay_schema(oid) RETURNS boolean\nAS '$libdir/pg_partdist','pg_partdist_prepare_replay_schema' LANGUAGE C STRICT VOLATILE;\nREVOKE ALL ON FUNCTION partdist.prepare_replay_schema(oid) FROM PUBLIC;\nCREATE OR REPLACE FUNCTION partdist.replay_schema_ready(oid) RETURNS boolean\nAS '$libdir/pg_partdist','pg_partdist_replay_schema_ready' LANGUAGE C STRICT VOLATILE;\nREVOKE ALL ON FUNCTION partdist.replay_schema_ready(oid) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.replica_schema_signature(p_rel oid)\nRETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist\nSET citus.override_table_visibility=false AS $fn$\nDECLARE columns jsonb; indexes jsonb; unsupported text;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper) THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='replica binary schema inspection requires superuser';\n END IF;\n IF NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_am a ON a.oid=c.relam WHERE c.oid=p_rel\n   AND c.relkind='r' AND c.relpersistence='p' AND a.amname='heap' AND NOT c.relrowsecurity AND NOT c.relforcerowsecurity)\n   OR EXISTS(SELECT 1 FROM pg_inherits WHERE inhrelid=p_rel OR inhparent=p_rel)\n   OR EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=p_rel AND contype='f') THEN\n  RAISE EXCEPTION USING ERRCODE='0A000',MESSAGE='physical replica requires a permanent heap without inheritance, row policies or foreign keys';\n END IF;\n SELECT string_agg(attname,', ' ORDER BY attnum) INTO unsupported FROM pg_attribute\n WHERE attrelid=p_rel AND attnum>0 AND (attisdropped OR atthasmissing OR attgenerated<>'' OR attidentity<>'' OR\n  atttypid<>ALL(ARRAY['bool'::regtype,'int2'::regtype,'int4'::regtype,'int8'::regtype,'float4'::regtype,'float8'::regtype,\n    'text'::regtype,'varchar'::regtype,'bpchar'::regtype,'bytea'::regtype,'numeric'::regtype,'date'::regtype,\n    'time'::regtype,'timetz'::regtype,'timestamp'::regtype,'timestamptz'::regtype,'interval'::regtype,\n    'uuid'::regtype,'json'::regtype,'jsonb'::regtype,'inet'::regtype,'cidr'::regtype,'macaddr'::regtype,\n    'macaddr8'::regtype,'bit'::regtype,'varbit'::regtype,'money'::regtype]::oid[])\n  OR attcollation>=16384);\n IF unsupported IS NOT NULL THEN\n  RAISE EXCEPTION USING ERRCODE='0A000',MESSAGE='physical replica has unsupported column layout or catalog-dependent values',\n   DETAIL='columns='||unsupported,HINT='Inspect types, collations, dropped/missing columns and generated/identity values. This protocol currently supports the listed built-in scalar types; it does not copy catalog OIDs between nodes.';\n END IF;\n IF EXISTS(SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_am a ON a.oid=c.relam\n  WHERE i.indrelid=p_rel AND (a.amname<>'btree' OR i.indexprs IS NOT NULL OR i.indpred IS NOT NULL OR\n    NOT i.indisvalid OR NOT i.indisready OR NOT i.indislive OR i.indisexclusion OR\n    EXISTS(SELECT 1 FROM unnest(i.indclass::oid[]) x(v) WHERE v>=16384) OR\n    EXISTS(SELECT 1 FROM unnest(i.indcollation::oid[]) x(v) WHERE v>=16384))) THEN\n  RAISE EXCEPTION USING ERRCODE='0A000',MESSAGE='physical replica index is not a supported ready plain btree',\n   HINT='Expression, partial, extension-defined and non-btree indexes need their own physical compatibility and replay validation.';\n END IF;\n SELECT jsonb_agg(jsonb_build_array(a.attnum,a.attname,a.atttypid::bigint,a.atttypmod,a.attlen,\n  a.attbyval,a.attalign,a.attstorage,a.attcompression,a.attnotnull,a.attcollation::bigint,\n  coalesce(c.collversion,''),coalesce(pg_collation_actual_version(c.oid),''),\n  coalesce(pg_get_expr(d.adbin,d.adrelid),'')) ORDER BY a.attnum) INTO columns\n FROM pg_attribute a LEFT JOIN pg_collation c ON c.oid=a.attcollation\n LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum WHERE a.attrelid=p_rel AND a.attnum>0;\n -- fileset ordinals currently enumerate indexes by relation OID. Compare\n -- that exact order, not just a set of definitions. A mismatch is recoverable\n -- by preparing a matching schema, never by swapping physical files blindly.\n SELECT coalesce(jsonb_agg(jsonb_build_array(i.indnatts,i.indnkeyatts,i.indisunique,i.indnullsnotdistinct,\n  i.indisprimary,i.indimmediate,i.indkey::text,i.indcollation::text,i.indclass::text,i.indoption::text,\n  a.amname,coalesce(c.reloptions,'{}'::text[])) ORDER BY i.indexrelid),'[]'::jsonb) INTO indexes\n FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_am a ON a.oid=c.relam WHERE i.indrelid=p_rel;\n RETURN jsonb_build_object('format',1,'server',current_setting('server_version_num'),\n  'block_size',current_setting('block_size'),'encoding',current_setting('server_encoding'),\n  'database_locale',(SELECT jsonb_build_array(datlocprovider,datcollate,datctype,daticulocale,\n    coalesce(datcollversion,''),coalesce(pg_database_collation_actual_version(oid),''))\n    FROM pg_database WHERE datname=current_database()),\n  'columns',columns,'indexes',indexes,'toast',(SELECT reltoastrelid<>0 FROM pg_class WHERE oid=p_rel));\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.replica_schema_signature(oid) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.replica_schema_source(p_group bigint)\nRETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE loc oid;\nBEGIN\n SELECT local_oid INTO STRICT loc FROM partdist.shard_identity WHERE global_shard_id=p_group;\n RETURN jsonb_build_object('identity',partdist.pg_raft_node_identity_status(),'group',p_group,\n  'schema',partdist.replica_schema_signature(loc));\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.replica_schema_source(bigint) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.verify_local_replica_schema(p_local oid,p_group bigint,p_source integer)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE source jsonb; registered jsonb; expected jsonb;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper) OR NOT EXISTS(\n  SELECT 1 FROM partdist.shard_identity WHERE local_oid=p_local AND global_shard_id=p_group) THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='replica schema check requires the registered shard and superuser';\n END IF;\n registered:=partdist.pg_raft_registered_node_identity(p_source);\n IF registered->>'state' IS DISTINCT FROM 'active' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica schema source has no active committed identity';\n END IF;\n source:=partdist.addr_exec(registered->>'hostname',(registered->>'port')::integer,\n  format('SELECT partdist.replica_schema_source(%s)::text',p_group))::jsonb;\n IF source->'identity'->>'state' IS DISTINCT FROM 'active'\n    OR source->'identity'->>'node_id' IS DISTINCT FROM p_source::text\n    OR source->'identity'->>'cluster_uuid' IS DISTINCT FROM registered->>'cluster_uuid'\n    OR source->'identity'->>'system_identifier' IS DISTINCT FROM registered->>'system_identifier'\n    OR source->'identity'->>'incarnation' IS DISTINCT FROM registered->>'incarnation'\n    OR source->>'group' IS DISTINCT FROM p_group::text THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica schema source identity changed';\n END IF;\n expected:=partdist.replica_schema_signature(p_local);\n IF expected IS DISTINCT FROM source->'schema' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica heap or index layout is not binary-compatible with its source',\n   DETAIL=format('group=%s local=%s source=%s expected=%s received=%s',p_group,p_local,p_source,expected,source->'schema');\n END IF;\n RETURN partdist.prepare_replay_schema(p_local);\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.verify_local_replica_schema(oid,bigint,integer) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.replica_schema_readiness(p_operation uuid)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE op partdist.shardpg_onboarding_operation%ROWTYPE; expected jsonb; actual jsonb; status jsonb;\n shard record; voter integer; local_id oid; raw text; owner integer;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper) OR NOT citus_is_coordinator()\n    OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='table replica schema verification requires the coordinator';\n END IF;\n SELECT * INTO STRICT op FROM partdist.shardpg_onboarding_operation WHERE operation_id=p_operation;\n expected:=partdist.replica_schema_signature(op.table_oid);\n FOR shard IN SELECT shard_id FROM partdist.shardpg_onboarding_shard WHERE operation_id=p_operation ORDER BY shard_id LOOP\n  SELECT primary_node INTO STRICT owner FROM partdist.partition_map WHERE partition_id=shard.shard_id::oid;\n  status:=partdist.node_exec(owner,format('SELECT partdist.pg_raft_membership_status(%s)::text',shard.shard_id))::jsonb;\n  IF status->>'role' IS DISTINCT FROM 'leader' OR status->>'phase' IS DISTINCT FROM 'stable'\n     OR status->'learners'<>'[]'::jsonb OR jsonb_array_length(status->'committed_voters')<>op.requested_replicas+1 THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica schema verification requires stable final members and current primary routing';\n  END IF;\n  FOR voter IN SELECT value::integer FROM jsonb_array_elements_text(status->'committed_voters') LOOP\n   local_id:=partdist.node_exec(voter,format('SELECT local_oid::text FROM partdist.shard_identity WHERE global_shard_id=%s',shard.shard_id))::oid;\n   actual:=partdist.node_exec(voter,format('SELECT partdist.replica_schema_signature(%s::oid)::text',local_id))::jsonb;\n   IF actual IS DISTINCT FROM expected THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica heap layout, index order or binary compatibility differs',\n     DETAIL=format('shard=%s node=%s expected=%s actual=%s',shard.shard_id,voter,expected,actual),\n     HINT='Keep the existing replicas. Inspect column layouts, index ordinals, collations and server versions before resuming; do not replace other shards on the target worker.';\n   END IF;\n   raw:=partdist.node_exec(voter,format('SELECT partdist.prepare_replay_schema(%s::oid)::text',local_id));\n   IF raw IS DISTINCT FROM 'true' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica tuple-layout persistence is not confirmed',\n     DETAIL=format('shard=%s node=%s operation=%s',shard.shard_id,voter,p_operation),HINT='Retry the unchanged operation after storage and connectivity recover.';\n   END IF;\n   -- VACU requires the shared shard-XID universe, not a source PostgreSQL\n   -- cluster's native CLOG. Existing native-XID rows cannot be relabelled.\n   raw:=partdist.node_exec(voter,format('SELECT partdist.shard_mvcc_status(%s::oid)',local_id));\n   IF raw IS NULL OR raw NOT LIKE '%evidence=yes%' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica lacks the VACU shard-XID visibility evidence',\n     DETAIL=format('shard=%s node=%s observation=%s',shard.shard_id,voter,raw),\n     HINT='Register the empty source through shard_mvcc_register and replicate its committed SHARD_MVCC record before activation. Never relabel existing native-XID business rows.';\n   END IF;\n  END LOOP;\n END LOOP;\n RETURN true;\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.replica_schema_readiness(uuid) FROM PUBLIC;\n",
+      "args": [],
+      "at": 1793737947.8815532,
+      "result": null,
+      "seconds": 0.5788462162017822
+    },
+    {
+      "node": 1,
+      "sql": "SELECT conrelid,conname,convalidated,pg_get_expr(conbin,conrelid) FROM pg_constraint WHERE conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence') ORDER BY 1,2",
+      "args": [],
+      "at": 1793737948.4616942,
+      "result": [
+        [
+          19863,
+          "shardpg_onboarding_write_fence",
+          false,
+          "false"
+        ],
+        [
+          19880,
+          "shardpg_onboarding_write_fence",
+          false,
+          "false"
+        ]
+      ],
+      "seconds": 0.21318459510803223
+    },
+    {
+      "node": 2,
+      "sql": "SELECT conrelid,conname,convalidated,pg_get_expr(conbin,conrelid) FROM pg_constraint WHERE conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence') ORDER BY 1,2",
+      "args": [],
+      "at": 1793737948.677713,
+      "result": [
+        [
+          18038,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          18046,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          18060,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          18068,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ]
+      ],
+      "seconds": 0.7219736576080322
+    },
+    {
+      "node": 3,
+      "sql": "SELECT conrelid,conname,convalidated,pg_get_expr(conbin,conrelid) FROM pg_constraint WHERE conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence') ORDER BY 1,2",
+      "args": [],
+      "at": 1793737949.4033825,
+      "result": [
+        [
+          26215,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          26223,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          26233,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          26241,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          26300,
+          "shardpg_learner_write_fence",
+          false,
+          "false"
+        ],
+        [
+          26300,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ]
+      ],
+      "seconds": 0.7706494331359863
+    },
+    {
+      "node": 49,
+      "sql": "SELECT conrelid,conname,convalidated,pg_get_expr(conbin,conrelid) FROM pg_constraint WHERE conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence') ORDER BY 1,2",
+      "args": [],
+      "at": 1793737950.17589,
+      "result": [
+        [
+          18114,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          18123,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          18138,
+          "shardpg_learner_write_fence",
+          false,
+          "false"
+        ],
+        [
+          18138,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          18187,
+          "shardpg_learner_write_fence",
+          false,
+          "false"
+        ],
+        [
+          18187,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ]
+      ],
+      "seconds": 0.7828376293182373
+    },
+    {
+      "node": 3,
+      "sql": "SELECT global_shard_id,local_oid FROM partdist.shard_identity WHERE global_shard_id IN (102012,102013) ORDER BY 1",
+      "args": [],
+      "at": 1793737950.9674401,
+      "result": [
+        [
+          102012,
+          26300
+        ],
+        [
+          102013,
+          26233
+        ]
+      ],
+      "seconds": 0.41076207160949707
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.replica_schema_signature(%s::oid),partdist.shard_mvcc_status(%s::oid)",
+      "args": [
+        26300,
+        26300
+      ],
+      "at": 1793737951.383113,
+      "result": [
+        [
+          {
+            "toast": true,
+            "format": 1,
+            "server": "160014",
+            "columns": [
+              [
+                1,
+                "id",
+                20,
+                -1,
+                8,
+                true,
+                "d",
+                "p",
+                "",
+                true,
+                0,
+                "",
+                "",
+                ""
+              ],
+              [
+                2,
+                "payload",
+                25,
+                -1,
+                -1,
+                false,
+                "i",
+                "x",
+                "",
+                false,
+                100,
+                "",
+                "",
+                ""
+              ]
+            ],
+            "indexes": [
+              [
+                1,
+                1,
+                true,
+                false,
+                true,
+                true,
+                "1",
+                "0",
+                "3124",
+                "0",
+                "btree",
+                []
+              ]
+            ],
+            "encoding": "UTF8",
+            "block_size": "8192",
+            "database_locale": [
+              "c",
+              "C",
+              "C",
+              null,
+              "",
+              ""
+            ]
+          },
+          "registered=yes evidence=yes replica=yes"
+        ]
+      ],
+      "seconds": 1.313647747039795
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.replica_schema_signature(%s::oid),partdist.shard_mvcc_status(%s::oid)",
+      "args": [
+        26233,
+        26233
+      ],
+      "at": 1793737952.709124,
+      "result": [
+        [
+          {
+            "toast": true,
+            "format": 1,
+            "server": "160014",
+            "columns": [
+              [
+                1,
+                "id",
+                20,
+                -1,
+                8,
+                true,
+                "d",
+                "p",
+                "",
+                true,
+                0,
+                "",
+                "",
+                ""
+              ],
+              [
+                2,
+                "payload",
+                25,
+                -1,
+                -1,
+                false,
+                "i",
+                "x",
+                "",
+                false,
+                100,
+                "",
+                "",
+                ""
+              ]
+            ],
+            "indexes": [
+              [
+                1,
+                1,
+                true,
+                false,
+                true,
+                true,
+                "1",
+                "0",
+                "3124",
+                "0",
+                "btree",
+                []
+              ]
+            ],
+            "encoding": "UTF8",
+            "block_size": "8192",
+            "database_locale": [
+              "c",
+              "C",
+              "C",
+              null,
+              "",
+              ""
+            ]
+          },
+          "registered=yes evidence=yes replica=yes"
+        ]
+      ],
+      "seconds": 0.7743415832519531
+    },
+    {
+      "node": 49,
+      "sql": "SELECT global_shard_id,local_oid FROM partdist.shard_identity WHERE global_shard_id IN (102012,102013) ORDER BY 1",
+      "args": [],
+      "at": 1793737953.4854598,
+      "result": [
+        [
+          102012,
+          18138
+        ],
+        [
+          102013,
+          18187
+        ]
+      ],
+      "seconds": 1.2330315113067627
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.replica_schema_signature(%s::oid),partdist.shard_mvcc_status(%s::oid)",
+      "args": [
+        18138,
+        18138
+      ],
+      "at": 1793737954.7214928,
+      "result": [
+        [
+          {
+            "toast": true,
+            "format": 1,
+            "server": "160014",
+            "columns": [
+              [
+                1,
+                "id",
+                20,
+                -1,
+                8,
+                true,
+                "d",
+                "p",
+                "",
+                true,
+                0,
+                "",
+                "",
+                ""
+              ],
+              [
+                2,
+                "payload",
+                25,
+                -1,
+                -1,
+                false,
+                "i",
+                "x",
+                "",
+                false,
+                100,
+                "",
+                "",
+                ""
+              ]
+            ],
+            "indexes": [
+              [
+                1,
+                1,
+                true,
+                false,
+                true,
+                true,
+                "1",
+                "0",
+                "3124",
+                "0",
+                "btree",
+                []
+              ]
+            ],
+            "encoding": "UTF8",
+            "block_size": "8192",
+            "database_locale": [
+              "c",
+              "C",
+              "C",
+              null,
+              "",
+              ""
+            ]
+          },
+          "registered=yes evidence=yes replica=no"
+        ]
+      ],
+      "seconds": 1.2018606662750244
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.replica_schema_signature(%s::oid),partdist.shard_mvcc_status(%s::oid)",
+      "args": [
+        18187,
+        18187
+      ],
+      "at": 1793737955.927424,
+      "result": [
+        [
+          {
+            "toast": true,
+            "format": 1,
+            "server": "160014",
+            "columns": [
+              [
+                1,
+                "id",
+                20,
+                -1,
+                8,
+                true,
+                "d",
+                "p",
+                "",
+                true,
+                0,
+                "",
+                "",
+                ""
+              ],
+              [
+                2,
+                "payload",
+                25,
+                -1,
+                -1,
+                false,
+                "i",
+                "x",
+                "",
+                false,
+                100,
+                "",
+                "",
+                ""
+              ]
+            ],
+            "indexes": [
+              [
+                1,
+                1,
+                true,
+                false,
+                true,
+                true,
+                "1",
+                "0",
+                "3124",
+                "0",
+                "btree",
+                []
+              ]
+            ],
+            "encoding": "UTF8",
+            "block_size": "8192",
+            "database_locale": [
+              "c",
+              "C",
+              "C",
+              null,
+              "",
+              ""
+            ]
+          },
+          "registered=yes evidence=yes replica=no"
+        ]
+      ],
+      "seconds": 1.2429332733154297
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.replica_schema_readiness(operation_id) FROM partdist.shardpg_onboarding_operation WHERE table_oid='public.r29_witness_probe'::regclass",
+      "args": [],
+      "at": 1793737957.3941696,
+      "result": [
+        [
+          true
+        ]
+      ],
+      "seconds": 27.042433738708496
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.sync_replica_route(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793737984.4440432,
+      "result": [
+        [
+          "replica_route_verified",
+          {
+            "route": {
+              "config_term": 37,
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "config_index": 198,
+              "partition_id": 102012,
+              "primary_node": 49,
+              "primary_term": 58,
+              "secondary_nodes": [
+                3
+              ],
+              "config_generation": 102013
+            },
+            "control_index": 512,
+            "operation_key": "replica-config:102012:8d156d398681e8e133c48f6bf0f267ee",
+            "source_cleanup_allowed": false
+          }
+        ]
+      ],
+      "seconds": 42.466737270355225
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.sync_replica_route(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793738026.927405,
+      "result": [
+        [
+          "replica_route_verified",
+          {
+            "route": {
+              "config_term": 42,
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "config_index": 106,
+              "partition_id": 102013,
+              "primary_node": 49,
+              "primary_term": 65,
+              "secondary_nodes": [
+                3
+              ],
+              "config_generation": 102014
+            },
+            "control_index": 513,
+            "operation_key": "replica-config:102013:76b0cc24d1885d135dd159645ef7b851",
+            "source_cleanup_allowed": false
+          }
+        ]
+      ],
+      "seconds": 59.77026700973511
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_readiness('public.r29_witness_probe'::regclass)",
+      "args": [],
+      "at": 1793738086.891504,
+      "result": [
+        [
+          {
+            "state": "table_replicas_verified",
+            "table": "public.r29_witness_probe",
+            "shards": [
+              {
+                "proof": {
+                  "role": "leader",
+                  "phase": "stable",
+                  "state": "voting_replicas_verified",
+                  "source": "durable_config_journal",
+                  "group_id": 102012,
+                  "learners": [],
+                  "generation": 102013,
+                  "local_node": 49,
+                  "config_term": 37,
+                  "leader_node": 49,
+                  "local_voter": true,
+                  "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                  "config_index": 198,
+                  "current_term": 58,
+                  "last_applied": 276,
+                  "physical_plsn": 205,
+                  "last_log_index": 276,
+                  "committed_voters": [
+                    3,
+                    49
+                  ],
+                  "effective_learners": [],
+                  "committed_new_voters": [],
+                  "effective_new_voters": [],
+                  "effective_old_voters": [
+                    3,
+                    49
+                  ],
+                  "journal_commit_index": 276,
+                  "verified_commit_index": 276,
+                  "source_cleanup_allowed": false,
+                  "target_progress_available": false,
+                  "configuration_snapshot_kind": "retained_prefix_checkpoint",
+                  "configuration_snapshot_term": 37,
+                  "membership_change_supported": false,
+                  "configuration_snapshot_index": 198
+                },
+                "route": {
+                  "primary_node": 49,
+                  "primary_term": 58,
+                  "secondary_nodes": [
+                    3
+                  ],
+                  "replica_generation": 102013,
+                  "replica_config_term": 37,
+                  "replica_config_index": 198,
+                  "replica_primary_term": 58
+                },
+                "group_id": 102012
+              },
+              {
+                "proof": {
+                  "role": "leader",
+                  "phase": "stable",
+                  "state": "voting_replicas_verified",
+                  "source": "durable_config_journal",
+                  "group_id": 102013,
+                  "learners": [],
+                  "generation": 102014,
+                  "local_node": 49,
+                  "config_term": 42,
+                  "leader_node": 49,
+                  "local_voter": true,
+                  "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                  "config_index": 106,
+                  "current_term": 65,
+                  "last_applied": 559,
+                  "physical_plsn": 352,
+                  "last_log_index": 559,
+                  "committed_voters": [
+                    3,
+                    49
+                  ],
+                  "effective_learners": [],
+                  "committed_new_voters": [],
+                  "effective_new_voters": [],
+                  "effective_old_voters": [
+                    3,
+                    49
+                  ],
+                  "journal_commit_index": 559,
+                  "verified_commit_index": 559,
+                  "source_cleanup_allowed": false,
+                  "target_progress_available": false,
+                  "configuration_snapshot_kind": "retained_prefix_checkpoint",
+                  "configuration_snapshot_term": 42,
+                  "membership_change_supported": false,
+                  "configuration_snapshot_index": 106
+                },
+                "route": {
+                  "primary_node": 49,
+                  "primary_term": 65,
+                  "secondary_nodes": [
+                    3
+                  ],
+                  "replica_generation": 102014,
+                  "replica_config_term": 42,
+                  "replica_config_index": 106,
+                  "replica_primary_term": 65
+                },
+                "group_id": 102013
+              }
+            ],
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+            "requested_followers": 1,
+            "write_fence_removed": false,
+            "source_cleanup_allowed": false
+          }
+        ]
+      ],
+      "seconds": 86.76071262359619
+    },
+    {
+      "node": 1,
+      "sql": "SELECT conrelid,conname,convalidated,pg_get_expr(conbin,conrelid) FROM pg_constraint WHERE conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence') ORDER BY 1,2",
+      "args": [],
+      "at": 1793738173.7323487,
+      "result": [
+        [
+          19863,
+          "shardpg_onboarding_write_fence",
+          false,
+          "false"
+        ],
+        [
+          19880,
+          "shardpg_onboarding_write_fence",
+          false,
+          "false"
+        ]
+      ],
+      "seconds": 0.7292964458465576
+    },
+    {
+      "node": 2,
+      "sql": "SELECT conrelid,conname,convalidated,pg_get_expr(conbin,conrelid) FROM pg_constraint WHERE conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence') ORDER BY 1,2",
+      "args": [],
+      "at": 1793738174.6406186,
+      "result": [
+        [
+          18038,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          18046,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          18060,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          18068,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ]
+      ],
+      "seconds": 0.297147274017334
+    },
+    {
+      "node": 3,
+      "sql": "SELECT conrelid,conname,convalidated,pg_get_expr(conbin,conrelid) FROM pg_constraint WHERE conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence') ORDER BY 1,2",
+      "args": [],
+      "at": 1793738174.950363,
+      "result": [
+        [
+          26215,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          26223,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          26233,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          26241,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          26300,
+          "shardpg_learner_write_fence",
+          false,
+          "false"
+        ],
+        [
+          26300,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ]
+      ],
+      "seconds": 0.9393801689147949
+    },
+    {
+      "node": 49,
+      "sql": "SELECT conrelid,conname,convalidated,pg_get_expr(conbin,conrelid) FROM pg_constraint WHERE conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence') ORDER BY 1,2",
+      "args": [],
+      "at": 1793738175.9128587,
+      "result": [
+        [
+          18114,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          18123,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          18138,
+          "shardpg_learner_write_fence",
+          false,
+          "false"
+        ],
+        [
+          18138,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          18187,
+          "shardpg_learner_write_fence",
+          false,
+          "false"
+        ],
+        [
+          18187,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ]
+      ],
+      "seconds": 1.0630125999450684
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793738177.130098,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.29173731803894043
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793738177.4498124,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.5201175212860107
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793738177.9821556,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.4029273986816406
+    },
+    {
+      "node": 49,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793738178.391255,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.529393196105957
+    }
+  ],
+  "compatibility_fix": "PG16 database locale from pg_database, not removed lc_collate/lc_ctype GUCs",
+  "fences_before": {
+    "1": [
+      [
+        19863,
+        "shardpg_onboarding_write_fence",
+        false,
+        "false"
+      ],
+      [
+        19880,
+        "shardpg_onboarding_write_fence",
+        false,
+        "false"
+      ]
+    ],
+    "2": [
+      [
+        18038,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        18046,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        18060,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        18068,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ]
+    ],
+    "3": [
+      [
+        26215,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        26223,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        26233,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        26241,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        26300,
+        "shardpg_learner_write_fence",
+        false,
+        "false"
+      ],
+      [
+        26300,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ]
+    ],
+    "49": [
+      [
+        18114,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        18123,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        18138,
+        "shardpg_learner_write_fence",
+        false,
+        "false"
+      ],
+      [
+        18138,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        18187,
+        "shardpg_learner_write_fence",
+        false,
+        "false"
+      ],
+      [
+        18187,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ]
+    ]
+  },
+  "schema_signatures": {
+    "3:102012": [
+      [
+        {
+          "toast": true,
+          "format": 1,
+          "server": "160014",
+          "columns": [
+            [
+              1,
+              "id",
+              20,
+              -1,
+              8,
+              true,
+              "d",
+              "p",
+              "",
+              true,
+              0,
+              "",
+              "",
+              ""
+            ],
+            [
+              2,
+              "payload",
+              25,
+              -1,
+              -1,
+              false,
+              "i",
+              "x",
+              "",
+              false,
+              100,
+              "",
+              "",
+              ""
+            ]
+          ],
+          "indexes": [
+            [
+              1,
+              1,
+              true,
+              false,
+              true,
+              true,
+              "1",
+              "0",
+              "3124",
+              "0",
+              "btree",
+              []
+            ]
+          ],
+          "encoding": "UTF8",
+          "block_size": "8192",
+          "database_locale": [
+            "c",
+            "C",
+            "C",
+            null,
+            "",
+            ""
+          ]
+        },
+        "registered=yes evidence=yes replica=yes"
+      ]
+    ],
+    "3:102013": [
+      [
+        {
+          "toast": true,
+          "format": 1,
+          "server": "160014",
+          "columns": [
+            [
+              1,
+              "id",
+              20,
+              -1,
+              8,
+              true,
+              "d",
+              "p",
+              "",
+              true,
+              0,
+              "",
+              "",
+              ""
+            ],
+            [
+              2,
+              "payload",
+              25,
+              -1,
+              -1,
+              false,
+              "i",
+              "x",
+              "",
+              false,
+              100,
+              "",
+              "",
+              ""
+            ]
+          ],
+          "indexes": [
+            [
+              1,
+              1,
+              true,
+              false,
+              true,
+              true,
+              "1",
+              "0",
+              "3124",
+              "0",
+              "btree",
+              []
+            ]
+          ],
+          "encoding": "UTF8",
+          "block_size": "8192",
+          "database_locale": [
+            "c",
+            "C",
+            "C",
+            null,
+            "",
+            ""
+          ]
+        },
+        "registered=yes evidence=yes replica=yes"
+      ]
+    ],
+    "49:102012": [
+      [
+        {
+          "toast": true,
+          "format": 1,
+          "server": "160014",
+          "columns": [
+            [
+              1,
+              "id",
+              20,
+              -1,
+              8,
+              true,
+              "d",
+              "p",
+              "",
+              true,
+              0,
+              "",
+              "",
+              ""
+            ],
+            [
+              2,
+              "payload",
+              25,
+              -1,
+              -1,
+              false,
+              "i",
+              "x",
+              "",
+              false,
+              100,
+              "",
+              "",
+              ""
+            ]
+          ],
+          "indexes": [
+            [
+              1,
+              1,
+              true,
+              false,
+              true,
+              true,
+              "1",
+              "0",
+              "3124",
+              "0",
+              "btree",
+              []
+            ]
+          ],
+          "encoding": "UTF8",
+          "block_size": "8192",
+          "database_locale": [
+            "c",
+            "C",
+            "C",
+            null,
+            "",
+            ""
+          ]
+        },
+        "registered=yes evidence=yes replica=no"
+      ]
+    ],
+    "49:102013": [
+      [
+        {
+          "toast": true,
+          "format": 1,
+          "server": "160014",
+          "columns": [
+            [
+              1,
+              "id",
+              20,
+              -1,
+              8,
+              true,
+              "d",
+              "p",
+              "",
+              true,
+              0,
+              "",
+              "",
+              ""
+            ],
+            [
+              2,
+              "payload",
+              25,
+              -1,
+              -1,
+              false,
+              "i",
+              "x",
+              "",
+              false,
+              100,
+              "",
+              "",
+              ""
+            ]
+          ],
+          "indexes": [
+            [
+              1,
+              1,
+              true,
+              false,
+              true,
+              true,
+              "1",
+              "0",
+              "3124",
+              "0",
+              "btree",
+              []
+            ]
+          ],
+          "encoding": "UTF8",
+          "block_size": "8192",
+          "database_locale": [
+            "c",
+            "C",
+            "C",
+            null,
+            "",
+            ""
+          ]
+        },
+        "registered=yes evidence=yes replica=no"
+      ]
+    ]
+  },
+  "schema_readiness": true,
+  "routes": {
+    "102012": [
+      [
+        "replica_route_verified",
+        {
+          "route": {
+            "config_term": 37,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 198,
+            "partition_id": 102012,
+            "primary_node": 49,
+            "primary_term": 58,
+            "secondary_nodes": [
+              3
+            ],
+            "config_generation": 102013
+          },
+          "control_index": 512,
+          "operation_key": "replica-config:102012:8d156d398681e8e133c48f6bf0f267ee",
+          "source_cleanup_allowed": false
+        }
+      ]
+    ],
+    "102013": [
+      [
+        "replica_route_verified",
+        {
+          "route": {
+            "config_term": 42,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 106,
+            "partition_id": 102013,
+            "primary_node": 49,
+            "primary_term": 65,
+            "secondary_nodes": [
+              3
+            ],
+            "config_generation": 102014
+          },
+          "control_index": 513,
+          "operation_key": "replica-config:102013:76b0cc24d1885d135dd159645ef7b851",
+          "source_cleanup_allowed": false
+        }
+      ]
+    ]
+  },
+  "proof": {
+    "state": "table_replicas_verified",
+    "table": "public.r29_witness_probe",
+    "shards": [
+      {
+        "proof": {
+          "role": "leader",
+          "phase": "stable",
+          "state": "voting_replicas_verified",
+          "source": "durable_config_journal",
+          "group_id": 102012,
+          "learners": [],
+          "generation": 102013,
+          "local_node": 49,
+          "config_term": 37,
+          "leader_node": 49,
+          "local_voter": true,
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "config_index": 198,
+          "current_term": 58,
+          "last_applied": 276,
+          "physical_plsn": 205,
+          "last_log_index": 276,
+          "committed_voters": [
+            3,
+            49
+          ],
+          "effective_learners": [],
+          "committed_new_voters": [],
+          "effective_new_voters": [],
+          "effective_old_voters": [
+            3,
+            49
+          ],
+          "journal_commit_index": 276,
+          "verified_commit_index": 276,
+          "source_cleanup_allowed": false,
+          "target_progress_available": false,
+          "configuration_snapshot_kind": "retained_prefix_checkpoint",
+          "configuration_snapshot_term": 37,
+          "membership_change_supported": false,
+          "configuration_snapshot_index": 198
+        },
+        "route": {
+          "primary_node": 49,
+          "primary_term": 58,
+          "secondary_nodes": [
+            3
+          ],
+          "replica_generation": 102013,
+          "replica_config_term": 37,
+          "replica_config_index": 198,
+          "replica_primary_term": 58
+        },
+        "group_id": 102012
+      },
+      {
+        "proof": {
+          "role": "leader",
+          "phase": "stable",
+          "state": "voting_replicas_verified",
+          "source": "durable_config_journal",
+          "group_id": 102013,
+          "learners": [],
+          "generation": 102014,
+          "local_node": 49,
+          "config_term": 42,
+          "leader_node": 49,
+          "local_voter": true,
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "config_index": 106,
+          "current_term": 65,
+          "last_applied": 559,
+          "physical_plsn": 352,
+          "last_log_index": 559,
+          "committed_voters": [
+            3,
+            49
+          ],
+          "effective_learners": [],
+          "committed_new_voters": [],
+          "effective_new_voters": [],
+          "effective_old_voters": [
+            3,
+            49
+          ],
+          "journal_commit_index": 559,
+          "verified_commit_index": 559,
+          "source_cleanup_allowed": false,
+          "target_progress_available": false,
+          "configuration_snapshot_kind": "retained_prefix_checkpoint",
+          "configuration_snapshot_term": 42,
+          "membership_change_supported": false,
+          "configuration_snapshot_index": 106
+        },
+        "route": {
+          "primary_node": 49,
+          "primary_term": 65,
+          "secondary_nodes": [
+            3
+          ],
+          "replica_generation": 102014,
+          "replica_config_term": 42,
+          "replica_config_index": 106,
+          "replica_primary_term": 65
+        },
+        "group_id": 102013
+      }
+    ],
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+    "requested_followers": 1,
+    "write_fence_removed": false,
+    "source_cleanup_allowed": false
+  },
+  "fences_after": {
+    "1": [
+      [
+        19863,
+        "shardpg_onboarding_write_fence",
+        false,
+        "false"
+      ],
+      [
+        19880,
+        "shardpg_onboarding_write_fence",
+        false,
+        "false"
+      ]
+    ],
+    "2": [
+      [
+        18038,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        18046,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        18060,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        18068,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ]
+    ],
+    "3": [
+      [
+        26215,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        26223,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        26233,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        26241,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        26300,
+        "shardpg_learner_write_fence",
+        false,
+        "false"
+      ],
+      [
+        26300,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ]
+    ],
+    "49": [
+      [
+        18114,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        18123,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        18138,
+        "shardpg_learner_write_fence",
+        false,
+        "false"
+      ],
+      [
+        18138,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        18187,
+        "shardpg_learner_write_fence",
+        false,
+        "false"
+      ],
+      [
+        18187,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ]
+    ]
+  },
+  "vacu_prepared": {
+    "1": [
+      "on",
+      0
+    ],
+    "2": [
+      "on",
+      0
+    ],
+    "3": [
+      "on",
+      0
+    ],
+    "49": [
+      "on",
+      0
+    ]
+  },
+  "passed": true
+}

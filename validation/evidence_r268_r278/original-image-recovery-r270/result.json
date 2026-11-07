@@ -1,0 +1,3114 @@
+{
+  "scope": "Recover original 114689/102013 physical terminal through ordinary Raft,\nverify original nonempty page images/CLOG, resume a previously disabled voter\nfrom authenticated history, and reconcile warnings only with all-voter proof.\nNo business write is repeated and no checkpoint or metadata row is edited.\n",
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793840384.7777705,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 3.453220844268799
+    },
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,139265)",
+      "args": [],
+      "at": 1793840388.2475638,
+      "rows": [
+        [
+          2,
+          0
+        ]
+      ],
+      "seconds": 12.065412998199463
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793840400.3150845,
+      "rows": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.1884016990661621
+    },
+    {
+      "node": 47,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793840400.5215592,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 3.9471120834350586
+    },
+    {
+      "node": 47,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,139265)",
+      "args": [],
+      "at": 1793840404.4698253,
+      "rows": [
+        [
+          2,
+          0
+        ]
+      ],
+      "seconds": 0.8827345371246338
+    },
+    {
+      "node": 47,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793840405.3535337,
+      "rows": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.027916431427001953
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793840405.3865008,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 1.6605253219604492
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,139265)",
+      "args": [],
+      "at": 1793840407.049241,
+      "rows": [
+        [
+          2,
+          0
+        ]
+      ],
+      "seconds": 0.8027081489562988
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793840407.8529708,
+      "rows": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.026538848876953125
+    },
+    {
+      "node": 3,
+      "sql": "SELECT state,partdist.pg_raft_group_service_ready(102013) FROM partdist.pg_raft_group_status() WHERE group_id=102013",
+      "args": [],
+      "at": 1793840407.8828635,
+      "rows": [
+        [
+          "follower",
+          false
+        ]
+      ],
+      "seconds": 0.4422140121459961
+    },
+    {
+      "node": 47,
+      "sql": "SELECT state,partdist.pg_raft_group_service_ready(102013) FROM partdist.pg_raft_group_status() WHERE group_id=102013",
+      "args": [],
+      "at": 1793840408.3262465,
+      "rows": [
+        [
+          "leader",
+          true
+        ]
+      ],
+      "seconds": 0.20114874839782715
+    },
+    {
+      "node": 51,
+      "sql": "SELECT state,partdist.pg_raft_group_service_ready(102013) FROM partdist.pg_raft_group_status() WHERE group_id=102013",
+      "args": [],
+      "at": 1793840408.5286953,
+      "rows": [
+        [
+          "follower",
+          false
+        ]
+      ],
+      "seconds": 0.2939000129699707
+    },
+    {
+      "node": 47,
+      "sql": "SELECT plsn,info,record_hex FROM partdist.pg_raft_group_committed_writer_records(102013,0,partdist.pg_raft_group_committed_plsn(102013),1407374883678733) WHERE flags=2 ORDER BY plsn",
+      "args": [],
+      "at": 1793840408.8238673,
+      "rows": [
+        [
+          1108,
+          16,
+          "48e1330000000000000000000000000000000000070000000000010001000100"
+        ],
+        [
+          1111,
+          0,
+          "000000000000000049e1330000000000000000000b0000000000000001000100"
+        ]
+      ],
+      "seconds": 1.4437100887298584
+    },
+    {
+      "node": 47,
+      "sql": "BEGIN",
+      "args": [],
+      "at": 1793840410.2698653,
+      "rows": null,
+      "seconds": 0.03912162780761719
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.repair_branch_terminal(102013,65536,3400008)",
+      "args": [],
+      "at": 1793840410.3226097,
+      "error": {
+        "code": "25001",
+        "message": "branch recovery requires a fresh standalone transaction",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.1672067642211914
+    },
+    {
+      "node": 47,
+      "sql": "ROLLBACK",
+      "args": [],
+      "at": 1793840410.4922814,
+      "rows": null,
+      "seconds": 0.017651081085205078
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.repair_branch_terminal(102013,65536,3400007)",
+      "args": [],
+      "at": 1793840410.5112255,
+      "error": {
+        "code": "55000",
+        "message": "original PREPARE has no independently verified terminal VACU decision",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 3.7972118854522705
+    },
+    {
+      "node": 47,
+      "sql": "SELECT plsn,info,record_hex FROM partdist.pg_raft_group_committed_writer_records(102013,0,partdist.pg_raft_group_committed_plsn(102013),1407374883678733) WHERE flags=2 ORDER BY plsn",
+      "args": [],
+      "at": 1793840414.3129275,
+      "rows": [
+        [
+          1108,
+          16,
+          "48e1330000000000000000000000000000000000070000000000010001000100"
+        ],
+        [
+          1111,
+          0,
+          "000000000000000049e1330000000000000000000b0000000000000001000100"
+        ]
+      ],
+      "seconds": 1.1745555400848389
+    },
+    {
+      "node": 3,
+      "sql": "SELECT state,partdist.pg_raft_group_service_ready(102013) FROM partdist.pg_raft_group_status() WHERE group_id=102013",
+      "args": [],
+      "at": 1793840415.4889317,
+      "rows": [
+        [
+          "follower",
+          false
+        ]
+      ],
+      "seconds": 0.2354581356048584
+    },
+    {
+      "node": 47,
+      "sql": "SELECT state,partdist.pg_raft_group_service_ready(102013) FROM partdist.pg_raft_group_status() WHERE group_id=102013",
+      "args": [],
+      "at": 1793840415.725868,
+      "rows": [
+        [
+          "leader",
+          true
+        ]
+      ],
+      "seconds": 0.09267139434814453
+    },
+    {
+      "node": 51,
+      "sql": "SELECT state,partdist.pg_raft_group_service_ready(102013) FROM partdist.pg_raft_group_status() WHERE group_id=102013",
+      "args": [],
+      "at": 1793840415.8310945,
+      "rows": [
+        [
+          "follower",
+          false
+        ]
+      ],
+      "seconds": 0.16569209098815918
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.repair_branch_terminal(102013,65536,3400008)",
+      "args": [],
+      "at": 1793840415.9982736,
+      "rows": [
+        [
+          {
+            "dtxid": 114689,
+            "state": "original_terminal_replicated",
+            "verdict": 1,
+            "group_id": 102013,
+            "start_ts": 3400008,
+            "commit_ts": 3400009,
+            "shard_xid": 65536,
+            "coord_gsid": 102012,
+            "physical_writer": 1407374883678733,
+            "warning_retained": true,
+            "source_cleanup_allowed": false
+          }
+        ]
+      ],
+      "seconds": 23.970855951309204
+    },
+    {
+      "node": 47,
+      "sql": "SELECT plsn,info,record_hex FROM partdist.pg_raft_group_committed_writer_records(102013,0,partdist.pg_raft_group_committed_plsn(102013),1407374883678733) WHERE flags=2 ORDER BY plsn",
+      "args": [],
+      "at": 1793840439.9752617,
+      "rows": [
+        [
+          1108,
+          16,
+          "48e1330000000000000000000000000000000000070000000000010001000100"
+        ],
+        [
+          1111,
+          0,
+          "000000000000000049e1330000000000000000000b0000000000000001000100"
+        ],
+        [
+          1166,
+          0,
+          "48e133000000000049e1330000000000000000000f0000000000010000100100"
+        ]
+      ],
+      "seconds": 0.36625051498413086
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.repair_branch_terminal(102013,65536,3400008)",
+      "args": [],
+      "at": 1793840440.346765,
+      "rows": [
+        [
+          {
+            "dtxid": 114689,
+            "state": "original_terminal_already_verified",
+            "verdict": 1,
+            "group_id": 102013,
+            "start_ts": 3400008,
+            "commit_ts": 3400009,
+            "shard_xid": 65536,
+            "coord_gsid": 102012,
+            "physical_writer": 1407374883678733,
+            "warning_retained": true,
+            "source_cleanup_allowed": false
+          }
+        ]
+      ],
+      "seconds": 18.16798686981201
+    },
+    {
+      "node": 47,
+      "sql": "SELECT plsn,info,record_hex FROM partdist.pg_raft_group_committed_writer_records(102013,0,partdist.pg_raft_group_committed_plsn(102013),1407374883678733) WHERE flags=2 ORDER BY plsn",
+      "args": [],
+      "at": 1793840458.5335834,
+      "rows": [
+        [
+          1108,
+          16,
+          "48e1330000000000000000000000000000000000070000000000010001000100"
+        ],
+        [
+          1111,
+          0,
+          "000000000000000049e1330000000000000000000b0000000000000001000100"
+        ],
+        [
+          1166,
+          0,
+          "48e133000000000049e1330000000000000000000f0000000000010000100100"
+        ]
+      ],
+      "seconds": 1.5363428592681885
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840460.0861251,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.6715996265411377
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840460.7601063,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.03250265121459961
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840463.8012383,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.505718469619751
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840464.3141952,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.16806983947753906
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840467.493106,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.48934030532836914
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840467.9947407,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.04711151123046875
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840471.0554209,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.7820937633514404
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840472.0051253,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.05543327331542969
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840475.2259429,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.33419299125671387
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840475.5637703,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.16556310653686523
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840478.7368543,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.7733683586120605
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840479.5139005,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.049094200134277344
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840482.5770793,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.7565562725067139
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840483.339113,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.045855045318603516
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840486.4868972,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.5105814933776855
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840487.0011141,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.03497648239135742
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840490.0510101,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.522862434387207
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840491.7290757,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.08700442314147949
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840495.0401008,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.1873414516448975
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840496.3236601,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.3990609645843506
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840499.764009,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.3170313835144043
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840500.0838122,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.14583110809326172
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840503.2400215,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 4.760338306427002
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840508.4771843,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.5928514003753662
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840512.3326263,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 2.6718573570251465
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840515.0080953,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.5373852252960205
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840518.7322562,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.8482105731964111
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840520.5874214,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.19913291931152344
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840523.9747345,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 2.0787577629089355
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840526.237482,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.04719257354736328
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840529.5581336,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.7774763107299805
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840531.338519,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.006050586700439453
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840534.5345051,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.7344505786895752
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840535.2989051,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.20900654792785645
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840538.5454352,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.4547169208526611
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840540.0091975,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.025797128677368164
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840543.067607,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.42424511909484863
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840543.5225458,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.02935004234313965
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840546.8253791,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.4410672187805176
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840547.2856476,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.1905512809753418
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840550.5212488,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.0211334228515625
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840551.5831196,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.1431412696838379
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840554.7368708,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.5767321586608887
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840555.320601,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.004813194274902344
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840558.3536384,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.48191404342651367
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840558.8409085,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.01761341094970703
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840562.0034206,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 2.539369583129883
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840564.5682485,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.3974802494049072
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840568.023367,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.8040759563446045
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840570.0438228,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.29296398162841797
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840574.3114703,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.421267032623291
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840575.803687,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.018798828125
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840578.8334007,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.502082347869873
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840579.4655404,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.013223648071289062
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840582.493547,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.3304731845855713
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840583.8334503,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.01486659049987793
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840586.979264,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.26775503158569336
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840587.2510724,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.004778861999511719
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840590.3301122,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.6583948135375977
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840591.9963202,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.04793882369995117
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840595.060363,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.1893010139465332
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840596.2557516,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.21161532402038574
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840599.4908638,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.37640857696533203
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840599.8753607,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.0176694393157959
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840602.9748147,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.5121505260467529
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840603.5149882,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.04161334037780762
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840606.586814,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.39026355743408203
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840606.9969344,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.047658443450927734
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840610.21839,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.1122114658355713
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840611.35065,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.04402494430541992
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840614.4716814,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.35795116424560547
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840614.8715382,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.4800424575805664
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840618.4881291,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.0807220935821533
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840619.7661135,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.2900092601776123
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840623.0753787,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.9895596504211426
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840624.2447326,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.3086709976196289
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840627.759436,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.2660751342773438
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840629.043252,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.9344332218170166
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840633.2550051,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.289172649383545
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840634.7429972,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.0365447998046875
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840637.837518,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.6455817222595215
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840638.4882393,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.015900850296020508
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840641.5193703,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.8051571846008301
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840642.5829368,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.2688446044921875
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840645.8779333,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.6445045471191406
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840646.5490263,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.47185540199279785
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840650.2483985,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.5832400321960449
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840650.9822474,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.08976602554321289
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840654.3243837,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.6742255687713623
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840655.0596635,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.30248594284057617
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840658.4829266,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.5117316246032715
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840659.0097342,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.022512435913085938
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840662.0772398,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.4268715381622314
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840663.5541556,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.3159918785095215
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840666.9950626,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.8469502925872803
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840668.85738,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.14110493659973145
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840672.0483713,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.7202131748199463
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840673.8298013,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.20783400535583496
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840677.0778162,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.46257591247558594
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840677.7714207,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.05524110794067383
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840680.9904912,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.2610609531402588
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840682.303672,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.5070779323577881
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840686.3298368,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 3.9772491455078125
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840690.4839306,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.07750892639160156
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840693.7185354,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.8159270286560059
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840694.8173642,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.06200408935546875
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840698.0343673,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.6938011646270752
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840698.7810934,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.03315615653991699
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840702.0795221,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.2489845752716064
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840703.4868555,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.04783344268798828
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840706.5463796,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.4673759937286377
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840707.0297222,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.05282449722290039
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840710.2523797,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 2.0586633682250977
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840712.3176534,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.0235140323638916
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840715.3586283,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.49837756156921387
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840715.9730077,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.061772823333740234
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840719.0673714,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.6506087779998779
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840719.8028002,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.046231746673583984
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840722.989644,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.002392292022705
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840724.0350182,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.45061182975769043
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840727.742196,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.8227319717407227
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840729.8218808,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.05635190010070801
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840732.9758532,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.0246574878692627
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840734.009909,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.018706560134887695
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840737.038368,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.9334115982055664
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840738.3028886,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.5166988372802734
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840742.0527391,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 2.423027276992798
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840744.5431697,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.27570438385009766
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840748.0063317,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 3.028918504714966
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840751.4748483,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.3109579086303711
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840754.996654,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.3162288665771484
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840756.4676023,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.029086828231811523
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840759.5104115,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.5187971591949463
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840760.34781,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.029230117797851562
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840763.502462,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.0110270977020264
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840764.536551,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.03736472129821777
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840767.8158748,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.9480180740356445
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840768.9677386,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.07888603210449219
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840772.2390242,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.2635016441345215
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840773.5612626,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.29254722595214844
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840776.985493,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.883394718170166
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840778.0122664,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.46722888946533203
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840781.7773662,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.7349584102630615
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840782.791609,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.536005973815918
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840786.504021,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.8629257678985596
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840788.3864481,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.09015560150146484
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840791.4927757,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.2427432537078857
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840793.0441763,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.7441442012786865
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840796.9693716,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.0251059532165527
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840798.0158503,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.25679612159729004
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840801.4793644,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.7940995693206787
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840803.571649,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.25933122634887695
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840807.5391905,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.9736709594726562
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840810.007068,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.7574734687805176
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840814.0523672,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.4680101871490479
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840815.5680153,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.18341469764709473
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840819.0123832,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.5136959552764893
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840819.5524082,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.4141361713409424
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840822.9906523,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.8443341255187988
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840823.855708,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.11088919639587402
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840827.004412,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.768181324005127
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840827.8380442,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.14740562438964844
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840831.0237422,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.4888498783111572
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840832.5359585,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.03753829002380371
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840835.7306209,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.5778262615203857
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840836.3277657,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.19182133674621582
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840839.7333992,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.8091909885406494
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840841.8202405,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.22429299354553223
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840845.2707489,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 2.0382630825042725
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840847.519688,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.05587029457092285
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840850.8223667,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.7068667411804199
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840851.5748982,
+      "error": {
+        "code": "55P03",
+        "message": "logged-image comparison requires an idle replica",
+        "detail": null,
+        "hint": "Retry the same management request after concurrent relation access finishes."
+      },
+      "seconds": 0.2006533145904541
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840855.009574,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.5108642578125
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840855.532048,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.04492783546447754
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840858.7469382,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.7560713291168213
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840859.817548,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.03735089302062988
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840863.026262,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.9673304557800293
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840864.501464,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.5623085498809814
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840869.2275786,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.5749309062957764
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840871.2289908,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.32183384895324707
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840874.8026721,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.20249342918396
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840876.0456407,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.23102879524230957
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840879.4943626,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.3839590549468994
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840879.88947,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.0919198989868164
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840882.9983726,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.7541377544403076
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840883.8122783,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.2422952651977539
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840887.3174062,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.2247323989868164
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840888.7679775,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.25287914276123047
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840892.0555046,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.4737422466278076
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840892.576233,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.20164203643798828
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840895.8033915,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 0.5343332290649414
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840896.3582602,
+      "error": {
+        "code": "55000",
+        "message": "image preflight found incomplete or changed physical history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.18140029907226562
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "args": [],
+      "at": 1793840899.5741365,
+      "rows": [
+        [
+          1166
+        ]
+      ],
+      "seconds": 1.1696107387542725
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_log_image_status(%s::oid,%s)",
+      "args": [
+        27054,
+        1166
+      ],
+      "at": 1793840900.7608094
+    }
+  ],
+  "warnings_before": {
+    "3": "cfd47a392cf102e2c8821543d286ba4b30cc39f8638c688f52a7fdd9413dd059",
+    "47": "43c3b05f1ba2476ce51be78f60bd7cb9c995bfc5a57b4eaef6ca57d293aa537d",
+    "51": "e766cbfaf347ce8bb4327e497933c9812c864adbca51767a7c230fe1c2acfae0"
+  },
+  "original_markers_before": [],
+  "repair_transaction_rejected": true,
+  "wrong_sts_rejected": true,
+  "repair": {
+    "dtxid": 114689,
+    "state": "original_terminal_replicated",
+    "verdict": 1,
+    "group_id": 102013,
+    "start_ts": 3400008,
+    "commit_ts": 3400009,
+    "shard_xid": 65536,
+    "coord_gsid": 102012,
+    "physical_writer": 1407374883678733,
+    "warning_retained": true,
+    "source_cleanup_allowed": false
+  },
+  "correct_original_markers": [
+    1166
+  ],
+  "same_request_no_duplicate_terminal": true,
+  "images": {}
+}

@@ -1,0 +1,80 @@
+{
+  "scope": "Actual data learner activation and automatic restart recovery; voting/route/source cleanup stay unchanged.",
+  "calls": [
+    {
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "state": "staging",
+            "status": "present",
+            "node_id": 3,
+            "group_id": 102012,
+            "sequence": 5,
+            "request_id": "1f13642d-4939-4137-8236-6a084f3808bf",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102013,
+            "local_incarnation": 1,
+            "system_identifier": "7703647113010010516",
+            "authorization_term": 7,
+            "authorization_index": 11,
+            "authorization_group_id": 102012
+          }
+        ]
+      ],
+      "seconds": 0.040688554756343365
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_admit_learner(%s,%s,%s::uuid)",
+      "args": [
+        102012,
+        2,
+        "1f13642d-4939-4137-8236-6a084f3808bf"
+      ],
+      "error": {
+        "code": "25001",
+        "message": "pg_raft: learner admission requires standalone autocommit",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.019908848218619823
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_admit_learner(%s,%s,%s::uuid)",
+      "args": [
+        102012,
+        2,
+        "1f13642d-4939-4137-8236-6a084f3808bf"
+      ],
+      "error": {
+        "code": "55P03",
+        "message": "pg_raft: learner activation outcome is unknown: Resource temporarily unavailable",
+        "detail": null,
+        "hint": "Retry the same invitation; retain the admission receipt, term/vote history and RDL."
+      },
+      "seconds": 15.689064120873809
+    }
+  ],
+  "before": {
+    "102011": {
+      "oid": 26215,
+      "filenode": 26215,
+      "data": [
+        0,
+        "d751713988987e9331980363e24189ce"
+      ]
+    },
+    "102013": {
+      "oid": 26233,
+      "filenode": 26233,
+      "data": [
+        0,
+        "d751713988987e9331980363e24189ce"
+      ]
+    }
+  },
+  "error": "LockNotAvailable('pg_raft: learner activation outcome is unknown: Resource temporarily unavailable\\nHINT:  Retry the same invitation; retain the admission receipt, term/vote history and RDL.\\n')"
+}

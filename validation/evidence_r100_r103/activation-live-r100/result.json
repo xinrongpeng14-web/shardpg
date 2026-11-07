@@ -1,0 +1,619 @@
+{
+  "scope": "Actual control-authorized table activation, atomic local fault rollback and lost-reply retry. No replica cleanup or unsafe transaction-protocol override.",
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT partdist.replica_verification_report(2147000000)",
+      "args": [],
+      "at": 1793738182.1662426,
+      "result": [
+        [
+          {
+            "hint": "Restore connectivity and retry the same operation; retain all replicas.",
+            "state": "verification_failed",
+            "detail": "",
+            "message": "pg_raft: data source recovery unavailable",
+            "sqlstate": "55000"
+          }
+        ]
+      ],
+      "seconds": 1.2911369800567627
+    },
+    {
+      "node": 1,
+      "sql": "SELECT operation_id::text,partdist.table_activation_manifest(operation_id) FROM partdist.shardpg_onboarding_operation WHERE table_oid='public.r29_witness_probe'::regclass",
+      "args": [],
+      "at": 1793738183.8924704,
+      "result": [
+        [
+          "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+          {
+            "table": "r29_witness_probe",
+            "schema": "public",
+            "shards": [
+              [
+                102012,
+                102013
+              ],
+              [
+                102013,
+                102014
+              ]
+            ],
+            "followers": 1,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+          }
+        ]
+      ],
+      "seconds": 0.03548407554626465
+    },
+    {
+      "node": 1,
+      "sql": "SELECT (partdist.pg_raft_membership_status(0)->>'leader_node')::integer",
+      "args": [],
+      "at": 1793738184.8835182,
+      "result": [
+        [
+          1
+        ]
+      ],
+      "seconds": 0.2808976173400879
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.pg_raft_group_propose(0,'OP_TABLE_ACTIVATE',%s)",
+      "args": [
+        "{\"table\": \"r29_witness_probe\", \"schema\": \"public\", \"shards\": [[102012, 102013], [102013, 102014]], \"followers\": 1, \"cluster_uuid\": \"1dd4d518-2667-43e5-848c-a9fed74262ae\", \"operation_id\": \"a3787aeb-01c9-43d6-9702-afa1ff39639a\"}"
+      ],
+      "at": 1793738185.6365829,
+      "error": {
+        "code": "0A000",
+        "message": "pg_raft: table activation requires verified replica and route admission",
+        "detail": null,
+        "hint": "Use shardpg.activate_table on the coordinator."
+      },
+      "seconds": 0.11005187034606934
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.pg_raft_table_activation_propose(%s)",
+      "args": [
+        "{\"table\": \"r29_witness_probe\", \"schema\": \"public\", \"shards\": [[102012, 102013], [102013, 102014]], \"followers\": 1, \"cluster_uuid\": \"1dd4d518-2667-43e5-848c-a9fed74262ae\", \"operation_id\": \"a3787aeb-01c9-43d6-9702-afa1ff39639a\"}"
+      ],
+      "at": 1793738185.9368865,
+      "result": [
+        [
+          514
+        ]
+      ],
+      "seconds": 114.27561783790588
+    },
+    {
+      "node": 1,
+      "sql": "SELECT payload,control_index FROM partdist.table_activation_authorization WHERE operation_id=%s::uuid",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793738300.7108357,
+      "result": [
+        [
+          {
+            "table": "r29_witness_probe",
+            "schema": "public",
+            "shards": [
+              [
+                102012,
+                102013
+              ],
+              [
+                102013,
+                102014
+              ]
+            ],
+            "followers": 1,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+          },
+          514
+        ]
+      ],
+      "seconds": 0.15582609176635742
+    },
+    {
+      "node": 2,
+      "sql": "SELECT payload,control_index FROM partdist.table_activation_authorization WHERE operation_id=%s::uuid",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793738301.11661,
+      "result": [],
+      "seconds": 0.023004531860351562
+    },
+    {
+      "node": 3,
+      "sql": "SELECT payload,control_index FROM partdist.table_activation_authorization WHERE operation_id=%s::uuid",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793738301.7168105,
+      "result": [],
+      "seconds": 0.2322990894317627
+    },
+    {
+      "node": 49,
+      "sql": "SELECT payload,control_index FROM partdist.table_activation_authorization WHERE operation_id=%s::uuid",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793738302.6604223,
+      "result": [
+        [
+          {
+            "table": "r29_witness_probe",
+            "schema": "public",
+            "shards": [
+              [
+                102012,
+                102013
+              ],
+              [
+                102013,
+                102014
+              ]
+            ],
+            "followers": 1,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+          },
+          514
+        ]
+      ],
+      "seconds": 0.05418038368225098
+    },
+    {
+      "node": 1,
+      "sql": "SELECT payload,control_index FROM partdist.table_activation_authorization WHERE operation_id=%s::uuid",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793738305.1944814,
+      "result": [
+        [
+          {
+            "table": "r29_witness_probe",
+            "schema": "public",
+            "shards": [
+              [
+                102012,
+                102013
+              ],
+              [
+                102013,
+                102014
+              ]
+            ],
+            "followers": 1,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+          },
+          514
+        ]
+      ],
+      "seconds": 0.26673150062561035
+    },
+    {
+      "node": 2,
+      "sql": "SELECT payload,control_index FROM partdist.table_activation_authorization WHERE operation_id=%s::uuid",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793738306.1454403,
+      "result": [
+        [
+          {
+            "table": "r29_witness_probe",
+            "schema": "public",
+            "shards": [
+              [
+                102012,
+                102013
+              ],
+              [
+                102013,
+                102014
+              ]
+            ],
+            "followers": 1,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+          },
+          514
+        ]
+      ],
+      "seconds": 0.30458974838256836
+    },
+    {
+      "node": 3,
+      "sql": "SELECT payload,control_index FROM partdist.table_activation_authorization WHERE operation_id=%s::uuid",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793738306.9204447,
+      "result": [
+        [
+          {
+            "table": "r29_witness_probe",
+            "schema": "public",
+            "shards": [
+              [
+                102012,
+                102013
+              ],
+              [
+                102013,
+                102014
+              ]
+            ],
+            "followers": 1,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+          },
+          514
+        ]
+      ],
+      "seconds": 0.22624611854553223
+    },
+    {
+      "node": 49,
+      "sql": "SELECT payload,control_index FROM partdist.table_activation_authorization WHERE operation_id=%s::uuid",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793738308.266156,
+      "result": [
+        [
+          {
+            "table": "r29_witness_probe",
+            "schema": "public",
+            "shards": [
+              [
+                102012,
+                102013
+              ],
+              [
+                102013,
+                102014
+              ]
+            ],
+            "followers": 1,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+          },
+          514
+        ]
+      ],
+      "seconds": 0.4391136169433594
+    },
+    {
+      "node": 49,
+      "sql": "SELECT 'public.r29_witness_probe'::regclass::oid",
+      "args": [],
+      "at": 1793738309.4336298,
+      "result": [
+        [
+          18123
+        ]
+      ],
+      "seconds": 0.01741337776184082
+    },
+    {
+      "node": 49,
+      "sql": "SELECT (SELECT count(*) FROM pg_constraint WHERE conrelid=%s::oid AND conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence')),(SELECT count(*) FROM partdist.table_activation_local WHERE relation_id=%s::oid AND operation_id=%s::uuid)",
+      "args": [
+        18123,
+        18123,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793738309.9445562,
+      "result": [
+        [
+          1,
+          0
+        ]
+      ],
+      "seconds": 0.028566360473632812
+    },
+    {
+      "node": 49,
+      "sql": "SET shardpg.test_activation_fault=%s",
+      "args": [
+        1
+      ],
+      "at": 1793738310.7235653,
+      "result": null,
+      "seconds": 0.15210652351379395
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.release_activation_fences(%s::oid,%s::uuid)",
+      "args": [
+        18123,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793738310.878228,
+      "error": {
+        "code": "58030",
+        "message": "injected activation failure after first constraint change",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.5226287841796875
+    },
+    {
+      "node": 49,
+      "sql": "SELECT (SELECT count(*) FROM pg_constraint WHERE conrelid=%s::oid AND conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence')),(SELECT count(*) FROM partdist.table_activation_local WHERE relation_id=%s::oid AND operation_id=%s::uuid)",
+      "args": [
+        18123,
+        18123,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793738311.8884308,
+      "result": [
+        [
+          1,
+          0
+        ]
+      ],
+      "seconds": 0.09814596176147461
+    },
+    {
+      "node": 49,
+      "sql": "SET shardpg.test_activation_fault=%s",
+      "args": [
+        2
+      ],
+      "at": 1793738313.1827211,
+      "result": null,
+      "seconds": 0.04150700569152832
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.release_activation_fences(%s::oid,%s::uuid)",
+      "args": [
+        18123,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793738313.37176,
+      "error": {
+        "code": "58030",
+        "message": "injected activation failure before receipt commit",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 1.065730333328247
+    },
+    {
+      "node": 49,
+      "sql": "SELECT (SELECT count(*) FROM pg_constraint WHERE conrelid=%s::oid AND conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence')),(SELECT count(*) FROM partdist.table_activation_local WHERE relation_id=%s::oid AND operation_id=%s::uuid)",
+      "args": [
+        18123,
+        18123,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793738314.9344969,
+      "result": [
+        [
+          1,
+          0
+        ]
+      ],
+      "seconds": 0.4636378288269043
+    },
+    {
+      "node": 49,
+      "sql": "SELECT (SELECT count(*) FROM pg_constraint WHERE conrelid=%s::oid AND conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence')),(SELECT count(*) FROM partdist.table_activation_local WHERE relation_id=%s::oid AND operation_id=%s::uuid)",
+      "args": [
+        18123,
+        18123,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793738317.4650466,
+      "result": [
+        [
+          1,
+          0
+        ]
+      ],
+      "seconds": 0.27304816246032715
+    },
+    {
+      "node": 49,
+      "sql": "SELECT (SELECT count(*) FROM pg_constraint WHERE conrelid=%s::oid AND conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence')),(SELECT count(*) FROM partdist.table_activation_local WHERE relation_id=%s::oid AND operation_id=%s::uuid)",
+      "args": [
+        18123,
+        18123,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793738321.894373,
+      "result": [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds": 0.48986005783081055
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.release_activation_fences(%s::oid,%s::uuid)",
+      "args": [
+        18123,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793738323.6756175,
+      "result": [
+        [
+          true
+        ]
+      ],
+      "seconds": 1.0138542652130127
+    },
+    {
+      "node": 49,
+      "sql": "SELECT (SELECT count(*) FROM pg_constraint WHERE conrelid=%s::oid AND conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence')),(SELECT count(*) FROM partdist.table_activation_local WHERE relation_id=%s::oid AND operation_id=%s::uuid)",
+      "args": [
+        18123,
+        18123,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793738325.4238234,
+      "result": [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds": 0.02336740493774414
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.activate_table('public.r29_witness_probe')",
+      "args": [],
+      "at": 1793738325.9796169,
+      "error": {
+        "code": "42702",
+        "message": "column reference \"status\" is ambiguous",
+        "detail": "It could refer to either a PL/pgSQL variable or a table column.",
+        "hint": null
+      },
+      "seconds": 1.1833744049072266
+    }
+  ],
+  "structured_failure": {
+    "hint": "Restore connectivity and retry the same operation; retain all replicas.",
+    "state": "verification_failed",
+    "detail": "",
+    "message": "pg_raft: data source recovery unavailable",
+    "sqlstate": "55000"
+  },
+  "operation": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+  "manifest": {
+    "table": "r29_witness_probe",
+    "schema": "public",
+    "shards": [
+      [
+        102012,
+        102013
+      ],
+      [
+        102013,
+        102014
+      ]
+    ],
+    "followers": 1,
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+  },
+  "authorization_index": 514,
+  "authorization_projections": {
+    "1": [
+      [
+        {
+          "table": "r29_witness_probe",
+          "schema": "public",
+          "shards": [
+            [
+              102012,
+              102013
+            ],
+            [
+              102013,
+              102014
+            ]
+          ],
+          "followers": 1,
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+        },
+        514
+      ]
+    ],
+    "2": [
+      [
+        {
+          "table": "r29_witness_probe",
+          "schema": "public",
+          "shards": [
+            [
+              102012,
+              102013
+            ],
+            [
+              102013,
+              102014
+            ]
+          ],
+          "followers": 1,
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+        },
+        514
+      ]
+    ],
+    "3": [
+      [
+        {
+          "table": "r29_witness_probe",
+          "schema": "public",
+          "shards": [
+            [
+              102012,
+              102013
+            ],
+            [
+              102013,
+              102014
+            ]
+          ],
+          "followers": 1,
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+        },
+        514
+      ]
+    ],
+    "49": [
+      [
+        {
+          "table": "r29_witness_probe",
+          "schema": "public",
+          "shards": [
+            [
+              102012,
+              102013
+            ],
+            [
+              102013,
+              102014
+            ]
+          ],
+          "followers": 1,
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+        },
+        514
+      ]
+    ]
+  },
+  "atomic_constraint_receipt_faults": [
+    1,
+    2
+  ],
+  "unread_reply_command": {
+    "node": 49,
+    "sql": "SELECT partdist.release_activation_fences(18123::oid,'a3787aeb-01c9-43d6-9702-afa1ff39639a'::uuid)"
+  },
+  "unread_reply_retry_confirmed": true,
+  "error": "AmbiguousColumn('column reference \"status\" is ambiguous\\nLINE 2: ...tting(\\'pg_raft.coordinator_node_id\\')::integer AND status=\\'ac...\\n                                                             ^\\nDETAIL:  It could refer to either a PL/pgSQL variable or a table column.\\nQUERY:  SELECT hostname,port                         FROM partdist.node_map\\n WHERE node_id=current_setting(\\'pg_raft.coordinator_node_id\\')::integer AND status=\\'active\\'\\nCONTEXT:  PL/pgSQL function shardpg.activate_table(text) line 13 at SQL statement\\n')"
+}

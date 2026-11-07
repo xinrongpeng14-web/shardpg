@@ -1,0 +1,58 @@
+{
+  "scope": "Offline build and semantic configuration regression in the disposable fixture.",
+  "steps": [
+    {
+      "label": "test_membership_state_equivalence",
+      "code": 0,
+      "seconds": 1.4926334312185645
+    },
+    {
+      "label": "test_raft_membership",
+      "code": 0,
+      "seconds": 2.592873969115317
+    },
+    {
+      "label": "test_membership_machine",
+      "code": 0,
+      "seconds": 1.1959705613553524
+    },
+    {
+      "label": "test_membership_replay",
+      "code": 0,
+      "seconds": 1.2490283166989684
+    },
+    {
+      "label": "test_membership_replay_journal",
+      "code": 0,
+      "seconds": 1.6996173756197095
+    },
+    {
+      "label": "test_node_identity_rdl_verifier",
+      "code": 0,
+      "seconds": 3.547972827218473
+    },
+    {
+      "label": "test_control_membership_protocol",
+      "code": 0,
+      "seconds": 1.2503689266741276
+    },
+    {
+      "label": "pg-raft-src-r145-membership-scan",
+      "code": 0,
+      "seconds": 2.7495383098721504
+    },
+    {
+      "label": "pg-partdist-src-r145-membership-scan",
+      "code": 0,
+      "seconds": 0.2980931559577584
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_membership.c",
+      "test/test_membership_state_equivalence.py"
+    ],
+    "pg-partdist-src": []
+  },
+  "passed": true
+}

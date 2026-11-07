@@ -1,0 +1,712 @@
+{
+  "scope": "Real outcome inquiry under a held replay-row lock, before and after upgrade.\nOnly fixed function definitions are installed, per node with Citus DDL\npropagation disabled. The negative cache-corruption check is transaction-local\nand rolled back; no decision, descriptor, vote or recovery cursor is repaired.\n",
+  "calls": [
+    {
+      "pid": 919354,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,110593)",
+      "args": [],
+      "at": 1793809915.2815936,
+      "rows": [
+        [
+          1,
+          3300002
+        ]
+      ],
+      "seconds": 7.421350002288818
+    },
+    {
+      "pid": 919379,
+      "sql": "BEGIN",
+      "args": [],
+      "at": 1793809924.0444276,
+      "rows": null,
+      "seconds": 0.15163612365722656
+    },
+    {
+      "pid": 919379,
+      "sql": "SELECT plsn FROM partdist.dtx_outcome_replay WHERE coord_gsid=102012 FOR UPDATE",
+      "args": [],
+      "at": 1793809924.5277438,
+      "rows": [
+        [
+          785
+        ]
+      ],
+      "seconds": 0.22514772415161133
+    },
+    {
+      "pid": 919354,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,110593)",
+      "args": [],
+      "at": 1793809924.753711,
+      "error": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout",
+        "detail": null
+      },
+      "seconds": 3.452425479888916
+    },
+    {
+      "pid": 919379,
+      "sql": "ROLLBACK",
+      "args": [],
+      "at": 1793809928.207031,
+      "rows": null,
+      "seconds": 0.09855842590332031
+    },
+    {
+      "pid": 919354,
+      "sql": "SELECT 1",
+      "args": [],
+      "at": 1793809928.698889,
+      "rows": [
+        [
+          1
+        ]
+      ],
+      "seconds": 0.033241987228393555
+    },
+    {
+      "pid": 919408,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off;\nCREATE OR REPLACE FUNCTION partdist.dtx_peek(p_coord_gsid bigint,p_dtxid bigint)\nRETURNS TABLE(verdict integer,commit_ts bigint)\nLANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE local_oid oid; bound bigint; known partdist.dtx_outcome; matches boolean;\nBEGIN\n IF coalesce(p_coord_gsid,0)<=0 OR coalesce(p_dtxid,0)<=0 THEN RETURN; END IF;\n SELECT si.local_oid INTO local_oid FROM partdist.shard_identity si\n  WHERE si.global_shard_id=p_coord_gsid;\n IF NOT FOUND THEN RETURN; END IF;\n -- Obtaining the committed bound pins this group's lifetime; retirement and\n -- physical cleanup cannot reuse the group slot beneath this transaction.\n bound:=partdist.pg_raft_group_committed_plsn(p_coord_gsid);\n IF bound IS NULL OR bound<0 THEN RETURN; END IF;\n -- A positive immutable decision need not wait for an unrelated outcome\n -- replay writer. The SQL row is only a locator: independently re-read its\n -- committed descriptor and exact ParWAL payload before granting visibility.\n -- No cached SQL row, chosen-but-untimestamped COMMIT or uncommitted tail is\n -- sufficient. Missing outcomes still take the complete replay path below.\n SELECT o.* INTO known FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\n IF FOUND THEN\n  IF known.decided_plsn>bound THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome exceeds committed history';\n  END IF;\n  SELECT coalesce(bool_and(d.kind=2 AND d.dtxid=p_dtxid AND d.coord_gsid=p_coord_gsid\n           AND d.verdict=known.verdict AND d.commit_ts=known.commit_ts\n           AND d.participants IS NOT DISTINCT FROM known.participants),false) INTO matches\n   FROM partdist.pg_raft_group_committed_data(p_coord_gsid,known.decided_plsn-1,known.decided_plsn) e\n   CROSS JOIN LATERAL partdist.partwal_read_dtx_record_required(\n    local_oid,e.plsn,e.info,e.flags,decode(e.record_hex,'hex')) d;\n  IF matches IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome does not match its committed descriptor and ParWAL';\n  END IF;\n  RETURN QUERY SELECT known.verdict::integer,known.commit_ts;\n  RETURN;\n END IF;\n PERFORM partdist.dtx_reindex_outcomes(p_coord_gsid,local_oid,bound);\n RETURN QUERY SELECT o.verdict::integer,o.commit_ts FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\nEND $fn$;\nCOMMIT;",
+      "args": [],
+      "at": 1793809929.9654553,
+      "rows": null,
+      "seconds": 1.2702109813690186
+    },
+    {
+      "pid": 919408,
+      "sql": "SELECT pg_get_functiondef('partdist.dtx_peek(bigint,bigint)'::regprocedure)",
+      "args": [],
+      "at": 1793809931.2393436,
+      "rows": [
+        [
+          "CREATE OR REPLACE FUNCTION partdist.dtx_peek(p_coord_gsid bigint, p_dtxid bigint)\n RETURNS TABLE(verdict integer, commit_ts bigint)\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'partdist'\nAS $function$\nDECLARE local_oid oid; bound bigint; known partdist.dtx_outcome; matches boolean;\nBEGIN\n IF coalesce(p_coord_gsid,0)<=0 OR coalesce(p_dtxid,0)<=0 THEN RETURN; END IF;\n SELECT si.local_oid INTO local_oid FROM partdist.shard_identity si\n  WHERE si.global_shard_id=p_coord_gsid;\n IF NOT FOUND THEN RETURN; END IF;\n -- Obtaining the committed bound pins this group's lifetime; retirement and\n -- physical cleanup cannot reuse the group slot beneath this transaction.\n bound:=partdist.pg_raft_group_committed_plsn(p_coord_gsid);\n IF bound IS NULL OR bound<0 THEN RETURN; END IF;\n -- A positive immutable decision need not wait for an unrelated outcome\n -- replay writer. The SQL row is only a locator: independently re-read its\n -- committed descriptor and exact ParWAL payload before granting visibility.\n -- No cached SQL row, chosen-but-untimestamped COMMIT or uncommitted tail is\n -- sufficient. Missing outcomes still take the complete replay path below.\n SELECT o.* INTO known FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\n IF FOUND THEN\n  IF known.decided_plsn>bound THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome exceeds committed history';\n  END IF;\n  SELECT coalesce(bool_and(d.kind=2 AND d.dtxid=p_dtxid AND d.coord_gsid=p_coord_gsid\n           AND d.verdict=known.verdict AND d.commit_ts=known.commit_ts\n           AND d.participants IS NOT DISTINCT FROM known.participants),false) INTO matches\n   FROM partdist.pg_raft_group_committed_data(p_coord_gsid,known.decided_plsn-1,known.decided_plsn) e\n   CROSS JOIN LATERAL partdist.partwal_read_dtx_record_required(\n    local_oid,e.plsn,e.info,e.flags,decode(e.record_hex,'hex')) d;\n  IF matches IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome does not match its committed descriptor and ParWAL';\n  END IF;\n  RETURN QUERY SELECT known.verdict::integer,known.commit_ts;\n  RETURN;\n END IF;\n PERFORM partdist.dtx_reindex_outcomes(p_coord_gsid,local_oid,bound);\n RETURN QUERY SELECT o.verdict::integer,o.commit_ts FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\nEND $function$\n"
+        ]
+      ],
+      "seconds": 0.05967855453491211
+    },
+    {
+      "pid": 919422,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off;\nCREATE OR REPLACE FUNCTION partdist.dtx_peek(p_coord_gsid bigint,p_dtxid bigint)\nRETURNS TABLE(verdict integer,commit_ts bigint)\nLANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE local_oid oid; bound bigint; known partdist.dtx_outcome; matches boolean;\nBEGIN\n IF coalesce(p_coord_gsid,0)<=0 OR coalesce(p_dtxid,0)<=0 THEN RETURN; END IF;\n SELECT si.local_oid INTO local_oid FROM partdist.shard_identity si\n  WHERE si.global_shard_id=p_coord_gsid;\n IF NOT FOUND THEN RETURN; END IF;\n -- Obtaining the committed bound pins this group's lifetime; retirement and\n -- physical cleanup cannot reuse the group slot beneath this transaction.\n bound:=partdist.pg_raft_group_committed_plsn(p_coord_gsid);\n IF bound IS NULL OR bound<0 THEN RETURN; END IF;\n -- A positive immutable decision need not wait for an unrelated outcome\n -- replay writer. The SQL row is only a locator: independently re-read its\n -- committed descriptor and exact ParWAL payload before granting visibility.\n -- No cached SQL row, chosen-but-untimestamped COMMIT or uncommitted tail is\n -- sufficient. Missing outcomes still take the complete replay path below.\n SELECT o.* INTO known FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\n IF FOUND THEN\n  IF known.decided_plsn>bound THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome exceeds committed history';\n  END IF;\n  SELECT coalesce(bool_and(d.kind=2 AND d.dtxid=p_dtxid AND d.coord_gsid=p_coord_gsid\n           AND d.verdict=known.verdict AND d.commit_ts=known.commit_ts\n           AND d.participants IS NOT DISTINCT FROM known.participants),false) INTO matches\n   FROM partdist.pg_raft_group_committed_data(p_coord_gsid,known.decided_plsn-1,known.decided_plsn) e\n   CROSS JOIN LATERAL partdist.partwal_read_dtx_record_required(\n    local_oid,e.plsn,e.info,e.flags,decode(e.record_hex,'hex')) d;\n  IF matches IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome does not match its committed descriptor and ParWAL';\n  END IF;\n  RETURN QUERY SELECT known.verdict::integer,known.commit_ts;\n  RETURN;\n END IF;\n PERFORM partdist.dtx_reindex_outcomes(p_coord_gsid,local_oid,bound);\n RETURN QUERY SELECT o.verdict::integer,o.commit_ts FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\nEND $fn$;\nCOMMIT;",
+      "args": [],
+      "at": 1793809932.4601662,
+      "rows": null,
+      "seconds": 1.102064609527588
+    },
+    {
+      "pid": 919422,
+      "sql": "SELECT pg_get_functiondef('partdist.dtx_peek(bigint,bigint)'::regprocedure)",
+      "args": [],
+      "at": 1793809933.756667,
+      "rows": [
+        [
+          "CREATE OR REPLACE FUNCTION partdist.dtx_peek(p_coord_gsid bigint, p_dtxid bigint)\n RETURNS TABLE(verdict integer, commit_ts bigint)\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'partdist'\nAS $function$\nDECLARE local_oid oid; bound bigint; known partdist.dtx_outcome; matches boolean;\nBEGIN\n IF coalesce(p_coord_gsid,0)<=0 OR coalesce(p_dtxid,0)<=0 THEN RETURN; END IF;\n SELECT si.local_oid INTO local_oid FROM partdist.shard_identity si\n  WHERE si.global_shard_id=p_coord_gsid;\n IF NOT FOUND THEN RETURN; END IF;\n -- Obtaining the committed bound pins this group's lifetime; retirement and\n -- physical cleanup cannot reuse the group slot beneath this transaction.\n bound:=partdist.pg_raft_group_committed_plsn(p_coord_gsid);\n IF bound IS NULL OR bound<0 THEN RETURN; END IF;\n -- A positive immutable decision need not wait for an unrelated outcome\n -- replay writer. The SQL row is only a locator: independently re-read its\n -- committed descriptor and exact ParWAL payload before granting visibility.\n -- No cached SQL row, chosen-but-untimestamped COMMIT or uncommitted tail is\n -- sufficient. Missing outcomes still take the complete replay path below.\n SELECT o.* INTO known FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\n IF FOUND THEN\n  IF known.decided_plsn>bound THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome exceeds committed history';\n  END IF;\n  SELECT coalesce(bool_and(d.kind=2 AND d.dtxid=p_dtxid AND d.coord_gsid=p_coord_gsid\n           AND d.verdict=known.verdict AND d.commit_ts=known.commit_ts\n           AND d.participants IS NOT DISTINCT FROM known.participants),false) INTO matches\n   FROM partdist.pg_raft_group_committed_data(p_coord_gsid,known.decided_plsn-1,known.decided_plsn) e\n   CROSS JOIN LATERAL partdist.partwal_read_dtx_record_required(\n    local_oid,e.plsn,e.info,e.flags,decode(e.record_hex,'hex')) d;\n  IF matches IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome does not match its committed descriptor and ParWAL';\n  END IF;\n  RETURN QUERY SELECT known.verdict::integer,known.commit_ts;\n  RETURN;\n END IF;\n PERFORM partdist.dtx_reindex_outcomes(p_coord_gsid,local_oid,bound);\n RETURN QUERY SELECT o.verdict::integer,o.commit_ts FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\nEND $function$\n"
+        ]
+      ],
+      "seconds": 0.009701728820800781
+    },
+    {
+      "pid": 919436,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off;\nCREATE OR REPLACE FUNCTION partdist.dtx_peek(p_coord_gsid bigint,p_dtxid bigint)\nRETURNS TABLE(verdict integer,commit_ts bigint)\nLANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE local_oid oid; bound bigint; known partdist.dtx_outcome; matches boolean;\nBEGIN\n IF coalesce(p_coord_gsid,0)<=0 OR coalesce(p_dtxid,0)<=0 THEN RETURN; END IF;\n SELECT si.local_oid INTO local_oid FROM partdist.shard_identity si\n  WHERE si.global_shard_id=p_coord_gsid;\n IF NOT FOUND THEN RETURN; END IF;\n -- Obtaining the committed bound pins this group's lifetime; retirement and\n -- physical cleanup cannot reuse the group slot beneath this transaction.\n bound:=partdist.pg_raft_group_committed_plsn(p_coord_gsid);\n IF bound IS NULL OR bound<0 THEN RETURN; END IF;\n -- A positive immutable decision need not wait for an unrelated outcome\n -- replay writer. The SQL row is only a locator: independently re-read its\n -- committed descriptor and exact ParWAL payload before granting visibility.\n -- No cached SQL row, chosen-but-untimestamped COMMIT or uncommitted tail is\n -- sufficient. Missing outcomes still take the complete replay path below.\n SELECT o.* INTO known FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\n IF FOUND THEN\n  IF known.decided_plsn>bound THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome exceeds committed history';\n  END IF;\n  SELECT coalesce(bool_and(d.kind=2 AND d.dtxid=p_dtxid AND d.coord_gsid=p_coord_gsid\n           AND d.verdict=known.verdict AND d.commit_ts=known.commit_ts\n           AND d.participants IS NOT DISTINCT FROM known.participants),false) INTO matches\n   FROM partdist.pg_raft_group_committed_data(p_coord_gsid,known.decided_plsn-1,known.decided_plsn) e\n   CROSS JOIN LATERAL partdist.partwal_read_dtx_record_required(\n    local_oid,e.plsn,e.info,e.flags,decode(e.record_hex,'hex')) d;\n  IF matches IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome does not match its committed descriptor and ParWAL';\n  END IF;\n  RETURN QUERY SELECT known.verdict::integer,known.commit_ts;\n  RETURN;\n END IF;\n PERFORM partdist.dtx_reindex_outcomes(p_coord_gsid,local_oid,bound);\n RETURN QUERY SELECT o.verdict::integer,o.commit_ts FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\nEND $fn$;\nCOMMIT;",
+      "args": [],
+      "at": 1793809934.3085542,
+      "rows": null,
+      "seconds": 0.6911411285400391
+    },
+    {
+      "pid": 919436,
+      "sql": "SELECT pg_get_functiondef('partdist.dtx_peek(bigint,bigint)'::regprocedure)",
+      "args": [],
+      "at": 1793809935.0108993,
+      "rows": [
+        [
+          "CREATE OR REPLACE FUNCTION partdist.dtx_peek(p_coord_gsid bigint, p_dtxid bigint)\n RETURNS TABLE(verdict integer, commit_ts bigint)\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'partdist'\nAS $function$\nDECLARE local_oid oid; bound bigint; known partdist.dtx_outcome; matches boolean;\nBEGIN\n IF coalesce(p_coord_gsid,0)<=0 OR coalesce(p_dtxid,0)<=0 THEN RETURN; END IF;\n SELECT si.local_oid INTO local_oid FROM partdist.shard_identity si\n  WHERE si.global_shard_id=p_coord_gsid;\n IF NOT FOUND THEN RETURN; END IF;\n -- Obtaining the committed bound pins this group's lifetime; retirement and\n -- physical cleanup cannot reuse the group slot beneath this transaction.\n bound:=partdist.pg_raft_group_committed_plsn(p_coord_gsid);\n IF bound IS NULL OR bound<0 THEN RETURN; END IF;\n -- A positive immutable decision need not wait for an unrelated outcome\n -- replay writer. The SQL row is only a locator: independently re-read its\n -- committed descriptor and exact ParWAL payload before granting visibility.\n -- No cached SQL row, chosen-but-untimestamped COMMIT or uncommitted tail is\n -- sufficient. Missing outcomes still take the complete replay path below.\n SELECT o.* INTO known FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\n IF FOUND THEN\n  IF known.decided_plsn>bound THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome exceeds committed history';\n  END IF;\n  SELECT coalesce(bool_and(d.kind=2 AND d.dtxid=p_dtxid AND d.coord_gsid=p_coord_gsid\n           AND d.verdict=known.verdict AND d.commit_ts=known.commit_ts\n           AND d.participants IS NOT DISTINCT FROM known.participants),false) INTO matches\n   FROM partdist.pg_raft_group_committed_data(p_coord_gsid,known.decided_plsn-1,known.decided_plsn) e\n   CROSS JOIN LATERAL partdist.partwal_read_dtx_record_required(\n    local_oid,e.plsn,e.info,e.flags,decode(e.record_hex,'hex')) d;\n  IF matches IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome does not match its committed descriptor and ParWAL';\n  END IF;\n  RETURN QUERY SELECT known.verdict::integer,known.commit_ts;\n  RETURN;\n END IF;\n PERFORM partdist.dtx_reindex_outcomes(p_coord_gsid,local_oid,bound);\n RETURN QUERY SELECT o.verdict::integer,o.commit_ts FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\nEND $function$\n"
+        ]
+      ],
+      "seconds": 0.008247137069702148
+    },
+    {
+      "pid": 919443,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off;\nCREATE OR REPLACE FUNCTION partdist.dtx_peek(p_coord_gsid bigint,p_dtxid bigint)\nRETURNS TABLE(verdict integer,commit_ts bigint)\nLANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE local_oid oid; bound bigint; known partdist.dtx_outcome; matches boolean;\nBEGIN\n IF coalesce(p_coord_gsid,0)<=0 OR coalesce(p_dtxid,0)<=0 THEN RETURN; END IF;\n SELECT si.local_oid INTO local_oid FROM partdist.shard_identity si\n  WHERE si.global_shard_id=p_coord_gsid;\n IF NOT FOUND THEN RETURN; END IF;\n -- Obtaining the committed bound pins this group's lifetime; retirement and\n -- physical cleanup cannot reuse the group slot beneath this transaction.\n bound:=partdist.pg_raft_group_committed_plsn(p_coord_gsid);\n IF bound IS NULL OR bound<0 THEN RETURN; END IF;\n -- A positive immutable decision need not wait for an unrelated outcome\n -- replay writer. The SQL row is only a locator: independently re-read its\n -- committed descriptor and exact ParWAL payload before granting visibility.\n -- No cached SQL row, chosen-but-untimestamped COMMIT or uncommitted tail is\n -- sufficient. Missing outcomes still take the complete replay path below.\n SELECT o.* INTO known FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\n IF FOUND THEN\n  IF known.decided_plsn>bound THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome exceeds committed history';\n  END IF;\n  SELECT coalesce(bool_and(d.kind=2 AND d.dtxid=p_dtxid AND d.coord_gsid=p_coord_gsid\n           AND d.verdict=known.verdict AND d.commit_ts=known.commit_ts\n           AND d.participants IS NOT DISTINCT FROM known.participants),false) INTO matches\n   FROM partdist.pg_raft_group_committed_data(p_coord_gsid,known.decided_plsn-1,known.decided_plsn) e\n   CROSS JOIN LATERAL partdist.partwal_read_dtx_record_required(\n    local_oid,e.plsn,e.info,e.flags,decode(e.record_hex,'hex')) d;\n  IF matches IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome does not match its committed descriptor and ParWAL';\n  END IF;\n  RETURN QUERY SELECT known.verdict::integer,known.commit_ts;\n  RETURN;\n END IF;\n PERFORM partdist.dtx_reindex_outcomes(p_coord_gsid,local_oid,bound);\n RETURN QUERY SELECT o.verdict::integer,o.commit_ts FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\nEND $fn$;\nCOMMIT;",
+      "args": [],
+      "at": 1793809935.5275295,
+      "rows": null,
+      "seconds": 0.9420208930969238
+    },
+    {
+      "pid": 919443,
+      "sql": "SELECT pg_get_functiondef('partdist.dtx_peek(bigint,bigint)'::regprocedure)",
+      "args": [],
+      "at": 1793809936.4709108,
+      "rows": [
+        [
+          "CREATE OR REPLACE FUNCTION partdist.dtx_peek(p_coord_gsid bigint, p_dtxid bigint)\n RETURNS TABLE(verdict integer, commit_ts bigint)\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'partdist'\nAS $function$\nDECLARE local_oid oid; bound bigint; known partdist.dtx_outcome; matches boolean;\nBEGIN\n IF coalesce(p_coord_gsid,0)<=0 OR coalesce(p_dtxid,0)<=0 THEN RETURN; END IF;\n SELECT si.local_oid INTO local_oid FROM partdist.shard_identity si\n  WHERE si.global_shard_id=p_coord_gsid;\n IF NOT FOUND THEN RETURN; END IF;\n -- Obtaining the committed bound pins this group's lifetime; retirement and\n -- physical cleanup cannot reuse the group slot beneath this transaction.\n bound:=partdist.pg_raft_group_committed_plsn(p_coord_gsid);\n IF bound IS NULL OR bound<0 THEN RETURN; END IF;\n -- A positive immutable decision need not wait for an unrelated outcome\n -- replay writer. The SQL row is only a locator: independently re-read its\n -- committed descriptor and exact ParWAL payload before granting visibility.\n -- No cached SQL row, chosen-but-untimestamped COMMIT or uncommitted tail is\n -- sufficient. Missing outcomes still take the complete replay path below.\n SELECT o.* INTO known FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\n IF FOUND THEN\n  IF known.decided_plsn>bound THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome exceeds committed history';\n  END IF;\n  SELECT coalesce(bool_and(d.kind=2 AND d.dtxid=p_dtxid AND d.coord_gsid=p_coord_gsid\n           AND d.verdict=known.verdict AND d.commit_ts=known.commit_ts\n           AND d.participants IS NOT DISTINCT FROM known.participants),false) INTO matches\n   FROM partdist.pg_raft_group_committed_data(p_coord_gsid,known.decided_plsn-1,known.decided_plsn) e\n   CROSS JOIN LATERAL partdist.partwal_read_dtx_record_required(\n    local_oid,e.plsn,e.info,e.flags,decode(e.record_hex,'hex')) d;\n  IF matches IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome does not match its committed descriptor and ParWAL';\n  END IF;\n  RETURN QUERY SELECT known.verdict::integer,known.commit_ts;\n  RETURN;\n END IF;\n PERFORM partdist.dtx_reindex_outcomes(p_coord_gsid,local_oid,bound);\n RETURN QUERY SELECT o.verdict::integer,o.commit_ts FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\nEND $function$\n"
+        ]
+      ],
+      "seconds": 0.06369972229003906
+    },
+    {
+      "pid": 919457,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off;\nCREATE OR REPLACE FUNCTION partdist.dtx_peek(p_coord_gsid bigint,p_dtxid bigint)\nRETURNS TABLE(verdict integer,commit_ts bigint)\nLANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE local_oid oid; bound bigint; known partdist.dtx_outcome; matches boolean;\nBEGIN\n IF coalesce(p_coord_gsid,0)<=0 OR coalesce(p_dtxid,0)<=0 THEN RETURN; END IF;\n SELECT si.local_oid INTO local_oid FROM partdist.shard_identity si\n  WHERE si.global_shard_id=p_coord_gsid;\n IF NOT FOUND THEN RETURN; END IF;\n -- Obtaining the committed bound pins this group's lifetime; retirement and\n -- physical cleanup cannot reuse the group slot beneath this transaction.\n bound:=partdist.pg_raft_group_committed_plsn(p_coord_gsid);\n IF bound IS NULL OR bound<0 THEN RETURN; END IF;\n -- A positive immutable decision need not wait for an unrelated outcome\n -- replay writer. The SQL row is only a locator: independently re-read its\n -- committed descriptor and exact ParWAL payload before granting visibility.\n -- No cached SQL row, chosen-but-untimestamped COMMIT or uncommitted tail is\n -- sufficient. Missing outcomes still take the complete replay path below.\n SELECT o.* INTO known FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\n IF FOUND THEN\n  IF known.decided_plsn>bound THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome exceeds committed history';\n  END IF;\n  SELECT coalesce(bool_and(d.kind=2 AND d.dtxid=p_dtxid AND d.coord_gsid=p_coord_gsid\n           AND d.verdict=known.verdict AND d.commit_ts=known.commit_ts\n           AND d.participants IS NOT DISTINCT FROM known.participants),false) INTO matches\n   FROM partdist.pg_raft_group_committed_data(p_coord_gsid,known.decided_plsn-1,known.decided_plsn) e\n   CROSS JOIN LATERAL partdist.partwal_read_dtx_record_required(\n    local_oid,e.plsn,e.info,e.flags,decode(e.record_hex,'hex')) d;\n  IF matches IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome does not match its committed descriptor and ParWAL';\n  END IF;\n  RETURN QUERY SELECT known.verdict::integer,known.commit_ts;\n  RETURN;\n END IF;\n PERFORM partdist.dtx_reindex_outcomes(p_coord_gsid,local_oid,bound);\n RETURN QUERY SELECT o.verdict::integer,o.commit_ts FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\nEND $fn$;\nCOMMIT;",
+      "args": [],
+      "at": 1793809939.463131,
+      "rows": null,
+      "seconds": 1.3077173233032227
+    },
+    {
+      "pid": 919457,
+      "sql": "SELECT pg_get_functiondef('partdist.dtx_peek(bigint,bigint)'::regprocedure)",
+      "args": [],
+      "at": 1793809940.77226,
+      "rows": [
+        [
+          "CREATE OR REPLACE FUNCTION partdist.dtx_peek(p_coord_gsid bigint, p_dtxid bigint)\n RETURNS TABLE(verdict integer, commit_ts bigint)\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'partdist'\nAS $function$\nDECLARE local_oid oid; bound bigint; known partdist.dtx_outcome; matches boolean;\nBEGIN\n IF coalesce(p_coord_gsid,0)<=0 OR coalesce(p_dtxid,0)<=0 THEN RETURN; END IF;\n SELECT si.local_oid INTO local_oid FROM partdist.shard_identity si\n  WHERE si.global_shard_id=p_coord_gsid;\n IF NOT FOUND THEN RETURN; END IF;\n -- Obtaining the committed bound pins this group's lifetime; retirement and\n -- physical cleanup cannot reuse the group slot beneath this transaction.\n bound:=partdist.pg_raft_group_committed_plsn(p_coord_gsid);\n IF bound IS NULL OR bound<0 THEN RETURN; END IF;\n -- A positive immutable decision need not wait for an unrelated outcome\n -- replay writer. The SQL row is only a locator: independently re-read its\n -- committed descriptor and exact ParWAL payload before granting visibility.\n -- No cached SQL row, chosen-but-untimestamped COMMIT or uncommitted tail is\n -- sufficient. Missing outcomes still take the complete replay path below.\n SELECT o.* INTO known FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\n IF FOUND THEN\n  IF known.decided_plsn>bound THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome exceeds committed history';\n  END IF;\n  SELECT coalesce(bool_and(d.kind=2 AND d.dtxid=p_dtxid AND d.coord_gsid=p_coord_gsid\n           AND d.verdict=known.verdict AND d.commit_ts=known.commit_ts\n           AND d.participants IS NOT DISTINCT FROM known.participants),false) INTO matches\n   FROM partdist.pg_raft_group_committed_data(p_coord_gsid,known.decided_plsn-1,known.decided_plsn) e\n   CROSS JOIN LATERAL partdist.partwal_read_dtx_record_required(\n    local_oid,e.plsn,e.info,e.flags,decode(e.record_hex,'hex')) d;\n  IF matches IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome does not match its committed descriptor and ParWAL';\n  END IF;\n  RETURN QUERY SELECT known.verdict::integer,known.commit_ts;\n  RETURN;\n END IF;\n PERFORM partdist.dtx_reindex_outcomes(p_coord_gsid,local_oid,bound);\n RETURN QUERY SELECT o.verdict::integer,o.commit_ts FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\nEND $function$\n"
+        ]
+      ],
+      "seconds": 0.035063982009887695
+    },
+    {
+      "pid": 919478,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off;\nCREATE OR REPLACE FUNCTION partdist.dtx_peek(p_coord_gsid bigint,p_dtxid bigint)\nRETURNS TABLE(verdict integer,commit_ts bigint)\nLANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE local_oid oid; bound bigint; known partdist.dtx_outcome; matches boolean;\nBEGIN\n IF coalesce(p_coord_gsid,0)<=0 OR coalesce(p_dtxid,0)<=0 THEN RETURN; END IF;\n SELECT si.local_oid INTO local_oid FROM partdist.shard_identity si\n  WHERE si.global_shard_id=p_coord_gsid;\n IF NOT FOUND THEN RETURN; END IF;\n -- Obtaining the committed bound pins this group's lifetime; retirement and\n -- physical cleanup cannot reuse the group slot beneath this transaction.\n bound:=partdist.pg_raft_group_committed_plsn(p_coord_gsid);\n IF bound IS NULL OR bound<0 THEN RETURN; END IF;\n -- A positive immutable decision need not wait for an unrelated outcome\n -- replay writer. The SQL row is only a locator: independently re-read its\n -- committed descriptor and exact ParWAL payload before granting visibility.\n -- No cached SQL row, chosen-but-untimestamped COMMIT or uncommitted tail is\n -- sufficient. Missing outcomes still take the complete replay path below.\n SELECT o.* INTO known FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\n IF FOUND THEN\n  IF known.decided_plsn>bound THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome exceeds committed history';\n  END IF;\n  SELECT coalesce(bool_and(d.kind=2 AND d.dtxid=p_dtxid AND d.coord_gsid=p_coord_gsid\n           AND d.verdict=known.verdict AND d.commit_ts=known.commit_ts\n           AND d.participants IS NOT DISTINCT FROM known.participants),false) INTO matches\n   FROM partdist.pg_raft_group_committed_data(p_coord_gsid,known.decided_plsn-1,known.decided_plsn) e\n   CROSS JOIN LATERAL partdist.partwal_read_dtx_record_required(\n    local_oid,e.plsn,e.info,e.flags,decode(e.record_hex,'hex')) d;\n  IF matches IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome does not match its committed descriptor and ParWAL';\n  END IF;\n  RETURN QUERY SELECT known.verdict::integer,known.commit_ts;\n  RETURN;\n END IF;\n PERFORM partdist.dtx_reindex_outcomes(p_coord_gsid,local_oid,bound);\n RETURN QUERY SELECT o.verdict::integer,o.commit_ts FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\nEND $fn$;\nCOMMIT;",
+      "args": [],
+      "at": 1793809942.2207131,
+      "rows": null,
+      "seconds": 0.9722402095794678
+    },
+    {
+      "pid": 919478,
+      "sql": "SELECT pg_get_functiondef('partdist.dtx_peek(bigint,bigint)'::regprocedure)",
+      "args": [],
+      "at": 1793809943.2432508,
+      "rows": [
+        [
+          "CREATE OR REPLACE FUNCTION partdist.dtx_peek(p_coord_gsid bigint, p_dtxid bigint)\n RETURNS TABLE(verdict integer, commit_ts bigint)\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'partdist'\nAS $function$\nDECLARE local_oid oid; bound bigint; known partdist.dtx_outcome; matches boolean;\nBEGIN\n IF coalesce(p_coord_gsid,0)<=0 OR coalesce(p_dtxid,0)<=0 THEN RETURN; END IF;\n SELECT si.local_oid INTO local_oid FROM partdist.shard_identity si\n  WHERE si.global_shard_id=p_coord_gsid;\n IF NOT FOUND THEN RETURN; END IF;\n -- Obtaining the committed bound pins this group's lifetime; retirement and\n -- physical cleanup cannot reuse the group slot beneath this transaction.\n bound:=partdist.pg_raft_group_committed_plsn(p_coord_gsid);\n IF bound IS NULL OR bound<0 THEN RETURN; END IF;\n -- A positive immutable decision need not wait for an unrelated outcome\n -- replay writer. The SQL row is only a locator: independently re-read its\n -- committed descriptor and exact ParWAL payload before granting visibility.\n -- No cached SQL row, chosen-but-untimestamped COMMIT or uncommitted tail is\n -- sufficient. Missing outcomes still take the complete replay path below.\n SELECT o.* INTO known FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\n IF FOUND THEN\n  IF known.decided_plsn>bound THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome exceeds committed history';\n  END IF;\n  SELECT coalesce(bool_and(d.kind=2 AND d.dtxid=p_dtxid AND d.coord_gsid=p_coord_gsid\n           AND d.verdict=known.verdict AND d.commit_ts=known.commit_ts\n           AND d.participants IS NOT DISTINCT FROM known.participants),false) INTO matches\n   FROM partdist.pg_raft_group_committed_data(p_coord_gsid,known.decided_plsn-1,known.decided_plsn) e\n   CROSS JOIN LATERAL partdist.partwal_read_dtx_record_required(\n    local_oid,e.plsn,e.info,e.flags,decode(e.record_hex,'hex')) d;\n  IF matches IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome does not match its committed descriptor and ParWAL';\n  END IF;\n  RETURN QUERY SELECT known.verdict::integer,known.commit_ts;\n  RETURN;\n END IF;\n PERFORM partdist.dtx_reindex_outcomes(p_coord_gsid,local_oid,bound);\n RETURN QUERY SELECT o.verdict::integer,o.commit_ts FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\nEND $function$\n"
+        ]
+      ],
+      "seconds": 0.06740736961364746
+    },
+    {
+      "pid": 919490,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off;\nCREATE OR REPLACE FUNCTION partdist.dtx_peek(p_coord_gsid bigint,p_dtxid bigint)\nRETURNS TABLE(verdict integer,commit_ts bigint)\nLANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE local_oid oid; bound bigint; known partdist.dtx_outcome; matches boolean;\nBEGIN\n IF coalesce(p_coord_gsid,0)<=0 OR coalesce(p_dtxid,0)<=0 THEN RETURN; END IF;\n SELECT si.local_oid INTO local_oid FROM partdist.shard_identity si\n  WHERE si.global_shard_id=p_coord_gsid;\n IF NOT FOUND THEN RETURN; END IF;\n -- Obtaining the committed bound pins this group's lifetime; retirement and\n -- physical cleanup cannot reuse the group slot beneath this transaction.\n bound:=partdist.pg_raft_group_committed_plsn(p_coord_gsid);\n IF bound IS NULL OR bound<0 THEN RETURN; END IF;\n -- A positive immutable decision need not wait for an unrelated outcome\n -- replay writer. The SQL row is only a locator: independently re-read its\n -- committed descriptor and exact ParWAL payload before granting visibility.\n -- No cached SQL row, chosen-but-untimestamped COMMIT or uncommitted tail is\n -- sufficient. Missing outcomes still take the complete replay path below.\n SELECT o.* INTO known FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\n IF FOUND THEN\n  IF known.decided_plsn>bound THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome exceeds committed history';\n  END IF;\n  SELECT coalesce(bool_and(d.kind=2 AND d.dtxid=p_dtxid AND d.coord_gsid=p_coord_gsid\n           AND d.verdict=known.verdict AND d.commit_ts=known.commit_ts\n           AND d.participants IS NOT DISTINCT FROM known.participants),false) INTO matches\n   FROM partdist.pg_raft_group_committed_data(p_coord_gsid,known.decided_plsn-1,known.decided_plsn) e\n   CROSS JOIN LATERAL partdist.partwal_read_dtx_record_required(\n    local_oid,e.plsn,e.info,e.flags,decode(e.record_hex,'hex')) d;\n  IF matches IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome does not match its committed descriptor and ParWAL';\n  END IF;\n  RETURN QUERY SELECT known.verdict::integer,known.commit_ts;\n  RETURN;\n END IF;\n PERFORM partdist.dtx_reindex_outcomes(p_coord_gsid,local_oid,bound);\n RETURN QUERY SELECT o.verdict::integer,o.commit_ts FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\nEND $fn$;\nCOMMIT;",
+      "args": [],
+      "at": 1793809944.9911957,
+      "rows": null,
+      "seconds": 0.31967973709106445
+    },
+    {
+      "pid": 919490,
+      "sql": "SELECT pg_get_functiondef('partdist.dtx_peek(bigint,bigint)'::regprocedure)",
+      "args": [],
+      "at": 1793809945.4489198,
+      "rows": [
+        [
+          "CREATE OR REPLACE FUNCTION partdist.dtx_peek(p_coord_gsid bigint, p_dtxid bigint)\n RETURNS TABLE(verdict integer, commit_ts bigint)\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'partdist'\nAS $function$\nDECLARE local_oid oid; bound bigint; known partdist.dtx_outcome; matches boolean;\nBEGIN\n IF coalesce(p_coord_gsid,0)<=0 OR coalesce(p_dtxid,0)<=0 THEN RETURN; END IF;\n SELECT si.local_oid INTO local_oid FROM partdist.shard_identity si\n  WHERE si.global_shard_id=p_coord_gsid;\n IF NOT FOUND THEN RETURN; END IF;\n -- Obtaining the committed bound pins this group's lifetime; retirement and\n -- physical cleanup cannot reuse the group slot beneath this transaction.\n bound:=partdist.pg_raft_group_committed_plsn(p_coord_gsid);\n IF bound IS NULL OR bound<0 THEN RETURN; END IF;\n -- A positive immutable decision need not wait for an unrelated outcome\n -- replay writer. The SQL row is only a locator: independently re-read its\n -- committed descriptor and exact ParWAL payload before granting visibility.\n -- No cached SQL row, chosen-but-untimestamped COMMIT or uncommitted tail is\n -- sufficient. Missing outcomes still take the complete replay path below.\n SELECT o.* INTO known FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\n IF FOUND THEN\n  IF known.decided_plsn>bound THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome exceeds committed history';\n  END IF;\n  SELECT coalesce(bool_and(d.kind=2 AND d.dtxid=p_dtxid AND d.coord_gsid=p_coord_gsid\n           AND d.verdict=known.verdict AND d.commit_ts=known.commit_ts\n           AND d.participants IS NOT DISTINCT FROM known.participants),false) INTO matches\n   FROM partdist.pg_raft_group_committed_data(p_coord_gsid,known.decided_plsn-1,known.decided_plsn) e\n   CROSS JOIN LATERAL partdist.partwal_read_dtx_record_required(\n    local_oid,e.plsn,e.info,e.flags,decode(e.record_hex,'hex')) d;\n  IF matches IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction outcome does not match its committed descriptor and ParWAL';\n  END IF;\n  RETURN QUERY SELECT known.verdict::integer,known.commit_ts;\n  RETURN;\n END IF;\n PERFORM partdist.dtx_reindex_outcomes(p_coord_gsid,local_oid,bound);\n RETURN QUERY SELECT o.verdict::integer,o.commit_ts FROM partdist.dtx_outcome o\n  WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;\nEND $function$\n"
+        ]
+      ],
+      "seconds": 0.02356719970703125
+    },
+    {
+      "pid": 919501,
+      "sql": "SELECT to_jsonb(o) FROM partdist.dtx_outcome o WHERE dtxid=110593",
+      "args": [],
+      "at": 1793809945.7107327,
+      "rows": [
+        [
+          {
+            "dtxid": 110593,
+            "verdict": 1,
+            "commit_ts": 3300002,
+            "coord_gsid": 102012,
+            "chosen_plsn": 775,
+            "decided_plsn": 776,
+            "participants": [
+              102012,
+              102013
+            ],
+            "forgotten_plsn": 780
+          }
+        ]
+      ],
+      "seconds": 0.07869648933410645
+    },
+    {
+      "pid": 919501,
+      "sql": "SELECT partdist.pg_raft_registered_node_identity(%s)",
+      "args": [
+        3
+      ],
+      "at": 1793809945.792114,
+      "rows": [
+        [
+          {
+            "port": 18734,
+            "state": "active",
+            "node_id": 3,
+            "hostname": "127.0.0.1",
+            "last_term": 123,
+            "last_index": 145,
+            "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703647113010010516",
+            "ledger_commit_index": 774
+          }
+        ]
+      ],
+      "seconds": 0.4215528964996338
+    },
+    {
+      "pid": 919508,
+      "sql": "BEGIN",
+      "args": [],
+      "at": 1793809946.4718244,
+      "rows": null,
+      "seconds": 0.02687835693359375
+    },
+    {
+      "pid": 919508,
+      "sql": "SELECT plsn FROM partdist.dtx_outcome_replay WHERE coord_gsid=102012 FOR UPDATE",
+      "args": [],
+      "at": 1793809946.5112107,
+      "rows": [
+        [
+          785
+        ]
+      ],
+      "seconds": 0.22955632209777832
+    },
+    {
+      "pid": 919501,
+      "sql": "SELECT * FROM partdist.dtx_peek_identity(%s::jsonb,102012,110593)",
+      "args": [
+        "{\"cluster_uuid\": \"1dd4d518-2667-43e5-848c-a9fed74262ae\", \"node_id\": 3, \"system_identifier\": \"7703647113010010516\", \"incarnation\": \"81af8b53-2507-4cdb-b39c-78c49b1f2e36\"}"
+      ],
+      "at": 1793809946.7500978,
+      "rows": [
+        [
+          1,
+          3300002
+        ]
+      ],
+      "seconds": 2.0491695404052734
+    },
+    {
+      "pid": 919501,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,106498)",
+      "args": [],
+      "at": 1793809948.8015964,
+      "rows": [
+        [
+          2,
+          0
+        ]
+      ],
+      "seconds": 0.743525505065918
+    },
+    {
+      "pid": 919501,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,9000000000000000)",
+      "args": [],
+      "at": 1793809949.553793,
+      "error": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout",
+        "detail": null
+      },
+      "seconds": 1.4305830001831055
+    },
+    {
+      "pid": 919508,
+      "sql": "ROLLBACK",
+      "args": [],
+      "at": 1793809950.9947903,
+      "rows": null,
+      "seconds": 0.004709720611572266
+    },
+    {
+      "pid": 919501,
+      "sql": "SELECT 1",
+      "args": [],
+      "at": 1793809951.0131233,
+      "rows": [
+        [
+          1
+        ]
+      ],
+      "seconds": 0.20435404777526855
+    },
+    {
+      "pid": 919501,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,9000000000000000)",
+      "args": [],
+      "at": 1793809951.2329438,
+      "rows": [],
+      "seconds": 1.0516810417175293
+    },
+    {
+      "pid": 919501,
+      "sql": "BEGIN",
+      "args": [],
+      "at": 1793809952.3057094,
+      "rows": null,
+      "seconds": 0.1547231674194336
+    },
+    {
+      "pid": 919501,
+      "sql": "UPDATE partdist.dtx_outcome SET commit_ts=commit_ts+1 WHERE dtxid=110593",
+      "args": [],
+      "at": 1793809952.472033,
+      "rows": null,
+      "seconds": 0.01350545883178711
+    },
+    {
+      "pid": 919501,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,110593)",
+      "args": [],
+      "at": 1793809952.5035253,
+      "error": {
+        "code": "XX001",
+        "message": "transaction outcome does not match its committed descriptor and ParWAL",
+        "detail": null
+      },
+      "seconds": 1.2493646144866943
+    },
+    {
+      "pid": 919501,
+      "sql": "ROLLBACK",
+      "args": [],
+      "at": 1793809953.755387,
+      "rows": null,
+      "seconds": 0.0025877952575683594
+    },
+    {
+      "pid": 919501,
+      "sql": "SELECT to_jsonb(o) FROM partdist.dtx_outcome o WHERE dtxid=110593",
+      "args": [],
+      "at": 1793809953.759999,
+      "rows": [
+        [
+          {
+            "dtxid": 110593,
+            "verdict": 1,
+            "commit_ts": 3300002,
+            "coord_gsid": 102012,
+            "chosen_plsn": 775,
+            "decided_plsn": 776,
+            "participants": [
+              102012,
+              102013
+            ],
+            "forgotten_plsn": 780
+          }
+        ]
+      ],
+      "seconds": 0.0032668113708496094
+    },
+    {
+      "pid": 919501,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,110593)",
+      "args": [],
+      "at": 1793809953.7668774,
+      "rows": [
+        [
+          1,
+          3300002
+        ]
+      ],
+      "seconds": 1.5459048748016357
+    },
+    {
+      "pid": 919563,
+      "sql": "SELECT to_jsonb(o) FROM partdist.dtx_outcome o WHERE dtxid=110593",
+      "args": [],
+      "at": 1793809956.5064967,
+      "rows": [
+        [
+          {
+            "dtxid": 110593,
+            "verdict": 1,
+            "commit_ts": 3300002,
+            "coord_gsid": 102012,
+            "chosen_plsn": 775,
+            "decided_plsn": 776,
+            "participants": [
+              102012,
+              102013
+            ],
+            "forgotten_plsn": 780
+          }
+        ]
+      ],
+      "seconds": 0.008839845657348633
+    },
+    {
+      "pid": 919563,
+      "sql": "SELECT partdist.pg_raft_registered_node_identity(%s)",
+      "args": [
+        51
+      ],
+      "at": 1793809956.5177104,
+      "rows": [
+        [
+          {
+            "port": 18751,
+            "state": "active",
+            "node_id": 51,
+            "hostname": "127.0.0.1",
+            "last_term": 37,
+            "last_index": 69,
+            "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703775174982876909",
+            "ledger_commit_index": 774
+          }
+        ]
+      ],
+      "seconds": 0.743828535079956
+    },
+    {
+      "pid": 919573,
+      "sql": "BEGIN",
+      "args": [],
+      "at": 1793809958.028561,
+      "rows": null,
+      "seconds": 0.17138433456420898
+    },
+    {
+      "pid": 919573,
+      "sql": "SELECT plsn FROM partdist.dtx_outcome_replay WHERE coord_gsid=102012 FOR UPDATE",
+      "args": [],
+      "at": 1793809958.2062128,
+      "rows": [
+        [
+          781
+        ]
+      ],
+      "seconds": 0.2511000633239746
+    },
+    {
+      "pid": 919563,
+      "sql": "SELECT * FROM partdist.dtx_peek_identity(%s::jsonb,102012,110593)",
+      "args": [
+        "{\"cluster_uuid\": \"1dd4d518-2667-43e5-848c-a9fed74262ae\", \"node_id\": 51, \"system_identifier\": \"7703775174982876909\", \"incarnation\": \"39aae49a-dd9e-481b-8102-b5184bac7823\"}"
+      ],
+      "at": 1793809958.4776642,
+      "rows": [
+        [
+          1,
+          3300002
+        ]
+      ],
+      "seconds": 9.065975904464722
+    },
+    {
+      "pid": 919563,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,106498)",
+      "args": [],
+      "at": 1793809967.7217336,
+      "rows": [
+        [
+          2,
+          0
+        ]
+      ],
+      "seconds": 4.324810266494751
+    },
+    {
+      "pid": 919563,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,9000000000000000)",
+      "args": [],
+      "at": 1793809972.5071006,
+      "error": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout",
+        "detail": null
+      },
+      "seconds": 4.4843833446502686
+    },
+    {
+      "pid": 919573,
+      "sql": "ROLLBACK",
+      "args": [],
+      "at": 1793809977.0011988,
+      "rows": null,
+      "seconds": 0.048352956771850586
+    },
+    {
+      "pid": 919563,
+      "sql": "SELECT 1",
+      "args": [],
+      "at": 1793809977.2403412,
+      "rows": [
+        [
+          1
+        ]
+      ],
+      "seconds": 0.06948304176330566
+    },
+    {
+      "pid": 919563,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,9000000000000000)",
+      "args": [],
+      "at": 1793809977.7335362,
+      "rows": [],
+      "seconds": 2.707671880722046
+    },
+    {
+      "pid": 919563,
+      "sql": "BEGIN",
+      "args": [],
+      "at": 1793809980.4693925,
+      "rows": null,
+      "seconds": 0.030883312225341797
+    },
+    {
+      "pid": 919563,
+      "sql": "UPDATE partdist.dtx_outcome SET commit_ts=commit_ts+1 WHERE dtxid=110593",
+      "args": [],
+      "at": 1793809980.5080986,
+      "rows": null,
+      "seconds": 0.050876617431640625
+    },
+    {
+      "pid": 919563,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,110593)",
+      "args": [],
+      "at": 1793809980.7051208,
+      "error": {
+        "code": "XX001",
+        "message": "transaction outcome does not match its committed descriptor and ParWAL",
+        "detail": null
+      },
+      "seconds": 1.5054349899291992
+    },
+    {
+      "pid": 919563,
+      "sql": "ROLLBACK",
+      "args": [],
+      "at": 1793809982.2478228,
+      "rows": null,
+      "seconds": 0.21314787864685059
+    },
+    {
+      "pid": 919563,
+      "sql": "SELECT to_jsonb(o) FROM partdist.dtx_outcome o WHERE dtxid=110593",
+      "args": [],
+      "at": 1793809982.506646,
+      "rows": [
+        [
+          {
+            "dtxid": 110593,
+            "verdict": 1,
+            "commit_ts": 3300002,
+            "coord_gsid": 102012,
+            "chosen_plsn": 775,
+            "decided_plsn": 776,
+            "participants": [
+              102012,
+              102013
+            ],
+            "forgotten_plsn": 780
+          }
+        ]
+      ],
+      "seconds": 0.2050154209136963
+    },
+    {
+      "pid": 919563,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,110593)",
+      "args": [],
+      "at": 1793809982.7169304,
+      "rows": [
+        [
+          1,
+          3300002
+        ]
+      ],
+      "seconds": 1.7520599365234375
+    }
+  ],
+  "installed_nodes": [
+    1,
+    2,
+    3,
+    47,
+    49,
+    51,
+    57
+  ],
+  "old_path_lock_failure_reproduced": true,
+  "definition_sha256": "caab3633e8a34dfaaee5458e8b24bc661a9854659daa3376039fc75bd4c665f4",
+  "proofs": {
+    "3": {
+      "before": {
+        "dtxid": 110593,
+        "verdict": 1,
+        "commit_ts": 3300002,
+        "coord_gsid": 102012,
+        "chosen_plsn": 775,
+        "decided_plsn": 776,
+        "participants": [
+          102012,
+          102013
+        ],
+        "forgotten_plsn": 780
+      },
+      "after": {
+        "dtxid": 110593,
+        "verdict": 1,
+        "commit_ts": 3300002,
+        "coord_gsid": 102012,
+        "chosen_plsn": 775,
+        "decided_plsn": 776,
+        "participants": [
+          102012,
+          102013
+        ],
+        "forgotten_plsn": 780
+      },
+      "identity": {
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "node_id": 3,
+        "system_identifier": "7703647113010010516",
+        "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36"
+      }
+    },
+    "51": {
+      "before": {
+        "dtxid": 110593,
+        "verdict": 1,
+        "commit_ts": 3300002,
+        "coord_gsid": 102012,
+        "chosen_plsn": 775,
+        "decided_plsn": 776,
+        "participants": [
+          102012,
+          102013
+        ],
+        "forgotten_plsn": 780
+      },
+      "after": {
+        "dtxid": 110593,
+        "verdict": 1,
+        "commit_ts": 3300002,
+        "coord_gsid": 102012,
+        "chosen_plsn": 775,
+        "decided_plsn": 776,
+        "participants": [
+          102012,
+          102013
+        ],
+        "forgotten_plsn": 780
+      },
+      "identity": {
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "node_id": 51,
+        "system_identifier": "7703775174982876909",
+        "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823"
+      }
+    }
+  },
+  "passed": true
+}

@@ -1,0 +1,633 @@
+{
+  "scope": "Read-only lock and recovery observation during original read verification; no metadata repair.",
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state,wait_event_type,wait_event,pg_blocking_pids(pid),left(query,700),extract(epoch FROM clock_timestamp()-query_start) FROM pg_stat_activity WHERE state<>'idle' AND pid<>pg_backend_pid() ORDER BY query_start",
+      "at": 1793824063.8022704,
+      "rows": [
+        [
+          988077,
+          "pg_raft_rpc",
+          "active",
+          null,
+          null,
+          [],
+          "SELECT partdist.pg_raft_heartbeat_multi(1, '0 372 808 372 808')",
+          "0.982864"
+        ],
+        [
+          988289,
+          "pg_raft_rpc",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          [],
+          "SELECT partdist.pg_raft_heartbeat_multi(51, '102012 117 1216 117 1216;102013 118 1386 118 1386')",
+          "0.416819"
+        ],
+        [
+          987850,
+          "",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          [],
+          "SELECT partdist.pg_raft_apply_committed()",
+          "0.264603"
+        ]
+      ],
+      "seconds": 0.9481196403503418
+    },
+    {
+      "node": 3,
+      "sql": "SELECT locktype,relation::regclass::text,transactionid,mode,granted,pid FROM pg_locks WHERE NOT granted OR pid IS NULL",
+      "at": 1793824064.7510214,
+      "rows": [],
+      "seconds": 0.057888031005859375
+    },
+    {
+      "node": 3,
+      "sql": "SELECT to_jsonb(x) FROM pg_prepared_xacts x",
+      "at": 1793824064.816596,
+      "rows": [],
+      "seconds": 0.17205548286437988
+    },
+    {
+      "node": 3,
+      "sql": "SELECT to_jsonb(x) FROM partdist.dtx_coord_tx x",
+      "at": 1793824064.990558,
+      "rows": [],
+      "seconds": 0.050946712493896484
+    },
+    {
+      "node": 3,
+      "sql": "SELECT to_jsonb(x) FROM partdist.dtx_coord_branch x",
+      "at": 1793824065.0422096,
+      "rows": [],
+      "seconds": 0.035825490951538086
+    },
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.replay_status()",
+      "at": 1793824065.232376,
+      "rows": [
+        [
+          26233,
+          true,
+          "idle",
+          985022,
+          0,
+          0,
+          1111,
+          "0/2C013178"
+        ],
+        [
+          26300,
+          true,
+          "idle",
+          985022,
+          0,
+          0,
+          1065,
+          "0/2C0825E0"
+        ]
+      ],
+      "seconds": 0.04710578918457031
+    },
+    {
+      "node": 51,
+      "sql": "SELECT pid,application_name,state,wait_event_type,wait_event,pg_blocking_pids(pid),left(query,700),extract(epoch FROM clock_timestamp()-query_start) FROM pg_stat_activity WHERE state<>'idle' AND pid<>pg_backend_pid() ORDER BY query_start",
+      "at": 1793824067.061394,
+      "rows": [
+        [
+          988260,
+          "",
+          "active",
+          null,
+          null,
+          [],
+          "SELECT partdist.dtx_recover_prepared(30000)",
+          "10.559595"
+        ],
+        [
+          988271,
+          "",
+          "active",
+          null,
+          null,
+          [],
+          "SELECT partdist.dtx_status(102012, 118785)",
+          "6.959771"
+        ],
+        [
+          988233,
+          "",
+          "active",
+          null,
+          null,
+          [],
+          "SELECT partdist.pg_raft_apply_committed()",
+          "1.316970"
+        ],
+        [
+          988304,
+          "",
+          "active",
+          null,
+          null,
+          [],
+          "SELECT partdist.dtx_ack(102012, 118785, '{102013}'::bigint[])",
+          "0.051333"
+        ]
+      ],
+      "seconds": 0.23778915405273438
+    },
+    {
+      "node": 51,
+      "sql": "SELECT locktype,relation::regclass::text,transactionid,mode,granted,pid FROM pg_locks WHERE NOT granted OR pid IS NULL",
+      "at": 1793824067.3063457,
+      "rows": [
+        [
+          "relation",
+          "partdist.partition_map",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "transactionid",
+          null,
+          "126197",
+          "ExclusiveLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.raft_group_genesis_control_index_key",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.raft_group_genesis_change_id_key",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.idx_shard_identity_local_oid",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.partition_map",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.raft_group_genesis_control_index_key",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.raft_group_genesis_change_id_key",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.idx_shard_identity_local_oid",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.node_map",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.shard_identity",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.node_map_display_name_uq",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.pk_node_map",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "transactionid",
+          null,
+          "126196",
+          "ExclusiveLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.shard_identity",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.node_map",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.node_map_display_name_uq",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.pk_node_map",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.pk_shard_identity",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.raft_group_genesis_pkey",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "pg_dist_partition",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "r29_witness_probe_102013_pkey",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.pk_shard_identity",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.raft_group_genesis_pkey",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "r29_witness_probe_102013",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "r29_witness_probe_102012_pkey",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "pg_dist_partition",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.raft_group_genesis",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.node_map_display_name_key",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.pk_partition_map",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.raft_group_genesis",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.node_map_display_name_key",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "r29_witness_probe_102012",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ],
+        [
+          "relation",
+          "partdist.pk_partition_map",
+          null,
+          "AccessShareLock",
+          true,
+          null
+        ]
+      ],
+      "seconds": 0.018014192581176758
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(x) FROM pg_prepared_xacts x",
+      "at": 1793824067.5298228,
+      "rows": [
+        [
+          {
+            "gid": "shardpg_fc_118786_102012_2",
+            "owner": "postgres",
+            "database": "postgres",
+            "prepared": "2026-11-04T20:27:31.824343+00:00",
+            "transaction": "126196"
+          }
+        ],
+        [
+          {
+            "gid": "shardpg_fc_118786_102012_1",
+            "owner": "postgres",
+            "database": "postgres",
+            "prepared": "2026-11-04T20:27:39.252741+00:00",
+            "transaction": "126197"
+          }
+        ]
+      ],
+      "seconds": 0.045210838317871094
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(x) FROM partdist.dtx_coord_tx x",
+      "at": 1793824067.7379582,
+      "rows": [
+        [
+          {
+            "dtxid": 118786,
+            "phase": "PREPARE",
+            "coord_gsid": 102012,
+            "created_at": "2026-11-04T20:26:27.795739+00:00"
+          }
+        ]
+      ],
+      "seconds": 0.08485054969787598
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(x) FROM partdist.dtx_coord_branch x",
+      "at": 1793824067.9916396,
+      "rows": [
+        [
+          {
+            "gid": "shardpg_fc_118786_102012_2",
+            "port": 18751,
+            "vote": true,
+            "dtxid": 118786,
+            "gsids": [
+              102013
+            ],
+            "hostname": "127.0.0.1"
+          }
+        ],
+        [
+          {
+            "gid": "shardpg_fc_118786_102012_1",
+            "port": 18751,
+            "vote": true,
+            "dtxid": 118786,
+            "gsids": [
+              102012
+            ],
+            "hostname": "127.0.0.1"
+          }
+        ]
+      ],
+      "seconds": 0.0858919620513916
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.replay_status()",
+      "at": 1793824068.301208,
+      "rows": [
+        [
+          18496,
+          true,
+          "idle",
+          984918,
+          1112,
+          1112,
+          1112,
+          "0/2D00C7C8"
+        ],
+        [
+          18689,
+          true,
+          "idle",
+          984918,
+          0,
+          0,
+          1060,
+          "0/2B066B18"
+        ]
+      ],
+      "seconds": 0.4411952495574951
+    },
+    {
+      "node": 47,
+      "sql": "SELECT pid,application_name,state,wait_event_type,wait_event,pg_blocking_pids(pid),left(query,700),extract(epoch FROM clock_timestamp()-query_start) FROM pg_stat_activity WHERE state<>'idle' AND pid<>pg_backend_pid() ORDER BY query_start",
+      "at": 1793824070.3343892,
+      "rows": [
+        [
+          988139,
+          "pg_raft_rpc",
+          "active",
+          null,
+          null,
+          [],
+          "SELECT partdist.pg_raft_heartbeat_multi(1, '0 372 808 372 808')",
+          "1.695318"
+        ],
+        [
+          988186,
+          "",
+          "active",
+          null,
+          null,
+          [],
+          "SELECT partdist.pg_raft_apply_committed()",
+          "0.704805"
+        ]
+      ],
+      "seconds": 1.933786392211914
+    },
+    {
+      "node": 47,
+      "sql": "SELECT locktype,relation::regclass::text,transactionid,mode,granted,pid FROM pg_locks WHERE NOT granted OR pid IS NULL",
+      "at": 1793824072.311076,
+      "rows": [],
+      "seconds": 0.02216506004333496
+    },
+    {
+      "node": 47,
+      "sql": "SELECT to_jsonb(x) FROM pg_prepared_xacts x",
+      "at": 1793824072.5546227,
+      "rows": [],
+      "seconds": 0.1672806739807129
+    },
+    {
+      "node": 47,
+      "sql": "SELECT to_jsonb(x) FROM partdist.dtx_coord_tx x",
+      "at": 1793824072.7590897,
+      "rows": [],
+      "seconds": 0.27957892417907715
+    },
+    {
+      "node": 47,
+      "sql": "SELECT to_jsonb(x) FROM partdist.dtx_coord_branch x",
+      "at": 1793824073.072027,
+      "rows": [],
+      "seconds": 0.19391608238220215
+    },
+    {
+      "node": 47,
+      "sql": "SELECT * FROM partdist.replay_status()",
+      "at": 1793824073.2826679,
+      "rows": [
+        [
+          17915,
+          false,
+          "idle",
+          0,
+          0,
+          0,
+          6,
+          "0/1C57AB8"
+        ],
+        [
+          27042,
+          true,
+          "idle",
+          984967,
+          0,
+          0,
+          1054,
+          "0/2B048B30"
+        ],
+        [
+          27054,
+          true,
+          "idle",
+          984967,
+          0,
+          0,
+          1104,
+          "0/2C0069F0"
+        ],
+        [
+          17903,
+          false,
+          "idle",
+          0,
+          0,
+          0,
+          6,
+          "0/1BF5A70"
+        ]
+      ],
+      "seconds": 0.03688549995422363
+    }
+  ]
+}

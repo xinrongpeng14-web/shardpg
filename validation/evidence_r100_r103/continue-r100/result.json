@@ -1,0 +1,40 @@
+{
+  "scope": "Install the fixed independent diagnostic RPC; run actual schema/readiness and authorization/fault/activation tests.",
+  "stages": [
+    {
+      "stage": "quiesce_r100",
+      "start": 1793737650.627074,
+      "code": 0,
+      "seconds": 20.8878653049469
+    },
+    {
+      "stage": "build_r100",
+      "start": 1793737671.5155587,
+      "code": 0,
+      "seconds": 37.150388956069946
+    },
+    {
+      "stage": "upgrade_verification_report_r100",
+      "start": 1793737708.667588,
+      "code": 0,
+      "seconds": 234.95711207389832
+    },
+    {
+      "stage": "table_readiness_r100",
+      "start": 1793737943.6258006,
+      "code": 0,
+      "seconds": 235.63186073303223
+    },
+    {
+      "stage": "activation_live_r100",
+      "start": 1793738179.2605703,
+      "code": 1,
+      "seconds": 152.8923258781433
+    }
+  ],
+  "previous_outcome": {
+    "passed": true,
+    "error": null
+  },
+  "error": "AssertionError('activation_live_r100')"
+}

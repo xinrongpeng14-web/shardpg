@@ -1,0 +1,18 @@
+{
+  "scope": "Install the batch retry correction, then retry business acceptance after the earlier read-only failure. Never run compilation concurrently with this business test.",
+  "stages": [
+    {
+      "stage": "upgrade_batch_retry_r110",
+      "start": 1793743637.059609,
+      "code": 0,
+      "seconds": 220.60904788970947
+    },
+    {
+      "stage": "business_vacu_r110",
+      "start": 1793743857.6694815,
+      "code": 1,
+      "seconds": 415.9546687602997
+    }
+  ],
+  "error": "AssertionError('business_vacu_r110')"
+}

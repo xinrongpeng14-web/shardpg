@@ -1,0 +1,62 @@
+{
+  "complete": true,
+  "samples": [
+    {
+      "at": 1793854645.8230526,
+      "rows": [
+        [
+          1126095,
+          "Lock",
+          "advisory",
+          "WITH layout AS MATERIALIZED (SELECT partdist.replica_schema_source($1::bigint) j), s AS MATERIALIZED (SELECT CASE WHEN layout.j->'schema'=$14::jsonb THEN partdist.pg_raft_group_replica_readiness($1::bigint,$2::integer,$3::bigint,$4::bigint,$5::bigint,$6::bigint,$7::bigint) ELSE jsonb_build_object('schema_mismatch',true) END j FROM layout) SELECT coalesce(j->>'replica_ready'='true' AND j->>'group_id'=$1::text AND j->>'leader_node'=$2::text AND j->>'current_term'=$3::text AND j->>'journal_commit_i",
+          1125679,
+          "SELECT partdist.pg_raft_heartbeat_multi(47, '102012 139 1397 139 1397')",
+          "advisory",
+          0,
+          102012,
+          21062,
+          "ExclusiveLock",
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793854651.0040214,
+      "rows": [
+        [
+          1126168,
+          "Lock",
+          "advisory",
+          "SELECT partdist.pg_raft_append_entries(139::bigint, 47, 1397::bigint, 139::bigint, 1397::bigint, NULL, NULL, NULL, NULL, 102012::bigint, NULL)",
+          1125679,
+          "SELECT partdist.pg_raft_heartbeat_multi(47, '102012 139 1397 139 1397')",
+          "advisory",
+          0,
+          102012,
+          21062,
+          "ExclusiveLock",
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793854678.2659922,
+      "rows": [
+        [
+          1126290,
+          "Client",
+          "ClientRead",
+          "SELECT (partdist.pg_raft_membership_status(102013)->>'last_log_index')::bigint",
+          1124524,
+          "SELECT partdist.pg_raft_heartbeat_multi(51, '102013 151 1524 151 1524')",
+          "advisory",
+          0,
+          102013,
+          21062,
+          "ExclusiveLock",
+          false
+        ]
+      ]
+    }
+  ]
+}

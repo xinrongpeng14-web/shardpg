@@ -1,0 +1,160 @@
+{
+  "1": [
+    [
+      1111933,
+      "",
+      "active",
+      null,
+      null,
+      "0:47:18.238952",
+      "SELECT partdist.dtx_dispatch()",
+      []
+    ],
+    [
+      1122924,
+      "shardpgctl",
+      "active",
+      "Extension",
+      "Extension",
+      "0:03:06.454631",
+      "SELECT * FROM shardpg.switch_replica_move(E'move:4:-2147483648:51:47');",
+      []
+    ],
+    [
+      1123663,
+      "pg_raft_rpc",
+      "active",
+      null,
+      null,
+      "0:00:00.399735",
+      "SELECT partdist.pg_raft_heartbeat_multi(3, '0 392 909 392 909')",
+      []
+    ],
+    [
+      1111965,
+      "",
+      "active",
+      null,
+      null,
+      "0:00:00.046250",
+      "SELECT partdist.pg_raft_restore_local_replicas()",
+      []
+    ]
+  ],
+  "3": [
+    [
+      1123890,
+      "shardpg_dtx_internal",
+      "active",
+      null,
+      null,
+      "0:00:00.230331",
+      "SELECT partdist.dtx_finish_decision_identity('{\"node_id\": 3, \"incarnation\": \"81af8b53-2507-4cdb-b39c-78c49b1f2e36\", \"cluster_uuid\": \"1dd4d518-2667-43e5-848c-a9fed74262ae\", \"system_identifier\": \"7703647113010010516\"}'::jsonb,126982,102012,2,0)",
+      []
+    ],
+    [
+      1123892,
+      "",
+      "active",
+      null,
+      null,
+      "0:00:00.187100",
+      "SELECT partdist.pg_raft_catchup()",
+      []
+    ]
+  ],
+  "47": [
+    [
+      1118094,
+      "",
+      "active",
+      null,
+      null,
+      "0:22:48.301081",
+      "SELECT partdist.dtx_dispatch()",
+      []
+    ],
+    [
+      1122218,
+      "pg_raft_rpc",
+      "active",
+      "LWLock",
+      "pg_raft_durable_log",
+      "0:00:01.658445",
+      "SELECT partdist.pg_raft_heartbeat_multi(3, '0 392 909 392 909')",
+      []
+    ],
+    [
+      1118136,
+      "",
+      "active",
+      "LWLock",
+      "pg_raft_durable_log",
+      "0:00:01.251419",
+      "SELECT partdist.pg_raft_apply_committed()",
+      []
+    ],
+    [
+      1123882,
+      "pg_raft_rpc",
+      "active",
+      null,
+      null,
+      "0:00:00.814667",
+      "SELECT (partdist.pg_raft_membership_status(102013)->>'last_log_index')::bigint",
+      []
+    ],
+    [
+      1123656,
+      "pg_raft_rpc",
+      "active",
+      "LWLock",
+      "pg_raft_durable_log",
+      "0:00:00.557832",
+      "SELECT partdist.pg_raft_heartbeat_multi(51, '102013 151 1524 151 1524')",
+      []
+    ],
+    [
+      1118121,
+      "",
+      "active",
+      null,
+      null,
+      "0:00:00.209972",
+      "SELECT partdist.pg_raft_restore_local_replicas()",
+      []
+    ]
+  ],
+  "51": [
+    [
+      1111993,
+      "",
+      "active",
+      null,
+      null,
+      "0:47:16.025303",
+      "SELECT partdist.dtx_dispatch()",
+      []
+    ],
+    [
+      1123841,
+      "",
+      "active",
+      null,
+      null,
+      "0:00:08.303383",
+      "SELECT partdist.pg_raft_catchup()",
+      []
+    ],
+    [
+      1123900,
+      "shardpg_dtx_internal",
+      "active",
+      null,
+      null,
+      "0:00:00.252035",
+      "SELECT partdist.dtx_finish_decision_identity('{\"node_id\": 51, \"incarnation\": \"39aae49a-dd9e-481b-8102-b5184bac7823\", \"cluster_uuid\": \"1dd4d518-2667-43e5-848c-a9fed74262ae\", \"system_identifier\": \"7703775174982876909\"}'::jsonb,126982,102012,2,0)",
+      []
+    ]
+  ]
+}

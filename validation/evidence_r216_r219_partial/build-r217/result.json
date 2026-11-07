@@ -1,0 +1,40 @@
+{
+  "scope": "Finalize the isolated private build after review moved address projection into its separate maintenance transaction. No install or running library mutation.",
+  "steps": [
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-raft-src-r216-identity-fanout",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 45.203781481832266
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-partdist-src-r216-identity-fanout",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 2.192081836052239
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c"
+    ],
+    "pg-partdist-src": [
+      "src/dtx/dtx_coordinator.c",
+      "sql/node_address_inventory.sql",
+      "sql/pg_partdist--1.0.sql"
+    ]
+  },
+  "passed": true
+}

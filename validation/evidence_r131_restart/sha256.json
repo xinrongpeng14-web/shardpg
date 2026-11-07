@@ -1,0 +1,43 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "normal target restart at exact capacity; retained-prefix configuration checkpoint and committed RDL recovery; initial lock-timeout observation failure and continuation; real full-capacity add-node retry and both business rows preserved",
+  "redacted": [],
+  "files": {
+    "membership-restart-r130/stop.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "membership-restart-r130/failure-node3.log": {
+      "sha256": "2b474c92153d314a18d4faa5b3414d9ed494cabb33e25e406771cf3d62bedbff",
+      "bytes": 180000
+    },
+    "membership-restart-r130/failure-node51.log": {
+      "sha256": "22944368e824d7dbdf97d3a621ccd88257b62b6bf9b52df9bdbfc540e4194d1d",
+      "bytes": 180000
+    },
+    "membership-restart-r130/failure-node1.log": {
+      "sha256": "93e663a37c7212f5175197bd2f6fe1353069253b7c5bffe3467af3968a98a90f",
+      "bytes": 180000
+    },
+    "membership-restart-r130/start.log": {
+      "sha256": "55cbef0d0d6fa340b7c897beeb2d1f44d9d9da284c9db7ffbadbd3c18661762c",
+      "bytes": 54
+    },
+    "membership-restart-r130/failure-node49.log": {
+      "sha256": "c0e4c9b07eda0d1abed8888b0cb962764624bf37bc2b3884b6851b6134b4b5a0",
+      "bytes": 180000
+    },
+    "membership-restart-r130/result.json": {
+      "sha256": "ad8f3f83e7a4bf101f4cdb3ee3a2c48893f3984563d834b21f119d2a97a5d085",
+      "bytes": 298575
+    },
+    "membership-restart-r130-resume/cli-full-capacity-repeat.log": {
+      "sha256": "5ba2c6b8f5a5b1e6fc22d3a978ba926cd1e8517ce7e6f64baab4136b09f327e3",
+      "bytes": 2392
+    },
+    "membership-restart-r130-resume/result.json": {
+      "sha256": "79ef074f5048b8bd990a764474b56864b033e71ebd29dc45f26d968a11efc5c6",
+      "bytes": 317951
+    }
+  }
+}

@@ -1,0 +1,90 @@
+[
+  {
+    "node": 1,
+    "at": 1793787988.4387543,
+    "backends": [
+      [
+        801719,
+        "",
+        "active",
+        null,
+        null,
+        40,
+        [],
+        "SELECT partdist.pg_raft_catchup()"
+      ],
+      [
+        798675,
+        "",
+        "active",
+        null,
+        null,
+        1,
+        [],
+        "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT"
+      ]
+    ]
+  },
+  {
+    "node": 3,
+    "at": 1793787988.7544696,
+    "backends": [
+      [
+        801714,
+        "",
+        "active",
+        null,
+        null,
+        42,
+        [],
+        "SELECT partdist.pg_raft_catchup()"
+      ],
+      [
+        801747,
+        "",
+        "active",
+        null,
+        null,
+        1,
+        [],
+        "SELECT partdist.pg_raft_apply_committed()"
+      ]
+    ]
+  },
+  {
+    "node": 51,
+    "at": 1793787989.9876392,
+    "backends": [
+      [
+        801904,
+        "pg_raft_rpc",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        4,
+        [],
+        "SELECT partdist.pg_raft_heartbeat_multi(1, '0 356 695 356 700')"
+      ],
+      [
+        801913,
+        "pg_raft_rpc",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        2,
+        [],
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 97 797 97 797;102013 97 987 97 987')"
+      ],
+      [
+        801946,
+        "pg_raft_rpc",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        1,
+        [],
+        "SELECT partdist.pg_raft_append_entries(97::bigint, 3, 987::bigint, 97::bigint, 987::bigint, 988::bigint, 97::bigint, 'OP_PARWAL', '{\"partition_lsn\":74"
+      ]
+    ]
+  }
+]

@@ -1,0 +1,10 @@
+{
+  "steps": [
+    {
+      "label": "build-raft",
+      "code": 0,
+      "seconds": 24.999663412570953
+    }
+  ],
+  "passed": true
+}

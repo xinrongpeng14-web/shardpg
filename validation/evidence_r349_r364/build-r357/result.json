@@ -1,0 +1,35 @@
+{
+  "scope": "Build exact orphan visibility and custom socket recovery after r349 terminates. Preserve r342 Raft runtime; private source copies only, no installation.",
+  "steps": [
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-partdist-src-r357-orphan-proof",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 28.57678141631186
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_orphan_read_evidence.py"
+      ],
+      "code": 0,
+      "seconds": 6.250003117136657
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [],
+    "pg-partdist-src": [
+      "src/shard_visibility.c",
+      "src/dtx_pending.c",
+      "include/dtx_pending.h",
+      "test/test_orphan_read_evidence.py"
+    ]
+  },
+  "passed": true
+}

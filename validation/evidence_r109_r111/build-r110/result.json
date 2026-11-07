@@ -1,0 +1,26 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r110-batch-retry",
+      "code": 0,
+      "seconds": 39.560740762390196
+    },
+    {
+      "label": "pg-partdist-src-r110-batch-retry",
+      "code": 0,
+      "seconds": 0.14981146063655615
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c",
+      "test/test_proposal_completion.py",
+      "test/test_ingress_batch_retry.py"
+    ],
+    "pg-partdist-src": [
+      "tools/shardpgctl/tests/test_shardpgctl.py"
+    ]
+  },
+  "passed": true
+}

@@ -1,0 +1,80 @@
+{
+  "scope": "Observe real VACU prepare timing without changing timeouts or protocol.\nFirst commit a real two-shard read, then one new write only if that succeeded.\nNever repeat either failed transaction. Low-rate SQL sampling is diagnostic\nload, not a throughput benchmark or a replacement for normal acceptance.\n",
+  "calls": [
+    {
+      "pid": 900853,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),current_setting('shardpg.prepare_timeout_ms'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count()",
+      "args": [],
+      "at": 1793806342.8027787,
+      "result": [
+        [
+          "on",
+          "30s",
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.15595722198486328
+    },
+    {
+      "pid": 900854,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),current_setting('shardpg.prepare_timeout_ms'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count()",
+      "args": [],
+      "at": 1793806343.244462,
+      "result": [
+        [
+          "on",
+          "30s",
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.2109699249267578
+    },
+    {
+      "pid": 900858,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),current_setting('shardpg.prepare_timeout_ms'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count()",
+      "args": [],
+      "at": 1793806344.2003574,
+      "result": [
+        [
+          "on",
+          "30s",
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.05674862861633301
+    }
+  ],
+  "transactions": {},
+  "sampling_errors": [],
+  "driver_pid": 900847,
+  "settings": {
+    "1": [
+      [
+        "on",
+        "30s",
+        0,
+        0
+      ]
+    ],
+    "3": [
+      [
+        "on",
+        "30s",
+        0,
+        0
+      ]
+    ],
+    "51": [
+      [
+        "on",
+        "30s",
+        0,
+        0
+      ]
+    ]
+  },
+  "error": "AssertionError()"
+}

@@ -1,0 +1,38 @@
+[
+  {
+    "activity": [
+      [
+        513975,
+        "LWLock",
+        "pg_raft_durable_log",
+        "SELECT partdist.pg_raft_append_entries_batch(58::bigint, 49, 455::bigint, 58::bigint, 455::bigint, 102013::bigint, ARRAY[456,457,458,459,460,461]::bigint[], 58:",
+        "0:00:00.303187"
+      ]
+    ],
+    "code": 0
+  },
+  {
+    "activity": [
+      [
+        513975,
+        null,
+        null,
+        "SELECT partdist.pg_raft_append_entries_batch(58::bigint, 49, 455::bigint, 58::bigint, 455::bigint, 102013::bigint, ARRAY[456,457,458,459,460,461]::bigint[], 58:",
+        "0:00:05.944708"
+      ]
+    ],
+    "code": 0
+  },
+  {
+    "activity": [
+      [
+        513975,
+        null,
+        null,
+        "SELECT partdist.pg_raft_append_entries_batch(58::bigint, 49, 455::bigint, 58::bigint, 455::bigint, 102013::bigint, ARRAY[456,457,458,459,460,461]::bigint[], 58:",
+        "0:00:09.220868"
+      ]
+    ],
+    "code": 0
+  }
+]

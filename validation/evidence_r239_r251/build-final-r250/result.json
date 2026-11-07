@@ -1,0 +1,26 @@
+{
+  "scope": "Finalize the r246 private build packaging and record the production prefix-copy boundary test; do not install or change running libraries.",
+  "steps": [
+    {
+      "command": [
+        "python3",
+        "/source/pg-raft-src/test/test_physical_verification_batch.py"
+      ],
+      "code": 0,
+      "seconds": 5.979088231921196
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-partdist-src-r246-prefix-copy",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 1.489395471289754
+    }
+  ],
+  "passed": true
+}

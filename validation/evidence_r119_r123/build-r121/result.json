@@ -1,0 +1,45 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r121-recovery",
+      "code": 0,
+      "seconds": 25.832914841361344
+    },
+    {
+      "label": "pg-partdist-src-r121-recovery",
+      "code": 0,
+      "seconds": 1.5008600587025285
+    },
+    {
+      "label": "test_replica_verification_barrier",
+      "code": 0,
+      "seconds": 0.29456136748194695
+    },
+    {
+      "label": "test_raft_local_incarnation",
+      "code": 0,
+      "seconds": 5.101893151178956
+    },
+    {
+      "label": "test_node_identity_rdl.py",
+      "code": 1,
+      "seconds": 2.052073718048632
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_node_identity_rdl.c",
+      "src/raft_consensus.c",
+      "sql/pg_raft--1.0.sql",
+      "sql/node_retirement.sql",
+      "test/test_node_identity_rdl_verifier.py",
+      "test/test_node_identity_rdl.py"
+    ],
+    "pg-partdist-src": [
+      "src/replay/replica_fingerprint.c",
+      "test/test_handover_touch_lifetime.py"
+    ]
+  },
+  "error": "AssertionError('test_node_identity_rdl.py')"
+}

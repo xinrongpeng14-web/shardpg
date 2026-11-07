@@ -1,0 +1,89 @@
+{
+  "source": {
+    "role": "leader",
+    "phase": "stable",
+    "source": "durable_config_journal",
+    "group_id": 102012,
+    "learners": [
+      3
+    ],
+    "generation": 102013,
+    "local_node": 2,
+    "config_term": 7,
+    "leader_node": 2,
+    "local_voter": true,
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "config_index": 11,
+    "current_term": 18,
+    "last_applied": 62,
+    "last_log_index": 62,
+    "committed_voters": [
+      2
+    ],
+    "effective_learners": [
+      3
+    ],
+    "committed_new_voters": [],
+    "effective_new_voters": [],
+    "effective_old_voters": [
+      2
+    ],
+    "journal_commit_index": 62,
+    "target_progress_available": false,
+    "configuration_snapshot_kind": "retained_prefix_checkpoint",
+    "configuration_snapshot_term": 7,
+    "membership_change_supported": false,
+    "configuration_snapshot_index": 11
+  },
+  "args": [
+    102012,
+    2,
+    18,
+    62,
+    18,
+    11,
+    7
+  ],
+  "target": {
+    "role": "follower",
+    "phase": "stable",
+    "source": "durable_config_journal",
+    "group_id": 102012,
+    "learners": [
+      3
+    ],
+    "generation": 102013,
+    "local_node": 3,
+    "config_term": 7,
+    "leader_node": 2,
+    "local_voter": false,
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "config_index": 11,
+    "current_term": 18,
+    "last_applied": 62,
+    "learner_ready": true,
+    "physical_plsn": 43,
+    "last_log_index": 62,
+    "committed_voters": [
+      2
+    ],
+    "node_incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+    "system_identifier": "7703647113010010516",
+    "effective_learners": [
+      3
+    ],
+    "committed_new_voters": [],
+    "effective_new_voters": [],
+    "effective_old_voters": [
+      2
+    ],
+    "journal_commit_index": 62,
+    "verified_commit_term": 18,
+    "verified_commit_index": 62,
+    "target_progress_available": false,
+    "configuration_snapshot_kind": "retained_prefix_checkpoint",
+    "configuration_snapshot_term": 7,
+    "membership_change_supported": false,
+    "configuration_snapshot_index": 11
+  }
+}

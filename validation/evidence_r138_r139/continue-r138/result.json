@@ -1,0 +1,42 @@
+{
+  "scope": "Strictly sequential isolated recovery, real outcome and CLI acceptance.",
+  "steps": [
+    {
+      "script": "quiesce_r138",
+      "at": 1793782687.7827392,
+      "seconds": 129.29988765716553,
+      "code": 0
+    },
+    {
+      "script": "build_r138",
+      "at": 1793782817.0832214,
+      "seconds": 48.43259906768799,
+      "code": 0
+    },
+    {
+      "script": "upgrade_prefix_r138",
+      "at": 1793782865.5182698,
+      "seconds": 308.58577704429626,
+      "code": 0
+    },
+    {
+      "script": "outcome_history_r138",
+      "at": 1793783174.1048548,
+      "seconds": 79.63370704650879,
+      "code": 0
+    },
+    {
+      "script": "fresh_extension_r138",
+      "at": 1793783253.73963,
+      "seconds": 35.442763328552246,
+      "code": 0
+    },
+    {
+      "script": "cli_node57_r138",
+      "at": 1793783289.183046,
+      "seconds": 293.03296971321106,
+      "code": 1
+    }
+  ],
+  "error": "AssertionError('cli_node57_r138')"
+}

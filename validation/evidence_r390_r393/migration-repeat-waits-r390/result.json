@@ -1,0 +1,161 @@
+{
+  "1": [],
+  "3": [
+    [
+      1112076,
+      "",
+      "active",
+      null,
+      null,
+      "0:51:21.256729",
+      "SELECT partdist.dtx_dispatch()",
+      []
+    ],
+    [
+      1125033,
+      "pg_raft_rpc",
+      "active",
+      null,
+      null,
+      "0:00:02.548211",
+      "SELECT partdist.pg_raft_heartbeat_multi(47, '102012 139 1397 139 1397')",
+      []
+    ],
+    [
+      1124524,
+      "pg_raft_rpc",
+      "active",
+      null,
+      null,
+      "0:00:02.009208",
+      "SELECT partdist.pg_raft_heartbeat_multi(51, '102013 151 1524 151 1524')",
+      []
+    ],
+    [
+      1125044,
+      "pg_raft_rpc",
+      "active",
+      null,
+      null,
+      "0:00:01.562385",
+      "SELECT (partdist.pg_raft_membership_status(102013)->>'last_log_index')::bigint",
+      []
+    ],
+    [
+      1125004,
+      "pg_raft_rpc",
+      "active",
+      "Lock",
+      "advisory",
+      "0:00:01.343086",
+      "SELECT partdist.pg_raft_append_entries(139::bigint, 47, 1397::bigint, 139::bigint, 1397::bigint, NULL, NULL, NULL, NULL, 102012::bigint, NULL)",
+      [
+        1125033
+      ]
+    ],
+    [
+      1112092,
+      "",
+      "active",
+      null,
+      null,
+      "0:00:00.784299",
+      "SELECT partdist.pg_raft_reconcile_group_allocations(32)",
+      []
+    ]
+  ],
+  "47": [
+    [
+      1118094,
+      "",
+      "active",
+      "Extension",
+      "Extension",
+      "0:27:06.724185",
+      "SELECT partdist.dtx_dispatch()",
+      []
+    ],
+    [
+      1124988,
+      "",
+      "active",
+      null,
+      null,
+      "0:00:23.154725",
+      "SELECT partdist.pg_raft_catchup()",
+      []
+    ],
+    [
+      1118136,
+      "",
+      "active",
+      null,
+      null,
+      "0:00:04.017476",
+      "SELECT partdist.pg_raft_apply_committed()",
+      []
+    ],
+    [
+      1125058,
+      "shardpg_dtx_internal",
+      "active",
+      null,
+      null,
+      "0:00:01.412060",
+      "SELECT partdist.dtx_finish_decision_identity('{\"node_id\": 47, \"incarnation\": \"fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9\", \"cluster_uuid\": \"1dd4d518-2667-43e5-848c-a9fed74262ae\", \"system_identifier\": \"7703653417874925446\"}'::jsonb,73729,102012,2,0)",
+      []
+    ],
+    [
+      1124774,
+      "pg_raft_rpc",
+      "active",
+      null,
+      null,
+      "0:00:01.175638",
+      "SELECT partdist.pg_raft_heartbeat_multi(51, '102013 151 1524 151 1524')",
+      []
+    ]
+  ],
+  "51": [
+    [
+      1111993,
+      "",
+      "active",
+      null,
+      null,
+      "0:51:35.764018",
+      "SELECT partdist.dtx_dispatch()",
+      []
+    ],
+    [
+      1125024,
+      "",
+      "active",
+      null,
+      null,
+      "0:00:10.450283",
+      "SELECT partdist.pg_raft_catchup()",
+      []
+    ],
+    [
+      1121540,
+      "",
+      "active",
+      "LWLock",
+      "pg_raft_durable_log",
+      "0:00:01.704526",
+      "SELECT partdist.pg_raft_apply_committed()",
+      []
+    ],
+    [
+      1125071,
+      "pg_raft_rpc",
+      "active",
+      "LWLock",
+      "pg_raft_durable_log",
+      "0:00:01.033378",
+      "SELECT partdist.pg_raft_heartbeat_multi(3, '0 392 909 392 909')",
+      []
+    ]
+  ]
+}

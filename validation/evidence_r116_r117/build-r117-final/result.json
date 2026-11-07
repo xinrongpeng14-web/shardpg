@@ -1,0 +1,15 @@
+{
+  "steps": [
+    {
+      "label": "build",
+      "code": 0,
+      "seconds": 1.9398127431049943
+    },
+    {
+      "label": "retired-storage",
+      "code": 0,
+      "seconds": 0.2665799669921398
+    }
+  ],
+  "passed": true
+}

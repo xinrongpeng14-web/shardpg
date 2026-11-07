@@ -1,0 +1,404 @@
+{
+  "scope": "Actual flock contention and SQL cancellation on original data journals.\nNo files, peers, history or cursors are edited. Normal journal retries must\npreserve committed history and recover after lock release without restart.\n",
+  "checks": [
+    {
+      "node": 3,
+      "group": 102012,
+      "cancel": false,
+      "before": {
+        "role": "leader",
+        "phase": "stable",
+        "source": "durable_config_journal",
+        "group_id": 102012,
+        "learners": [],
+        "generation": 102013,
+        "local_node": 3,
+        "config_term": 89,
+        "leader_node": 3,
+        "local_voter": true,
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "config_index": 740,
+        "current_term": 107,
+        "last_applied": 842,
+        "last_log_index": 842,
+        "committed_voters": [
+          3,
+          51
+        ],
+        "effective_learners": [],
+        "committed_new_voters": [],
+        "effective_new_voters": [],
+        "effective_old_voters": [
+          3,
+          51
+        ],
+        "journal_commit_index": 842,
+        "target_progress_available": false,
+        "configuration_snapshot_kind": "retained_prefix_checkpoint",
+        "configuration_snapshot_term": 89,
+        "membership_change_supported": false,
+        "configuration_snapshot_index": 740
+      },
+      "locked_sha256": "4d786b414526f3edd3c41366281c5289eac6b2fb57877f48a43dcb2224fe3464",
+      "no_early_reply": true,
+      "response": {
+        "rows": [
+          [
+            {
+              "role": "leader",
+              "phase": "stable",
+              "source": "durable_config_journal",
+              "group_id": 102012,
+              "learners": [],
+              "generation": 102013,
+              "local_node": 3,
+              "config_term": 89,
+              "leader_node": 3,
+              "local_voter": true,
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "config_index": 740,
+              "current_term": 107,
+              "last_applied": 842,
+              "last_log_index": 842,
+              "committed_voters": [
+                3,
+                51
+              ],
+              "effective_learners": [],
+              "committed_new_voters": [],
+              "effective_new_voters": [],
+              "effective_old_voters": [
+                3,
+                51
+              ],
+              "journal_commit_index": 842,
+              "target_progress_available": false,
+              "configuration_snapshot_kind": "retained_prefix_checkpoint",
+              "configuration_snapshot_term": 89,
+              "membership_change_supported": false,
+              "configuration_snapshot_index": 740
+            }
+          ]
+        ],
+        "seconds": 1.9868773324415088
+      },
+      "after": {
+        "role": "leader",
+        "phase": "stable",
+        "source": "durable_config_journal",
+        "group_id": 102012,
+        "learners": [],
+        "generation": 102013,
+        "local_node": 3,
+        "config_term": 89,
+        "leader_node": 3,
+        "local_voter": true,
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "config_index": 740,
+        "current_term": 107,
+        "last_applied": 842,
+        "last_log_index": 842,
+        "committed_voters": [
+          3,
+          51
+        ],
+        "effective_learners": [],
+        "committed_new_voters": [],
+        "effective_new_voters": [],
+        "effective_old_voters": [
+          3,
+          51
+        ],
+        "journal_commit_index": 842,
+        "target_progress_available": false,
+        "configuration_snapshot_kind": "retained_prefix_checkpoint",
+        "configuration_snapshot_term": 89,
+        "membership_change_supported": false,
+        "configuration_snapshot_index": 740
+      },
+      "passed": true
+    },
+    {
+      "node": 3,
+      "group": 102012,
+      "cancel": true,
+      "before": {
+        "role": "leader",
+        "phase": "stable",
+        "source": "durable_config_journal",
+        "group_id": 102012,
+        "learners": [],
+        "generation": 102013,
+        "local_node": 3,
+        "config_term": 89,
+        "leader_node": 3,
+        "local_voter": true,
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "config_index": 740,
+        "current_term": 107,
+        "last_applied": 842,
+        "last_log_index": 842,
+        "committed_voters": [
+          3,
+          51
+        ],
+        "effective_learners": [],
+        "committed_new_voters": [],
+        "effective_new_voters": [],
+        "effective_old_voters": [
+          3,
+          51
+        ],
+        "journal_commit_index": 842,
+        "target_progress_available": false,
+        "configuration_snapshot_kind": "retained_prefix_checkpoint",
+        "configuration_snapshot_term": 89,
+        "membership_change_supported": false,
+        "configuration_snapshot_index": 740
+      },
+      "locked_sha256": "4d786b414526f3edd3c41366281c5289eac6b2fb57877f48a43dcb2224fe3464",
+      "response": {
+        "error": {
+          "code": "57014",
+          "message": "canceling statement due to statement timeout\n"
+        },
+        "seconds": 1.74568588193506
+      },
+      "after": {
+        "role": "leader",
+        "phase": "stable",
+        "source": "durable_config_journal",
+        "group_id": 102012,
+        "learners": [],
+        "generation": 102013,
+        "local_node": 3,
+        "config_term": 89,
+        "leader_node": 3,
+        "local_voter": true,
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "config_index": 740,
+        "current_term": 107,
+        "last_applied": 842,
+        "last_log_index": 842,
+        "committed_voters": [
+          3,
+          51
+        ],
+        "effective_learners": [],
+        "committed_new_voters": [],
+        "effective_new_voters": [],
+        "effective_old_voters": [
+          3,
+          51
+        ],
+        "journal_commit_index": 842,
+        "target_progress_available": false,
+        "configuration_snapshot_kind": "retained_prefix_checkpoint",
+        "configuration_snapshot_term": 89,
+        "membership_change_supported": false,
+        "configuration_snapshot_index": 740
+      },
+      "passed": true
+    },
+    {
+      "node": 51,
+      "group": 102013,
+      "cancel": false,
+      "before": {
+        "role": "leader",
+        "phase": "stable",
+        "source": "durable_config_journal",
+        "group_id": 102013,
+        "learners": [],
+        "generation": 102014,
+        "local_node": 51,
+        "config_term": 81,
+        "leader_node": 51,
+        "local_voter": true,
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "config_index": 931,
+        "current_term": 108,
+        "last_applied": 1033,
+        "last_log_index": 1033,
+        "committed_voters": [
+          3,
+          51
+        ],
+        "effective_learners": [],
+        "committed_new_voters": [],
+        "effective_new_voters": [],
+        "effective_old_voters": [
+          3,
+          51
+        ],
+        "journal_commit_index": 1033,
+        "target_progress_available": false,
+        "configuration_snapshot_kind": "retained_prefix_checkpoint",
+        "configuration_snapshot_term": 81,
+        "membership_change_supported": false,
+        "configuration_snapshot_index": 931
+      },
+      "locked_sha256": "28e3d8d7c25f94459d8508566c3bb9f55e10626123145af00ae85fe97a83fd8d",
+      "no_early_reply": true,
+      "response": {
+        "rows": [
+          [
+            {
+              "role": "leader",
+              "phase": "stable",
+              "source": "durable_config_journal",
+              "group_id": 102013,
+              "learners": [],
+              "generation": 102014,
+              "local_node": 51,
+              "config_term": 81,
+              "leader_node": 51,
+              "local_voter": true,
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "config_index": 931,
+              "current_term": 108,
+              "last_applied": 1033,
+              "last_log_index": 1033,
+              "committed_voters": [
+                3,
+                51
+              ],
+              "effective_learners": [],
+              "committed_new_voters": [],
+              "effective_new_voters": [],
+              "effective_old_voters": [
+                3,
+                51
+              ],
+              "journal_commit_index": 1033,
+              "target_progress_available": false,
+              "configuration_snapshot_kind": "retained_prefix_checkpoint",
+              "configuration_snapshot_term": 81,
+              "membership_change_supported": false,
+              "configuration_snapshot_index": 931
+            }
+          ]
+        ],
+        "seconds": 1.9579567480832338
+      },
+      "after": {
+        "role": "leader",
+        "phase": "stable",
+        "source": "durable_config_journal",
+        "group_id": 102013,
+        "learners": [],
+        "generation": 102014,
+        "local_node": 51,
+        "config_term": 81,
+        "leader_node": 51,
+        "local_voter": true,
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "config_index": 931,
+        "current_term": 108,
+        "last_applied": 1033,
+        "last_log_index": 1033,
+        "committed_voters": [
+          3,
+          51
+        ],
+        "effective_learners": [],
+        "committed_new_voters": [],
+        "effective_new_voters": [],
+        "effective_old_voters": [
+          3,
+          51
+        ],
+        "journal_commit_index": 1033,
+        "target_progress_available": false,
+        "configuration_snapshot_kind": "retained_prefix_checkpoint",
+        "configuration_snapshot_term": 81,
+        "membership_change_supported": false,
+        "configuration_snapshot_index": 931
+      },
+      "passed": true
+    },
+    {
+      "node": 51,
+      "group": 102013,
+      "cancel": true,
+      "before": {
+        "role": "leader",
+        "phase": "stable",
+        "source": "durable_config_journal",
+        "group_id": 102013,
+        "learners": [],
+        "generation": 102014,
+        "local_node": 51,
+        "config_term": 81,
+        "leader_node": 51,
+        "local_voter": true,
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "config_index": 931,
+        "current_term": 108,
+        "last_applied": 1033,
+        "last_log_index": 1033,
+        "committed_voters": [
+          3,
+          51
+        ],
+        "effective_learners": [],
+        "committed_new_voters": [],
+        "effective_new_voters": [],
+        "effective_old_voters": [
+          3,
+          51
+        ],
+        "journal_commit_index": 1033,
+        "target_progress_available": false,
+        "configuration_snapshot_kind": "retained_prefix_checkpoint",
+        "configuration_snapshot_term": 81,
+        "membership_change_supported": false,
+        "configuration_snapshot_index": 931
+      },
+      "locked_sha256": "28e3d8d7c25f94459d8508566c3bb9f55e10626123145af00ae85fe97a83fd8d",
+      "response": {
+        "error": {
+          "code": "57014",
+          "message": "canceling statement due to statement timeout\n"
+        },
+        "seconds": 1.5033886078745127
+      },
+      "after": {
+        "role": "leader",
+        "phase": "stable",
+        "source": "durable_config_journal",
+        "group_id": 102013,
+        "learners": [],
+        "generation": 102014,
+        "local_node": 51,
+        "config_term": 81,
+        "leader_node": 51,
+        "local_voter": true,
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "config_index": 931,
+        "current_term": 108,
+        "last_applied": 1033,
+        "last_log_index": 1033,
+        "committed_voters": [
+          3,
+          51
+        ],
+        "effective_learners": [],
+        "committed_new_voters": [],
+        "effective_new_voters": [],
+        "effective_old_voters": [
+          3,
+          51
+        ],
+        "journal_commit_index": 1033,
+        "target_progress_available": false,
+        "configuration_snapshot_kind": "retained_prefix_checkpoint",
+        "configuration_snapshot_term": 81,
+        "membership_change_supported": false,
+        "configuration_snapshot_index": 931
+      },
+      "passed": true
+    }
+  ],
+  "passed": true
+}

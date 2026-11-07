@@ -1,0 +1,51 @@
+{
+  "scope": "Rebuild after the r264 missing forward declaration and finish the bounded\noriginal-terminal repair, zero-sxid classification and durable outcome proof.\nNo install or running library changes.\n",
+  "steps": [
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_log_image_postbaseline.py"
+      ],
+      "code": 0,
+      "seconds": 3.9229639964178205
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-raft-src-r264-verified-resume",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 167.06718928087503
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-partdist-src-r264-verified-resume",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 5.74667433463037
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c"
+    ],
+    "pg-partdist-src": [
+      "Makefile",
+      "src/replay/replica_log_image.c",
+      "src/dtx/dtx_coordinator.c",
+      "sql/repair_branch_terminal.sql",
+      "sql/pg_partdist--1.0.sql",
+      "test/test_log_image_postbaseline.py"
+    ]
+  },
+  "passed": true
+}

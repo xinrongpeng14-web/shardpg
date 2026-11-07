@@ -1,0 +1,145 @@
+{
+  "1": {
+    "receipts": [
+      [
+        19880,
+        19880,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ]
+    ],
+    "activity": [
+      [
+        546413,
+        "active",
+        null,
+        null,
+        [],
+        "0:00:13.158164",
+        "SELECT partdist.pg_raft_catchup()"
+      ],
+      [
+        546245,
+        "active",
+        "Extension",
+        "Extension",
+        [],
+        "0:00:42.929643",
+        "SELECT * FROM shardpg.activate_table('public.r29_witness_probe')"
+      ],
+      [
+        546360,
+        "active",
+        "Extension",
+        "Extension",
+        [],
+        "0:00:23.006990",
+        "SELECT detail FROM shardpg.sync_replica_route(102013)"
+      ]
+    ]
+  },
+  "3": {
+    "receipts": [
+      [
+        26233,
+        26233,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      [
+        26241,
+        26241,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      [
+        26300,
+        26300,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ]
+    ],
+    "activity": [
+      [
+        544927,
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.515771",
+        "SELECT partdist.pg_raft_apply_committed()"
+      ],
+      [
+        544207,
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:00.019401",
+        "SELECT partdist.pg_raft_restore_local_replicas()"
+      ],
+      [
+        544348,
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.107121",
+        "SELECT partdist.pg_raft_heartbeat_multi(1, '0 322 520 322 520')"
+      ],
+      [
+        545297,
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:01.503008",
+        "SELECT partdist.pg_raft_heartbeat_multi(49, '102012 59 278 59 278;102013 66 561 66 561')"
+      ],
+      [
+        546486,
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.758657",
+        "SELECT partdist.dtx_refresh(102011)"
+      ]
+    ]
+  },
+  "49": {
+    "receipts": [
+      [
+        18123,
+        18123,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      [
+        18138,
+        18138,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      [
+        18187,
+        18187,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ]
+    ],
+    "activity": [
+      [
+        544172,
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.942645",
+        "SELECT partdist.pg_raft_apply_committed()"
+      ],
+      [
+        546496,
+        "active",
+        null,
+        null,
+        [],
+        "0:00:01.232529",
+        "SELECT partdist.dtx_refresh(102012)"
+      ]
+    ]
+  }
+}

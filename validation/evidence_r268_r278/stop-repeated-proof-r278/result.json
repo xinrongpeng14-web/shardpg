@@ -1,0 +1,9 @@
+{
+  "scope": "Stop only the task's r270 Python reader after a deterministic framing\nfailure is diagnosed and its replacement compiled. No PostgreSQL signal,\nbusiness retry or mutation of the original result. Preserve failure evidence.\n",
+  "at": 1793840900.0705967,
+  "repeated_failure_count": 46,
+  "target_pids": [
+    1059791
+  ],
+  "stopped_task_reader_only": true
+}

@@ -1,0 +1,470 @@
+{
+  "scope": "Install onboarding admission code and resume existing operations without changing their identity.",
+  "calls": [
+    {
+      "node": 2,
+      "query": "SELECT count(*) FROM pg_prepared_xacts",
+      "args": [],
+      "result": [
+        [
+          0
+        ]
+      ],
+      "seconds": 0.05241243727505207
+    },
+    {
+      "node": 1,
+      "query": "SELECT shard_id,operation_id::text,allocation_request::text,\n    placement_node,placement_host,placement_port,control_index\n    FROM partdist.shardpg_onboarding_shard ORDER BY shard_id",
+      "args": [],
+      "result": [
+        [
+          102010,
+          "d41029e3-7c55-471e-9e2c-fdc6e418ec9d",
+          "f01bdf88-3c9c-4382-bf8e-bc40a254f279",
+          2,
+          "127.0.0.1",
+          18733,
+          93
+        ],
+        [
+          102011,
+          "d41029e3-7c55-471e-9e2c-fdc6e418ec9d",
+          "c5e1e3ae-23ec-44f5-ab5b-4c7f3b3ac395",
+          3,
+          "127.0.0.1",
+          18734,
+          95
+        ],
+        [
+          102012,
+          "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+          "75a48217-7d4a-4147-8d92-4c672600935c",
+          2,
+          "127.0.0.1",
+          18733,
+          100
+        ],
+        [
+          102013,
+          "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+          "bf2fb468-f373-4646-9c7f-6a3ba4c898b3",
+          3,
+          "127.0.0.1",
+          18734,
+          101
+        ]
+      ],
+      "seconds": 0.2025481043383479
+    },
+    {
+      "node": 1,
+      "query": "SELECT partdist.shardpg_onboarding_resume(%s::uuid)",
+      "args": [
+        "d41029e3-7c55-471e-9e2c-fdc6e418ec9d"
+      ],
+      "result": [
+        [
+          {
+            "hint": "Resume remaining shards, then complete learner catch-up, voter promotion and route verification. The business write fence remains until those steps are verified.",
+            "state": "initial_voter_admitted",
+            "shard_id": 102010,
+            "operation_id": "d41029e3-7c55-471e-9e2c-fdc6e418ec9d",
+            "control_index": 93
+          }
+        ]
+      ],
+      "seconds": 15.179064743220806
+    },
+    {
+      "node": 1,
+      "query": "SELECT partdist.shardpg_onboarding_resume(%s::uuid)",
+      "args": [
+        "d41029e3-7c55-471e-9e2c-fdc6e418ec9d"
+      ],
+      "result": [
+        [
+          {
+            "hint": "Resume remaining shards, then complete learner catch-up, voter promotion and route verification. The business write fence remains until those steps are verified.",
+            "state": "initial_voter_admitted",
+            "shard_id": 102011,
+            "operation_id": "d41029e3-7c55-471e-9e2c-fdc6e418ec9d",
+            "control_index": 95
+          }
+        ]
+      ],
+      "seconds": 9.488018133677542
+    },
+    {
+      "node": 1,
+      "query": "SELECT partdist.shardpg_onboarding_resume(%s::uuid)",
+      "args": [
+        "d41029e3-7c55-471e-9e2c-fdc6e418ec9d"
+      ],
+      "result": [
+        [
+          {
+            "state": "awaiting_membership",
+            "reason": "all original placements have durable initial-voter admission; requested follower membership and route readiness are still pending",
+            "operation_id": "d41029e3-7c55-471e-9e2c-fdc6e418ec9d"
+          }
+        ]
+      ],
+      "seconds": 0.06729426328092813
+    },
+    {
+      "node": 1,
+      "query": "SELECT partdist.shardpg_onboarding_resume(%s::uuid)",
+      "args": [
+        "d41029e3-7c55-471e-9e2c-fdc6e418ec9d"
+      ],
+      "result": [
+        [
+          {
+            "state": "awaiting_membership",
+            "reason": "all original placements have durable initial-voter admission; requested follower membership and route readiness are still pending",
+            "operation_id": "d41029e3-7c55-471e-9e2c-fdc6e418ec9d"
+          }
+        ]
+      ],
+      "seconds": 0.0295806135982275
+    },
+    {
+      "node": 1,
+      "query": "SELECT partdist.shardpg_onboarding_resume(%s::uuid)",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "result": [
+        [
+          {
+            "hint": "Resume remaining shards, then complete learner catch-up, voter promotion and route verification. The business write fence remains until those steps are verified.",
+            "state": "initial_voter_admitted",
+            "shard_id": 102012,
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+            "control_index": 100
+          }
+        ]
+      ],
+      "seconds": 21.00872939452529
+    },
+    {
+      "node": 1,
+      "query": "SELECT partdist.shardpg_onboarding_resume(%s::uuid)",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "result": [
+        [
+          {
+            "hint": "Resume remaining shards, then complete learner catch-up, voter promotion and route verification. The business write fence remains until those steps are verified.",
+            "state": "initial_voter_admitted",
+            "shard_id": 102013,
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+            "control_index": 101
+          }
+        ]
+      ],
+      "seconds": 14.320180370472372
+    },
+    {
+      "node": 1,
+      "query": "SELECT partdist.shardpg_onboarding_resume(%s::uuid)",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "result": [
+        [
+          {
+            "state": "awaiting_membership",
+            "reason": "all original placements have durable initial-voter admission; requested follower membership and route readiness are still pending",
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+          }
+        ]
+      ],
+      "seconds": 0.24576957803219557
+    },
+    {
+      "node": 1,
+      "query": "SELECT partdist.shardpg_onboarding_resume(%s::uuid)",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "result": [
+        [
+          {
+            "state": "awaiting_membership",
+            "reason": "all original placements have durable initial-voter admission; requested follower membership and route readiness are still pending",
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+          }
+        ]
+      ],
+      "seconds": 0.24634116515517235
+    },
+    {
+      "node": 1,
+      "query": "SELECT shard_id,operation_id::text,allocation_request::text,\n    placement_node,placement_host,placement_port,control_index\n    FROM partdist.shardpg_onboarding_shard ORDER BY shard_id",
+      "args": [],
+      "result": [
+        [
+          102010,
+          "d41029e3-7c55-471e-9e2c-fdc6e418ec9d",
+          "f01bdf88-3c9c-4382-bf8e-bc40a254f279",
+          2,
+          "127.0.0.1",
+          18733,
+          93
+        ],
+        [
+          102011,
+          "d41029e3-7c55-471e-9e2c-fdc6e418ec9d",
+          "c5e1e3ae-23ec-44f5-ab5b-4c7f3b3ac395",
+          3,
+          "127.0.0.1",
+          18734,
+          95
+        ],
+        [
+          102012,
+          "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+          "75a48217-7d4a-4147-8d92-4c672600935c",
+          2,
+          "127.0.0.1",
+          18733,
+          100
+        ],
+        [
+          102013,
+          "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+          "bf2fb468-f373-4646-9c7f-6a3ba4c898b3",
+          3,
+          "127.0.0.1",
+          18734,
+          101
+        ]
+      ],
+      "seconds": 0.27513393852859735
+    },
+    {
+      "node": 1,
+      "query": "SELECT shard_id,stage,outcome FROM partdist.shardpg_onboarding_shard ORDER BY shard_id",
+      "args": [],
+      "result": [
+        [
+          102010,
+          "placement_admitted",
+          "confirmed"
+        ],
+        [
+          102011,
+          "placement_admitted",
+          "confirmed"
+        ],
+        [
+          102012,
+          "placement_admitted",
+          "confirmed"
+        ],
+        [
+          102013,
+          "placement_admitted",
+          "confirmed"
+        ]
+      ],
+      "seconds": 0.7196383262053132
+    },
+    {
+      "node": 1,
+      "query": "SELECT current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "result": [
+        [
+          "on"
+        ]
+      ],
+      "seconds": 0.03505633119493723
+    },
+    {
+      "node": 2,
+      "query": "SELECT current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "result": [
+        [
+          "on"
+        ]
+      ],
+      "seconds": 0.06985282525420189
+    },
+    {
+      "node": 3,
+      "query": "SELECT current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "result": [
+        [
+          "on"
+        ]
+      ],
+      "seconds": 0.5340011073276401
+    },
+    {
+      "node": 47,
+      "query": "SELECT current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "result": [
+        [
+          "on"
+        ]
+      ],
+      "seconds": 0.18598196655511856
+    },
+    {
+      "node": 49,
+      "query": "SELECT current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "result": [
+        [
+          "on"
+        ]
+      ],
+      "seconds": 0.008750136010348797
+    },
+    {
+      "node": 51,
+      "query": "SELECT current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "result": [
+        [
+          "on"
+        ]
+      ],
+      "seconds": 0.019563602283596992
+    },
+    {
+      "node": 57,
+      "query": "SELECT current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "result": [
+        [
+          "on"
+        ]
+      ],
+      "seconds": 0.20778233092278242
+    }
+  ],
+  "installed": [
+    1,
+    2,
+    3,
+    47,
+    49,
+    51,
+    57
+  ],
+  "identities_before": [
+    [
+      102010,
+      "d41029e3-7c55-471e-9e2c-fdc6e418ec9d",
+      "f01bdf88-3c9c-4382-bf8e-bc40a254f279",
+      2,
+      "127.0.0.1",
+      18733,
+      93
+    ],
+    [
+      102011,
+      "d41029e3-7c55-471e-9e2c-fdc6e418ec9d",
+      "c5e1e3ae-23ec-44f5-ab5b-4c7f3b3ac395",
+      3,
+      "127.0.0.1",
+      18734,
+      95
+    ],
+    [
+      102012,
+      "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+      "75a48217-7d4a-4147-8d92-4c672600935c",
+      2,
+      "127.0.0.1",
+      18733,
+      100
+    ],
+    [
+      102013,
+      "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+      "bf2fb468-f373-4646-9c7f-6a3ba4c898b3",
+      3,
+      "127.0.0.1",
+      18734,
+      101
+    ]
+  ],
+  "identities_after": [
+    [
+      102010,
+      "d41029e3-7c55-471e-9e2c-fdc6e418ec9d",
+      "f01bdf88-3c9c-4382-bf8e-bc40a254f279",
+      2,
+      "127.0.0.1",
+      18733,
+      93
+    ],
+    [
+      102011,
+      "d41029e3-7c55-471e-9e2c-fdc6e418ec9d",
+      "c5e1e3ae-23ec-44f5-ab5b-4c7f3b3ac395",
+      3,
+      "127.0.0.1",
+      18734,
+      95
+    ],
+    [
+      102012,
+      "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+      "75a48217-7d4a-4147-8d92-4c672600935c",
+      2,
+      "127.0.0.1",
+      18733,
+      100
+    ],
+    [
+      102013,
+      "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+      "bf2fb468-f373-4646-9c7f-6a3ba4c898b3",
+      3,
+      "127.0.0.1",
+      18734,
+      101
+    ]
+  ],
+  "stages": [
+    [
+      102010,
+      "placement_admitted",
+      "confirmed"
+    ],
+    [
+      102011,
+      "placement_admitted",
+      "confirmed"
+    ],
+    [
+      102012,
+      "placement_admitted",
+      "confirmed"
+    ],
+    [
+      102013,
+      "placement_admitted",
+      "confirmed"
+    ]
+  ],
+  "vacu": {
+    "1": "on",
+    "2": "on",
+    "3": "on",
+    "47": "on",
+    "49": "on",
+    "51": "on",
+    "57": "on"
+  },
+  "passed": true
+}

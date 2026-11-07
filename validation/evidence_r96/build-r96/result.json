@@ -1,0 +1,59 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "test_append_batch_scope",
+      "code": 0,
+      "seconds": 0.6057332204654813
+    },
+    {
+      "label": "test_follower_append_term_fence",
+      "code": 0,
+      "seconds": 0.7473348891362548
+    },
+    {
+      "label": "test_ingress_batch_retry",
+      "code": 0,
+      "seconds": 0.5876365518197417
+    },
+    {
+      "label": "test_durable_prefix_visit",
+      "code": 0,
+      "seconds": 2.1604992412030697
+    },
+    {
+      "label": "test_physical_verification_batch",
+      "code": 0,
+      "seconds": 0.35081075318157673
+    },
+    {
+      "label": "test_parwal_batch_verification",
+      "code": 0,
+      "seconds": 0.5018777819350362
+    },
+    {
+      "label": "pg-raft-src-r96-physical-batch",
+      "code": 0,
+      "seconds": 37.70881434343755
+    },
+    {
+      "label": "pg-partdist-src-r96-physical-batch",
+      "code": 0,
+      "seconds": 2.686367497779429
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c",
+      "test/test_physical_verification_batch.py"
+    ],
+    "pg-partdist-src": [
+      "Makefile",
+      "src/raft_boundary.c",
+      "sql/pg_partdist--1.0.sql",
+      "sql/parwal_batch_verification.sql",
+      "test/test_parwal_batch_verification.py"
+    ]
+  },
+  "passed": true
+}

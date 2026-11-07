@@ -1,0 +1,502 @@
+{
+  "scope": "Real table-level readiness over both admitted data groups; preserve all business write fences. Not table activation or business migration.",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT conrelid,conname,convalidated,pg_get_expr(conbin,conrelid) FROM pg_constraint WHERE conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence') ORDER BY 1,2",
+      "args": [],
+      "at": 1793736333.158138,
+      "result": [
+        [
+          19863,
+          "shardpg_onboarding_write_fence",
+          false,
+          "false"
+        ],
+        [
+          19880,
+          "shardpg_onboarding_write_fence",
+          false,
+          "false"
+        ]
+      ],
+      "seconds": 0.2697641849517822
+    },
+    {
+      "node": 2,
+      "sql": "SELECT conrelid,conname,convalidated,pg_get_expr(conbin,conrelid) FROM pg_constraint WHERE conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence') ORDER BY 1,2",
+      "args": [],
+      "at": 1793736333.428466,
+      "result": [
+        [
+          18038,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          18046,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          18060,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          18068,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ]
+      ],
+      "seconds": 0.5314469337463379
+    },
+    {
+      "node": 3,
+      "sql": "SELECT conrelid,conname,convalidated,pg_get_expr(conbin,conrelid) FROM pg_constraint WHERE conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence') ORDER BY 1,2",
+      "args": [],
+      "at": 1793736333.960555,
+      "result": [
+        [
+          26215,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          26223,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          26233,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          26241,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          26300,
+          "shardpg_learner_write_fence",
+          false,
+          "false"
+        ],
+        [
+          26300,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ]
+      ],
+      "seconds": 0.22224211692810059
+    },
+    {
+      "node": 49,
+      "sql": "SELECT conrelid,conname,convalidated,pg_get_expr(conbin,conrelid) FROM pg_constraint WHERE conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence') ORDER BY 1,2",
+      "args": [],
+      "at": 1793736334.183511,
+      "result": [
+        [
+          18114,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          18123,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          18138,
+          "shardpg_learner_write_fence",
+          false,
+          "false"
+        ],
+        [
+          18138,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          18187,
+          "shardpg_learner_write_fence",
+          false,
+          "false"
+        ],
+        [
+          18187,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ]
+      ],
+      "seconds": 1.2998425960540771
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_readiness('public.r29_witness_probe'::regclass)",
+      "args": [],
+      "at": 1793736335.664036,
+      "error": {
+        "code": "55000",
+        "message": "shard 102012 replica route is not current at 127.0.0.1:18733",
+        "detail": null,
+        "hint": "Run SELECT * FROM shardpg.sync_replica_route(group_id) on the coordinator, then retry the readiness check."
+      },
+      "seconds": 19.537418603897095
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_readiness('public.r29_witness_probe'::regclass)",
+      "args": [],
+      "at": 1793736358.2194474,
+      "error": {
+        "code": "55000",
+        "message": "shard 102012 replica route is not current at 127.0.0.1:18733",
+        "detail": null,
+        "hint": "Run SELECT * FROM shardpg.sync_replica_route(group_id) on the coordinator, then retry the readiness check."
+      },
+      "seconds": 12.659180402755737
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_readiness('public.r29_witness_probe'::regclass)",
+      "args": [],
+      "at": 1793736373.883351,
+      "error": {
+        "code": "55000",
+        "message": "shard 102012 replica route is not current at 127.0.0.1:18733",
+        "detail": null,
+        "hint": "Run SELECT * FROM shardpg.sync_replica_route(group_id) on the coordinator, then retry the readiness check."
+      },
+      "seconds": 11.853584051132202
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_readiness('public.r29_witness_probe'::regclass)",
+      "args": [],
+      "at": 1793736388.7544456,
+      "error": {
+        "code": "55000",
+        "message": "shard 102012 replica route is not current at 127.0.0.1:18733",
+        "detail": null,
+        "hint": "Run SELECT * FROM shardpg.sync_replica_route(group_id) on the coordinator, then retry the readiness check."
+      },
+      "seconds": 15.203685283660889
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_readiness('public.r29_witness_probe'::regclass)",
+      "args": [],
+      "at": 1793736406.9671385,
+      "error": {
+        "code": "55000",
+        "message": "shard 102012 replica route is not current at 127.0.0.1:18733",
+        "detail": null,
+        "hint": "Run SELECT * FROM shardpg.sync_replica_route(group_id) on the coordinator, then retry the readiness check."
+      },
+      "seconds": 13.966692686080933
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_readiness('public.r29_witness_probe'::regclass)",
+      "args": [],
+      "at": 1793736423.9533694,
+      "error": {
+        "code": "55000",
+        "message": "shard 102012 replica route is not current at 127.0.0.1:18733",
+        "detail": null,
+        "hint": "Run SELECT * FROM shardpg.sync_replica_route(group_id) on the coordinator, then retry the readiness check."
+      },
+      "seconds": 13.00791335105896
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_readiness('public.r29_witness_probe'::regclass)",
+      "args": [],
+      "at": 1793736440.1317692,
+      "error": {
+        "code": "55000",
+        "message": "shard 102012 replica route is not current at 127.0.0.1:18733",
+        "detail": null,
+        "hint": "Run SELECT * FROM shardpg.sync_replica_route(group_id) on the coordinator, then retry the readiness check."
+      },
+      "seconds": 13.81606149673462
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_readiness('public.r29_witness_probe'::regclass)",
+      "args": [],
+      "at": 1793736456.970361,
+      "error": {
+        "code": "55000",
+        "message": "shard 102012 replica route is not current at 127.0.0.1:18733",
+        "detail": null,
+        "hint": "Run SELECT * FROM shardpg.sync_replica_route(group_id) on the coordinator, then retry the readiness check."
+      },
+      "seconds": 20.162611722946167
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_readiness('public.r29_witness_probe'::regclass)",
+      "args": [],
+      "at": 1793736480.1396425,
+      "error": {
+        "code": "55000",
+        "message": "shard 102012 replica route is not current at 127.0.0.1:18733",
+        "detail": null,
+        "hint": "Run SELECT * FROM shardpg.sync_replica_route(group_id) on the coordinator, then retry the readiness check."
+      },
+      "seconds": 11.77003812789917
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_readiness('public.r29_witness_probe'::regclass)",
+      "args": [],
+      "at": 1793736494.9138474,
+      "error": {
+        "code": "55000",
+        "message": "shard 102012 replica route is not current at 127.0.0.1:18733",
+        "detail": null,
+        "hint": "Run SELECT * FROM shardpg.sync_replica_route(group_id) on the coordinator, then retry the readiness check."
+      },
+      "seconds": 13.283262014389038
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_readiness('public.r29_witness_probe'::regclass)",
+      "args": [],
+      "at": 1793736511.2043583,
+      "error": {
+        "code": "55000",
+        "message": "shard 102012 replica route is not current at 127.0.0.1:18733",
+        "detail": null,
+        "hint": "Run SELECT * FROM shardpg.sync_replica_route(group_id) on the coordinator, then retry the readiness check."
+      },
+      "seconds": 12.71355152130127
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_readiness('public.r29_witness_probe'::regclass)",
+      "args": [],
+      "at": 1793736527.1149116,
+      "error": {
+        "code": "55000",
+        "message": "shard 102012 replica route is not current at 127.0.0.1:18733",
+        "detail": null,
+        "hint": "Run SELECT * FROM shardpg.sync_replica_route(group_id) on the coordinator, then retry the readiness check."
+      },
+      "seconds": 15.111909627914429
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_readiness('public.r29_witness_probe'::regclass)",
+      "args": [],
+      "at": 1793736545.385879,
+      "error": {
+        "code": "55000",
+        "message": "shard 102012 replica route is not current at 127.0.0.1:18733",
+        "detail": null,
+        "hint": "Run SELECT * FROM shardpg.sync_replica_route(group_id) on the coordinator, then retry the readiness check."
+      },
+      "seconds": 12.389686822891235
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_readiness('public.r29_witness_probe'::regclass)",
+      "args": [],
+      "at": 1793736560.872472,
+      "error": {
+        "code": "55000",
+        "message": "shard 102012 replica route is not current at 127.0.0.1:18733",
+        "detail": null,
+        "hint": "Run SELECT * FROM shardpg.sync_replica_route(group_id) on the coordinator, then retry the readiness check."
+      },
+      "seconds": 14.765063524246216
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_readiness('public.r29_witness_probe'::regclass)",
+      "args": [],
+      "at": 1793736578.643789,
+      "error": {
+        "code": "55000",
+        "message": "shard 102012 replica route is not current at 127.0.0.1:18733",
+        "detail": null,
+        "hint": "Run SELECT * FROM shardpg.sync_replica_route(group_id) on the coordinator, then retry the readiness check."
+      },
+      "seconds": 20.773117780685425
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_readiness('public.r29_witness_probe'::regclass)",
+      "args": [],
+      "at": 1793736602.4243584,
+      "error": {
+        "code": "55000",
+        "message": "shard 102012 replica route is not current at 127.0.0.1:18733",
+        "detail": null,
+        "hint": "Run SELECT * FROM shardpg.sync_replica_route(group_id) on the coordinator, then retry the readiness check."
+      },
+      "seconds": 14.488867044448853
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_readiness('public.r29_witness_probe'::regclass)",
+      "args": [],
+      "at": 1793736619.9194555,
+      "error": {
+        "code": "55000",
+        "message": "shard 102012 replica route is not current at 127.0.0.1:18733",
+        "detail": null,
+        "hint": "Run SELECT * FROM shardpg.sync_replica_route(group_id) on the coordinator, then retry the readiness check."
+      },
+      "seconds": 12.979511022567749
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_readiness('public.r29_witness_probe'::regclass)",
+      "args": [],
+      "at": 1793736635.919002,
+      "error": {
+        "code": "P0001",
+        "message": "127.0.0.1:18734 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: voting replica 49 is not physically ready",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 10.492708206176758
+    }
+  ],
+  "fences_before": {
+    "1": [
+      [
+        19863,
+        "shardpg_onboarding_write_fence",
+        false,
+        "false"
+      ],
+      [
+        19880,
+        "shardpg_onboarding_write_fence",
+        false,
+        "false"
+      ]
+    ],
+    "2": [
+      [
+        18038,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        18046,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        18060,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        18068,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ]
+    ],
+    "3": [
+      [
+        26215,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        26223,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        26233,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        26241,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        26300,
+        "shardpg_learner_write_fence",
+        false,
+        "false"
+      ],
+      [
+        26300,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ]
+    ],
+    "49": [
+      [
+        18114,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        18123,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        18138,
+        "shardpg_learner_write_fence",
+        false,
+        "false"
+      ],
+      [
+        18138,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        18187,
+        "shardpg_learner_write_fence",
+        false,
+        "false"
+      ],
+      [
+        18187,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ]
+    ]
+  },
+  "error": "RaiseException('127.0.0.1:18734 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: voting replica 49 is not physically ready\\nCONTEXT:  PL/pgSQL function addr_exec(text,integer,text,boolean) line 10 at RAISE\\nPL/pgSQL function shardpg_onboarding_readiness(regclass) line 47 at assignment\\n')"
+}

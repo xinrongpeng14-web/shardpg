@@ -1,0 +1,89 @@
+{
+  "scope": "Preserve r316's first post-COMMIT read failure, its original outcome evidence,\nand the subsequent heartbeat/prefix component tests and matching build.\nThis archive is evidence, not a claim that migration closure has passed.\n",
+  "directories": [
+    "build-r342",
+    "ingress-heartbeat-components-r340",
+    "business-outcome-r345",
+    "continue-closure-r338",
+    "business-normal-r316"
+  ],
+  "redacted": [],
+  "files": {
+    "build-r342/pg-raft-src.log": {
+      "bytes": 2985,
+      "sha256": "5d5c7bd75060a170ac4e738ff779f1986debee0c3fad4980bafe181228a1c8bf"
+    },
+    "build-r342/result.json": {
+      "bytes": 760,
+      "sha256": "c3da0df336ef4f7df29cb78e542e28d3ce9043a458dbd9171cb66282d4761b13"
+    },
+    "business-normal-r316/failure-node1.log": {
+      "bytes": 200000,
+      "sha256": "db9e784459f3706032fa38fd0381afefb757bceb92af59aef3034407d5ada7c5"
+    },
+    "business-normal-r316/failure-node2.log": {
+      "bytes": 200000,
+      "sha256": "221b718e249756a52ec5f8be55b08c51c1323bf6522e653e5d5ec112141566f6"
+    },
+    "business-normal-r316/failure-node3.log": {
+      "bytes": 200000,
+      "sha256": "69906ad52f977c972f9c15dac97b652233ca87303384a03631da603096abdba8"
+    },
+    "business-normal-r316/failure-node47.log": {
+      "bytes": 200000,
+      "sha256": "95f9f3142d068841c4a66fc43e6492f3fb01ad532ae7496d93e8df3d062b9e1b"
+    },
+    "business-normal-r316/failure-node51.log": {
+      "bytes": 200000,
+      "sha256": "897e1eec2420a329bc90e027e18f11e22ad1c4504becfe729f25bdc3d3d6890d"
+    },
+    "business-normal-r316/result.json": {
+      "bytes": 1454123,
+      "sha256": "6c374c0214aca288ed1f562f0b2c881ffca82185bdf9141b50a02e48edbf05ac"
+    },
+    "business-outcome-r345/node1.log": {
+      "bytes": 350000,
+      "sha256": "a95464a1dc77a47c3e780de9019073f33069c4efaabe74a9214ea1199b0632f7"
+    },
+    "business-outcome-r345/node3.log": {
+      "bytes": 350000,
+      "sha256": "406dede2ebd23522dbecb81952f53eb24e6593cac2e15fd1d6d63b0fac3d3b70"
+    },
+    "business-outcome-r345/node47.log": {
+      "bytes": 350000,
+      "sha256": "25fc6c3458ac3b9554b46c26a23876caa8fb645f3086919782d61d4d79a87feb"
+    },
+    "business-outcome-r345/node51.log": {
+      "bytes": 350000,
+      "sha256": "16efaf4002ca2499fefb23ef4a863f51b705e2684a0732d484e3bbd722527001"
+    },
+    "business-outcome-r345/result.json": {
+      "bytes": 9306,
+      "sha256": "04943d63f1923923547ea5362806246fa1033f4e82f51d5ea85bc45891859166"
+    },
+    "continue-closure-r338/business_normal_r316.log": {
+      "bytes": 9480,
+      "sha256": "c94e35ef2c13b2bff4eb5ba2fd6ebc0b7bff24710b4063b9eb2780f28fbd1745"
+    },
+    "continue-closure-r338/result.json": {
+      "bytes": 328,
+      "sha256": "cfdf66c916d393c9fc83ba3cb5e77f281c6f7b4b0837c9423ad88f45012f2c17"
+    },
+    "continue-closure-r338/resume_native_r337.log": {
+      "bytes": 84,
+      "sha256": "679d164dd5896851c756d818d51d471ccf56cfd97efaeade04d0d3575299e3c7"
+    },
+    "ingress-heartbeat-components-r340/result.json": {
+      "bytes": 955,
+      "sha256": "dc76e2d7f97f914dd3e49b338179fcb2271ca55f1c2283c94653eab5a559650f"
+    },
+    "ingress-heartbeat-components-r340/test_append_prefix_guard.log": {
+      "bytes": 262,
+      "sha256": "4a64b104d5cd2b8ea411054a11cf5cf2f10e3cc5889a08dfe3fab2694b0de068"
+    },
+    "ingress-heartbeat-components-r340/test_heartbeat_ack_deadline.log": {
+      "bytes": 172,
+      "sha256": "61cc0019c86cb8fc0e076e85d0e90026de65d6c80947831de9e7ae323bf6a376"
+    }
+  }
+}

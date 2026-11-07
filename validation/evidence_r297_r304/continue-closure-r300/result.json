@@ -1,0 +1,5 @@
+{
+  "scope": "Continue the original recovery, real VACU quorum work and public migration/cleanup/removal stages only after full original-image proof passes.",
+  "steps": [],
+  "error": "AssertionError(\"AssertionError('recover_original_images_r298')\")"
+}

@@ -1,0 +1,736 @@
+{
+  "scope": "Continue only the unfinished original warning reconciliation after r308's\nunknown remote observation reply. Preserve completed proofs and archives, query\ncurrent outcomes first, then retry the same public recovery operations. Never\nrepeat the business transaction or the already verified terminal repair.\n",
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT partdist.shard_divergence(%s::oid)",
+      "args": [
+        26233
+      ],
+      "at": 1793844713.7726393,
+      "rows": [
+        [
+          "2026-11-04 21:31:41.294442+00|\u590d\u5236\u6302\u94a9\u5931\u8d25\uff1a\u672c\u4e8b\u52a1\u5df2\u4e2d\u6b62\uff0c\u4f46 leader \u4fa7\u7684\u7269\u7406\u622a\u65ad\u4e0d\u968f\u56de\u6eda\u64a4\u9500\uff0c\u526f\u672c\u53ef\u80fd\u5df2\u5206\u53c9\uff08\u00a713 \u7ea6\u675f 13\uff09"
+        ]
+      ],
+      "seconds": 1.2784905433654785
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_divergence(%s::oid)",
+      "args": [
+        27054
+      ],
+      "at": 1793844715.0561535,
+      "rows": [
+        [
+          null
+        ]
+      ],
+      "seconds": 1.2563073635101318
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.shard_divergence(%s::oid)",
+      "args": [
+        18496
+      ],
+      "at": 1793844716.3134649,
+      "rows": [
+        [
+          null
+        ]
+      ],
+      "seconds": 3.496389150619507
+    },
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793844719.8127754,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 8.259233951568604
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793844728.0740883,
+      "rows": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.3968648910522461
+    },
+    {
+      "node": 47,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793844728.474086,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 4.817573547363281
+    },
+    {
+      "node": 47,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793844733.293934,
+      "rows": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.006655216217041016
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793844733.3021572,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 5.69431209564209
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793844739.0248146,
+      "rows": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.034934282302856445
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_membership_status(102013)",
+      "args": [],
+      "at": 1793844739.0608559,
+      "rows": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 3,
+            "config_term": 115,
+            "leader_node": 51,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 1367,
+            "current_term": 148,
+            "last_applied": 1467,
+            "last_log_index": 1467,
+            "committed_voters": [
+              3,
+              47,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              47,
+              51
+            ],
+            "journal_commit_index": 1467,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 115,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 1367
+          }
+        ]
+      ],
+      "seconds": 2.4037790298461914
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_membership_status(102013)",
+      "args": [],
+      "at": 1793844741.512793,
+      "rows": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 47,
+            "config_term": 115,
+            "leader_node": 51,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 1367,
+            "current_term": 148,
+            "last_applied": 1467,
+            "last_log_index": 1467,
+            "committed_voters": [
+              3,
+              47,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              47,
+              51
+            ],
+            "journal_commit_index": 1467,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 115,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 1367
+          }
+        ]
+      ],
+      "seconds": 1.7175679206848145
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_membership_status(102013)",
+      "args": [],
+      "at": 1793844743.2319043,
+      "rows": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 51,
+            "config_term": 115,
+            "leader_node": 51,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 1367,
+            "current_term": 148,
+            "last_applied": 1467,
+            "last_log_index": 1467,
+            "committed_voters": [
+              3,
+              47,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              47,
+              51
+            ],
+            "journal_commit_index": 1467,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 115,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 1367
+          }
+        ]
+      ],
+      "seconds": 2.1158227920532227
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning(102013)",
+      "args": [],
+      "at": 1793844745.4729192,
+      "rows": [
+        [
+          {
+            "state": "no_warning"
+          }
+        ]
+      ],
+      "seconds": 24.04772114753723
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning(102013)",
+      "args": [],
+      "at": 1793844769.578673,
+      "rows": [
+        [
+          {
+            "state": "warning_reconciled",
+            "archive": "/work/scale-e2e-v8/node3/pg_parwal/26233/reconciled_847160073265625_1081207_1.warning",
+            "group_id": 102013,
+            "compared_voters": 2,
+            "verified_commit_index": 1467
+          }
+        ]
+      ],
+      "seconds": 103.71742391586304
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning(102013)",
+      "args": [],
+      "at": 1793844873.3140562,
+      "rows": [
+        [
+          {
+            "state": "no_warning"
+          }
+        ]
+      ],
+      "seconds": 51.018375396728516
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.shard_divergence(%s::oid)",
+      "args": [
+        26233
+      ],
+      "at": 1793844924.506688,
+      "rows": [
+        [
+          null
+        ]
+      ],
+      "seconds": 0.009114265441894531
+    },
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793844924.5460796,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 1.7814619541168213
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793844926.4848514,
+      "rows": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.07402396202087402
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_divergence(%s::oid)",
+      "args": [
+        27054
+      ],
+      "at": 1793844926.7701814,
+      "rows": [
+        [
+          null
+        ]
+      ],
+      "seconds": 0.21227025985717773
+    },
+    {
+      "node": 47,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793844927.0165684,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 0.8511123657226562
+    },
+    {
+      "node": 47,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793844927.8745682,
+      "rows": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.018613576889038086
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.shard_divergence(%s::oid)",
+      "args": [
+        18496
+      ],
+      "at": 1793844928.2167776,
+      "rows": [
+        [
+          null
+        ]
+      ],
+      "seconds": 0.016852140426635742
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793844928.3047245,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 1.2406980991363525
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793844929.5634553,
+      "rows": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.023740530014038086
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_membership_status(102013)",
+      "args": [],
+      "at": 1793844930.0289757,
+      "rows": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 3,
+            "config_term": 115,
+            "leader_node": 51,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 1367,
+            "current_term": 148,
+            "last_applied": 1467,
+            "last_log_index": 1467,
+            "committed_voters": [
+              3,
+              47,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              47,
+              51
+            ],
+            "journal_commit_index": 1467,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 115,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 1367
+          }
+        ]
+      ],
+      "seconds": 1.5528368949890137
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_membership_status(102013)",
+      "args": [],
+      "at": 1793844931.7255628,
+      "rows": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 47,
+            "config_term": 115,
+            "leader_node": 51,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 1367,
+            "current_term": 148,
+            "last_applied": 1467,
+            "last_log_index": 1467,
+            "committed_voters": [
+              3,
+              47,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              47,
+              51
+            ],
+            "journal_commit_index": 1467,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 115,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 1367
+          }
+        ]
+      ],
+      "seconds": 1.7839560508728027
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_membership_status(102013)",
+      "args": [],
+      "at": 1793844933.5530047,
+      "rows": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 51,
+            "config_term": 115,
+            "leader_node": 51,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 1367,
+            "current_term": 148,
+            "last_applied": 1467,
+            "last_log_index": 1467,
+            "committed_voters": [
+              3,
+              47,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              47,
+              51
+            ],
+            "journal_commit_index": 1467,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 115,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 1367
+          }
+        ]
+      ],
+      "seconds": 3.503361701965332
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(102013)",
+      "args": [],
+      "at": 1793844937.2774599,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: voting replica 3 is not physically ready: target 3 committed-prefix acknowledgement failed (55P03): canceling statement due to lock timeout",
+        "detail": "target 3 committed-prefix acknowledgement failed (55P03): canceling statement due to lock timeout",
+        "hint": "Preserve every replica. Restore connectivity and replay, then retry the verification."
+      },
+      "seconds": 43.98796343803406
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(102013)",
+      "args": [],
+      "at": 1793844991.2962468,
+      "rows": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "state": "voting_replicas_verified",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 51,
+            "config_term": 115,
+            "leader_node": 51,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 1367,
+            "current_term": 148,
+            "last_applied": 1467,
+            "physical_plsn": 1171,
+            "last_log_index": 1467,
+            "committed_voters": [
+              3,
+              47,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              47,
+              51
+            ],
+            "journal_commit_index": 1467,
+            "verified_commit_index": 1467,
+            "source_cleanup_allowed": false,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 115,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 1367
+          }
+        ]
+      ],
+      "seconds": 107.9499933719635
+    }
+  ],
+  "reconciliations": {
+    "51": {
+      "state": "no_warning"
+    },
+    "3": {
+      "state": "warning_reconciled",
+      "archive": "/work/scale-e2e-v8/node3/pg_parwal/26233/reconciled_847160073265625_1081207_1.warning",
+      "group_id": 102013,
+      "compared_voters": 2,
+      "verified_commit_index": 1467
+    },
+    "47": {
+      "state": "no_warning"
+    }
+  },
+  "warnings_before": {
+    "3": "2026-11-04 21:31:41.294442+00|\u590d\u5236\u6302\u94a9\u5931\u8d25\uff1a\u672c\u4e8b\u52a1\u5df2\u4e2d\u6b62\uff0c\u4f46 leader \u4fa7\u7684\u7269\u7406\u622a\u65ad\u4e0d\u968f\u56de\u6eda\u64a4\u9500\uff0c\u526f\u672c\u53ef\u80fd\u5df2\u5206\u53c9\uff08\u00a713 \u7ea6\u675f 13\uff09",
+    "47": null,
+    "51": null
+  },
+  "existing_archives": {
+    "3": [
+      "reconciled_847076886974268_660687_1.warning"
+    ],
+    "47": [
+      "reconciled_847159588494081_1078564_1.warning"
+    ],
+    "51": [
+      "reconciled_847159832785098_1080548_1.warning",
+      "reconciled_847077029712252_661627_1.warning",
+      "reconciled_847118596779993_882368_1.warning"
+    ]
+  },
+  "order": [
+    51,
+    3,
+    47
+  ],
+  "archives_after": {
+    "3": [
+      "reconciled_847076886974268_660687_1.warning",
+      "reconciled_847160073265625_1081207_1.warning"
+    ],
+    "47": [
+      "reconciled_847159588494081_1078564_1.warning"
+    ],
+    "51": [
+      "reconciled_847159832785098_1080548_1.warning",
+      "reconciled_847077029712252_661627_1.warning",
+      "reconciled_847118596779993_882368_1.warning"
+    ]
+  },
+  "voters_verified": {
+    "role": "leader",
+    "phase": "stable",
+    "state": "voting_replicas_verified",
+    "source": "durable_config_journal",
+    "group_id": 102013,
+    "learners": [],
+    "generation": 102014,
+    "local_node": 51,
+    "config_term": 115,
+    "leader_node": 51,
+    "local_voter": true,
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "config_index": 1367,
+    "current_term": 148,
+    "last_applied": 1467,
+    "physical_plsn": 1171,
+    "last_log_index": 1467,
+    "committed_voters": [
+      3,
+      47,
+      51
+    ],
+    "effective_learners": [],
+    "committed_new_voters": [],
+    "effective_new_voters": [],
+    "effective_old_voters": [
+      3,
+      47,
+      51
+    ],
+    "journal_commit_index": 1467,
+    "verified_commit_index": 1467,
+    "source_cleanup_allowed": false,
+    "target_progress_available": false,
+    "configuration_snapshot_kind": "retained_prefix_checkpoint",
+    "configuration_snapshot_term": 115,
+    "membership_change_supported": false,
+    "configuration_snapshot_index": 1367
+  },
+  "passed": true
+}

@@ -1,0 +1,6 @@
+{
+  "scope": "Read-only physical fingerprints of the disabled node51 replica and live peers. Diagnostic equality alone does not authorize replay, voting, warning removal or cleanup; no progress/markers are changed.",
+  "finished": true,
+  "all_fingerprints_available": true,
+  "exact_equal": true
+}

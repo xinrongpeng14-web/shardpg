@@ -1,0 +1,22 @@
+{
+  "scope": "Offline build and semantic configuration regression in the disposable fixture.",
+  "steps": [
+    {
+      "label": "test_node_name_retry",
+      "code": 1,
+      "seconds": 2.392688523977995
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c",
+      "test/test_node_name_retry.py"
+    ],
+    "pg-partdist-src": [
+      "sql/dtx_outcomes.sql",
+      "sql/pg_partdist--1.0.sql",
+      "sql/scale_operations.sql"
+    ]
+  },
+  "error": "AssertionError('test_node_name_retry')"
+}

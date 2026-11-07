@@ -1,0 +1,18 @@
+{
+  "scope": "Sequential build/recovery/acceptance in the one disposable fixture.\nNever compile while dedicated instances run; never time out child cleanup.\n",
+  "steps": [
+    {
+      "script": "upgrade_admission_r164",
+      "at": 1793810003.689254,
+      "code": 0,
+      "seconds": 15.021255731582642
+    },
+    {
+      "script": "admit_fault_target_r164_resume",
+      "at": 1793810018.7116537,
+      "code": 1,
+      "seconds": 440.818478345871
+    }
+  ],
+  "error": "AssertionError('admit_fault_target_r164_resume')"
+}

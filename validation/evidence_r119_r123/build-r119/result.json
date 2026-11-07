@@ -1,0 +1,34 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r119-recovery",
+      "code": 0,
+      "seconds": 50.485255119390786
+    },
+    {
+      "label": "pg-partdist-src-r119-recovery",
+      "code": 0,
+      "seconds": 0.23461036384105682
+    },
+    {
+      "label": "test_replica_verification_barrier",
+      "code": 0,
+      "seconds": 0.9987733345478773
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c",
+      "test/test_replica_verification_barrier.py"
+    ],
+    "pg-partdist-src": [
+      "sql/replica_move_cleanup.sql",
+      "sql/pg_partdist--1.0.sql",
+      "sql/replica_move_switch.sql",
+      "tools/shardpgctl/shardpgctl.py",
+      "tools/shardpgctl/tests/test_shardpgctl.py"
+    ]
+  },
+  "passed": true
+}

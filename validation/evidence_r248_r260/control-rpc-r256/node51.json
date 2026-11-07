@@ -1,0 +1,107 @@
+{
+  "node": 51,
+  "calls": [
+    {
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "at": 1793838227.0679386,
+      "rows": [
+        [
+          "on",
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.9945321083068848
+    },
+    {
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_outcome t WHERE dtxid=139265",
+      "at": 1793838228.0644114,
+      "rows": [],
+      "seconds": 0.22530055046081543
+    },
+    {
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_coord_tx t WHERE dtxid=139265",
+      "at": 1793838228.290854,
+      "rows": [],
+      "seconds": 0.22841334342956543
+    },
+    {
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_coord_branch t WHERE dtxid=139265",
+      "at": 1793838228.5199661,
+      "rows": [],
+      "seconds": 0.01596379280090332
+    },
+    {
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_participant t WHERE dtxid=139265",
+      "at": 1793838228.537496,
+      "rows": [],
+      "seconds": 0.04671835899353027
+    },
+    {
+      "sql": "SELECT pid,backend_type,application_name,state,wait_event_type,wait_event,pg_blocking_pids(pid),clock_timestamp()-query_start,left(query,600) FROM pg_stat_activity WHERE state='active' AND pid<>pg_backend_pid()",
+      "at": 1793838228.5853724,
+      "rows": [
+        [
+          1045752,
+          "pg_partdist asynchronous commit",
+          "",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          [],
+          "0:17:09.750372",
+          "SELECT partdist.dtx_dispatch()"
+        ],
+        [
+          1049702,
+          "client backend",
+          "",
+          "active",
+          null,
+          null,
+          [],
+          "0:00:03.283033",
+          "SELECT partdist.pg_raft_apply_committed()"
+        ],
+        [
+          1049744,
+          "client backend",
+          "pg_raft_rpc",
+          "active",
+          null,
+          null,
+          [],
+          "0:00:02.938875",
+          "SELECT partdist.pg_raft_heartbeat_multi(47, '102012 127 1302 127 1302')"
+        ]
+      ],
+      "seconds": 0.6751413345336914
+    },
+    {
+      "sql": "SELECT group_id,state,current_term,commit_index,last_applied,partdist.pg_raft_group_service_ready(group_id) FROM partdist.pg_raft_group_status() WHERE group_id IN (102012,102013)",
+      "at": 1793838229.2624788,
+      "rows": [
+        [
+          102012,
+          "follower",
+          127,
+          1302,
+          1302,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          138,
+          1449,
+          1449,
+          false
+        ]
+      ],
+      "seconds": 2.026247024536133
+    }
+  ],
+  "connect_seconds": 1.5711493082344532,
+  "finished": true
+}

@@ -1,0 +1,49 @@
+{
+  "scope": "Offline private build for metadata-only terminal recovery touch classification; no existing environment writes.",
+  "steps": [
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_handover_touch_lifetime.py"
+      ],
+      "code": 0,
+      "seconds": 0.7504658047109842
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-raft-src-r205-metadata-touch",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 0.03342292923480272
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-partdist-src-r205-metadata-touch",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 12.97041594516486
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [],
+    "pg-partdist-src": [
+      "src/raft_boundary.c",
+      "src/wal/partwal_sync.c",
+      "sql/native_prepared_verdict.sql",
+      "sql/pg_partdist--1.0.sql",
+      "include/partwal_sync.h",
+      "test/test_handover_touch_lifetime.py"
+    ]
+  },
+  "passed": true
+}

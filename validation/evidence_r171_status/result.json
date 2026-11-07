@@ -1,0 +1,542 @@
+{
+  "scope": "Install and exercise real read-only operation status in the one fixture.\nNo invented operation rows, request UUIDs, memberships or completion receipts.\nThe actual in-progress migration is observed under a read-only SQL transaction.\n",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off;\n-- An observation of the coordinator's durable management journal. This does\n-- not contact replicas, recover a Raft group, or authorize the next operation.\n-- In particular it remains usable while business transactions are unresolved.\nCREATE OR REPLACE FUNCTION partdist.scale_operation_status(p_key text)\nRETURNS jsonb LANGUAGE plpgsql STABLE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE op partdist.scale_operation%ROWTYPE; changes jsonb; events jsonb; restarts jsonb;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)\n    OR NOT coalesce(citus_is_coordinator(),false)\n    OR current_setting('pg_raft.node_id',true) IS DISTINCT FROM current_setting('pg_raft.coordinator_node_id',true)\n    OR (SELECT count(*) FROM pg_dist_local_group WHERE groupid=0)<>1 THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='operation status requires the coordinator superuser',\n   HINT='Connect to the Citus coordinator management endpoint; the command may run on any management machine.';\n END IF;\n IF p_key IS NULL OR length(p_key) NOT BETWEEN 1 AND 256 THEN\n  RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='operation status requires the original operation key (1 to 256 characters)';\n END IF;\n SELECT * INTO op FROM partdist.scale_operation WHERE operation_key=p_key;\n IF NOT FOUND THEN\n  RETURN jsonb_build_object('version',1,'state','not_observed','operation_key',p_key,\n   'scope','coordinator_management_journal','current_consensus_checked',false,\n   'source_cleanup_authorized',false,'operation',NULL,'changes','[]'::jsonb,\n   'recent_events','[]'::jsonb,'restart_observations','[]'::jsonb);\n END IF;\n SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY c.group_id,c.change_action),'[]'::jsonb)\n  INTO changes FROM partdist.scale_operation_change c WHERE c.operation_key=p_key;\n SELECT coalesce(jsonb_agg(to_jsonb(e) ORDER BY e.event_id DESC),'[]'::jsonb)\n  INTO events FROM (SELECT * FROM partdist.scale_operation_event WHERE operation_key=p_key\n                    ORDER BY event_id DESC LIMIT 20) e;\n SELECT coalesce(jsonb_agg(jsonb_build_object('group_id',r.group_id,'target_node',r.target_node,\n  'state',r.state,'created_at',r.created_at,'updated_at',r.updated_at,\n  'pre_postmaster_start_time',r.pre_observation->'postmaster_start_time',\n  'post_postmaster_start_time',r.post_observation->'postmaster_start_time') ORDER BY r.group_id),'[]'::jsonb)\n  INTO restarts FROM partdist.replica_restart_evidence r WHERE r.operation_key=p_key;\n RETURN jsonb_build_object('version',1,'state','recorded','operation_key',p_key,\n  'scope','coordinator_management_journal','current_consensus_checked',false,\n  'source_cleanup_authorized',false,'operation',to_jsonb(op),'changes',changes,\n  'recent_events',events,'restart_observations',restarts);\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.scale_operation_status(text) FROM PUBLIC;\n\nCOMMIT;",
+      "args": [],
+      "at": 1793817510.012133,
+      "rows": null,
+      "seconds": 0.42797017097473145
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "at": 1793817510.4408646,
+      "rows": [
+        [
+          "on"
+        ]
+      ],
+      "seconds": 0.013575553894042969
+    },
+    {
+      "node": 2,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off;\n-- An observation of the coordinator's durable management journal. This does\n-- not contact replicas, recover a Raft group, or authorize the next operation.\n-- In particular it remains usable while business transactions are unresolved.\nCREATE OR REPLACE FUNCTION partdist.scale_operation_status(p_key text)\nRETURNS jsonb LANGUAGE plpgsql STABLE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE op partdist.scale_operation%ROWTYPE; changes jsonb; events jsonb; restarts jsonb;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)\n    OR NOT coalesce(citus_is_coordinator(),false)\n    OR current_setting('pg_raft.node_id',true) IS DISTINCT FROM current_setting('pg_raft.coordinator_node_id',true)\n    OR (SELECT count(*) FROM pg_dist_local_group WHERE groupid=0)<>1 THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='operation status requires the coordinator superuser',\n   HINT='Connect to the Citus coordinator management endpoint; the command may run on any management machine.';\n END IF;\n IF p_key IS NULL OR length(p_key) NOT BETWEEN 1 AND 256 THEN\n  RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='operation status requires the original operation key (1 to 256 characters)';\n END IF;\n SELECT * INTO op FROM partdist.scale_operation WHERE operation_key=p_key;\n IF NOT FOUND THEN\n  RETURN jsonb_build_object('version',1,'state','not_observed','operation_key',p_key,\n   'scope','coordinator_management_journal','current_consensus_checked',false,\n   'source_cleanup_authorized',false,'operation',NULL,'changes','[]'::jsonb,\n   'recent_events','[]'::jsonb,'restart_observations','[]'::jsonb);\n END IF;\n SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY c.group_id,c.change_action),'[]'::jsonb)\n  INTO changes FROM partdist.scale_operation_change c WHERE c.operation_key=p_key;\n SELECT coalesce(jsonb_agg(to_jsonb(e) ORDER BY e.event_id DESC),'[]'::jsonb)\n  INTO events FROM (SELECT * FROM partdist.scale_operation_event WHERE operation_key=p_key\n                    ORDER BY event_id DESC LIMIT 20) e;\n SELECT coalesce(jsonb_agg(jsonb_build_object('group_id',r.group_id,'target_node',r.target_node,\n  'state',r.state,'created_at',r.created_at,'updated_at',r.updated_at,\n  'pre_postmaster_start_time',r.pre_observation->'postmaster_start_time',\n  'post_postmaster_start_time',r.post_observation->'postmaster_start_time') ORDER BY r.group_id),'[]'::jsonb)\n  INTO restarts FROM partdist.replica_restart_evidence r WHERE r.operation_key=p_key;\n RETURN jsonb_build_object('version',1,'state','recorded','operation_key',p_key,\n  'scope','coordinator_management_journal','current_consensus_checked',false,\n  'source_cleanup_authorized',false,'operation',to_jsonb(op),'changes',changes,\n  'recent_events',events,'restart_observations',restarts);\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.scale_operation_status(text) FROM PUBLIC;\n\nCOMMIT;",
+      "args": [],
+      "at": 1793817510.791316,
+      "rows": null,
+      "seconds": 0.5182738304138184
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "at": 1793817511.7199237,
+      "rows": [
+        [
+          "on"
+        ]
+      ],
+      "seconds": 0.020888090133666992
+    },
+    {
+      "node": 3,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off;\n-- An observation of the coordinator's durable management journal. This does\n-- not contact replicas, recover a Raft group, or authorize the next operation.\n-- In particular it remains usable while business transactions are unresolved.\nCREATE OR REPLACE FUNCTION partdist.scale_operation_status(p_key text)\nRETURNS jsonb LANGUAGE plpgsql STABLE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE op partdist.scale_operation%ROWTYPE; changes jsonb; events jsonb; restarts jsonb;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)\n    OR NOT coalesce(citus_is_coordinator(),false)\n    OR current_setting('pg_raft.node_id',true) IS DISTINCT FROM current_setting('pg_raft.coordinator_node_id',true)\n    OR (SELECT count(*) FROM pg_dist_local_group WHERE groupid=0)<>1 THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='operation status requires the coordinator superuser',\n   HINT='Connect to the Citus coordinator management endpoint; the command may run on any management machine.';\n END IF;\n IF p_key IS NULL OR length(p_key) NOT BETWEEN 1 AND 256 THEN\n  RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='operation status requires the original operation key (1 to 256 characters)';\n END IF;\n SELECT * INTO op FROM partdist.scale_operation WHERE operation_key=p_key;\n IF NOT FOUND THEN\n  RETURN jsonb_build_object('version',1,'state','not_observed','operation_key',p_key,\n   'scope','coordinator_management_journal','current_consensus_checked',false,\n   'source_cleanup_authorized',false,'operation',NULL,'changes','[]'::jsonb,\n   'recent_events','[]'::jsonb,'restart_observations','[]'::jsonb);\n END IF;\n SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY c.group_id,c.change_action),'[]'::jsonb)\n  INTO changes FROM partdist.scale_operation_change c WHERE c.operation_key=p_key;\n SELECT coalesce(jsonb_agg(to_jsonb(e) ORDER BY e.event_id DESC),'[]'::jsonb)\n  INTO events FROM (SELECT * FROM partdist.scale_operation_event WHERE operation_key=p_key\n                    ORDER BY event_id DESC LIMIT 20) e;\n SELECT coalesce(jsonb_agg(jsonb_build_object('group_id',r.group_id,'target_node',r.target_node,\n  'state',r.state,'created_at',r.created_at,'updated_at',r.updated_at,\n  'pre_postmaster_start_time',r.pre_observation->'postmaster_start_time',\n  'post_postmaster_start_time',r.post_observation->'postmaster_start_time') ORDER BY r.group_id),'[]'::jsonb)\n  INTO restarts FROM partdist.replica_restart_evidence r WHERE r.operation_key=p_key;\n RETURN jsonb_build_object('version',1,'state','recorded','operation_key',p_key,\n  'scope','coordinator_management_journal','current_consensus_checked',false,\n  'source_cleanup_authorized',false,'operation',to_jsonb(op),'changes',changes,\n  'recent_events',events,'restart_observations',restarts);\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.scale_operation_status(text) FROM PUBLIC;\n\nCOMMIT;",
+      "args": [],
+      "at": 1793817512.4994688,
+      "rows": null,
+      "seconds": 0.4816431999206543
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "at": 1793817512.9820511,
+      "rows": [
+        [
+          "on"
+        ]
+      ],
+      "seconds": 0.006430625915527344
+    },
+    {
+      "node": 47,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off;\n-- An observation of the coordinator's durable management journal. This does\n-- not contact replicas, recover a Raft group, or authorize the next operation.\n-- In particular it remains usable while business transactions are unresolved.\nCREATE OR REPLACE FUNCTION partdist.scale_operation_status(p_key text)\nRETURNS jsonb LANGUAGE plpgsql STABLE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE op partdist.scale_operation%ROWTYPE; changes jsonb; events jsonb; restarts jsonb;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)\n    OR NOT coalesce(citus_is_coordinator(),false)\n    OR current_setting('pg_raft.node_id',true) IS DISTINCT FROM current_setting('pg_raft.coordinator_node_id',true)\n    OR (SELECT count(*) FROM pg_dist_local_group WHERE groupid=0)<>1 THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='operation status requires the coordinator superuser',\n   HINT='Connect to the Citus coordinator management endpoint; the command may run on any management machine.';\n END IF;\n IF p_key IS NULL OR length(p_key) NOT BETWEEN 1 AND 256 THEN\n  RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='operation status requires the original operation key (1 to 256 characters)';\n END IF;\n SELECT * INTO op FROM partdist.scale_operation WHERE operation_key=p_key;\n IF NOT FOUND THEN\n  RETURN jsonb_build_object('version',1,'state','not_observed','operation_key',p_key,\n   'scope','coordinator_management_journal','current_consensus_checked',false,\n   'source_cleanup_authorized',false,'operation',NULL,'changes','[]'::jsonb,\n   'recent_events','[]'::jsonb,'restart_observations','[]'::jsonb);\n END IF;\n SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY c.group_id,c.change_action),'[]'::jsonb)\n  INTO changes FROM partdist.scale_operation_change c WHERE c.operation_key=p_key;\n SELECT coalesce(jsonb_agg(to_jsonb(e) ORDER BY e.event_id DESC),'[]'::jsonb)\n  INTO events FROM (SELECT * FROM partdist.scale_operation_event WHERE operation_key=p_key\n                    ORDER BY event_id DESC LIMIT 20) e;\n SELECT coalesce(jsonb_agg(jsonb_build_object('group_id',r.group_id,'target_node',r.target_node,\n  'state',r.state,'created_at',r.created_at,'updated_at',r.updated_at,\n  'pre_postmaster_start_time',r.pre_observation->'postmaster_start_time',\n  'post_postmaster_start_time',r.post_observation->'postmaster_start_time') ORDER BY r.group_id),'[]'::jsonb)\n  INTO restarts FROM partdist.replica_restart_evidence r WHERE r.operation_key=p_key;\n RETURN jsonb_build_object('version',1,'state','recorded','operation_key',p_key,\n  'scope','coordinator_management_journal','current_consensus_checked',false,\n  'source_cleanup_authorized',false,'operation',to_jsonb(op),'changes',changes,\n  'recent_events',events,'restart_observations',restarts);\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.scale_operation_status(text) FROM PUBLIC;\n\nCOMMIT;",
+      "args": [],
+      "at": 1793817513.7462497,
+      "rows": null,
+      "seconds": 1.4631857872009277
+    },
+    {
+      "node": 47,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "at": 1793817515.236399,
+      "rows": [
+        [
+          "on"
+        ]
+      ],
+      "seconds": 0.27007317543029785
+    },
+    {
+      "node": 51,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off;\n-- An observation of the coordinator's durable management journal. This does\n-- not contact replicas, recover a Raft group, or authorize the next operation.\n-- In particular it remains usable while business transactions are unresolved.\nCREATE OR REPLACE FUNCTION partdist.scale_operation_status(p_key text)\nRETURNS jsonb LANGUAGE plpgsql STABLE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE op partdist.scale_operation%ROWTYPE; changes jsonb; events jsonb; restarts jsonb;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)\n    OR NOT coalesce(citus_is_coordinator(),false)\n    OR current_setting('pg_raft.node_id',true) IS DISTINCT FROM current_setting('pg_raft.coordinator_node_id',true)\n    OR (SELECT count(*) FROM pg_dist_local_group WHERE groupid=0)<>1 THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='operation status requires the coordinator superuser',\n   HINT='Connect to the Citus coordinator management endpoint; the command may run on any management machine.';\n END IF;\n IF p_key IS NULL OR length(p_key) NOT BETWEEN 1 AND 256 THEN\n  RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='operation status requires the original operation key (1 to 256 characters)';\n END IF;\n SELECT * INTO op FROM partdist.scale_operation WHERE operation_key=p_key;\n IF NOT FOUND THEN\n  RETURN jsonb_build_object('version',1,'state','not_observed','operation_key',p_key,\n   'scope','coordinator_management_journal','current_consensus_checked',false,\n   'source_cleanup_authorized',false,'operation',NULL,'changes','[]'::jsonb,\n   'recent_events','[]'::jsonb,'restart_observations','[]'::jsonb);\n END IF;\n SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY c.group_id,c.change_action),'[]'::jsonb)\n  INTO changes FROM partdist.scale_operation_change c WHERE c.operation_key=p_key;\n SELECT coalesce(jsonb_agg(to_jsonb(e) ORDER BY e.event_id DESC),'[]'::jsonb)\n  INTO events FROM (SELECT * FROM partdist.scale_operation_event WHERE operation_key=p_key\n                    ORDER BY event_id DESC LIMIT 20) e;\n SELECT coalesce(jsonb_agg(jsonb_build_object('group_id',r.group_id,'target_node',r.target_node,\n  'state',r.state,'created_at',r.created_at,'updated_at',r.updated_at,\n  'pre_postmaster_start_time',r.pre_observation->'postmaster_start_time',\n  'post_postmaster_start_time',r.post_observation->'postmaster_start_time') ORDER BY r.group_id),'[]'::jsonb)\n  INTO restarts FROM partdist.replica_restart_evidence r WHERE r.operation_key=p_key;\n RETURN jsonb_build_object('version',1,'state','recorded','operation_key',p_key,\n  'scope','coordinator_management_journal','current_consensus_checked',false,\n  'source_cleanup_authorized',false,'operation',to_jsonb(op),'changes',changes,\n  'recent_events',events,'restart_observations',restarts);\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.scale_operation_status(text) FROM PUBLIC;\n\nCOMMIT;",
+      "args": [],
+      "at": 1793817516.7758405,
+      "rows": null,
+      "seconds": 0.44622254371643066
+    },
+    {
+      "node": 51,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "at": 1793817517.2271972,
+      "rows": [
+        [
+          "on"
+        ]
+      ],
+      "seconds": 0.0183258056640625
+    },
+    {
+      "node": 1,
+      "sql": "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+      "args": [],
+      "at": 1793817518.0009775,
+      "rows": null,
+      "seconds": 0.006211996078491211
+    },
+    {
+      "node": 1,
+      "sql": "SELECT to_jsonb(o) FROM partdist.scale_operation o WHERE operation_key=%s",
+      "args": [
+        "move:4:0:51:47"
+      ],
+      "at": 1793817518.0089781,
+      "rows": [
+        [
+          {
+            "outcome": "confirmed",
+            "attempts": 9,
+            "evidence": {
+              "shards": [
+                102013
+              ]
+            },
+            "shard_ids": [
+              102013
+            ],
+            "created_at": "2026-11-04T18:14:05.735558+00:00",
+            "updated_at": "2026-11-04T18:31:08.490028+00:00",
+            "source_node": 51,
+            "target_node": 47,
+            "operation_key": "move:4:0:51:47",
+            "operation_kind": "move_replica",
+            "attempted_stage": "baseline_replayed",
+            "confirmed_stage": "baseline_replayed"
+          }
+        ]
+      ],
+      "seconds": 0.05098152160644531
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.scale_operation_status(%s)",
+      "args": [
+        "move:4:0:51:47"
+      ],
+      "at": 1793817518.2775805,
+      "rows": [
+        [
+          {
+            "scope": "coordinator_management_journal",
+            "state": "recorded",
+            "changes": [
+              {
+                "group_id": 102013,
+                "change_id": "8a3a0c46-9f38-422c-9975-f39f93fd18c5",
+                "created_at": "2026-11-04T18:14:08.973875+00:00",
+                "change_action": "learner_add",
+                "operation_key": "move:4:0:51:47"
+              }
+            ],
+            "version": 1,
+            "operation": {
+              "outcome": "confirmed",
+              "attempts": 9,
+              "evidence": {
+                "shards": [
+                  102013
+                ]
+              },
+              "shard_ids": [
+                102013
+              ],
+              "created_at": "2026-11-04T18:14:05.735558+00:00",
+              "updated_at": "2026-11-04T18:31:08.490028+00:00",
+              "source_node": 51,
+              "target_node": 47,
+              "operation_key": "move:4:0:51:47",
+              "operation_kind": "move_replica",
+              "attempted_stage": "baseline_replayed",
+              "confirmed_stage": "baseline_replayed"
+            },
+            "operation_key": "move:4:0:51:47",
+            "recent_events": [
+              {
+                "outcome": "confirmed",
+                "event_id": 147,
+                "evidence": {
+                  "shards": [
+                    102013
+                  ]
+                },
+                "recorded_at": "2026-11-04T18:31:08.490837+00:00",
+                "operation_key": "move:4:0:51:47",
+                "attempted_stage": "baseline_replayed"
+              },
+              {
+                "outcome": "unknown",
+                "event_id": 146,
+                "evidence": {
+                  "action": "verify",
+                  "group_id": 102013,
+                  "invitation": "8a3a0c46-9f38-422c-9975-f39f93fd18c5"
+                },
+                "recorded_at": "2026-11-04T18:28:40.551263+00:00",
+                "operation_key": "move:4:0:51:47",
+                "attempted_stage": "baseline_replayed"
+              },
+              {
+                "outcome": "unknown",
+                "event_id": 145,
+                "evidence": {
+                  "action": "admit",
+                  "group_id": 102013,
+                  "invitation": "8a3a0c46-9f38-422c-9975-f39f93fd18c5"
+                },
+                "recorded_at": "2026-11-04T18:26:13.549028+00:00",
+                "operation_key": "move:4:0:51:47",
+                "attempted_stage": "baseline_replayed"
+              },
+              {
+                "outcome": "unknown",
+                "event_id": 144,
+                "evidence": {
+                  "action": "restore",
+                  "group_id": 102013,
+                  "invitation": "8a3a0c46-9f38-422c-9975-f39f93fd18c5"
+                },
+                "recorded_at": "2026-11-04T18:23:15.507905+00:00",
+                "operation_key": "move:4:0:51:47",
+                "attempted_stage": "baseline_replayed"
+              },
+              {
+                "outcome": "unknown",
+                "event_id": 143,
+                "evidence": {
+                  "action": "baseline",
+                  "group_id": 102013,
+                  "invitation": "8a3a0c46-9f38-422c-9975-f39f93fd18c5"
+                },
+                "recorded_at": "2026-11-04T18:14:32.733738+00:00",
+                "operation_key": "move:4:0:51:47",
+                "attempted_stage": "baseline_replayed"
+              },
+              {
+                "outcome": "confirmed",
+                "event_id": 142,
+                "evidence": {
+                  "shards": [
+                    102013
+                  ]
+                },
+                "recorded_at": "2026-11-04T18:14:31.034646+00:00",
+                "operation_key": "move:4:0:51:47",
+                "attempted_stage": "target_prepared"
+              },
+              {
+                "outcome": "unknown",
+                "event_id": 141,
+                "evidence": {
+                  "action": "storage",
+                  "group_id": 102013,
+                  "invitation": "8a3a0c46-9f38-422c-9975-f39f93fd18c5"
+                },
+                "recorded_at": "2026-11-04T18:14:17.518083+00:00",
+                "operation_key": "move:4:0:51:47",
+                "attempted_stage": "target_prepared"
+              },
+              {
+                "outcome": "unknown",
+                "event_id": 140,
+                "evidence": {
+                  "action": "invite",
+                  "group_id": 102013,
+                  "invitation": "8a3a0c46-9f38-422c-9975-f39f93fd18c5"
+                },
+                "recorded_at": "2026-11-04T18:14:10.80677+00:00",
+                "operation_key": "move:4:0:51:47",
+                "attempted_stage": "target_prepared"
+              },
+              {
+                "outcome": "confirmed",
+                "event_id": 139,
+                "evidence": {
+                  "shards": [
+                    102013
+                  ],
+                  "source_node": 51,
+                  "target_node": 47
+                },
+                "recorded_at": "2026-11-04T18:14:05.74257+00:00",
+                "operation_key": "move:4:0:51:47",
+                "attempted_stage": "intent"
+              }
+            ],
+            "restart_observations": [
+              {
+                "state": "pre_recorded",
+                "group_id": 102013,
+                "created_at": "2026-11-04T18:32:14.264034+00:00",
+                "updated_at": "2026-11-04T18:32:14.264034+00:00",
+                "target_node": 47,
+                "pre_postmaster_start_time": "2026-11-04T18:06:13.745461+00:00",
+                "post_postmaster_start_time": null
+              }
+            ],
+            "current_consensus_checked": false,
+            "source_cleanup_authorized": false
+          }
+        ]
+      ],
+      "seconds": 0.5008878707885742
+    },
+    {
+      "node": 1,
+      "sql": "SELECT to_jsonb(c) FROM partdist.scale_operation_change c WHERE operation_key=%s ORDER BY group_id,change_action",
+      "args": [
+        "move:4:0:51:47"
+      ],
+      "at": 1793817518.9445524,
+      "rows": [
+        [
+          {
+            "group_id": 102013,
+            "change_id": "8a3a0c46-9f38-422c-9975-f39f93fd18c5",
+            "created_at": "2026-11-04T18:14:08.973875+00:00",
+            "change_action": "learner_add",
+            "operation_key": "move:4:0:51:47"
+          }
+        ]
+      ],
+      "seconds": 0.07403993606567383
+    },
+    {
+      "node": 1,
+      "sql": "SELECT to_jsonb(o) FROM partdist.scale_operation o WHERE operation_key=%s",
+      "args": [
+        "move:4:0:51:47"
+      ],
+      "at": 1793817519.0555637,
+      "rows": [
+        [
+          {
+            "outcome": "confirmed",
+            "attempts": 9,
+            "evidence": {
+              "shards": [
+                102013
+              ]
+            },
+            "shard_ids": [
+              102013
+            ],
+            "created_at": "2026-11-04T18:14:05.735558+00:00",
+            "updated_at": "2026-11-04T18:31:08.490028+00:00",
+            "source_node": 51,
+            "target_node": 47,
+            "operation_key": "move:4:0:51:47",
+            "operation_kind": "move_replica",
+            "attempted_stage": "baseline_replayed",
+            "confirmed_stage": "baseline_replayed"
+          }
+        ]
+      ],
+      "seconds": 0.21597719192504883
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.scale_operation_status(%s)",
+      "args": [
+        "r171-no-such-original-management-request"
+      ],
+      "at": 1793817519.5102558,
+      "rows": [
+        [
+          {
+            "scope": "coordinator_management_journal",
+            "state": "not_observed",
+            "changes": [],
+            "version": 1,
+            "operation": null,
+            "operation_key": "r171-no-such-original-management-request",
+            "recent_events": [],
+            "restart_observations": [],
+            "current_consensus_checked": false,
+            "source_cleanup_authorized": false
+          }
+        ]
+      ],
+      "seconds": 0.25638318061828613
+    },
+    {
+      "node": 1,
+      "sql": "SELECT count(*) FROM partdist.scale_operation WHERE operation_key=%s",
+      "args": [
+        "r171-no-such-original-management-request"
+      ],
+      "at": 1793817519.9719214,
+      "rows": [
+        [
+          0
+        ]
+      ],
+      "seconds": 0.03382277488708496
+    },
+    {
+      "node": 1,
+      "sql": "ROLLBACK",
+      "args": [],
+      "at": 1793817520.0204005,
+      "rows": null,
+      "seconds": 0.4254155158996582
+    },
+    {
+      "node": 1,
+      "sql": "SET ROLE pg_read_all_data",
+      "args": [],
+      "at": 1793817520.4946227,
+      "rows": null,
+      "seconds": 0.046103477478027344
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.scale_operation_status(%s)",
+      "args": [
+        "move:4:0:51:47"
+      ],
+      "at": 1793817520.7173765,
+      "error": {
+        "code": "42501",
+        "message": "permission denied for function scale_operation_status",
+        "hint": null
+      },
+      "seconds": 0.3125433921813965
+    },
+    {
+      "node": 1,
+      "sql": "RESET ROLE",
+      "args": [],
+      "at": 1793817521.1946192,
+      "rows": null,
+      "seconds": 0.003052949905395508
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.scale_operation_status(%s)",
+      "args": [
+        "move:4:0:51:47"
+      ],
+      "at": 1793817522.5124822,
+      "error": {
+        "code": "42501",
+        "message": "operation status requires the coordinator superuser",
+        "hint": "Connect to the Citus coordinator management endpoint; the command may run on any management machine."
+      },
+      "seconds": 0.5204999446868896
+    }
+  ],
+  "commands": [
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "60",
+        "--connect-timeout",
+        "20",
+        "operation-status",
+        "--operation-key",
+        "move:4:0:51:47"
+      ],
+      "label": "original-in-progress",
+      "at": 1793817523.0375447,
+      "code": 0,
+      "seconds": 7.984634876251221
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "60",
+        "--connect-timeout",
+        "20",
+        "operation-status",
+        "--operation-key",
+        "r171-no-such-original-management-request"
+      ],
+      "label": "unobserved-key",
+      "at": 1793817531.02921,
+      "code": 2,
+      "seconds": 9.184825897216797
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18734",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "60",
+        "--connect-timeout",
+        "20",
+        "operation-status",
+        "--operation-key",
+        "move:4:0:51:47"
+      ],
+      "label": "wrong-management-role",
+      "at": 1793817540.2230134,
+      "code": 1,
+      "seconds": 4.811192989349365
+    }
+  ],
+  "definition_sha256": "238e99c86c5884934b54f75d8810f1321e296d35851294a48a289a226f5f4521",
+  "passed": true
+}

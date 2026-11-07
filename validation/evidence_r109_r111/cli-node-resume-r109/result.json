@@ -1,0 +1,177 @@
+{
+  "scope": "Actual shardpgctl read-only preflight and idempotent add on the disposable cluster.\nUses persistent voting identities although discovery lists omit later voters.\nDoes not prepare a new PGDATA or claim migration/retirement acceptance.\n",
+  "steps": [
+    {
+      "label": "check",
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--user",
+        "postgres",
+        "--database",
+        "postgres",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--timeout",
+        "600",
+        "add-node",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18751",
+        "--check"
+      ],
+      "at": 1793742976.4588473,
+      "code": 0,
+      "seconds": 72.46983861923218
+    },
+    {
+      "label": "repeat",
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--user",
+        "postgres",
+        "--database",
+        "postgres",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--timeout",
+        "600",
+        "add-node",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18751"
+      ],
+      "at": 1793743048.945185,
+      "code": 0,
+      "seconds": 144.97406578063965
+    }
+  ],
+  "before": {
+    "membership": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 0,
+      "learners": [],
+      "generation": 1,
+      "local_node": 1,
+      "config_term": 324,
+      "leader_node": 1,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 539,
+      "current_term": 326,
+      "last_applied": 552,
+      "last_log_index": 552,
+      "committed_voters": [
+        1,
+        2,
+        3,
+        49,
+        51
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        1,
+        2,
+        3,
+        49,
+        51
+      ],
+      "journal_commit_index": 552,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 324,
+      "membership_change_supported": true,
+      "configuration_snapshot_index": 539
+    },
+    "peers": "1@127.0.0.1:18732,2@127.0.0.1:18733,3@127.0.0.1:18734",
+    "vacu": "on",
+    "intent": [
+      [
+        "add:1dd4d518-2667-43e5-848c-a9fed74262ae:51:39aae49a-dd9e-481b-8102-b5184bac7823",
+        {
+          "node_id": 51,
+          "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "system_identifier": "7703775174982876909"
+        },
+        "289a01c8-d24b-4266-be38-f931c8fc8ab3",
+        "d6639145-3c69-4719-aa60-ee931211d41c",
+        "7785b7b3-82cb-4574-8d14-cf742e91c9c7"
+      ]
+    ]
+  },
+  "after": {
+    "membership": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 0,
+      "learners": [],
+      "generation": 1,
+      "local_node": 1,
+      "config_term": 324,
+      "leader_node": 1,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 539,
+      "current_term": 326,
+      "last_applied": 552,
+      "last_log_index": 552,
+      "committed_voters": [
+        1,
+        2,
+        3,
+        49,
+        51
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        1,
+        2,
+        3,
+        49,
+        51
+      ],
+      "journal_commit_index": 552,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 324,
+      "membership_change_supported": true,
+      "configuration_snapshot_index": 539
+    },
+    "peers": "1@127.0.0.1:18732,2@127.0.0.1:18733,3@127.0.0.1:18734",
+    "vacu": "on",
+    "intent": [
+      [
+        "add:1dd4d518-2667-43e5-848c-a9fed74262ae:51:39aae49a-dd9e-481b-8102-b5184bac7823",
+        {
+          "node_id": 51,
+          "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "system_identifier": "7703775174982876909"
+        },
+        "289a01c8-d24b-4266-be38-f931c8fc8ab3",
+        "d6639145-3c69-4719-aa60-ee931211d41c",
+        "7785b7b3-82cb-4574-8d14-cf742e91c9c7"
+      ]
+    ]
+  },
+  "passed": true
+}

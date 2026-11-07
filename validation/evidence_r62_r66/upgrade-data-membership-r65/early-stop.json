@@ -1,0 +1,4 @@
+{
+  "reason": "Permanent fencing reproduced; exact committed duplicate at indexes 66/67, ParWAL 45; stop convergence wait and proceed to implementation",
+  "pids": []
+}

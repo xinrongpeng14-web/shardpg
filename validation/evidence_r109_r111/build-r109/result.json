@@ -1,0 +1,26 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r109-completion-cli",
+      "code": 0,
+      "seconds": 301.2547796871513
+    },
+    {
+      "label": "pg-partdist-src-r109-completion-cli",
+      "code": 0,
+      "seconds": 2.90907852165401
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c",
+      "test/test_proposal_completion.py"
+    ],
+    "pg-partdist-src": [
+      "tools/shardpgctl/shardpgctl.py",
+      "tools/shardpgctl/tests/test_shardpgctl.py"
+    ]
+  },
+  "passed": true
+}

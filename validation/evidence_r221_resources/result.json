@@ -1,0 +1,12 @@
+{
+  "attempt": "validation/test_resources_r221.py",
+  "passed": false,
+  "reason": "available CPU affinity failed the >=4 precondition before docker update",
+  "available_cpu_count": 2,
+  "container_id": "118ac2a4668cd0de4d7af986b975f0c921d241b8c3239b2f135fd1cffbc2ad59",
+  "nano_cpus": 2000000000,
+  "memory": 2147483648,
+  "network": "none",
+  "update_executed": false,
+  "runtime_unchanged": true
+}

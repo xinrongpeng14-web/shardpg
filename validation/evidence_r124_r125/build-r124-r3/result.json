@@ -1,0 +1,47 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r124-recovery",
+      "code": 0,
+      "seconds": 0.0653133001178503
+    },
+    {
+      "label": "pg-partdist-src-r124-recovery",
+      "code": 0,
+      "seconds": 0.8236292256042361
+    },
+    {
+      "label": "test_replica_verification_barrier",
+      "code": 0,
+      "seconds": 0.32027870509773493
+    },
+    {
+      "label": "test_raft_local_incarnation",
+      "code": 0,
+      "seconds": 3.737295938655734
+    },
+    {
+      "label": "test_node_identity_rdl.py",
+      "code": 0,
+      "seconds": 1.024255090393126
+    },
+    {
+      "label": "test_node_identity_rdl_verifier.py",
+      "code": 0,
+      "seconds": 1.0236875228583813
+    },
+    {
+      "label": "handover-touch-lifetime",
+      "code": 0,
+      "seconds": 0.16616839542984962
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [],
+    "pg-partdist-src": [
+      "src/replay/replica_log_image.c"
+    ]
+  },
+  "passed": true
+}

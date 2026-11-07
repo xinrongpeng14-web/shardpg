@@ -1,0 +1,6 @@
+{
+  "scope": "Private build for scoped autonomous DTX polling and complete response boundary. No install or running library mutation.",
+  "steps": [],
+  "changed_files": {},
+  "error": "FileNotFoundError(2, 'No such file or directory')"
+}

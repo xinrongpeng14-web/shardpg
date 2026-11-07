@@ -1,0 +1,78 @@
+{
+  "errors": {
+    "replay": null,
+    "catalog": null,
+    "fileset": null,
+    "baseline": null,
+    "recovery": "25001: pg_raft: recovery observation requires standalone autocommit",
+    "divergence": null,
+    "local_copy": null,
+    "parwal_prefix": null,
+    "local_incarnation": null
+  },
+  "replay": {
+    "armed": true,
+    "shard": "18496",
+    "state": "idle",
+    "target": 699,
+    "applied": 699,
+    "durable": 699,
+    "max_orig": "0/1651DB78",
+    "claimed_by": 612743
+  },
+  "fileset": {
+    "local_oid": 18496,
+    "database_oid": 5,
+    "live_relations": 4,
+    "persisted_match": false,
+    "relation_exists": true,
+    "main_relfilenode": 18496,
+    "persisted_relations": null,
+    "persisted_fsync_verified": false,
+    "persisted_regular_exact_size": false
+  },
+  "node_id": "51",
+  "baseline": {
+    "state": "complete",
+    "end_plsn": 697,
+    "base_plsn": 577,
+    "baseline_durable": true,
+    "checkpoint_durable": 699,
+    "completed_durable_plsn": 697
+  },
+  "group_id": 102013,
+  "local_oid": "18496",
+  "divergence": null,
+  "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+  "parwal_prefix": {
+    "prefix_count": 699,
+    "physical_max_plsn": 699,
+    "verified_from_plsn": 1,
+    "verified_through_plsn": 699
+  },
+  "physical_ready": false,
+  "recovery_proof": null,
+  "cleanup_eligible": false,
+  "local_copy_broken": false,
+  "local_incarnation": {
+    "state": "active",
+    "status": "present",
+    "node_id": 51,
+    "group_id": 102013,
+    "sequence": 2,
+    "request_id": "8197d3f1-5fc9-897d-a563-53a237754657",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "group_generation": 102014,
+    "local_incarnation": 1,
+    "system_identifier": "7703775174982876909",
+    "authorization_term": 76,
+    "authorization_index": 795,
+    "authorization_group_id": 102013
+  },
+  "catalog_identity_ok": false,
+  "rdl_config_verified": false,
+  "local_incarnation_ok": true,
+  "postmaster_start_time": "2026-11-04T00:20:24.231647+00:00",
+  "registered_relfilenode": "18496",
+  "baseline_incarnation_verified": false
+}

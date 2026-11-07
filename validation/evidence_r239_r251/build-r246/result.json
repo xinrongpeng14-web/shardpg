@@ -1,0 +1,37 @@
+{
+  "scope": "Private build for single-open exact prefix verification copy. No install or running library mutation.",
+  "steps": [
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-raft-src-r246-prefix-copy",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 402.01550677698106
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-partdist-src-r246-prefix-copy",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 1.073090841062367
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c",
+      "test/test_physical_verification_batch.py"
+    ],
+    "pg-partdist-src": []
+  },
+  "passed": true
+}

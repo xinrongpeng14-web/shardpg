@@ -1,0 +1,291 @@
+{
+  "scope": "Install the production promotion proof path only in the marked fixture.\n\nThe original replica must not bypass its incomplete durable recovery request\nbecause its SQL follower projection is zero. No row, route or peer repair.\n",
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_membership_status(102013),partdist.pg_raft_group_committed_plsn(102013),partdist.get_follower_applied_part_lsn(26233),EXISTS(SELECT 1 FROM partdist.replay_status() WHERE shard=26233 AND armed)",
+      "args": [],
+      "at": 1793730457.9723902,
+      "result": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 3,
+            "config_term": 42,
+            "leader_node": 49,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 106,
+            "current_term": 54,
+            "last_applied": 363,
+            "last_log_index": 363,
+            "committed_voters": [
+              3,
+              49
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              49
+            ],
+            "journal_commit_index": 363,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 42,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 106
+          },
+          167,
+          0,
+          false
+        ]
+      ],
+      "seconds": 2.9527812004089355
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.shard_baseline_status(26233),partdist.replay_mapping_status(26233)",
+      "args": [],
+      "at": 1793730460.959793,
+      "result": [
+        [
+          {
+            "state": "missing",
+            "baseline_durable": false,
+            "checkpoint_durable": null
+          },
+          {
+            "state": "missing"
+          }
+        ]
+      ],
+      "seconds": 1.5110387802124023
+    },
+    {
+      "node": 1,
+      "sql": "install local_primary_recovery.sql",
+      "args": [],
+      "at": 1793730462.61613,
+      "result": null,
+      "seconds": 3.251199245452881
+    },
+    {
+      "node": 2,
+      "sql": "install local_primary_recovery.sql",
+      "args": [],
+      "at": 1793730465.8882465,
+      "result": null,
+      "seconds": 1.551201343536377
+    },
+    {
+      "node": 3,
+      "sql": "install local_primary_recovery.sql",
+      "args": [],
+      "at": 1793730467.4487464,
+      "result": null,
+      "seconds": 2.1917169094085693
+    },
+    {
+      "node": 47,
+      "sql": "install local_primary_recovery.sql",
+      "args": [],
+      "at": 1793730469.7201982,
+      "result": null,
+      "seconds": 1.9716122150421143
+    },
+    {
+      "node": 49,
+      "sql": "install local_primary_recovery.sql",
+      "args": [],
+      "at": 1793730471.6951997,
+      "result": null,
+      "seconds": 1.9446983337402344
+    },
+    {
+      "node": 51,
+      "sql": "install local_primary_recovery.sql",
+      "args": [],
+      "at": 1793730473.6411471,
+      "result": null,
+      "seconds": 2.2634737491607666
+    },
+    {
+      "node": 57,
+      "sql": "install local_primary_recovery.sql",
+      "args": [],
+      "at": 1793730475.9278784,
+      "result": null,
+      "seconds": 2.466963768005371
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_promote_prepare_ex(102013,2000,false)",
+      "args": [],
+      "at": 1793730478.3960705,
+      "result": [
+        [
+          0
+        ]
+      ],
+      "seconds": 1.0258114337921143
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.shard_baseline_status(26233),partdist.replay_mapping_status(26233)",
+      "args": [],
+      "at": 1793730479.4229693,
+      "result": [
+        [
+          {
+            "state": "missing",
+            "baseline_durable": false,
+            "checkpoint_durable": null
+          },
+          {
+            "state": "missing"
+          }
+        ]
+      ],
+      "seconds": 0.23556876182556152
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793730479.6596725,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.7613847255706787
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793730480.4330194,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.21454358100891113
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793730480.648809,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.33370375633239746
+    },
+    {
+      "node": 49,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793730480.9860988,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.44603896141052246
+    }
+  ],
+  "before": [
+    {
+      "role": "follower",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102013,
+      "learners": [],
+      "generation": 102014,
+      "local_node": 3,
+      "config_term": 42,
+      "leader_node": 49,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 106,
+      "current_term": 54,
+      "last_applied": 363,
+      "last_log_index": 363,
+      "committed_voters": [
+        3,
+        49
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3,
+        49
+      ],
+      "journal_commit_index": 363,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 42,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 106
+    },
+    167,
+    0,
+    false
+  ],
+  "baseline_before": [
+    {
+      "state": "missing",
+      "baseline_durable": false,
+      "checkpoint_durable": null
+    },
+    {
+      "state": "missing"
+    }
+  ],
+  "source_sha256": "a69496c7871a65b5a1b8d68a8c8ed3f271de97babd9a00a16d35bfaa9dce5960",
+  "guard": 0,
+  "baseline_after": [
+    {
+      "state": "missing",
+      "baseline_durable": false,
+      "checkpoint_durable": null
+    },
+    {
+      "state": "missing"
+    }
+  ],
+  "vacu_prepared": {
+    "1": [
+      "on",
+      0
+    ],
+    "2": [
+      "on",
+      0
+    ],
+    "3": [
+      "on",
+      0
+    ],
+    "49": [
+      "on",
+      0
+    ]
+  },
+  "passed": true
+}

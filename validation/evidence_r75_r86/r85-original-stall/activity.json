@@ -1,0 +1,70 @@
+{
+  "3": [
+    [
+      485835,
+      "pg_raft_rpc",
+      "active",
+      null,
+      null,
+      "SELECT partdist.pg_raft_heartbeat_multi(1, '0 308 448 308 448')"
+    ],
+    [
+      485908,
+      "",
+      "active",
+      null,
+      null,
+      "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT"
+    ],
+    [
+      485925,
+      "",
+      "active",
+      null,
+      null,
+      "SELECT partdist.pg_raft_catchup()"
+    ],
+    [
+      485938,
+      "shardpg_dtx_internal",
+      "active",
+      null,
+      null,
+      "SELECT partdist.dtx_refresh(102012)"
+    ]
+  ],
+  "49": [
+    [
+      485797,
+      "",
+      "active",
+      "LWLock",
+      "pg_raft_durable_log",
+      "SELECT partdist.pg_raft_apply_committed()"
+    ],
+    [
+      485880,
+      "r85-original-recovery",
+      "active",
+      null,
+      null,
+      "SELECT partdist.pg_raft_group_prepare_original_baseline(102013,3,'497138fe-39ca-4481-ba50-2f59a1bf5866'::uuid)"
+    ],
+    [
+      485944,
+      "shardpg_dtx_internal",
+      "active",
+      null,
+      null,
+      "SELECT partdist.dtx_refresh(102013)"
+    ],
+    [
+      485966,
+      "",
+      "active",
+      null,
+      null,
+      "SELECT partdist.pg_raft_catchup()"
+    ]
+  ]
+}

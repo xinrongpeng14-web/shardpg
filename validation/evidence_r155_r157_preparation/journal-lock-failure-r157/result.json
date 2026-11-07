@@ -1,0 +1,18 @@
+{
+  "processes": [
+    [
+      "865338",
+      "python3 /source/validation/continue_r156_r2.py "
+    ],
+    [
+      "865359",
+      "python3 /source/validation/abort_metadata_recovery_r156_r2.py "
+    ]
+  ],
+  "cancel": {
+    "pid": 865359,
+    "signal": "SIGINT",
+    "reason": "Both original group 102013 copies fenced after manifest flock EAGAIN; before any repair proposal or injection. Preserve failed preflight and resume after product fix.",
+    "at": 1793800836.0524387
+  }
+}

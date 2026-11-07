@@ -1,0 +1,19 @@
+{
+  "steps": [
+    {
+      "command": [
+        "python3",
+        "/source/validation/quiesce_r346.py"
+      ],
+      "code": 0
+    },
+    {
+      "command": [
+        "python3",
+        "/source/validation/upgrade_recovery_r347.py"
+      ],
+      "code": 0
+    }
+  ],
+  "passed": true
+}

@@ -1,0 +1,41 @@
+{
+  "scope": "Build batch ACK deadline separation, verified follower resume and branch serialization in a separate private copy.\nThe running r305 libraries and original closure validation remain untouched.\nThis is a build result, not concurrent runtime acceptance.\n",
+  "steps": [
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-raft-src-r331-ack-window",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 221.68044426850975
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-partdist-src-r331-ack-window",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 40.0573063949123
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c"
+    ],
+    "pg-partdist-src": [
+      "src/wal/shard_fileset.c",
+      "src/dtx/dtx_coordinator.c",
+      "sql/repair_branch_terminal.sql",
+      "sql/pg_partdist--1.0.sql"
+    ]
+  },
+  "passed": true
+}

@@ -1,0 +1,45 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r114-recovery",
+      "code": 0,
+      "seconds": 34.058551407419145
+    },
+    {
+      "label": "pg-partdist-src-r114-recovery",
+      "code": 0,
+      "seconds": 5.147055349312723
+    },
+    {
+      "label": "test_ingress_reconcile_batch",
+      "code": 0,
+      "seconds": 2.3488939087837934
+    },
+    {
+      "label": "test_append_batch_scope",
+      "code": 0,
+      "seconds": 0.5004852311685681
+    },
+    {
+      "label": "test_parwal_batch_verification",
+      "code": 1,
+      "seconds": 0.4500407110899687
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c",
+      "test/test_append_batch_scope.py"
+    ],
+    "pg-partdist-src": [
+      "Makefile",
+      "src/raft_boundary.c",
+      "src/dtx/dtx_coordinator.c",
+      "sql/pg_partdist--1.0.sql",
+      "sql/replica_move_switch.sql",
+      "test/test_parwal_batch_verification.py"
+    ]
+  },
+  "error": "AssertionError('test_parwal_batch_verification')"
+}

@@ -1,0 +1,20 @@
+[
+  [
+    [
+      "public, pg_catalog",
+      "r29_witness_probe_102013",
+      26233,
+      26233,
+      true
+    ]
+  ],
+  [
+    [
+      "pg_catalog, partdist",
+      "r29_witness_probe_102013",
+      null,
+      26233,
+      true
+    ]
+  ]
+]

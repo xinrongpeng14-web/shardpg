@@ -1,0 +1,39 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "test_full_window_barrier",
+      "code": 0,
+      "seconds": 1.181656390428543
+    },
+    {
+      "label": "test_local_ingress_journal",
+      "code": 0,
+      "seconds": 0.5188091872259974
+    },
+    {
+      "label": "test_original_recovery_plan",
+      "code": 0,
+      "seconds": 0.9749905234202743
+    },
+    {
+      "label": "test_clog_baseline_batch",
+      "code": 1,
+      "seconds": 0.1665414785966277
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c"
+    ],
+    "pg-partdist-src": [
+      "src/shard_clog.c",
+      "src/wal/partwal_sync.c",
+      "sql/pg_partdist--1.0.sql",
+      "sql/original_replica_recovery.sql",
+      "include/partwal_sync.h",
+      "test/test_clog_baseline_batch.py"
+    ]
+  },
+  "error": "AssertionError('test_clog_baseline_batch')"
+}

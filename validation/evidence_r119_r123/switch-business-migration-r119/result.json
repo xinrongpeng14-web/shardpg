@@ -1,0 +1,95 @@
+{
+  "scope": "Actual JOINT/FINAL business replica replacement, same-key retry and reads after a protocol-driven target leader transfer. Source storage remains until a separate cleanup test.",
+  "calls": [],
+  "cli_attempts": [
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "switch-replica",
+        "--operation-key",
+        "move:4:0:49:51"
+      ],
+      "code": 1,
+      "seconds": 136.05238842964172,
+      "log": "cli-switch-1.log"
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "switch-replica",
+        "--operation-key",
+        "move:4:0:49:51"
+      ],
+      "code": 1,
+      "seconds": 384.7060558795929,
+      "log": "cli-switch-2.log"
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "switch-replica",
+        "--operation-key",
+        "move:4:0:49:51"
+      ],
+      "code": 1,
+      "seconds": 56.712881088256836,
+      "log": "cli-switch-3.log"
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "switch-replica",
+        "--operation-key",
+        "move:4:0:49:51"
+      ],
+      "code": 1,
+      "seconds": 55.50990533828735,
+      "log": "cli-switch-4.log"
+    }
+  ],
+  "error": "KeyboardInterrupt()"
+}

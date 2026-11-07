@@ -1,0 +1,343 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "r124-r125 physical image verification, simulated corruption rejection, handover reconciliation and failed switch attempts; original failures retained",
+  "redacted": [],
+  "files": {
+    "build-r124/pg-partdist-src-r124-recovery.log": {
+      "sha256": "72df3fd3d86989c117a89713fe2ee3e9a01cd7a4f89c40fcc4164443c0e67efc",
+      "bytes": 3374
+    },
+    "build-r124/pg-raft-src-r124-recovery.log": {
+      "sha256": "7e2d89ca3cc945a8401dfb400cd4720a9644374fc550097a17191d79970039b2",
+      "bytes": 2742
+    },
+    "build-r124/result.json": {
+      "sha256": "eb4fd9750de49f26eee811144003ba6292c4cf1ab2d4073b5a6440896a691f3d",
+      "bytes": 732
+    },
+    "build-r124-r2/test_node_identity_rdl_verifier.py.log": {
+      "sha256": "96c0883072ab65e0a73e813db51e3d96599f2065513adbd0dcb3b7637044ebbc",
+      "bytes": 88
+    },
+    "build-r124-r2/test_node_identity_rdl.py.log": {
+      "sha256": "2d9c5ab054bbf63f131fe775615182abf83084c8b447d2de84bdb072ab0f51e3",
+      "bytes": 65
+    },
+    "build-r124-r2/pg-partdist-src-r124-recovery.log": {
+      "sha256": "8ac0ecb1763bad2aff4d1ad76a9ea4859630a303e118dd0149cc6894aa6e0da4",
+      "bytes": 6186
+    },
+    "build-r124-r2/pg-raft-src-r124-recovery.log": {
+      "sha256": "b7f6f02bb1bf3f6e131899dc2ca255fb1fdddf1d50a37bae52ea17dc5b20bad7",
+      "bytes": 153
+    },
+    "build-r124-r2/handover-touch-lifetime.log": {
+      "sha256": "8077fa9f7108015caf47d80b961a211d994d8578553182f09e3a285d6c210139",
+      "bytes": 70
+    },
+    "build-r124-r2/test_raft_local_incarnation.log": {
+      "sha256": "a59c50604493fdea4be68a955f4e2f18895e0e4aa89886992be81d5574370252",
+      "bytes": 2195
+    },
+    "build-r124-r2/test_replica_verification_barrier.log": {
+      "sha256": "2c4aa6de56fe992aa2bdce5d3a1cf3441b94917e2b0a1c0290e39fcbbd18e21f",
+      "bytes": 166
+    },
+    "build-r124-r2/result.json": {
+      "sha256": "da115d520d3ee557d4a4453d5d3e340019bc65b1bd64dda6f5df598d1963cd86",
+      "bytes": 1036
+    },
+    "build-r124-r3/test_node_identity_rdl_verifier.py.log": {
+      "sha256": "96c0883072ab65e0a73e813db51e3d96599f2065513adbd0dcb3b7637044ebbc",
+      "bytes": 88
+    },
+    "build-r124-r3/test_node_identity_rdl.py.log": {
+      "sha256": "2d9c5ab054bbf63f131fe775615182abf83084c8b447d2de84bdb072ab0f51e3",
+      "bytes": 65
+    },
+    "build-r124-r3/pg-partdist-src-r124-recovery.log": {
+      "sha256": "b3a3a9b4136278edb7e97ba18f00ae774d371482a4cc52a4192762f60387e5bb",
+      "bytes": 5505
+    },
+    "build-r124-r3/pg-raft-src-r124-recovery.log": {
+      "sha256": "b7f6f02bb1bf3f6e131899dc2ca255fb1fdddf1d50a37bae52ea17dc5b20bad7",
+      "bytes": 153
+    },
+    "build-r124-r3/handover-touch-lifetime.log": {
+      "sha256": "8077fa9f7108015caf47d80b961a211d994d8578553182f09e3a285d6c210139",
+      "bytes": 70
+    },
+    "build-r124-r3/test_raft_local_incarnation.log": {
+      "sha256": "ce39ca6def9b541ca72602af05f69ad780dce7750fe80373f0c90c188fb4c508",
+      "bytes": 2195
+    },
+    "build-r124-r3/test_replica_verification_barrier.log": {
+      "sha256": "2c4aa6de56fe992aa2bdce5d3a1cf3441b94917e2b0a1c0290e39fcbbd18e21f",
+      "bytes": 166
+    },
+    "build-r124-r3/result.json": {
+      "sha256": "77d52b3f99440aec39efeee812e38268dd1fa4cdbd607edcb89494f6913c00f8",
+      "bytes": 1037
+    },
+    "install-move-retry-r125/result.json": {
+      "sha256": "d6899ee6a182cbbc78669c880fbe159706519164fb2b5f0c950347a2e88871bd",
+      "bytes": 33368
+    },
+    "log-image-corruption-r124/short_physical_file-start.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "log-image-corruption-r124/changed_referenced_outcome-start.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "log-image-corruption-r124/changed_referenced_outcome-stop.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "log-image-corruption-r124/changed_logged_page-stop.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "log-image-corruption-r124/restored-stop.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "log-image-corruption-r124/restored-start.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "log-image-corruption-r124/nonzero_unlogged_hole-start.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "log-image-corruption-r124/short_physical_file-stop.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "log-image-corruption-r124/nonzero_unlogged_hole-stop.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "log-image-corruption-r124/changed_logged_page-start.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "log-image-corruption-r124/result.json": {
+      "sha256": "d3ff541da7848d3e1f5c01c7af8f2c3e62624704afc4235cd4a65a6cbd026a18",
+      "bytes": 6305
+    },
+    "log-image-diagnostic-r124/install-pg-raft-src.log": {
+      "sha256": "240d36e804e9aab4c826d8245abcd0ac298273fe194fe6b01e584137d0dbd12b",
+      "bytes": 2250
+    },
+    "log-image-diagnostic-r124/stop-51.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "log-image-diagnostic-r124/install-pg-partdist-src.log": {
+      "sha256": "599e4f1ea02788f3c20e2bad0ae4e967d13c0de59552229b8ba3c4f2b959edbb",
+      "bytes": 1391
+    },
+    "log-image-diagnostic-r124/start-51.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "log-image-diagnostic-r124/result.json": {
+      "sha256": "d916504f28ad6dd562e48decaa57098ae028ed6889d1984282c61f9adadbf068",
+      "bytes": 1778
+    },
+    "log-image-diagnostic-r124-r2/install-pg-raft-src.log": {
+      "sha256": "240d36e804e9aab4c826d8245abcd0ac298273fe194fe6b01e584137d0dbd12b",
+      "bytes": 2250
+    },
+    "log-image-diagnostic-r124-r2/stop-51.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "log-image-diagnostic-r124-r2/install-pg-partdist-src.log": {
+      "sha256": "599e4f1ea02788f3c20e2bad0ae4e967d13c0de59552229b8ba3c4f2b959edbb",
+      "bytes": 1391
+    },
+    "log-image-diagnostic-r124-r2/start-51.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "log-image-diagnostic-r124-r2/result.json": {
+      "sha256": "8475a2f63239a63383d4e4c69c9aa4e172b9c30eeef1182549fa227c835f96c4",
+      "bytes": 1896
+    },
+    "log-image-live-r124/result.json": {
+      "sha256": "3bf338221b7e3d597fb760cbd2ac7d46e921324a04ea83fef1bd8c4d6fe798f9",
+      "bytes": 10503
+    },
+    "quiesce-r124/stop-51.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r124/stop-47.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r124/stop-3.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r124/stop-2.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r124/stop-1.log": {
+      "sha256": "e7b24f63c690806243625ca8cb53f81f1a71a030c6c34a3820e76021c6810564",
+      "bytes": 57
+    },
+    "quiesce-r124/stop-57.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r124/stop-49.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r124/result.json": {
+      "sha256": "450ca60b444df0e7a8187187c2c61465f5d59b69d54227a8e8853e4ae5e11612",
+      "bytes": 894
+    },
+    "reconcile-handover-r124/result.json": {
+      "sha256": "0756260adf63c90c67769936bea732973b0a43bc4eb02157bc8c6473dbf01765",
+      "bytes": 54534
+    },
+    "switch-business-migration-r124/observation-1793762277.json": {
+      "sha256": "7ac56cd10520819ee624439ecaad37cfc8e80d16ce875407675e068b363c3db8",
+      "bytes": 1293
+    },
+    "switch-business-migration-r124/observation-1793762042.json": {
+      "sha256": "fc509cc944c36189d76d9f330c8756242ea9babcff4f7becc99d3b1437cce906",
+      "bytes": 1293
+    },
+    "switch-business-migration-r124/failure-node3.log": {
+      "sha256": "970722ad061f3ec66aa04f4237ab9ee70b2cfd4c2cbb6d0d30dbf404a57753d8",
+      "bytes": 180000
+    },
+    "switch-business-migration-r124/sql-observation-1793762339.json": {
+      "sha256": "63aa964f41c3f66fd0e54509fda4012488c29754ffd7d433d5cfe88e6f6bfce2",
+      "bytes": 412
+    },
+    "switch-business-migration-r124/observation-1793762445.json": {
+      "sha256": "38779182e77ea111f262be93698e2ff8194b67d0d7613029e549adf32d944d49",
+      "bytes": 1452
+    },
+    "switch-business-migration-r124/failure-node51.log": {
+      "sha256": "cb23d882aaee9bfe9d972ad4dd92bee35a1d65a7905acad9874a1ad1ee998d94",
+      "bytes": 180000
+    },
+    "switch-business-migration-r124/cli-switch-1.log": {
+      "sha256": "75ab0e1c79cb1b6832f95f9c49943a17457b6d2549b53c3ff5074e9a18d930b8",
+      "bytes": 689
+    },
+    "switch-business-migration-r124/failure-node1.log": {
+      "sha256": "f41a94835de49b4d4476ed635feced0ea81fd4f9f6d95e3f049cc1d461bd4ad6",
+      "bytes": 180000
+    },
+    "switch-business-migration-r124/cli-switch-2.log": {
+      "sha256": "1d4ffc9b0fa1976c38a8d4f0ac736043fdb8bb7277d788896021c52d3d672219",
+      "bytes": 281
+    },
+    "switch-business-migration-r124/diagnostic-cancellation.json": {
+      "sha256": "480ca5088a2030108e8adfef1862e3b6d44d4c2781371e501c8e504f743d745e",
+      "bytes": 1116
+    },
+    "switch-business-migration-r124/observation-1793762905.json": {
+      "sha256": "fb3d566c368159e3d91b21b3221cc89229927dc8251e63640e39f649bbe9a44f",
+      "bytes": 770
+    },
+    "switch-business-migration-r124/failure-node49.log": {
+      "sha256": "25510635e64e85e48ef98dcfe8a71e90c779272fc9fc217fd001c2f1c86f9ac6",
+      "bytes": 180000
+    },
+    "switch-business-migration-r124/observation-1793762758.json": {
+      "sha256": "afd3e4be13f571295b39554a09612fcebba75eb630d379bd8e3f7038a4fbc444",
+      "bytes": 1476
+    },
+    "switch-business-migration-r124/result.json": {
+      "sha256": "e4a6976be0c4c7c7275fa15ae9999c6418035b086f492aeeb2744505fead3028",
+      "bytes": 1298
+    },
+    "switch-business-migration-r125/failure-node3.log": {
+      "sha256": "90f6e6433bab4d4ed843846765f4e8e302e3536cee9bce536b441f37f2c62633",
+      "bytes": 180000
+    },
+    "switch-business-migration-r125/failure-node51.log": {
+      "sha256": "20c0f3cdffe66303c2bb1b2e448f376f3a9596b63f50434f7c94d0151fdec2b7",
+      "bytes": 180000
+    },
+    "switch-business-migration-r125/activation-observation-1793763480.json": {
+      "sha256": "14b52e4a257e57d8e16fcd13d431b73242bc3445ce12b9840a0d82e41449d24f",
+      "bytes": 11275
+    },
+    "switch-business-migration-r125/cli-switch-1.log": {
+      "sha256": "beeaead0da04a21d1cb8dea388d2f552b92db4c737223014f3d4e155047ae54b",
+      "bytes": 668
+    },
+    "switch-business-migration-r125/activation-observation-1793763664.json": {
+      "sha256": "790723b1e7bed28e544453c367b4d5101d2a264add277035ea29bc88ca946e48",
+      "bytes": 11382
+    },
+    "switch-business-migration-r125/failure-node1.log": {
+      "sha256": "9698b5f52130b77e8af5e2d031b8afb109ae73d44ca04caa75b03890eb06ae33",
+      "bytes": 180000
+    },
+    "switch-business-migration-r125/diagnostic-cancellation.json": {
+      "sha256": "30a1f5c8ab547d1d4bc268950f7eec9d98d9614e9e7b2444bfcf7dbeb22e2203",
+      "bytes": 1127
+    },
+    "switch-business-migration-r125/failure-node49.log": {
+      "sha256": "b8352983a6cf62067ffa9649eceebf48126a7bc417bf147c82c4d00731835771",
+      "bytes": 180000
+    },
+    "switch-business-migration-r125/result.json": {
+      "sha256": "e847bd0e0819641df3993a0dd5b24e083e668b6fec8cfbc375b8106dd705e35f",
+      "bytes": 1141
+    },
+    "upgrade-recovery-r124/install-pg-raft-src.log": {
+      "sha256": "240d36e804e9aab4c826d8245abcd0ac298273fe194fe6b01e584137d0dbd12b",
+      "bytes": 2250
+    },
+    "upgrade-recovery-r124/start-47.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-recovery-r124/start-49.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-recovery-r124/start-3.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-recovery-r124/install-pg-partdist-src.log": {
+      "sha256": "599e4f1ea02788f3c20e2bad0ae4e967d13c0de59552229b8ba3c4f2b959edbb",
+      "bytes": 1391
+    },
+    "upgrade-recovery-r124/start-51.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-recovery-r124/start-1.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-recovery-r124/start-2.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-recovery-r124/start-57.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-recovery-r124/result.json": {
+      "sha256": "876763d428ffaa7476871b3c2b250dfa9304da223b132150552461a2e2ef9776",
+      "bytes": 576178
+    }
+  }
+}

@@ -1,0 +1,295 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "Complete JSON and bounded failure log tails: r100 physical readiness and activation rollback/lost-reply tests; r101 route response shape failure; r102 build/restart and early cascade deadlock; r103 completed activation and same-request retry. Originals remain in source",
+  "redacted": [],
+  "files": {
+    "activation-live-r100/failure-node3.log": {
+      "sha256": "eb6b503c2205e7df8719e572b34e41361f622a9c0dc3282ad8395d73d5088084",
+      "bytes": 180000
+    },
+    "activation-live-r100/failure-node1.log": {
+      "sha256": "f1e1aaf659dc081d9d4fe7e60a2b3f951eb7d9bc7adca3e0c031dc38be0cb24f",
+      "bytes": 180000
+    },
+    "activation-live-r100/failure-node2.log": {
+      "sha256": "d98fa6a49a0e809865e10c16ce47d7780e1cf8addc2ce7f7483161265bd14e9a",
+      "bytes": 180000
+    },
+    "activation-live-r100/failure-node49.log": {
+      "sha256": "e55f97c0a7a2a15a65dd9add69c33a318dd877b3cfd2de8b081e05dad8f0b814",
+      "bytes": 180000
+    },
+    "activation-live-r100/result.json": {
+      "sha256": "11b18430e36c9ab2a6a071900adcf617e8590093683344cfc904cab2e276b732",
+      "bytes": 17474
+    },
+    "activation-resume-r101/failure-node3.log": {
+      "sha256": "5c43466fa1a23504c1fa4fa647c5b95120f11401aacfc5e7d20b78caf52eacff",
+      "bytes": 180000
+    },
+    "activation-resume-r101/failure-node1.log": {
+      "sha256": "28fe28aa61779b02e2def9cc40082b9e575a15f5d9dcb50c88d0291bbe8959ef",
+      "bytes": 180000
+    },
+    "activation-resume-r101/failure-node2.log": {
+      "sha256": "88436ada64de4281f749dfd17ce8400f79f35c703639b5f4ed266655e9de46f1",
+      "bytes": 180000
+    },
+    "activation-resume-r101/failure-node49.log": {
+      "sha256": "0f9068b4a7a98a6bd496fab2c07d57aa5d85a36bfe50a93160616a8a59355a5a",
+      "bytes": 180000
+    },
+    "activation-resume-r101/result.json": {
+      "sha256": "c8658d48005b3930a5334e098802c42102c8a75c29f4d7fdbd1fb6d7d212c733",
+      "bytes": 96331
+    },
+    "activation-resume-r103/progress-observation.json": {
+      "sha256": "1bd269166a0b2aa01185597edacfdae455cc9c1b437233b69f90a391be58f3d1",
+      "bytes": 2695
+    },
+    "activation-resume-r103/result.json": {
+      "sha256": "36bf8cc5875b726943f9f4b236def8ac645b8243ebbfccd8ba0eadcef0fd2162",
+      "bytes": 110233
+    },
+    "build-r100/pg-partdist-src-r100-verification-report.log": {
+      "sha256": "d1df65e89f666ba66f3777a09798bee361fc7f6218438a20ce71bbdf668e51cc",
+      "bytes": 183
+    },
+    "build-r100/pg-raft-src-r100-verification-report.log": {
+      "sha256": "1f8bb1dfcb3ba1c12b1d730bff27ac71e44a13c2aedcb88591feaad6a947f6f3",
+      "bytes": 2048
+    },
+    "build-r100/result.json": {
+      "sha256": "a8bdc775db8c5c4867b01d325bb01a0a60619073c17ebfc073ae0e20201fdcb3",
+      "bytes": 589
+    },
+    "build-r102/pg-raft-src-r102-schema-guards.log": {
+      "sha256": "b26dcc255680382fd25aa7e1ff47c411015e5a68bf660269892b2345ad217e58",
+      "bytes": 163
+    },
+    "build-r102/pg-partdist-src-r102-schema-guards.log": {
+      "sha256": "0440221bf54bce9b34220f742e68095b5845d4523fc79fad8a56d7de8f54235f",
+      "bytes": 4042
+    },
+    "build-r102/result.json": {
+      "sha256": "cad6be5788b097f6ff88d5b8606d8e5086feb211449ea1bac90102c5ee9f6b52",
+      "bytes": 705
+    },
+    "continue-r100/quiesce_r100.log": {
+      "sha256": "5090996daf36dd7a7ffac1f7b0c672ab2ed1f30e4984e64f3ff14fdb31adf744",
+      "bytes": 74
+    },
+    "continue-r100/table_readiness_r100.log": {
+      "sha256": "e68988529613eac9553aff385f4440a641f8d62fc9cf9bfd1442309eaa1455ce",
+      "bytes": 81
+    },
+    "continue-r100/build_r100.log": {
+      "sha256": "12d6a813db6c41797d004308b145c71e8b2fa9bec9c8e588a9c807c6e8437662",
+      "bytes": 88
+    },
+    "continue-r100/upgrade_verification_report_r100.log": {
+      "sha256": "b18d2551fba0db0370d80f635ff054be2b0d8a523ce4c9e592f81d3c67c92f80",
+      "bytes": 93
+    },
+    "continue-r100/activation_live_r100.log": {
+      "sha256": "3acff1367b4a87325b3dad47a231c258f23649831e54302fc0978a1f95b75ce4",
+      "bytes": 1153
+    },
+    "continue-r100/result.json": {
+      "sha256": "22d08c3f95da0b0ba416d3230550c1a7baff794c76d14fc80392593e833195bf",
+      "bytes": 959
+    },
+    "continue-r102/quiesce_r102.log": {
+      "sha256": "5090996daf36dd7a7ffac1f7b0c672ab2ed1f30e4984e64f3ff14fdb31adf744",
+      "bytes": 74
+    },
+    "continue-r102/upgrade_schema_guards_r102.log": {
+      "sha256": "5f8fce93cca9804508eebe68aedc1e2674b738461384b1f95089bdd33b89a129",
+      "bytes": 87
+    },
+    "continue-r102/schema_guards_r102.log": {
+      "sha256": "4a606062a15a5675085a75320f9f1fa167164ae9649046577a1e5545e88a20e8",
+      "bytes": 1311
+    },
+    "continue-r102/build_r102.log": {
+      "sha256": "3eb61b3496111d3f2e6ab7178ad5745b043953a90cfdab758d28d363d50b87b5",
+      "bytes": 76
+    },
+    "continue-r102/result.json": {
+      "sha256": "16c7897577a01fcfb2ad0ae9ad10dbd65272bb9f832ea8180c49a11308aa8f7c",
+      "bytes": 975
+    },
+    "continue-r102/activation_resume_r103.log": {
+      "sha256": "f7af9c5152b66533c4e78b0f5fce94904f638fc3742807aae5d9e2f140f71f28",
+      "bytes": 83
+    },
+    "quiesce-r100/stop-51.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r100/stop-47.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r100/stop-3.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r100/stop-2.log": {
+      "sha256": "e7b24f63c690806243625ca8cb53f81f1a71a030c6c34a3820e76021c6810564",
+      "bytes": 57
+    },
+    "quiesce-r100/stop-1.log": {
+      "sha256": "c1523409ba1a5a6fa5d744982f42a44402a8cfb8b8b32bca92b4a39560042db9",
+      "bytes": 58
+    },
+    "quiesce-r100/stop-57.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r100/stop-49.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r100/result.json": {
+      "sha256": "72ddb013b975c92fce5e109477ef04d47025c4559ec479d3445cd884b422fb9a",
+      "bytes": 893
+    },
+    "quiesce-r102/stop-51.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r102/stop-47.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r102/stop-3.log": {
+      "sha256": "e7b24f63c690806243625ca8cb53f81f1a71a030c6c34a3820e76021c6810564",
+      "bytes": 57
+    },
+    "quiesce-r102/stop-2.log": {
+      "sha256": "e7b24f63c690806243625ca8cb53f81f1a71a030c6c34a3820e76021c6810564",
+      "bytes": 57
+    },
+    "quiesce-r102/stop-1.log": {
+      "sha256": "e7b24f63c690806243625ca8cb53f81f1a71a030c6c34a3820e76021c6810564",
+      "bytes": 57
+    },
+    "quiesce-r102/stop-57.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r102/stop-49.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r102/result.json": {
+      "sha256": "14976d4c078d6f995b96d95884dbb32cd127815daa365620772e64597f60fb90",
+      "bytes": 892
+    },
+    "schema-guards-r102/failure-node3.log": {
+      "sha256": "c75d0be65815f023169b5a287179318c2ddd252d3590eb423a9edb561cc19800",
+      "bytes": 180000
+    },
+    "schema-guards-r102/failure-node1.log": {
+      "sha256": "3adcdb7e1f8d59f0c79b52a61a2854c9c475ca4551be3bc3ff6349da3623d734",
+      "bytes": 180000
+    },
+    "schema-guards-r102/failure-node2.log": {
+      "sha256": "6a7ebb4788162b99f575954d8455c610a6b7461771a8b04bacdb51e93b1a73c7",
+      "bytes": 180000
+    },
+    "schema-guards-r102/failure-node49.log": {
+      "sha256": "37f6cf0d297bf3216406b7d26f43e25940e694b39dc83b7745ca2da7ed7d3d4e",
+      "bytes": 180000
+    },
+    "schema-guards-r102/result.json": {
+      "sha256": "9d8aff0eb75b96b038c6777124f4f9ede9bc43c8dce930b221237d4086a5c1c6",
+      "bytes": 14597
+    },
+    "table-readiness-r100/result.json": {
+      "sha256": "5f174a0c51e506ef3ee0e100979a8c8e42731cc63c636a8e30defdf3b547c159",
+      "bytes": 84103
+    },
+    "upgrade-schema-guards-r102/2-start-1.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-schema-guards-r102/install-partdist.log": {
+      "sha256": "5be38d61b8f98af2bcb420b8c47fafd476a8be409a01a8e162795a3014c07d4a",
+      "bytes": 1137
+    },
+    "upgrade-schema-guards-r102/3-start-2.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-schema-guards-r102/4-start-49.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-schema-guards-r102/install-raft.log": {
+      "sha256": "d86a47b78ea6ba4230faff88d09b7c78ee82c4f1b0a2e704df3f68fa749fee21",
+      "bytes": 2163
+    },
+    "upgrade-schema-guards-r102/6-start-47.log": {
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2",
+      "bytes": 53
+    },
+    "upgrade-schema-guards-r102/7-start-51.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-schema-guards-r102/8-start-57.log": {
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2",
+      "bytes": 53
+    },
+    "upgrade-schema-guards-r102/result.json": {
+      "sha256": "c2ea931a6363286adbad4061e2e83863944c473e7fbf39864fbb7c2f7b6e68bd",
+      "bytes": 252093
+    },
+    "upgrade-schema-guards-r102/5-start-3.log": {
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2",
+      "bytes": 53
+    },
+    "upgrade-verification-report-r100/2-start-1.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-verification-report-r100/install-partdist.log": {
+      "sha256": "3eb1cfd77b9fbdfded5eaaab478e1b62f548aeba6f158b3ca62b6a412c293f62",
+      "bytes": 1149
+    },
+    "upgrade-verification-report-r100/3-start-2.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-verification-report-r100/4-start-49.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-verification-report-r100/install-raft.log": {
+      "sha256": "ef43ca1210fafb385ad3a7c8c8768b51aa441072aa9647c91ea0662d3d5b29b4",
+      "bytes": 2175
+    },
+    "upgrade-verification-report-r100/6-start-47.log": {
+      "sha256": "55cbef0d0d6fa340b7c897beeb2d1f44d9d9da284c9db7ffbadbd3c18661762c",
+      "bytes": 54
+    },
+    "upgrade-verification-report-r100/7-start-51.log": {
+      "sha256": "bc228c1ba1a32b12ccae408c67850f0f5ff2f8f26dc9010ab00350feb68007bf",
+      "bytes": 55
+    },
+    "upgrade-verification-report-r100/8-start-57.log": {
+      "sha256": "55cbef0d0d6fa340b7c897beeb2d1f44d9d9da284c9db7ffbadbd3c18661762c",
+      "bytes": 54
+    },
+    "upgrade-verification-report-r100/result.json": {
+      "sha256": "37a2af549fea8eb901bfa1222eb2b76c664002fb42086de9b40bff3627370a7d",
+      "bytes": 250903
+    },
+    "upgrade-verification-report-r100/5-start-3.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    }
+  }
+}

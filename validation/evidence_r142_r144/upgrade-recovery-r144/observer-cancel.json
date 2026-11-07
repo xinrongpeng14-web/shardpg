@@ -1,0 +1,5 @@
+{
+  "at": 1793789679.706117,
+  "pid": 807118,
+  "reason": "Read-only membership convergence observation cancelled after persistent control lag, to install the separately verified configuration-scan repair. Not a passed recovery test; original state and failures retained."
+}

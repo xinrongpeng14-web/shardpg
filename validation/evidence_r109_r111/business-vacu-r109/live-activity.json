@@ -1,0 +1,91 @@
+{
+  "1": [
+    [
+      "r109-real-vacu",
+      "active",
+      "Extension",
+      "Extension",
+      76,
+      [],
+      "SELECT * FROM shardpg.sync_replica_route(102013)"
+    ],
+    [
+      "",
+      "active",
+      null,
+      null,
+      10,
+      [],
+      "SELECT partdist.pg_raft_catchup()"
+    ]
+  ],
+  "3": [
+    [
+      "citus_run_command gpid=30000569045",
+      "active",
+      null,
+      null,
+      18,
+      [],
+      "SELECT partdist.replica_route_evidence(102013)::text"
+    ],
+    [
+      "",
+      "active",
+      null,
+      null,
+      4,
+      [],
+      "SELECT partdist.pg_raft_catchup()"
+    ],
+    [
+      "pg_raft_rpc",
+      "active",
+      null,
+      null,
+      1,
+      [],
+      "SELECT partdist.pg_raft_heartbeat_multi(49, '102012 66 309 66 309')"
+    ]
+  ],
+  "49": [
+    [
+      "pg_raft_rpc",
+      "active",
+      null,
+      null,
+      1,
+      [],
+      "SELECT partdist.pg_raft_heartbeat_multi(3, '102013 70 580 70 580')"
+    ],
+    [
+      "",
+      "active",
+      null,
+      null,
+      1,
+      [],
+      "SELECT partdist.pg_raft_apply_committed()"
+    ],
+    [
+      "pg_raft_rpc",
+      "active",
+      "Lock",
+      "advisory",
+      0,
+      [
+        569078
+      ],
+      "SELECT partdist.pg_raft_append_entries(70::bigint, 3, 580::bigint, 70::bigint, 580::bigint, NULL, NULL, NULL, NULL, 102013::bigint, NULL)"
+    ],
+    [
+      "pg_raft_rpc",
+      "active",
+      null,
+      null,
+      0,
+      [],
+      "SELECT partdist.pg_raft_heartbeat_multi(1, '0 326 554 326 554')"
+    ]
+  ]
+}

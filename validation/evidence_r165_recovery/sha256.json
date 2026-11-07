@@ -1,0 +1,99 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "r165 all seven dedicated original PGDATA normally stopped, metadata-only CTRL and real apply scheduling component tests passed, both extensions built. Original identities including node47 ACTIVE and retired49/57, real five-voter configuration/checkpoint778, original committed descriptors and immutable COMMIT/ABORT outcomes survived normal restart. No power-loss claim and later CLI/data migration/fault acceptance not included.",
+  "redacted": [],
+  "files": {
+    "build-r165/test_handover_touch_lifetime.log": {
+      "sha256": "0a6f2d65550a2c80b9d9f6b3eb1ab2b0e3f2ad8f10564b5638e8e6a8cb1f38f7",
+      "bytes": 88
+    },
+    "build-r165/pg-raft-src-r165-apply-scheduling.log": {
+      "sha256": "7c7aa6946d0f7e9cc3cf08bdf933574870594ab64c7893c0a230d736674a468f",
+      "bytes": 3407
+    },
+    "build-r165/pg-partdist-src-r165-apply-scheduling.log": {
+      "sha256": "9263f9367a266d1f5eca682ec196f8aae181da8dc8d05da00df0d58e021f25d8",
+      "bytes": 2107
+    },
+    "build-r165/test_control_apply_scheduling.log": {
+      "sha256": "986b87d551d52408858ca970d14c0ee0b211dcdc8a7d66e351318533cb627edb",
+      "bytes": 108
+    },
+    "build-r165/result.json": {
+      "sha256": "c7b66c80c4fb3eb5153f3c40bf692b7a3988e3aa7dac6f7394e705adc3a41f1e",
+      "bytes": 989
+    },
+    "quiesce-r165/stop-51.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r165/stop-47.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r165/stop-3.log": {
+      "sha256": "e7b24f63c690806243625ca8cb53f81f1a71a030c6c34a3820e76021c6810564",
+      "bytes": 57
+    },
+    "quiesce-r165/stop-2.log": {
+      "sha256": "e7b24f63c690806243625ca8cb53f81f1a71a030c6c34a3820e76021c6810564",
+      "bytes": 57
+    },
+    "quiesce-r165/stop-1.log": {
+      "sha256": "c1523409ba1a5a6fa5d744982f42a44402a8cfb8b8b32bca92b4a39560042db9",
+      "bytes": 58
+    },
+    "quiesce-r165/stop-57.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r165/stop-49.log": {
+      "sha256": "c1523409ba1a5a6fa5d744982f42a44402a8cfb8b8b32bca92b4a39560042db9",
+      "bytes": 58
+    },
+    "quiesce-r165/result.json": {
+      "sha256": "6a682585feddcc174726457ec6e716e97175ccf51c4643d245b1ec9f4b34a1d9",
+      "bytes": 25073
+    },
+    "upgrade-recovery-r165/install-pg-raft-src.log": {
+      "sha256": "1aa19678f45a32f1d951a444a0a0c917986ca18316edf87e3b6e160ae7ece287",
+      "bytes": 2292
+    },
+    "upgrade-recovery-r165/start-47.log": {
+      "sha256": "55cbef0d0d6fa340b7c897beeb2d1f44d9d9da284c9db7ffbadbd3c18661762c",
+      "bytes": 54
+    },
+    "upgrade-recovery-r165/start-49.log": {
+      "sha256": "55cbef0d0d6fa340b7c897beeb2d1f44d9d9da284c9db7ffbadbd3c18661762c",
+      "bytes": 54
+    },
+    "upgrade-recovery-r165/start-3.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-recovery-r165/install-pg-partdist-src.log": {
+      "sha256": "e80e9bfa4f408c14e662b47d803f083864e6df140c5ddcb66fcc0adf410bbedd",
+      "bytes": 1431
+    },
+    "upgrade-recovery-r165/start-51.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-recovery-r165/start-1.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-recovery-r165/start-2.log": {
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2",
+      "bytes": 53
+    },
+    "upgrade-recovery-r165/start-57.log": {
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2",
+      "bytes": 53
+    },
+    "upgrade-recovery-r165/result.json": {
+      "sha256": "ce7497bfea52850b5c94337130961288eac7302f0db65e2f9254ae3936f3f434",
+      "bytes": 1545646
+    }
+  }
+}

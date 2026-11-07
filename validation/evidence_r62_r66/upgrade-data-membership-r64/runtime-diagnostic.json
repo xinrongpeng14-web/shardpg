@@ -1,0 +1,110 @@
+{
+  "2": {
+    "now": 847025945585794,
+    "groups": [
+      {
+        "gid": 0,
+        "pins": 0,
+        "epoch": 5,
+        "state": 0,
+        "member": 1,
+        "closing": 0,
+        "healthy": 1,
+        "admitted": 0,
+        "deadline": 847025946926665,
+        "no_shard": 0,
+        "replayed": 5,
+        "restored": 1
+      },
+      {
+        "gid": 102010,
+        "pins": 1,
+        "epoch": 3,
+        "state": 2,
+        "member": 1,
+        "closing": 0,
+        "healthy": 1,
+        "admitted": 1,
+        "deadline": 847025822490736,
+        "no_shard": 0,
+        "replayed": 3,
+        "restored": 1
+      },
+      {
+        "gid": 102012,
+        "pins": 1,
+        "epoch": 4,
+        "state": 0,
+        "member": 0,
+        "closing": 0,
+        "healthy": 0,
+        "admitted": 1,
+        "deadline": 847025830295068,
+        "no_shard": 0,
+        "replayed": 4,
+        "restored": 0
+      }
+    ]
+  },
+  "3": {
+    "now": 847025946363570,
+    "groups": [
+      {
+        "gid": 0,
+        "pins": 0,
+        "epoch": 5,
+        "state": 0,
+        "member": 1,
+        "closing": 0,
+        "healthy": 1,
+        "admitted": 0,
+        "deadline": 847025948832946,
+        "no_shard": 0,
+        "replayed": 5,
+        "restored": 1
+      },
+      {
+        "gid": 102011,
+        "pins": 1,
+        "epoch": 3,
+        "state": 2,
+        "member": 1,
+        "closing": 0,
+        "healthy": 1,
+        "admitted": 1,
+        "deadline": 847025828260099,
+        "no_shard": 0,
+        "replayed": 3,
+        "restored": 1
+      },
+      {
+        "gid": 102012,
+        "pins": 1,
+        "epoch": 2,
+        "state": 0,
+        "member": 1,
+        "closing": 0,
+        "healthy": 1,
+        "admitted": 1,
+        "deadline": 847025840089038,
+        "no_shard": 0,
+        "replayed": 2,
+        "restored": 1
+      },
+      {
+        "gid": 102013,
+        "pins": 1,
+        "epoch": 3,
+        "state": 2,
+        "member": 1,
+        "closing": 0,
+        "healthy": 1,
+        "admitted": 1,
+        "deadline": 847025838453928,
+        "no_shard": 0,
+        "replayed": 3,
+        "restored": 1
+      }
+    ]
+  }
+}

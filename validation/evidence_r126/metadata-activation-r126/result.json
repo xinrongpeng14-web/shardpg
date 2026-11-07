@@ -1,0 +1,194 @@
+{
+  "scope": "Actual fixed metadata receipt reconstruction, atomic rollback and strict\nphysical receipt rejection in the single disposable test cluster. No rows or\nconstraints are manually committed; the negative physical deletion rolls back.\n",
+  "calls": [
+    {
+      "sql": "SELECT relation_id FROM partdist.table_activation_local WHERE operation_id=%s ORDER BY relation_id",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "fault": 0,
+      "at": 1793763619.6767848,
+      "result": [
+        [
+          18496
+        ]
+      ],
+      "seconds": 0.835106372833252
+    },
+    {
+      "sql": "SELECT relation_id FROM partdist.table_activation_local WHERE operation_id=%s ORDER BY relation_id",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "fault": 0,
+      "at": 1793763656.0427835,
+      "result": [
+        [
+          18496
+        ]
+      ],
+      "seconds": 1.404904842376709
+    },
+    {
+      "sql": "SELECT partdist.release_activation_fences(18363,%s)",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "fault": 1,
+      "at": 1793763657.448351,
+      "error": {
+        "code": "58030",
+        "message": "injected activation failure after first constraint change",
+        "detail": null
+      },
+      "seconds": 6.247622728347778
+    },
+    {
+      "sql": "SELECT relation_id FROM partdist.table_activation_local WHERE operation_id=%s ORDER BY relation_id",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "fault": 0,
+      "at": 1793763663.6966927,
+      "result": [
+        [
+          18496
+        ]
+      ],
+      "seconds": 0.37006473541259766
+    },
+    {
+      "sql": "SELECT partdist.release_activation_fences(18363,%s)",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "fault": 2,
+      "at": 1793763664.0676012,
+      "error": {
+        "code": "58030",
+        "message": "injected activation failure before receipt commit",
+        "detail": null
+      },
+      "seconds": 4.118722438812256
+    },
+    {
+      "sql": "SELECT relation_id FROM partdist.table_activation_local WHERE operation_id=%s ORDER BY relation_id",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "fault": 0,
+      "at": 1793763668.1934745,
+      "result": [
+        [
+          18496
+        ]
+      ],
+      "seconds": 1.3536882400512695
+    },
+    {
+      "sql": "SELECT partdist.release_activation_fences(18363,%s)",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "fault": 0,
+      "at": 1793763669.5487897,
+      "result": [
+        [
+          true
+        ]
+      ],
+      "seconds": 3.237192153930664
+    },
+    {
+      "sql": "SELECT to_jsonb(t) FROM partdist.table_activation_local t WHERE operation_id=%s AND relation_id=18363",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "fault": 0,
+      "at": 1793763672.787033,
+      "result": [
+        [
+          {
+            "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+            "relation_id": "18363",
+            "released_at": "2026-11-04T03:41:12.781981+00:00",
+            "relfilenode": "18363",
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+            "system_identifier": "7703775174982876909"
+          }
+        ]
+      ],
+      "seconds": 0.6699950695037842
+    },
+    {
+      "sql": "SELECT partdist.release_activation_fences(18363,%s)",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "fault": 0,
+      "at": 1793763673.4592092,
+      "result": [
+        [
+          true
+        ]
+      ],
+      "seconds": 1.785377025604248
+    },
+    {
+      "sql": "SELECT to_jsonb(t) FROM partdist.table_activation_local t WHERE operation_id=%s AND relation_id=18363",
+      "args": [
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "fault": 0,
+      "at": 1793763675.245726,
+      "result": [
+        [
+          {
+            "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+            "relation_id": "18363",
+            "released_at": "2026-11-04T03:41:12.781981+00:00",
+            "relfilenode": "18363",
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+            "system_identifier": "7703775174982876909"
+          }
+        ]
+      ],
+      "seconds": 1.1770808696746826
+    },
+    {
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "fault": 0,
+      "at": 1793763676.4240494,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.3444688320159912
+    }
+  ],
+  "before": [
+    [
+      18496
+    ]
+  ],
+  "physical_missing_receipt": {
+    "code": "55000",
+    "message": "activation fence and durable local receipt disagree"
+  },
+  "receipt": [
+    [
+      {
+        "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+        "relation_id": "18363",
+        "released_at": "2026-11-04T03:41:12.781981+00:00",
+        "relfilenode": "18363",
+        "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+        "system_identifier": "7703775174982876909"
+      }
+    ]
+  ],
+  "passed": true
+}

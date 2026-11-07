@@ -1,0 +1,1748 @@
+[
+  {
+    "at": 1793815351.2426302,
+    "activity": [
+      [
+        949894,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:01.280437",
+        "SELECT partdist.pg_raft_heartbeat_multi(1, '0 370 794 370 794')"
+      ],
+      [
+        945106,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:00.789080",
+        "SELECT partdist.pg_raft_apply_committed()"
+      ],
+      [
+        949979,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:03.254078",
+        "SELECT partdist.pg_raft_catchup()"
+      ],
+      [
+        949993,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.796031",
+        "SELECT partdist.dtx_refresh(102013)"
+      ],
+      [
+        949995,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:00.068941",
+        "SELECT partdist.pg_raft_peer_hello_v2(decode($1,'hex'),$2::integer[],$3::integer,$4::integer,decode($5,'hex'),$6::text,decode($7,'hex'))"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        0,
+        0,
+        0,
+        21062,
+        "ExclusiveLock",
+        true,
+        949894
+      ],
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815352.7403612,
+    "activity": [
+      [
+        950001,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.280341",
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 112 1183 112 1183')"
+      ],
+      [
+        949979,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:04.530338",
+        "SELECT partdist.pg_raft_catchup()"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815354.224352,
+    "activity": [
+      [
+        949894,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:00.197053",
+        "SELECT partdist.pg_raft_heartbeat_multi(1, '0 370 794 370 794')"
+      ],
+      [
+        945106,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:01.260158",
+        "SELECT partdist.pg_raft_apply_committed()"
+      ],
+      [
+        950001,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:01.699425",
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 112 1183 112 1183')"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815355.249547,
+    "activity": [
+      [
+        949894,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:01.241184",
+        "SELECT partdist.pg_raft_heartbeat_multi(1, '0 370 794 370 794')"
+      ],
+      [
+        949948,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:00.020852",
+        "SELECT partdist.pg_raft_append_entries(370::bigint, 1, 794::bigint, 370::bigint, 794::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)"
+      ],
+      [
+        935617,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.732543",
+        "SELECT partdist.pg_raft_reconcile_group_allocations(32)"
+      ],
+      [
+        945106,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:02.304302",
+        "SELECT partdist.pg_raft_apply_committed()"
+      ],
+      [
+        950001,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:02.743570",
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 112 1183 112 1183')"
+      ],
+      [
+        950005,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.577484",
+        "SELECT partdist.pg_raft_append_entries(112::bigint,3,1183::bigint,112::bigint,1183::bigint,NULL,NULL,NULL,NULL,102012::bigint,NULL)"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        0,
+        0,
+        102012,
+        21062,
+        "ExclusiveLock",
+        true,
+        950001
+      ],
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815356.4646747,
+    "activity": [
+      [
+        949948,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:01.231080",
+        "SELECT partdist.pg_raft_append_entries(370::bigint, 1, 794::bigint, 370::bigint, 794::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)"
+      ],
+      [
+        950001,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:03.953811",
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 112 1183 112 1183')"
+      ],
+      [
+        950005,
+        "client backend",
+        "active",
+        "Lock",
+        "advisory",
+        [
+          950001
+        ],
+        "0:00:01.787724",
+        "SELECT partdist.pg_raft_append_entries(112::bigint,3,1183::bigint,112::bigint,1183::bigint,NULL,NULL,NULL,NULL,102012::bigint,NULL)"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        0,
+        0,
+        102012,
+        21062,
+        "ExclusiveLock",
+        false,
+        950005
+      ],
+      [
+        "advisory",
+        0,
+        0,
+        102012,
+        21062,
+        "ExclusiveLock",
+        true,
+        950001
+      ],
+      [
+        "advisory",
+        0,
+        0,
+        0,
+        21062,
+        "ExclusiveLock",
+        true,
+        949948
+      ],
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815357.7007222,
+    "activity": [
+      [
+        945106,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:01.247450",
+        "SELECT partdist.pg_raft_apply_committed()"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815358.9911778,
+    "activity": [
+      [
+        949894,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:01.007741",
+        "SELECT partdist.pg_raft_heartbeat_multi(1, '0 370 794 370 794')"
+      ],
+      [
+        950034,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.028669",
+        "SELECT partdist.pg_raft_peer_hello_v2(decode($1,'hex'),$2::integer[],$3::integer,$4::integer,decode($5,'hex'),$6::text,decode($7,'hex'))"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815360.2438338,
+    "activity": [
+      [
+        945106,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.770756",
+        "SELECT partdist.pg_raft_apply_committed()"
+      ],
+      [
+        950034,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:00.237875",
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 112 1183 112 1183')"
+      ],
+      [
+        950037,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:01.052931",
+        "SELECT partdist.dtx_refresh(102013)"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815361.2573433,
+    "activity": [
+      [
+        950034,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:01.289825",
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 112 1183 112 1183')"
+      ],
+      [
+        950037,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:02.104866",
+        "SELECT partdist.dtx_refresh(102013)"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        0,
+        0,
+        102012,
+        21062,
+        "ExclusiveLock",
+        true,
+        950034
+      ],
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815362.507413,
+    "activity": [
+      [
+        950045,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.043991",
+        "SELECT partdist.pg_raft_catchup()"
+      ],
+      [
+        945106,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:01.265329",
+        "SELECT partdist.pg_raft_apply_committed()"
+      ],
+      [
+        950034,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:02.541290",
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 112 1183 112 1183')"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        0,
+        0,
+        102012,
+        21062,
+        "ExclusiveLock",
+        true,
+        950034
+      ],
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815364.0134132,
+    "activity": [
+      [
+        949894,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:01.477977",
+        "SELECT partdist.pg_raft_heartbeat_multi(1, '0 370 794 370 794')"
+      ],
+      [
+        950045,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:01.992777",
+        "SELECT partdist.pg_raft_catchup()"
+      ],
+      [
+        945106,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:03.214095",
+        "SELECT partdist.pg_raft_apply_committed()"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815365.530137,
+    "activity": [
+      [
+        950045,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:03.050267",
+        "SELECT partdist.pg_raft_catchup()"
+      ],
+      [
+        945106,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:04.271596",
+        "SELECT partdist.pg_raft_apply_committed()"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815366.9966402,
+    "activity": [
+      [
+        950045,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:04.488233",
+        "SELECT partdist.pg_raft_catchup()"
+      ],
+      [
+        950062,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.455673",
+        "SELECT partdist.dtx_finish_decision(81926,102013,2,0)"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815368.02173,
+    "activity": [
+      [
+        950045,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:05.688832",
+        "SELECT partdist.pg_raft_catchup()"
+      ],
+      [
+        945106,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.988303",
+        "SELECT partdist.pg_raft_apply_committed()"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815369.2809198,
+    "activity": [
+      [
+        950045,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:06.998849",
+        "SELECT partdist.pg_raft_catchup()"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815370.7775302,
+    "activity": [
+      [
+        950045,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:08.430783",
+        "SELECT partdist.pg_raft_catchup()"
+      ],
+      [
+        945106,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.751627",
+        "SELECT partdist.pg_raft_apply_committed()"
+      ],
+      [
+        949995,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:01.236786",
+        "SELECT partdist.pg_raft_append_entries(112::bigint, 3, 1183::bigint, 112::bigint, 1183::bigint, NULL, NULL, NULL, NULL, 102012::bigint, NULL)"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815372.052595,
+    "activity": [
+      [
+        950045,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:09.542702",
+        "SELECT partdist.pg_raft_catchup()"
+      ],
+      [
+        949995,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:02.348696",
+        "SELECT partdist.pg_raft_append_entries(112::bigint, 3, 1183::bigint, 112::bigint, 1183::bigint, NULL, NULL, NULL, NULL, 102012::bigint, NULL)"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        0,
+        0,
+        102012,
+        21062,
+        "ExclusiveLock",
+        true,
+        949995
+      ],
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815373.203276,
+    "activity": [
+      [
+        949894,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:00.981093",
+        "SELECT partdist.pg_raft_heartbeat_multi(1, '0 370 794 370 794')"
+      ],
+      [
+        935617,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.211986",
+        "SELECT partdist.pg_raft_restore_local_replicas()"
+      ],
+      [
+        945106,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:01.244107",
+        "SELECT partdist.pg_raft_apply_committed()"
+      ],
+      [
+        950095,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:00.169701",
+        "SELECT partdist.pg_raft_peer_hello_v2(decode($1,'hex'),$2::integer[],$3::integer,$4::integer,decode($5,'hex'),$6::text,decode($7,'hex'))"
+      ],
+      [
+        949995,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:03.750635",
+        "SELECT partdist.pg_raft_append_entries(112::bigint, 3, 1183::bigint, 112::bigint, 1183::bigint, NULL, NULL, NULL, NULL, 102012::bigint, NULL)"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        0,
+        0,
+        0,
+        21062,
+        "ExclusiveLock",
+        true,
+        949894
+      ],
+      [
+        "advisory",
+        0,
+        0,
+        102012,
+        21062,
+        "ExclusiveLock",
+        true,
+        949995
+      ]
+    ]
+  },
+  {
+    "at": 1793815374.7034926,
+    "activity": [],
+    "advisory": [
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815375.9863248,
+    "activity": [
+      [
+        950105,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.814343",
+        "SELECT partdist.dtx_recover_prepared(30000)"
+      ],
+      [
+        945106,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.506945",
+        "SELECT partdist.pg_raft_apply_committed()"
+      ],
+      [
+        950095,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:01.014703",
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 112 1183 112 1183')"
+      ],
+      [
+        950107,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.460354",
+        "SELECT partdist.dtx_refresh(102013)"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        0,
+        0,
+        102012,
+        21062,
+        "ExclusiveLock",
+        true,
+        950095
+      ],
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815377.7433379,
+    "activity": [
+      [
+        949894,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.739242",
+        "SELECT partdist.pg_raft_heartbeat_multi(1, '0 370 794 370 794')"
+      ],
+      [
+        950117,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:00.285383",
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 112 1183 112 1183')"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        0,
+        0,
+        0,
+        21062,
+        "ExclusiveLock",
+        true,
+        949894
+      ],
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815378.8064,
+    "activity": [
+      [
+        950117,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:01.540008",
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 112 1183 112 1183')"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        0,
+        0,
+        102012,
+        21062,
+        "ExclusiveLock",
+        true,
+        950117
+      ],
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815380.2233672,
+    "activity": [
+      [
+        949894,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.166379",
+        "SELECT partdist.pg_raft_heartbeat_multi(1, '0 370 794 370 794')"
+      ],
+      [
+        945106,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.685909",
+        "SELECT partdist.pg_raft_apply_committed()"
+      ],
+      [
+        950133,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.238555",
+        "SELECT partdist.pg_raft_peer_hello_v2(decode($1,'hex'),$2::integer[],$3::integer,$4::integer,decode($5,'hex'),$6::text,decode($7,'hex'))"
+      ],
+      [
+        950129,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.705724",
+        "SELECT partdist.pg_raft_catchup()"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815381.236432,
+    "activity": [
+      [
+        949894,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:01.179989",
+        "SELECT partdist.pg_raft_heartbeat_multi(1, '0 370 794 370 794')"
+      ],
+      [
+        950117,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.243155",
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 112 1183 112 1183')"
+      ],
+      [
+        950129,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:01.719330",
+        "SELECT partdist.pg_raft_catchup()"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        0,
+        0,
+        0,
+        21062,
+        "ExclusiveLock",
+        true,
+        949894
+      ]
+    ]
+  },
+  {
+    "at": 1793815382.247997,
+    "activity": [
+      [
+        949894,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.480721",
+        "SELECT partdist.pg_raft_heartbeat_multi(1, '0 370 794 370 794')"
+      ],
+      [
+        945106,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.444518",
+        "SELECT partdist.pg_raft_apply_committed()"
+      ],
+      [
+        950129,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:02.929186",
+        "SELECT partdist.pg_raft_catchup()"
+      ],
+      [
+        950145,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.407815",
+        "SELECT partdist.dtx_refresh(102013)"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815383.69382,
+    "activity": [
+      [
+        950117,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.484704",
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 112 1183 112 1183')"
+      ],
+      [
+        950129,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:04.180222",
+        "SELECT partdist.pg_raft_catchup()"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        0,
+        0,
+        102012,
+        21062,
+        "ExclusiveLock",
+        true,
+        950117
+      ]
+    ]
+  },
+  {
+    "at": 1793815384.7507963,
+    "activity": [
+      [
+        950117,
+        "client backend",
+        "active",
+        "Client",
+        "ClientRead",
+        [],
+        "0:00:01.539516",
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 112 1183 112 1183')"
+      ],
+      [
+        950129,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:05.235039",
+        "SELECT partdist.pg_raft_catchup()"
+      ],
+      [
+        950154,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.203618",
+        "SELECT partdist.dtx_refresh(102013)"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815385.7754176,
+    "activity": [
+      [
+        949894,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.545903",
+        "SELECT partdist.pg_raft_heartbeat_multi(1, '0 370 794 370 794')"
+      ],
+      [
+        950117,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:00.514211",
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 112 1183 112 1183')"
+      ],
+      [
+        950129,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.012214",
+        "SELECT CASE WHEN to_regprocedure('partdist.reconcile_routing()') IS NULL THEN 0 ELSE partdist.reconcile_routing() END"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        0,
+        0,
+        0,
+        21062,
+        "ExclusiveLock",
+        true,
+        949894
+      ],
+      [
+        "advisory",
+        0,
+        0,
+        102012,
+        21062,
+        "ExclusiveLock",
+        true,
+        950117
+      ]
+    ]
+  },
+  {
+    "at": 1793815387.0059204,
+    "activity": [
+      [
+        950117,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:01.767297",
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 112 1183 112 1183')"
+      ],
+      [
+        945106,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:01.332748",
+        "SELECT partdist.pg_raft_apply_committed()"
+      ],
+      [
+        950133,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.068311",
+        "SELECT partdist.pg_raft_append_entries(370::bigint, 1, 794::bigint, 370::bigint, 794::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)"
+      ],
+      [
+        936120,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.990043",
+        "SELECT CASE WHEN to_regprocedure('partdist.reprovision_sweep()') IS NULL THEN 0 ELSE partdist.reprovision_sweep() END"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        0,
+        0,
+        102012,
+        21062,
+        "ExclusiveLock",
+        true,
+        950117
+      ],
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815388.2543242,
+    "activity": [
+      [
+        949894,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:00.230482",
+        "SELECT partdist.pg_raft_heartbeat_multi(1, '0 370 794 370 794')"
+      ],
+      [
+        935617,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.002285",
+        "SELECT partdist.pg_raft_restore_local_replicas()"
+      ],
+      [
+        950133,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:01.293840",
+        "SELECT partdist.pg_raft_append_entries(370::bigint, 1, 794::bigint, 370::bigint, 794::bigint, NULL, NULL, NULL, NULL, 0::bigint, NULL)"
+      ],
+      [
+        950170,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:01.221565",
+        "SELECT partdist.dtx_refresh(102013)"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        0,
+        0,
+        0,
+        21062,
+        "ExclusiveLock",
+        true,
+        950133
+      ],
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815389.288404,
+    "activity": [
+      [
+        949894,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:01.266970",
+        "SELECT partdist.pg_raft_heartbeat_multi(1, '0 370 794 370 794')"
+      ],
+      [
+        950117,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.523643",
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 112 1183 112 1183')"
+      ],
+      [
+        945106,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.319951",
+        "SELECT partdist.pg_raft_apply_committed()"
+      ],
+      [
+        950179,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:00.008685",
+        "SELECT partdist.dtx_recover_prepared(30000)"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        0,
+        0,
+        0,
+        21062,
+        "ExclusiveLock",
+        true,
+        949894
+      ],
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815390.2983534,
+    "activity": [
+      [
+        950117,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:01.688142",
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 112 1183 112 1183')"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        0,
+        0,
+        102012,
+        21062,
+        "ExclusiveLock",
+        true,
+        950117
+      ]
+    ]
+  },
+  {
+    "at": 1793815391.7503538,
+    "activity": [
+      [
+        949894,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.533994",
+        "SELECT partdist.pg_raft_heartbeat_multi(1, '0 370 794 370 794')"
+      ],
+      [
+        950117,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.004127",
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 112 1183 112 1183')"
+      ],
+      [
+        950189,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.063124",
+        "SELECT partdist.dtx_refresh(102013)"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        0,
+        0,
+        0,
+        21062,
+        "ExclusiveLock",
+        true,
+        949894
+      ],
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815392.7654572,
+    "activity": [
+      [
+        950117,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:01.022779",
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 112 1183 112 1183')"
+      ],
+      [
+        945106,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:00.238752",
+        "SELECT partdist.pg_raft_apply_committed()"
+      ],
+      [
+        950189,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:01.081799",
+        "SELECT partdist.dtx_refresh(102013)"
+      ],
+      [
+        950191,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.024676",
+        "SELECT CASE WHEN to_regprocedure('partdist.reconcile_routing()') IS NULL THEN 0 ELSE partdist.reconcile_routing() END"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  },
+  {
+    "at": 1793815394.966798,
+    "activity": [
+      [
+        949894,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.777295",
+        "SELECT partdist.pg_raft_heartbeat_multi(1, '0 370 794 370 794')"
+      ],
+      [
+        950117,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.507303",
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 112 1183 112 1183')"
+      ]
+    ],
+    "advisory": [
+      [
+        "advisory",
+        5,
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true,
+        935602
+      ]
+    ]
+  }
+]

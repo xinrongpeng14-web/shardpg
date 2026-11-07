@@ -1,0 +1,14 @@
+{
+  "scope": "Install only the cleanup policy's exact catalog visibility fix in the fixture.\nNo data, operation stage, configuration or capability is manually changed.\n",
+  "source_hash": "aa2e72bd6d7b226b5ba4b9d62ba3775dfffa588b4d9de5e06f2332f9639bc462",
+  "nodes": [
+    1,
+    2,
+    3,
+    47,
+    49,
+    51,
+    57
+  ],
+  "passed": true
+}

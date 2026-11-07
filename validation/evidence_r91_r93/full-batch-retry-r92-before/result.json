@@ -1,0 +1,5 @@
+{
+  "expected_failure": true,
+  "code": 1,
+  "scope": "production batch dispatcher cannot retry existing current-term descriptors when window is full; network/journal shims"
+}

@@ -1,0 +1,18 @@
+{
+  "scope": "Sequential recovery repair and real acceptance in the dedicated container.\nNever kill fault-test cleanup with a parent timeout. Failed prerequisites stop\ndependent mutations and retain the original unknown business request.\n",
+  "steps": [
+    {
+      "script": "build_r151",
+      "at": 1793794210.2340674,
+      "code": 0,
+      "seconds": 6.301419019699097
+    },
+    {
+      "script": "upgrade_recovery_r151",
+      "at": 1793794216.5365596,
+      "code": 1,
+      "seconds": 252.1656436920166
+    }
+  ],
+  "error": "AssertionError('upgrade_recovery_r151')"
+}

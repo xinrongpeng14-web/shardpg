@@ -1,0 +1,26 @@
+{
+  "previous_fixture_failure": "ParWAL fixture PG_TRY shim syntax; follower fixture attempted a decreasing Raft term. Both product extension builds passed. These are harness failures, not runtime results.",
+  "steps": [
+    {
+      "name": "test_follower_batch_journal",
+      "code": 0,
+      "seconds": 0.9231788562610745
+    },
+    {
+      "name": "test_durable_log_crc_compatibility",
+      "code": 0,
+      "seconds": 1.6251203017309308
+    },
+    {
+      "name": "test_durable_log_read_window",
+      "code": 0,
+      "seconds": 1.4788554450497031
+    },
+    {
+      "name": "test_parwal_batch_verification",
+      "code": 0,
+      "seconds": 0.3171089803799987
+    }
+  ],
+  "passed": true
+}

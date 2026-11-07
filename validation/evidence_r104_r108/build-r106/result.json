@@ -1,0 +1,31 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r106-capture-context",
+      "code": 0,
+      "seconds": 44.98410765547305
+    },
+    {
+      "label": "pg-partdist-src-r106-capture-context",
+      "code": 0,
+      "seconds": 10.056283527985215
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/pg_raft.c",
+      "src/raft_consensus.c",
+      "include/pg_raft.h"
+    ],
+    "pg-partdist-src": [
+      "src/raft_boundary.c",
+      "src/wal/partwal_sync.c",
+      "src/wal/partition_wal.c",
+      "src/wal/partition_wal_writer.c",
+      "src/dtx/dtx_coordinator.c",
+      "include/partition_wal_writer.h"
+    ]
+  },
+  "passed": true
+}

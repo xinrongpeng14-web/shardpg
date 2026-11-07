@@ -1,0 +1,12 @@
+{
+  "scope": "Rebuild the final checked ingress source while all disposable nodes are stopped.",
+  "source_hashes": {
+    "src/raft_consensus.c": "8fef06780bb0e4b39243b0a722497d0210be7672ecaa58cca6543a1db94f13dd",
+    "src/pg_raft.c": "0650ad844537ecac6f3006cd40f12b48d41902dbe5299e47237034c40f0436b9",
+    "include/pg_raft.h": "a94c14b19e11fe9ded052128d0a9b75cc9a7964d8ecf5c584c4cf2913a2a7641",
+    "Makefile": "cfb3b10e1f47467b99d485c82e29fc81d1ff643d3f335300c1f6839f7ed3506f"
+  },
+  "code": 0,
+  "passed": true,
+  "seconds": 40.19370732270181
+}

@@ -1,0 +1,132 @@
+{
+  "at": 1793751797.1517062,
+  "nodes": {
+    "1": [
+      [
+        610214,
+        "pg_raft apply",
+        "",
+        null,
+        null,
+        null,
+        null,
+        [],
+        ""
+      ],
+      [
+        610215,
+        "pg_raft",
+        "",
+        null,
+        null,
+        null,
+        null,
+        [],
+        ""
+      ],
+      [
+        610216,
+        "pg_raft",
+        "",
+        null,
+        "Extension",
+        "Extension",
+        null,
+        [],
+        ""
+      ]
+    ],
+    "3": [
+      [
+        610576,
+        "client backend",
+        "",
+        "active",
+        null,
+        null,
+        "68.182456",
+        [],
+        "SELECT partdist.pg_raft_promote_prepare_ex(102013, 2000, false)"
+      ],
+      [
+        610235,
+        "pg_raft",
+        "",
+        null,
+        null,
+        null,
+        null,
+        [],
+        ""
+      ],
+      [
+        610234,
+        "pg_raft",
+        "",
+        null,
+        "Extension",
+        "Extension",
+        null,
+        [],
+        ""
+      ],
+      [
+        610233,
+        "pg_raft apply",
+        "",
+        null,
+        "Extension",
+        "Extension",
+        null,
+        [],
+        ""
+      ]
+    ],
+    "49": [
+      [
+        611207,
+        "client backend",
+        "",
+        "active",
+        null,
+        null,
+        "4.685363",
+        [],
+        "SELECT partdist.pg_raft_catchup()"
+      ],
+      [
+        610257,
+        "pg_raft apply",
+        "",
+        null,
+        null,
+        null,
+        null,
+        [],
+        ""
+      ],
+      [
+        610258,
+        "pg_raft",
+        "",
+        null,
+        null,
+        null,
+        null,
+        [],
+        ""
+      ],
+      [
+        610259,
+        "pg_raft",
+        "",
+        null,
+        null,
+        null,
+        null,
+        [],
+        ""
+      ]
+    ]
+  }
+}

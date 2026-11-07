@@ -1,0 +1,28 @@
+{
+  "scope": "Finish the existing r95 attempt, then build/test only the marked fixture.",
+  "stages": [
+    {
+      "stage": "quiesce_r98",
+      "start": 1793736937.3781028,
+      "code": 0,
+      "seconds": 19.638890266418457
+    },
+    {
+      "stage": "build_r98",
+      "start": 1793736957.0176327,
+      "code": 0,
+      "seconds": 48.17688965797424
+    },
+    {
+      "stage": "upgrade_replay_schema_r98",
+      "start": 1793737005.2008214,
+      "code": 1,
+      "seconds": 2.913182020187378
+    }
+  ],
+  "previous_outcome": {
+    "passed": true,
+    "error": null
+  },
+  "error": "AssertionError('upgrade_replay_schema_r98')"
+}

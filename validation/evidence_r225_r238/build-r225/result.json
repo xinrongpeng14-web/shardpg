@@ -1,0 +1,45 @@
+{
+  "scope": "Private build for current-term physical recovery service certificate and entry gate. No install or running library mutation.",
+  "steps": [
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-raft-src-r225-service-ready",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 145.01555447187275
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-partdist-src-r225-service-ready",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 6.297834653407335
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/pg_raft.c",
+      "src/raft_consensus.c",
+      "sql/pg_raft--1.0.sql",
+      "sql/local_primary_recovery.sql",
+      "include/pg_raft.h"
+    ],
+    "pg-partdist-src": [
+      "src/replay/replay_worker.c",
+      "sql/pg_partdist--1.0.sql",
+      "sql/former_coordinator_dispatch.sql",
+      "sql/first_shard_coordinator.sql"
+    ]
+  },
+  "passed": true
+}

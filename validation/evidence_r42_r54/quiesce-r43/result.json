@@ -1,0 +1,46 @@
+{
+  "steps": [
+    {
+      "node": 1,
+      "code": 0,
+      "seconds": 3.2622066410258412
+    },
+    {
+      "node": 2,
+      "code": 0,
+      "seconds": 2.739943635649979
+    },
+    {
+      "node": 3,
+      "code": 0,
+      "seconds": 1.7534420182928443
+    },
+    {
+      "node": 47,
+      "code": 0,
+      "seconds": 0.7525493111461401
+    },
+    {
+      "node": 49,
+      "code": 0,
+      "seconds": 0.9881664412096143
+    },
+    {
+      "node": 51,
+      "code": 0,
+      "seconds": 0.5011572223156691
+    },
+    {
+      "node": 57,
+      "code": 0,
+      "seconds": 0.49454605393111706
+    }
+  ],
+  "prepared": [
+    [
+      "r39_data_restore_lock",
+      "64436"
+    ]
+  ],
+  "passed": true
+}

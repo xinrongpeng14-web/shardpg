@@ -1,0 +1,16 @@
+{
+  "scope": "Finish the existing r95 attempt, then build/test only the marked fixture.",
+  "stages": [
+    {
+      "stage": "append_batch_live_r95",
+      "start": 1793734268.7301555,
+      "code": 1,
+      "seconds": 5.216539621353149
+    }
+  ],
+  "previous_outcome": {
+    "passed": null,
+    "error": "AssertionError('original_replica_recovery_r95')"
+  },
+  "error": "AssertionError('append_batch_live_r95')"
+}

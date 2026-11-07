@@ -1,0 +1,60 @@
+{
+  "at": 1793747839.3815386,
+  "nodes": {
+    "3": [
+      [
+        586111,
+        "pg_partdist asynchronous commit",
+        "",
+        null,
+        null,
+        null,
+        "2026-11-03 23:04:23.398589+00:00",
+        null,
+        [],
+        "",
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true
+      ],
+      [
+        590053,
+        "client backend",
+        "pg_raft_rpc",
+        "active",
+        null,
+        null,
+        "2026-11-03 23:17:19.155095+00:00",
+        "2026-11-03 23:17:19.155095+00:00",
+        [],
+        "SELECT partdist.pg_raft_append_entries_batch(74::bigint, 49, 671::bigint, 74::bigint, 671::bigint, 102013::bigint, ARRAY[672,673,674,675,676,677,678,679,680,681,682,683,684,685,686,687,688,689,690,691,692,693,694,695,696,697,698,699,700,701,702,703]::bigint[], 74::bigint, ARRAY['{\"partition_lsn\":456",
+        0,
+        102013,
+        21062,
+        "ExclusiveLock",
+        true
+      ]
+    ],
+    "49": [
+      [
+        586072,
+        "pg_partdist asynchronous commit",
+        "",
+        null,
+        null,
+        null,
+        "2026-11-03 23:04:18.487219+00:00",
+        null,
+        [],
+        "",
+        1936745540,
+        1,
+        2,
+        "ExclusiveLock",
+        true
+      ]
+    ]
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "scope": "Preserve read-only repeat/cleanup contention observations and independent CRC prefix evidence. No cleanup completion or fault acceptance is implied.",
+  "directories": [
+    "migration-repeat-waits-r390",
+    "prefix-reader-r391",
+    "cleanup-lock-sample-r392"
+  ],
+  "redacted": [],
+  "files": {
+    "cleanup-lock-sample-r392/result.json": {
+      "bytes": 1902,
+      "sha256": "acc683e0b82e2262f15256b9e1c1b47164014e0e243f9ef7cf1381a209fcfe99"
+    },
+    "migration-repeat-waits-r390/result.json": {
+      "bytes": 3087,
+      "sha256": "26c3af2ce950145e77b324f033cd1dcbb3775f2b3ac7f22fbef0d94049fe931b"
+    },
+    "prefix-reader-r391/result.json": {
+      "bytes": 459654,
+      "sha256": "9f6689d4cea8d09c792737bd164d4a612d34864fe0a46cb61f2bf01685eeb691"
+    }
+  }
+}

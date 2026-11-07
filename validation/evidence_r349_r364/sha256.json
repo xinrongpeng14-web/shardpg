@@ -1,0 +1,114 @@
+{
+  "scope": "Preserve the first post-rollback READ failure, exact outcomes, read-only diagnostics, orphan-reader build/component result and explicit test timeout-profile change. No normal-flow PASS is implied.",
+  "directories": [
+    "continue-closure-r351",
+    "quiesce-r358",
+    "business-resume-r349",
+    "build-r357",
+    "read-cleanup-r354",
+    "business-outcome-r355"
+  ],
+  "redacted": [],
+  "files": {
+    "build-r357/orphan-visibility-component.log": {
+      "bytes": 229,
+      "sha256": "761d4c8b0d34ce0715b18e06da9358a829f3a094ab3c55ae4718408f3fca3a5e"
+    },
+    "build-r357/pg-partdist-src.log": {
+      "bytes": 3601,
+      "sha256": "93a4c91549f28bcd60c49a84a410d4f03cd95ebcd27c2452b7dcab2898d36dd1"
+    },
+    "build-r357/result.json": {
+      "bytes": 871,
+      "sha256": "835d5278b574ef4a4daf7b9e0fd9af7f71ff9e8171f214f98ab128e4cf5bf706"
+    },
+    "business-outcome-r355/node1.log": {
+      "bytes": 350000,
+      "sha256": "2a662d019ce6dfde423116ffe16e5295996edc67de504f282ff812be0381cb7b"
+    },
+    "business-outcome-r355/node3.log": {
+      "bytes": 350000,
+      "sha256": "3a3dd00c2d288faaa42d3af4d3386649e2521e519d8897d4cff52e797c16ce71"
+    },
+    "business-outcome-r355/node47.log": {
+      "bytes": 350000,
+      "sha256": "6c55fe20a50abac5dde3bbbc11ae45ed79e8167068e59ce6e83a658b3a6b0c82"
+    },
+    "business-outcome-r355/node51.log": {
+      "bytes": 350000,
+      "sha256": "5af955869487e81e85a222575f24508e230e2a0c06fe9c9d70c0cd77705c528c"
+    },
+    "business-outcome-r355/result.json": {
+      "bytes": 9246,
+      "sha256": "99b885f93692d3088db4c3667940d3f85164d68f0396a9b820a79fd591e022f2"
+    },
+    "business-resume-r349/failure-node1.log": {
+      "bytes": 200000,
+      "sha256": "4bb2c54b5a8aa55609dfbf8d56d31cc299f17b38a433ab6e4c8ada6cc5d7322a"
+    },
+    "business-resume-r349/failure-node2.log": {
+      "bytes": 200000,
+      "sha256": "5c5c3e27964e7dca383fd5b3011c060f4d6a3888a9bd47b58b39a1600b953e50"
+    },
+    "business-resume-r349/failure-node3.log": {
+      "bytes": 200000,
+      "sha256": "e9d10944edd9d5b2ada25b9def04d0ac6d248dd12709e9944ba7a9ff1e810383"
+    },
+    "business-resume-r349/failure-node47.log": {
+      "bytes": 200000,
+      "sha256": "2dece211aad85bc9ae23662e04a40e38673017539a478cde2afe209eb8dd90f7"
+    },
+    "business-resume-r349/failure-node51.log": {
+      "bytes": 200000,
+      "sha256": "898f922326ab8162236b5be6e3b03468165c8306488c95b8656749c3f55b98cf"
+    },
+    "business-resume-r349/result.json": {
+      "bytes": 2171973,
+      "sha256": "236c83cb1a51a8f67b97baf167676a4bc5fd19515e12b922e7c7d8ce008b1b3d"
+    },
+    "continue-closure-r351/result.json": {
+      "bytes": 506,
+      "sha256": "d22ee19782ffe7be1d6e6b43709f378119295320ba2689a3bda95625ff4459ac"
+    },
+    "continue-closure-r351/resume_business_r349.log": {
+      "bytes": 12157,
+      "sha256": "5658668469d4b1a82fbe266889bd1d87d43c9960dd3d3535a9179eada60e6140"
+    },
+    "quiesce-r358/result.json": {
+      "bytes": 68921,
+      "sha256": "fc9f45fde7b55c0011f68bdfab65047d1f1a5ea9b76be4fb8270caac1c5f79db"
+    },
+    "quiesce-r358/stop-1.log": {
+      "bytes": 56,
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d"
+    },
+    "quiesce-r358/stop-2.log": {
+      "bytes": 56,
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d"
+    },
+    "quiesce-r358/stop-3.log": {
+      "bytes": 56,
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d"
+    },
+    "quiesce-r358/stop-47.log": {
+      "bytes": 57,
+      "sha256": "e7b24f63c690806243625ca8cb53f81f1a71a030c6c34a3820e76021c6810564"
+    },
+    "quiesce-r358/stop-51.log": {
+      "bytes": 56,
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d"
+    },
+    "read-cleanup-r354/node3.log": {
+      "bytes": 200000,
+      "sha256": "8394894ee06af241d2617fef8879da54091ec995a15c45e9901c035556809827"
+    },
+    "read-cleanup-r354/node51.log": {
+      "bytes": 200000,
+      "sha256": "84dcea83498b0a3cca46892eb2570773be13259628aa4eb499421099d3efee51"
+    },
+    "read-cleanup-r354/result.json": {
+      "bytes": 3563,
+      "sha256": "63af397a767fe02f153c80487c2e4966e8f4e6fa418e687218d135f64741ff36"
+    }
+  }
+}

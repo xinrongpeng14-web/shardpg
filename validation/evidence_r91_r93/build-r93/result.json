@@ -1,0 +1,40 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "test_durable_prefix_visit",
+      "code": 0,
+      "seconds": 5.694584609940648
+    },
+    {
+      "label": "test_ingress_batch_retry",
+      "code": 0,
+      "seconds": 1.501485077664256
+    },
+    {
+      "label": "test_full_window_barrier",
+      "code": 0,
+      "seconds": 3.698041019961238
+    },
+    {
+      "label": "test_original_recovery_plan",
+      "code": 0,
+      "seconds": 3.3539636423811316
+    },
+    {
+      "label": "pg-raft-src-r93-prefix-scan",
+      "code": 0,
+      "seconds": 41.18871100526303
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_durable_log.c",
+      "src/raft_consensus.c",
+      "include/raft_durable_log.h",
+      "test/test_ingress_batch_retry.py",
+      "test/test_durable_prefix_visit.py"
+    ]
+  },
+  "passed": true
+}

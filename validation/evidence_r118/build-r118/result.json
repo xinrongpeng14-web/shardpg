@@ -1,0 +1,32 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r118-recovery",
+      "code": 0,
+      "seconds": 45.73834461066872
+    },
+    {
+      "label": "pg-partdist-src-r118-recovery",
+      "code": 2,
+      "seconds": 7.445160266943276
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c"
+    ],
+    "pg-partdist-src": [
+      "src/replay/replay_worker.c",
+      "src/replay/shard_replay.c",
+      "src/replay/replay_schema.c",
+      "sql/replica_move_cleanup.sql",
+      "sql/replica_recovery.sql",
+      "sql/pg_partdist--1.0.sql",
+      "sql/scale_operations.sql",
+      "include/shard_replay.h",
+      "test/test_replay_mapping_io.py"
+    ]
+  },
+  "error": "AssertionError('pg-partdist-src-r118-recovery')"
+}

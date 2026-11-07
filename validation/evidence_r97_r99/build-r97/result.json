@@ -1,0 +1,32 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "test_routing_activation_dedup",
+      "code": 0,
+      "seconds": 1.6592243686318398
+    },
+    {
+      "label": "test_control_request_rdl",
+      "code": 1,
+      "seconds": 3.5507580107077956
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_apply.c",
+      "src/pg_raft.c",
+      "src/raft_consensus.c",
+      "include/pg_raft.h"
+    ],
+    "pg-partdist-src": [
+      "Makefile",
+      "src/shardpg_ddl.c",
+      "src/dtx/dtx_coordinator.c",
+      "sql/table_activation.sql",
+      "sql/onboarding_prepare.sql",
+      "sql/pg_partdist--1.0.sql"
+    ]
+  },
+  "error": "AssertionError('test_control_request_rdl')"
+}

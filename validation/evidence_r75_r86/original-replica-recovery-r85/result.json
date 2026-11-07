@@ -1,0 +1,828 @@
+{
+  "scope": "Recover the actual original placement after demotion using committed request/FULL/END; retain RLI, configuration and other shards. No business migration claim.",
+  "request": "497138fe-39ca-4481-ba50-2f59a1bf5866",
+  "group": 102013,
+  "original": 3,
+  "source": 49,
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_membership_status(102013)",
+      "args": [],
+      "at": 1793726395.3849807,
+      "result": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 3,
+            "config_term": 42,
+            "leader_node": 49,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 106,
+            "current_term": 46,
+            "last_applied": 115,
+            "last_log_index": 115,
+            "committed_voters": [
+              3,
+              49
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              49
+            ],
+            "journal_commit_index": 115,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 42,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 106
+          }
+        ]
+      ],
+      "seconds": 1.2467646598815918
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_membership_status(102013)",
+      "args": [],
+      "at": 1793726396.6323783,
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 49,
+            "config_term": 42,
+            "leader_node": 49,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 106,
+            "current_term": 46,
+            "last_applied": 115,
+            "last_log_index": 115,
+            "committed_voters": [
+              3,
+              49
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              49
+            ],
+            "journal_commit_index": 115,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 42,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 106
+          }
+        ]
+      ],
+      "seconds": 0.7384359836578369
+    },
+    {
+      "node": 2,
+      "sql": "SELECT global_shard_id,local_oid,relfilenode FROM partdist.shard_identity ORDER BY 1",
+      "args": [],
+      "at": 1793726397.3717008,
+      "result": [
+        [
+          102010,
+          18038,
+          18038
+        ],
+        [
+          102012,
+          18060,
+          18060
+        ]
+      ],
+      "seconds": 0.2830383777618408
+    },
+    {
+      "node": 3,
+      "sql": "SELECT global_shard_id,local_oid,relfilenode FROM partdist.shard_identity ORDER BY 1",
+      "args": [],
+      "at": 1793726397.6558228,
+      "result": [
+        [
+          102011,
+          26215,
+          26215
+        ],
+        [
+          102012,
+          26300,
+          26300
+        ],
+        [
+          102013,
+          26233,
+          26233
+        ]
+      ],
+      "seconds": 0.24650001525878906
+    },
+    {
+      "node": 49,
+      "sql": "SELECT global_shard_id,local_oid,relfilenode FROM partdist.shard_identity ORDER BY 1",
+      "args": [],
+      "at": 1793726397.9035742,
+      "result": [
+        [
+          102012,
+          18138,
+          18138
+        ],
+        [
+          102013,
+          18187,
+          18187
+        ]
+      ],
+      "seconds": 1.7421610355377197
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(102013)",
+      "args": [],
+      "at": 1793726399.6470916,
+      "result": [
+        [
+          {
+            "state": "active",
+            "status": "present",
+            "node_id": 3,
+            "group_id": 102013,
+            "sequence": 4,
+            "request_id": "7058e4dd-1963-a100-bb3e-1dc99ee442d8",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102014,
+            "local_incarnation": 1,
+            "system_identifier": "7703647113010010516",
+            "authorization_term": 96,
+            "authorization_index": 101,
+            "authorization_group_id": 0
+          }
+        ]
+      ],
+      "seconds": 0.4847877025604248
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_membership_status(102013)",
+      "args": [],
+      "at": 1793726400.155516,
+      "result": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 3,
+            "config_term": 42,
+            "leader_node": 49,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 106,
+            "current_term": 46,
+            "last_applied": 115,
+            "last_log_index": 115,
+            "committed_voters": [
+              3,
+              49
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              49
+            ],
+            "journal_commit_index": 115,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 42,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 106
+          }
+        ]
+      ],
+      "seconds": 1.2401206493377686
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_membership_status(102013)",
+      "args": [],
+      "at": 1793726401.403363,
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 49,
+            "config_term": 42,
+            "leader_node": 49,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 106,
+            "current_term": 46,
+            "last_applied": 115,
+            "last_log_index": 115,
+            "committed_voters": [
+              3,
+              49
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              49
+            ],
+            "journal_commit_index": 115,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 42,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 106
+          }
+        ]
+      ],
+      "seconds": 1.7709026336669922
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_prepare_original_baseline(102013,3,%s::uuid)",
+      "args": [
+        "497138fe-39ca-4481-ba50-2f59a1bf5866"
+      ],
+      "at": 1793726403.1970294,
+      "error": {
+        "code": "25001",
+        "message": "pg_raft: original baseline preparation requires superuser standalone autocommit",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.5091392993927002
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_prepare_original_baseline(102013,2,%s::uuid)",
+      "args": [
+        "497138fe-39ca-4481-ba50-2f59a1bf5866"
+      ],
+      "at": 1793726403.8657281,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: target is not the independently allocated original replica",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.3567953109741211
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_prepare_original_baseline(102013,3,%s::uuid)",
+      "args": [
+        "497138fe-39ca-4481-ba50-2f59a1bf5866"
+      ],
+      "at": 1793726404.4633148,
+      "result": [
+        [
+          {
+            "state": "request_recorded_verify_on_retry",
+            "target": 3,
+            "group_id": 102013,
+            "baseline_plan": null,
+            "request_index": 116,
+            "emitted_base_plsn": 0,
+            "source_cleanup_allowed": false
+          }
+        ]
+      ],
+      "seconds": 10.996429443359375
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_prepare_original_baseline(102013,3,%s::uuid)",
+      "args": [
+        "497138fe-39ca-4481-ba50-2f59a1bf5866"
+      ],
+      "at": 1793726417.4708707,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: \u5206\u533a 18187(\u7ec4 102013) record 87 \u672a\u8fbe\u591a\u6570\u6d3e",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 96.97226810455322
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_prepare_original_baseline(102013,3,%s::uuid)",
+      "args": [
+        "497138fe-39ca-4481-ba50-2f59a1bf5866"
+      ],
+      "at": 1793726516.8628626,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: baseline source has not proved its physical recovery",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 4.834784746170044
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_prepare_original_baseline(102013,3,%s::uuid)",
+      "args": [
+        "497138fe-39ca-4481-ba50-2f59a1bf5866"
+      ],
+      "at": 1793726523.70376,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: baseline source has not proved its physical recovery",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 2.9199700355529785
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_prepare_original_baseline(102013,3,%s::uuid)",
+      "args": [
+        "497138fe-39ca-4481-ba50-2f59a1bf5866"
+      ],
+      "at": 1793726528.698467,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: baseline source has not proved its physical recovery",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 3.2607662677764893
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_prepare_original_baseline(102013,3,%s::uuid)",
+      "args": [
+        "497138fe-39ca-4481-ba50-2f59a1bf5866"
+      ],
+      "at": 1793726533.9673834,
+      "error": {
+        "code": "57014",
+        "message": "canceling statement due to statement timeout",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 121.24047827720642
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_prepare_original_baseline(102013,3,%s::uuid)",
+      "args": [
+        "497138fe-39ca-4481-ba50-2f59a1bf5866"
+      ],
+      "at": 1793726657.3482394,
+      "error": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 2.6123998165130615
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_prepare_original_baseline(102013,3,%s::uuid)",
+      "args": [
+        "497138fe-39ca-4481-ba50-2f59a1bf5866"
+      ],
+      "at": 1793726661.9683738,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: baseline source has not proved its physical recovery",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 3.7253341674804688
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_prepare_original_baseline(102013,3,%s::uuid)",
+      "args": [
+        "497138fe-39ca-4481-ba50-2f59a1bf5866"
+      ],
+      "at": 1793726667.7043438,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: baseline source has not proved its physical recovery",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 2.435333490371704
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_prepare_original_baseline(102013,3,%s::uuid)",
+      "args": [
+        "497138fe-39ca-4481-ba50-2f59a1bf5866"
+      ],
+      "at": 1793726672.2017126,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: baseline source has not proved its physical recovery",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 2.4066245555877686
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_prepare_original_baseline(102013,3,%s::uuid)",
+      "args": [
+        "497138fe-39ca-4481-ba50-2f59a1bf5866"
+      ],
+      "at": 1793726676.6159012,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: baseline source has not proved its physical recovery",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 1.6003007888793945
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_prepare_original_baseline(102013,3,%s::uuid)",
+      "args": [
+        "497138fe-39ca-4481-ba50-2f59a1bf5866"
+      ],
+      "at": 1793726680.396893,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: baseline source has not proved its physical recovery",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 7.249913930892944
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_prepare_original_baseline(102013,3,%s::uuid)",
+      "args": [
+        "497138fe-39ca-4481-ba50-2f59a1bf5866"
+      ],
+      "at": 1793726689.698597,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: baseline source has not proved its physical recovery",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 1.9918272495269775
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_prepare_original_baseline(102013,3,%s::uuid)",
+      "args": [
+        "497138fe-39ca-4481-ba50-2f59a1bf5866"
+      ],
+      "at": 1793726693.7067094,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: baseline source has not proved its physical recovery",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 2.175894021987915
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_prepare_original_baseline(102013,3,%s::uuid)",
+      "args": [
+        "497138fe-39ca-4481-ba50-2f59a1bf5866"
+      ],
+      "at": 1793726697.9093595,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: baseline source has not proved its physical recovery",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 2.742560863494873
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_prepare_original_baseline(102013,3,%s::uuid)",
+      "args": [
+        "497138fe-39ca-4481-ba50-2f59a1bf5866"
+      ],
+      "at": 1793726702.6953387,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: baseline source has not proved its physical recovery",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 2.186347246170044
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_prepare_original_baseline(102013,3,%s::uuid)",
+      "args": [
+        "497138fe-39ca-4481-ba50-2f59a1bf5866"
+      ],
+      "at": 1793726706.9113128,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: baseline source has not proved its physical recovery",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 1.9684886932373047
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_prepare_original_baseline(102013,3,%s::uuid)",
+      "args": [
+        "497138fe-39ca-4481-ba50-2f59a1bf5866"
+      ],
+      "at": 1793726710.9037464,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: baseline source has not proved its physical recovery",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 2.262716054916382
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_prepare_original_baseline(102013,3,%s::uuid)",
+      "args": [
+        "497138fe-39ca-4481-ba50-2f59a1bf5866"
+      ],
+      "at": 1793726715.2156668,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: baseline source has not proved its physical recovery",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 1.69301438331604
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_prepare_original_baseline(102013,3,%s::uuid)",
+      "args": [
+        "497138fe-39ca-4481-ba50-2f59a1bf5866"
+      ],
+      "at": 1793726718.9608397,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: baseline source has not proved its physical recovery",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 2.650676965713501
+    }
+  ],
+  "before": {
+    "3": {
+      "role": "follower",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102013,
+      "learners": [],
+      "generation": 102014,
+      "local_node": 3,
+      "config_term": 42,
+      "leader_node": 49,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 106,
+      "current_term": 46,
+      "last_applied": 115,
+      "last_log_index": 115,
+      "committed_voters": [
+        3,
+        49
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3,
+        49
+      ],
+      "journal_commit_index": 115,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 42,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 106
+    },
+    "49": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102013,
+      "learners": [],
+      "generation": 102014,
+      "local_node": 49,
+      "config_term": 42,
+      "leader_node": 49,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 106,
+      "current_term": 46,
+      "last_applied": 115,
+      "last_log_index": 115,
+      "committed_voters": [
+        3,
+        49
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3,
+        49
+      ],
+      "journal_commit_index": 115,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 42,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 106
+    }
+  },
+  "identities_before": {
+    "2": [
+      [
+        102010,
+        18038,
+        18038
+      ],
+      [
+        102012,
+        18060,
+        18060
+      ]
+    ],
+    "3": [
+      [
+        102011,
+        26215,
+        26215
+      ],
+      [
+        102012,
+        26300,
+        26300
+      ],
+      [
+        102013,
+        26233,
+        26233
+      ]
+    ],
+    "49": [
+      [
+        102012,
+        18138,
+        18138
+      ],
+      [
+        102013,
+        18187,
+        18187
+      ]
+    ]
+  },
+  "rli_before": [
+    [
+      {
+        "state": "active",
+        "status": "present",
+        "node_id": 3,
+        "group_id": 102013,
+        "sequence": 4,
+        "request_id": "7058e4dd-1963-a100-bb3e-1dc99ee442d8",
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "group_generation": 102014,
+        "local_incarnation": 1,
+        "system_identifier": "7703647113010010516",
+        "authorization_term": 96,
+        "authorization_index": 101,
+        "authorization_group_id": 0
+      }
+    ]
+  ],
+  "leader_observation": {
+    "3": {
+      "role": "follower",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102013,
+      "learners": [],
+      "generation": 102014,
+      "local_node": 3,
+      "config_term": 42,
+      "leader_node": 49,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 106,
+      "current_term": 46,
+      "last_applied": 115,
+      "last_log_index": 115,
+      "committed_voters": [
+        3,
+        49
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3,
+        49
+      ],
+      "journal_commit_index": 115,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 42,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 106
+    },
+    "49": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102013,
+      "learners": [],
+      "generation": 102014,
+      "local_node": 49,
+      "config_term": 42,
+      "leader_node": 49,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 106,
+      "current_term": 46,
+      "last_applied": 115,
+      "last_log_index": 115,
+      "committed_voters": [
+        3,
+        49
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3,
+        49
+      ],
+      "journal_commit_index": 115,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 42,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 106
+    }
+  },
+  "transaction_guard": "25001",
+  "wrong_original": "55000",
+  "prepared": {
+    "state": "request_recorded_verify_on_retry",
+    "target": 3,
+    "group_id": 102013,
+    "baseline_plan": null,
+    "request_index": 116,
+    "emitted_base_plsn": 0,
+    "source_cleanup_allowed": false
+  },
+  "error": "AssertionError('stage did not converge: SELECT partdist.pg_raft_group_prepare_original_baseline(102013,3,%s::uuid)')"
+}

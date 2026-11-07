@@ -1,0 +1,26 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "test_local_ingress_journal",
+      "code": 0,
+      "seconds": 1.587798752821982
+    },
+    {
+      "label": "test_original_recovery_plan",
+      "code": 0,
+      "seconds": 2.3989432556554675
+    },
+    {
+      "label": "pg-raft-src-r94-baseline-scope",
+      "code": 0,
+      "seconds": 35.695330020971596
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c"
+    ]
+  },
+  "passed": true
+}

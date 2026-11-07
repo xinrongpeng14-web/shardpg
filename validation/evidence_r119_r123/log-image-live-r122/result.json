@@ -1,0 +1,79 @@
+{
+  "scope": "Real retained ParWAL/full-page images and CLOG slots, compared against the\ntwo existing voting business replicas. No warning is removed by this test.\n",
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_group_local_recovery_status(102013)",
+      "params": [],
+      "at": 1793759845.918794,
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 3,
+            "config_term": 81,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 931,
+            "current_term": 84,
+            "last_applied": 938,
+            "physical_plsn": 707,
+            "last_log_index": 938,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "rdl_config_verified": true,
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 938,
+            "verified_commit_term": 84,
+            "verified_commit_index": 938,
+            "source_cleanup_allowed": false,
+            "local_recovery_verified": true,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 81,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 931,
+            "baseline_incarnation_verified": true
+          }
+        ]
+      ],
+      "seconds": 30.743894338607788
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.shard_log_image_status(%s,%s)",
+      "params": [
+        26233,
+        707
+      ],
+      "at": 1793759876.6636257,
+      "error": {
+        "code": "XX000",
+        "message": "logged-image recovery requires a complete immutable fileset and supported baseline/handover history",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 1.329192876815796
+    }
+  ],
+  "proofs": {},
+  "warnings_before": {
+    "3": "3e744e10239fbdf4557ab96d88dbef6266afde0323d1b501521d2e6afa3bac95",
+    "51": "2429859acf932b0d5f3f73ebf0203392ca1668881b335b0d9da4975323f14d8b"
+  },
+  "error": "InternalError_('logged-image recovery requires a complete immutable fileset and supported baseline/handover history\\n')"
+}

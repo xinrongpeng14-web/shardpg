@@ -1,0 +1,52 @@
+{
+  "scope": "Finish the existing r95 attempt, then build/test only the marked fixture.",
+  "stages": [
+    {
+      "stage": "append_batch_live_r95_r2",
+      "start": 1793734357.2030272,
+      "code": 0,
+      "seconds": 37.77485227584839
+    },
+    {
+      "stage": "quiesce_r96",
+      "start": 1793734394.9795842,
+      "code": 0,
+      "seconds": 12.936874866485596
+    },
+    {
+      "stage": "build_r96",
+      "start": 1793734407.9171183,
+      "code": 0,
+      "seconds": 46.75051975250244
+    },
+    {
+      "stage": "upgrade_original_recovery_r96",
+      "start": 1793734454.6690414,
+      "code": 0,
+      "seconds": 149.758220911026
+    },
+    {
+      "stage": "physical_batch_live_r96",
+      "start": 1793734604.4284742,
+      "code": 0,
+      "seconds": 21.99186110496521
+    },
+    {
+      "stage": "original_replica_recovery_r96",
+      "start": 1793734626.4246829,
+      "code": 0,
+      "seconds": 188.82834219932556
+    },
+    {
+      "stage": "original_recovery_restart_r96",
+      "start": 1793734815.2539597,
+      "code": 0,
+      "seconds": 505.38208532333374
+    }
+  ],
+  "previous_outcome": {
+    "passed": null,
+    "error": "AssertionError('original_replica_recovery_r95')"
+  },
+  "passed": true
+}

@@ -1,0 +1,32 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r120-recovery",
+      "code": 0,
+      "seconds": 16.148293307982385
+    },
+    {
+      "label": "pg-partdist-src-r120-recovery",
+      "code": 0,
+      "seconds": 2.1440851222723722
+    },
+    {
+      "label": "test_replica_verification_barrier",
+      "code": 0,
+      "seconds": 0.21616454981267452
+    },
+    {
+      "label": "test_raft_local_incarnation",
+      "code": 0,
+      "seconds": 3.6827511014416814
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c"
+    ],
+    "pg-partdist-src": []
+  },
+  "passed": true
+}

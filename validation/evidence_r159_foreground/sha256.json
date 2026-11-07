@@ -1,0 +1,159 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "r159 component and extension builds passed; initial definition installer incorrectly used distributed DDL and was rejected; exact definitions resumed locally with VACU still on. Original identities, configurations, retained committed prefix and outcomes recovered. Real claim contention: background false, foreground cancellation and waiting, retry preserving original CTS, nonleader and changed participant rejection passed. No power loss test",
+  "redacted": [],
+  "files": {
+    "build-r159/pg-raft-src-r159-foreground-refresh.log": {
+      "sha256": "91c3a69e17276048f010ccbfbed7f239373897fb46f347b99a1d808fbe892e9c",
+      "bytes": 2772
+    },
+    "build-r159/pg-partdist-src-r159-foreground-refresh.log": {
+      "sha256": "585cd86663e4c051c5a1ae4d6930d6333c9b3cc742df48405268b78189ec987c",
+      "bytes": 181
+    },
+    "build-r159/test_dtx_refresh_boundary.log": {
+      "sha256": "d47d7a18fcec4b9914a0607e1b7075a8657d78927564bd35b628aa0eeffa70b7",
+      "bytes": 208
+    },
+    "build-r159/result.json": {
+      "sha256": "2565df5dae8a9a1ef38346628670d195532f15462b99b6a138109b0d1b436cb5",
+      "bytes": 784
+    },
+    "build-resume-r159/quiesce_r159.log": {
+      "sha256": "5090996daf36dd7a7ffac1f7b0c672ab2ed1f30e4984e64f3ff14fdb31adf744",
+      "bytes": 74
+    },
+    "build-resume-r159/build_r159.log": {
+      "sha256": "edffa638207433cb0d6a3bea82e89b5570144247184ebf31130beb1d61bb53ba",
+      "bytes": 117
+    },
+    "build-resume-r159/result.json": {
+      "sha256": "f923882d9fad95ac591a9779994fcd9391ff6022634ad8a926e810882e6c9d0f",
+      "bytes": 626
+    },
+    "build-resume-r159/upgrade_recovery_r159.log": {
+      "sha256": "d1d87a15feeedb9062b1d31ab1e60d9da1092ffd09fc7eb1e0b35f6937042216",
+      "bytes": 620
+    },
+    "foreground-refresh-r159/node1.log": {
+      "sha256": "2de332b3798fba9d3a081d6accac4e8628d4eddef4d8b163924ab577119f760e",
+      "bytes": 160000
+    },
+    "foreground-refresh-r159/node3.log": {
+      "sha256": "0c8f585e46018203fa9ad7124a442af505db0f943486f2a24c4a666a0d351644",
+      "bytes": 160000
+    },
+    "foreground-refresh-r159/result.json": {
+      "sha256": "4f76711149f326c619dbb720b912085ab9e002680341a3852e049942a8c4a36d",
+      "bytes": 16887
+    },
+    "foreground-refresh-r159/node51.log": {
+      "sha256": "6ecfa053875212c1303427d6f4475096483a8b0ff852c0145907545c3f901018",
+      "bytes": 160000
+    },
+    "quiesce-r159/stop-51.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r159/stop-47.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r159/stop-3.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r159/stop-2.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r159/stop-1.log": {
+      "sha256": "e7b24f63c690806243625ca8cb53f81f1a71a030c6c34a3820e76021c6810564",
+      "bytes": 57
+    },
+    "quiesce-r159/stop-57.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r159/stop-49.log": {
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "bytes": 56
+    },
+    "quiesce-r159/result.json": {
+      "sha256": "f9e7596681a79fbfb3240382d24a23a70e6881411ca5dc677bba5abffa999c89",
+      "bytes": 23781
+    },
+    "upgrade-recovery-r159/failure-node57.log": {
+      "sha256": "5179c85017e6a0250bd80bfab81fd7bae0b8fda0ee8767b6b4c4895d711bb9a4",
+      "bytes": 180000
+    },
+    "upgrade-recovery-r159/install-pg-raft-src.log": {
+      "sha256": "ac2413d747d0adb04b1a42ffea2c12481f1da0c4b4d05182dd2a075e94108191",
+      "bytes": 2296
+    },
+    "upgrade-recovery-r159/start-47.log": {
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2",
+      "bytes": 53
+    },
+    "upgrade-recovery-r159/start-49.log": {
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2",
+      "bytes": 53
+    },
+    "upgrade-recovery-r159/failure-node3.log": {
+      "sha256": "96dab062287d4c2b1ca84f21325b10f58b32d90bd71c71156d6cb3faaec47160",
+      "bytes": 180000
+    },
+    "upgrade-recovery-r159/start-3.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-recovery-r159/failure-node47.log": {
+      "sha256": "62f984e83779c31e0923da0706ab5e220ff0aa63655e25f1e9b68a15e016cd23",
+      "bytes": 180000
+    },
+    "upgrade-recovery-r159/failure-node51.log": {
+      "sha256": "958b5096f0e86bab92dd525732ac46faeb2251c7489de348af7d7ce33b9ad7e1",
+      "bytes": 180000
+    },
+    "upgrade-recovery-r159/install-pg-partdist-src.log": {
+      "sha256": "77b155f5c1b759f9cdf2966bfe01ab0f5425f7ea3f494df37dbb3c44c022540f",
+      "bytes": 1435
+    },
+    "upgrade-recovery-r159/start-51.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-recovery-r159/failure-node1.log": {
+      "sha256": "8dd34ff3a7dc3ef477ee9fcd40f047578992ffcd8b956ed9f4f2593755b62b02",
+      "bytes": 180000
+    },
+    "upgrade-recovery-r159/start-1.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-recovery-r159/failure-node2.log": {
+      "sha256": "d957eaccd7bbb10a3fa0d9424189e99dd3b30ad15053dd8704977339bde0a878",
+      "bytes": 180000
+    },
+    "upgrade-recovery-r159/start-2.log": {
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "bytes": 52
+    },
+    "upgrade-recovery-r159/start-57.log": {
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2",
+      "bytes": 53
+    },
+    "upgrade-recovery-r159/failure-node49.log": {
+      "sha256": "6a24578f28411d509f01620b145cee3f5c4e9298513e6fcf9a86b5d236021270",
+      "bytes": 180000
+    },
+    "upgrade-recovery-r159/result.json": {
+      "sha256": "d250fe9994739ccd60105118cfb9b078ea69e559b6a0a9b31636bbe0463b560c",
+      "bytes": 1334517
+    },
+    "upgrade-recovery-r159-resume/result.json": {
+      "sha256": "43135268789d7310dd32d004f393d0c0148a98de58122b5da483c3b81aa26291",
+      "bytes": 1419586
+    }
+  }
+}

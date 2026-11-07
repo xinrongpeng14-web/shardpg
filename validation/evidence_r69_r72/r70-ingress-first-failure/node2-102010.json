@@ -1,0 +1,278 @@
+{
+  "node": 2,
+  "group": 102010,
+  "commit": 94,
+  "tail": {
+    "85": {
+      "term": 34,
+      "op": "OP_PARWAL",
+      "payload": {
+        "gxid": 281474976790500,
+        "info": 1,
+        "rmid": 255,
+        "flags": 4,
+        "nbytes": 72,
+        "orig_lsn": "0/598B408",
+        "partition_lsn": 50
+      },
+      "hex_len": 144
+    },
+    "86": {
+      "term": 35,
+      "op": "OP_NOOP",
+      "payload": {
+        "leader_node": 2,
+        "leader_term": 35,
+        "system_identifier": "7703647070037064057",
+        "node_incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be"
+      },
+      "hex_len": 0
+    },
+    "87": {
+      "term": 35,
+      "op": "OP_PARWAL",
+      "payload": {
+        "partition_lsn": 51,
+        "orig_lsn": "0/598F708",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 281474976790527,
+        "nbytes": 72
+      },
+      "hex_len": 144
+    },
+    "88": {
+      "term": 36,
+      "op": "OP_PARWAL",
+      "payload": {
+        "partition_lsn": 52,
+        "orig_lsn": "0/5A22720",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 281474976791052,
+        "nbytes": 72
+      },
+      "hex_len": 144
+    },
+    "89": {
+      "term": 37,
+      "op": "OP_NOOP",
+      "payload": {
+        "leader_node": 2,
+        "leader_term": 37,
+        "system_identifier": "7703647070037064057",
+        "node_incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be"
+      },
+      "hex_len": 0
+    },
+    "90": {
+      "term": 37,
+      "op": "OP_PARWAL",
+      "payload": {
+        "partition_lsn": 53,
+        "orig_lsn": "0/5A62780",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 281474976791274,
+        "nbytes": 72
+      },
+      "hex_len": 144
+    },
+    "91": {
+      "term": 37,
+      "op": "OP_PARWAL",
+      "payload": {
+        "partition_lsn": 54,
+        "orig_lsn": "0/5A62990",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 281474976791278,
+        "nbytes": 72
+      },
+      "hex_len": 144
+    },
+    "92": {
+      "term": 38,
+      "op": "OP_NOOP",
+      "payload": {
+        "leader_node": 2,
+        "leader_term": 38,
+        "system_identifier": "7703647070037064057",
+        "node_incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be"
+      },
+      "hex_len": 0
+    },
+    "93": {
+      "term": 38,
+      "op": "OP_PARWAL",
+      "payload": {
+        "partition_lsn": 55,
+        "orig_lsn": "0/5AEC128",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 281474976791882,
+        "nbytes": 72
+      },
+      "hex_len": 144
+    },
+    "94": {
+      "term": 39,
+      "op": "OP_NOOP",
+      "payload": {
+        "leader_node": 2,
+        "leader_term": 39,
+        "system_identifier": "7703647070037064057",
+        "node_incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be"
+      },
+      "hex_len": 0
+    }
+  },
+  "stages": {
+    "56": {
+      "term": 39,
+      "oid": 18038,
+      "epoch": 94,
+      "anchor": 94,
+      "entry": {
+        "op": "OP_PARWAL",
+        "payload": {
+          "partition_lsn": 56,
+          "orig_lsn": "0/5C64A50",
+          "rmid": 255,
+          "info": 1,
+          "flags": 4,
+          "gxid": 281474976793508,
+          "nbytes": 72
+        },
+        "hex_len": 144
+      }
+    }
+  },
+  "events": [
+    [
+      1,
+      85,
+      34,
+      290
+    ],
+    [
+      1,
+      86,
+      35,
+      157
+    ],
+    [
+      3,
+      86,
+      0,
+      0
+    ],
+    [
+      1,
+      87,
+      35,
+      277
+    ],
+    [
+      3,
+      87,
+      0,
+      0
+    ],
+    [
+      1,
+      88,
+      36,
+      277
+    ],
+    [
+      3,
+      88,
+      0,
+      0
+    ],
+    [
+      1,
+      89,
+      37,
+      157
+    ],
+    [
+      3,
+      89,
+      0,
+      0
+    ],
+    [
+      1,
+      90,
+      37,
+      277
+    ],
+    [
+      3,
+      90,
+      0,
+      0
+    ],
+    [
+      1,
+      91,
+      37,
+      277
+    ],
+    [
+      3,
+      91,
+      0,
+      0
+    ],
+    [
+      1,
+      92,
+      38,
+      157
+    ],
+    [
+      3,
+      92,
+      0,
+      0
+    ],
+    [
+      1,
+      93,
+      38,
+      277
+    ],
+    [
+      3,
+      93,
+      0,
+      0
+    ],
+    [
+      1,
+      94,
+      39,
+      157
+    ],
+    [
+      3,
+      94,
+      0,
+      0
+    ],
+    [
+      8,
+      56,
+      39,
+      301
+    ]
+  ]
+}

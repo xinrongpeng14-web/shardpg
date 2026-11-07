@@ -1,0 +1,17 @@
+{
+  "steps": [
+    {
+      "script": "promotion_guard_r91",
+      "code": 0
+    },
+    {
+      "script": "recovery_catalog_xid_r91",
+      "code": 0
+    },
+    {
+      "script": "original_replica_recovery_r91",
+      "code": 1
+    }
+  ],
+  "error": "AssertionError('original_replica_recovery_r91')"
+}

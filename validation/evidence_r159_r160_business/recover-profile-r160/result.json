@@ -1,0 +1,505 @@
+{
+  "scope": "Capture original VACU 102401 after COMMIT returned outcome unknown.\nRead original state and decisions; do not reinsert, commit/abort prepared,\nreset cursors, clear warnings, or change membership to obtain a result.\n",
+  "driver_pid": 901228,
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,%s)",
+      "args": [
+        106499
+      ],
+      "at": 1793806767.0099556,
+      "result": [
+        [
+          1,
+          3200004
+        ]
+      ],
+      "seconds": 1.2216672897338867
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,%s)",
+      "args": [
+        106499
+      ],
+      "at": 1793806768.2368684,
+      "result": [
+        [
+          1,
+          3200004
+        ]
+      ],
+      "seconds": 1.2310543060302734
+    },
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,%s)",
+      "args": [
+        106500
+      ],
+      "at": 1793806769.4714494,
+      "result": [
+        [
+          1,
+          3200007
+        ]
+      ],
+      "seconds": 0.5346863269805908
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,%s)",
+      "args": [
+        106500
+      ],
+      "at": 1793806770.0071197,
+      "result": [
+        [
+          1,
+          3200007
+        ]
+      ],
+      "seconds": 1.0401179790496826
+    },
+    {
+      "node": 1,
+      "sql": "BEGIN",
+      "args": [],
+      "at": 1793806771.0600905,
+      "result": null,
+      "seconds": 0.24103283882141113
+    },
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1600001,
+          1600003
+        ]
+      ],
+      "at": 1793806771.3021371,
+      "result": [
+        [
+          1600001,
+          256,
+          "52a12ff044c05bbaf585b517f3556c80"
+        ],
+        [
+          1600003,
+          256,
+          "d5d7d3e3220ed5244ea421ff19621459"
+        ]
+      ],
+      "seconds": 2.2543232440948486
+    },
+    {
+      "node": 1,
+      "sql": "SELECT count(*) FROM public.r29_witness_probe WHERE id=ANY(ARRAY[1590001,1590003]::bigint[])",
+      "args": [],
+      "at": 1793806773.5575035,
+      "result": [
+        [
+          0
+        ]
+      ],
+      "seconds": 0.22656679153442383
+    },
+    {
+      "node": 1,
+      "sql": "ROLLBACK",
+      "args": [],
+      "at": 1793806773.78519,
+      "result": null,
+      "seconds": 0.7514066696166992
+    },
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793806774.5384922,
+      "result": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.16538143157958984
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793806774.7050169,
+      "result": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.044586181640625
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793806774.7538621,
+      "result": [
+        [
+          0,
+          0,
+          1
+        ]
+      ],
+      "seconds": 0.012618541717529297
+    },
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793806777.7857172,
+      "result": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.02485489845275879
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793806777.8117971,
+      "result": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.16668462753295898
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793806777.9798667,
+      "result": [
+        [
+          0,
+          0,
+          1
+        ]
+      ],
+      "seconds": 0.018620014190673828
+    },
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793806781.028509,
+      "result": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.023077964782714844
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793806781.5151913,
+      "result": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.22569632530212402
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793806781.7560358,
+      "result": [
+        [
+          0,
+          0,
+          1
+        ]
+      ],
+      "seconds": 0.02376556396484375
+    },
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793806784.79917,
+      "result": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.006431102752685547
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793806784.809587,
+      "result": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.1764988899230957
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793806785.0127063,
+      "result": [
+        [
+          0,
+          0,
+          1
+        ]
+      ],
+      "seconds": 0.18379902839660645
+    },
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793806788.237988,
+      "result": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.05022168159484863
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793806788.2981098,
+      "result": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.1532294750213623
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793806788.464423,
+      "result": [
+        [
+          0,
+          0,
+          1
+        ]
+      ],
+      "seconds": 0.03637123107910156
+    },
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793806791.5523744,
+      "result": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.16707062721252441
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793806791.7213678,
+      "result": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.05739569664001465
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793806791.7988858,
+      "result": [
+        [
+          0,
+          0,
+          1
+        ]
+      ],
+      "seconds": 0.15551996231079102
+    },
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793806794.9902747,
+      "result": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.01719522476196289
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793806795.017821,
+      "result": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.01692795753479004
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793806795.0466783,
+      "result": [
+        [
+          0,
+          0,
+          1
+        ]
+      ],
+      "seconds": 0.17128968238830566
+    },
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793806798.2433949,
+      "result": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.03461599349975586
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793806798.304753,
+      "result": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.1608715057373047
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793806798.4704301,
+      "result": [
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.059600830078125
+    }
+  ],
+  "nodes": {},
+  "outcomes": {
+    "106499": [
+      [
+        1,
+        3200004
+      ]
+    ],
+    "106500": [
+      [
+        1,
+        3200007
+      ]
+    ]
+  },
+  "actual": [
+    [
+      1600001,
+      256,
+      "52a12ff044c05bbaf585b517f3556c80"
+    ],
+    [
+      1600003,
+      256,
+      "d5d7d3e3220ed5244ea421ff19621459"
+    ]
+  ],
+  "cleanup": {
+    "1": [
+      [
+        0,
+        0,
+        0
+      ]
+    ],
+    "3": [
+      [
+        0,
+        0,
+        0
+      ]
+    ],
+    "51": [
+      [
+        0,
+        0,
+        0
+      ]
+    ]
+  },
+  "passed": true
+}

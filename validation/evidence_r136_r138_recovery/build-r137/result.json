@@ -1,0 +1,40 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r137-outcomes",
+      "code": 0,
+      "seconds": 51.18044029921293
+    },
+    {
+      "label": "pg-partdist-src-r137-outcomes",
+      "code": 0,
+      "seconds": 7.048531616106629
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "Makefile",
+      "src/raft_consensus.c",
+      "sql/pg_raft--1.0.sql",
+      "sql/committed_data.sql",
+      "test/test_quorum_liveness.py"
+    ],
+    "pg-partdist-src": [
+      "Makefile",
+      "src/raft_boundary.c",
+      "src/dtx_pending.c",
+      "src/dtx/dtx_coordinator.c",
+      "sql/decision_projection_replay.sql",
+      "sql/dtx_outcomes.sql",
+      "sql/node_admission.sql",
+      "sql/node_removal.sql",
+      "sql/node_retirement.sql",
+      "sql/pg_partdist--1.0.sql",
+      "sql/first_shard_coordinator.sql",
+      "tools/shardpgctl/shardpgctl.py",
+      "tools/shardpgctl/tests/test_shardpgctl.py"
+    ]
+  },
+  "passed": true
+}

@@ -1,0 +1,87 @@
+{
+  "scope": "Read-only diagnosis of the retained group-102013 projection conflict at PLSN 1140.",
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT to_jsonb(r),to_jsonb(d) FROM partdist.pg_raft_group_committed_records(102013,1139,1140) r CROSS JOIN LATERAL partdist.partwal_read_dtx_record_required(%s::oid,r.plsn,r.info,r.flags,decode(r.record_hex,'hex')) d",
+      "args": [
+        26233
+      ],
+      "at": 1793825978.7855804,
+      "error": {
+        "code": "57014",
+        "message": "canceling statement due to statement timeout",
+        "context": null
+      },
+      "seconds": 20.273128747940063
+    },
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_outcome_replay WHERE coord_gsid=102013",
+      "args": [],
+      "at": 1793825999.0591834,
+      "rows": [
+        [
+          102013,
+          1112
+        ]
+      ],
+      "seconds": 0.015407800674438477
+    },
+    {
+      "node": 47,
+      "sql": "SELECT to_jsonb(r),to_jsonb(d) FROM partdist.pg_raft_group_committed_records(102013,1139,1140) r CROSS JOIN LATERAL partdist.partwal_read_dtx_record_required(%s::oid,r.plsn,r.info,r.flags,decode(r.record_hex,'hex')) d",
+      "args": [
+        27054
+      ],
+      "at": 1793826000.0445035,
+      "error": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout",
+        "context": null
+      },
+      "seconds": 1.972501516342163
+    },
+    {
+      "node": 47,
+      "sql": "SELECT * FROM partdist.dtx_outcome_replay WHERE coord_gsid=102013",
+      "args": [],
+      "at": 1793826002.0177236,
+      "rows": [
+        [
+          102013,
+          1136
+        ]
+      ],
+      "seconds": 0.01877903938293457
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(r),to_jsonb(d) FROM partdist.pg_raft_group_committed_records(102013,1139,1140) r CROSS JOIN LATERAL partdist.partwal_read_dtx_record_required(%s::oid,r.plsn,r.info,r.flags,decode(r.record_hex,'hex')) d",
+      "args": [
+        18496
+      ],
+      "at": 1793826002.7319071,
+      "error": {
+        "code": "XX001",
+        "message": "outcome replay range exceeds committed physical history",
+        "context": null
+      },
+      "seconds": 2.248852014541626
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.dtx_outcome_replay WHERE coord_gsid=102013",
+      "args": [],
+      "at": 1793826004.9821842,
+      "rows": [
+        [
+          102013,
+          1131
+        ]
+      ],
+      "seconds": 0.051400184631347656
+    }
+  ],
+  "finished": true
+}

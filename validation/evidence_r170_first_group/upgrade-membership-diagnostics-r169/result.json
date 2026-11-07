@@ -1,0 +1,47 @@
+{
+  "scope": "Install management diagnostics only, preserving the acceptance predicate.\nOnly the five active dedicated nodes; no rows, requests or memberships edited.\n",
+  "nodes": [
+    {
+      "node": 1,
+      "at": 1793815877.4620075,
+      "old_definition_sha256": "3f95ec7e4e88e65f0ff15d1a3034cef266cd1fd0e67e846374ae27da431f5b6d",
+      "installed": true,
+      "acceptance_predicate_unchanged": true,
+      "seconds": 0.23863458633422852
+    },
+    {
+      "node": 2,
+      "at": 1793815877.8016748,
+      "old_definition_sha256": "3f95ec7e4e88e65f0ff15d1a3034cef266cd1fd0e67e846374ae27da431f5b6d",
+      "installed": true,
+      "acceptance_predicate_unchanged": true,
+      "seconds": 0.6987223625183105
+    },
+    {
+      "node": 3,
+      "at": 1793815878.766009,
+      "old_definition_sha256": "3f95ec7e4e88e65f0ff15d1a3034cef266cd1fd0e67e846374ae27da431f5b6d",
+      "installed": true,
+      "acceptance_predicate_unchanged": true,
+      "seconds": 0.539595365524292
+    },
+    {
+      "node": 47,
+      "at": 1793815880.7841756,
+      "old_definition_sha256": "3f95ec7e4e88e65f0ff15d1a3034cef266cd1fd0e67e846374ae27da431f5b6d",
+      "installed": true,
+      "acceptance_predicate_unchanged": true,
+      "seconds": 0.6950454711914062
+    },
+    {
+      "node": 51,
+      "at": 1793815882.7191942,
+      "old_definition_sha256": "3f95ec7e4e88e65f0ff15d1a3034cef266cd1fd0e67e846374ae27da431f5b6d",
+      "installed": true,
+      "acceptance_predicate_unchanged": true,
+      "seconds": 1.0120744705200195
+    }
+  ],
+  "definition_sha256": "38954c94a78e1e3b85f6acd0beb36a0105ffd85547b261af792ab3a2a2badbac",
+  "passed": true
+}

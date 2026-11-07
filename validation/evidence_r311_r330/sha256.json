@@ -1,0 +1,128 @@
+{
+  "scope": "Preserve actual warning reconciliation, archive fixture failure, two failed VACU READ attempts and their first evidence. Private build overlap on r311 and no-build failure r329 remain distinct. No migration closure PASS.",
+  "directories": [
+    "build-r326",
+    "continue-closure-r325",
+    "continue-closure-r330",
+    "reconciliation-resume-r320",
+    "continue-closure-r321",
+    "native-r143-resume-r311",
+    "normal-timeout-r328",
+    "native-r143-resume-r329"
+  ],
+  "redacted": [],
+  "files": {
+    "build-r326/pg-partdist-src.log": {
+      "bytes": 2792,
+      "sha256": "9e62767e17aac97f1f6c34cfb07f62afb14df31adf0c0cf6874fdbe024d56deb"
+    },
+    "build-r326/pg-raft-src.log": {
+      "bytes": 173,
+      "sha256": "309fc2a55ae856ab8939dbe7abdf033299ecfaf88403bea04d4db49daefdd405"
+    },
+    "build-r326/result.json": {
+      "bytes": 1081,
+      "sha256": "583d17df9bde9e5d38725d0ceb11c13fe7c0f3633af94929e5a74f3b0b5edebe"
+    },
+    "continue-closure-r321/continue_reconciliation_r320.log": {
+      "bytes": 87,
+      "sha256": "2203fcf99e546fcb980d330792065eae1bdab4e045fb389781074d9c9f0694fe"
+    },
+    "continue-closure-r321/result.json": {
+      "bytes": 498,
+      "sha256": "8ba946d9623c9e34aa53e4ffc413aa41d415462c61b56d41dcf271a525e4a99d"
+    },
+    "continue-closure-r321/resume_native_r311.log": {
+      "bytes": 668,
+      "sha256": "2dd3035755a0b041ed071502505ef33062ee6f8480cf7663fd7231eabf87edb0"
+    },
+    "continue-closure-r325/result.json": {
+      "bytes": 482,
+      "sha256": "1926de7ad8ad61d5576719c7fb79b92db3b7db6034c77065c58e11847cc6430b"
+    },
+    "continue-closure-r325/resume_native_r311.log": {
+      "bytes": 1139,
+      "sha256": "083141627d88ad24682d126f933b81c8f56e2f5b3031fdd0cdbae768fecf9530"
+    },
+    "continue-closure-r330/result.json": {
+      "bytes": 513,
+      "sha256": "f73b0f0e3fd881eccd041ad778289f2689385b50cdc5bc4e9722a8e68bf02f9e"
+    },
+    "continue-closure-r330/resume_native_r329.log": {
+      "bytes": 1228,
+      "sha256": "d2283138ba8e2369cf1cec01398f5e691b73bc5d0cd8b70caab96f43f441a8df"
+    },
+    "native-r143-resume-r311/failure-node1.log": {
+      "bytes": 180000,
+      "sha256": "3973516e5d6854ca5bc5b9594b86bfd878bcc2b75fe5dbc63ef31850f6a1322d"
+    },
+    "native-r143-resume-r311/failure-node2.log": {
+      "bytes": 180000,
+      "sha256": "94d2daaa76cb2e3ad0978230a6177cb1d04e8e3ae7fd40b1f18c522e326580e0"
+    },
+    "native-r143-resume-r311/failure-node3.log": {
+      "bytes": 180000,
+      "sha256": "581952a5fd1f19650259390823562379f5b28a8af35e4b4f11cec745319ed39f"
+    },
+    "native-r143-resume-r311/failure-node47.log": {
+      "bytes": 180000,
+      "sha256": "a826814018489873f3860aaa93769b363fa7f989d409bfae589853181766fdaf"
+    },
+    "native-r143-resume-r311/failure-node51.log": {
+      "bytes": 180000,
+      "sha256": "4101eec3bc7bd2d87aaf18a69196696163154eeda5b4f799cb3e5d7964cba2bc"
+    },
+    "native-r143-resume-r311/result.json": {
+      "bytes": 25157,
+      "sha256": "e3f90ef7cf5d8ee025ba2af2ca4d1857ce0cd5718d1d286c5dddd13e8caeb88d"
+    },
+    "native-r143-resume-r329/failure-node1.log": {
+      "bytes": 180000,
+      "sha256": "b4508fb24b54a05bc2dbaf3e31870333be7513ab049a869e2042855126a5cbd0"
+    },
+    "native-r143-resume-r329/failure-node2.log": {
+      "bytes": 180000,
+      "sha256": "022e8284635c0d7a9bc96af9d9641d71ec6809f743de3fa101a7b9b21125fa86"
+    },
+    "native-r143-resume-r329/failure-node3.log": {
+      "bytes": 180000,
+      "sha256": "e5681efeaa729919b533f1c2390ae505c0e3709654c2dfa2480e7a3734c0a13d"
+    },
+    "native-r143-resume-r329/failure-node47.log": {
+      "bytes": 180000,
+      "sha256": "6a55c629358fb3ea5e8851beda35e4865ffe15325ecb72d1b40729d6bfafde69"
+    },
+    "native-r143-resume-r329/failure-node51.log": {
+      "bytes": 180000,
+      "sha256": "9991c14b04a73c8b1babd1c9583b3192599e8ee8e3f703f00604aeb2aa3cc363"
+    },
+    "native-r143-resume-r329/result.json": {
+      "bytes": 14676,
+      "sha256": "c61c2567da5a3c52d7fd2842cc0270c1f887c23813ac68ebebc2ca2f38d9f14a"
+    },
+    "normal-timeout-r328/node1.log": {
+      "bytes": 200000,
+      "sha256": "aa3065bcab77f0fb430ea3c9bccc3ec79c33f03bd749f9e0375cd9be0801841b"
+    },
+    "normal-timeout-r328/node3.log": {
+      "bytes": 200000,
+      "sha256": "95b18947c3017f9cdf9fa3f490539f6750fb3a7caded47eb6de382c57ca4f5e6"
+    },
+    "normal-timeout-r328/node47.log": {
+      "bytes": 200000,
+      "sha256": "a114aacd72eaf33aa31820c561a7666c675baf4f728b54f83219c5310a99b2c7"
+    },
+    "normal-timeout-r328/node51.log": {
+      "bytes": 200000,
+      "sha256": "ed006b5f0a3dded426d9d3a20288a5766f95b85affd69755cdd3fb9320dd9e4e"
+    },
+    "normal-timeout-r328/result.json": {
+      "bytes": 24630,
+      "sha256": "934951a0b4266d8bbe96740ee2e00713dbaed64e08530dba8fa790a368159ebe"
+    },
+    "reconciliation-resume-r320/result.json": {
+      "bytes": 20201,
+      "sha256": "156ff6cbf18edd3995abcf856c5ce0c33fe653539ad20aac2790d17e04f6614b"
+    }
+  }
+}

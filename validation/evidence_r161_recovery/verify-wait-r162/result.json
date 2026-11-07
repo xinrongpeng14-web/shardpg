@@ -1,0 +1,327 @@
+{
+  "scope": "Bounded read-only diagnostics during the unchanged replica verification retry.",
+  "samples": [
+    {
+      "at": 1793808333.244041,
+      "pressure": {
+        "cpu": "some avg10=89.47 avg60=91.31 avg300=90.74 total=1077813122506\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+        "memory": "some avg10=0.00 avg60=8.02 avg300=56.00 total=37820636480\nfull avg10=0.00 avg60=3.80 avg300=36.75 total=15940363764\n",
+        "io": "some avg10=6.56 avg60=13.18 avg300=57.40 total=238488466257\nfull avg10=0.77 avg60=1.26 avg300=1.95 total=92520028140\n"
+      },
+      "nodes": [
+        {
+          "node": 3,
+          "at": 1793808333.253978,
+          "activity": [
+            [
+              908163,
+              "pg_raft_rpc",
+              "active",
+              "LWLock",
+              "pg_raft_durable_log",
+              "0.249619",
+              "SELECT partdist.pg_raft_heartbeat_multi(51, '102013 112 1080 112 1080')",
+              []
+            ],
+            [
+              908614,
+              "r161-real-vacu",
+              "active",
+              null,
+              null,
+              "25.450436",
+              "SELECT partdist.pg_raft_group_verify_replicas(102012)",
+              []
+            ],
+            [
+              908830,
+              "",
+              "active",
+              null,
+              null,
+              "4.254641",
+              "SELECT partdist.pg_raft_catchup()",
+              []
+            ]
+          ],
+          "seconds": 0.23989439010620117
+        },
+        {
+          "node": 51,
+          "at": 1793808333.2567644,
+          "activity": [
+            [
+              907838,
+              "",
+              "active",
+              "LWLock",
+              "pg_raft_durable_log",
+              "0.762190",
+              "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT NULL",
+              []
+            ],
+            [
+              908175,
+              "pg_raft_rpc",
+              "active",
+              "LWLock",
+              "pg_raft_durable_log",
+              "0.263187",
+              "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 110 898 110 898')",
+              []
+            ],
+            [
+              908265,
+              "pg_raft_rpc",
+              "active",
+              "LWLock",
+              "pg_raft_durable_log",
+              "1.285724",
+              "SELECT partdist.pg_raft_heartbeat_multi(1, '0 368 771 368 771')",
+              []
+            ],
+            [
+              908766,
+              "pg_raft_rpc",
+              "active",
+              null,
+              null,
+              "12.004571",
+              "WITH layout AS MATERIALIZED (SELECT partdist.replica_schema_source($1::bigint) j), s AS MATERIALIZED (SELECT CASE WHEN layout.j->'schema'=$14::jsonb THEN partdist.pg_raft_group_replica_readiness($1::bigint,$2::integer,$3::bigint,$4::bigint,$5::bigint,$6::bigint,$7::bigint) ELSE jsonb_build_object('s",
+              []
+            ],
+            [
+              908845,
+              "shardpg_dtx_internal",
+              "active",
+              null,
+              null,
+              "1.997846",
+              "SELECT partdist.dtx_refresh(102013)",
+              []
+            ],
+            [
+              908857,
+              "pg_raft_rpc",
+              "active",
+              "LWLock",
+              "pg_raft_durable_log",
+              "0.257192",
+              "SELECT (partdist.pg_raft_membership_status(102012)->>'last_log_index')::bigint",
+              []
+            ],
+            [
+              908864,
+              "pg_raft_rpc",
+              "active",
+              "LWLock",
+              "pg_raft_durable_log",
+              "0.284874",
+              "SELECT (partdist.pg_raft_membership_status(0)->>'last_log_index')::bigint",
+              []
+            ],
+            [
+              908867,
+              "",
+              "active",
+              "LWLock",
+              "pg_raft_durable_log",
+              "0.208171",
+              "SELECT partdist.dtx_recover_prepared(30000)",
+              []
+            ]
+          ],
+          "seconds": 0.5011446475982666
+        }
+      ]
+    },
+    {
+      "at": 1793808348.795188,
+      "pressure": {
+        "cpu": "some avg10=93.62 avg60=91.87 avg300=90.89 total=1077827675025\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+        "memory": "some avg10=0.00 avg60=6.14 avg300=53.00 total=37820636480\nfull avg10=0.00 avg60=2.91 avg300=34.78 total=15940363764\n",
+        "io": "some avg10=3.57 avg60=10.87 avg300=54.51 total=238489034559\nfull avg10=0.15 avg60=0.96 avg300=1.84 total=92520043413\n"
+      },
+      "nodes": [
+        {
+          "node": 3,
+          "at": 1793808348.9686441,
+          "activity": [
+            [
+              907871,
+              "",
+              "active",
+              null,
+              null,
+              "0.248275",
+              "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT NULL",
+              []
+            ],
+            [
+              908163,
+              "pg_raft_rpc",
+              "active",
+              null,
+              null,
+              "0.048632",
+              "SELECT partdist.pg_raft_heartbeat_multi(51, '102013 112 1080 112 1080')",
+              []
+            ],
+            [
+              908227,
+              "pg_raft_rpc",
+              "active",
+              null,
+              null,
+              "1.735579",
+              "SELECT partdist.pg_raft_heartbeat_multi(1, '0 368 771 368 771')",
+              []
+            ],
+            [
+              908885,
+              "citus_run_command gpid=30000908602",
+              "active",
+              null,
+              null,
+              "14.305354",
+              "SELECT partdist.replica_route_evidence(102012)::text",
+              []
+            ],
+            [
+              908928,
+              "",
+              "active",
+              "LWLock",
+              "pg_raft_durable_log",
+              "7.315338",
+              "SELECT partdist.pg_raft_catchup()",
+              []
+            ],
+            [
+              908966,
+              "shardpg_dtx_internal",
+              "active",
+              null,
+              null,
+              "0.043001",
+              "SELECT partdist.dtx_finish_decision(81926,102013,2,0)",
+              []
+            ]
+          ],
+          "seconds": 0.8129987716674805
+        },
+        {
+          "node": 51,
+          "at": 1793808348.9976807,
+          "activity": [
+            [
+              907838,
+              "",
+              "active",
+              null,
+              null,
+              "1.490994",
+              "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT NULL",
+              []
+            ],
+            [
+              908175,
+              "pg_raft_rpc",
+              "active",
+              null,
+              null,
+              "1.886423",
+              "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 110 898 110 898')",
+              []
+            ],
+            [
+              908265,
+              "pg_raft_rpc",
+              "active",
+              "LWLock",
+              "pg_raft_durable_log",
+              "1.940839",
+              "SELECT partdist.pg_raft_heartbeat_multi(1, '0 368 771 368 771')",
+              []
+            ],
+            [
+              908965,
+              "",
+              "active",
+              "LWLock",
+              "pg_raft_durable_log",
+              "0.174871",
+              "SELECT partdist.pg_raft_catchup()",
+              []
+            ]
+          ],
+          "seconds": 1.2239336967468262
+        }
+      ]
+    },
+    {
+      "at": 1793808365.2543762,
+      "pressure": {
+        "cpu": "some avg10=89.76 avg60=91.01 avg300=90.75 total=1077842312536\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+        "memory": "some avg10=0.00 avg60=4.70 avg300=50.17 total=37820658144\nfull avg10=0.00 avg60=2.23 avg300=32.92 total=15940363916\n",
+        "io": "some avg10=4.15 avg60=9.33 avg300=51.83 total=238489801003\nfull avg10=0.39 avg60=0.82 avg300=1.76 total=92520127977\n"
+      },
+      "nodes": [
+        {
+          "node": 3,
+          "at": 1793808365.2561767,
+          "activity": [
+            [
+              907871,
+              "",
+              "active",
+              null,
+              null,
+              "0.047975",
+              "SELECT partdist.pg_raft_apply_committed()",
+              []
+            ]
+          ],
+          "seconds": 0.0549466609954834
+        },
+        {
+          "node": 51,
+          "at": 1793808365.2739627,
+          "activity": [
+            [
+              907838,
+              "",
+              "active",
+              null,
+              null,
+              "0.463689",
+              "SELECT partdist.pg_raft_apply_committed()",
+              []
+            ],
+            [
+              908175,
+              "pg_raft_rpc",
+              "active",
+              "LWLock",
+              "pg_raft_durable_log",
+              "0.475789",
+              "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 110 898 110 898')",
+              []
+            ],
+            [
+              908265,
+              "pg_raft_rpc",
+              "active",
+              "LWLock",
+              "pg_raft_durable_log",
+              "0.213159",
+              "SELECT partdist.pg_raft_heartbeat_multi(1, '0 368 772 368 772')",
+              []
+            ]
+          ],
+          "seconds": 0.47770071029663086
+        }
+      ]
+    }
+  ]
+}

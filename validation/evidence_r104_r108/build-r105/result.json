@@ -1,0 +1,22 @@
+{
+  "scope": "Incremental build only in a new directory in the disposable container. Running binaries are untouched; installation requires a later normal stop.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r105-member-schema",
+      "code": 0,
+      "seconds": 341.2980001056567
+    },
+    {
+      "label": "pg-partdist-src-r105-member-schema",
+      "code": 0,
+      "seconds": 0.27336477115750313
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c"
+    ],
+    "pg-partdist-src": []
+  },
+  "passed": true
+}

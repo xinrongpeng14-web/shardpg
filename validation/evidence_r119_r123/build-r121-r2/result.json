@@ -1,0 +1,42 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r121-recovery",
+      "code": 0,
+      "seconds": 0.0661917133256793
+    },
+    {
+      "label": "pg-partdist-src-r121-recovery",
+      "code": 0,
+      "seconds": 0.06795244105160236
+    },
+    {
+      "label": "test_replica_verification_barrier",
+      "code": 0,
+      "seconds": 0.422418181784451
+    },
+    {
+      "label": "test_raft_local_incarnation",
+      "code": 0,
+      "seconds": 4.220073038712144
+    },
+    {
+      "label": "test_node_identity_rdl.py",
+      "code": 0,
+      "seconds": 1.021481984294951
+    },
+    {
+      "label": "test_node_identity_rdl_verifier.py",
+      "code": 1,
+      "seconds": 1.224748283624649
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "test/test_node_identity_rdl.py"
+    ],
+    "pg-partdist-src": []
+  },
+  "error": "AssertionError('test_node_identity_rdl_verifier.py')"
+}

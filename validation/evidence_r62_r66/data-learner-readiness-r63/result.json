@@ -1,0 +1,679 @@
+{
+  "scope": "Real fixed-prefix ACK and physical learner readiness; no voter or route changes.",
+  "calls": [
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [
+              3
+            ],
+            "generation": 102013,
+            "local_node": 2,
+            "config_term": 7,
+            "leader_node": 2,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 11,
+            "current_term": 19,
+            "last_applied": 64,
+            "last_log_index": 64,
+            "committed_voters": [
+              2
+            ],
+            "effective_learners": [
+              3
+            ],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              2
+            ],
+            "journal_commit_index": 64,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 7,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 11
+          }
+        ]
+      ],
+      "seconds": 0.3225335767492652
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [
+              3
+            ],
+            "generation": 102013,
+            "local_node": 3,
+            "config_term": 7,
+            "leader_node": 2,
+            "local_voter": false,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 11,
+            "current_term": 19,
+            "last_applied": 64,
+            "last_log_index": 64,
+            "committed_voters": [
+              2
+            ],
+            "effective_learners": [
+              3
+            ],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              2
+            ],
+            "journal_commit_index": 64,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 7,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 11
+          }
+        ]
+      ],
+      "seconds": 1.0178783042356372
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "result": [
+        [
+          {
+            "term": 19,
+            "state": "learner_verified",
+            "group_id": 102012,
+            "target_node": 3,
+            "commit_index": 64,
+            "voting_granted": false,
+            "source_cleanup_allowed": false
+          }
+        ]
+      ],
+      "seconds": 27.106953429989517
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "result": [
+        [
+          {
+            "term": 19,
+            "state": "learner_verified",
+            "group_id": 102012,
+            "target_node": 3,
+            "commit_index": 64,
+            "voting_granted": false,
+            "source_cleanup_allowed": false
+          }
+        ]
+      ],
+      "seconds": 23.84826780948788
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [
+              3
+            ],
+            "generation": 102013,
+            "local_node": 2,
+            "config_term": 7,
+            "leader_node": 2,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 11,
+            "current_term": 19,
+            "last_applied": 64,
+            "last_log_index": 64,
+            "committed_voters": [
+              2
+            ],
+            "effective_learners": [
+              3
+            ],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              2
+            ],
+            "journal_commit_index": 64,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 7,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 11
+          }
+        ]
+      ],
+      "seconds": 0.7273404048755765
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "25001",
+        "message": "pg_raft: learner verification requires standalone autocommit",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.07421149592846632
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        49
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target must be an ACTIVE identity and committed learner",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 0.7809335310012102
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_group_learner_readiness(%s,%s,%s,%s,%s,%s,%s)",
+      "args": [
+        102012,
+        2,
+        20,
+        64,
+        19,
+        11,
+        7
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: learner has not applied the exact leader term/configuration/prefix",
+        "detail": null,
+        "hint": "Allow ordinary AppendEntries and independent apply to converge, then retry the unchanged membership request."
+      },
+      "seconds": 0.2673123311251402
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [
+              3
+            ],
+            "generation": 102013,
+            "local_node": 2,
+            "config_term": 7,
+            "leader_node": 2,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 11,
+            "current_term": 19,
+            "last_applied": 64,
+            "last_log_index": 64,
+            "committed_voters": [
+              2
+            ],
+            "effective_learners": [
+              3
+            ],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              2
+            ],
+            "journal_commit_index": 64,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 7,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 11
+          }
+        ]
+      ],
+      "seconds": 0.740705625154078
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [
+              3
+            ],
+            "generation": 102013,
+            "local_node": 3,
+            "config_term": 7,
+            "leader_node": 2,
+            "local_voter": false,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 11,
+            "current_term": 19,
+            "last_applied": 64,
+            "last_log_index": 64,
+            "committed_voters": [
+              2
+            ],
+            "effective_learners": [
+              3
+            ],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              2
+            ],
+            "journal_commit_index": 64,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 7,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 11
+          }
+        ]
+      ],
+      "seconds": 0.7663308242335916
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.shard_baseline_status(26300),partdist.replay_mapping_status(26300)",
+      "args": [],
+      "result": [
+        [
+          {
+            "state": "complete",
+            "end_plsn": 39,
+            "base_plsn": 36,
+            "baseline_durable": true,
+            "checkpoint_durable": 44,
+            "completed_durable_plsn": 39
+          },
+          {
+            "state": "present",
+            "fileset": [
+              {
+                "db": 5,
+                "ord": 0,
+                "spc": 1663,
+                "role": 0,
+                "relnum": 18060,
+                "local_db": 5,
+                "local_spc": 1663,
+                "local_relnum": 26300
+              },
+              {
+                "db": 5,
+                "ord": 0,
+                "spc": 1663,
+                "role": 1,
+                "relnum": 18066,
+                "local_db": 5,
+                "local_spc": 1663,
+                "local_relnum": 26306
+              },
+              {
+                "db": 5,
+                "ord": 0,
+                "spc": 1663,
+                "role": 2,
+                "relnum": 18064,
+                "local_db": 5,
+                "local_spc": 1663,
+                "local_relnum": 26303
+              },
+              {
+                "db": 5,
+                "ord": 0,
+                "spc": 1663,
+                "role": 3,
+                "relnum": 18065,
+                "local_db": 5,
+                "local_spc": 1663,
+                "local_relnum": 26304
+              }
+            ],
+            "base_plsn": 36
+          }
+        ]
+      ],
+      "seconds": 0.00969746708869934
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.18983836565166712
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.06916013080626726
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.2825786555185914
+    }
+  ],
+  "before": {
+    "2": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102012,
+      "learners": [
+        3
+      ],
+      "generation": 102013,
+      "local_node": 2,
+      "config_term": 7,
+      "leader_node": 2,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 11,
+      "current_term": 19,
+      "last_applied": 64,
+      "last_log_index": 64,
+      "committed_voters": [
+        2
+      ],
+      "effective_learners": [
+        3
+      ],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        2
+      ],
+      "journal_commit_index": 64,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 7,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 11
+    },
+    "3": {
+      "role": "follower",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102012,
+      "learners": [
+        3
+      ],
+      "generation": 102013,
+      "local_node": 3,
+      "config_term": 7,
+      "leader_node": 2,
+      "local_voter": false,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 11,
+      "current_term": 19,
+      "last_applied": 64,
+      "last_log_index": 64,
+      "committed_voters": [
+        2
+      ],
+      "effective_learners": [
+        3
+      ],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        2
+      ],
+      "journal_commit_index": 64,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 7,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 11
+    }
+  },
+  "receipt_hash": "d767ea68f2551e7b0b619cab7d3300d598db98a2397d6aa49b69cc22d162bd05",
+  "first": {
+    "term": 19,
+    "state": "learner_verified",
+    "group_id": 102012,
+    "target_node": 3,
+    "commit_index": 64,
+    "voting_granted": false,
+    "source_cleanup_allowed": false
+  },
+  "repeat": {
+    "term": 19,
+    "state": "learner_verified",
+    "group_id": 102012,
+    "target_node": 3,
+    "commit_index": 64,
+    "voting_granted": false,
+    "source_cleanup_allowed": false
+  },
+  "after": {
+    "2": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102012,
+      "learners": [
+        3
+      ],
+      "generation": 102013,
+      "local_node": 2,
+      "config_term": 7,
+      "leader_node": 2,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 11,
+      "current_term": 19,
+      "last_applied": 64,
+      "last_log_index": 64,
+      "committed_voters": [
+        2
+      ],
+      "effective_learners": [
+        3
+      ],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        2
+      ],
+      "journal_commit_index": 64,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 7,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 11
+    },
+    "3": {
+      "role": "follower",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102012,
+      "learners": [
+        3
+      ],
+      "generation": 102013,
+      "local_node": 3,
+      "config_term": 7,
+      "leader_node": 2,
+      "local_voter": false,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 11,
+      "current_term": 19,
+      "last_applied": 64,
+      "last_log_index": 64,
+      "committed_voters": [
+        2
+      ],
+      "effective_learners": [
+        3
+      ],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        2
+      ],
+      "journal_commit_index": 64,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 7,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 11
+    }
+  },
+  "physical": [
+    [
+      {
+        "state": "complete",
+        "end_plsn": 39,
+        "base_plsn": 36,
+        "baseline_durable": true,
+        "checkpoint_durable": 44,
+        "completed_durable_plsn": 39
+      },
+      {
+        "state": "present",
+        "fileset": [
+          {
+            "db": 5,
+            "ord": 0,
+            "spc": 1663,
+            "role": 0,
+            "relnum": 18060,
+            "local_db": 5,
+            "local_spc": 1663,
+            "local_relnum": 26300
+          },
+          {
+            "db": 5,
+            "ord": 0,
+            "spc": 1663,
+            "role": 1,
+            "relnum": 18066,
+            "local_db": 5,
+            "local_spc": 1663,
+            "local_relnum": 26306
+          },
+          {
+            "db": 5,
+            "ord": 0,
+            "spc": 1663,
+            "role": 2,
+            "relnum": 18064,
+            "local_db": 5,
+            "local_spc": 1663,
+            "local_relnum": 26303
+          },
+          {
+            "db": 5,
+            "ord": 0,
+            "spc": 1663,
+            "role": 3,
+            "relnum": 18065,
+            "local_db": 5,
+            "local_spc": 1663,
+            "local_relnum": 26304
+          }
+        ],
+        "base_plsn": 36
+      }
+    ]
+  ],
+  "prepared": {
+    "1": [
+      "on",
+      0
+    ],
+    "2": [
+      "on",
+      0
+    ],
+    "3": [
+      "on",
+      0
+    ]
+  },
+  "passed": true
+}

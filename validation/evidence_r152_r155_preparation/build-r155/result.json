@@ -1,0 +1,34 @@
+{
+  "scope": "Offline build and semantic configuration regression in the disposable fixture.",
+  "steps": [
+    {
+      "label": "test_terminal_marker_metadata",
+      "code": 0,
+      "seconds": 0.8874180987477303
+    },
+    {
+      "label": "test_abort_marker_lifetime",
+      "code": 1,
+      "seconds": 0.3015336934477091
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c"
+    ],
+    "pg-partdist-src": [
+      "src/shard_xid.c",
+      "src/shard_clog.c",
+      "src/wal/partwal_sync.c",
+      "src/replay/replica_log_image.c",
+      "src/replay/replica_fingerprint.c",
+      "src/replay/shard_replay.c",
+      "include/replica_fingerprint.h",
+      "include/shard_clog.h",
+      "include/partwal_sync.h",
+      "test/test_terminal_marker_metadata.py",
+      "test/test_abort_marker_lifetime.py"
+    ]
+  },
+  "error": "AssertionError('test_abort_marker_lifetime')"
+}

@@ -1,0 +1,12 @@
+{
+  "scope": "Continue only after original-directory recovery, then actual negative proof,\nautomatic reconciliation, VACU and real node/membership acceptance succeed.\nNever kill a child fault cleanup with a parent timeout.\n",
+  "steps": [
+    {
+      "script": "business_vacu_r151",
+      "at": 1793803831.9885602,
+      "code": 1,
+      "seconds": 335.71591091156006
+    }
+  ],
+  "error": "AssertionError('business_vacu_r151')"
+}

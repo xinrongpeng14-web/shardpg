@@ -1,0 +1,87 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "r165 original node47 admission retry exhausted after already committed node name; immutable intent/index unknown failure preserved. Actual 2s terminal inquiry had one round with both replicas timing out. Read-only name observation includes one fixture SQL-column error. These are failure evidence, not acceptance.",
+  "redacted": [],
+  "files": {
+    "admit-fault-target-r165-resume/node1.log": {
+      "sha256": "a14bc18a76341014a28c1881631b660f308447060e7da7c8ae6146380787e9c8",
+      "bytes": 160000
+    },
+    "admit-fault-target-r165-resume/add-original-retry-7.log": {
+      "sha256": "a20f2f0376a5d3124a37e37efe8b43f2ba167f28b2801d07f5f154da5dcdee25",
+      "bytes": 2942
+    },
+    "admit-fault-target-r165-resume/add-original-retry-2.log": {
+      "sha256": "aa95ffe67336c305a627dacc0b1aa7e21607f3b25cd0722ccbbfc58d4e7b5135",
+      "bytes": 2942
+    },
+    "admit-fault-target-r165-resume/add-original-retry-4.log": {
+      "sha256": "408603b05b7a0f7ea7d416cd3c4f4da0d75b9b0dc74eb69ab6fd2dd2e69c1c83",
+      "bytes": 2942
+    },
+    "admit-fault-target-r165-resume/node3.log": {
+      "sha256": "026ef3b391f67c97ffafeea7f5d66caba7e0fc61aec53e6f4a42f9ba8b2f8ac1",
+      "bytes": 160000
+    },
+    "admit-fault-target-r165-resume/node47.log": {
+      "sha256": "cae179d6f7acfc1e4dfca9e09d40153590217894965e5db2c65c4e2d5140fc02",
+      "bytes": 160000
+    },
+    "admit-fault-target-r165-resume/add-original-retry-3.log": {
+      "sha256": "408603b05b7a0f7ea7d416cd3c4f4da0d75b9b0dc74eb69ab6fd2dd2e69c1c83",
+      "bytes": 2942
+    },
+    "admit-fault-target-r165-resume/add-original-retry-1.log": {
+      "sha256": "e1e2015ed87b91e62b165eb9320c31a5a52b97192b4f5dbbc269643697b0eb60",
+      "bytes": 2943
+    },
+    "admit-fault-target-r165-resume/node2.log": {
+      "sha256": "f71c573c98a6609f4ac8035b3eb2655c620126b5b8bab0a38f06828a52d64b91",
+      "bytes": 160000
+    },
+    "admit-fault-target-r165-resume/add-original-retry-6.log": {
+      "sha256": "43692804f0393e6f1d0aa4c4bbc43eb243ecfd01fcc4f07f8911c1a1a544c744",
+      "bytes": 2947
+    },
+    "admit-fault-target-r165-resume/result.json": {
+      "sha256": "73e83fd39ed5fab393ab8897fd52a2c3ab69129088f3fc03581f094d8aa642e1",
+      "bytes": 9208
+    },
+    "admit-fault-target-r165-resume/add-original-retry-5.log": {
+      "sha256": "8529310c1882c7ac8840d1236c9e4a77fa37deefb61e1a937962e04c3d128b71",
+      "bytes": 2942
+    },
+    "admit-fault-target-r165-resume/node51.log": {
+      "sha256": "c88439e938c4719f326adcf33a10e620722f8a7f525337a222208d0aa343448b",
+      "bytes": 160000
+    },
+    "continue-r165/upgrade_recovery_r165.log": {
+      "sha256": "66304f44de0123cb8b5ef75b8bc178b7fd6c03de753cb0e8731efdac9941507a",
+      "bytes": 156
+    },
+    "continue-r165/admit_fault_target_r165_resume.log": {
+      "sha256": "404e74d6682dbd4fe9010ca9bc345f26a76524c2741e6285483d5bd8061aabea",
+      "bytes": 766
+    },
+    "continue-r165/quiesce_r165.log": {
+      "sha256": "5090996daf36dd7a7ffac1f7b0c672ab2ed1f30e4984e64f3ff14fdb31adf744",
+      "bytes": 74
+    },
+    "continue-r165/build_r165.log": {
+      "sha256": "86bb9eb35b00ef50ff1c6f8ae63e140380ea947a20e0c1d54df223a57f2b3ac4",
+      "bytes": 151
+    },
+    "continue-r165/result.json": {
+      "sha256": "47c58977aacbd73d28710b8cc21920395495df2735dd40c9acd1385f71c8b0df",
+      "bytes": 783
+    },
+    "inquiry-latency-r165/result.json": {
+      "sha256": "9722176a3d51b37b094380eb9245e44fb6c57352a7bb0da586f9ed7926096e80",
+      "bytes": 1948
+    },
+    "name-observe-r166/result.json": {
+      "sha256": "2508eb26849d39aeb4f3ba06e90c2ea18767700cd9ef0f39f933ce435ae07a99",
+      "bytes": 1283
+    }
+  }
+}

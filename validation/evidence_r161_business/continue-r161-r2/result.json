@@ -1,0 +1,12 @@
+{
+  "scope": "Sequential build/recovery/acceptance in the one disposable fixture.\nNever compile while dedicated instances run; never time out child cleanup.\n",
+  "steps": [
+    {
+      "script": "business_vacu_r161_r2",
+      "at": 1793808297.7147207,
+      "code": 1,
+      "seconds": 230.8210151195526
+    }
+  ],
+  "error": "AssertionError('business_vacu_r161_r2')"
+}

@@ -1,0 +1,39 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r112-refresh",
+      "code": 0,
+      "seconds": 54.15704722702503
+    },
+    {
+      "label": "pg-partdist-src-r112-refresh",
+      "code": 0,
+      "seconds": 4.449507610872388
+    },
+    {
+      "label": "test_dtx_refresh_boundary",
+      "code": 0,
+      "seconds": 0.9498318005353212
+    },
+    {
+      "label": "test_shard_xid_allocation_merge",
+      "code": 0,
+      "seconds": 3.588106008246541
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c",
+      "test/test_dtx_refresh_boundary.py"
+    ],
+    "pg-partdist-src": [
+      "src/shard_xid.c",
+      "sql/pg_partdist--1.0.sql",
+      "sql/learner_storage.sql",
+      "include/shard_xid_math.h",
+      "test/test_shard_xid_allocation_merge.py"
+    ]
+  },
+  "passed": true
+}

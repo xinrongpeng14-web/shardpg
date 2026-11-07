@@ -1,0 +1,23 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r139-node-name",
+      "code": 0,
+      "seconds": 0.06668518949300051
+    },
+    {
+      "label": "pg-partdist-src-r139-node-name",
+      "code": 0,
+      "seconds": 2.2890021009370685
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [],
+    "pg-partdist-src": [
+      "src/dtx/dtx_coordinator.c",
+      "tools/shardpgctl/shardpgctl.py"
+    ]
+  },
+  "passed": true
+}

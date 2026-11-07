@@ -1,0 +1,27 @@
+{
+  "scope": "Read-only locked journal decoding for projection-conflict diagnosis.\nThis decoder records bytes and positions; it does not replace production CRC/identity validation or mutate any recovery state.\n",
+  "nodes": {
+    "3": {
+      "sha256": "00aaffb8cd72f570b073270be20abb724186e9e8320584e9591277d450c16887",
+      "commit": 1410,
+      "last": 1410,
+      "records": [],
+      "sql": {}
+    },
+    "47": {
+      "sha256": "cb191a7798bb99e30546d5d7fc7360befb153e22be38009caf7b5610eb5f6166",
+      "commit": 1410,
+      "last": 1410,
+      "records": [],
+      "sql": {}
+    },
+    "51": {
+      "sha256": "95051f43708b46161c0b8fb9c0d4c4c653b1da38c391de9a253de97fa5416e9a",
+      "commit": 1407,
+      "last": 1410,
+      "records": [],
+      "sql": {}
+    }
+  },
+  "finished": true
+}

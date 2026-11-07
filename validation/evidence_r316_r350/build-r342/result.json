@@ -1,0 +1,27 @@
+{
+  "scope": "Build heartbeat ACK timing and single-open follower prefix checking after the real business chain ends. Source copy only; no runtime installation. Partdist production code is unchanged from r331.",
+  "steps": [
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-raft-src-r342-prefix-heartbeat",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 326.96181260980666
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c",
+      "test/test_heartbeat_ack_deadline.py",
+      "test/test_append_prefix_guard.py",
+      "test/test_batch_ack_deadline.py"
+    ],
+    "pg-partdist-src": []
+  },
+  "passed": true
+}

@@ -1,0 +1,399 @@
+{
+  "scope": "Real backend serialization of original-terminal repair, without replaying a\nbusiness write or changing a decision. Requires the matching r314 C + SQL\ninstallation. Cancellation and backend exit are process tests, not power loss.\n",
+  "calls": [
+    {
+      "application": "r318-coordinator-observer",
+      "sql": "SELECT partdist.group_leader_now(102013,ARRAY[3,47,51])",
+      "args": [],
+      "at": 1793846759.0825026,
+      "rows": [
+        [
+          51
+        ]
+      ],
+      "seconds": 1.435410976409912
+    },
+    {
+      "application": "r318-observer",
+      "sql": "SELECT to_regprocedure('partdist.dtx_assert_standalone_recovery(bigint)') IS NOT NULL",
+      "args": [],
+      "at": 1793846762.2734892,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.030463695526123047
+    },
+    {
+      "application": "r318-observer",
+      "sql": "SELECT plsn,info,record_hex FROM partdist.pg_raft_group_committed_writer_records(102013,0,partdist.pg_raft_group_committed_plsn(102013),1407374883678733) WHERE flags=2 ORDER BY plsn",
+      "args": [],
+      "at": 1793846762.3061013,
+      "rows": [
+        [
+          1108,
+          16,
+          "48e1330000000000000000000000000000000000070000000000010001000100"
+        ],
+        [
+          1111,
+          0,
+          "000000000000000049e1330000000000000000000b0000000000000001000100"
+        ],
+        [
+          1166,
+          0,
+          "48e133000000000049e1330000000000000000000f0000000000010000100100"
+        ]
+      ],
+      "seconds": 1.5806248188018799
+    },
+    {
+      "application": "r318-observer",
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793846763.8926306,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 0.6290180683135986
+    },
+    {
+      "application": "r318-holder-cancel",
+      "sql": "SELECT pg_backend_pid()",
+      "args": [],
+      "at": 1793846765.046827,
+      "rows": [
+        [
+          1090432
+        ]
+      ],
+      "seconds": 0.03301239013671875
+    },
+    {
+      "application": "r318-holder-cancel",
+      "sql": "SELECT partdist.dtx_assert_standalone_recovery(102013::bigint),pg_sleep(25)",
+      "args": [],
+      "at": 1793846765.215353,
+      "error": {
+        "code": "57014",
+        "message": "canceling statement due to user request"
+      },
+      "seconds": 0.3418302536010742
+    },
+    {
+      "application": "r318-observer",
+      "sql": "SELECT EXISTS(SELECT FROM pg_locks WHERE pid=%s AND locktype='advisory' AND classid=0 AND objid=102013 AND objsubid=21330 AND mode='ExclusiveLock' AND granted)",
+      "args": [
+        1090432
+      ],
+      "at": 1793846765.3321328,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.008592605590820312
+    },
+    {
+      "application": "r318-contender",
+      "sql": "SELECT partdist.repair_branch_terminal(102013,65536,3400008)",
+      "args": [],
+      "at": 1793846765.341747,
+      "error": {
+        "code": "55P03",
+        "message": "another replica recovery is active for data group 102013"
+      },
+      "seconds": 0.18568134307861328
+    },
+    {
+      "application": "r318-contender",
+      "sql": "SELECT partdist.dtx_assert_standalone_recovery(102012::bigint)",
+      "args": [],
+      "at": 1793846765.528665,
+      "rows": [
+        [
+          ""
+        ]
+      ],
+      "seconds": 0.0042231082916259766
+    },
+    {
+      "application": "r318-observer",
+      "sql": "SELECT EXISTS(SELECT FROM pg_locks WHERE pid=%s AND locktype='advisory' AND classid=0 AND objid=102013 AND objsubid=21330 AND granted)",
+      "args": [
+        1090432
+      ],
+      "at": 1793846765.5586207,
+      "rows": [
+        [
+          false
+        ]
+      ],
+      "seconds": 0.011797904968261719
+    },
+    {
+      "application": "r318-contender",
+      "sql": "SELECT partdist.repair_branch_terminal(102013,65536,3400008)",
+      "args": [],
+      "at": 1793846765.5789773,
+      "rows": [
+        [
+          {
+            "dtxid": 114689,
+            "state": "original_terminal_already_verified",
+            "verdict": 1,
+            "group_id": 102013,
+            "start_ts": 3400008,
+            "commit_ts": 3400009,
+            "shard_xid": 65536,
+            "coord_gsid": 102012,
+            "physical_writer": 1407374883678733,
+            "warning_retained": true,
+            "source_cleanup_allowed": false
+          }
+        ]
+      ],
+      "seconds": 11.760124444961548
+    },
+    {
+      "application": "r318-observer",
+      "sql": "SELECT plsn,info,record_hex FROM partdist.pg_raft_group_committed_writer_records(102013,0,partdist.pg_raft_group_committed_plsn(102013),1407374883678733) WHERE flags=2 ORDER BY plsn",
+      "args": [],
+      "at": 1793846777.3516605,
+      "rows": [
+        [
+          1108,
+          16,
+          "48e1330000000000000000000000000000000000070000000000010001000100"
+        ],
+        [
+          1111,
+          0,
+          "000000000000000049e1330000000000000000000b0000000000000001000100"
+        ],
+        [
+          1166,
+          0,
+          "48e133000000000049e1330000000000000000000f0000000000010000100100"
+        ]
+      ],
+      "seconds": 2.007201671600342
+    },
+    {
+      "application": "r318-holder-terminate",
+      "sql": "SELECT pg_backend_pid()",
+      "args": [],
+      "at": 1793846780.0492659,
+      "rows": [
+        [
+          1090506
+        ]
+      ],
+      "seconds": 0.1851825714111328
+    },
+    {
+      "application": "r318-holder-terminate",
+      "sql": "SELECT partdist.dtx_assert_standalone_recovery(102013::bigint),pg_sleep(25)",
+      "args": [],
+      "at": 1793846780.2384331,
+      "error": {
+        "code": null,
+        "message": null
+      },
+      "seconds": 0.8307428359985352
+    },
+    {
+      "application": "r318-observer",
+      "sql": "SELECT EXISTS(SELECT FROM pg_locks WHERE pid=%s AND locktype='advisory' AND classid=0 AND objid=102013 AND objsubid=21330 AND mode='ExclusiveLock' AND granted)",
+      "args": [
+        1090506
+      ],
+      "at": 1793846780.2433813,
+      "rows": [
+        [
+          false
+        ]
+      ],
+      "seconds": 0.0075397491455078125
+    },
+    {
+      "application": "r318-observer",
+      "sql": "SELECT EXISTS(SELECT FROM pg_locks WHERE pid=%s AND locktype='advisory' AND classid=0 AND objid=102013 AND objsubid=21330 AND mode='ExclusiveLock' AND granted)",
+      "args": [
+        1090506
+      ],
+      "at": 1793846780.5254176,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.00806879997253418
+    },
+    {
+      "application": "r318-contender",
+      "sql": "SELECT partdist.repair_branch_terminal(102013,65536,3400008)",
+      "args": [],
+      "at": 1793846780.5402288,
+      "error": {
+        "code": "55P03",
+        "message": "another replica recovery is active for data group 102013"
+      },
+      "seconds": 0.03528952598571777
+    },
+    {
+      "application": "r318-contender",
+      "sql": "SELECT partdist.dtx_assert_standalone_recovery(102012::bigint)",
+      "args": [],
+      "at": 1793846780.5772352,
+      "rows": [
+        [
+          ""
+        ]
+      ],
+      "seconds": 0.1984879970550537
+    },
+    {
+      "application": "r318-observer",
+      "sql": "SELECT pg_terminate_backend(%s)",
+      "args": [
+        1090506
+      ],
+      "at": 1793846780.7801948,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.05314016342163086
+    },
+    {
+      "application": "r318-observer",
+      "sql": "SELECT EXISTS(SELECT FROM pg_locks WHERE pid=%s AND locktype='advisory' AND classid=0 AND objid=102013 AND objsubid=21330 AND granted)",
+      "args": [
+        1090506
+      ],
+      "at": 1793846781.0827677,
+      "rows": [
+        [
+          false
+        ]
+      ],
+      "seconds": 0.1537308692932129
+    },
+    {
+      "application": "r318-contender",
+      "sql": "SELECT partdist.repair_branch_terminal(102013,65536,3400008)",
+      "args": [],
+      "at": 1793846781.3031952,
+      "rows": [
+        [
+          {
+            "dtxid": 114689,
+            "state": "original_terminal_already_verified",
+            "verdict": 1,
+            "group_id": 102013,
+            "start_ts": 3400008,
+            "commit_ts": 3400009,
+            "shard_xid": 65536,
+            "coord_gsid": 102012,
+            "physical_writer": 1407374883678733,
+            "warning_retained": true,
+            "source_cleanup_allowed": false
+          }
+        ]
+      ],
+      "seconds": 6.458189487457275
+    },
+    {
+      "application": "r318-observer",
+      "sql": "SELECT plsn,info,record_hex FROM partdist.pg_raft_group_committed_writer_records(102013,0,partdist.pg_raft_group_committed_plsn(102013),1407374883678733) WHERE flags=2 ORDER BY plsn",
+      "args": [],
+      "at": 1793846787.763227,
+      "rows": [
+        [
+          1108,
+          16,
+          "48e1330000000000000000000000000000000000070000000000010001000100"
+        ],
+        [
+          1111,
+          0,
+          "000000000000000049e1330000000000000000000b0000000000000001000100"
+        ],
+        [
+          1166,
+          0,
+          "48e133000000000049e1330000000000000000000f0000000000010000100100"
+        ]
+      ],
+      "seconds": 1.2705214023590088
+    },
+    {
+      "application": "r318-contender",
+      "sql": "BEGIN",
+      "args": [],
+      "at": 1793846789.2166495,
+      "rows": null,
+      "seconds": 0.04498744010925293
+    },
+    {
+      "application": "r318-contender",
+      "sql": "SELECT partdist.dtx_assert_standalone_recovery(102013::bigint)",
+      "args": [],
+      "at": 1793846789.2843647,
+      "error": {
+        "code": "25001",
+        "message": "branch recovery requires a fresh standalone transaction"
+      },
+      "seconds": 0.022519826889038086
+    },
+    {
+      "application": "r318-contender",
+      "sql": "ROLLBACK",
+      "args": [],
+      "at": 1793846789.4999452,
+      "rows": null,
+      "seconds": 0.018199682235717773
+    },
+    {
+      "application": "r318-observer",
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793846789.5220442,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 0.956702470779419
+    }
+  ],
+  "original_markers_before": [
+    [
+      1108,
+      16,
+      "48e1330000000000000000000000000000000000070000000000010001000100"
+    ],
+    [
+      1111,
+      0,
+      "000000000000000049e1330000000000000000000b0000000000000001000100"
+    ],
+    [
+      1166,
+      0,
+      "48e133000000000049e1330000000000000000000f0000000000010000100100"
+    ]
+  ],
+  "cancel_release_and_retry": true,
+  "terminate_release_and_retry": true,
+  "transaction_block_rejected": true,
+  "passed": true
+}

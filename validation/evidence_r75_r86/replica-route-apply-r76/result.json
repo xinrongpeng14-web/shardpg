@@ -1,0 +1,603 @@
+{
+  "scope": "Execute production route projection on transaction-local SQL fixtures; no consensus or network safety claim.",
+  "cases": [
+    {
+      "label": "first verified configuration",
+      "payload": {
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "partition_id": 100,
+        "primary_node": 3,
+        "primary_term": 10,
+        "secondary_nodes": [
+          49
+        ],
+        "config_generation": 101,
+        "config_index": 12,
+        "config_term": 8
+      },
+      "result": true,
+      "route": [
+        3,
+        10,
+        [
+          49
+        ],
+        101,
+        12,
+        8,
+        10
+      ]
+    },
+    {
+      "label": "same configuration repeat",
+      "payload": {
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "partition_id": 100,
+        "primary_node": 3,
+        "primary_term": 10,
+        "secondary_nodes": [
+          49
+        ],
+        "config_generation": 101,
+        "config_index": 12,
+        "config_term": 8
+      },
+      "result": true,
+      "route": [
+        3,
+        10,
+        [
+          49
+        ],
+        101,
+        12,
+        8,
+        10
+      ]
+    },
+    {
+      "label": "old configuration is no-op",
+      "payload": {
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "partition_id": 100,
+        "primary_node": 3,
+        "primary_term": 10,
+        "secondary_nodes": [
+          2
+        ],
+        "config_generation": 101,
+        "config_index": 11,
+        "config_term": 8
+      },
+      "result": true,
+      "route": [
+        3,
+        10,
+        [
+          49
+        ],
+        101,
+        12,
+        8,
+        10
+      ]
+    },
+    {
+      "label": "same version conflict",
+      "payload": {
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "partition_id": 100,
+        "primary_node": 3,
+        "primary_term": 10,
+        "secondary_nodes": [
+          2
+        ],
+        "config_generation": 101,
+        "config_index": 12,
+        "config_term": 8
+      },
+      "error": "XX001",
+      "route": [
+        3,
+        10,
+        [
+          49
+        ],
+        101,
+        12,
+        8,
+        10
+      ]
+    },
+    {
+      "label": "old leader term is no-op",
+      "payload": {
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "partition_id": 100,
+        "primary_node": 2,
+        "primary_term": 9,
+        "secondary_nodes": [
+          49
+        ],
+        "config_generation": 101,
+        "config_index": 12,
+        "config_term": 8
+      },
+      "result": true,
+      "route": [
+        3,
+        10,
+        [
+          49
+        ],
+        101,
+        12,
+        8,
+        10
+      ]
+    },
+    {
+      "label": "new term before primary report",
+      "payload": {
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "partition_id": 100,
+        "primary_node": 3,
+        "primary_term": 11,
+        "secondary_nodes": [
+          49
+        ],
+        "config_generation": 101,
+        "config_index": 12,
+        "config_term": 8
+      },
+      "error": "55000",
+      "route": [
+        3,
+        10,
+        [
+          49
+        ],
+        101,
+        12,
+        8,
+        10
+      ]
+    },
+    {
+      "label": "null cluster_uuid",
+      "payload": {
+        "cluster_uuid": null,
+        "partition_id": 100,
+        "primary_node": 3,
+        "primary_term": 10,
+        "secondary_nodes": [
+          49
+        ],
+        "config_generation": 101,
+        "config_index": 12,
+        "config_term": 8
+      },
+      "error": "XX001",
+      "route": [
+        3,
+        10,
+        [
+          49
+        ],
+        101,
+        12,
+        8,
+        10
+      ]
+    },
+    {
+      "label": "null partition_id",
+      "payload": {
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "partition_id": null,
+        "primary_node": 3,
+        "primary_term": 10,
+        "secondary_nodes": [
+          49
+        ],
+        "config_generation": 101,
+        "config_index": 12,
+        "config_term": 8
+      },
+      "error": "XX001",
+      "route": [
+        3,
+        10,
+        [
+          49
+        ],
+        101,
+        12,
+        8,
+        10
+      ]
+    },
+    {
+      "label": "null primary_node",
+      "payload": {
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "partition_id": 100,
+        "primary_node": null,
+        "primary_term": 10,
+        "secondary_nodes": [
+          49
+        ],
+        "config_generation": 101,
+        "config_index": 12,
+        "config_term": 8
+      },
+      "error": "XX001",
+      "route": [
+        3,
+        10,
+        [
+          49
+        ],
+        101,
+        12,
+        8,
+        10
+      ]
+    },
+    {
+      "label": "null primary_term",
+      "payload": {
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "partition_id": 100,
+        "primary_node": 3,
+        "primary_term": null,
+        "secondary_nodes": [
+          49
+        ],
+        "config_generation": 101,
+        "config_index": 12,
+        "config_term": 8
+      },
+      "error": "XX001",
+      "route": [
+        3,
+        10,
+        [
+          49
+        ],
+        101,
+        12,
+        8,
+        10
+      ]
+    },
+    {
+      "label": "null config_generation",
+      "payload": {
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "partition_id": 100,
+        "primary_node": 3,
+        "primary_term": 10,
+        "secondary_nodes": [
+          49
+        ],
+        "config_generation": null,
+        "config_index": 12,
+        "config_term": 8
+      },
+      "error": "XX001",
+      "route": [
+        3,
+        10,
+        [
+          49
+        ],
+        101,
+        12,
+        8,
+        10
+      ]
+    },
+    {
+      "label": "null config_index",
+      "payload": {
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "partition_id": 100,
+        "primary_node": 3,
+        "primary_term": 10,
+        "secondary_nodes": [
+          49
+        ],
+        "config_generation": 101,
+        "config_index": null,
+        "config_term": 8
+      },
+      "error": "XX001",
+      "route": [
+        3,
+        10,
+        [
+          49
+        ],
+        101,
+        12,
+        8,
+        10
+      ]
+    },
+    {
+      "label": "null config_term",
+      "payload": {
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "partition_id": 100,
+        "primary_node": 3,
+        "primary_term": 10,
+        "secondary_nodes": [
+          49
+        ],
+        "config_generation": 101,
+        "config_index": 12,
+        "config_term": null
+      },
+      "error": "XX001",
+      "route": [
+        3,
+        10,
+        [
+          49
+        ],
+        101,
+        12,
+        8,
+        10
+      ]
+    },
+    {
+      "label": "null replica",
+      "payload": {
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "partition_id": 100,
+        "primary_node": 3,
+        "primary_term": 10,
+        "secondary_nodes": [
+          null
+        ],
+        "config_generation": 101,
+        "config_index": 12,
+        "config_term": 8
+      },
+      "error": "XX001",
+      "route": [
+        3,
+        10,
+        [
+          49
+        ],
+        101,
+        12,
+        8,
+        10
+      ]
+    },
+    {
+      "label": "duplicate replica",
+      "payload": {
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "partition_id": 100,
+        "primary_node": 3,
+        "primary_term": 10,
+        "secondary_nodes": [
+          49,
+          49
+        ],
+        "config_generation": 101,
+        "config_index": 12,
+        "config_term": 8
+      },
+      "error": "XX001",
+      "route": [
+        3,
+        10,
+        [
+          49
+        ],
+        101,
+        12,
+        8,
+        10
+      ]
+    },
+    {
+      "label": "leader as replica",
+      "payload": {
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "partition_id": 100,
+        "primary_node": 3,
+        "primary_term": 10,
+        "secondary_nodes": [
+          3
+        ],
+        "config_generation": 101,
+        "config_index": 12,
+        "config_term": 8
+      },
+      "error": "XX001",
+      "route": [
+        3,
+        10,
+        [
+          49
+        ],
+        101,
+        12,
+        8,
+        10
+      ]
+    },
+    {
+      "label": "coordinator as replica",
+      "payload": {
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "partition_id": 100,
+        "primary_node": 3,
+        "primary_term": 10,
+        "secondary_nodes": [
+          1
+        ],
+        "config_generation": 101,
+        "config_index": 12,
+        "config_term": 8
+      },
+      "error": "XX001",
+      "route": [
+        3,
+        10,
+        [
+          49
+        ],
+        101,
+        12,
+        8,
+        10
+      ]
+    },
+    {
+      "label": "invalid oid upper bound",
+      "payload": {
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "partition_id": 4294967296,
+        "primary_node": 3,
+        "primary_term": 10,
+        "secondary_nodes": [
+          49
+        ],
+        "config_generation": 4294967297,
+        "config_index": 12,
+        "config_term": 8
+      },
+      "error": "XX001",
+      "route": [
+        3,
+        10,
+        [
+          49
+        ],
+        101,
+        12,
+        8,
+        10
+      ]
+    },
+    {
+      "label": "unallocated group",
+      "payload": {
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "partition_id": 101,
+        "primary_node": 3,
+        "primary_term": 10,
+        "secondary_nodes": [
+          49
+        ],
+        "config_generation": 102,
+        "config_index": 12,
+        "config_term": 8
+      },
+      "error": "XX001",
+      "route": [
+        3,
+        10,
+        [
+          49
+        ],
+        101,
+        12,
+        8,
+        10
+      ]
+    },
+    {
+      "label": "same configuration new leader",
+      "payload": {
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "partition_id": 100,
+        "primary_node": 49,
+        "primary_term": 11,
+        "secondary_nodes": [
+          3
+        ],
+        "config_generation": 101,
+        "config_index": 12,
+        "config_term": 8
+      },
+      "result": true,
+      "route": [
+        49,
+        11,
+        [
+          3
+        ],
+        101,
+        12,
+        8,
+        11
+      ]
+    },
+    {
+      "label": "prior leader repeat remains no-op",
+      "payload": {
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "partition_id": 100,
+        "primary_node": 3,
+        "primary_term": 10,
+        "secondary_nodes": [
+          49
+        ],
+        "config_generation": 101,
+        "config_index": 12,
+        "config_term": 8
+      },
+      "result": true,
+      "route": [
+        49,
+        11,
+        [
+          3
+        ],
+        101,
+        12,
+        8,
+        11
+      ]
+    },
+    {
+      "label": "new configuration after election",
+      "payload": {
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "partition_id": 100,
+        "primary_node": 49,
+        "primary_term": 11,
+        "secondary_nodes": [
+          3,
+          51
+        ],
+        "config_generation": 101,
+        "config_index": 15,
+        "config_term": 11
+      },
+      "result": true,
+      "route": [
+        49,
+        11,
+        [
+          3,
+          51
+        ],
+        101,
+        15,
+        11,
+        11
+      ]
+    }
+  ],
+  "passed": true
+}

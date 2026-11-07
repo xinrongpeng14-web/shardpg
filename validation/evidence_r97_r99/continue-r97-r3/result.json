@@ -1,0 +1,22 @@
+{
+  "scope": "Finish the existing r95 attempt, then build/test only the marked fixture.",
+  "stages": [
+    {
+      "stage": "build_r97_r2",
+      "start": 1793735932.141049,
+      "code": 0,
+      "seconds": 36.82437229156494
+    },
+    {
+      "stage": "upgrade_table_activation_r97",
+      "start": 1793735968.96598,
+      "code": 0,
+      "seconds": 178.02104783058167
+    }
+  ],
+  "previous_outcome": {
+    "passed": true,
+    "error": null
+  },
+  "passed": true
+}

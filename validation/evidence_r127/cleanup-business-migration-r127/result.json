@@ -1,0 +1,179 @@
+{
+  "scope": "Real source cleanup through the coordinator API, rollback at three product\nfault points, exact retry and normal source restart. Only the marked fixture.\nSimulated errors and process stops are not real power loss.\n",
+  "calls": [
+    {
+      "node": 49,
+      "sql": "SELECT local_oid::bigint FROM partdist.shard_identity WHERE global_shard_id=102013",
+      "args": [],
+      "at": 1793764936.4854681,
+      "result": [
+        [
+          18187
+        ]
+      ],
+      "seconds": 2.008589267730713
+    },
+    {
+      "node": 49,
+      "sql": "SELECT to_jsonb(i) FROM partdist.shard_identity i WHERE global_shard_id=102012",
+      "args": [],
+      "at": 1793764938.5030458,
+      "result": [
+        [
+          {
+            "local_oid": "18138",
+            "relfilenode": "18138",
+            "local_relname": "r29_witness_probe_102012",
+            "logical_relid": "18123",
+            "registered_at": "2026-11-03T15:09:28.871046+00:00",
+            "global_shard_id": 102012
+          }
+        ]
+      ],
+      "seconds": 2.2486631870269775
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(i) FROM partdist.shard_identity i ORDER BY global_shard_id",
+      "args": [],
+      "at": 1793764940.7638254,
+      "result": [
+        [
+          {
+            "local_oid": "18496",
+            "relfilenode": "18496",
+            "local_relname": "r29_witness_probe_102013",
+            "logical_relid": "18363",
+            "registered_at": "2026-11-04T00:06:00.240374+00:00",
+            "global_shard_id": 102013
+          }
+        ]
+      ],
+      "seconds": 2.2469470500946045
+    },
+    {
+      "node": 49,
+      "sql": "SELECT EXISTS(SELECT 1 FROM pg_class WHERE oid=%s),EXISTS(SELECT 1 FROM partdist.shard_identity WHERE global_shard_id=102013),EXISTS(SELECT 1 FROM partdist.replica_cleanup_receipt WHERE operation_key=%s AND group_id=102013)",
+      "args": [
+        18187,
+        "move:4:0:49:51"
+      ],
+      "at": 1793764943.011677,
+      "result": [
+        [
+          true,
+          true,
+          false
+        ]
+      ],
+      "seconds": 0.6669342517852783
+    },
+    {
+      "node": 49,
+      "sql": "ALTER SYSTEM SET shardpg.test_replica_cleanup_fault = 1",
+      "args": [],
+      "at": 1793764943.6797583,
+      "result": null,
+      "seconds": 1.0512113571166992
+    },
+    {
+      "node": 49,
+      "sql": "SELECT pg_reload_conf()",
+      "args": [],
+      "at": 1793764944.7366695,
+      "result": [
+        [
+          true
+        ]
+      ],
+      "seconds": 1.0450007915496826
+    },
+    {
+      "node": 49,
+      "sql": "SELECT current_setting('shardpg.test_replica_cleanup_fault')",
+      "args": [],
+      "at": 1793764945.784878,
+      "result": [
+        [
+          "1"
+        ]
+      ],
+      "seconds": 0.6428220272064209
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.cleanup_replica_move(%s)",
+      "args": [
+        "move:4:0:49:51"
+      ],
+      "at": 1793764946.4691675,
+      "error": {
+        "code": "P0001",
+        "message": "127.0.0.1:18751 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: voting replica 3 is not physically ready: target 3 committed-prefix acknowledgement failed (55P03): canceling statement due to lock timeout",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 34.07757878303528
+    },
+    {
+      "node": 49,
+      "sql": "ALTER SYSTEM SET shardpg.test_replica_cleanup_fault = 0",
+      "args": [],
+      "at": 1793764980.6779172,
+      "result": null,
+      "seconds": 1.8255634307861328
+    },
+    {
+      "node": 49,
+      "sql": "SELECT pg_reload_conf()",
+      "args": [],
+      "at": 1793764982.512058,
+      "result": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.49594759941101074
+    },
+    {
+      "node": 49,
+      "sql": "SELECT current_setting('shardpg.test_replica_cleanup_fault')",
+      "args": [],
+      "at": 1793764983.0092173,
+      "result": [
+        [
+          "0"
+        ]
+      ],
+      "seconds": 1.231720209121704
+    }
+  ],
+  "faults": [],
+  "restarts": [],
+  "source_oid": 18187,
+  "other_source_identity": [
+    [
+      {
+        "local_oid": "18138",
+        "relfilenode": "18138",
+        "local_relname": "r29_witness_probe_102012",
+        "logical_relid": "18123",
+        "registered_at": "2026-11-03T15:09:28.871046+00:00",
+        "global_shard_id": 102012
+      }
+    ]
+  ],
+  "target_identity": [
+    [
+      {
+        "local_oid": "18496",
+        "relfilenode": "18496",
+        "local_relname": "r29_witness_probe_102013",
+        "logical_relid": "18363",
+        "registered_at": "2026-11-04T00:06:00.240374+00:00",
+        "global_shard_id": 102013
+      }
+    ]
+  ],
+  "error": "RaiseException('127.0.0.1:18751 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: voting replica 3 is not physically ready: target 3 committed-prefix acknowledgement failed (55P03): canceling statement due to lock timeout\\nCONTEXT:  PL/pgSQL function addr_exec(text,integer,text,boolean) line 10 at RAISE\\nPL/pgSQL function node_exec(integer,text,boolean) line 13 at RETURN\\nPL/pgSQL function replica_move_cleanup_evidence(text,bigint,uuid) line 26 at assignment\\nSQL statement \"SELECT partdist.replica_move_cleanup_evidence(p_key,g,removal)\"\\nPL/pgSQL function shardpg.cleanup_replica_move(text) line 23 at PERFORM\\n')"
+}

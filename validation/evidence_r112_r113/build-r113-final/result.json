@@ -1,0 +1,7 @@
+{
+  "scope": "Rebuild the final checked ingress source while all disposable nodes are stopped.",
+  "source_sha256": "899120cc970ce383c003b2909a1bcde0c3982602b8abd462e418e0fd179de12b",
+  "code": 0,
+  "passed": true,
+  "seconds": 49.191951994784176
+}

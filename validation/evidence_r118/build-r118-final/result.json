@@ -1,0 +1,20 @@
+{
+  "steps": [
+    {
+      "label": "build",
+      "code": 0,
+      "seconds": 1.731797362677753
+    },
+    {
+      "label": "retired-storage",
+      "code": 0,
+      "seconds": 0.2156864469870925
+    },
+    {
+      "label": "replay-mapping",
+      "code": 0,
+      "seconds": 0.21672298852354288
+    }
+  ],
+  "passed": true
+}

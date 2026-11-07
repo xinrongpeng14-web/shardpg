@@ -1,0 +1,190 @@
+{
+  "scope": "Install the production promotion proof path only in the marked fixture.\n\nThe original replica must not bypass its incomplete durable recovery request\nbecause its SQL follower projection is zero. No row, route or peer repair.\n",
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_membership_status(102013),partdist.pg_raft_group_committed_plsn(102013),partdist.get_follower_applied_part_lsn(26233),EXISTS(SELECT 1 FROM partdist.replay_status() WHERE shard=26233 AND armed)",
+      "args": [],
+      "at": 1793729895.8647623,
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 3,
+            "config_term": 42,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 106,
+            "current_term": 53,
+            "last_applied": 361,
+            "last_log_index": 361,
+            "committed_voters": [
+              3,
+              49
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              49
+            ],
+            "journal_commit_index": 361,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 42,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 106
+          },
+          166,
+          0,
+          false
+        ]
+      ],
+      "seconds": 1.024287223815918
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.shard_baseline_status(26233),partdist.replay_mapping_status(26233)",
+      "args": [],
+      "at": 1793729896.8897223,
+      "result": [
+        [
+          {
+            "state": "missing",
+            "baseline_durable": false,
+            "checkpoint_durable": null
+          },
+          {
+            "state": "missing"
+          }
+        ]
+      ],
+      "seconds": 0.24606609344482422
+    },
+    {
+      "node": 1,
+      "sql": "install local_primary_recovery.sql",
+      "args": [],
+      "at": 1793729897.1610596,
+      "result": null,
+      "seconds": 0.825721263885498
+    },
+    {
+      "node": 2,
+      "sql": "install local_primary_recovery.sql",
+      "args": [],
+      "at": 1793729897.9877527,
+      "result": null,
+      "seconds": 0.3864138126373291
+    },
+    {
+      "node": 3,
+      "sql": "install local_primary_recovery.sql",
+      "args": [],
+      "at": 1793729898.3804114,
+      "result": null,
+      "seconds": 0.4917724132537842
+    },
+    {
+      "node": 47,
+      "sql": "install local_primary_recovery.sql",
+      "args": [],
+      "at": 1793729898.8733504,
+      "result": null,
+      "seconds": 1.3915610313415527
+    },
+    {
+      "node": 49,
+      "sql": "install local_primary_recovery.sql",
+      "args": [],
+      "at": 1793729900.2666347,
+      "result": null,
+      "seconds": 1.2165491580963135
+    },
+    {
+      "node": 51,
+      "sql": "install local_primary_recovery.sql",
+      "args": [],
+      "at": 1793729901.4846163,
+      "result": null,
+      "seconds": 1.6919245719909668
+    },
+    {
+      "node": 57,
+      "sql": "install local_primary_recovery.sql",
+      "args": [],
+      "at": 1793729903.177663,
+      "result": null,
+      "seconds": 1.538874626159668
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_promote_prepare_ex(102013,2000,false)",
+      "args": [],
+      "at": 1793729904.7227802,
+      "error": {
+        "code": "25001",
+        "message": "pg_raft: bootstrap preflight cannot establish committed identity"
+      },
+      "seconds": 1.994844675064087
+    }
+  ],
+  "before": [
+    {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102013,
+      "learners": [],
+      "generation": 102014,
+      "local_node": 3,
+      "config_term": 42,
+      "leader_node": 3,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 106,
+      "current_term": 53,
+      "last_applied": 361,
+      "last_log_index": 361,
+      "committed_voters": [
+        3,
+        49
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3,
+        49
+      ],
+      "journal_commit_index": 361,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 42,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 106
+    },
+    166,
+    0,
+    false
+  ],
+  "baseline_before": [
+    {
+      "state": "missing",
+      "baseline_durable": false,
+      "checkpoint_durable": null
+    },
+    {
+      "state": "missing"
+    }
+  ],
+  "source_sha256": "8c31fe507e199af149936bef25d48426ec2109efa30a3e10193f381e4f67d390",
+  "error": "ActiveSqlTransaction('pg_raft: bootstrap preflight cannot establish committed identity\\nCONTEXT:  PL/pgSQL function partdist.pg_raft_promote_prepare_ex(bigint,integer,boolean) line 84 at IF\\n')"
+}

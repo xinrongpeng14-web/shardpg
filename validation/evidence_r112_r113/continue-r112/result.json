@@ -1,0 +1,18 @@
+{
+  "scope": "Install the batch retry correction, then retry business acceptance after the prior durable ABORT outcome. Never run compilation concurrently with this business test.",
+  "stages": [
+    {
+      "stage": "upgrade_refresh_r112",
+      "start": 1793745475.0868268,
+      "code": 0,
+      "seconds": 267.83684039115906
+    },
+    {
+      "stage": "business_vacu_r112",
+      "start": 1793745742.928896,
+      "code": 1,
+      "seconds": 572.962691783905
+    }
+  ],
+  "error": "AssertionError('business_vacu_r112')"
+}

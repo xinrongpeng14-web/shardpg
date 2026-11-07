@@ -1,0 +1,26 @@
+{
+  "scope": "Preserve the completed original VACU business recovery and normal node3 restart on r331, plus a read-only wait/CPU observation. This does not certify the later two-leader write/migration closure.",
+  "directories": [
+    "native-r143-resume-r337",
+    "closure-observation-r341"
+  ],
+  "redacted": [],
+  "files": {
+    "closure-observation-r341/result.json": {
+      "bytes": 11880,
+      "sha256": "86e26d760869efc2d589921246b069b75db60e076b4049f9435173d920451c6e"
+    },
+    "native-r143-resume-r337/result.json": {
+      "bytes": 123275,
+      "sha256": "4a2bf8a87795e358c2bc7a806318a36d4b3bce67f52c0cde138eadf60b34fdd2"
+    },
+    "native-r143-resume-r337/start-3.log": {
+      "bytes": 53,
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2"
+    },
+    "native-r143-resume-r337/stop-3.log": {
+      "bytes": 57,
+      "sha256": "e7b24f63c690806243625ca8cb53f81f1a71a030c6c34a3820e76021c6810564"
+    }
+  }
+}

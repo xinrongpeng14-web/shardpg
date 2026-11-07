@@ -1,0 +1,190 @@
+{
+  "scope": "Join prepared node47 through the real CLI for the three-voter business tests.\nThe local instance was never admitted. Preserve its original identity and\nPGDATA, start with the existing cluster service credentials (same password),\nthen use precheck/add/retry; no peers, votes or metadata are patched manually.\n",
+  "calls": [
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_node_identity_status()",
+      "args": [],
+      "at": 1793810020.2310894,
+      "rows": [
+        [
+          {
+            "state": "staging",
+            "genesis": [
+              {
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "system_identifier": "7703647012090128673"
+              },
+              {
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "system_identifier": "7703647070037064057"
+              },
+              {
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "system_identifier": "7703647113010010516"
+              }
+            ],
+            "node_id": 47,
+            "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703653417874925446"
+          }
+        ]
+      ],
+      "seconds": 5.234086513519287
+    },
+    {
+      "node": 1,
+      "sql": "SELECT to_jsonb(i) FROM partdist.node_admission_intent i WHERE identity->>'node_id'='47'",
+      "args": [],
+      "at": 1793810025.466075,
+      "rows": [
+        [
+          {
+            "port": 18747,
+            "hostname": "127.0.0.1",
+            "identity": {
+              "node_id": 47,
+              "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "system_identifier": "7703653417874925446"
+            },
+            "stage_id": "d0cea9f3-677c-4a68-820e-2800c964ab26",
+            "address_id": "29b7ddd2-57d5-4cf6-9e87-00d31afdb5d9",
+            "created_at": "2026-11-04T16:14:38.302267+00:00",
+            "activate_id": "6d9f3900-71c5-453d-96e2-643a5efdef73",
+            "operation_key": "add:1dd4d518-2667-43e5-848c-a9fed74262ae:47:fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9"
+          }
+        ]
+      ],
+      "seconds": 1.9913103580474854
+    }
+  ],
+  "commands": [
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "--connect-timeout",
+        "20",
+        "add-node",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18747",
+        "--node-name",
+        "edge47"
+      ],
+      "label": "add-original-retry-1",
+      "at": 1793810027.4601853,
+      "code": 1,
+      "seconds": 178.5612030029297
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "--connect-timeout",
+        "20",
+        "add-node",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18747",
+        "--node-name",
+        "edge47"
+      ],
+      "label": "add-original-retry-2",
+      "at": 1793810211.7467601,
+      "code": 1,
+      "seconds": 247.02350306510925
+    }
+  ],
+  "original_identity": {
+    "state": "not_admitted",
+    "genesis": [
+      {
+        "node_id": 1,
+        "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+        "system_identifier": "7703647012090128673"
+      },
+      {
+        "node_id": 2,
+        "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+        "system_identifier": "7703647070037064057"
+      },
+      {
+        "node_id": 3,
+        "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+        "system_identifier": "7703647113010010516"
+      }
+    ],
+    "node_id": 47,
+    "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "system_identifier": "7703653417874925446"
+  },
+  "current_identity_before": {
+    "state": "staging",
+    "genesis": [
+      {
+        "node_id": 1,
+        "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+        "system_identifier": "7703647012090128673"
+      },
+      {
+        "node_id": 2,
+        "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+        "system_identifier": "7703647070037064057"
+      },
+      {
+        "node_id": 3,
+        "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+        "system_identifier": "7703647113010010516"
+      }
+    ],
+    "node_id": 47,
+    "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "system_identifier": "7703653417874925446"
+  },
+  "intent_before": {
+    "port": 18747,
+    "hostname": "127.0.0.1",
+    "identity": {
+      "node_id": 47,
+      "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "system_identifier": "7703653417874925446"
+    },
+    "stage_id": "d0cea9f3-677c-4a68-820e-2800c964ab26",
+    "address_id": "29b7ddd2-57d5-4cf6-9e87-00d31afdb5d9",
+    "created_at": "2026-11-04T16:14:38.302267+00:00",
+    "activate_id": "6d9f3900-71c5-453d-96e2-643a5efdef73",
+    "operation_key": "add:1dd4d518-2667-43e5-848c-a9fed74262ae:47:fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9"
+  },
+  "error": "AssertionError('\u534f\u8c03\u8005\u89c6\u56fe\u5c1a\u672a\u5b8c\u6210 Citus \u767b\u8bb0\uff1a\u76ee\u6807\u63a7\u5236\u7ec4\u89d2\u8272=learner\uff0c\u914d\u7f6e\u9636\u6bb5=stable\u3002\u767b\u8bb0\u72b6\u6001\u4e0d\u7b49\u4e8e\u6269\u5bb9\u5b8c\u6210\uff1badd-node \u5c06\u6309\u6301\u4e45\u8bf7\u6c42\u6838\u9a8c\u5e76\u7eed\u505a\uff0ccheck \u4e0d\u53d1\u8d77\u53d8\u66f4\u3002\\n\u57fa\u7840\u8fde\u63a5\u548c\u914d\u7f6e\u9884\u68c0\u901a\u8fc7\uff1a\u76ee\u6807 127.0.0.1:18747\uff0c\u8282\u70b9\u53f7 47\\n\u5df2\u68c0\u67e5\u63a7\u5236\u7ec4\u5b58\u5728\u552f\u4e00 Leader \u4e14\u8fd1\u671f\u591a\u6570\u6d3e\u6709\u5e94\u7b54\uff1b\u8be5\u7ed3\u679c\u53ea\u662f\u5f53\u524d\u89c2\u6d4b\uff0c\u4e0d\u4fdd\u8bc1\u540e\u7eed\u671f\u95f4\u6ca1\u6709\u6545\u969c\u3002\\n\u5df2\u68c0\u67e5\u5f53\u524d Citus \u8282\u70b9\u95f4\u53cc\u5411\u8fde\u63a5\uff1b\u65e0\u6cd5\u4fdd\u8bc1\u672a\u6765\u89d2\u8272\u540c\u6b65\u3001\u51ed\u636e\u6216\u7f51\u7edc\u53d8\u5316\u540e\u4ecd\u53ef\u8fde\u63a5\u3002\\n\u7248\u672c\u53f7\u4e0e SQL \u5bf9\u8c61\u68c0\u67e5\u901a\u8fc7\uff1b\u76f8\u540c\u7248\u672c\u53f7\u4e0d\u8bc1\u660e\u5404\u8282\u70b9\u4e8c\u8fdb\u5236\u548c\u5185\u6838\u8865\u4e01\u9010\u5b57\u8282\u76f8\u540c\uff0c\u4ecd\u9700\u6838\u5bf9\u6784\u5efa\u4ea7\u7269\u3002\\nTSO \u5df2\u914d\u7f6e\uff0c\u4f46\u4ee5\u4e0a\u68c0\u67e5\u4e0d\u8bc1\u660e TSO \u53ef\u7528\uff0c\u4e5f\u4e0d\u8bc1\u660e\u5f53\u524d\u6709\u8db3\u591f\u7a7a\u95f2\u540e\u53f0\u5de5\u4f5c\u8fdb\u7a0b\u3002\\n\u6b63\u5728\u6267\u884c\u5165\u7c07\uff1b\u5982\u5931\u8d25\uff0c\u8fdc\u7a0b\u53d8\u66f4\u53ef\u80fd\u5df2\u63d0\u4ea4\uff0c\u53ef\u68c0\u67e5\u5b9e\u9645\u72b6\u6001\u540e\u4ee5\u76f8\u540c\u53c2\u6570\u7eed\u505a\u3002\\ncitus_coordinator|{\"state\": \"observed_committed\", \"operation_key\": \"add:1dd4d518-2667-43e5-848c-a9fed74262ae:47:fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9\", \"reply_lost_or_error\": false}|123\\ncitus_register|{\"state\": \"observed_committed\", \"operation_key\": \"add:1dd4d518-2667-43e5-848c-a9fed74262ae:47:fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9\", \"reply_lost_or_error\": false}|123\\ncitus_sync|{\"state\": \"observed_committed\", \"operation_key\": \"add:1dd4d518-2667-43e5-848c-a9fed74262ae:47:fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9\", \"reply_lost_or_error\": false}|123\\nmetadata_verified|{\"state\": \"metadata_verified\", \"node_id\": 47, \"operation_key\": \"add:1dd4d518-2667-43e5-848c-a9fed74262ae:47:fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9\", \"replicas_moved\": false}|123\\ncomplete|{\"host\": \"127.0.0.1\", \"port\": 18747, \"state\": \"joined\", \"node_id\": 47, \"shards_moved\": false, \"operation_key\": \"add:1dd4d518-2667-43e5-848c-a9fed74262ae:47:fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9\"}|123\\n\u6b63\u5728\u8bfb\u53d6\u6301\u4e45\u63a7\u5236\u7ec4\u914d\u7f6e\u4e0e\u8eab\u4efd\uff1b\u67e5\u8be2\u53ef\u80fd\u89e6\u53d1\u6062\u590d\u6216\u9694\u79bb\u635f\u574f\u7ec4\uff0c\u8bf7\u4fdd\u7559\u539f\u6709\u6587\u4ef6\u548c\u670d\u52a1\u65e5\u5fd7\u3002\u8be5\u9884\u68c0\u4e0d\u4f1a\u4e3b\u52a8\u4fee\u6539 pg_raft.peers \u6216\u53d1\u8d77\u6210\u5458\u53d8\u66f4\u3002\\n\u6b63\u5728\u8bf7\u6c42\u670d\u52a1\u7aef\u6269\u5bb9\u3002\u5730\u5740\u767b\u8bb0\u3001\u975e\u6295\u7968\u526f\u672c\u8ffd\u5e73\u3001\u8054\u5408\u914d\u7f6e\u548c\u6700\u7ec8\u914d\u7f6e\u987b\u7531\u670d\u52a1\u7aef\u9010\u6b65\u9a8c\u8bc1\uff1b\u91cd\u590d\u8bf7\u6c42\u4f1a\u6838\u9a8c\u5e76\u7eed\u505a\u539f\u6301\u4e45\u610f\u56fe\uff1bpeers \u53ea\u7528\u4e8e\u53d1\u73b0\u5730\u5740\u3002\\n\u9519\u8bef\uff1a\u8282\u70b9\u5df2\u52a0\u5165\uff0c\u4f46\u8bbe\u7f6e\u663e\u793a\u540d\u7684\u7ed3\u679c\u672a\u77e5\u6216\u672a\u5b8c\u6210\uff1b\u68c0\u67e5\u5404\u8282\u70b9 node_map.display_name \u540e\u7528\u76f8\u540c add-node \u53c2\u6570\u7eed\u505a\u3002\u7ed3\u679c\u672a\u77e5\uff1a\u8fdc\u7a0b\u64cd\u4f5c\u53ef\u80fd\u5df2\u63d0\u4ea4\uff1b\u67e5\u8be2\u64cd\u4f5c\u9636\u6bb5\u8bb0\u5f55\u548c\u5404\u8282\u70b9\u5b9e\u9645\u72b6\u6001\uff0c\u4f7f\u7528\u76f8\u540c\u53c2\u6570\u7eed\u505a\u3002\\n\u6570\u636e\u5e93\u8be6\u60c5\uff1aERROR:  node display-name proposal outcome is unknown\\nDETAIL:  intent key=node-name:47:edge47; no committed index was returned\\nHINT:  Inspect the durable control log and control_proposal_intent. Repeating this request will not append another proposal until its index is reconciled.\\nCONTEXT:  PL/pgSQL function shardpg.set_node_name(text,integer,text) line 85 at RAISE\\n')"
+}

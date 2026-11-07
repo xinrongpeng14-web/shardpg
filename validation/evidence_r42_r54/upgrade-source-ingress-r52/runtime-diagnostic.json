@@ -1,0 +1,96 @@
+{
+  "2": {
+    "now": 847019679087172,
+    "groups": [
+      {
+        "gid": 0,
+        "pins": 0,
+        "epoch": 4,
+        "state": 2,
+        "member": 1,
+        "closing": 0,
+        "healthy": 1,
+        "admitted": 0,
+        "deadline": 847019515845541,
+        "no_shard": 0,
+        "replayed": 4,
+        "restored": 1
+      },
+      {
+        "gid": 102010,
+        "pins": 3,
+        "epoch": 3,
+        "state": 2,
+        "member": 1,
+        "closing": 0,
+        "healthy": 1,
+        "admitted": 1,
+        "deadline": 847019147867069,
+        "no_shard": 0,
+        "replayed": 3,
+        "restored": 1
+      },
+      {
+        "gid": 102012,
+        "pins": 3,
+        "epoch": 3,
+        "state": 2,
+        "member": 1,
+        "closing": 0,
+        "healthy": 1,
+        "admitted": 1,
+        "deadline": 847019160683165,
+        "no_shard": 0,
+        "replayed": 3,
+        "restored": 1
+      }
+    ]
+  },
+  "3": {
+    "now": 847019679879904,
+    "groups": [
+      {
+        "gid": 0,
+        "pins": 0,
+        "epoch": 4,
+        "state": 0,
+        "member": 1,
+        "closing": 0,
+        "healthy": 1,
+        "admitted": 0,
+        "deadline": 847019683145464,
+        "no_shard": 0,
+        "replayed": 4,
+        "restored": 1
+      },
+      {
+        "gid": 102011,
+        "pins": 1,
+        "epoch": 1,
+        "state": 0,
+        "member": 1,
+        "closing": 0,
+        "healthy": 1,
+        "admitted": 1,
+        "deadline": 847019158016623,
+        "no_shard": 0,
+        "replayed": 1,
+        "restored": 1
+      },
+      {
+        "gid": 102013,
+        "pins": 1,
+        "epoch": 1,
+        "state": 0,
+        "member": 1,
+        "closing": 0,
+        "healthy": 1,
+        "admitted": 1,
+        "deadline": 847019158289625,
+        "no_shard": 0,
+        "replayed": 1,
+        "restored": 1
+      }
+    ]
+  }
+}

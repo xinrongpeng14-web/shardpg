@@ -1,0 +1,19 @@
+{
+  "scope": "Pause only this task's r201 pipeline and r200 verifier to install diagnosed metadata-touch fix. No business write has been started by this pipeline.",
+  "scripts": [
+    {
+      "script": "continue_r201",
+      "pids": [
+        1006480
+      ]
+    },
+    {
+      "script": "upgrade_recovery_r200",
+      "pids": [
+        1006924
+      ]
+    }
+  ],
+  "at": 1793828754.5258644,
+  "original_histories_retained": true
+}

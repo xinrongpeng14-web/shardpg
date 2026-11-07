@@ -1,0 +1,22 @@
+{
+  "scope": "Preserve actual second-group FINAL and normal promotion/route-recovery observations. Normal closure is still running; these are observations, not fault acceptance.",
+  "directories": [
+    "second-move-recovery-r401",
+    "second-move-observe-r400"
+  ],
+  "redacted": [],
+  "files": {
+    "second-move-observe-r400/result.json": {
+      "bytes": 2678,
+      "sha256": "55930dc94bda043313558be3247441f525b94e0f675f15afaacf9fb9c2a9d89d"
+    },
+    "second-move-recovery-r401/node47.log": {
+      "bytes": 60000,
+      "sha256": "ec11ffde702827b6606b42307d3bbbc7df5859ad9b0cd4fec32468d4e71486bc"
+    },
+    "second-move-recovery-r401/result.json": {
+      "bytes": 362,
+      "sha256": "4fb0fd39d5d4ade752bc80018b78d275bcd8822a9be62dfa9c9b2ce38ae2b692"
+    }
+  }
+}

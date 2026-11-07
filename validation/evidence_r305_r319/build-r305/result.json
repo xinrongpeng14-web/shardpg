@@ -1,0 +1,57 @@
+{
+  "scope": "Build coherent replay baseline/checkpoint/mapping observation, used by both\noriginal and learner admission. Replay and journal locks are not nested.\nNo install or running library changes.\n",
+  "steps": [
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_log_image_history_order.py"
+      ],
+      "code": 0,
+      "seconds": 3.704841025173664
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_log_image_postbaseline.py"
+      ],
+      "code": 0,
+      "seconds": 3.2317786840721965
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-raft-src-r264-verified-resume",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 202.246506806463
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-partdist-src-r264-verified-resume",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 4.748556247912347
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c"
+    ],
+    "pg-partdist-src": [
+      "Makefile",
+      "src/replay/replay_worker.c",
+      "sql/replay_recovery_catalog.sql",
+      "sql/pg_partdist--1.0.sql"
+    ]
+  },
+  "passed": true
+}

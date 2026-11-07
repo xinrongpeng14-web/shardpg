@@ -1,0 +1,28 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r111-batch-lookup",
+      "code": 0,
+      "seconds": 51.28825898002833
+    },
+    {
+      "label": "pg-partdist-src-r111-batch-lookup",
+      "code": 0,
+      "seconds": 0.15111034270375967
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c",
+      "test/test_proposal_completion.py",
+      "test/test_ingress_batch_retry.py"
+    ],
+    "pg-partdist-src": [
+      "sql/node_admission.sql",
+      "sql/pg_partdist--1.0.sql",
+      "sql/node_metadata_sync.sql"
+    ]
+  },
+  "passed": true
+}

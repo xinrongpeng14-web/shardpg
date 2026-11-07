@@ -1,0 +1,119 @@
+{
+  "3": [
+    [
+      102011,
+      26215,
+      26215,
+      null,
+      {
+        "state": "missing",
+        "baseline_durable": false,
+        "checkpoint_durable": null
+      },
+      false,
+      "2026-11-03 20:20:34.951129+00|\u590d\u5236\u6302\u94a9\u5931\u8d25\uff1a\u672c\u4e8b\u52a1\u5df2\u4e2d\u6b62\uff0c\u4f46 leader \u4fa7\u7684\u7269\u7406\u622a\u65ad\u4e0d\u968f\u56de\u6eda\u64a4\u9500\uff0c\u526f\u672c\u53ef\u80fd\u5df2\u5206\u53c9\uff08\u00a713 \u7ea6\u675f 13\uff09"
+    ],
+    [
+      102012,
+      26300,
+      26300,
+      {
+        "armed": true,
+        "shard": "26300",
+        "state": "idle",
+        "target": 230,
+        "applied": 230,
+        "durable": 230,
+        "max_orig": "0/11012548",
+        "claimed_by": 565908
+      },
+      {
+        "state": "complete",
+        "end_plsn": 39,
+        "base_plsn": 36,
+        "baseline_durable": true,
+        "checkpoint_durable": 230,
+        "completed_durable_plsn": 39
+      },
+      false,
+      "2026-11-03 17:40:32.36068+00|\u590d\u5236\u6302\u94a9\u5931\u8d25\uff1a\u672c\u4e8b\u52a1\u5df2\u4e2d\u6b62\uff0c\u4f46 leader \u4fa7\u7684\u7269\u7406\u622a\u65ad\u4e0d\u968f\u56de\u6eda\u64a4\u9500\uff0c\u526f\u672c\u53ef\u80fd\u5df2\u5206\u53c9\uff08\u00a713 \u7ea6\u675f 13\uff09"
+    ],
+    [
+      102013,
+      26233,
+      26233,
+      {
+        "armed": true,
+        "shard": "26233",
+        "state": "idle",
+        "target": 0,
+        "applied": 0,
+        "durable": 367,
+        "max_orig": "0/F364DB0",
+        "claimed_by": 565908
+      },
+      {
+        "state": "complete",
+        "end_plsn": 347,
+        "base_plsn": 310,
+        "baseline_durable": true,
+        "checkpoint_durable": 367,
+        "completed_durable_plsn": 347
+      },
+      false,
+      "2026-11-03 21:16:50.390646+00|\u590d\u5236\u6302\u94a9\u5931\u8d25\uff1a\u672c\u4e8b\u52a1\u5df2\u4e2d\u6b62\uff0c\u4f46 leader \u4fa7\u7684\u7269\u7406\u622a\u65ad\u4e0d\u968f\u56de\u6eda\u64a4\u9500\uff0c\u526f\u672c\u53ef\u80fd\u5df2\u5206\u53c9\uff08\u00a713 \u7ea6\u675f 13\uff09"
+    ]
+  ],
+  "49": [
+    [
+      102012,
+      18138,
+      18138,
+      {
+        "armed": true,
+        "shard": "18138",
+        "state": "idle",
+        "target": 229,
+        "applied": 229,
+        "durable": 229,
+        "max_orig": "0/100244F0",
+        "claimed_by": 565879
+      },
+      {
+        "state": "complete",
+        "end_plsn": 136,
+        "base_plsn": 99,
+        "baseline_durable": true,
+        "checkpoint_durable": 229,
+        "completed_durable_plsn": 136
+      },
+      false,
+      "2026-11-03 18:45:31.63427+00|\u590d\u5236\u6302\u94a9\u5931\u8d25\uff1a\u672c\u4e8b\u52a1\u5df2\u4e2d\u6b62\uff0c\u4f46 leader \u4fa7\u7684\u7269\u7406\u622a\u65ad\u4e0d\u968f\u56de\u6eda\u64a4\u9500\uff0c\u526f\u672c\u53ef\u80fd\u5df2\u5206\u53c9\uff08\u00a713 \u7ea6\u675f 13\uff09"
+    ],
+    [
+      102013,
+      18187,
+      18187,
+      {
+        "armed": true,
+        "shard": "18187",
+        "state": "idle",
+        "target": 368,
+        "applied": 368,
+        "durable": 368,
+        "max_orig": "0/10244C98",
+        "claimed_by": 565879
+      },
+      {
+        "state": "complete",
+        "end_plsn": 63,
+        "base_plsn": 60,
+        "baseline_durable": true,
+        "checkpoint_durable": 368,
+        "completed_durable_plsn": 63
+      },
+      false,
+      "2026-11-03 20:22:23.638823+00|\u590d\u5236\u6302\u94a9\u5931\u8d25\uff1a\u672c\u4e8b\u52a1\u5df2\u4e2d\u6b62\uff0c\u4f46 leader \u4fa7\u7684\u7269\u7406\u622a\u65ad\u4e0d\u968f\u56de\u6eda\u64a4\u9500\uff0c\u526f\u672c\u53ef\u80fd\u5df2\u5206\u53c9\uff08\u00a713 \u7ea6\u675f 13\uff09"
+    ]
+  ]
+}

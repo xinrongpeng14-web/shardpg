@@ -1,0 +1,188 @@
+{
+  "3": {
+    "SELECT partdist.pg_raft_membership_status(102013)": [
+      [
+        {
+          "role": "leader",
+          "phase": "stable",
+          "source": "durable_config_journal",
+          "group_id": 102013,
+          "learners": [],
+          "generation": 102014,
+          "local_node": 3,
+          "config_term": 42,
+          "leader_node": 3,
+          "local_voter": true,
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "config_index": 106,
+          "current_term": 53,
+          "last_applied": 361,
+          "last_log_index": 361,
+          "committed_voters": [
+            3,
+            49
+          ],
+          "effective_learners": [],
+          "committed_new_voters": [],
+          "effective_new_voters": [],
+          "effective_old_voters": [
+            3,
+            49
+          ],
+          "journal_commit_index": 361,
+          "target_progress_available": false,
+          "configuration_snapshot_kind": "retained_prefix_checkpoint",
+          "configuration_snapshot_term": 42,
+          "membership_change_supported": false,
+          "configuration_snapshot_index": 106
+        }
+      ]
+    ],
+    "SELECT * FROM partdist.replay_status()": [
+      [
+        26300,
+        true,
+        "idle",
+        498402,
+        195,
+        195,
+        195,
+        "0/9022658"
+      ]
+    ],
+    "SELECT pid,application_name,wait_event_type,wait_event,left(query,300) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active'": [
+      [
+        498435,
+        "",
+        null,
+        null,
+        "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT NULL"
+      ],
+      [
+        500198,
+        "",
+        null,
+        null,
+        "SELECT partdist.pg_raft_catchup()"
+      ],
+      [
+        500222,
+        "shardpg_dtx_internal",
+        null,
+        null,
+        "SELECT partdist.dtx_refresh(102012)"
+      ],
+      [
+        500235,
+        "pg_raft_rpc",
+        null,
+        null,
+        "SELECT partdist.pg_raft_peer_hello_v2(decode($1,'hex'),$2::integer[],$3::integer,$4::integer,decode($5,'hex'),$6::text,decode($7,'hex'))"
+      ]
+    ],
+    "SELECT primary_node,primary_term FROM partdist.partition_map WHERE partition_id=102013": [
+      [
+        3,
+        53
+      ]
+    ]
+  },
+  "49": {
+    "SELECT partdist.pg_raft_membership_status(102013)": [
+      [
+        {
+          "role": "follower",
+          "phase": "stable",
+          "source": "durable_config_journal",
+          "group_id": 102013,
+          "learners": [],
+          "generation": 102014,
+          "local_node": 49,
+          "config_term": 42,
+          "leader_node": 3,
+          "local_voter": true,
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "config_index": 106,
+          "current_term": 53,
+          "last_applied": 361,
+          "last_log_index": 361,
+          "committed_voters": [
+            3,
+            49
+          ],
+          "effective_learners": [],
+          "committed_new_voters": [],
+          "effective_new_voters": [],
+          "effective_old_voters": [
+            3,
+            49
+          ],
+          "journal_commit_index": 361,
+          "target_progress_available": false,
+          "configuration_snapshot_kind": "retained_prefix_checkpoint",
+          "configuration_snapshot_term": 42,
+          "membership_change_supported": false,
+          "configuration_snapshot_index": 106
+        }
+      ]
+    ],
+    "SELECT * FROM partdist.replay_status()": [
+      [
+        18138,
+        true,
+        "idle",
+        498365,
+        0,
+        0,
+        194,
+        "0/84105B0"
+      ],
+      [
+        18187,
+        true,
+        "idle",
+        498365,
+        165,
+        165,
+        165,
+        "0/A0040C8"
+      ]
+    ],
+    "SELECT pid,application_name,wait_event_type,wait_event,left(query,300) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active'": [
+      [
+        500226,
+        "pg_raft_rpc",
+        "LWLock",
+        "pg_raft_durable_log",
+        "SELECT partdist.pg_raft_heartbeat_multi(1, '0 312 465 312 465')"
+      ],
+      [
+        499997,
+        "",
+        null,
+        null,
+        "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT NULL"
+      ],
+      [
+        499614,
+        "pg_raft_rpc",
+        null,
+        null,
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 49 258 49 258;102013 53 361 53 361')"
+      ],
+      [
+        500231,
+        "pg_raft_rpc",
+        "LWLock",
+        "pg_raft_durable_log",
+        "SELECT (partdist.pg_raft_membership_status(102013)->>'last_log_index')::bigint"
+      ]
+    ],
+    "SELECT primary_node,primary_term FROM partdist.partition_map WHERE partition_id=102013": [
+      [
+        3,
+        53
+      ]
+    ]
+  }
+}

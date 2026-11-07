@@ -1,0 +1,91 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "Archive r195 runtime recovery failure, original native branch bytes and bounded lock-wait diagnosis. No normal migration closure is claimed.",
+  "redacted": [],
+  "files": {
+    "upgrade-recovery-r195/failure-node1.log": {
+      "bytes": 180000,
+      "sha256": "6e2f5dca931a03ac9e77e0e29c561560fb213e2516d932ba84e844b884b1189f"
+    },
+    "upgrade-recovery-r195/failure-node2.log": {
+      "bytes": 180000,
+      "sha256": "3fa6a44915d092c23edceed162b9d1b5b949de89dd5a155966ae1e8adaa47530"
+    },
+    "upgrade-recovery-r195/failure-node3.log": {
+      "bytes": 180000,
+      "sha256": "9023528beec92ae04b0bbe3d68e5648285b35efd0e9936b589b08080038a73b1"
+    },
+    "upgrade-recovery-r195/failure-node47.log": {
+      "bytes": 180000,
+      "sha256": "c330e31ce7cf839bb8f8a38c95f873e99d81a7c244b4135b4397a842e8cdf3d4"
+    },
+    "upgrade-recovery-r195/failure-node51.log": {
+      "bytes": 180000,
+      "sha256": "bac77e3bfd665c3dfb2927709f9ee3ba7dd8d68fa97eeeef7fbba21a88686b40"
+    },
+    "upgrade-recovery-r195/install-pg-partdist-src.log": {
+      "bytes": 1630,
+      "sha256": "9b77856be46ce5e3f6e0838fd59ba44ee2cd791a2dff848cf8a00f7c494e4d0e"
+    },
+    "upgrade-recovery-r195/install-pg-raft-src.log": {
+      "bytes": 2286,
+      "sha256": "737a0553857ff258045d7b504a79a7a463c9d34a930699281b4ee56e1d777e79"
+    },
+    "upgrade-recovery-r195/result.json": {
+      "bytes": 2013291,
+      "sha256": "167df11e0f204c3b6073c38d50da662e84e5c5cc653e27fa4f621bffed664f5a"
+    },
+    "upgrade-recovery-r195/start-1.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "upgrade-recovery-r195/start-2.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "upgrade-recovery-r195/start-3.log": {
+      "bytes": 54,
+      "sha256": "55cbef0d0d6fa340b7c897beeb2d1f44d9d9da284c9db7ffbadbd3c18661762c"
+    },
+    "upgrade-recovery-r195/start-47.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "upgrade-recovery-r195/start-51.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "continue-r196-r2/build_r195.log": {
+      "bytes": 363,
+      "sha256": "c3c3556db89c9c31945f75fe23eb69d648703ea31d4226ab870df3677e1f71b3"
+    },
+    "continue-r196-r2/result.json": {
+      "bytes": 792,
+      "sha256": "4ee4f0ed4f32b0101cb95b460439e058cbf2a4a093aeb406ae211a614d6e69ba"
+    },
+    "continue-r196-r2/upgrade_recovery_r195.log": {
+      "bytes": 371,
+      "sha256": "48f814ff078b4c13d95f5b4b06b9d6221a1351c5aefcedca1def60c3e4b53bbf"
+    },
+    "diagnose-runtime-r197/result.json": {
+      "bytes": 6274,
+      "sha256": "175e49a7e8c21242dcd4fd0aadecacedd94ab9230d6275fa1f8f98f279c9abf5"
+    },
+    "readonly-journal-r198/result.json": {
+      "bytes": 57997,
+      "sha256": "2267acd58a14ed5be9d9ce67776b389d3e82ffae0c532791209a8ed94b1f8e36"
+    },
+    "waits-r199/node3.jsonl": {
+      "bytes": 6608,
+      "sha256": "1c0e4bcc82864b70f55769a0b852adedc12d627a6f677644322bf224c8f8bfd7"
+    },
+    "waits-r199/node47.jsonl": {
+      "bytes": 8240,
+      "sha256": "7c428c7b03a6c08cafe0c56d64f15cf64014076995f1846aa6fae73f72167052"
+    },
+    "waits-r199/node51.jsonl": {
+      "bytes": 8778,
+      "sha256": "1b809570b456ff21beb19d1312631a739d422a0772f63d8aeb1e1426f5dc0aa4"
+    }
+  }
+}

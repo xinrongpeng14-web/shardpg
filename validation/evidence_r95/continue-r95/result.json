@@ -1,0 +1,34 @@
+{
+  "scope": "Finish the existing r94 attempt, then build/test only the marked fixture.",
+  "stages": [
+    {
+      "stage": "quiesce_r95",
+      "start": 1793733206.3714054,
+      "code": 0,
+      "seconds": 14.845173597335815
+    },
+    {
+      "stage": "build_r95",
+      "start": 1793733221.2229111,
+      "code": 0,
+      "seconds": 43.54273819923401
+    },
+    {
+      "stage": "upgrade_original_recovery_r95",
+      "start": 1793733264.7662358,
+      "code": 0,
+      "seconds": 208.6660487651825
+    },
+    {
+      "stage": "original_replica_recovery_r95",
+      "start": 1793733473.4340243,
+      "code": -2,
+      "seconds": 790.9966297149658
+    }
+  ],
+  "previous_outcome": {
+    "passed": null,
+    "error": "AssertionError('stage did not converge: SELECT partdist.pg_raft_group_prepare_original_baseline(102013,3,%s::uuid)')"
+  },
+  "error": "AssertionError('original_replica_recovery_r95')"
+}

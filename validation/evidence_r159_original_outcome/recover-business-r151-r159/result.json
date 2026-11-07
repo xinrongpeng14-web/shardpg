@@ -1,0 +1,50 @@
+{
+  "scope": "Capture original VACU 102401 after COMMIT returned outcome unknown.\nRead original state and decisions; do not reinsert, commit/abort prepared,\nreset cursors, clear warnings, or change membership to obtain a result.\n",
+  "driver_pid": 887272,
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,102401)",
+      "args": [],
+      "at": 1793805012.519786,
+      "result": [
+        [
+          1,
+          3100003
+        ]
+      ],
+      "seconds": 1.73028564453125
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,102401)",
+      "args": [],
+      "at": 1793805014.2516584,
+      "result": [
+        [
+          1,
+          3100003
+        ]
+      ],
+      "seconds": 2.245999813079834
+    },
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1510001,
+          1510003
+        ]
+      ],
+      "at": 1793805016.4992871,
+      "error": {
+        "code": "08006",
+        "message": "DTX control request failed",
+        "detail": "ERROR:  DTX control request failed\nDETAIL:  ERROR:  COMMIT decision must precede its timestamp with the original coordinator and participants\nCONTEXT:  PL/pgSQL function dtx_record_commit(bigint,bigint,bigint[],bigint) line 10 at RAISE\n\nCONTEXT:  PL/pgSQL function dtx_complete_commit(bigint) line 12 at RETURN\nPL/pgSQL function dtx_coordinate(bigint) line 32 at RETURN\n"
+      },
+      "seconds": 44.80217695236206
+    }
+  ],
+  "nodes": {}
+}

@@ -1,0 +1,379 @@
+{
+  "scope": "Product learner preparation of a nonempty business shard, exact retry and controlled target restart. Input transaction had a lost COMMIT response; its durable COMMIT and data were independently resolved before this test. No cleanup claim.",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT to_jsonb(i) FROM partdist.replica_move_intent i WHERE operation_key='move:4:0:49:51' AND group_id=102013",
+      "args": [],
+      "at": 1793751877.2281024,
+      "result": [
+        [
+          {
+            "group_id": 102013,
+            "created_at": "2026-11-04T00:04:26.435756+00:00",
+            "invitation": "72ba70df-7ab8-4a56-93ec-1a15096167f0",
+            "operation_key": "move:4:0:49:51",
+            "source_leader": 3,
+            "source_identity": {
+              "port": 18734,
+              "state": "active",
+              "node_id": 3,
+              "hostname": "127.0.0.1",
+              "last_term": 123,
+              "last_index": 145,
+              "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "system_identifier": "7703647113010010516",
+              "ledger_commit_index": 145
+            },
+            "target_identity": {
+              "port": 18751,
+              "state": "active",
+              "node_id": 51,
+              "hostname": "127.0.0.1",
+              "last_term": 37,
+              "last_index": 69,
+              "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "system_identifier": "7703775174982876909",
+              "ledger_commit_index": 145
+            }
+          }
+        ]
+      ],
+      "seconds": 0.9365839958190918
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(i) FROM partdist.shard_identity i ORDER BY global_shard_id",
+      "args": [],
+      "at": 1793751878.19899,
+      "result": [
+        [
+          {
+            "local_oid": "18496",
+            "relfilenode": "18496",
+            "local_relname": "r29_witness_probe_102013",
+            "logical_relid": "18363",
+            "registered_at": "2026-11-04T00:06:00.240374+00:00",
+            "global_shard_id": 102013
+          }
+        ]
+      ],
+      "seconds": 0.7890543937683105
+    },
+    {
+      "node": 1,
+      "sql": "SELECT primary_node FROM partdist.partition_map WHERE partition_id=102013",
+      "args": [],
+      "at": 1793751879.0088177,
+      "result": [
+        [
+          3
+        ]
+      ],
+      "seconds": 0.40604448318481445
+    },
+    {
+      "node": 3,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe_102013 WHERE id=%s",
+      "args": [
+        1160001
+      ],
+      "at": 1793751879.4667192,
+      "result": [
+        [
+          1160001,
+          256,
+          "574dad855b32bfa22524df8afdc57097"
+        ]
+      ],
+      "seconds": 2.2798452377319336
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.prepare_replica_move(%s,%s,%s,%s,%s)",
+      "args": [
+        "102013",
+        "127.0.0.1",
+        18749,
+        "127.0.0.1",
+        18751
+      ],
+      "at": 1793751881.9041805,
+      "error": {
+        "code": "55000",
+        "message": "replica preparation verify is pending or its outcome is unknown",
+        "detail": "{\"hint\": \"\", \"node\": 3, \"detail\": \"\", \"message\": \"127.0.0.1:18734 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: data learner is not ready\", \"SQLSTATE\": \"P0001\", \"group_id\": 102013, \"operation\": \"move:4:0:49:51\", \"invitation\": \"72ba70df-7ab8-4a56-93ec-1a15096167f0\"}",
+        "hint": "Retain source and target. Restore connectivity or the diagnosed prerequisite, then repeat the same move endpoints. Do not initialize a new copy or delete data after a timeout."
+      },
+      "seconds": 328.9951419830322
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.prepare_replica_move(%s,%s,%s,%s,%s)",
+      "args": [
+        "102013",
+        "127.0.0.1",
+        18749,
+        "127.0.0.1",
+        18751
+      ],
+      "at": 1793752215.9343534,
+      "error": {
+        "code": "55000",
+        "message": "replica preparation verify is pending or its outcome is unknown",
+        "detail": "{\"hint\": \"\", \"node\": 3, \"detail\": \"\", \"message\": \"127.0.0.1:18734 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: data learner is not ready\", \"SQLSTATE\": \"P0001\", \"group_id\": 102013, \"operation\": \"move:4:0:49:51\", \"invitation\": \"72ba70df-7ab8-4a56-93ec-1a15096167f0\"}",
+        "hint": "Retain source and target. Restore connectivity or the diagnosed prerequisite, then repeat the same move endpoints. Do not initialize a new copy or delete data after a timeout."
+      },
+      "seconds": 32.206119537353516
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.prepare_replica_move(%s,%s,%s,%s,%s)",
+      "args": [
+        "102013",
+        "127.0.0.1",
+        18749,
+        "127.0.0.1",
+        18751
+      ],
+      "at": 1793752253.2243884,
+      "error": {
+        "code": "55000",
+        "message": "replica preparation verify is pending or its outcome is unknown",
+        "detail": "{\"hint\": \"\", \"node\": 3, \"detail\": \"\", \"message\": \"127.0.0.1:18734 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: data learner is not ready\", \"SQLSTATE\": \"P0001\", \"group_id\": 102013, \"operation\": \"move:4:0:49:51\", \"invitation\": \"72ba70df-7ab8-4a56-93ec-1a15096167f0\"}",
+        "hint": "Retain source and target. Restore connectivity or the diagnosed prerequisite, then repeat the same move endpoints. Do not initialize a new copy or delete data after a timeout."
+      },
+      "seconds": 27.22532296180725
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.prepare_replica_move(%s,%s,%s,%s,%s)",
+      "args": [
+        "102013",
+        "127.0.0.1",
+        18749,
+        "127.0.0.1",
+        18751
+      ],
+      "at": 1793752285.5081623,
+      "error": {
+        "code": "55000",
+        "message": "replica preparation verify is pending or its outcome is unknown",
+        "detail": "{\"hint\": \"\", \"node\": 3, \"detail\": \"\", \"message\": \"127.0.0.1:18734 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: data learner is not ready\", \"SQLSTATE\": \"P0001\", \"group_id\": 102013, \"operation\": \"move:4:0:49:51\", \"invitation\": \"72ba70df-7ab8-4a56-93ec-1a15096167f0\"}",
+        "hint": "Retain source and target. Restore connectivity or the diagnosed prerequisite, then repeat the same move endpoints. Do not initialize a new copy or delete data after a timeout."
+      },
+      "seconds": 58.960094928741455
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.prepare_replica_move(%s,%s,%s,%s,%s)",
+      "args": [
+        "102013",
+        "127.0.0.1",
+        18749,
+        "127.0.0.1",
+        18751
+      ],
+      "at": 1793752349.6685324,
+      "error": {
+        "code": "55000",
+        "message": "restart evidence result is unknown",
+        "detail": "record: 127.0.0.1:18732 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  target physical recovery checks are incomplete; exact readback: no matching committed observation",
+        "hint": "Preserve the source and target. Retry with the same operation key, group and phase after checking the coordinator evidence row."
+      },
+      "seconds": 69.53739476203918
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.prepare_replica_move(%s,%s,%s,%s,%s)",
+      "args": [
+        "102013",
+        "127.0.0.1",
+        18749,
+        "127.0.0.1",
+        18751
+      ],
+      "at": 1793752424.4587069,
+      "error": {
+        "code": "55000",
+        "message": "replica preparation verify is pending or its outcome is unknown",
+        "detail": "{\"hint\": \"\", \"node\": 3, \"detail\": \"\", \"message\": \"127.0.0.1:18734 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: data learner is not ready\", \"SQLSTATE\": \"P0001\", \"group_id\": 102013, \"operation\": \"move:4:0:49:51\", \"invitation\": \"72ba70df-7ab8-4a56-93ec-1a15096167f0\"}",
+        "hint": "Retain source and target. Restore connectivity or the diagnosed prerequisite, then repeat the same move endpoints. Do not initialize a new copy or delete data after a timeout."
+      },
+      "seconds": 39.448320388793945
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.prepare_replica_move(%s,%s,%s,%s,%s)",
+      "args": [
+        "102013",
+        "127.0.0.1",
+        18749,
+        "127.0.0.1",
+        18751
+      ],
+      "at": 1793752469.4392638,
+      "error": {
+        "code": "55000",
+        "message": "replica preparation verify is pending or its outcome is unknown",
+        "detail": "{\"hint\": \"\", \"node\": 3, \"detail\": \"\", \"message\": \"127.0.0.1:18734 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: data learner is not ready\", \"SQLSTATE\": \"P0001\", \"group_id\": 102013, \"operation\": \"move:4:0:49:51\", \"invitation\": \"72ba70df-7ab8-4a56-93ec-1a15096167f0\"}",
+        "hint": "Retain source and target. Restore connectivity or the diagnosed prerequisite, then repeat the same move endpoints. Do not initialize a new copy or delete data after a timeout."
+      },
+      "seconds": 31.024598598480225
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.prepare_replica_move(%s,%s,%s,%s,%s)",
+      "args": [
+        "102013",
+        "127.0.0.1",
+        18749,
+        "127.0.0.1",
+        18751
+      ],
+      "at": 1793752505.4771433,
+      "error": {
+        "code": "55000",
+        "message": "restart evidence result is unknown",
+        "detail": "record: 127.0.0.1:18732 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  target physical recovery checks are incomplete; exact readback: no matching committed observation",
+        "hint": "Preserve the source and target. Retry with the same operation key, group and phase after checking the coordinator evidence row."
+      },
+      "seconds": 62.75162315368652
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.prepare_replica_move(%s,%s,%s,%s,%s)",
+      "args": [
+        "102013",
+        "127.0.0.1",
+        18749,
+        "127.0.0.1",
+        18751
+      ],
+      "at": 1793752573.4213917,
+      "error": {
+        "code": "55000",
+        "message": "restart evidence result is unknown",
+        "detail": "record: 127.0.0.1:18732 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  target physical recovery checks are incomplete; exact readback: no matching committed observation",
+        "hint": "Preserve the source and target. Retry with the same operation key, group and phase after checking the coordinator evidence row."
+      },
+      "seconds": 51.078465938568115
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.prepare_replica_move(%s,%s,%s,%s,%s)",
+      "args": [
+        "102013",
+        "127.0.0.1",
+        18749,
+        "127.0.0.1",
+        18751
+      ],
+      "at": 1793752629.506343,
+      "error": {
+        "code": "55000",
+        "message": "restart evidence result is unknown",
+        "detail": "record: 127.0.0.1:18732 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  target physical recovery checks are incomplete; exact readback: no matching committed observation",
+        "hint": "Preserve the source and target. Retry with the same operation key, group and phase after checking the coordinator evidence row."
+      },
+      "seconds": 53.932615995407104
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.prepare_replica_move(%s,%s,%s,%s,%s)",
+      "args": [
+        "102013",
+        "127.0.0.1",
+        18749,
+        "127.0.0.1",
+        18751
+      ],
+      "at": 1793752688.4529126,
+      "error": {
+        "code": "55000",
+        "message": "restart evidence result is unknown",
+        "detail": "record: 127.0.0.1:18732 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  target physical recovery checks are incomplete; exact readback: no matching committed observation",
+        "hint": "Preserve the source and target. Retry with the same operation key, group and phase after checking the coordinator evidence row."
+      },
+      "seconds": 65.46705627441406
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.prepare_replica_move(%s,%s,%s,%s,%s)",
+      "args": [
+        "102013",
+        "127.0.0.1",
+        18749,
+        "127.0.0.1",
+        18751
+      ],
+      "at": 1793752759.0075269,
+      "error": {
+        "code": "55000",
+        "message": "restart evidence result is unknown",
+        "detail": "record: 127.0.0.1:18732 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  target physical recovery checks are incomplete; exact readback: no matching committed observation",
+        "hint": "Preserve the source and target. Retry with the same operation key, group and phase after checking the coordinator evidence row."
+      },
+      "seconds": 70.98398232460022
+    }
+  ],
+  "restarts": [],
+  "original_intent": {
+    "group_id": 102013,
+    "created_at": "2026-11-04T00:04:26.435756+00:00",
+    "invitation": "72ba70df-7ab8-4a56-93ec-1a15096167f0",
+    "operation_key": "move:4:0:49:51",
+    "source_leader": 3,
+    "source_identity": {
+      "port": 18734,
+      "state": "active",
+      "node_id": 3,
+      "hostname": "127.0.0.1",
+      "last_term": 123,
+      "last_index": 145,
+      "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "system_identifier": "7703647113010010516",
+      "ledger_commit_index": 145
+    },
+    "target_identity": {
+      "port": 18751,
+      "state": "active",
+      "node_id": 51,
+      "hostname": "127.0.0.1",
+      "last_term": 37,
+      "last_index": 69,
+      "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "system_identifier": "7703775174982876909",
+      "ledger_commit_index": 145
+    }
+  },
+  "target_before": [
+    [
+      {
+        "local_oid": "18496",
+        "relfilenode": "18496",
+        "local_relname": "r29_witness_probe_102013",
+        "logical_relid": "18363",
+        "registered_at": "2026-11-04T00:06:00.240374+00:00",
+        "global_shard_id": 102013
+      }
+    ]
+  ],
+  "route": [
+    [
+      3
+    ]
+  ],
+  "business_before": [
+    [
+      1160001,
+      256,
+      "574dad855b32bfa22524df8afdc57097"
+    ]
+  ],
+  "error": "KeyboardInterrupt()"
+}

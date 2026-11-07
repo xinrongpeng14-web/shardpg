@@ -1,0 +1,1499 @@
+{
+  "node": 3,
+  "observations": [
+    {
+      "at": 1793834309.7620192,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834312.7728558,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834315.7828045,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834318.8031142,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834321.8093626,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834324.8168626,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834327.827216,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834330.9887412,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834334.0002081,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834337.0046759,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834340.0108795,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834343.0270689,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834346.0457962,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834349.0508687,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834352.0562053,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834355.235073,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834358.252085,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834361.3106503,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834364.316799,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834367.3298066,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834370.4792714,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834373.4922316,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834376.5139277,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834379.524923,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834382.5500598,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834385.7571604,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834388.7677805,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834391.7720852,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834394.799819,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834397.8170626,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834400.979038,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834404.0519369,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834407.0572526,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834410.0630438,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834413.0808089,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834416.497077,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834419.5078542,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834422.5359626,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834425.5707676,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834428.5838363,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834432.306507,
+      "connection_or_status": {
+        "code": "42883",
+        "message": "function partdist.pg_raft_group_service_ready(bigint) does not exist"
+      }
+    },
+    {
+      "at": 1793834442.560457,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834450.5160136,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834457.9854863,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834464.0571842,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834471.3036857,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834477.0764894,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834484.5404377,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834495.5815947,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834506.2565255,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834518.997578,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834529.5429087,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834537.974463,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834544.9845874,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834551.3227458,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834558.0857372,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834564.256975,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834571.971939,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834576.8103857,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          133,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834582.0585284,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834586.997467,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834591.5578825,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834595.3287365,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834598.9970489,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834602.82886,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834608.0715876,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834612.3439717,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834616.537823,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834622.5734472,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834631.2476068,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834636.794373,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834641.2755551,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834646.0573816,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834651.0087376,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834654.551529,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834659.2830024,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834664.3334453,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834669.782768,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834673.5254853,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834678.3278615,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834685.2617319,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834694.7943873,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834699.5408175,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834703.5187593,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834707.360084,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834711.897622,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834716.2178037,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834719.8494554,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834723.3254955,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834727.0714698,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834731.4704773,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834734.8594584,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834739.0654597,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834744.240336,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834749.027242,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834753.3034666,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834757.5589125,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834762.0364158,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834766.8078456,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834771.0652852,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834774.8135285,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834779.9810941,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834786.0266435,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834789.7824013,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834795.077649,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834799.999829,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834803.8311265,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834812.9944768,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834819.8042064,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834824.781077,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834828.9927158,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834832.7924614,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834836.9847355,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834841.2945716,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834845.5398908,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834850.0381873,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834856.2404177,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834862.0830863,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834870.0042224,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834874.580014,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834879.5536525,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834883.7605875,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          135,
+          false
+        ]
+      ]
+    }
+  ]
+}

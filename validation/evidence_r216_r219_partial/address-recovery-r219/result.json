@@ -1,0 +1,312 @@
+{
+  "scope": "Observe ordinary r217 address projection recovery and original registration cleanup, without repairing rows. Read only.",
+  "calls": [
+    {
+      "node": 47,
+      "sql": "SELECT to_jsonb(m) FROM partdist.node_map m ORDER BY node_id",
+      "at": 1793832157.494436,
+      "rows": [
+        [
+          {
+            "port": 18732,
+            "status": "active",
+            "node_id": 1,
+            "hostname": "127.0.0.1",
+            "display_name": null,
+            "last_heartbeat": "2026-11-02T19:09:53.422976+00:00"
+          }
+        ],
+        [
+          {
+            "port": 18733,
+            "status": "active",
+            "node_id": 2,
+            "hostname": "127.0.0.1",
+            "display_name": null,
+            "last_heartbeat": "2026-11-02T19:09:53.422976+00:00"
+          }
+        ],
+        [
+          {
+            "port": 18734,
+            "status": "active",
+            "node_id": 3,
+            "hostname": "127.0.0.1",
+            "display_name": null,
+            "last_heartbeat": "2026-11-04T16:17:37.26892+00:00"
+          }
+        ],
+        [
+          {
+            "port": 18747,
+            "status": "active",
+            "node_id": 47,
+            "hostname": "127.0.0.1",
+            "display_name": "edge47",
+            "last_heartbeat": "2026-11-04T17:42:20.749091+00:00"
+          }
+        ],
+        [
+          {
+            "port": 18751,
+            "status": "active",
+            "node_id": 51,
+            "hostname": "127.0.0.1",
+            "display_name": null,
+            "last_heartbeat": "2026-11-04T22:39:12.259906+00:00"
+          }
+        ]
+      ],
+      "seconds": 0.5861451625823975
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_registered_node_identity(51),partdist.pg_raft_registered_node_identity(57)",
+      "at": 1793832158.0811927,
+      "rows": [
+        [
+          {
+            "port": 18751,
+            "state": "active",
+            "node_id": 51,
+            "hostname": "127.0.0.1",
+            "last_term": 37,
+            "last_index": 69,
+            "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703775174982876909",
+            "ledger_commit_index": 775
+          },
+          {
+            "port": 18757,
+            "state": "retired",
+            "node_id": 57,
+            "hostname": "127.0.0.1",
+            "last_term": 354,
+            "last_index": 689,
+            "incarnation": "fea4aa25-dee0-4ea3-83d1-25b546cf4126",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703796048602213863",
+            "ledger_commit_index": 775
+          }
+        ]
+      ],
+      "seconds": 1.251349925994873
+    },
+    {
+      "node": 47,
+      "sql": "SELECT dtxid,coord_gsid,phase FROM partdist.dtx_coord_tx ORDER BY dtxid",
+      "at": 1793832159.3334198,
+      "rows": [],
+      "seconds": 0.014777421951293945
+    },
+    {
+      "node": 47,
+      "sql": "SELECT dtxid,coord_gsid,verdict,commit_ts,decided_plsn FROM partdist.dtx_outcome WHERE dtxid IN (122881,122882)",
+      "at": 1793832159.3489819,
+      "rows": [
+        [
+          122881,
+          102013,
+          2,
+          0,
+          1139
+        ],
+        [
+          122882,
+          102013,
+          2,
+          0,
+          1144
+        ]
+      ],
+      "seconds": 0.1340019702911377
+    },
+    {
+      "node": 47,
+      "sql": "SELECT pid,backend_type,state,wait_event_type,wait_event,pg_blocking_pids(pid),left(query,400) FROM pg_stat_activity WHERE state='active'",
+      "at": 1793832159.484127,
+      "rows": [
+        [
+          1022934,
+          "pg_partdist asynchronous commit",
+          "active",
+          null,
+          null,
+          [],
+          "SELECT partdist.dtx_dispatch()"
+        ],
+        [
+          1023607,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "SELECT partdist.reprovision_demoted(102013, 0)"
+        ],
+        [
+          1023622,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "SELECT partdist.pg_raft_catchup()"
+        ],
+        [
+          1023688,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "SELECT pid,backend_type,state,wait_event_type,wait_event,pg_blocking_pids(pid),left(query,400) FROM pg_stat_activity WHERE state='active'"
+        ]
+      ],
+      "seconds": 0.07824397087097168
+    },
+    {
+      "node": 1,
+      "sql": "SELECT to_jsonb(m) FROM partdist.node_map m ORDER BY node_id",
+      "at": 1793832160.229731,
+      "rows": [
+        [
+          {
+            "port": 18732,
+            "status": "active",
+            "node_id": 1,
+            "hostname": "127.0.0.1",
+            "display_name": null,
+            "last_heartbeat": "2026-11-02T18:45:29.557148+00:00"
+          }
+        ],
+        [
+          {
+            "port": 18733,
+            "status": "active",
+            "node_id": 2,
+            "hostname": "127.0.0.1",
+            "display_name": null,
+            "last_heartbeat": "2026-11-02T18:45:29.557148+00:00"
+          }
+        ],
+        [
+          {
+            "port": 18734,
+            "status": "active",
+            "node_id": 3,
+            "hostname": "127.0.0.1",
+            "display_name": null,
+            "last_heartbeat": "2026-11-03T10:54:58.185799+00:00"
+          }
+        ],
+        [
+          {
+            "port": 18747,
+            "status": "active",
+            "node_id": 47,
+            "hostname": "127.0.0.1",
+            "display_name": "edge47",
+            "last_heartbeat": "2026-11-04T17:42:10.981698+00:00"
+          }
+        ],
+        [
+          {
+            "port": 18751,
+            "status": "active",
+            "node_id": 51,
+            "hostname": "127.0.0.1",
+            "display_name": null,
+            "last_heartbeat": "2026-11-03T21:40:28.394778+00:00"
+          }
+        ]
+      ],
+      "seconds": 0.5331313610076904
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.pg_raft_registered_node_identity(51),partdist.pg_raft_registered_node_identity(57)",
+      "at": 1793832160.8311138,
+      "rows": [
+        [
+          {
+            "port": 18751,
+            "state": "active",
+            "node_id": 51,
+            "hostname": "127.0.0.1",
+            "last_term": 37,
+            "last_index": 69,
+            "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703775174982876909",
+            "ledger_commit_index": 775
+          },
+          {
+            "port": 18757,
+            "state": "retired",
+            "node_id": 57,
+            "hostname": "127.0.0.1",
+            "last_term": 354,
+            "last_index": 689,
+            "incarnation": "fea4aa25-dee0-4ea3-83d1-25b546cf4126",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703796048602213863",
+            "ledger_commit_index": 775
+          }
+        ]
+      ],
+      "seconds": 2.2145423889160156
+    },
+    {
+      "node": 1,
+      "sql": "SELECT dtxid,coord_gsid,phase FROM partdist.dtx_coord_tx ORDER BY dtxid",
+      "at": 1793832163.0469587,
+      "rows": [],
+      "seconds": 0.1992948055267334
+    },
+    {
+      "node": 1,
+      "sql": "SELECT dtxid,coord_gsid,verdict,commit_ts,decided_plsn FROM partdist.dtx_outcome WHERE dtxid IN (122881,122882)",
+      "at": 1793832163.2478206,
+      "rows": [],
+      "seconds": 0.07981085777282715
+    },
+    {
+      "node": 1,
+      "sql": "SELECT pid,backend_type,state,wait_event_type,wait_event,pg_blocking_pids(pid),left(query,400) FROM pg_stat_activity WHERE state='active'",
+      "at": 1793832163.5419042,
+      "rows": [
+        [
+          1022747,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "SELECT partdist.pg_raft_apply_committed()"
+        ],
+        [
+          1023422,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "SELECT partdist.pg_raft_catchup()"
+        ],
+        [
+          1023706,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "SELECT pid,backend_type,state,wait_event_type,wait_event,pg_blocking_pids(pid),left(query,400) FROM pg_stat_activity WHERE state='active'"
+        ]
+      ],
+      "seconds": 0.294567346572876
+    }
+  ],
+  "finished": true
+}

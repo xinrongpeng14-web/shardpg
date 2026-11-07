@@ -1,0 +1,7 @@
+{
+  "time": 1793729544.1326587,
+  "cpu.stat": "usage_usec 68287968123\nuser_usec 37301787746\nsystem_usec 30986180377\ncore_sched.force_idle_usec 0\nnr_periods 896518\nnr_throttled 26105\nthrottled_usec 2423397158\nnr_bursts 0\nburst_usec 0\n",
+  "memory.current": "1158184960\n",
+  "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n",
+  "pids.current": "1089\n"
+}

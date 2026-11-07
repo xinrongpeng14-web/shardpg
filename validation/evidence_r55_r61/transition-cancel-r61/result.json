@@ -1,0 +1,66 @@
+{
+  "scope": "Real PostgreSQL grant/cancel race; extracted production lock helper, isolated fixture sessions only.",
+  "cases": [
+    {
+      "version": "before",
+      "phase": "grant_then_cancel",
+      "error": {
+        "code": "57014",
+        "message": "canceling statement due to user request"
+      },
+      "held_after": 1,
+      "session_usable": true
+    },
+    {
+      "version": "before",
+      "phase": "cancel_while_queued",
+      "error": {
+        "code": "57014",
+        "message": "canceling statement due to user request"
+      },
+      "held_after": 0,
+      "session_usable": true
+    },
+    {
+      "version": "before",
+      "phase": "normal_reentrant",
+      "first": {
+        "ok": true
+      },
+      "outer_hold": 1,
+      "held_after": 0,
+      "session_usable": true
+    },
+    {
+      "version": "after",
+      "phase": "grant_then_cancel",
+      "error": {
+        "code": "57014",
+        "message": "canceling statement due to user request"
+      },
+      "held_after": 0,
+      "session_usable": true
+    },
+    {
+      "version": "after",
+      "phase": "cancel_while_queued",
+      "error": {
+        "code": "57014",
+        "message": "canceling statement due to user request"
+      },
+      "held_after": 0,
+      "session_usable": true
+    },
+    {
+      "version": "after",
+      "phase": "normal_reentrant",
+      "first": {
+        "ok": true
+      },
+      "outer_hold": 1,
+      "held_after": 0,
+      "session_usable": true
+    }
+  ],
+  "passed": true
+}

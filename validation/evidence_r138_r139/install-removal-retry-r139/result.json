@@ -1,0 +1,49 @@
+{
+  "scope": "Install fixed administrative observation on the one disposable cluster.\nNo binaries are replaced. No Raft membership, identity or progress is edited.\n",
+  "steps": [
+    {
+      "node": 1,
+      "at": 1793785247.2668536,
+      "installed": true,
+      "seconds": 2.9869601726531982
+    },
+    {
+      "node": 2,
+      "at": 1793785250.4941442,
+      "installed": true,
+      "seconds": 4.780892372131348
+    },
+    {
+      "node": 3,
+      "at": 1793785255.2872329,
+      "installed": true,
+      "seconds": 4.695800542831421
+    },
+    {
+      "node": 47,
+      "at": 1793785259.9844477,
+      "installed": true,
+      "seconds": 4.964659690856934
+    },
+    {
+      "node": 49,
+      "at": 1793785264.9498825,
+      "installed": true,
+      "seconds": 5.823906898498535
+    },
+    {
+      "node": 51,
+      "at": 1793785270.7744691,
+      "installed": true,
+      "seconds": 2.980459451675415
+    },
+    {
+      "node": 57,
+      "at": 1793785273.757563,
+      "installed": true,
+      "seconds": 2.505322217941284
+    }
+  ],
+  "sql_sha256": "5f39db880a78d0041b0debbf953b7dae84609dc905df7ef2272ec57690c3c4ff",
+  "passed": true
+}

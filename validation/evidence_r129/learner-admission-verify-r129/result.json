@@ -1,0 +1,191 @@
+{
+  "scope": "Resume the real failed STAGING admission without replacing its baseline.\nInject ERROR after receipt/hardstate and backend exit after hardstate/ACTIVE.\nAll calls use the original invitation. Backend exits and simulated errors\nare not power-loss tests; post-restart physical acceptance follows separately.\n",
+  "invitation": "3cc21a22-0526-497b-83e7-1a530e7d4ef3",
+  "calls": [
+    {
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(102012)",
+      "args": [],
+      "at": 1793769437.4265187,
+      "result": [
+        [
+          {
+            "state": "active",
+            "status": "present",
+            "node_id": 51,
+            "group_id": 102012,
+            "sequence": 4,
+            "request_id": "55404c56-3190-18dc-47b3-9d05fa300b08",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102013,
+            "local_incarnation": 1,
+            "system_identifier": "7703775174982876909",
+            "authorization_term": 87,
+            "authorization_index": 579,
+            "authorization_group_id": 102012
+          }
+        ]
+      ],
+      "seconds": 0.05499720573425293
+    },
+    {
+      "sql": "SELECT to_jsonb(i) FROM partdist.shard_identity i WHERE global_shard_id=102013",
+      "args": [],
+      "at": 1793769439.018981,
+      "result": [
+        [
+          {
+            "local_oid": "18496",
+            "relfilenode": "18496",
+            "local_relname": "r29_witness_probe_102013",
+            "logical_relid": "18363",
+            "registered_at": "2026-11-04T00:06:00.240374+00:00",
+            "global_shard_id": 102013
+          }
+        ]
+      ],
+      "seconds": 0.22654485702514648
+    },
+    {
+      "sql": "SELECT current_setting('pg_raft.test_learner_admission_fault')",
+      "args": [],
+      "at": 1793769440.7396986,
+      "result": [
+        [
+          "0"
+        ]
+      ],
+      "seconds": 0.26978611946105957
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_membership_status(102012)",
+      "args": [],
+      "at": 1793769442.5162792,
+      "result": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [
+              51
+            ],
+            "generation": 102013,
+            "local_node": 51,
+            "config_term": 87,
+            "leader_node": 49,
+            "local_voter": false,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 579,
+            "current_term": 88,
+            "last_applied": 734,
+            "last_log_index": 734,
+            "committed_voters": [
+              3,
+              49
+            ],
+            "effective_learners": [
+              51
+            ],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              49
+            ],
+            "journal_commit_index": 734,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 87,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 579
+          }
+        ]
+      ],
+      "seconds": 1.4858176708221436
+    }
+  ],
+  "prior_fault_evidence": "learner-admission-faults-r129",
+  "original_identity": {
+    "state": "staging",
+    "status": "present",
+    "node_id": 51,
+    "group_id": 102012,
+    "sequence": 3,
+    "request_id": "3cc21a22-0526-497b-83e7-1a530e7d4ef3",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "group_generation": 102013,
+    "local_incarnation": 1,
+    "system_identifier": "7703775174982876909",
+    "authorization_term": 87,
+    "authorization_index": 579,
+    "authorization_group_id": 102012
+  },
+  "original_files": {
+    "pg_raft_durable_log.102012": "ba258190e01e2856dcac0a7bea269b5e94681d6c0d5b3a3dc4eb0a51267f49f0",
+    "pg_raft_learner_baseline.102012": "4fd58653b388ee110782de1ced50f4fa1f7d54d756a637cb46f6df36d6222789",
+    "pg_raft_learner_stage.102012": "1ffce983c335e22bd3d472f5c27fd43422111cdbf3395be57e7c8cae2754aa83"
+  },
+  "existing_shard_identity": [
+    [
+      {
+        "local_oid": "18496",
+        "relfilenode": "18496",
+        "local_relname": "r29_witness_probe_102013",
+        "logical_relid": "18363",
+        "registered_at": "2026-11-04T00:06:00.240374+00:00",
+        "global_shard_id": 102013
+      }
+    ]
+  ],
+  "resumed_storage": {
+    "state": "previously_admitted_storage",
+    "group_id": 102012,
+    "local_oid": 18689,
+    "relfilenode": 18689,
+    "voting_granted": false,
+    "already_prepared": true,
+    "baseline_verified": false,
+    "admission_receipt_verified": true
+  },
+  "prior_retry_evidence": "learner-admission-faults-r129-resume",
+  "membership": {
+    "role": "follower",
+    "phase": "stable",
+    "source": "durable_config_journal",
+    "group_id": 102012,
+    "learners": [
+      51
+    ],
+    "generation": 102013,
+    "local_node": 51,
+    "config_term": 87,
+    "leader_node": 49,
+    "local_voter": false,
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "config_index": 579,
+    "current_term": 88,
+    "last_applied": 734,
+    "last_log_index": 734,
+    "committed_voters": [
+      3,
+      49
+    ],
+    "effective_learners": [
+      51
+    ],
+    "committed_new_voters": [],
+    "effective_new_voters": [],
+    "effective_old_voters": [
+      3,
+      49
+    ],
+    "journal_commit_index": 734,
+    "target_progress_available": false,
+    "configuration_snapshot_kind": "retained_prefix_checkpoint",
+    "configuration_snapshot_term": 87,
+    "membership_change_supported": false,
+    "configuration_snapshot_index": 579
+  },
+  "passed": true
+}

@@ -1,0 +1,279 @@
+{
+  "scope": "Read-only runtime waits and timing for the retained r195 recovery. No state repair or business request.",
+  "nodes": {
+    "3": {
+      "activity": {
+        "rows": [
+          [
+            1002442,
+            "",
+            "active",
+            null,
+            null,
+            "106.728899",
+            [],
+            "SELECT partdist.pg_raft_promote_prepare_ex(102013, 2000, false)"
+          ],
+          [
+            1004183,
+            "",
+            "active",
+            null,
+            null,
+            "7.781097",
+            [],
+            "SELECT partdist.pg_raft_catchup()"
+          ],
+          [
+            1004214,
+            "pg_raft_rpc",
+            "active",
+            null,
+            null,
+            "1.472829",
+            [],
+            "SELECT partdist.pg_raft_heartbeat_multi(51, '102012 120 1265 120 1265')"
+          ],
+          [
+            1003775,
+            "",
+            "active",
+            "LWLock",
+            "pg_raft_durable_log",
+            "0.232547",
+            [],
+            "SELECT partdist.pg_raft_apply_committed()"
+          ]
+        ],
+        "seconds": 0.25830769538879395
+      },
+      "prepared": {
+        "rows": [],
+        "seconds": 0.019037485122680664
+      },
+      "outcomes": {
+        "rows": [
+          [
+            122881,
+            2,
+            0,
+            1139,
+            [
+              102012,
+              102013
+            ]
+          ],
+          [
+            122882,
+            2,
+            0,
+            1144,
+            []
+          ]
+        ],
+        "seconds": 0.0034551620483398438
+      }
+    },
+    "47": {
+      "activity": {
+        "rows": [
+          [
+            1004171,
+            "shardpg_dtx_internal",
+            "active",
+            null,
+            null,
+            "10.759863",
+            [],
+            "SELECT partdist.dtx_finish_decision(122882,102013,2,0)"
+          ],
+          [
+            1004173,
+            "shardpg_dtx_internal",
+            "active",
+            "LWLock",
+            "pg_raft_durable_log",
+            "8.767856",
+            [],
+            "ROLLBACK PREPARED 'shardpg_fc_122882_102013_1'"
+          ],
+          [
+            1004186,
+            "shardpg_dtx_internal",
+            "active",
+            null,
+            null,
+            "7.499652",
+            [],
+            "SELECT partdist.dtx_finish_decision(122881,102013,2,0)"
+          ],
+          [
+            1004192,
+            "shardpg_dtx_internal",
+            "active",
+            null,
+            null,
+            "6.221095",
+            [],
+            "ROLLBACK PREPARED 'shardpg_fc_122881_102013_1'"
+          ],
+          [
+            1003647,
+            "",
+            "active",
+            "LWLock",
+            "pg_raft_durable_log",
+            "4.917431",
+            [],
+            "SELECT partdist.pg_raft_apply_committed()"
+          ],
+          [
+            1004190,
+            "pg_raft_rpc",
+            "active",
+            "LWLock",
+            "pg_raft_durable_log",
+            "4.668961",
+            [],
+            "SELECT partdist.pg_raft_heartbeat_multi(3, '102013 124 1416 124 1416')"
+          ],
+          [
+            1004222,
+            "",
+            "active",
+            null,
+            null,
+            "1.266804",
+            [],
+            "SELECT partdist.dtx_recover_prepared(30000)"
+          ],
+          [
+            1004230,
+            "",
+            "active",
+            null,
+            null,
+            "0.196076",
+            [],
+            "SELECT (j->>'cluster_uuid')||':'||(j->>'node_id')||':'||(j->>'system_identifier')||':'||(j->>'incarnation') FROM (SELECT partdist.pg_raft_node_identity_status() j) s WHERE j->>'state'='active'"
+          ]
+        ],
+        "seconds": 0.2916295528411865
+      },
+      "prepared": {
+        "rows": [
+          [
+            "shardpg_fc_122881_102013_1",
+            "128281",
+            "2026-11-04 20:55:08.294108+00:00"
+          ],
+          [
+            "shardpg_fc_122882_102013_1",
+            "128304",
+            "2026-11-04 20:56:16.277461+00:00"
+          ]
+        ],
+        "seconds": 0.19002485275268555
+      },
+      "outcomes": {
+        "rows": [
+          [
+            122881,
+            2,
+            0,
+            1139,
+            [
+              102012,
+              102013
+            ]
+          ],
+          [
+            122882,
+            2,
+            0,
+            1144,
+            []
+          ]
+        ],
+        "seconds": 0.004109859466552734
+      }
+    },
+    "51": {
+      "activity": {
+        "rows": [
+          [
+            1004182,
+            "",
+            "active",
+            null,
+            null,
+            "9.217384",
+            [],
+            "SELECT partdist.pg_raft_catchup()"
+          ],
+          [
+            1004223,
+            "pg_raft_rpc",
+            "active",
+            null,
+            null,
+            "1.790637",
+            [],
+            "SELECT partdist.pg_raft_heartbeat_multi(3, '102013 124 1413 122 1416')"
+          ],
+          [
+            1002610,
+            "",
+            "active",
+            null,
+            null,
+            "1.049676",
+            [],
+            "SELECT partdist.pg_raft_apply_committed()"
+          ],
+          [
+            1004025,
+            "pg_raft_rpc",
+            "active",
+            null,
+            null,
+            "0.539145",
+            [],
+            "SELECT partdist.pg_raft_heartbeat_multi(1, '0 375 821 375 821')"
+          ]
+        ],
+        "seconds": 0.45175671577453613
+      },
+      "prepared": {
+        "rows": [
+          [
+            "shardpg_fc_122881_102013_2",
+            "126554",
+            "2026-11-04 20:54:34.495686+00:00"
+          ],
+          [
+            "shardpg_fc_122882_102013_2",
+            "126567",
+            "2026-11-04 20:56:25.526724+00:00"
+          ]
+        ],
+        "seconds": 0.21353960037231445
+      },
+      "outcomes": {
+        "rows": [
+          [
+            122881,
+            2,
+            0,
+            1139,
+            [
+              102012,
+              102013
+            ]
+          ]
+        ],
+        "seconds": 0.003670215606689453
+      }
+    }
+  }
+}

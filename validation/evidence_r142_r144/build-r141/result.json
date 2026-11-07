@@ -1,0 +1,30 @@
+{
+  "scope": "Compile the next repair in separate directories; no installation or restart.",
+  "steps": [
+    {
+      "label": "delivery-result",
+      "code": 0,
+      "seconds": 3.0539367590099573
+    },
+    {
+      "label": "pg-raft-src-r141-native-recovery",
+      "code": 0,
+      "seconds": 321.1622473159805
+    },
+    {
+      "label": "pg-partdist-src-r141-native-recovery",
+      "code": 0,
+      "seconds": 25.067080383189023
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c"
+    ],
+    "pg-partdist-src": [
+      "src/dtx_pending.c",
+      "test/test_dtx_delivery_result.py"
+    ]
+  },
+  "passed": true
+}

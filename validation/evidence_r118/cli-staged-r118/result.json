@@ -1,0 +1,5 @@
+{
+  "scope": "CLI parsing and stage-result handling only; mocked service, not integration proof",
+  "code": 0,
+  "passed": true
+}

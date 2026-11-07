@@ -1,0 +1,128 @@
+{
+  "scope": "Offline private build for exact native-close verification and actual-role branch dispatch; no existing environment writes.",
+  "steps": [
+    {
+      "command": [
+        "python3",
+        "/source/pg-raft-src/test/test_dtx_refresh_boundary.py"
+      ],
+      "code": 0,
+      "seconds": 0.78484190069139
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_native_clog_sync.py"
+      ],
+      "code": 0,
+      "seconds": 0.3852529851719737
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_parwal_read_window.py"
+      ],
+      "code": 0,
+      "seconds": 0.3695609914138913
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_parwal_batch_verification.py"
+      ],
+      "code": 0,
+      "seconds": 0.3674906184896827
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-raft-src/test/test_native_result_boundary.py"
+      ],
+      "code": 0,
+      "seconds": 0.21595153026282787
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_native_prepared_identity.py"
+      ],
+      "code": 0,
+      "seconds": 0.16533251572400331
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_pending_verdict_dispatch.py"
+      ],
+      "code": 0,
+      "seconds": 0.21754737198352814
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_replayed_verdict.py"
+      ],
+      "code": 0,
+      "seconds": 0.16631995886564255
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_pending_branch_journal.py"
+      ],
+      "code": 0,
+      "seconds": 0.2668724097311497
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-raft-src/test/test_replica_verification_barrier.py"
+      ],
+      "code": 0,
+      "seconds": 0.2673905808478594
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-raft-src-r195-decision-tail",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 29.714111419394612
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-partdist-src-r195-decision-tail",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 6.05078935995698
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c",
+      "test/test_dtx_refresh_boundary.py"
+    ],
+    "pg-partdist-src": [
+      "Makefile",
+      "src/raft_boundary.c",
+      "src/dtx/dtx_coordinator.c",
+      "sql/native_prepared_verdict.sql",
+      "sql/decision_retry_recovery.sql",
+      "sql/dtx_outcomes.sql",
+      "sql/readonly_branch_finish.sql",
+      "sql/pg_partdist--1.0.sql",
+      "sql/first_shard_coordinator.sql",
+      "test/test_replayed_verdict.py"
+    ]
+  },
+  "passed": true
+}

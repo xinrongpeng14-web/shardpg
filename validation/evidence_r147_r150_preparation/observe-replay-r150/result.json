@@ -1,0 +1,243 @@
+{
+  "scope": "Read-only diagnosis of the legacy reprovision health predicate after r147.\nNo configuration, business data, membership or process changes.\n",
+  "nodes": {
+    "3": {
+      "replay": {
+        "sql": "SELECT to_jsonb(s),partdist.shard_baseline_pending(shard),partdist.shard_local_copy_broken(shard),partdist.shard_divergence(shard) FROM partdist.replay_status() s",
+        "at": 1793793053.9877079,
+        "rows": [
+          [
+            {
+              "armed": true,
+              "shard": "26233",
+              "state": "idle",
+              "target": 0,
+              "applied": 0,
+              "durable": 742,
+              "max_orig": "0/1E004F78",
+              "claimed_by": 822364
+            },
+            false,
+            false,
+            null
+          ],
+          [
+            {
+              "armed": true,
+              "shard": "26300",
+              "state": "idle",
+              "target": 702,
+              "applied": 702,
+              "durable": 702,
+              "max_orig": "0/22002F00",
+              "claimed_by": 822364
+            },
+            false,
+            false,
+            "2026-11-04 07:11:57.220198+00|\u590d\u5236\u6302\u94a9\u5931\u8d25\uff1a\u672c\u4e8b\u52a1\u5df2\u4e2d\u6b62\uff0c\u4f46 leader \u4fa7\u7684\u7269\u7406\u622a\u65ad\u4e0d\u968f\u56de\u6eda\u64a4\u9500\uff0c\u526f\u672c\u53ef\u80fd\u5df2\u5206\u53c9\uff08\u00a713 \u7ea6\u675f 13\uff09"
+          ]
+        ],
+        "seconds": 0.2797856330871582
+      },
+      "physical": {
+        "sql": "SELECT global_shard_id,local_oid FROM partdist.shard_identity ORDER BY global_shard_id",
+        "at": 1793793054.268161,
+        "rows": [
+          [
+            102011,
+            26215
+          ],
+          [
+            102012,
+            26300
+          ],
+          [
+            102013,
+            26233
+          ]
+        ],
+        "seconds": 0.011752843856811523
+      },
+      "routes": {
+        "sql": "SELECT partition_id,primary_node,primary_term,secondary_nodes FROM partdist.partition_map WHERE partition_id IN(102012,102013)",
+        "at": 1793793054.2866023,
+        "rows": [
+          [
+            102012,
+            51,
+            101,
+            [
+              3
+            ]
+          ],
+          [
+            102013,
+            3,
+            101,
+            [
+              51
+            ]
+          ]
+        ],
+        "seconds": 0.22628140449523926
+      },
+      "activity": {
+        "sql": "SELECT pid,application_name,backend_type,state,wait_event_type,wait_event,extract(epoch from clock_timestamp()-query_start),pg_blocking_pids(pid),left(query,180) FROM pg_stat_activity WHERE datname=current_database() AND state<>'idle' AND pid<>pg_backend_pid() ORDER BY pid",
+        "at": 1793793054.5189512,
+        "rows": [
+          [
+            829369,
+            "",
+            "client backend",
+            "active",
+            "LWLock",
+            "pg_raft_durable_log",
+            "0.184708",
+            [],
+            "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT NULL"
+          ],
+          [
+            829577,
+            "pg_partdist_reprovision",
+            "client backend",
+            "active",
+            "LWLock",
+            "pg_raft_durable_log",
+            "3.959734",
+            [],
+            "SELECT partdist.reprovision_demoted(102013, 51)"
+          ],
+          [
+            829585,
+            "pg_raft_rpc",
+            "client backend",
+            "active",
+            null,
+            null,
+            "0.029146",
+            [],
+            "SELECT partdist.pg_raft_heartbeat_multi(51, '102012 101 830 101 830')"
+          ]
+        ],
+        "seconds": 0.20202326774597168
+      }
+    },
+    "51": {
+      "replay": {
+        "sql": "SELECT to_jsonb(s),partdist.shard_baseline_pending(shard),partdist.shard_local_copy_broken(shard),partdist.shard_divergence(shard) FROM partdist.replay_status() s",
+        "at": 1793793055.1846774,
+        "rows": [
+          [
+            {
+              "armed": true,
+              "shard": "18496",
+              "state": "idle",
+              "target": 763,
+              "applied": 763,
+              "durable": 763,
+              "max_orig": "0/2100B340",
+              "claimed_by": 822441
+            },
+            false,
+            false,
+            "2026-11-04 07:11:57.992203+00|\u590d\u5236\u6302\u94a9\u5931\u8d25\uff1a\u672c\u4e8b\u52a1\u5df2\u4e2d\u6b62\uff0c\u4f46 leader \u4fa7\u7684\u7269\u7406\u622a\u65ad\u4e0d\u968f\u56de\u6eda\u64a4\u9500\uff0c\u526f\u672c\u53ef\u80fd\u5df2\u5206\u53c9\uff08\u00a713 \u7ea6\u675f 13\uff09"
+          ],
+          [
+            {
+              "armed": true,
+              "shard": "18689",
+              "state": "idle",
+              "target": 701,
+              "applied": 701,
+              "durable": 701,
+              "max_orig": "0/210030A8",
+              "claimed_by": 822441
+            },
+            false,
+            false,
+            null
+          ]
+        ],
+        "seconds": 0.036795854568481445
+      },
+      "physical": {
+        "sql": "SELECT global_shard_id,local_oid FROM partdist.shard_identity ORDER BY global_shard_id",
+        "at": 1793793055.22266,
+        "rows": [
+          [
+            102012,
+            18689
+          ],
+          [
+            102013,
+            18496
+          ]
+        ],
+        "seconds": 0.005043983459472656
+      },
+      "routes": {
+        "sql": "SELECT partition_id,primary_node,primary_term,secondary_nodes FROM partdist.partition_map WHERE partition_id IN(102012,102013)",
+        "at": 1793793055.2351756,
+        "rows": [
+          [
+            102012,
+            51,
+            101,
+            [
+              3
+            ]
+          ],
+          [
+            102013,
+            3,
+            101,
+            [
+              51
+            ]
+          ]
+        ],
+        "seconds": 0.017340898513793945
+      },
+      "activity": {
+        "sql": "SELECT pid,application_name,backend_type,state,wait_event_type,wait_event,extract(epoch from clock_timestamp()-query_start),pg_blocking_pids(pid),left(query,180) FROM pg_stat_activity WHERE datname=current_database() AND state<>'idle' AND pid<>pg_backend_pid() ORDER BY pid",
+        "at": 1793793055.2566285,
+        "rows": [
+          [
+            829276,
+            "",
+            "client backend",
+            "active",
+            null,
+            null,
+            "0.936244",
+            [],
+            "SELECT partdist.pg_raft_apply_committed()"
+          ],
+          [
+            829518,
+            "",
+            "client backend",
+            "active",
+            null,
+            null,
+            "17.683067",
+            [],
+            "SELECT partdist.pg_raft_catchup()"
+          ],
+          [
+            829586,
+            "pg_raft_rpc",
+            "client backend",
+            "active",
+            null,
+            null,
+            "0.725471",
+            [],
+            "SELECT partdist.pg_raft_heartbeat_multi(3, '102013 101 1019 101 1019')"
+          ]
+        ],
+        "seconds": 0.17777013778686523
+      }
+    }
+  }
+}

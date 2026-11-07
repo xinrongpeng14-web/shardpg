@@ -1,0 +1,336 @@
+{
+  "3": [
+    [
+      835865,
+      "",
+      "autovacuum launcher",
+      null,
+      "Activity",
+      "AutoVacuumMain",
+      "",
+      null
+    ],
+    [
+      835867,
+      "",
+      "pg_raft",
+      null,
+      null,
+      null,
+      "",
+      null
+    ],
+    [
+      835866,
+      "",
+      "pg_raft apply",
+      null,
+      null,
+      null,
+      "",
+      null
+    ],
+    [
+      835868,
+      "",
+      "pg_raft",
+      null,
+      null,
+      null,
+      "",
+      null
+    ],
+    [
+      835872,
+      "",
+      "pg_partdist asynchronous commit",
+      null,
+      null,
+      null,
+      "",
+      null
+    ],
+    [
+      835873,
+      "",
+      "logical replication launcher",
+      null,
+      "Activity",
+      "LogicalLauncherMain",
+      "",
+      null
+    ],
+    [
+      835875,
+      "",
+      "pg_partdist replay worker",
+      null,
+      "Extension",
+      "Extension",
+      "",
+      null
+    ],
+    [
+      835876,
+      "Citus Maintenance Daemon",
+      "Citus Maintenance Daemon: 5/10",
+      null,
+      "Extension",
+      "Extension",
+      "",
+      null
+    ],
+    [
+      838227,
+      "pg_raft_rpc",
+      "client backend",
+      "active",
+      null,
+      null,
+      "SELECT partdist.pg_raft_heartbeat_multi(51, '102013 103 1023 103 1023')",
+      "3.984006"
+    ],
+    [
+      838188,
+      "pg_partdist_reprovision",
+      "client backend",
+      "active",
+      null,
+      null,
+      "SELECT partdist.reprovision_demoted(102011, 0)",
+      "18.281689"
+    ],
+    [
+      838262,
+      "pg_raft_rpc",
+      "client backend",
+      "active",
+      "LWLock",
+      "pg_raft_durable_log",
+      "SELECT partdist.pg_raft_peer_hello_v2(decode($1,'hex'),$2::integer[],$3::integer,$4::integer,decode($5,'hex'),$6::text,decode($7,'hex'))",
+      "0.520135"
+    ],
+    [
+      838255,
+      "pg_raft_rpc",
+      "client backend",
+      "active",
+      "LWLock",
+      "pg_raft_durable_log",
+      "SELECT partdist.pg_raft_peer_hello_v2(decode($1,'hex'),$2::integer[],$3::integer,$4::integer,decode($5,'hex'),$6::text,decode($7,'hex'))",
+      "1.240430"
+    ],
+    [
+      837382,
+      "",
+      "client backend",
+      "active",
+      "LWLock",
+      "pg_raft_durable_log",
+      "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT NULL",
+      "0.069802"
+    ],
+    [
+      838229,
+      "pg_raft_rpc",
+      "client backend",
+      "active",
+      null,
+      null,
+      "SELECT partdist.pg_raft_heartbeat_multi(1, '0 361 731 361 731')",
+      "5.731375"
+    ],
+    [
+      838240,
+      "",
+      "client backend",
+      "active",
+      null,
+      null,
+      "SELECT partdist.pg_raft_catchup()",
+      "6.208878"
+    ],
+    [
+      835862,
+      "",
+      "background writer",
+      null,
+      "Activity",
+      "BgWriterMain",
+      "",
+      null
+    ],
+    [
+      835861,
+      "",
+      "checkpointer",
+      null,
+      "Activity",
+      "CheckpointerMain",
+      "",
+      null
+    ],
+    [
+      835864,
+      "",
+      "walwriter",
+      null,
+      "Activity",
+      "WalWriterMain",
+      "",
+      null
+    ]
+  ],
+  "51": [
+    [
+      835930,
+      "",
+      "autovacuum launcher",
+      null,
+      "Activity",
+      "AutoVacuumMain",
+      "",
+      null
+    ],
+    [
+      835931,
+      "",
+      "pg_raft apply",
+      null,
+      null,
+      null,
+      "",
+      null
+    ],
+    [
+      835933,
+      "",
+      "pg_raft",
+      null,
+      null,
+      null,
+      "",
+      null
+    ],
+    [
+      835932,
+      "",
+      "pg_raft",
+      null,
+      null,
+      null,
+      "",
+      null
+    ],
+    [
+      835937,
+      "",
+      "pg_partdist asynchronous commit",
+      null,
+      null,
+      null,
+      "",
+      null
+    ],
+    [
+      835938,
+      "",
+      "logical replication launcher",
+      null,
+      "Activity",
+      "LogicalLauncherMain",
+      "",
+      null
+    ],
+    [
+      835940,
+      "",
+      "pg_partdist replay worker",
+      null,
+      "Extension",
+      "Extension",
+      "",
+      null
+    ],
+    [
+      835943,
+      "Citus Maintenance Daemon",
+      "Citus Maintenance Daemon: 5/10",
+      null,
+      "Extension",
+      "Extension",
+      "",
+      null
+    ],
+    [
+      835957,
+      "",
+      "client backend",
+      "active",
+      null,
+      null,
+      "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT NULL",
+      "0.146986"
+    ],
+    [
+      838248,
+      "shardpg_dtx_internal",
+      "client backend",
+      "active",
+      null,
+      null,
+      "SELECT partdist.dtx_refresh(102013)",
+      "3.994576"
+    ],
+    [
+      838257,
+      "pg_raft_rpc",
+      "client backend",
+      "active",
+      null,
+      null,
+      "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 103 834 103 834')",
+      "0.685297"
+    ],
+    [
+      838092,
+      "pg_partdist_reprovision",
+      "client backend",
+      "active",
+      "IO",
+      "DataFileImmediateSync",
+      "SELECT partdist.reprovision_demoted(102013, 0)",
+      "34.998548"
+    ],
+    [
+      835924,
+      "",
+      "background writer",
+      null,
+      "Activity",
+      "BgWriterMain",
+      "",
+      null
+    ],
+    [
+      835923,
+      "",
+      "checkpointer",
+      null,
+      "Activity",
+      "CheckpointerMain",
+      "",
+      null
+    ],
+    [
+      835929,
+      "",
+      "walwriter",
+      null,
+      "Activity",
+      "WalWriterMain",
+      "",
+      null
+    ]
+  ]
+}

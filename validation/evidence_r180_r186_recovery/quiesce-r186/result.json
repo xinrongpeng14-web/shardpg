@@ -1,0 +1,6 @@
+{
+  "scope": "Normal stop of only five dedicated fixture members for request-local buffered ParWAL verification and native-close cleanup. Preserve all transaction histories and data; never manually complete prepared transactions.",
+  "steps": [],
+  "inventory": {},
+  "error": "AssertionError('management statement still in flight; do not replace its binary')"
+}

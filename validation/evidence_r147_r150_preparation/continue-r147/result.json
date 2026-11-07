@@ -1,0 +1,18 @@
+{
+  "scope": "Sequential isolated upgrade, unchanged-history checks and real VACU tests.\nNo parent timeout kills fault-test cleanup. Each SQL, pg_ctl and build has\nits own bounded wait, and failure stops dependent stages with evidence.\n",
+  "steps": [
+    {
+      "script": "upgrade_recovery_r147",
+      "at": 1793791729.7367995,
+      "seconds": 456.50137090682983,
+      "code": 0
+    },
+    {
+      "script": "business_vacu_r147",
+      "at": 1793792186.2472548,
+      "seconds": 720.2986447811127,
+      "code": 1
+    }
+  ],
+  "error": "AssertionError('business_vacu_r147')"
+}

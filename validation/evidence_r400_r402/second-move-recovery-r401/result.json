@@ -1,0 +1,28 @@
+{
+  "warning": [
+    [
+      null
+    ]
+  ],
+  "replay": [
+    [
+      {
+        "armed": true,
+        "shard": "27054",
+        "state": "idle",
+        "target": 1225,
+        "applied": 1225,
+        "durable": 1225,
+        "max_orig": "0/3A009460",
+        "claimed_by": 1118097
+      }
+    ]
+  ],
+  "pending": [
+    [
+      0,
+      0,
+      0
+    ]
+  ]
+}

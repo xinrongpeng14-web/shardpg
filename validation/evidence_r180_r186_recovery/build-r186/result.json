@@ -1,0 +1,108 @@
+{
+  "scope": "Offline private build for bounded ParWAL verification and native-close cleanup; no existing environment writes.",
+  "steps": [
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_parwal_read_window.py"
+      ],
+      "code": 0,
+      "seconds": 0.41963558178395033
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_parwal_batch_verification.py"
+      ],
+      "code": 0,
+      "seconds": 0.3166412468999624
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-raft-src/test/test_native_result_boundary.py"
+      ],
+      "code": 0,
+      "seconds": 0.21722621843218803
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_native_prepared_identity.py"
+      ],
+      "code": 0,
+      "seconds": 0.1662493897601962
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_pending_verdict_dispatch.py"
+      ],
+      "code": 0,
+      "seconds": 0.5892144041135907
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_replayed_verdict.py"
+      ],
+      "code": 0,
+      "seconds": 0.4113526651635766
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_pending_branch_journal.py"
+      ],
+      "code": 0,
+      "seconds": 0.5012494819238782
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-raft-src/test/test_replica_verification_barrier.py"
+      ],
+      "code": 0,
+      "seconds": 0.7985318694263697
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-raft-src-r186-parwal-window",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 41.99979363568127
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-partdist-src-r186-parwal-window",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 7.04663700517267
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c"
+    ],
+    "pg-partdist-src": [
+      "Makefile",
+      "src/raft_boundary.c",
+      "sql/pg_partdist--1.0.sql",
+      "sql/former_coordinator_dispatch.sql",
+      "sql/first_shard_coordinator.sql",
+      "test/test_parwal_batch_verification.py",
+      "test/test_parwal_read_window.py"
+    ]
+  },
+  "passed": true
+}

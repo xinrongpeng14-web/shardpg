@@ -1,0 +1,144 @@
+{
+  "scope": "Real installed proposal idempotence, concurrent retries, transaction rollback/PREPARE and restart. Retains exact historical alias; no business-data/migration claim.",
+  "calls": [],
+  "before": {
+    "role": "leader",
+    "phase": "stable",
+    "source": "durable_config_journal",
+    "group_id": 102012,
+    "learners": [
+      3
+    ],
+    "generation": 102013,
+    "local_node": 2,
+    "config_term": 7,
+    "leader_node": 2,
+    "local_voter": true,
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "config_index": 11,
+    "current_term": 21,
+    "last_applied": 70,
+    "last_log_index": 70,
+    "committed_voters": [
+      2
+    ],
+    "effective_learners": [
+      3
+    ],
+    "committed_new_voters": [],
+    "effective_new_voters": [],
+    "effective_old_voters": [
+      2
+    ],
+    "journal_commit_index": 70,
+    "target_progress_available": false,
+    "configuration_snapshot_kind": "retained_prefix_checkpoint",
+    "configuration_snapshot_term": 7,
+    "membership_change_supported": false,
+    "configuration_snapshot_index": 11
+  },
+  "old_committed_prefix_preserved": true,
+  "one": 66,
+  "concurrent": [
+    66,
+    66,
+    66,
+    66,
+    66,
+    66,
+    66,
+    66,
+    66,
+    66,
+    66,
+    66
+  ],
+  "after_calls": {
+    "role": "leader",
+    "phase": "stable",
+    "source": "durable_config_journal",
+    "group_id": 102012,
+    "learners": [
+      3
+    ],
+    "generation": 102013,
+    "local_node": 2,
+    "config_term": 7,
+    "leader_node": 2,
+    "local_voter": true,
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "config_index": 11,
+    "current_term": 21,
+    "last_applied": 70,
+    "last_log_index": 70,
+    "committed_voters": [
+      2
+    ],
+    "effective_learners": [
+      3
+    ],
+    "committed_new_voters": [],
+    "effective_new_voters": [],
+    "effective_old_voters": [
+      2
+    ],
+    "journal_commit_index": 70,
+    "target_progress_available": false,
+    "configuration_snapshot_kind": "retained_prefix_checkpoint",
+    "configuration_snapshot_term": 7,
+    "membership_change_supported": false,
+    "configuration_snapshot_index": 11
+  },
+  "rollback_and_both_prepared_outcomes": true,
+  "after_restart": {
+    "role": "leader",
+    "phase": "stable",
+    "source": "durable_config_journal",
+    "group_id": 102012,
+    "learners": [
+      3
+    ],
+    "generation": 102013,
+    "local_node": 2,
+    "config_term": 7,
+    "leader_node": 2,
+    "local_voter": true,
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "config_index": 11,
+    "current_term": 22,
+    "last_applied": 71,
+    "last_log_index": 71,
+    "committed_voters": [
+      2
+    ],
+    "effective_learners": [
+      3
+    ],
+    "committed_new_voters": [],
+    "effective_new_voters": [],
+    "effective_old_voters": [
+      2
+    ],
+    "journal_commit_index": 71,
+    "target_progress_available": false,
+    "configuration_snapshot_kind": "retained_prefix_checkpoint",
+    "configuration_snapshot_term": 7,
+    "membership_change_supported": false,
+    "configuration_snapshot_index": 11
+  },
+  "vacu_prepared": {
+    "1": [
+      "on",
+      0
+    ],
+    "2": [
+      "on",
+      0
+    ],
+    "3": [
+      "on",
+      0
+    ]
+  },
+  "passed": true
+}

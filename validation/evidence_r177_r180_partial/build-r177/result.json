@@ -1,0 +1,81 @@
+{
+  "scope": "Offline private build for original native PREPARE recovery; no existing environment writes.",
+  "steps": [
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_replayed_verdict.py"
+      ],
+      "code": 0,
+      "seconds": 0.5244238171726465
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_pending_branch_journal.py"
+      ],
+      "code": 0,
+      "seconds": 0.31659505423158407
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-raft-src/test/test_replica_verification_barrier.py"
+      ],
+      "code": 0,
+      "seconds": 0.2186416471377015
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-raft-src-r177-native-recovery",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 14.38342815823853
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-partdist-src-r177-native-recovery",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 4.299455375410616
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c",
+      "sql/pg_raft--1.0.sql",
+      "sql/committed_data.sql",
+      "test/test_replica_verification_barrier.py"
+    ],
+    "pg-partdist-src": [
+      "Makefile",
+      "src/shard_xid.c",
+      "src/raft_boundary.c",
+      "src/dtx_pending.c",
+      "src/wal/partwal_sync.c",
+      "sql/scale_operation_status.sql",
+      "sql/node_removal.sql",
+      "sql/pg_partdist--1.0.sql",
+      "sql/replayed_verdict.sql",
+      "sql/scale_operations.sql",
+      "sql/replica_move_switch.sql",
+      "tools/shardpgctl/shardpgctl.py",
+      "tools/shardpgctl/tests/test_shardpgctl.py",
+      "include/partwal_sync.h",
+      "include/dtx_pending.h",
+      "test/test_pending_branch_journal.py",
+      "test/test_replayed_verdict.py"
+    ]
+  },
+  "passed": true
+}

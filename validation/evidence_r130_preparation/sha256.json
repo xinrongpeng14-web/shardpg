@@ -1,0 +1,83 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "populated target preparation, original failed attempts and exact retry after normal restart; actual runtime capacity accounting; ongoing membership switch excluded",
+  "redacted": [],
+  "files": {
+    "install-capacity-r130/result.json": {
+      "sha256": "c7e0c538ab4f20fe5100b6b90de5c6fa29cc3a98c1722d3c3a41dbfe9c27974b",
+      "bytes": 19866
+    },
+    "prepare-populated-target-r129/failure-node3.log": {
+      "sha256": "c5c98eefb0e1d2fced8895bf5941b1d766db1919df294c78efbbdbd21e20d7f6",
+      "bytes": 180000
+    },
+    "prepare-populated-target-r129/failure-node51.log": {
+      "sha256": "3857d5c76565439a58b0e9fae3d5def63e6ebf6ca3b06d141fb8b502c9825e33",
+      "bytes": 180000
+    },
+    "prepare-populated-target-r129/failure-node1.log": {
+      "sha256": "256ba0c18e06a2b8ce0e4c68d4edd2c55d6944c98671a41d3e26f80cef7defc7",
+      "bytes": 180000
+    },
+    "prepare-populated-target-r129/failure-node49.log": {
+      "sha256": "259411347f90f0c3f9697b72b3186618f29e68e106dfbb37eff2b4c872bb48e6",
+      "bytes": 180000
+    },
+    "prepare-populated-target-r129/result.json": {
+      "sha256": "d1fbb44eeecdee8467383d89498d5e6904f9a02b1be933a22fe8d1a97ac48ad5",
+      "bytes": 4643
+    },
+    "prepare-populated-target-r129-r2/failure-node3.log": {
+      "sha256": "4d4e57a12686968b9ee4c980b314b72b778a2b4145dcb91c47253289597c9bb3",
+      "bytes": 180000
+    },
+    "prepare-populated-target-r129-r2/failure-node51.log": {
+      "sha256": "6c334a490d683389200da5624bdbb6194c844956948c9aa780c4fc7344e7d102",
+      "bytes": 180000
+    },
+    "prepare-populated-target-r129-r2/failure-node1.log": {
+      "sha256": "38e67897b4400f6f2be56c7bfa928ca067bccde6c9dd640ea24252f0c7ad212c",
+      "bytes": 180000
+    },
+    "prepare-populated-target-r129-r2/failure-node49.log": {
+      "sha256": "392b39681e3a5e855cfec376d3318f284bd6c710098cd76fe9c800d535c1ee85",
+      "bytes": 180000
+    },
+    "prepare-populated-target-r129-r2/result.json": {
+      "sha256": "486b0ad28b00bdd0680de340b3ace171d269ef422af3ac1791b34c492161bd1c",
+      "bytes": 15061
+    },
+    "prepare-populated-target-r129-r3/cli-prepare-2.log": {
+      "sha256": "da61e57c7de1878165827fd8f7bf120f947002a7fffed85732142e5e5bab05d3",
+      "bytes": 460
+    },
+    "prepare-populated-target-r129-r3/cli-prepare-1.log": {
+      "sha256": "da61e57c7de1878165827fd8f7bf120f947002a7fffed85732142e5e5bab05d3",
+      "bytes": 460
+    },
+    "prepare-populated-target-r129-r3/stop.log": {
+      "sha256": "e7b24f63c690806243625ca8cb53f81f1a71a030c6c34a3820e76021c6810564",
+      "bytes": 57
+    },
+    "prepare-populated-target-r129-r3/cli-prepare-3.log": {
+      "sha256": "7126e83b0b423d2eda235641b63a518c96e0696cdc3394260a44c54948e0cea6",
+      "bytes": 346
+    },
+    "prepare-populated-target-r129-r3/start.log": {
+      "sha256": "55cbef0d0d6fa340b7c897beeb2d1f44d9d9da284c9db7ffbadbd3c18661762c",
+      "bytes": 54
+    },
+    "prepare-populated-target-r129-r3/cli-prepare-4.log": {
+      "sha256": "6ee96afd5ee60063682d6407aeb43f718759e60ed0218b4ea9249a15c3e1eed4",
+      "bytes": 300
+    },
+    "prepare-populated-target-r129-r3/cli-prepare-5.log": {
+      "sha256": "6ee96afd5ee60063682d6407aeb43f718759e60ed0218b4ea9249a15c3e1eed4",
+      "bytes": 300
+    },
+    "prepare-populated-target-r129-r3/result.json": {
+      "sha256": "d395bc49bd4d0e672cd67d52cd7ab1cc148d9a1956de7e265f1f77908e8773cd",
+      "bytes": 62073
+    }
+  }
+}

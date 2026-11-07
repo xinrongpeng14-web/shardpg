@@ -1,0 +1,1140 @@
+{
+  "scope": "Capture original VACU 106498 after COMMIT returned outcome unknown.\nRead original state and decisions; do not reinsert, commit/abort prepared,\nreset cursors, clear warnings, or change membership to obtain a result.\n",
+  "driver_pid": 898651,
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT gxid,coord_gsid FROM partdist.dtx_route ORDER BY gxid DESC LIMIT 5",
+      "args": [],
+      "at": 1793806139.284467,
+      "result": [],
+      "seconds": 0.48872876167297363
+    },
+    {
+      "node": 1,
+      "sql": "SELECT gid FROM pg_prepared_xacts ORDER BY gid",
+      "args": [],
+      "at": 1793806139.774166,
+      "result": [],
+      "seconds": 0.01208186149597168
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.dtx_pending_count()",
+      "args": [],
+      "at": 1793806139.787094,
+      "result": [
+        [
+          0
+        ]
+      ],
+      "seconds": 0.003967761993408203
+    },
+    {
+      "node": 1,
+      "sql": "SELECT to_jsonb(d) FROM (SELECT * FROM partdist.dtx_participant WHERE dtxid=106498) d",
+      "args": [],
+      "at": 1793806139.7927074,
+      "result": [],
+      "seconds": 0.017325878143310547
+    },
+    {
+      "node": 1,
+      "sql": "SELECT to_jsonb(d) FROM (SELECT * FROM partdist.dtx_decision WHERE dtxid=106498) d",
+      "args": [],
+      "at": 1793806139.946812,
+      "result": [],
+      "seconds": 0.024731874465942383
+    },
+    {
+      "node": 1,
+      "sql": "SELECT to_jsonb(d) FROM (SELECT * FROM partdist.dtx_commit_decided WHERE dtxid=106498) d",
+      "args": [],
+      "at": 1793806139.9725285,
+      "result": [],
+      "seconds": 0.029358625411987305
+    },
+    {
+      "node": 1,
+      "sql": "SELECT to_jsonb(d) FROM (SELECT * FROM partdist.dtx_outcome WHERE dtxid=106498) d",
+      "args": [],
+      "at": 1793806140.00432,
+      "result": [],
+      "seconds": 0.012712955474853516
+    },
+    {
+      "node": 1,
+      "sql": "SELECT to_jsonb(d) FROM (SELECT * FROM partdist.dtx_coord_tx WHERE dtxid=106498) d",
+      "args": [],
+      "at": 1793806140.02764,
+      "result": [],
+      "seconds": 0.016669511795043945
+    },
+    {
+      "node": 1,
+      "sql": "SELECT to_jsonb(d) FROM (SELECT * FROM partdist.dtx_coord_branch WHERE dtxid=106498) d",
+      "args": [],
+      "at": 1793806140.045134,
+      "result": [],
+      "seconds": 0.17605805397033691
+    },
+    {
+      "node": 3,
+      "sql": "SELECT gid FROM pg_prepared_xacts ORDER BY gid",
+      "args": [],
+      "at": 1793806140.2221742,
+      "result": [],
+      "seconds": 0.5046143531799316
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.dtx_pending_count()",
+      "args": [],
+      "at": 1793806140.727836,
+      "result": [
+        [
+          0
+        ]
+      ],
+      "seconds": 0.0063860416412353516
+    },
+    {
+      "node": 3,
+      "sql": "SELECT to_jsonb(d) FROM (SELECT * FROM partdist.dtx_participant WHERE dtxid=106498) d",
+      "args": [],
+      "at": 1793806140.735156,
+      "result": [],
+      "seconds": 0.007528066635131836
+    },
+    {
+      "node": 3,
+      "sql": "SELECT to_jsonb(d) FROM (SELECT * FROM partdist.dtx_decision WHERE dtxid=106498) d",
+      "args": [],
+      "at": 1793806140.7436666,
+      "result": [],
+      "seconds": 0.03507494926452637
+    },
+    {
+      "node": 3,
+      "sql": "SELECT to_jsonb(d) FROM (SELECT * FROM partdist.dtx_commit_decided WHERE dtxid=106498) d",
+      "args": [],
+      "at": 1793806140.7997322,
+      "result": [],
+      "seconds": 0.20546603202819824
+    },
+    {
+      "node": 3,
+      "sql": "SELECT to_jsonb(d) FROM (SELECT * FROM partdist.dtx_outcome WHERE dtxid=106498) d",
+      "args": [],
+      "at": 1793806141.0081804,
+      "result": [
+        [
+          {
+            "dtxid": 106498,
+            "verdict": 2,
+            "commit_ts": 0,
+            "coord_gsid": 102012,
+            "chosen_plsn": 0,
+            "decided_plsn": 742,
+            "participants": [
+              102012,
+              102013
+            ],
+            "forgotten_plsn": 0
+          }
+        ]
+      ],
+      "seconds": 0.02474045753479004
+    },
+    {
+      "node": 3,
+      "sql": "SELECT to_jsonb(d) FROM (SELECT * FROM partdist.dtx_coord_tx WHERE dtxid=106498) d",
+      "args": [],
+      "at": 1793806141.037676,
+      "result": [],
+      "seconds": 0.012276172637939453
+    },
+    {
+      "node": 3,
+      "sql": "SELECT to_jsonb(d) FROM (SELECT * FROM partdist.dtx_coord_branch WHERE dtxid=106498) d",
+      "args": [],
+      "at": 1793806141.0544062,
+      "result": [],
+      "seconds": 0.15959906578063965
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793806141.215467,
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [],
+            "generation": 102013,
+            "local_node": 3,
+            "config_term": 89,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 740,
+            "current_term": 109,
+            "last_applied": 873,
+            "last_log_index": 873,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 873,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 89,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 740
+          }
+        ]
+      ],
+      "seconds": 1.2350611686706543
+    },
+    {
+      "node": 3,
+      "sql": "SELECT local_oid FROM partdist.shard_identity WHERE global_shard_id=%s",
+      "args": [
+        102012
+      ],
+      "at": 1793806142.4522164,
+      "result": [
+        [
+          26300
+        ]
+      ],
+      "seconds": 0.011731624603271484
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793806142.4655159,
+      "result": [
+        [
+          746
+        ]
+      ],
+      "seconds": 0.2745168209075928
+    },
+    {
+      "node": 3,
+      "sql": "SELECT g,d.* FROM generate_series(greatest(1,%s-80),%s) g CROSS JOIN LATERAL partdist.partwal_read_dtx_record(%s::oid,g) d WHERE d.dtxid=106498 ORDER BY g",
+      "args": [
+        746,
+        746,
+        26300
+      ],
+      "at": 1793806142.744901,
+      "result": [
+        [
+          740,
+          1,
+          106498,
+          102012,
+          0,
+          0,
+          []
+        ],
+        [
+          742,
+          2,
+          106498,
+          102012,
+          0,
+          2,
+          [
+            102012,
+            102013
+          ]
+        ],
+        [
+          744,
+          4,
+          106498,
+          102012,
+          0,
+          0,
+          []
+        ],
+        [
+          746,
+          5,
+          106498,
+          102012,
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.059783935546875
+    },
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(%s,106498)",
+      "args": [
+        102012
+      ],
+      "at": 1793806142.8065908,
+      "result": [
+        [
+          2,
+          0
+        ]
+      ],
+      "seconds": 0.6942200660705566
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793806143.562936,
+      "result": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 3,
+            "config_term": 81,
+            "leader_node": 51,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 931,
+            "current_term": 111,
+            "last_applied": 1065,
+            "last_log_index": 1065,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 1065,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 81,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 931
+          }
+        ]
+      ],
+      "seconds": 1.152169942855835
+    },
+    {
+      "node": 3,
+      "sql": "SELECT local_oid FROM partdist.shard_identity WHERE global_shard_id=%s",
+      "args": [
+        102013
+      ],
+      "at": 1793806144.7252462,
+      "result": [
+        [
+          26233
+        ]
+      ],
+      "seconds": 0.06189775466918945
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793806144.9961967,
+      "result": [
+        [
+          808
+        ]
+      ],
+      "seconds": 0.4452826976776123
+    },
+    {
+      "node": 3,
+      "sql": "SELECT g,d.* FROM generate_series(greatest(1,%s-80),%s) g CROSS JOIN LATERAL partdist.partwal_read_dtx_record(%s::oid,g) d WHERE d.dtxid=106498 ORDER BY g",
+      "args": [
+        808,
+        808,
+        26233
+      ],
+      "at": 1793806145.4531083,
+      "result": [
+        [
+          801,
+          1,
+          106498,
+          102012,
+          0,
+          0,
+          []
+        ],
+        [
+          805,
+          4,
+          106498,
+          102012,
+          0,
+          0,
+          []
+        ],
+        [
+          807,
+          4,
+          106498,
+          102012,
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.2617459297180176
+    },
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(%s,106498)",
+      "args": [
+        102013
+      ],
+      "at": 1793806145.7178838,
+      "result": [],
+      "seconds": 0.7362110614776611
+    },
+    {
+      "node": 51,
+      "sql": "SELECT gid FROM pg_prepared_xacts ORDER BY gid",
+      "args": [],
+      "at": 1793806146.4747698,
+      "result": [],
+      "seconds": 0.3039562702178955
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.dtx_pending_count()",
+      "args": [],
+      "at": 1793806146.9471993,
+      "result": [
+        [
+          0
+        ]
+      ],
+      "seconds": 0.059294700622558594
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(d) FROM (SELECT * FROM partdist.dtx_participant WHERE dtxid=106498) d",
+      "args": [],
+      "at": 1793806147.2427957,
+      "result": [],
+      "seconds": 0.198866605758667
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(d) FROM (SELECT * FROM partdist.dtx_decision WHERE dtxid=106498) d",
+      "args": [],
+      "at": 1793806147.461846,
+      "result": [],
+      "seconds": 0.06264686584472656
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(d) FROM (SELECT * FROM partdist.dtx_commit_decided WHERE dtxid=106498) d",
+      "args": [],
+      "at": 1793806147.7097452,
+      "result": [],
+      "seconds": 0.012959718704223633
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(d) FROM (SELECT * FROM partdist.dtx_outcome WHERE dtxid=106498) d",
+      "args": [],
+      "at": 1793806147.7316298,
+      "result": [],
+      "seconds": 0.019945621490478516
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(d) FROM (SELECT * FROM partdist.dtx_coord_tx WHERE dtxid=106498) d",
+      "args": [],
+      "at": 1793806147.7768168,
+      "result": [],
+      "seconds": 0.18035888671875
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(d) FROM (SELECT * FROM partdist.dtx_coord_branch WHERE dtxid=106498) d",
+      "args": [],
+      "at": 1793806147.9607828,
+      "result": [],
+      "seconds": 0.0057163238525390625
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793806147.9714746,
+      "result": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [],
+            "generation": 102013,
+            "local_node": 51,
+            "config_term": 89,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 740,
+            "current_term": 109,
+            "last_applied": 873,
+            "last_log_index": 873,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 873,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 89,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 740
+          }
+        ]
+      ],
+      "seconds": 0.7675902843475342
+    },
+    {
+      "node": 51,
+      "sql": "SELECT local_oid FROM partdist.shard_identity WHERE global_shard_id=%s",
+      "args": [
+        102012
+      ],
+      "at": 1793806148.783046,
+      "result": [
+        [
+          18689
+        ]
+      ],
+      "seconds": 0.18906378746032715
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793806149.0511065,
+      "result": [
+        [
+          746
+        ]
+      ],
+      "seconds": 0.42206454277038574
+    },
+    {
+      "node": 51,
+      "sql": "SELECT g,d.* FROM generate_series(greatest(1,%s-80),%s) g CROSS JOIN LATERAL partdist.partwal_read_dtx_record(%s::oid,g) d WHERE d.dtxid=106498 ORDER BY g",
+      "args": [
+        746,
+        746,
+        18689
+      ],
+      "at": 1793806149.4766016,
+      "result": [
+        [
+          740,
+          1,
+          106498,
+          102012,
+          0,
+          0,
+          []
+        ],
+        [
+          742,
+          2,
+          106498,
+          102012,
+          0,
+          2,
+          [
+            102012,
+            102013
+          ]
+        ],
+        [
+          744,
+          4,
+          106498,
+          102012,
+          0,
+          0,
+          []
+        ],
+        [
+          746,
+          5,
+          106498,
+          102012,
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.22928643226623535
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.dtx_peek(%s,106498)",
+      "args": [
+        102012
+      ],
+      "at": 1793806149.7094927,
+      "result": [
+        [
+          2,
+          0
+        ]
+      ],
+      "seconds": 1.099581003189087
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793806150.9875963,
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 51,
+            "config_term": 81,
+            "leader_node": 51,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 931,
+            "current_term": 111,
+            "last_applied": 1065,
+            "last_log_index": 1065,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 1065,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 81,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 931
+          }
+        ]
+      ],
+      "seconds": 1.4721529483795166
+    },
+    {
+      "node": 51,
+      "sql": "SELECT local_oid FROM partdist.shard_identity WHERE global_shard_id=%s",
+      "args": [
+        102013
+      ],
+      "at": 1793806152.4632268,
+      "result": [
+        [
+          18496
+        ]
+      ],
+      "seconds": 0.010216951370239258
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(%s)",
+      "args": [
+        102013
+      ],
+      "at": 1793806152.4767337,
+      "result": [
+        [
+          808
+        ]
+      ],
+      "seconds": 0.2879965305328369
+    },
+    {
+      "node": 51,
+      "sql": "SELECT g,d.* FROM generate_series(greatest(1,%s-80),%s) g CROSS JOIN LATERAL partdist.partwal_read_dtx_record(%s::oid,g) d WHERE d.dtxid=106498 ORDER BY g",
+      "args": [
+        808,
+        808,
+        18496
+      ],
+      "at": 1793806152.775198,
+      "result": [
+        [
+          801,
+          1,
+          106498,
+          102012,
+          0,
+          0,
+          []
+        ],
+        [
+          805,
+          4,
+          106498,
+          102012,
+          0,
+          0,
+          []
+        ],
+        [
+          807,
+          4,
+          106498,
+          102012,
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.968829870223999
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.dtx_peek(%s,106498)",
+      "args": [
+        102013
+      ],
+      "at": 1793806153.7570553,
+      "result": [],
+      "seconds": 1.444533109664917
+    }
+  ],
+  "nodes": {
+    "1": {
+      "prepared": [],
+      "pending": [
+        [
+          0
+        ]
+      ],
+      "dtx_participant": [],
+      "dtx_decision": [],
+      "dtx_commit_decided": [],
+      "dtx_outcome": [],
+      "dtx_coord_tx": [],
+      "dtx_coord_branch": []
+    },
+    "3": {
+      "prepared": [],
+      "pending": [
+        [
+          0
+        ]
+      ],
+      "dtx_participant": [],
+      "dtx_decision": [],
+      "dtx_commit_decided": [],
+      "dtx_outcome": [
+        [
+          {
+            "dtxid": 106498,
+            "verdict": 2,
+            "commit_ts": 0,
+            "coord_gsid": 102012,
+            "chosen_plsn": 0,
+            "decided_plsn": 742,
+            "participants": [
+              102012,
+              102013
+            ],
+            "forgotten_plsn": 0
+          }
+        ]
+      ],
+      "dtx_coord_tx": [],
+      "dtx_coord_branch": [],
+      "groups": {
+        "102012": {
+          "membership": {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [],
+            "generation": 102013,
+            "local_node": 3,
+            "config_term": 89,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 740,
+            "current_term": 109,
+            "last_applied": 873,
+            "last_log_index": 873,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 873,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 89,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 740
+          },
+          "local_oid": 26300,
+          "committed_plsn": 746,
+          "recent_decisions": [
+            [
+              740,
+              1,
+              106498,
+              102012,
+              0,
+              0,
+              []
+            ],
+            [
+              742,
+              2,
+              106498,
+              102012,
+              0,
+              2,
+              [
+                102012,
+                102013
+              ]
+            ],
+            [
+              744,
+              4,
+              106498,
+              102012,
+              0,
+              0,
+              []
+            ],
+            [
+              746,
+              5,
+              106498,
+              102012,
+              0,
+              0,
+              []
+            ]
+          ],
+          "canonical": [
+            [
+              2,
+              0
+            ]
+          ]
+        },
+        "102013": {
+          "membership": {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 3,
+            "config_term": 81,
+            "leader_node": 51,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 931,
+            "current_term": 111,
+            "last_applied": 1065,
+            "last_log_index": 1065,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 1065,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 81,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 931
+          },
+          "local_oid": 26233,
+          "committed_plsn": 808,
+          "recent_decisions": [
+            [
+              801,
+              1,
+              106498,
+              102012,
+              0,
+              0,
+              []
+            ],
+            [
+              805,
+              4,
+              106498,
+              102012,
+              0,
+              0,
+              []
+            ],
+            [
+              807,
+              4,
+              106498,
+              102012,
+              0,
+              0,
+              []
+            ]
+          ],
+          "canonical": []
+        }
+      }
+    },
+    "51": {
+      "prepared": [],
+      "pending": [
+        [
+          0
+        ]
+      ],
+      "dtx_participant": [],
+      "dtx_decision": [],
+      "dtx_commit_decided": [],
+      "dtx_outcome": [],
+      "dtx_coord_tx": [],
+      "dtx_coord_branch": [],
+      "groups": {
+        "102012": {
+          "membership": {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [],
+            "generation": 102013,
+            "local_node": 51,
+            "config_term": 89,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 740,
+            "current_term": 109,
+            "last_applied": 873,
+            "last_log_index": 873,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 873,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 89,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 740
+          },
+          "local_oid": 18689,
+          "committed_plsn": 746,
+          "recent_decisions": [
+            [
+              740,
+              1,
+              106498,
+              102012,
+              0,
+              0,
+              []
+            ],
+            [
+              742,
+              2,
+              106498,
+              102012,
+              0,
+              2,
+              [
+                102012,
+                102013
+              ]
+            ],
+            [
+              744,
+              4,
+              106498,
+              102012,
+              0,
+              0,
+              []
+            ],
+            [
+              746,
+              5,
+              106498,
+              102012,
+              0,
+              0,
+              []
+            ]
+          ],
+          "canonical": [
+            [
+              2,
+              0
+            ]
+          ]
+        },
+        "102013": {
+          "membership": {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 51,
+            "config_term": 81,
+            "leader_node": 51,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 931,
+            "current_term": 111,
+            "last_applied": 1065,
+            "last_log_index": 1065,
+            "committed_voters": [
+              3,
+              51
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              51
+            ],
+            "journal_commit_index": 1065,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 81,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 931
+          },
+          "local_oid": 18496,
+          "committed_plsn": 808,
+          "recent_decisions": [
+            [
+              801,
+              1,
+              106498,
+              102012,
+              0,
+              0,
+              []
+            ],
+            [
+              805,
+              4,
+              106498,
+              102012,
+              0,
+              0,
+              []
+            ],
+            [
+              807,
+              4,
+              106498,
+              102012,
+              0,
+              0,
+              []
+            ]
+          ],
+          "canonical": []
+        }
+      }
+    }
+  },
+  "route": [],
+  "observation_complete": true
+}

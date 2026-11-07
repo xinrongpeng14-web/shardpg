@@ -1,0 +1,57 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r122-recovery",
+      "code": 0,
+      "seconds": 0.0679897041991353
+    },
+    {
+      "label": "pg-partdist-src-r122-recovery",
+      "code": 0,
+      "seconds": 5.628281178884208
+    },
+    {
+      "label": "test_replica_verification_barrier",
+      "code": 0,
+      "seconds": 0.6989356642588973
+    },
+    {
+      "label": "test_raft_local_incarnation",
+      "code": 0,
+      "seconds": 4.252604587003589
+    },
+    {
+      "label": "test_node_identity_rdl.py",
+      "code": 0,
+      "seconds": 2.5969307012856007
+    },
+    {
+      "label": "test_node_identity_rdl_verifier.py",
+      "code": 0,
+      "seconds": 2.5017760982736945
+    },
+    {
+      "label": "handover-touch-lifetime",
+      "code": 0,
+      "seconds": 0.3975178562104702
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [],
+    "pg-partdist-src": [
+      "Makefile",
+      "src/shard_clog.c",
+      "src/replay/replica_log_image.c",
+      "src/replay/replica_fingerprint.c",
+      "src/dtx/dtx_coordinator.c",
+      "sql/replica_log_image.sql",
+      "sql/node_removal.sql",
+      "sql/pg_partdist--1.0.sql",
+      "sql/node_metadata_sync.sql",
+      "include/replica_fingerprint.h",
+      "include/shard_clog.h"
+    ]
+  },
+  "passed": true
+}

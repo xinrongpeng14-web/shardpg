@@ -1,0 +1,183 @@
+{
+  "1": {
+    "prepared": [],
+    "coord": [],
+    "branch": [],
+    "decided": [],
+    "decision": [],
+    "activity": [
+      [
+        570691,
+        "",
+        null,
+        null,
+        [],
+        "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT NULL"
+      ],
+      [
+        574323,
+        "",
+        null,
+        null,
+        [],
+        "SELECT partdist.pg_raft_catchup()"
+      ]
+    ]
+  },
+  "3": {
+    "prepared": [],
+    "coord": [
+      [
+        {
+          "dtxid": 61441,
+          "phase": "PREPARE",
+          "coord_gsid": 102012,
+          "created_at": "2026-11-03T22:16:32.215944+00:00"
+        }
+      ]
+    ],
+    "branch": [
+      [
+        {
+          "gid": "shardpg_fc_61441_102012_1",
+          "port": 18734,
+          "vote": false,
+          "dtxid": 61441,
+          "gsids": [
+            102012
+          ],
+          "hostname": "127.0.0.1"
+        }
+      ],
+      [
+        {
+          "gid": "shardpg_fc_61441_102012_2",
+          "port": 18749,
+          "vote": false,
+          "dtxid": 61441,
+          "gsids": [
+            102013
+          ],
+          "hostname": "127.0.0.1"
+        }
+      ]
+    ],
+    "decided": [],
+    "decision": [
+      [
+        {
+          "acked": [],
+          "dtxid": 61441,
+          "verdict": 2,
+          "commit_ts": 0,
+          "coord_gsid": 102012,
+          "decided_at": "2026-11-03T22:18:55.735387+00:00",
+          "decided_plsn": 281,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      ]
+    ],
+    "activity": [
+      [
+        573998,
+        "",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT NULL"
+      ],
+      [
+        574206,
+        "pg_raft_rpc",
+        null,
+        null,
+        [],
+        "SELECT partdist.pg_raft_append_entries_batch(71::bigint, 49, 590::bigint, 71::bigint, 590::bigint, 102013::bigint, ARRAY[591,592,593,594,595,596,597,598,599,600,601,602,603,604,605"
+      ],
+      [
+        574272,
+        "",
+        null,
+        null,
+        [],
+        "SELECT partdist.pg_raft_catchup()"
+      ],
+      [
+        571009,
+        "",
+        null,
+        null,
+        [],
+        "SELECT partdist.pg_raft_promote_prepare_ex(102012, 2000, false)"
+      ],
+      [
+        574285,
+        "shardpg_dtx_internal",
+        null,
+        null,
+        [],
+        "SELECT partdist.dtx_refresh(102012)"
+      ],
+      [
+        573703,
+        "pg_raft_rpc",
+        null,
+        null,
+        [],
+        "SELECT partdist.pg_raft_heartbeat_multi(1, '0 327 561 327 561')"
+      ]
+    ]
+  },
+  "49": {
+    "prepared": [],
+    "coord": [],
+    "branch": [],
+    "decided": [],
+    "decision": [
+      [
+        {
+          "acked": [],
+          "dtxid": 61441,
+          "verdict": 2,
+          "commit_ts": 0,
+          "coord_gsid": 102012,
+          "decided_at": "2026-11-03T22:18:57.422997+00:00",
+          "decided_plsn": 281,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      ]
+    ],
+    "activity": [
+      [
+        574201,
+        "",
+        null,
+        null,
+        [],
+        "SELECT partdist.pg_raft_catchup()"
+      ],
+      [
+        574209,
+        "shardpg_dtx_internal",
+        null,
+        null,
+        [],
+        "SELECT partdist.dtx_refresh(102013)"
+      ],
+      [
+        573408,
+        "pg_raft_rpc",
+        null,
+        null,
+        [],
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 69 363 69 363')"
+      ]
+    ]
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "populated-target business migration verified after transfer repair; exact CLI source cleanup with replay drain; source normal restart, physical file absence and retired history checks; no power-loss claim",
+  "redacted": [],
+  "files": {
+    "cleanup-populated-target-r129/stop.log": {
+      "sha256": "e7b24f63c690806243625ca8cb53f81f1a71a030c6c34a3820e76021c6810564",
+      "bytes": 57
+    },
+    "cleanup-populated-target-r129/cli-cleanup-2.log": {
+      "sha256": "23210bcf4fcea4eb5d241716f17578467d47808896c25b8d36f40cdeaeecdda3",
+      "bytes": 350
+    },
+    "cleanup-populated-target-r129/start.log": {
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2",
+      "bytes": 53
+    },
+    "cleanup-populated-target-r129/cli-cleanup-1.log": {
+      "sha256": "70560e07962c7add0401efb7e3f6b3e7851ae3514e891e849c0a705e0b7dd662",
+      "bytes": 343
+    },
+    "cleanup-populated-target-r129/result.json": {
+      "sha256": "f01bbc1f17de4a4a8cc4234ccedf260931dd45482bcadab959f7a502be814034",
+      "bytes": 23058
+    },
+    "switch-populated-target-r131-resume/result.json": {
+      "sha256": "60f4973384dbee9067f7b1aa191b86ece1db03d528cfe545bcb7fdfbfb633999",
+      "bytes": 12426
+    }
+  }
+}

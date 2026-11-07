@@ -1,0 +1,572 @@
+{
+  "scope": "One read-only wait/CPU observation of r337/r316 closure; no business retry.\nDoes not change quotas, sessions, configuration, data or member state.\n",
+  "at": 1793847658.9890532,
+  "calls": [
+    {
+      "node": 1,
+      "at": 1793847658.9902759,
+      "rows": [
+        [
+          1094640,
+          "client backend",
+          "",
+          "active",
+          null,
+          null,
+          "2026-11-05 03:00:50.085230+00:00",
+          "partdist.pg_raft_catchup"
+        ],
+        [
+          1088715,
+          "autovacuum launcher",
+          "",
+          null,
+          "Activity",
+          "AutoVacuumMain",
+          null,
+          null
+        ],
+        [
+          1088717,
+          "pg_raft",
+          "",
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          1088718,
+          "pg_raft",
+          "",
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          1088723,
+          "logical replication launcher",
+          "",
+          null,
+          "Activity",
+          "LogicalLauncherMain",
+          null,
+          null
+        ],
+        [
+          1088724,
+          "Citus Maintenance Daemon: 5/10",
+          "Citus Maintenance Daemon",
+          null,
+          "Extension",
+          "Extension",
+          null,
+          null
+        ],
+        [
+          1088712,
+          "background writer",
+          "",
+          null,
+          "Activity",
+          "BgWriterMain",
+          null,
+          null
+        ],
+        [
+          1088711,
+          "checkpointer",
+          "",
+          null,
+          "Activity",
+          "CheckpointerMain",
+          null,
+          null
+        ],
+        [
+          1088716,
+          "pg_raft apply",
+          "",
+          null,
+          "Extension",
+          "Extension",
+          null,
+          null
+        ],
+        [
+          1088714,
+          "walwriter",
+          "",
+          null,
+          "Activity",
+          "WalWriterMain",
+          null,
+          null
+        ]
+      ],
+      "seconds": 0.07749462127685547
+    },
+    {
+      "node": 51,
+      "at": 1793847659.070189,
+      "rows": [
+        [
+          1088783,
+          "pg_partdist asynchronous commit",
+          "",
+          "active",
+          null,
+          null,
+          "2026-11-05 02:39:30.353812+00:00",
+          "partdist.dtx_dispatch"
+        ],
+        [
+          1094660,
+          "client backend",
+          "",
+          "active",
+          null,
+          null,
+          "2026-11-05 03:00:54.301543+00:00",
+          "partdist.pg_raft_catchup"
+        ],
+        [
+          1093783,
+          "client backend",
+          "",
+          "active",
+          null,
+          null,
+          "2026-11-05 03:00:58.582445+00:00",
+          "partdist.pg_raft_apply_committed"
+        ],
+        [
+          1092122,
+          "client backend",
+          "pg_raft_rpc",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          "2026-11-05 03:00:59.291377+00:00",
+          "partdist.pg_raft_heartbeat_multi"
+        ],
+        [
+          1088784,
+          "logical replication launcher",
+          "",
+          null,
+          "Activity",
+          "LogicalLauncherMain",
+          null,
+          null
+        ],
+        [
+          1088787,
+          "Citus Maintenance Daemon: 5/10",
+          "Citus Maintenance Daemon",
+          null,
+          "Extension",
+          "Extension",
+          null,
+          null
+        ],
+        [
+          1088786,
+          "pg_partdist replay worker",
+          "",
+          null,
+          "Extension",
+          "Extension",
+          null,
+          null
+        ],
+        [
+          1088773,
+          "background writer",
+          "",
+          null,
+          "Activity",
+          "BgWriterMain",
+          null,
+          null
+        ],
+        [
+          1088772,
+          "checkpointer",
+          "",
+          null,
+          "Activity",
+          "CheckpointerMain",
+          null,
+          null
+        ],
+        [
+          1088777,
+          "pg_raft apply",
+          "",
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          1088775,
+          "walwriter",
+          "",
+          null,
+          "Activity",
+          "WalWriterMain",
+          null,
+          null
+        ],
+        [
+          1088776,
+          "autovacuum launcher",
+          "",
+          null,
+          "Activity",
+          "AutoVacuumMain",
+          null,
+          null
+        ],
+        [
+          1088778,
+          "pg_raft",
+          "",
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          1088779,
+          "pg_raft",
+          "",
+          null,
+          "LWLock",
+          "pg_raft_durable_log",
+          null,
+          null
+        ]
+      ],
+      "seconds": 0.8159892559051514
+    },
+    {
+      "node": 3,
+      "at": 1793847659.8904235,
+      "rows": [
+        [
+          1092711,
+          "pg_partdist asynchronous commit",
+          "",
+          "active",
+          "Extension",
+          "Extension",
+          "2026-11-05 02:54:14.548805+00:00",
+          "partdist.dtx_dispatch"
+        ],
+        [
+          1094658,
+          "client backend",
+          "pg_raft_rpc",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          "2026-11-05 03:00:59.862031+00:00",
+          "partdist.pg_raft_append_entries"
+        ],
+        [
+          1092743,
+          "client backend",
+          "",
+          "active",
+          null,
+          null,
+          "2026-11-05 03:00:59.870663+00:00",
+          "partdist.pg_raft_apply_committed"
+        ],
+        [
+          1094659,
+          "client backend",
+          "pg_raft_rpc",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          "2026-11-05 03:00:59.973749+00:00",
+          "partdist.pg_raft_heartbeat_multi"
+        ],
+        [
+          1094694,
+          "client backend",
+          "",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          "2026-11-05 03:00:59.987364+00:00",
+          "partdist.dtx_recover_prepared"
+        ],
+        [
+          1092714,
+          "pg_partdist replay worker",
+          "",
+          null,
+          "Extension",
+          "Extension",
+          null,
+          null
+        ],
+        [
+          1092722,
+          "Citus Maintenance Daemon: 5/10",
+          "Citus Maintenance Daemon",
+          null,
+          "Extension",
+          "Extension",
+          null,
+          null
+        ],
+        [
+          1092700,
+          "background writer",
+          "",
+          null,
+          "Activity",
+          "BgWriterMain",
+          null,
+          null
+        ],
+        [
+          1092699,
+          "checkpointer",
+          "",
+          null,
+          "Activity",
+          "CheckpointerMain",
+          null,
+          null
+        ],
+        [
+          1092704,
+          "autovacuum launcher",
+          "",
+          null,
+          "Activity",
+          "AutoVacuumMain",
+          null,
+          null
+        ],
+        [
+          1092703,
+          "walwriter",
+          "",
+          null,
+          "Activity",
+          "WalWriterMain",
+          null,
+          null
+        ],
+        [
+          1092705,
+          "pg_raft apply",
+          "",
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          1092707,
+          "pg_raft",
+          "",
+          null,
+          "LWLock",
+          "pg_raft_durable_log",
+          null,
+          null
+        ],
+        [
+          1092706,
+          "pg_raft",
+          "",
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          1092713,
+          "logical replication launcher",
+          "",
+          null,
+          "Activity",
+          "LogicalLauncherMain",
+          null,
+          null
+        ]
+      ],
+      "seconds": 0.6415407657623291
+    },
+    {
+      "node": 47,
+      "at": 1793847660.5400894,
+      "rows": [
+        [
+          1088823,
+          "pg_partdist asynchronous commit",
+          "",
+          "active",
+          null,
+          null,
+          "2026-11-05 02:39:34.772700+00:00",
+          "partdist.dtx_dispatch"
+        ],
+        [
+          1094692,
+          "client backend",
+          "pg_raft_rpc",
+          "active",
+          null,
+          null,
+          "2026-11-05 03:01:00.474992+00:00",
+          "partdist.pg_raft_membership_status"
+        ],
+        [
+          1093274,
+          "client backend",
+          "",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          "2026-11-05 03:01:00.520265+00:00",
+          "partdist.pg_raft_apply_committed"
+        ],
+        [
+          1094698,
+          "client backend",
+          "pg_raft_rpc",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          "2026-11-05 03:01:01.528454+00:00",
+          "partdist.pg_raft_heartbeat_multi"
+        ],
+        [
+          1088824,
+          "logical replication launcher",
+          "",
+          null,
+          "Activity",
+          "LogicalLauncherMain",
+          null,
+          null
+        ],
+        [
+          1088826,
+          "pg_partdist replay worker",
+          "",
+          null,
+          "Extension",
+          "Extension",
+          null,
+          null
+        ],
+        [
+          1088827,
+          "Citus Maintenance Daemon: 5/10",
+          "Citus Maintenance Daemon",
+          null,
+          "Extension",
+          "Extension",
+          null,
+          null
+        ],
+        [
+          1088813,
+          "background writer",
+          "",
+          null,
+          "Activity",
+          "BgWriterMain",
+          null,
+          null
+        ],
+        [
+          1088812,
+          "checkpointer",
+          "",
+          null,
+          "Activity",
+          "CheckpointerMain",
+          null,
+          null
+        ],
+        [
+          1088816,
+          "autovacuum launcher",
+          "",
+          null,
+          "Activity",
+          "AutoVacuumMain",
+          null,
+          null
+        ],
+        [
+          1088815,
+          "walwriter",
+          "",
+          null,
+          "Activity",
+          "WalWriterMain",
+          null,
+          null
+        ],
+        [
+          1088817,
+          "pg_raft apply",
+          "",
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          1088818,
+          "pg_raft",
+          "",
+          null,
+          "Extension",
+          "Extension",
+          null,
+          null
+        ],
+        [
+          1088819,
+          "pg_raft",
+          "",
+          null,
+          "Extension",
+          "Extension",
+          null,
+          null
+        ]
+      ],
+      "seconds": 1.2325570583343506
+    }
+  ],
+  "cpu.max": "200000 100000\n",
+  "cpu.stat": "usage_usec 181798064536\nuser_usec 109464987207\nsystem_usec 72333077329\ncore_sched.force_idle_usec 0\nnr_periods 2075216\nnr_throttled 74888\nthrottled_usec 6916366165\nnr_bursts 0\nburst_usec 0\n",
+  "cpu.pressure": "some avg10=91.23 avg60=92.37 avg300=92.38 total=151300494459\nfull avg10=39.27 avg60=35.80 avg300=35.52 total=75599337461\n",
+  "memory.current": "1178071040\n",
+  "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n",
+  "memory.pressure": "some avg10=0.07 avg60=0.06 avg300=0.11 total=1528739890\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=271125064\n",
+  "io.pressure": "some avg10=1.12 avg60=1.56 avg300=1.61 total=5889851621\nfull avg10=0.01 avg60=0.05 avg300=0.04 total=1040477837\n",
+  "complete": true
+}

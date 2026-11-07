@@ -1,0 +1,6 @@
+{
+  "at": 1793734262.2545545,
+  "pid": 518722,
+  "signal": "SIGINT",
+  "reason": "Original baseline and same-UUID restore passed. All-voter readiness first failure is retained (remote physical verification timeout). Stop unchanged retries to apply bounded physical batch verification; no PGDATA/log/metadata edits. This intentional cancellation is distinct from the preceding product timeout."
+}

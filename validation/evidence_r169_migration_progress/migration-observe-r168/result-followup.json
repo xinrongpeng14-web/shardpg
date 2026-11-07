@@ -1,0 +1,40 @@
+{
+  "sql": "SELECT to_jsonb(i) FROM partdist.replica_move_intent i WHERE target_identity->>'node_id'='47' AND group_id IN (102012,102013)",
+  "rows": [
+    [
+      {
+        "group_id": 102012,
+        "created_at": "2026-11-04T17:42:53.471726+00:00",
+        "invitation": "d456a562-752b-40fb-8ca5-13fdac3fee1d",
+        "operation_key": "move:4:-2147483648:51:47",
+        "source_leader": 3,
+        "source_identity": {
+          "port": 18734,
+          "state": "active",
+          "node_id": 3,
+          "hostname": "127.0.0.1",
+          "last_term": 123,
+          "last_index": 145,
+          "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "system_identifier": "7703647113010010516",
+          "ledger_commit_index": 775
+        },
+        "target_identity": {
+          "port": 18747,
+          "state": "active",
+          "node_id": 47,
+          "hostname": "127.0.0.1",
+          "last_term": 368,
+          "last_index": 775,
+          "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "system_identifier": "7703653417874925446",
+          "ledger_commit_index": 775
+        }
+      }
+    ]
+  ],
+  "at": 1793814365.5375497,
+  "prior_query_error": "diagnostic query used nonexistent target_node; actual schema stores target_identity. No data or product state changed."
+}

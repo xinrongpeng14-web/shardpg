@@ -1,0 +1,51 @@
+{
+  "scope": "Offline private build for writer-scoped committed records with full prefix validation; no existing environment writes.",
+  "steps": [
+    {
+      "command": [
+        "python3",
+        "/source/pg-raft-src/test/test_committed_writer_filter.py"
+      ],
+      "code": 0,
+      "seconds": 0.7558696204796433
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-raft-src-r200-writer-filter",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 59.0459728166461
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-partdist-src-r200-writer-filter",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 0.17828125972300768
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c",
+      "sql/pg_raft--1.0.sql",
+      "sql/committed_data.sql",
+      "test/test_committed_writer_filter.py"
+    ],
+    "pg-partdist-src": [
+      "sql/native_prepared_verdict.sql",
+      "sql/readonly_branch_finish.sql",
+      "sql/pg_partdist--1.0.sql"
+    ]
+  },
+  "passed": true
+}

@@ -1,0 +1,98 @@
+{
+  "scope": "Production SQL predicate evaluated by actual PostgreSQL over the four real\nr157 physical observations; this is a component policy check, not a repair.\n",
+  "checks": [
+    {
+      "label": "102012-actual-missing-start",
+      "expected": true,
+      "actual": true
+    },
+    {
+      "label": "102012-reverse-source",
+      "expected": false,
+      "actual": false
+    },
+    {
+      "label": "102012-already-identical",
+      "expected": true,
+      "actual": true
+    },
+    {
+      "label": "102012-different_nonzero",
+      "expected": false,
+      "actual": false
+    },
+    {
+      "label": "102012-missing_slots",
+      "expected": false,
+      "actual": false
+    },
+    {
+      "label": "102012-unsupported_decoder",
+      "expected": false,
+      "actual": false
+    },
+    {
+      "label": "102012-changed_page",
+      "expected": false,
+      "actual": false
+    },
+    {
+      "label": "102012-missing_digest",
+      "expected": false,
+      "actual": false
+    },
+    {
+      "label": "102012-unexplained_full_digest",
+      "expected": false,
+      "actual": false
+    },
+    {
+      "label": "102013-actual-missing-start",
+      "expected": true,
+      "actual": true
+    },
+    {
+      "label": "102013-reverse-source",
+      "expected": false,
+      "actual": false
+    },
+    {
+      "label": "102013-already-identical",
+      "expected": true,
+      "actual": true
+    },
+    {
+      "label": "102013-different_nonzero",
+      "expected": false,
+      "actual": false
+    },
+    {
+      "label": "102013-missing_slots",
+      "expected": false,
+      "actual": false
+    },
+    {
+      "label": "102013-unsupported_decoder",
+      "expected": false,
+      "actual": false
+    },
+    {
+      "label": "102013-changed_page",
+      "expected": false,
+      "actual": false
+    },
+    {
+      "label": "102013-missing_digest",
+      "expected": false,
+      "actual": false
+    },
+    {
+      "label": "102013-unexplained_full_digest",
+      "expected": false,
+      "actual": false
+    }
+  ],
+  "source_sha256": "a9218ec9fd42479df7f7d5b5cab11a4ac9e88c0e399e5ab0b29c8017afc8a758",
+  "sql": "SELECT $1->'fingerprint'->>'format'='physical_sha256_toast_owner_v2' AND $1->'fingerprint'->>'abort_metadata_protocol'='1' AND $2->'fingerprint'->>'abort_metadata_protocol'='1' AND jsonb_typeof($1->'fingerprint'->'abort_start_slots')='object' AND jsonb_typeof($2->'fingerprint'->'abort_start_slots')='object' AND ($1->'fingerprint'=$2->'fingerprint' OR $1->'fingerprint'->'abort_start_slots'<>$2->'fingerprint'->'abort_start_slots') AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(($1->'fingerprint'->'forks') || ($2->'fingerprint'->'forks')) f WHERE (f->>'sha256' ~ '^[0-9a-f]{64}$') IS DISTINCT FROM true OR (f->>'abort_metadata_sha256' ~ '^[0-9a-f]{64}$') IS DISTINCT FROM true) AND (($1->'fingerprint')-'forks'-'abort_start_slots')=(($2->'fingerprint')-'forks'-'abort_start_slots') AND (SELECT jsonb_agg(v-'sha256' ORDER BY v->>'role',v->>'ord',v->>'fork') FROM jsonb_array_elements($1->'fingerprint'->'forks') v) = (SELECT jsonb_agg(v-'sha256' ORDER BY v->>'role',v->>'ord',v->>'fork') FROM jsonb_array_elements($2->'fingerprint'->'forks') v) AND NOT EXISTS(SELECT 1 FROM jsonb_each_text($1->'fingerprint'->'abort_start_slots') a FULL JOIN jsonb_each_text($2->'fingerprint'->'abort_start_slots') b USING(key) WHERE a.value IS NULL OR b.value IS NULL OR a.value::bigint<0 OR b.value::bigint<0 OR (a.value::bigint<>b.value::bigint AND NOT (a.value::bigint>0 AND b.value::bigint=0)))",
+  "passed": true
+}

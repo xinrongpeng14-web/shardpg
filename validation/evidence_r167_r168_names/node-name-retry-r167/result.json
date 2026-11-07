@@ -1,0 +1,740 @@
+{
+  "scope": "Real name management: recover old lost reply, A-B-A, repeat and cancellation.\nRead independent control RDL under its file lock; never edit SQL intent or\nprojection. Cancellation is directed only at this test's own client backend.\n",
+  "calls": [
+    {
+      "sql": "SELECT to_jsonb(i) FROM partdist.control_proposal_intent i WHERE operation_key='node-name:47:edge47'",
+      "args": [],
+      "at": 1793813962.8068936,
+      "rows": [
+        [
+          {
+            "applied": true,
+            "payload": {
+              "port": 18747,
+              "status": "active",
+              "node_id": 47,
+              "hostname": "127.0.0.1",
+              "display_name": "edge47"
+            },
+            "evidence": {
+              "node_id": 47,
+              "display_name": "edge47",
+              "control_index": 779
+            },
+            "created_at": "2026-11-04T16:40:36.75186+00:00",
+            "updated_at": "2026-11-04T17:39:00.723216+00:00",
+            "journal_index": 779,
+            "operation_key": "node-name:47:edge47",
+            "operation_type": "OP_NODE_STATUS"
+          }
+        ]
+      ],
+      "seconds": 0.15810823440551758
+    },
+    {
+      "sql": "SELECT * FROM shardpg.set_node_name(%s,%s,%s)",
+      "args": [
+        "127.0.0.1",
+        18747,
+        "edge47"
+      ],
+      "at": 1793813962.965725,
+      "rows": [
+        [
+          "node 47 (127.0.0.1:18747) is named edge47 at control index 779"
+        ]
+      ],
+      "seconds": 7.74603271484375
+    },
+    {
+      "sql": "SELECT * FROM shardpg.set_node_name(%s,%s,%s)",
+      "args": [
+        "127.0.0.1",
+        18747,
+        "edge47-alt"
+      ],
+      "at": 1793813970.7720413,
+      "rows": [
+        [
+          "node 47 (127.0.0.1:18747) is named edge47-alt at control index 789"
+        ]
+      ],
+      "seconds": 31.04047679901123
+    },
+    {
+      "sql": "SELECT to_jsonb(i) FROM partdist.control_proposal_intent i WHERE operation_type='OP_NODE_STATUS' AND payload->>'node_id'='47' AND payload->>'display_name'=%s ORDER BY applied ASC,journal_index DESC NULLS FIRST LIMIT 1",
+      "args": [
+        "edge47-alt"
+      ],
+      "at": 1793814001.9580762,
+      "rows": [
+        [
+          {
+            "applied": true,
+            "payload": {
+              "port": 18747,
+              "status": "active",
+              "node_id": 47,
+              "hostname": "127.0.0.1",
+              "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "display_name": "edge47-alt",
+              "name_request": "65e32d07-ca42-4177-b8b2-0a7f868cf96e"
+            },
+            "evidence": {
+              "node_id": 47,
+              "display_name": "edge47-alt",
+              "control_index": 789
+            },
+            "created_at": "2026-11-04T17:39:31.444627+00:00",
+            "updated_at": "2026-11-04T17:40:01.744556+00:00",
+            "journal_index": 789,
+            "operation_key": "node-name:47:65e32d07-ca42-4177-b8b2-0a7f868cf96e",
+            "operation_type": "OP_NODE_STATUS"
+          }
+        ]
+      ],
+      "seconds": 0.05416083335876465
+    },
+    {
+      "sql": "SELECT * FROM shardpg.set_node_name(%s,%s,%s)",
+      "args": [
+        "127.0.0.1",
+        18747,
+        "edge47-alt"
+      ],
+      "at": 1793814002.0130103,
+      "rows": [
+        [
+          "node 47 (127.0.0.1:18747) is named edge47-alt at control index 789"
+        ]
+      ],
+      "seconds": 8.489521503448486
+    },
+    {
+      "sql": "SELECT to_jsonb(i) FROM partdist.control_proposal_intent i WHERE operation_type='OP_NODE_STATUS' AND payload->>'node_id'='47' AND payload->>'display_name'=%s ORDER BY applied ASC,journal_index DESC NULLS FIRST LIMIT 1",
+      "args": [
+        "edge47-alt"
+      ],
+      "at": 1793814010.526718,
+      "rows": [
+        [
+          {
+            "applied": true,
+            "payload": {
+              "port": 18747,
+              "status": "active",
+              "node_id": 47,
+              "hostname": "127.0.0.1",
+              "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "display_name": "edge47-alt",
+              "name_request": "65e32d07-ca42-4177-b8b2-0a7f868cf96e"
+            },
+            "evidence": {
+              "node_id": 47,
+              "display_name": "edge47-alt",
+              "control_index": 789
+            },
+            "created_at": "2026-11-04T17:39:31.444627+00:00",
+            "updated_at": "2026-11-04T17:40:10.309753+00:00",
+            "journal_index": 789,
+            "operation_key": "node-name:47:65e32d07-ca42-4177-b8b2-0a7f868cf96e",
+            "operation_type": "OP_NODE_STATUS"
+          }
+        ]
+      ],
+      "seconds": 0.16632866859436035
+    },
+    {
+      "sql": "SELECT * FROM shardpg.set_node_name(%s,%s,%s)",
+      "args": [
+        "127.0.0.1",
+        18747,
+        "edge47"
+      ],
+      "at": 1793814010.7039087,
+      "rows": [
+        [
+          "node 47 (127.0.0.1:18747) is named edge47 at control index 790"
+        ]
+      ],
+      "seconds": 13.552552938461304
+    },
+    {
+      "sql": "SELECT to_jsonb(i) FROM partdist.control_proposal_intent i WHERE operation_type='OP_NODE_STATUS' AND payload->>'node_id'='47' AND payload->>'display_name'=%s ORDER BY applied ASC,journal_index DESC NULLS FIRST LIMIT 1",
+      "args": [
+        "edge47"
+      ],
+      "at": 1793814024.2575815,
+      "rows": [
+        [
+          {
+            "applied": true,
+            "payload": {
+              "port": 18747,
+              "status": "active",
+              "node_id": 47,
+              "hostname": "127.0.0.1",
+              "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "display_name": "edge47",
+              "name_request": "71f8dd38-5d8d-4ab7-9ba1-3dc40e9a0244"
+            },
+            "evidence": {
+              "node_id": 47,
+              "display_name": "edge47",
+              "control_index": 790
+            },
+            "created_at": "2026-11-04T17:40:11.557376+00:00",
+            "updated_at": "2026-11-04T17:40:24.242731+00:00",
+            "journal_index": 790,
+            "operation_key": "node-name:47:71f8dd38-5d8d-4ab7-9ba1-3dc40e9a0244",
+            "operation_type": "OP_NODE_STATUS"
+          }
+        ]
+      ],
+      "seconds": 0.010033845901489258
+    },
+    {
+      "sql": "SELECT * FROM shardpg.set_node_name(%s,%s,%s)",
+      "args": [
+        "127.0.0.1",
+        18747,
+        "edge47"
+      ],
+      "at": 1793814024.27254,
+      "rows": [
+        [
+          "node 47 (127.0.0.1:18747) is named edge47 at control index 790"
+        ]
+      ],
+      "seconds": 7.50721549987793
+    },
+    {
+      "sql": "SELECT to_jsonb(i) FROM partdist.control_proposal_intent i WHERE operation_type='OP_NODE_STATUS' AND payload->>'node_id'='47' AND payload->>'display_name'=%s ORDER BY applied ASC,journal_index DESC NULLS FIRST LIMIT 1",
+      "args": [
+        "edge47"
+      ],
+      "at": 1793814031.78548,
+      "rows": [
+        [
+          {
+            "applied": true,
+            "payload": {
+              "port": 18747,
+              "status": "active",
+              "node_id": 47,
+              "hostname": "127.0.0.1",
+              "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "display_name": "edge47",
+              "name_request": "71f8dd38-5d8d-4ab7-9ba1-3dc40e9a0244"
+            },
+            "evidence": {
+              "node_id": 47,
+              "display_name": "edge47",
+              "control_index": 790
+            },
+            "created_at": "2026-11-04T17:40:11.557376+00:00",
+            "updated_at": "2026-11-04T17:40:31.753634+00:00",
+            "journal_index": 790,
+            "operation_key": "node-name:47:71f8dd38-5d8d-4ab7-9ba1-3dc40e9a0244",
+            "operation_type": "OP_NODE_STATUS"
+          }
+        ]
+      ],
+      "seconds": 0.011009454727172852
+    },
+    {
+      "sql": "SELECT applied,journal_index FROM partdist.control_proposal_intent WHERE payload->>'node_id'='47' AND payload->>'display_name'=%s",
+      "args": [
+        "edge47-claim-0"
+      ],
+      "at": 1793814032.291209,
+      "rows": [],
+      "seconds": 0.01942133903503418
+    },
+    {
+      "sql": "SELECT applied,journal_index FROM partdist.control_proposal_intent WHERE payload->>'node_id'='47' AND payload->>'display_name'=%s",
+      "args": [
+        "edge47-claim-0"
+      ],
+      "at": 1793814032.550805,
+      "rows": [],
+      "seconds": 0.14086055755615234
+    },
+    {
+      "sql": "SELECT applied,journal_index FROM partdist.control_proposal_intent WHERE payload->>'node_id'='47' AND payload->>'display_name'=%s",
+      "args": [
+        "edge47-claim-0"
+      ],
+      "at": 1793814032.8000903,
+      "rows": [],
+      "seconds": 0.0072515010833740234
+    },
+    {
+      "sql": "SELECT applied,journal_index FROM partdist.control_proposal_intent WHERE payload->>'node_id'='47' AND payload->>'display_name'=%s",
+      "args": [
+        "edge47-claim-0"
+      ],
+      "at": 1793814033.2025585,
+      "rows": [],
+      "seconds": 0.0075795650482177734
+    },
+    {
+      "sql": "SELECT applied,journal_index FROM partdist.control_proposal_intent WHERE payload->>'node_id'='47' AND payload->>'display_name'=%s",
+      "args": [
+        "edge47-claim-0"
+      ],
+      "at": 1793814033.311826,
+      "rows": [
+        [
+          false,
+          null
+        ]
+      ],
+      "seconds": 0.1411738395690918
+    },
+    {
+      "sql": "SELECT pg_cancel_backend(%s)",
+      "args": [
+        943433
+      ],
+      "at": 1793814033.4868135,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.039629459381103516
+    },
+    {
+      "sql": "SELECT applied,journal_index FROM partdist.control_proposal_intent WHERE payload->>'node_id'='47' AND payload->>'display_name'=%s",
+      "args": [
+        "edge47-claim-0"
+      ],
+      "at": 1793814033.7120807,
+      "rows": [
+        [
+          false,
+          null
+        ]
+      ],
+      "seconds": 0.3083968162536621
+    },
+    {
+      "sql": "SELECT * FROM shardpg.set_node_name(%s,%s,%s)",
+      "args": [
+        "127.0.0.1",
+        18751,
+        "edge47-claim-0"
+      ],
+      "at": 1793814034.0261192,
+      "error": {
+        "code": "55000",
+        "message": "display name is reserved by another node pending request",
+        "detail": null
+      },
+      "seconds": 0.19943714141845703
+    },
+    {
+      "sql": "SELECT * FROM shardpg.remove_node(%s,%s)",
+      "args": [
+        "127.0.0.1",
+        18747
+      ],
+      "at": 1793814034.237553,
+      "error": {
+        "code": "55000",
+        "message": "node removal stopped at preflight: node removal is waiting for the original display-name request",
+        "detail": "{\"cause\": \"\", \"phase\": \"preflight\", \"endpoint\": \"127.0.0.1:18747\", \"request_id\": null, \"operation_key\": \"remove:1dd4d518-2667-43e5-848c-a9fed74262ae:47:fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9\", \"remote_outcome_may_be_committed\": false}"
+      },
+      "seconds": 0.4649171829223633
+    },
+    {
+      "sql": "SELECT * FROM shardpg.set_node_name(%s,%s,%s)",
+      "args": [
+        "127.0.0.1",
+        18747,
+        "edge47-claim-0"
+      ],
+      "at": 1793814034.7049267,
+      "rows": [
+        [
+          "node 47 (127.0.0.1:18747) is named edge47-claim-0 at control index 791"
+        ]
+      ],
+      "seconds": 24.5674045085907
+    },
+    {
+      "sql": "SELECT to_jsonb(i) FROM partdist.control_proposal_intent i WHERE operation_type='OP_NODE_STATUS' AND payload->>'node_id'='47' AND payload->>'display_name'=%s ORDER BY applied ASC,journal_index DESC NULLS FIRST LIMIT 1",
+      "args": [
+        "edge47-claim-0"
+      ],
+      "at": 1793814059.286579,
+      "rows": [
+        [
+          {
+            "applied": true,
+            "payload": {
+              "port": 18747,
+              "status": "active",
+              "node_id": 47,
+              "hostname": "127.0.0.1",
+              "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "display_name": "edge47-claim-0",
+              "name_request": "1692d526-b21d-4bf1-a0c7-f699cad77b18"
+            },
+            "evidence": {
+              "node_id": 47,
+              "display_name": "edge47-claim-0",
+              "control_index": 791
+            },
+            "created_at": "2026-11-04T17:40:33.28853+00:00",
+            "updated_at": "2026-11-04T17:40:59.211427+00:00",
+            "journal_index": 791,
+            "operation_key": "node-name:47:1692d526-b21d-4bf1-a0c7-f699cad77b18",
+            "operation_type": "OP_NODE_STATUS"
+          }
+        ]
+      ],
+      "seconds": 0.43573927879333496
+    },
+    {
+      "sql": "SELECT * FROM shardpg.set_node_name(%s,%s,%s)",
+      "args": [
+        "127.0.0.1",
+        18747,
+        "edge47"
+      ],
+      "at": 1793814059.7535844,
+      "rows": [
+        [
+          "node 47 (127.0.0.1:18747) is named edge47 at control index 792"
+        ]
+      ],
+      "seconds": 12.034347772598267
+    },
+    {
+      "sql": "SELECT pg_cancel_backend(%s)",
+      "args": [
+        943662
+      ],
+      "at": 1793814081.1998148,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.004259586334228516
+    },
+    {
+      "sql": "SELECT * FROM shardpg.set_node_name(%s,%s,%s)",
+      "args": [
+        "127.0.0.1",
+        18747,
+        "edge47-replyloss"
+      ],
+      "at": 1793814081.2585828,
+      "rows": [
+        [
+          "node 47 (127.0.0.1:18747) is named edge47-replyloss at control index 793"
+        ]
+      ],
+      "seconds": 30.043242931365967
+    },
+    {
+      "sql": "SELECT to_jsonb(i) FROM partdist.control_proposal_intent i WHERE operation_type='OP_NODE_STATUS' AND payload->>'node_id'='47' AND payload->>'display_name'=%s ORDER BY applied ASC,journal_index DESC NULLS FIRST LIMIT 1",
+      "args": [
+        "edge47-replyloss"
+      ],
+      "at": 1793814111.9907374,
+      "rows": [
+        [
+          {
+            "applied": true,
+            "payload": {
+              "port": 18747,
+              "status": "active",
+              "node_id": 47,
+              "hostname": "127.0.0.1",
+              "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "display_name": "edge47-replyloss",
+              "name_request": "a817a367-c837-4178-b6d8-d79e44dff8ec"
+            },
+            "evidence": {
+              "node_id": 47,
+              "display_name": "edge47-replyloss",
+              "control_index": 793
+            },
+            "created_at": "2026-11-04T17:41:12.970716+00:00",
+            "updated_at": "2026-11-04T17:41:51.20384+00:00",
+            "journal_index": 793,
+            "operation_key": "node-name:47:a817a367-c837-4178-b6d8-d79e44dff8ec",
+            "operation_type": "OP_NODE_STATUS"
+          }
+        ]
+      ],
+      "seconds": 0.5193657875061035
+    },
+    {
+      "sql": "SELECT * FROM shardpg.set_node_name(%s,%s,%s)",
+      "args": [
+        "127.0.0.1",
+        18747,
+        "edge47"
+      ],
+      "at": 1793814113.2702837,
+      "rows": [
+        [
+          "node 47 (127.0.0.1:18747) is named edge47 at control index 794"
+        ]
+      ],
+      "seconds": 31.921837329864502
+    },
+    {
+      "sql": "SELECT to_jsonb(i) FROM partdist.control_proposal_intent i WHERE operation_type='OP_NODE_STATUS' AND payload->>'node_id'='47' AND payload->>'display_name'=%s ORDER BY applied ASC,journal_index DESC NULLS FIRST LIMIT 1",
+      "args": [
+        "edge47"
+      ],
+      "at": 1793814145.235863,
+      "rows": [
+        [
+          {
+            "applied": true,
+            "payload": {
+              "port": 18747,
+              "status": "active",
+              "node_id": 47,
+              "hostname": "127.0.0.1",
+              "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "display_name": "edge47",
+              "name_request": "d72ee83d-ee91-437e-a094-0feb1520b0cb"
+            },
+            "evidence": {
+              "node_id": 47,
+              "display_name": "edge47",
+              "control_index": 794
+            },
+            "created_at": "2026-11-04T17:41:59.51693+00:00",
+            "updated_at": "2026-11-04T17:42:25.006334+00:00",
+            "journal_index": 794,
+            "operation_key": "node-name:47:d72ee83d-ee91-437e-a094-0feb1520b0cb",
+            "operation_type": "OP_NODE_STATUS"
+          }
+        ]
+      ],
+      "seconds": 0.46840858459472656
+    },
+    {
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "at": 1793814145.7500086,
+      "rows": [
+        [
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.05111885070800781
+    }
+  ],
+  "before": [
+    {
+      "index": 779,
+      "term": 368,
+      "op": "OP_NODE_STATUS",
+      "payload": {
+        "port": 18747,
+        "status": "active",
+        "node_id": 47,
+        "hostname": "127.0.0.1",
+        "display_name": "edge47"
+      }
+    }
+  ],
+  "claim_cases": [
+    {
+      "name": "edge47-claim-0",
+      "reservation_observed": [
+        [
+          false,
+          null
+        ]
+      ],
+      "request": {
+        "error": {
+          "code": "57014",
+          "message": "canceling statement due to user request"
+        }
+      },
+      "after_cancel": [
+        [
+          false,
+          null
+        ]
+      ],
+      "conflict": {
+        "code": "55000",
+        "message": "display name is reserved by another node pending request"
+      },
+      "removal_error": "node removal stopped at preflight: node removal is waiting for the original display-name request"
+    }
+  ],
+  "cancelled_request": {
+    "error": {
+      "code": "57014",
+      "message": "canceling statement due to user request"
+    }
+  },
+  "committed_before_cancel": [
+    {
+      "index": 793,
+      "term": 370,
+      "op": "OP_NODE_STATUS",
+      "payload": {
+        "port": 18747,
+        "status": "active",
+        "node_id": 47,
+        "hostname": "127.0.0.1",
+        "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "display_name": "edge47-replyloss",
+        "name_request": "a817a367-c837-4178-b6d8-d79e44dff8ec"
+      }
+    }
+  ],
+  "after": [
+    {
+      "index": 779,
+      "term": 368,
+      "op": "OP_NODE_STATUS",
+      "payload": {
+        "port": 18747,
+        "status": "active",
+        "node_id": 47,
+        "hostname": "127.0.0.1",
+        "display_name": "edge47"
+      }
+    },
+    {
+      "index": 789,
+      "term": 370,
+      "op": "OP_NODE_STATUS",
+      "payload": {
+        "port": 18747,
+        "status": "active",
+        "node_id": 47,
+        "hostname": "127.0.0.1",
+        "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "display_name": "edge47-alt",
+        "name_request": "65e32d07-ca42-4177-b8b2-0a7f868cf96e"
+      }
+    },
+    {
+      "index": 790,
+      "term": 370,
+      "op": "OP_NODE_STATUS",
+      "payload": {
+        "port": 18747,
+        "status": "active",
+        "node_id": 47,
+        "hostname": "127.0.0.1",
+        "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "display_name": "edge47",
+        "name_request": "71f8dd38-5d8d-4ab7-9ba1-3dc40e9a0244"
+      }
+    },
+    {
+      "index": 791,
+      "term": 370,
+      "op": "OP_NODE_STATUS",
+      "payload": {
+        "port": 18747,
+        "status": "active",
+        "node_id": 47,
+        "hostname": "127.0.0.1",
+        "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "display_name": "edge47-claim-0",
+        "name_request": "1692d526-b21d-4bf1-a0c7-f699cad77b18"
+      }
+    },
+    {
+      "index": 792,
+      "term": 370,
+      "op": "OP_NODE_STATUS",
+      "payload": {
+        "port": 18747,
+        "status": "active",
+        "node_id": 47,
+        "hostname": "127.0.0.1",
+        "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "display_name": "edge47",
+        "name_request": "f59def4f-a81d-4396-8362-ef36516474dc"
+      }
+    },
+    {
+      "index": 793,
+      "term": 370,
+      "op": "OP_NODE_STATUS",
+      "payload": {
+        "port": 18747,
+        "status": "active",
+        "node_id": 47,
+        "hostname": "127.0.0.1",
+        "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "display_name": "edge47-replyloss",
+        "name_request": "a817a367-c837-4178-b6d8-d79e44dff8ec"
+      }
+    },
+    {
+      "index": 794,
+      "term": 370,
+      "op": "OP_NODE_STATUS",
+      "payload": {
+        "port": 18747,
+        "status": "active",
+        "node_id": 47,
+        "hostname": "127.0.0.1",
+        "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "display_name": "edge47",
+        "name_request": "d72ee83d-ee91-437e-a094-0feb1520b0cb"
+      }
+    }
+  ],
+  "final_ticket": {
+    "applied": true,
+    "payload": {
+      "port": 18747,
+      "status": "active",
+      "node_id": 47,
+      "hostname": "127.0.0.1",
+      "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "display_name": "edge47",
+      "name_request": "d72ee83d-ee91-437e-a094-0feb1520b0cb"
+    },
+    "evidence": {
+      "node_id": 47,
+      "display_name": "edge47",
+      "control_index": 794
+    },
+    "created_at": "2026-11-04T17:41:59.51693+00:00",
+    "updated_at": "2026-11-04T17:42:25.006334+00:00",
+    "journal_index": 794,
+    "operation_key": "node-name:47:d72ee83d-ee91-437e-a094-0feb1520b0cb",
+    "operation_type": "OP_NODE_STATUS"
+  },
+  "passed": true
+}

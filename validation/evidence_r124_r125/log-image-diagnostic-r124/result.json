@@ -1,0 +1,71 @@
+{
+  "scope": "Run the real read-only image verifier on node51 while all other disposable\nnodes remain stopped. No quorum, no warning archival, no membership mutation.\nThe supplied retained-stream boundary is diagnostic, not recovery authority.\n",
+  "commands": [
+    {
+      "args": [
+        "make",
+        "-C",
+        "/work/pg-raft-src-r124-recovery",
+        "install",
+        "PG_CONFIG=/work/pg-install/bin/pg_config"
+      ],
+      "code": 0
+    },
+    {
+      "args": [
+        "make",
+        "-C",
+        "/work/pg-partdist-src-r124-recovery",
+        "install",
+        "PG_CONFIG=/work/pg-install/bin/pg_config"
+      ],
+      "code": 0
+    },
+    {
+      "args": [
+        "runuser",
+        "-u",
+        "postgres",
+        "--",
+        "env",
+        "PGPASSFILE=/work/scale-e2e-v8/pgpass",
+        "/work/pg-install/bin/pg_ctl",
+        "-D",
+        "/work/scale-e2e-v8/node51",
+        "-w",
+        "-t",
+        "60",
+        "-l",
+        "/work/scale-e2e-v8/node51/server.log",
+        "start"
+      ],
+      "code": 0
+    },
+    {
+      "args": [
+        "runuser",
+        "-u",
+        "postgres",
+        "--",
+        "/work/pg-install/bin/pg_ctl",
+        "-D",
+        "/work/scale-e2e-v8/node51",
+        "-w",
+        "-t",
+        "60",
+        "-m",
+        "fast",
+        "stop"
+      ],
+      "code": 0
+    }
+  ],
+  "warning_before": "2429859acf932b0d5f3f73ebf0203392ca1668881b335b0d9da4975323f14d8b",
+  "observed_error": {
+    "code": "0A000",
+    "message": "physical page lacks a complete final baseline image",
+    "detail": "role=2 ordinal=0 fork=1 block=1 image_plsn=0 last_change=0 baseline=(577,697)"
+  },
+  "warning_after": "2429859acf932b0d5f3f73ebf0203392ca1668881b335b0d9da4975323f14d8b",
+  "diagnostic_complete": true
+}

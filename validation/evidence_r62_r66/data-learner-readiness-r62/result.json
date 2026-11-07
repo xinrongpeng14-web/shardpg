@@ -1,0 +1,537 @@
+{
+  "scope": "Real fixed-prefix ACK and physical learner readiness; no voter or route changes.",
+  "calls": [
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [
+              3
+            ],
+            "generation": 102013,
+            "local_node": 2,
+            "config_term": 7,
+            "leader_node": 2,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 11,
+            "current_term": 18,
+            "last_applied": 62,
+            "last_log_index": 62,
+            "committed_voters": [
+              2
+            ],
+            "effective_learners": [
+              3
+            ],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              2
+            ],
+            "journal_commit_index": 62,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 7,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 11
+          }
+        ]
+      ],
+      "seconds": 0.7744025038555264
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [
+              3
+            ],
+            "generation": 102013,
+            "local_node": 3,
+            "config_term": 7,
+            "leader_node": 2,
+            "local_voter": false,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 11,
+            "current_term": 18,
+            "last_applied": 62,
+            "last_log_index": 62,
+            "committed_voters": [
+              2
+            ],
+            "effective_learners": [
+              3
+            ],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              2
+            ],
+            "journal_commit_index": 62,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 7,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 11
+          }
+        ]
+      ],
+      "seconds": 0.2953962227329612
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target must verify its admitted physical baseline, exact ParWAL/RDL, configuration and committed replay checkpoint",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 2.05851917155087
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target must verify its admitted physical baseline, exact ParWAL/RDL, configuration and committed replay checkpoint",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 2.568695486523211
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target must verify its admitted physical baseline, exact ParWAL/RDL, configuration and committed replay checkpoint",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 3.2542142858728766
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target must verify its admitted physical baseline, exact ParWAL/RDL, configuration and committed replay checkpoint",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 1.6920178970322013
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target must verify its admitted physical baseline, exact ParWAL/RDL, configuration and committed replay checkpoint",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 4.936789625324309
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target must verify its admitted physical baseline, exact ParWAL/RDL, configuration and committed replay checkpoint",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 1.9896770110353827
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target must verify its admitted physical baseline, exact ParWAL/RDL, configuration and committed replay checkpoint",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 4.261354339309037
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target must verify its admitted physical baseline, exact ParWAL/RDL, configuration and committed replay checkpoint",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 1.3218250190839171
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target must verify its admitted physical baseline, exact ParWAL/RDL, configuration and committed replay checkpoint",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 0.5301597816869617
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target must verify its admitted physical baseline, exact ParWAL/RDL, configuration and committed replay checkpoint",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 3.549234992824495
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target has not durably acknowledged the exact committed data prefix",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 3.567201279103756
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target must verify its admitted physical baseline, exact ParWAL/RDL, configuration and committed replay checkpoint",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 2.48298466950655
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target must verify its admitted physical baseline, exact ParWAL/RDL, configuration and committed replay checkpoint",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 1.8547090413048863
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target must verify its admitted physical baseline, exact ParWAL/RDL, configuration and committed replay checkpoint",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 8.72423427645117
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target must verify its admitted physical baseline, exact ParWAL/RDL, configuration and committed replay checkpoint",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 2.176370612345636
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target must verify its admitted physical baseline, exact ParWAL/RDL, configuration and committed replay checkpoint",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 6.465813286602497
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target must verify its admitted physical baseline, exact ParWAL/RDL, configuration and committed replay checkpoint",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 2.0875705033540726
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target must verify its admitted physical baseline, exact ParWAL/RDL, configuration and committed replay checkpoint",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 1.8330190842971206
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target must verify its admitted physical baseline, exact ParWAL/RDL, configuration and committed replay checkpoint",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 2.0095543079078197
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target must verify its admitted physical baseline, exact ParWAL/RDL, configuration and committed replay checkpoint",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 2.154463096521795
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target must verify its admitted physical baseline, exact ParWAL/RDL, configuration and committed replay checkpoint",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 1.7322553303092718
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target must verify its admitted physical baseline, exact ParWAL/RDL, configuration and committed replay checkpoint",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 3.2208477007225156
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target must verify its admitted physical baseline, exact ParWAL/RDL, configuration and committed replay checkpoint",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 4.2700914135202765
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_group_verify_learner(%s,%s)",
+      "args": [
+        102012,
+        3
+      ],
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: data learner is not ready",
+        "detail": "target must verify its admitted physical baseline, exact ParWAL/RDL, configuration and committed replay checkpoint",
+        "hint": "Preserve the invitation and retry after connectivity, independent apply and physical replay recover."
+      },
+      "seconds": 2.2285940619185567
+    }
+  ],
+  "before": {
+    "2": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102012,
+      "learners": [
+        3
+      ],
+      "generation": 102013,
+      "local_node": 2,
+      "config_term": 7,
+      "leader_node": 2,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 11,
+      "current_term": 18,
+      "last_applied": 62,
+      "last_log_index": 62,
+      "committed_voters": [
+        2
+      ],
+      "effective_learners": [
+        3
+      ],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        2
+      ],
+      "journal_commit_index": 62,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 7,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 11
+    },
+    "3": {
+      "role": "follower",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102012,
+      "learners": [
+        3
+      ],
+      "generation": 102013,
+      "local_node": 3,
+      "config_term": 7,
+      "leader_node": 2,
+      "local_voter": false,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 11,
+      "current_term": 18,
+      "last_applied": 62,
+      "last_log_index": 62,
+      "committed_voters": [
+        2
+      ],
+      "effective_learners": [
+        3
+      ],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        2
+      ],
+      "journal_commit_index": 62,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 7,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 11
+    }
+  },
+  "receipt_hash": "d767ea68f2551e7b0b619cab7d3300d598db98a2397d6aa49b69cc22d162bd05",
+  "error": "ObjectNotInPrerequisiteState('pg_raft: data learner is not ready\\nDETAIL:  target must verify its admitted physical baseline, exact ParWAL/RDL, configuration and committed replay checkpoint\\nHINT:  Preserve the invitation and retry after connectivity, independent apply and physical replay recover.\\n')"
+}

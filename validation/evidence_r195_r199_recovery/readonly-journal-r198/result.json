@@ -1,0 +1,2583 @@
+{
+  "3:102012": {
+    "sha256": "a44bcab8cb9bbf48a94b555af02ceb3a18e01d84a5a92f6b331c6d7483c1b824",
+    "commit": 1265,
+    "last": 1265,
+    "records": [
+      {
+        "index": 1228,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1090,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 6,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 48
+        },
+        "dtx": {
+          "tx": 118788,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 1,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      },
+      {
+        "index": 1229,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1091,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 5,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118786,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1230,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1092,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 1,
+          "flags": 8,
+          "gxid": 1407374883679554,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118789,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1231,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1093,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 16,
+          "flags": 2,
+          "gxid": 1407374883679554,
+          "nbytes": 24
+        },
+        "marker_hex": "e86735000000000000000000000000000000000004000000"
+      },
+      {
+        "index": 1232,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1094,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 2,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 48
+        },
+        "dtx": {
+          "tx": 118789,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 2,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      },
+      {
+        "index": 1233,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1095,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 3,
+          "flags": 8,
+          "gxid": 1407374883679502,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118787,
+          "coord": 102012,
+          "cts": 3500005,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1234,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1096,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 0,
+          "flags": 2,
+          "gxid": 1407374883679502,
+          "nbytes": 32
+        },
+        "marker_hex": "0000000000000000e567350000000000000000000b0000000000000000200100"
+      },
+      {
+        "index": 1235,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1097,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 1,
+          "flags": 8,
+          "gxid": 1407374883679568,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118790,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1236,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1098,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 16,
+          "flags": 2,
+          "gxid": 1407374883679568,
+          "nbytes": 24
+        },
+        "marker_hex": "ea6735000000000000000000000000000000000004000000"
+      },
+      {
+        "index": 1237,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1099,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 6,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 48
+        },
+        "dtx": {
+          "tx": 118790,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 1,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      },
+      {
+        "index": 1238,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1100,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 2,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 48
+        },
+        "dtx": {
+          "tx": 118788,
+          "coord": 102012,
+          "cts": 3500011,
+          "verdict": 1,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      },
+      {
+        "index": 1239,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1101,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 1,
+          "flags": 8,
+          "gxid": 1407374883679605,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118791,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1240,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1102,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 16,
+          "flags": 2,
+          "gxid": 1407374883679605,
+          "nbytes": 24
+        },
+        "marker_hex": "ee6735000000000000000000000000000000000004000000"
+      },
+      {
+        "index": 1241,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1103,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 6,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 48
+        },
+        "dtx": {
+          "tx": 118791,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 1,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      },
+      {
+        "index": 1242,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1104,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 3,
+          "flags": 8,
+          "gxid": 1407374883679502,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118787,
+          "coord": 102012,
+          "cts": 3500005,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1243,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1105,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 0,
+          "flags": 2,
+          "gxid": 1407374883679502,
+          "nbytes": 32
+        },
+        "marker_hex": "0000000000000000e567350000000000000000000b0000000000000000200100"
+      },
+      {
+        "index": 1245,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1106,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 2,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 48
+        },
+        "dtx": {
+          "tx": 118790,
+          "coord": 102012,
+          "cts": 3600001,
+          "verdict": 1,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      },
+      {
+        "index": 1246,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1107,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 3,
+          "flags": 8,
+          "gxid": 1407374883679525,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118788,
+          "coord": 102012,
+          "cts": 3500011,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1247,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1108,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 0,
+          "flags": 2,
+          "gxid": 1407374883679525,
+          "nbytes": 32
+        },
+        "marker_hex": "0000000000000000eb67350000000000000000000b0000000000000000200100"
+      },
+      {
+        "index": 1248,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1109,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 2,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 48
+        },
+        "dtx": {
+          "tx": 118791,
+          "coord": 102012,
+          "cts": 3600002,
+          "verdict": 1,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      },
+      {
+        "index": 1249,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1110,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 3,
+          "flags": 8,
+          "gxid": 1407374883679568,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118790,
+          "coord": 102012,
+          "cts": 3600001,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1250,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1111,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 0,
+          "flags": 2,
+          "gxid": 1407374883679568,
+          "nbytes": 32
+        },
+        "marker_hex": "000000000000000081ee360000000000000000000b0000000000000000200100"
+      },
+      {
+        "index": 1251,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1112,
+          "orig_lsn": "0/2E0B8158",
+          "rmid": 255,
+          "info": 1,
+          "flags": 4,
+          "gxid": 1407374883679689,
+          "nbytes": 72
+        }
+      },
+      {
+        "index": 1252,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1113,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 3,
+          "flags": 8,
+          "gxid": 1407374883679605,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118791,
+          "coord": 102012,
+          "cts": 3600002,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1253,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1114,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 0,
+          "flags": 2,
+          "gxid": 1407374883679605,
+          "nbytes": 32
+        },
+        "marker_hex": "000000000000000082ee360000000000000000000b0000000000000000200100"
+      },
+      {
+        "index": 1254,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1115,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 5,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118788,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1255,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1116,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 5,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118790,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1256,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1117,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 5,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118787,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1257,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1118,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 5,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118791,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1258,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1119,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 1,
+          "flags": 8,
+          "gxid": 1407374883679834,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 122881,
+          "coord": 102013,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1259,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1120,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 16,
+          "flags": 2,
+          "gxid": 1407374883679834,
+          "nbytes": 24
+        },
+        "marker_hex": "83ee36000000000000000000000000000000000004000000"
+      },
+      {
+        "index": 1260,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1121,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 1,
+          "flags": 8,
+          "gxid": 1407374883679847,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 122882,
+          "coord": 102013,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1261,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1122,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 16,
+          "flags": 2,
+          "gxid": 1407374883679847,
+          "nbytes": 24
+        },
+        "marker_hex": "84ee36000000000000000000000000000000000004000000"
+      },
+      {
+        "index": 1263,
+        "term": 119,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1123,
+          "orig_lsn": "0/2E130DF8",
+          "rmid": 255,
+          "info": 1,
+          "flags": 4,
+          "gxid": 1407374883679901,
+          "nbytes": 72
+        }
+      },
+      {
+        "index": 1265,
+        "term": 120,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1124,
+          "orig_lsn": "0/2E1A5228",
+          "rmid": 255,
+          "info": 1,
+          "flags": 4,
+          "gxid": 1407374883680030,
+          "nbytes": 72
+        }
+      }
+    ]
+  },
+  "3:102013": {
+    "sha256": "efaf209009a639119567527e39e313045ad86a5ad9a12b60f863fa6851837b47",
+    "commit": 1417,
+    "last": 1418,
+    "records": [
+      {
+        "index": 1405,
+        "term": 120,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1137,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 1,
+          "flags": 8,
+          "gxid": 1970324837102873,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 122881,
+          "coord": 102013,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1406,
+        "term": 120,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1138,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 16,
+          "flags": 2,
+          "gxid": 1970324837102873,
+          "nbytes": 24
+        },
+        "marker_hex": "83ee36000000000000000000000000000000000004000000"
+      },
+      {
+        "index": 1407,
+        "term": 120,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1139,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 2,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 48
+        },
+        "dtx": {
+          "tx": 122881,
+          "coord": 102013,
+          "cts": 0,
+          "verdict": 2,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      },
+      {
+        "index": 1408,
+        "term": 120,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1140,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 2,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 122881,
+          "coord": 102013,
+          "cts": 0,
+          "verdict": 2,
+          "participants": []
+        }
+      },
+      {
+        "index": 1409,
+        "term": 120,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1141,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 1,
+          "flags": 8,
+          "gxid": 1970324837102896,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 122882,
+          "coord": 102013,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1410,
+        "term": 120,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1142,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 16,
+          "flags": 2,
+          "gxid": 1970324837102896,
+          "nbytes": 24
+        },
+        "marker_hex": "84ee36000000000000000000000000000000000004000000"
+      },
+      {
+        "index": 1413,
+        "term": 122,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1143,
+          "orig_lsn": "0/2F0788D8",
+          "rmid": 255,
+          "info": 1,
+          "flags": 4,
+          "gxid": 1970324837103104,
+          "nbytes": 72
+        }
+      },
+      {
+        "index": 1415,
+        "term": 123,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1144,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 2,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 122882,
+          "coord": 102013,
+          "cts": 0,
+          "verdict": 2,
+          "participants": []
+        }
+      },
+      {
+        "index": 1417,
+        "term": 124,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1145,
+          "orig_lsn": "0/2D1D1560",
+          "rmid": 255,
+          "info": 2,
+          "flags": 4,
+          "gxid": 562949953421312,
+          "nbytes": 32
+        }
+      },
+      {
+        "index": 1418,
+        "term": 124,
+        "committed": false,
+        "descriptor": {
+          "partition_lsn": 1146,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 32,
+          "flags": 2,
+          "gxid": 1970324837102873,
+          "nbytes": 24
+        },
+        "marker_hex": "83ee36000000000000000000000000000000000004000000"
+      }
+    ]
+  },
+  "47:102012": {
+    "sha256": "be777d25420acc0119bb07227d151afe3d8015e8b9a1ccf97fc81dc9718a2f89",
+    "commit": 1265,
+    "last": 1265,
+    "records": [
+      {
+        "index": 1228,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1090,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 6,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 48
+        },
+        "dtx": {
+          "tx": 118788,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 1,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      },
+      {
+        "index": 1229,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1091,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 5,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118786,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1230,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1092,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 1,
+          "flags": 8,
+          "gxid": 1407374883679554,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118789,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1231,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1093,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 16,
+          "flags": 2,
+          "gxid": 1407374883679554,
+          "nbytes": 24
+        },
+        "marker_hex": "e86735000000000000000000000000000000000004000000"
+      },
+      {
+        "index": 1232,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1094,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 2,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 48
+        },
+        "dtx": {
+          "tx": 118789,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 2,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      },
+      {
+        "index": 1233,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1095,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 3,
+          "flags": 8,
+          "gxid": 1407374883679502,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118787,
+          "coord": 102012,
+          "cts": 3500005,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1234,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1096,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 0,
+          "flags": 2,
+          "gxid": 1407374883679502,
+          "nbytes": 32
+        },
+        "marker_hex": "0000000000000000e567350000000000000000000b0000000000000000200100"
+      },
+      {
+        "index": 1235,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1097,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 1,
+          "flags": 8,
+          "gxid": 1407374883679568,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118790,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1236,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1098,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 16,
+          "flags": 2,
+          "gxid": 1407374883679568,
+          "nbytes": 24
+        },
+        "marker_hex": "ea6735000000000000000000000000000000000004000000"
+      },
+      {
+        "index": 1237,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1099,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 6,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 48
+        },
+        "dtx": {
+          "tx": 118790,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 1,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      },
+      {
+        "index": 1238,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1100,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 2,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 48
+        },
+        "dtx": {
+          "tx": 118788,
+          "coord": 102012,
+          "cts": 3500011,
+          "verdict": 1,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      },
+      {
+        "index": 1239,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1101,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 1,
+          "flags": 8,
+          "gxid": 1407374883679605,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118791,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1240,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1102,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 16,
+          "flags": 2,
+          "gxid": 1407374883679605,
+          "nbytes": 24
+        },
+        "marker_hex": "ee6735000000000000000000000000000000000004000000"
+      },
+      {
+        "index": 1241,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1103,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 6,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 48
+        },
+        "dtx": {
+          "tx": 118791,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 1,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      },
+      {
+        "index": 1242,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1104,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 3,
+          "flags": 8,
+          "gxid": 1407374883679502,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118787,
+          "coord": 102012,
+          "cts": 3500005,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1243,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1105,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 0,
+          "flags": 2,
+          "gxid": 1407374883679502,
+          "nbytes": 32
+        },
+        "marker_hex": "0000000000000000e567350000000000000000000b0000000000000000200100"
+      },
+      {
+        "index": 1245,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1106,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 2,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 48
+        },
+        "dtx": {
+          "tx": 118790,
+          "coord": 102012,
+          "cts": 3600001,
+          "verdict": 1,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      },
+      {
+        "index": 1246,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1107,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 3,
+          "flags": 8,
+          "gxid": 1407374883679525,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118788,
+          "coord": 102012,
+          "cts": 3500011,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1247,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1108,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 0,
+          "flags": 2,
+          "gxid": 1407374883679525,
+          "nbytes": 32
+        },
+        "marker_hex": "0000000000000000eb67350000000000000000000b0000000000000000200100"
+      },
+      {
+        "index": 1248,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1109,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 2,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 48
+        },
+        "dtx": {
+          "tx": 118791,
+          "coord": 102012,
+          "cts": 3600002,
+          "verdict": 1,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      },
+      {
+        "index": 1249,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1110,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 3,
+          "flags": 8,
+          "gxid": 1407374883679568,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118790,
+          "coord": 102012,
+          "cts": 3600001,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1250,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1111,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 0,
+          "flags": 2,
+          "gxid": 1407374883679568,
+          "nbytes": 32
+        },
+        "marker_hex": "000000000000000081ee360000000000000000000b0000000000000000200100"
+      },
+      {
+        "index": 1251,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1112,
+          "orig_lsn": "0/2E0B8158",
+          "rmid": 255,
+          "info": 1,
+          "flags": 4,
+          "gxid": 1407374883679689,
+          "nbytes": 72
+        }
+      },
+      {
+        "index": 1252,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1113,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 3,
+          "flags": 8,
+          "gxid": 1407374883679605,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118791,
+          "coord": 102012,
+          "cts": 3600002,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1253,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1114,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 0,
+          "flags": 2,
+          "gxid": 1407374883679605,
+          "nbytes": 32
+        },
+        "marker_hex": "000000000000000082ee360000000000000000000b0000000000000000200100"
+      },
+      {
+        "index": 1254,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1115,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 5,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118788,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1255,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1116,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 5,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118790,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1256,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1117,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 5,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118787,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1257,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1118,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 5,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118791,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1258,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1119,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 1,
+          "flags": 8,
+          "gxid": 1407374883679834,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 122881,
+          "coord": 102013,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1259,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1120,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 16,
+          "flags": 2,
+          "gxid": 1407374883679834,
+          "nbytes": 24
+        },
+        "marker_hex": "83ee36000000000000000000000000000000000004000000"
+      },
+      {
+        "index": 1260,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1121,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 1,
+          "flags": 8,
+          "gxid": 1407374883679847,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 122882,
+          "coord": 102013,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1261,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1122,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 16,
+          "flags": 2,
+          "gxid": 1407374883679847,
+          "nbytes": 24
+        },
+        "marker_hex": "84ee36000000000000000000000000000000000004000000"
+      },
+      {
+        "index": 1263,
+        "term": 119,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1123,
+          "orig_lsn": "0/2E130DF8",
+          "rmid": 255,
+          "info": 1,
+          "flags": 4,
+          "gxid": 1407374883679901,
+          "nbytes": 72
+        }
+      },
+      {
+        "index": 1265,
+        "term": 120,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1124,
+          "orig_lsn": "0/2E1A5228",
+          "rmid": 255,
+          "info": 1,
+          "flags": 4,
+          "gxid": 1407374883680030,
+          "nbytes": 72
+        }
+      }
+    ]
+  },
+  "47:102013": {
+    "sha256": "265f34894941ea358e017d17c9b0d7b65a2b68c06e381279f6650b4797e497c1",
+    "commit": 1417,
+    "last": 1418,
+    "records": [
+      {
+        "index": 1405,
+        "term": 120,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1137,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 1,
+          "flags": 8,
+          "gxid": 1970324837102873,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 122881,
+          "coord": 102013,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1406,
+        "term": 120,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1138,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 16,
+          "flags": 2,
+          "gxid": 1970324837102873,
+          "nbytes": 24
+        },
+        "marker_hex": "83ee36000000000000000000000000000000000004000000"
+      },
+      {
+        "index": 1407,
+        "term": 120,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1139,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 2,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 48
+        },
+        "dtx": {
+          "tx": 122881,
+          "coord": 102013,
+          "cts": 0,
+          "verdict": 2,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      },
+      {
+        "index": 1408,
+        "term": 120,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1140,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 2,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 122881,
+          "coord": 102013,
+          "cts": 0,
+          "verdict": 2,
+          "participants": []
+        }
+      },
+      {
+        "index": 1409,
+        "term": 120,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1141,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 1,
+          "flags": 8,
+          "gxid": 1970324837102896,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 122882,
+          "coord": 102013,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1410,
+        "term": 120,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1142,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 16,
+          "flags": 2,
+          "gxid": 1970324837102896,
+          "nbytes": 24
+        },
+        "marker_hex": "84ee36000000000000000000000000000000000004000000"
+      },
+      {
+        "index": 1413,
+        "term": 122,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1143,
+          "orig_lsn": "0/2F0788D8",
+          "rmid": 255,
+          "info": 1,
+          "flags": 4,
+          "gxid": 1970324837103104,
+          "nbytes": 72
+        }
+      },
+      {
+        "index": 1415,
+        "term": 123,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1144,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 2,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 122882,
+          "coord": 102013,
+          "cts": 0,
+          "verdict": 2,
+          "participants": []
+        }
+      },
+      {
+        "index": 1417,
+        "term": 124,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1145,
+          "orig_lsn": "0/2D1D1560",
+          "rmid": 255,
+          "info": 2,
+          "flags": 4,
+          "gxid": 562949953421312,
+          "nbytes": 32
+        }
+      },
+      {
+        "index": 1418,
+        "term": 124,
+        "committed": false,
+        "descriptor": {
+          "partition_lsn": 1146,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 32,
+          "flags": 2,
+          "gxid": 1970324837102873,
+          "nbytes": 24
+        },
+        "marker_hex": "83ee36000000000000000000000000000000000004000000"
+      }
+    ]
+  },
+  "51:102012": {
+    "sha256": "f6c4ed6bd4908bcf958fc385afd0fbc7f604311a65346442b28a02fc80e7a8cd",
+    "commit": 1265,
+    "last": 1265,
+    "records": [
+      {
+        "index": 1228,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1090,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 6,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 48
+        },
+        "dtx": {
+          "tx": 118788,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 1,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      },
+      {
+        "index": 1229,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1091,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 5,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118786,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1230,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1092,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 1,
+          "flags": 8,
+          "gxid": 1407374883679554,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118789,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1231,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1093,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 16,
+          "flags": 2,
+          "gxid": 1407374883679554,
+          "nbytes": 24
+        },
+        "marker_hex": "e86735000000000000000000000000000000000004000000"
+      },
+      {
+        "index": 1232,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1094,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 2,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 48
+        },
+        "dtx": {
+          "tx": 118789,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 2,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      },
+      {
+        "index": 1233,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1095,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 3,
+          "flags": 8,
+          "gxid": 1407374883679502,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118787,
+          "coord": 102012,
+          "cts": 3500005,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1234,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1096,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 0,
+          "flags": 2,
+          "gxid": 1407374883679502,
+          "nbytes": 32
+        },
+        "marker_hex": "0000000000000000e567350000000000000000000b0000000000000000200100"
+      },
+      {
+        "index": 1235,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1097,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 1,
+          "flags": 8,
+          "gxid": 1407374883679568,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118790,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1236,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1098,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 16,
+          "flags": 2,
+          "gxid": 1407374883679568,
+          "nbytes": 24
+        },
+        "marker_hex": "ea6735000000000000000000000000000000000004000000"
+      },
+      {
+        "index": 1237,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1099,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 6,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 48
+        },
+        "dtx": {
+          "tx": 118790,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 1,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      },
+      {
+        "index": 1238,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1100,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 2,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 48
+        },
+        "dtx": {
+          "tx": 118788,
+          "coord": 102012,
+          "cts": 3500011,
+          "verdict": 1,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      },
+      {
+        "index": 1239,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1101,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 1,
+          "flags": 8,
+          "gxid": 1407374883679605,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118791,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1240,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1102,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 16,
+          "flags": 2,
+          "gxid": 1407374883679605,
+          "nbytes": 24
+        },
+        "marker_hex": "ee6735000000000000000000000000000000000004000000"
+      },
+      {
+        "index": 1241,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1103,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 6,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 48
+        },
+        "dtx": {
+          "tx": 118791,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 1,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      },
+      {
+        "index": 1242,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1104,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 3,
+          "flags": 8,
+          "gxid": 1407374883679502,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118787,
+          "coord": 102012,
+          "cts": 3500005,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1243,
+        "term": 117,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1105,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 0,
+          "flags": 2,
+          "gxid": 1407374883679502,
+          "nbytes": 32
+        },
+        "marker_hex": "0000000000000000e567350000000000000000000b0000000000000000200100"
+      },
+      {
+        "index": 1245,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1106,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 2,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 48
+        },
+        "dtx": {
+          "tx": 118790,
+          "coord": 102012,
+          "cts": 3600001,
+          "verdict": 1,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      },
+      {
+        "index": 1246,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1107,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 3,
+          "flags": 8,
+          "gxid": 1407374883679525,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118788,
+          "coord": 102012,
+          "cts": 3500011,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1247,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1108,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 0,
+          "flags": 2,
+          "gxid": 1407374883679525,
+          "nbytes": 32
+        },
+        "marker_hex": "0000000000000000eb67350000000000000000000b0000000000000000200100"
+      },
+      {
+        "index": 1248,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1109,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 2,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 48
+        },
+        "dtx": {
+          "tx": 118791,
+          "coord": 102012,
+          "cts": 3600002,
+          "verdict": 1,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      },
+      {
+        "index": 1249,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1110,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 3,
+          "flags": 8,
+          "gxid": 1407374883679568,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118790,
+          "coord": 102012,
+          "cts": 3600001,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1250,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1111,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 0,
+          "flags": 2,
+          "gxid": 1407374883679568,
+          "nbytes": 32
+        },
+        "marker_hex": "000000000000000081ee360000000000000000000b0000000000000000200100"
+      },
+      {
+        "index": 1251,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1112,
+          "orig_lsn": "0/2E0B8158",
+          "rmid": 255,
+          "info": 1,
+          "flags": 4,
+          "gxid": 1407374883679689,
+          "nbytes": 72
+        }
+      },
+      {
+        "index": 1252,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1113,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 3,
+          "flags": 8,
+          "gxid": 1407374883679605,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118791,
+          "coord": 102012,
+          "cts": 3600002,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1253,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1114,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 0,
+          "flags": 2,
+          "gxid": 1407374883679605,
+          "nbytes": 32
+        },
+        "marker_hex": "000000000000000082ee360000000000000000000b0000000000000000200100"
+      },
+      {
+        "index": 1254,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1115,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 5,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118788,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1255,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1116,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 5,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118790,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1256,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1117,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 5,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118787,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1257,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1118,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 5,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 118791,
+          "coord": 102012,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1258,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1119,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 1,
+          "flags": 8,
+          "gxid": 1407374883679834,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 122881,
+          "coord": 102013,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1259,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1120,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 16,
+          "flags": 2,
+          "gxid": 1407374883679834,
+          "nbytes": 24
+        },
+        "marker_hex": "83ee36000000000000000000000000000000000004000000"
+      },
+      {
+        "index": 1260,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1121,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 1,
+          "flags": 8,
+          "gxid": 1407374883679847,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 122882,
+          "coord": 102013,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1261,
+        "term": 118,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1122,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 16,
+          "flags": 2,
+          "gxid": 1407374883679847,
+          "nbytes": 24
+        },
+        "marker_hex": "84ee36000000000000000000000000000000000004000000"
+      },
+      {
+        "index": 1263,
+        "term": 119,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1123,
+          "orig_lsn": "0/2E130DF8",
+          "rmid": 255,
+          "info": 1,
+          "flags": 4,
+          "gxid": 1407374883679901,
+          "nbytes": 72
+        }
+      },
+      {
+        "index": 1265,
+        "term": 120,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1124,
+          "orig_lsn": "0/2E1A5228",
+          "rmid": 255,
+          "info": 1,
+          "flags": 4,
+          "gxid": 1407374883680030,
+          "nbytes": 72
+        }
+      }
+    ]
+  },
+  "51:102013": {
+    "sha256": "c557d1421e545f5023f3e79ae14e0c152c9e0e1dd88c7ae4dd80317ed7c8c49e",
+    "commit": 1415,
+    "last": 1415,
+    "records": [
+      {
+        "index": 1405,
+        "term": 120,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1137,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 1,
+          "flags": 8,
+          "gxid": 1970324837102873,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 122881,
+          "coord": 102013,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1406,
+        "term": 120,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1138,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 16,
+          "flags": 2,
+          "gxid": 1970324837102873,
+          "nbytes": 24
+        },
+        "marker_hex": "83ee36000000000000000000000000000000000004000000"
+      },
+      {
+        "index": 1407,
+        "term": 120,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1139,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 2,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 48
+        },
+        "dtx": {
+          "tx": 122881,
+          "coord": 102013,
+          "cts": 0,
+          "verdict": 2,
+          "participants": [
+            102012,
+            102013
+          ]
+        }
+      },
+      {
+        "index": 1408,
+        "term": 120,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1140,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 2,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 122881,
+          "coord": 102013,
+          "cts": 0,
+          "verdict": 2,
+          "participants": []
+        }
+      },
+      {
+        "index": 1409,
+        "term": 120,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1141,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 1,
+          "flags": 8,
+          "gxid": 1970324837102896,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 122882,
+          "coord": 102013,
+          "cts": 0,
+          "verdict": 0,
+          "participants": []
+        }
+      },
+      {
+        "index": 1410,
+        "term": 120,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1142,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 16,
+          "flags": 2,
+          "gxid": 1970324837102896,
+          "nbytes": 24
+        },
+        "marker_hex": "84ee36000000000000000000000000000000000004000000"
+      },
+      {
+        "index": 1413,
+        "term": 122,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1143,
+          "orig_lsn": "0/2F0788D8",
+          "rmid": 255,
+          "info": 1,
+          "flags": 4,
+          "gxid": 1970324837103104,
+          "nbytes": 72
+        }
+      },
+      {
+        "index": 1415,
+        "term": 123,
+        "committed": true,
+        "descriptor": {
+          "partition_lsn": 1144,
+          "orig_lsn": "0/0",
+          "rmid": 1,
+          "info": 2,
+          "flags": 8,
+          "gxid": 0,
+          "nbytes": 32
+        },
+        "dtx": {
+          "tx": 122882,
+          "coord": 102013,
+          "cts": 0,
+          "verdict": 2,
+          "participants": []
+        }
+      }
+    ]
+  }
+}

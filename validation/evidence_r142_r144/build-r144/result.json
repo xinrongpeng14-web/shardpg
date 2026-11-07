@@ -1,0 +1,28 @@
+{
+  "scope": "Compile the next repair in separate directories; no installation or restart.",
+  "steps": [
+    {
+      "label": "native-recovery-identity",
+      "code": 0,
+      "seconds": 5.09921754989773
+    },
+    {
+      "label": "pg-raft-src-r144-self-recovery",
+      "code": 0,
+      "seconds": 268.2549845892936
+    },
+    {
+      "label": "pg-partdist-src-r144-self-recovery",
+      "code": 0,
+      "seconds": 0.7810349594801664
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c",
+      "test/test_dtx_recovery_connection.py"
+    ],
+    "pg-partdist-src": []
+  },
+  "passed": true
+}

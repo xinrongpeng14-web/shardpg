@@ -1,0 +1,10 @@
+{
+  "action": "stop only the waiting Python orchestrator before any product command",
+  "pid": 1076073,
+  "signal": "SIGTERM",
+  "reason": "honor all-nodes-normal closure before subsequent fault scenarios",
+  "old": "r310 -> r153 offline-follower test",
+  "replacement": "r317 -> r316 all online -> r154 closure",
+  "product_steps": [],
+  "at": 1793844093.5825615
+}

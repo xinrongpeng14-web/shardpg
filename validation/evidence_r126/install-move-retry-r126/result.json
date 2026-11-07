@@ -1,0 +1,1101 @@
+{
+  "scope": "Install only fixed management SQL in the marked disposable cluster, while\nthe cancelled r125 switch is no longer active. Retain the original operation,\nrequest UUIDs, two voting copies and removed source. No binary restart.\n",
+  "calls": [
+    {
+      "node": 1,
+      "at": 1793763560.9161282,
+      "label": null,
+      "sql": "SELECT pid,application_name,left(query,200) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND (query LIKE 'SELECT * FROM shardpg.switch_replica_move(%%' OR query LIKE 'SELECT detail FROM shardpg.activate_table(%%' OR query LIKE 'SELECT detail FROM shardpg.sync_replica_route(%%' OR query LIKE 'SELECT partdist.pg_raft_group_verify_replicas(%%')",
+      "result": [],
+      "seconds": 0.6155083179473877
+    },
+    {
+      "node": 3,
+      "at": 1793763561.532207,
+      "label": null,
+      "sql": "SELECT pid,application_name,left(query,200) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND (query LIKE 'SELECT * FROM shardpg.switch_replica_move(%%' OR query LIKE 'SELECT detail FROM shardpg.activate_table(%%' OR query LIKE 'SELECT detail FROM shardpg.sync_replica_route(%%' OR query LIKE 'SELECT partdist.pg_raft_group_verify_replicas(%%')",
+      "result": [],
+      "seconds": 1.2478978633880615
+    },
+    {
+      "node": 49,
+      "at": 1793763562.7808287,
+      "label": null,
+      "sql": "SELECT pid,application_name,left(query,200) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND (query LIKE 'SELECT * FROM shardpg.switch_replica_move(%%' OR query LIKE 'SELECT detail FROM shardpg.activate_table(%%' OR query LIKE 'SELECT detail FROM shardpg.sync_replica_route(%%' OR query LIKE 'SELECT partdist.pg_raft_group_verify_replicas(%%')",
+      "result": [],
+      "seconds": 1.7442748546600342
+    },
+    {
+      "node": 51,
+      "at": 1793763564.526184,
+      "label": null,
+      "sql": "SELECT pid,application_name,left(query,200) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND (query LIKE 'SELECT * FROM shardpg.switch_replica_move(%%' OR query LIKE 'SELECT detail FROM shardpg.activate_table(%%' OR query LIKE 'SELECT detail FROM shardpg.sync_replica_route(%%' OR query LIKE 'SELECT partdist.pg_raft_group_verify_replicas(%%')",
+      "result": [],
+      "seconds": 0.23907184600830078
+    },
+    {
+      "node": 1,
+      "at": 1793763564.7659953,
+      "label": null,
+      "sql": "SELECT group_id,change_action,change_id FROM partdist.scale_operation_change WHERE operation_key='move:4:0:49:51' ORDER BY group_id,change_action",
+      "result": [
+        [
+          102013,
+          "learner_add",
+          "72ba70df-7ab8-4a56-93ec-1a15096167f0"
+        ],
+        [
+          102013,
+          "learner_promote",
+          "bfc8e73c-4dcf-409c-af5c-0c5351836ea6"
+        ],
+        [
+          102013,
+          "member_remove",
+          "d3eebdf9-ffbf-4be4-95ec-2365dc2a9b76"
+        ]
+      ],
+      "seconds": 0.4199037551879883
+    },
+    {
+      "node": 1,
+      "at": 1793763565.1875322,
+      "label": "table_activation",
+      "sql": null,
+      "result": null,
+      "seconds": 2.072115659713745
+    },
+    {
+      "node": 1,
+      "at": 1793763567.282837,
+      "label": "node_removal",
+      "sql": null,
+      "result": null,
+      "seconds": 1.6938633918762207
+    },
+    {
+      "node": 2,
+      "at": 1793763569.0013046,
+      "label": "table_activation",
+      "sql": null,
+      "result": null,
+      "seconds": 0.6793444156646729
+    },
+    {
+      "node": 2,
+      "at": 1793763569.6892056,
+      "label": "node_removal",
+      "sql": null,
+      "result": null,
+      "seconds": 1.0905592441558838
+    },
+    {
+      "node": 3,
+      "at": 1793763571.022083,
+      "label": "table_activation",
+      "sql": null,
+      "result": null,
+      "seconds": 1.2545852661132812
+    },
+    {
+      "node": 3,
+      "at": 1793763572.2802384,
+      "label": "node_removal",
+      "sql": null,
+      "result": null,
+      "seconds": 0.6611244678497314
+    },
+    {
+      "node": 47,
+      "at": 1793763572.9689994,
+      "label": "table_activation",
+      "sql": null,
+      "result": null,
+      "seconds": 2.285473108291626
+    },
+    {
+      "node": 47,
+      "at": 1793763575.4193625,
+      "label": "node_removal",
+      "sql": null,
+      "result": null,
+      "seconds": 1.0427868366241455
+    },
+    {
+      "node": 49,
+      "at": 1793763576.468246,
+      "label": "table_activation",
+      "sql": null,
+      "result": null,
+      "seconds": 2.0572712421417236
+    },
+    {
+      "node": 49,
+      "at": 1793763578.5392172,
+      "label": "node_removal",
+      "sql": null,
+      "result": null,
+      "seconds": 1.210508108139038
+    },
+    {
+      "node": 51,
+      "at": 1793763579.7570078,
+      "label": "table_activation",
+      "sql": null,
+      "result": null,
+      "seconds": 2.9811227321624756
+    },
+    {
+      "node": 51,
+      "at": 1793763582.9291716,
+      "label": "node_removal",
+      "sql": null,
+      "result": null,
+      "seconds": 4.781791687011719
+    },
+    {
+      "node": 57,
+      "at": 1793763587.7176106,
+      "label": "table_activation",
+      "sql": null,
+      "result": null,
+      "seconds": 5.320098876953125
+    },
+    {
+      "node": 57,
+      "at": 1793763593.4560301,
+      "label": "node_removal",
+      "sql": null,
+      "result": null,
+      "seconds": 1.517975091934204
+    },
+    {
+      "node": 1,
+      "at": 1793763594.981013,
+      "label": null,
+      "sql": "SELECT partdist.node_retirement_storage_status()",
+      "result": [
+        [
+          {
+            "idle": false,
+            "repair": "Resume original migration/cleanup requests, resolve pending transactions, and retain retired history. Do not delete files or manufacture receipts.",
+            "node_id": 1,
+            "blockers": [
+              {
+                "kind": "unexplained_parwal",
+                "path": "pg_parwal/17834"
+              },
+              {
+                "kind": "unexplained_parwal",
+                "path": "pg_parwal/913808858"
+              },
+              {
+                "kind": "unexplained_parwal",
+                "path": "pg_parwal/17827"
+              },
+              {
+                "kind": "unexplained_parwal",
+                "path": "pg_parwal/919533809"
+              }
+            ],
+            "history_retained": true
+          }
+        ]
+      ],
+      "seconds": 0.7285161018371582
+    },
+    {
+      "node": 2,
+      "at": 1793763595.9402254,
+      "label": null,
+      "sql": "SELECT partdist.node_retirement_storage_status()",
+      "result": [
+        [
+          {
+            "idle": false,
+            "repair": "Resume original migration/cleanup requests, resolve pending transactions, and retain retired history. Do not delete files or manufacture receipts.",
+            "node_id": 2,
+            "blockers": [
+              {
+                "kind": "shard_identities",
+                "objects": [
+                  {
+                    "group_id": 102010,
+                    "local_oid": "18038"
+                  },
+                  {
+                    "group_id": 102012,
+                    "local_oid": "18060"
+                  }
+                ]
+              },
+              {
+                "kind": "physical_shard_tables",
+                "objects": [
+                  {
+                    "group_id": 102010,
+                    "relation": "public.r23_recovery_probe_102010"
+                  },
+                  {
+                    "group_id": 102012,
+                    "relation": "public.r29_witness_probe_102012"
+                  }
+                ]
+              },
+              {
+                "kind": "unexplained_parwal",
+                "path": "pg_parwal/18038"
+              },
+              {
+                "kind": "unexplained_parwal",
+                "path": "pg_parwal/18060"
+              },
+              {
+                "kind": "unexplained_raft_history",
+                "path": "pg_raft_durable_log.102012"
+              },
+              {
+                "kind": "unexplained_raft_history",
+                "path": "pg_raft_durable_log.102010"
+              },
+              {
+                "kind": "unexplained_raft_history",
+                "path": "pg_raft_hardstate.102012"
+              },
+              {
+                "kind": "unexplained_raft_history",
+                "path": "pg_raft_hardstate.102010"
+              }
+            ],
+            "history_retained": true
+          }
+        ]
+      ],
+      "seconds": 1.485015869140625
+    },
+    {
+      "node": 3,
+      "at": 1793763597.4476118,
+      "label": null,
+      "sql": "SELECT partdist.node_retirement_storage_status()",
+      "result": [
+        [
+          {
+            "idle": false,
+            "repair": "Resume original migration/cleanup requests, resolve pending transactions, and retain retired history. Do not delete files or manufacture receipts.",
+            "node_id": 3,
+            "blockers": [
+              {
+                "kind": "shard_identities",
+                "objects": [
+                  {
+                    "group_id": 102011,
+                    "local_oid": "26215"
+                  },
+                  {
+                    "group_id": 102013,
+                    "local_oid": "26233"
+                  },
+                  {
+                    "group_id": 102012,
+                    "local_oid": "26300"
+                  }
+                ]
+              },
+              {
+                "kind": "replay_slots",
+                "objects": [
+                  {
+                    "armed": true,
+                    "shard": "26233",
+                    "state": "idle",
+                    "target": 709,
+                    "applied": 709,
+                    "durable": 709,
+                    "max_orig": "0/1A002750",
+                    "claimed_by": 657464
+                  },
+                  {
+                    "armed": true,
+                    "shard": "26300",
+                    "state": "idle",
+                    "target": 476,
+                    "applied": 476,
+                    "durable": 476,
+                    "max_orig": "0/19080B48",
+                    "claimed_by": 657464
+                  }
+                ]
+              },
+              {
+                "kind": "physical_shard_tables",
+                "objects": [
+                  {
+                    "group_id": 102011,
+                    "relation": "public.r23_recovery_probe_102011"
+                  },
+                  {
+                    "group_id": 102012,
+                    "relation": "public.r29_witness_probe_102012"
+                  },
+                  {
+                    "group_id": 102013,
+                    "relation": "public.r29_witness_probe_102013"
+                  }
+                ]
+              },
+              {
+                "kind": "unexplained_parwal",
+                "path": "pg_parwal/26233"
+              },
+              {
+                "kind": "unexplained_parwal",
+                "path": "pg_parwal/26300"
+              },
+              {
+                "kind": "unexplained_parwal",
+                "path": "pg_parwal/26215"
+              },
+              {
+                "kind": "unexplained_raft_history",
+                "path": "pg_raft_durable_log.102013"
+              },
+              {
+                "kind": "unexplained_raft_history",
+                "path": "pg_raft_durable_log.102011"
+              },
+              {
+                "kind": "unexplained_raft_history",
+                "path": "pg_raft_durable_log.102012"
+              },
+              {
+                "kind": "unexplained_raft_history",
+                "path": "pg_raft_hardstate.102011"
+              },
+              {
+                "kind": "unexplained_raft_history",
+                "path": "pg_raft_hardstate.102013"
+              },
+              {
+                "kind": "unexplained_raft_history",
+                "path": "pg_raft_hardstate.102012"
+              }
+            ],
+            "history_retained": true
+          }
+        ]
+      ],
+      "seconds": 1.0235240459442139
+    },
+    {
+      "node": 47,
+      "at": 1793763598.4882412,
+      "label": null,
+      "sql": "SELECT partdist.node_retirement_storage_status()",
+      "result": [
+        [
+          {
+            "idle": false,
+            "repair": "Resume original migration/cleanup requests, resolve pending transactions, and retain retired history. Do not delete files or manufacture receipts.",
+            "node_id": 47,
+            "blockers": [
+              {
+                "kind": "replay_slots",
+                "objects": [
+                  {
+                    "armed": false,
+                    "shard": "17915",
+                    "state": "idle",
+                    "target": 0,
+                    "applied": 0,
+                    "durable": 6,
+                    "max_orig": "0/1C57AB8",
+                    "claimed_by": 0
+                  },
+                  {
+                    "armed": false,
+                    "shard": "17903",
+                    "state": "idle",
+                    "target": 0,
+                    "applied": 0,
+                    "durable": 6,
+                    "max_orig": "0/1BF5A70",
+                    "claimed_by": 0
+                  }
+                ]
+              },
+              {
+                "kind": "unexplained_parwal",
+                "path": "pg_parwal/927380162"
+              },
+              {
+                "kind": "unexplained_parwal",
+                "path": "pg_parwal/17915"
+              },
+              {
+                "kind": "unexplained_parwal",
+                "path": "pg_parwal/905499182"
+              },
+              {
+                "kind": "unexplained_parwal",
+                "path": "pg_parwal/916648180"
+              },
+              {
+                "kind": "unexplained_parwal",
+                "path": "pg_parwal/17903"
+              },
+              {
+                "kind": "unexplained_parwal",
+                "path": "pg_parwal/958979378"
+              }
+            ],
+            "history_retained": true
+          }
+        ]
+      ],
+      "seconds": 1.4291164875030518
+    },
+    {
+      "node": 49,
+      "at": 1793763600.171276,
+      "label": null,
+      "sql": "SELECT partdist.node_retirement_storage_status()",
+      "result": [
+        [
+          {
+            "idle": false,
+            "repair": "Resume original migration/cleanup requests, resolve pending transactions, and retain retired history. Do not delete files or manufacture receipts.",
+            "node_id": 49,
+            "blockers": [
+              {
+                "kind": "shard_identities",
+                "objects": [
+                  {
+                    "group_id": 102012,
+                    "local_oid": "18138"
+                  },
+                  {
+                    "group_id": 102013,
+                    "local_oid": "18187"
+                  }
+                ]
+              },
+              {
+                "kind": "replay_slots",
+                "objects": [
+                  {
+                    "armed": true,
+                    "shard": "18138",
+                    "state": "idle",
+                    "target": 0,
+                    "applied": 0,
+                    "durable": 474,
+                    "max_orig": "0/18002088",
+                    "claimed_by": 657496
+                  },
+                  {
+                    "armed": true,
+                    "shard": "18187",
+                    "state": "idle",
+                    "target": 0,
+                    "applied": 0,
+                    "durable": 702,
+                    "max_orig": "0/17006C68",
+                    "claimed_by": 657496
+                  }
+                ]
+              },
+              {
+                "kind": "physical_shard_tables",
+                "objects": [
+                  {
+                    "group_id": 102012,
+                    "relation": "public.r29_witness_probe_102012"
+                  },
+                  {
+                    "group_id": 102013,
+                    "relation": "public.r29_witness_probe_102013"
+                  }
+                ]
+              },
+              {
+                "kind": "unexplained_parwal",
+                "path": "pg_parwal/18138"
+              },
+              {
+                "kind": "unexplained_parwal",
+                "path": "pg_parwal/18187"
+              },
+              {
+                "kind": "unexplained_raft_history",
+                "path": "pg_raft_durable_log.102013"
+              },
+              {
+                "kind": "unexplained_raft_history",
+                "path": "pg_raft_durable_log.102012"
+              },
+              {
+                "kind": "unexplained_raft_history",
+                "path": "pg_raft_hardstate.102013"
+              },
+              {
+                "kind": "unexplained_raft_history",
+                "path": "pg_raft_hardstate.102012"
+              }
+            ],
+            "history_retained": true
+          }
+        ]
+      ],
+      "seconds": 1.5283763408660889
+    },
+    {
+      "node": 51,
+      "at": 1793763601.7332394,
+      "label": null,
+      "sql": "SELECT partdist.node_retirement_storage_status()",
+      "result": [
+        [
+          {
+            "idle": false,
+            "repair": "Resume original migration/cleanup requests, resolve pending transactions, and retain retired history. Do not delete files or manufacture receipts.",
+            "node_id": 51,
+            "blockers": [
+              {
+                "kind": "shard_identities",
+                "objects": [
+                  {
+                    "group_id": 102013,
+                    "local_oid": "18496"
+                  }
+                ]
+              },
+              {
+                "kind": "replay_slots",
+                "objects": [
+                  {
+                    "armed": true,
+                    "shard": "18496",
+                    "state": "idle",
+                    "target": 708,
+                    "applied": 708,
+                    "durable": 708,
+                    "max_orig": "0/19070948",
+                    "claimed_by": 657584
+                  }
+                ]
+              },
+              {
+                "kind": "physical_shard_tables",
+                "objects": [
+                  {
+                    "group_id": 102013,
+                    "relation": "public.r29_witness_probe_102013"
+                  }
+                ]
+              },
+              {
+                "kind": "unexplained_parwal",
+                "path": "pg_parwal/18496"
+              },
+              {
+                "kind": "unexplained_raft_history",
+                "path": "pg_raft_durable_log.102013"
+              },
+              {
+                "kind": "unexplained_raft_history",
+                "path": "pg_raft_hardstate.102013"
+              }
+            ],
+            "history_retained": true
+          }
+        ]
+      ],
+      "seconds": 1.8034820556640625
+    },
+    {
+      "node": 57,
+      "at": 1793763603.9325485,
+      "label": null,
+      "sql": "SELECT partdist.node_retirement_storage_status()",
+      "result": [
+        [
+          {
+            "idle": true,
+            "repair": "Resume original migration/cleanup requests, resolve pending transactions, and retain retired history. Do not delete files or manufacture receipts.",
+            "node_id": 57,
+            "blockers": [],
+            "history_retained": true
+          }
+        ]
+      ],
+      "seconds": 0.7914028167724609
+    },
+    {
+      "node": 1,
+      "at": 1793763605.0161643,
+      "label": null,
+      "sql": "SELECT partdist.node_removal_completed('unknown-test-operation') IS NULL",
+      "result": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.4879179000854492
+    },
+    {
+      "node": 1,
+      "at": 1793763605.6749527,
+      "label": null,
+      "sql": "SELECT partdist.replica_move_activate('move:4:0:49:51',102013)",
+      "error": {
+        "code": "25001",
+        "message": "cluster management requires a standalone top-level statement",
+        "detail": null
+      },
+      "seconds": 0.5130007266998291
+    },
+    {
+      "node": 1,
+      "at": 1793763606.1951814,
+      "label": null,
+      "sql": "SELECT group_id,change_action,change_id FROM partdist.scale_operation_change WHERE operation_key='move:4:0:49:51' ORDER BY group_id,change_action",
+      "result": [
+        [
+          102013,
+          "learner_add",
+          "72ba70df-7ab8-4a56-93ec-1a15096167f0"
+        ],
+        [
+          102013,
+          "learner_promote",
+          "bfc8e73c-4dcf-409c-af5c-0c5351836ea6"
+        ],
+        [
+          102013,
+          "member_remove",
+          "d3eebdf9-ffbf-4be4-95ec-2365dc2a9b76"
+        ]
+      ],
+      "seconds": 0.8004364967346191
+    }
+  ],
+  "installed": [
+    1,
+    2,
+    3,
+    47,
+    49,
+    51,
+    57
+  ],
+  "inventory": {
+    "1": {
+      "idle": false,
+      "repair": "Resume original migration/cleanup requests, resolve pending transactions, and retain retired history. Do not delete files or manufacture receipts.",
+      "node_id": 1,
+      "blockers": [
+        {
+          "kind": "unexplained_parwal",
+          "path": "pg_parwal/17834"
+        },
+        {
+          "kind": "unexplained_parwal",
+          "path": "pg_parwal/913808858"
+        },
+        {
+          "kind": "unexplained_parwal",
+          "path": "pg_parwal/17827"
+        },
+        {
+          "kind": "unexplained_parwal",
+          "path": "pg_parwal/919533809"
+        }
+      ],
+      "history_retained": true
+    },
+    "2": {
+      "idle": false,
+      "repair": "Resume original migration/cleanup requests, resolve pending transactions, and retain retired history. Do not delete files or manufacture receipts.",
+      "node_id": 2,
+      "blockers": [
+        {
+          "kind": "shard_identities",
+          "objects": [
+            {
+              "group_id": 102010,
+              "local_oid": "18038"
+            },
+            {
+              "group_id": 102012,
+              "local_oid": "18060"
+            }
+          ]
+        },
+        {
+          "kind": "physical_shard_tables",
+          "objects": [
+            {
+              "group_id": 102010,
+              "relation": "public.r23_recovery_probe_102010"
+            },
+            {
+              "group_id": 102012,
+              "relation": "public.r29_witness_probe_102012"
+            }
+          ]
+        },
+        {
+          "kind": "unexplained_parwal",
+          "path": "pg_parwal/18038"
+        },
+        {
+          "kind": "unexplained_parwal",
+          "path": "pg_parwal/18060"
+        },
+        {
+          "kind": "unexplained_raft_history",
+          "path": "pg_raft_durable_log.102012"
+        },
+        {
+          "kind": "unexplained_raft_history",
+          "path": "pg_raft_durable_log.102010"
+        },
+        {
+          "kind": "unexplained_raft_history",
+          "path": "pg_raft_hardstate.102012"
+        },
+        {
+          "kind": "unexplained_raft_history",
+          "path": "pg_raft_hardstate.102010"
+        }
+      ],
+      "history_retained": true
+    },
+    "3": {
+      "idle": false,
+      "repair": "Resume original migration/cleanup requests, resolve pending transactions, and retain retired history. Do not delete files or manufacture receipts.",
+      "node_id": 3,
+      "blockers": [
+        {
+          "kind": "shard_identities",
+          "objects": [
+            {
+              "group_id": 102011,
+              "local_oid": "26215"
+            },
+            {
+              "group_id": 102013,
+              "local_oid": "26233"
+            },
+            {
+              "group_id": 102012,
+              "local_oid": "26300"
+            }
+          ]
+        },
+        {
+          "kind": "replay_slots",
+          "objects": [
+            {
+              "armed": true,
+              "shard": "26233",
+              "state": "idle",
+              "target": 709,
+              "applied": 709,
+              "durable": 709,
+              "max_orig": "0/1A002750",
+              "claimed_by": 657464
+            },
+            {
+              "armed": true,
+              "shard": "26300",
+              "state": "idle",
+              "target": 476,
+              "applied": 476,
+              "durable": 476,
+              "max_orig": "0/19080B48",
+              "claimed_by": 657464
+            }
+          ]
+        },
+        {
+          "kind": "physical_shard_tables",
+          "objects": [
+            {
+              "group_id": 102011,
+              "relation": "public.r23_recovery_probe_102011"
+            },
+            {
+              "group_id": 102012,
+              "relation": "public.r29_witness_probe_102012"
+            },
+            {
+              "group_id": 102013,
+              "relation": "public.r29_witness_probe_102013"
+            }
+          ]
+        },
+        {
+          "kind": "unexplained_parwal",
+          "path": "pg_parwal/26233"
+        },
+        {
+          "kind": "unexplained_parwal",
+          "path": "pg_parwal/26300"
+        },
+        {
+          "kind": "unexplained_parwal",
+          "path": "pg_parwal/26215"
+        },
+        {
+          "kind": "unexplained_raft_history",
+          "path": "pg_raft_durable_log.102013"
+        },
+        {
+          "kind": "unexplained_raft_history",
+          "path": "pg_raft_durable_log.102011"
+        },
+        {
+          "kind": "unexplained_raft_history",
+          "path": "pg_raft_durable_log.102012"
+        },
+        {
+          "kind": "unexplained_raft_history",
+          "path": "pg_raft_hardstate.102011"
+        },
+        {
+          "kind": "unexplained_raft_history",
+          "path": "pg_raft_hardstate.102013"
+        },
+        {
+          "kind": "unexplained_raft_history",
+          "path": "pg_raft_hardstate.102012"
+        }
+      ],
+      "history_retained": true
+    },
+    "47": {
+      "idle": false,
+      "repair": "Resume original migration/cleanup requests, resolve pending transactions, and retain retired history. Do not delete files or manufacture receipts.",
+      "node_id": 47,
+      "blockers": [
+        {
+          "kind": "replay_slots",
+          "objects": [
+            {
+              "armed": false,
+              "shard": "17915",
+              "state": "idle",
+              "target": 0,
+              "applied": 0,
+              "durable": 6,
+              "max_orig": "0/1C57AB8",
+              "claimed_by": 0
+            },
+            {
+              "armed": false,
+              "shard": "17903",
+              "state": "idle",
+              "target": 0,
+              "applied": 0,
+              "durable": 6,
+              "max_orig": "0/1BF5A70",
+              "claimed_by": 0
+            }
+          ]
+        },
+        {
+          "kind": "unexplained_parwal",
+          "path": "pg_parwal/927380162"
+        },
+        {
+          "kind": "unexplained_parwal",
+          "path": "pg_parwal/17915"
+        },
+        {
+          "kind": "unexplained_parwal",
+          "path": "pg_parwal/905499182"
+        },
+        {
+          "kind": "unexplained_parwal",
+          "path": "pg_parwal/916648180"
+        },
+        {
+          "kind": "unexplained_parwal",
+          "path": "pg_parwal/17903"
+        },
+        {
+          "kind": "unexplained_parwal",
+          "path": "pg_parwal/958979378"
+        }
+      ],
+      "history_retained": true
+    },
+    "49": {
+      "idle": false,
+      "repair": "Resume original migration/cleanup requests, resolve pending transactions, and retain retired history. Do not delete files or manufacture receipts.",
+      "node_id": 49,
+      "blockers": [
+        {
+          "kind": "shard_identities",
+          "objects": [
+            {
+              "group_id": 102012,
+              "local_oid": "18138"
+            },
+            {
+              "group_id": 102013,
+              "local_oid": "18187"
+            }
+          ]
+        },
+        {
+          "kind": "replay_slots",
+          "objects": [
+            {
+              "armed": true,
+              "shard": "18138",
+              "state": "idle",
+              "target": 0,
+              "applied": 0,
+              "durable": 474,
+              "max_orig": "0/18002088",
+              "claimed_by": 657496
+            },
+            {
+              "armed": true,
+              "shard": "18187",
+              "state": "idle",
+              "target": 0,
+              "applied": 0,
+              "durable": 702,
+              "max_orig": "0/17006C68",
+              "claimed_by": 657496
+            }
+          ]
+        },
+        {
+          "kind": "physical_shard_tables",
+          "objects": [
+            {
+              "group_id": 102012,
+              "relation": "public.r29_witness_probe_102012"
+            },
+            {
+              "group_id": 102013,
+              "relation": "public.r29_witness_probe_102013"
+            }
+          ]
+        },
+        {
+          "kind": "unexplained_parwal",
+          "path": "pg_parwal/18138"
+        },
+        {
+          "kind": "unexplained_parwal",
+          "path": "pg_parwal/18187"
+        },
+        {
+          "kind": "unexplained_raft_history",
+          "path": "pg_raft_durable_log.102013"
+        },
+        {
+          "kind": "unexplained_raft_history",
+          "path": "pg_raft_durable_log.102012"
+        },
+        {
+          "kind": "unexplained_raft_history",
+          "path": "pg_raft_hardstate.102013"
+        },
+        {
+          "kind": "unexplained_raft_history",
+          "path": "pg_raft_hardstate.102012"
+        }
+      ],
+      "history_retained": true
+    },
+    "51": {
+      "idle": false,
+      "repair": "Resume original migration/cleanup requests, resolve pending transactions, and retain retired history. Do not delete files or manufacture receipts.",
+      "node_id": 51,
+      "blockers": [
+        {
+          "kind": "shard_identities",
+          "objects": [
+            {
+              "group_id": 102013,
+              "local_oid": "18496"
+            }
+          ]
+        },
+        {
+          "kind": "replay_slots",
+          "objects": [
+            {
+              "armed": true,
+              "shard": "18496",
+              "state": "idle",
+              "target": 708,
+              "applied": 708,
+              "durable": 708,
+              "max_orig": "0/19070948",
+              "claimed_by": 657584
+            }
+          ]
+        },
+        {
+          "kind": "physical_shard_tables",
+          "objects": [
+            {
+              "group_id": 102013,
+              "relation": "public.r29_witness_probe_102013"
+            }
+          ]
+        },
+        {
+          "kind": "unexplained_parwal",
+          "path": "pg_parwal/18496"
+        },
+        {
+          "kind": "unexplained_raft_history",
+          "path": "pg_raft_durable_log.102013"
+        },
+        {
+          "kind": "unexplained_raft_history",
+          "path": "pg_raft_hardstate.102013"
+        }
+      ],
+      "history_retained": true
+    },
+    "57": {
+      "idle": true,
+      "repair": "Resume original migration/cleanup requests, resolve pending transactions, and retain retired history. Do not delete files or manufacture receipts.",
+      "node_id": 57,
+      "blockers": [],
+      "history_retained": true
+    }
+  },
+  "changes_before": [
+    [
+      102013,
+      "learner_add",
+      "72ba70df-7ab8-4a56-93ec-1a15096167f0"
+    ],
+    [
+      102013,
+      "learner_promote",
+      "bfc8e73c-4dcf-409c-af5c-0c5351836ea6"
+    ],
+    [
+      102013,
+      "member_remove",
+      "d3eebdf9-ffbf-4be4-95ec-2365dc2a9b76"
+    ]
+  ],
+  "source_hashes": {
+    "table_activation": "41b5ad7bf3578e5907e8b29885d48395edb5c8fd22fa1f6c3d450b1f857ad500",
+    "node_removal": "ba78270a2a07a598d4ee942c703646c4365031bf90a985a0987885ff62e718bd"
+  },
+  "passed": true
+}

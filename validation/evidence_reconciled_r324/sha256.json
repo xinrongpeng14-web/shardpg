@@ -1,0 +1,122 @@
+{
+  "scope": "Preserve actual proof-bearing warning archives before any source cleanup.\nRead-only copy; records are not manufactured or removed from their originals.\n",
+  "files": {
+    "node3/pg_parwal/26233/reconciled_847076886974268_660687_1.warning": {
+      "bytes": 164,
+      "sha256": "3e744e10239fbdf4557ab96d88dbef6266afde0323d1b501521d2e6afa3bac95"
+    },
+    "node3/pg_parwal/26233/reconciled_847076886974268_660687_1.warning.json": {
+      "bytes": 5742,
+      "sha256": "3709a544d498f19861fc538ba28c1a6030009ed6869f825dffd1a7183300154b"
+    },
+    "node3/pg_parwal/26233/reconciled_847160073265625_1081207_1.warning": {
+      "bytes": 164,
+      "sha256": "cfd47a392cf102e2c8821543d286ba4b30cc39f8638c688f52a7fdd9413dd059"
+    },
+    "node3/pg_parwal/26233/reconciled_847160073265625_1081207_1.warning.json": {
+      "bytes": 10347,
+      "sha256": "3c50f1eb62c8fc614fad1f8739024ed8543ea30f1f49422f3613c9a944a1c950"
+    },
+    "node47/pg_parwal/27054/reconciled_847159588494081_1078564_1.warning": {
+      "bytes": 164,
+      "sha256": "43c3b05f1ba2476ce51be78f60bd7cb9c995bfc5a57b4eaef6ca57d293aa537d"
+    },
+    "node47/pg_parwal/27054/reconciled_847159588494081_1078564_1.warning.json": {
+      "bytes": 10668,
+      "sha256": "7ac887d9f4d5fa306616eb9f4723507fb1c3b3ee8b979c25470a4a85f4600f26"
+    },
+    "node51/pg_parwal/18496/reconciled_847077029712252_661627_1.warning": {
+      "bytes": 164,
+      "sha256": "2429859acf932b0d5f3f73ebf0203392ca1668881b335b0d9da4975323f14d8b"
+    },
+    "node51/pg_parwal/18496/reconciled_847077029712252_661627_1.warning.json": {
+      "bytes": 5581,
+      "sha256": "bfc5fa469095ae135f8fdb1041f167d6fc76626f11f23fa42161d52b90efe2db"
+    },
+    "node51/pg_parwal/18496/reconciled_847118596779993_882368_1.warning": {
+      "bytes": 164,
+      "sha256": "de16adcc0818e456580600a020d3cd88593bb6f0d4593e8bfeb7a03aa95304cd"
+    },
+    "node51/pg_parwal/18496/reconciled_847118596779993_882368_1.warning.json": {
+      "bytes": 6329,
+      "sha256": "21dfe747614b68b2c56fd51d38b7d479dfc4d0df689c295214c869cae4b0d377"
+    },
+    "node51/pg_parwal/18496/reconciled_847159832785098_1080548_1.warning": {
+      "bytes": 163,
+      "sha256": "e766cbfaf347ce8bb4327e497933c9812c864adbca51767a7c230fe1c2acfae0"
+    },
+    "node51/pg_parwal/18496/reconciled_847159832785098_1080548_1.warning.json": {
+      "bytes": 9694,
+      "sha256": "fea804b6cf61b26a3489fc5eaa8272fb4eae276ac5ffa86750767b710f2f8d31"
+    },
+    "evidence/reconciliation-resume-r320/result.json": {
+      "bytes": 20201,
+      "sha256": "156ff6cbf18edd3995abcf856c5ce0c33fe653539ad20aac2790d17e04f6614b"
+    }
+  },
+  "proofs": {
+    "node3/pg_parwal/26233/reconciled_847076886974268_660687_1.warning": {
+      "mode": "legacy_retained_full_images_v1",
+      "term": 86,
+      "commit_index": 942,
+      "physical_plsn": 709,
+      "voters": [
+        3,
+        51
+      ]
+    },
+    "node3/pg_parwal/26233/reconciled_847160073265625_1081207_1.warning": {
+      "mode": "retained_full_images_v2",
+      "term": 148,
+      "commit_index": 1467,
+      "physical_plsn": 1171,
+      "voters": [
+        3,
+        47,
+        51
+      ]
+    },
+    "node47/pg_parwal/27054/reconciled_847159588494081_1078564_1.warning": {
+      "mode": "retained_full_images_v2",
+      "term": 148,
+      "commit_index": 1467,
+      "physical_plsn": 1171,
+      "voters": [
+        47,
+        3,
+        51
+      ]
+    },
+    "node51/pg_parwal/18496/reconciled_847077029712252_661627_1.warning": {
+      "mode": "legacy_retained_full_images_v1",
+      "term": 86,
+      "commit_index": 942,
+      "physical_plsn": 709,
+      "voters": [
+        51,
+        3
+      ]
+    },
+    "node51/pg_parwal/18496/reconciled_847118596779993_882368_1.warning": {
+      "mode": "verified_clean_follower_v1",
+      "term": 110,
+      "commit_index": 1038,
+      "physical_plsn": 782,
+      "voters": [
+        51,
+        3
+      ]
+    },
+    "node51/pg_parwal/18496/reconciled_847159832785098_1080548_1.warning": {
+      "mode": "verified_clean_follower_v1",
+      "term": 148,
+      "commit_index": 1467,
+      "physical_plsn": 1171,
+      "voters": [
+        51,
+        3,
+        47
+      ]
+    }
+  }
+}

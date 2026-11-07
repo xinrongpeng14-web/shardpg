@@ -1,0 +1,22 @@
+[
+  {
+    "node": 3,
+    "at": 1793814788.526756,
+    "rows": []
+  },
+  {
+    "node": 47,
+    "at": 1793814790.0166595,
+    "rows": [
+      [
+        947053,
+        "citus_run_command gpid=30000945958",
+        "active",
+        null,
+        null,
+        "49.230890",
+        "SELECT partdist.pg_raft_group_admit_learner(102012,3,'d456a562-752b-40fb-8ca5-13fdac3fee1d'::uuid)::text"
+      ]
+    ]
+  }
+]

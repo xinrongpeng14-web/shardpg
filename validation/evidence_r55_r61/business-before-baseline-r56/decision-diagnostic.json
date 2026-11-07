@@ -1,0 +1,233 @@
+{
+  "1:decision": {
+    "columns": [
+      "dtxid",
+      "coord_gsid",
+      "verdict",
+      "commit_ts",
+      "participants",
+      "decided_plsn",
+      "acked",
+      "decided_at"
+    ],
+    "rows": []
+  },
+  "1:commit_decided": {
+    "columns": [
+      "dtxid",
+      "coord_gsid",
+      "participants",
+      "decided_plsn"
+    ],
+    "rows": []
+  },
+  "1:prepared": {
+    "columns": [
+      "gid"
+    ],
+    "rows": []
+  },
+  "1:members": {
+    "columns": [
+      "pg_raft_membership_status"
+    ],
+    "rows": [
+      [
+        null
+      ]
+    ]
+  },
+  "2:decision": {
+    "columns": [
+      "dtxid",
+      "coord_gsid",
+      "verdict",
+      "commit_ts",
+      "participants",
+      "decided_plsn",
+      "acked",
+      "decided_at"
+    ],
+    "rows": []
+  },
+  "2:commit_decided": {
+    "columns": [
+      "dtxid",
+      "coord_gsid",
+      "participants",
+      "decided_plsn"
+    ],
+    "rows": []
+  },
+  "2:prepared": {
+    "columns": [
+      "gid"
+    ],
+    "rows": [
+      [
+        "shardpg_fc_28673_102012_1"
+      ]
+    ]
+  },
+  "2:members": {
+    "columns": [
+      "pg_raft_membership_status"
+    ],
+    "rows": [
+      [
+        {
+          "role": "leader",
+          "phase": "stable",
+          "source": "durable_config_journal",
+          "group_id": 102012,
+          "learners": [
+            3
+          ],
+          "generation": 102013,
+          "local_node": 2,
+          "config_term": 7,
+          "leader_node": 2,
+          "local_voter": true,
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "config_index": 11,
+          "current_term": 13,
+          "last_applied": 25,
+          "last_log_index": 26,
+          "committed_voters": [
+            2
+          ],
+          "effective_learners": [
+            3
+          ],
+          "committed_new_voters": [],
+          "effective_new_voters": [],
+          "effective_old_voters": [
+            2
+          ],
+          "journal_commit_index": 26,
+          "target_progress_available": false,
+          "configuration_snapshot_kind": "retained_prefix_checkpoint",
+          "configuration_snapshot_term": 7,
+          "membership_change_supported": false,
+          "configuration_snapshot_index": 11
+        }
+      ]
+    ]
+  },
+  "2:parwal": {
+    "columns": [
+      "i",
+      "kind",
+      "dtxid",
+      "coord_gsid",
+      "commit_ts",
+      "verdict",
+      "participants"
+    ],
+    "rows": [
+      [
+        9,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        10,
+        1,
+        28673,
+        102012,
+        0,
+        0,
+        []
+      ],
+      [
+        11,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        12,
+        6,
+        28673,
+        102012,
+        0,
+        1,
+        [
+          102012
+        ]
+      ],
+      [
+        13,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        14,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        15,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ]
+    ]
+  },
+  "3:decision": {
+    "columns": [
+      "dtxid",
+      "coord_gsid",
+      "verdict",
+      "commit_ts",
+      "participants",
+      "decided_plsn",
+      "acked",
+      "decided_at"
+    ],
+    "rows": []
+  },
+  "3:commit_decided": {
+    "columns": [
+      "dtxid",
+      "coord_gsid",
+      "participants",
+      "decided_plsn"
+    ],
+    "rows": []
+  },
+  "3:prepared": {
+    "columns": [
+      "gid"
+    ],
+    "rows": []
+  },
+  "3:members": {
+    "columns": [
+      "pg_raft_membership_status"
+    ],
+    "rows": [
+      [
+        null
+      ]
+    ]
+  }
+}

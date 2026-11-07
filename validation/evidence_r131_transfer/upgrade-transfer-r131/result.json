@@ -1,0 +1,7 @@
+{
+  "scope": "Install transfer-only C changes into the stopped marked disposable nodes.\nValidate original committed descriptors, node/replica identities and stable\nconfigurations after normal startup. No membership or SQL metadata edits.\n",
+  "steps": [],
+  "calls": [],
+  "source_hashes": {},
+  "error": "AssertionError()"
+}

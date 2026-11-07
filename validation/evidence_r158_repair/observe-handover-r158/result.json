@@ -1,0 +1,188 @@
+{
+  "scope": "Bounded read-only diagnosis while original post-transfer proof retries.",
+  "nodes": {
+    "3": {
+      "active": [
+        [
+          879660,
+          "pg_partdist_reprovision",
+          "active",
+          null,
+          null,
+          "0.543288",
+          "SELECT partdist.reprovision_demoted(102012, 0)",
+          []
+        ],
+        [
+          879661,
+          "pg_partdist_reprovision",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          "0.530923",
+          "SELECT partdist.reprovision_demoted(102011, 0)",
+          []
+        ],
+        [
+          879663,
+          "",
+          "active",
+          null,
+          null,
+          "0.238686",
+          "SELECT partdist.pg_raft_catchup()",
+          []
+        ],
+        [
+          875930,
+          "",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          "0.175081",
+          "SELECT partdist.pg_raft_apply_committed()",
+          []
+        ],
+        [
+          879579,
+          "pg_raft_rpc",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          "-0.006305",
+          "SELECT partdist.pg_raft_heartbeat_multi(51, '102013 110 1037 110 1037')",
+          []
+        ]
+      ],
+      "route": [
+        [
+          51,
+          110
+        ]
+      ],
+      "replay": [
+        [
+          {
+            "armed": true,
+            "shard": "26233",
+            "state": "idle",
+            "target": 781,
+            "applied": 781,
+            "durable": 781,
+            "max_orig": "0/2A007270",
+            "claimed_by": 875923
+          }
+        ],
+        [
+          {
+            "armed": true,
+            "shard": "26300",
+            "state": "idle",
+            "target": 0,
+            "applied": 0,
+            "durable": 711,
+            "max_orig": "0/2201C258",
+            "claimed_by": 875923
+          }
+        ]
+      ]
+    },
+    "51": {
+      "active": [
+        [
+          879475,
+          "pg_partdist_reprovision",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          "36.475135",
+          "SELECT partdist.reprovision_demoted(102013, 0)",
+          []
+        ],
+        [
+          877836,
+          "r158-abort-metadata",
+          "active",
+          null,
+          null,
+          "20.522583",
+          "SELECT partdist.handover_peer_observation(102012)",
+          []
+        ],
+        [
+          879655,
+          "pg_raft_rpc",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          "0.543031",
+          "SELECT partdist.pg_raft_heartbeat_multi(1, '0 366 757 366 757')",
+          []
+        ],
+        [
+          879361,
+          "pg_raft_rpc",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          "0.512212",
+          "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 108 844 108 844')",
+          []
+        ],
+        [
+          876414,
+          "",
+          "active",
+          null,
+          null,
+          "0.281497",
+          "SELECT partdist.pg_raft_apply_committed()",
+          []
+        ],
+        [
+          879665,
+          "shardpg_dtx_internal",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          "0.030145",
+          "SELECT partdist.dtx_refresh(102013)",
+          []
+        ]
+      ],
+      "route": [
+        [
+          51,
+          110
+        ]
+      ],
+      "replay": [
+        [
+          {
+            "armed": true,
+            "shard": "18496",
+            "state": "idle",
+            "target": 780,
+            "applied": 780,
+            "durable": 780,
+            "max_orig": "0/29002358",
+            "claimed_by": 875989
+          }
+        ],
+        [
+          {
+            "armed": true,
+            "shard": "18689",
+            "state": "idle",
+            "target": 718,
+            "applied": 718,
+            "durable": 718,
+            "max_orig": "0/270C3388",
+            "claimed_by": 875989
+          }
+        ]
+      ]
+    }
+  },
+  "observation_complete": true
+}

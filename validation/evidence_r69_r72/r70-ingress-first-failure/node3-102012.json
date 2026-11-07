@@ -1,0 +1,290 @@
+{
+  "node": 3,
+  "group": 102012,
+  "commit": 106,
+  "tail": {
+    "97": {
+      "term": 31,
+      "op": "OP_PARWAL",
+      "payload": {
+        "partition_lsn": 58,
+        "orig_lsn": "0/5E0FAD0",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 562949953504959,
+        "nbytes": 72
+      },
+      "hex_len": 144
+    },
+    "98": {
+      "term": 31,
+      "op": "OP_PARWAL",
+      "payload": {
+        "partition_lsn": 59,
+        "orig_lsn": "0/5E0FC10",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 562949953504962,
+        "nbytes": 72
+      },
+      "hex_len": 144
+    },
+    "99": {
+      "term": 31,
+      "op": "OP_PARWAL",
+      "payload": {
+        "partition_lsn": 60,
+        "orig_lsn": "0/5E0FDD0",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 562949953504965,
+        "nbytes": 72
+      },
+      "hex_len": 144
+    },
+    "100": {
+      "term": 31,
+      "op": "OP_PARWAL",
+      "payload": {
+        "partition_lsn": 61,
+        "orig_lsn": "0/5E10030",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 562949953504970,
+        "nbytes": 72
+      },
+      "hex_len": 144
+    },
+    "101": {
+      "term": 31,
+      "op": "OP_PARWAL",
+      "payload": {
+        "partition_lsn": 62,
+        "orig_lsn": "0/5E10170",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 562949953504973,
+        "nbytes": 72
+      },
+      "hex_len": 144
+    },
+    "102": {
+      "term": 31,
+      "op": "OP_PARWAL",
+      "payload": {
+        "partition_lsn": 63,
+        "orig_lsn": "0/5E10250",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 562949953504975,
+        "nbytes": 72
+      },
+      "hex_len": 144
+    },
+    "103": {
+      "term": 31,
+      "op": "OP_PARWAL",
+      "payload": {
+        "partition_lsn": 64,
+        "orig_lsn": "0/5E10438",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 562949953504978,
+        "nbytes": 72
+      },
+      "hex_len": 144
+    },
+    "104": {
+      "term": 31,
+      "op": "OP_PARWAL",
+      "payload": {
+        "partition_lsn": 65,
+        "orig_lsn": "0/5E10658",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 562949953504983,
+        "nbytes": 72
+      },
+      "hex_len": 144
+    },
+    "105": {
+      "term": 31,
+      "op": "OP_PARWAL",
+      "payload": {
+        "partition_lsn": 66,
+        "orig_lsn": "0/5E10798",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 562949953504986,
+        "nbytes": 72
+      },
+      "hex_len": 144
+    },
+    "106": {
+      "term": 31,
+      "op": "OP_PARWAL",
+      "payload": {
+        "partition_lsn": 67,
+        "orig_lsn": "0/5E108D8",
+        "rmid": 255,
+        "info": 1,
+        "flags": 4,
+        "gxid": 562949953504989,
+        "nbytes": 72
+      },
+      "hex_len": 144
+    }
+  },
+  "stages": {
+    "68": {
+      "term": 31,
+      "oid": 26300,
+      "epoch": 95,
+      "anchor": 106,
+      "entry": {
+        "op": "OP_PARWAL",
+        "payload": {
+          "partition_lsn": 68,
+          "orig_lsn": "0/5E10AF8",
+          "rmid": 255,
+          "info": 1,
+          "flags": 4,
+          "gxid": 562949953504993,
+          "nbytes": 72
+        },
+        "hex_len": 144
+      }
+    }
+  },
+  "events": [
+    [
+      1,
+      102,
+      31,
+      277
+    ],
+    [
+      9,
+      63,
+      31,
+      0
+    ],
+    [
+      3,
+      101,
+      0,
+      0
+    ],
+    [
+      3,
+      102,
+      0,
+      0
+    ],
+    [
+      8,
+      64,
+      31,
+      301
+    ],
+    [
+      1,
+      103,
+      31,
+      277
+    ],
+    [
+      9,
+      64,
+      31,
+      0
+    ],
+    [
+      3,
+      103,
+      0,
+      0
+    ],
+    [
+      8,
+      65,
+      31,
+      301
+    ],
+    [
+      1,
+      104,
+      31,
+      277
+    ],
+    [
+      9,
+      65,
+      31,
+      0
+    ],
+    [
+      3,
+      104,
+      0,
+      0
+    ],
+    [
+      8,
+      66,
+      31,
+      301
+    ],
+    [
+      1,
+      105,
+      31,
+      277
+    ],
+    [
+      9,
+      66,
+      31,
+      0
+    ],
+    [
+      8,
+      67,
+      31,
+      301
+    ],
+    [
+      1,
+      106,
+      31,
+      277
+    ],
+    [
+      9,
+      67,
+      31,
+      0
+    ],
+    [
+      3,
+      106,
+      0,
+      0
+    ],
+    [
+      8,
+      68,
+      31,
+      301
+    ]
+  ]
+}

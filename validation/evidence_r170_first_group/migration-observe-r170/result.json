@@ -1,0 +1,200 @@
+{
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT operation_key,confirmed_stage,attempted_stage,outcome,evidence FROM partdist.scale_operation WHERE operation_key IN ('move:4:-2147483648:51:47','move:4:0:51:47')",
+      "at": 1793816295.7356665,
+      "rows": [
+        [
+          "move:4:-2147483648:51:47",
+          "learner_ready",
+          "membership_committed",
+          "unknown",
+          {
+            "action": "promote_final",
+            "group_id": 102012,
+            "request_id": "3a9dbc64-fee0-401a-92f5-58d3da9e3e35"
+          }
+        ],
+        [
+          "move:4:0:51:47",
+          "target_prepared",
+          "baseline_replayed",
+          "unknown",
+          {
+            "action": "baseline",
+            "group_id": 102013,
+            "invitation": "8a3a0c46-9f38-422c-9975-f39f93fd18c5"
+          }
+        ]
+      ],
+      "seconds": 0.05231499671936035
+    },
+    {
+      "node": 1,
+      "sql": "SELECT pid,backend_type,state,wait_event_type,wait_event,pg_blocking_pids(pid),clock_timestamp()-query_start,left(query,300) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND (state='active' OR backend_type LIKE '%replay%')",
+      "at": 1793816295.78871,
+      "rows": [
+        [
+          954309,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "0:00:02.854327",
+          "SELECT partdist.pg_raft_force_probe()"
+        ],
+        [
+          953156,
+          "client backend",
+          "active",
+          "Extension",
+          "Extension",
+          [],
+          "0:04:17.522240",
+          "SELECT * FROM shardpg.prepare_replica_move(E'102013', E'127.0.0.1', 18751, E'127.0.0.1', 18747);"
+        ]
+      ],
+      "seconds": 0.021796464920043945
+    },
+    {
+      "node": 47,
+      "sql": "SELECT to_jsonb(r) FROM partdist.replay_status() r",
+      "at": 1793816296.5149176,
+      "rows": [
+        [
+          {
+            "armed": false,
+            "shard": "17915",
+            "state": "idle",
+            "target": 0,
+            "applied": 0,
+            "durable": 6,
+            "max_orig": "0/1C57AB8",
+            "claimed_by": 0
+          }
+        ],
+        [
+          {
+            "armed": true,
+            "shard": "27042",
+            "state": "idle",
+            "target": 1053,
+            "applied": 1053,
+            "durable": 1053,
+            "max_orig": "0/2A28F2F0",
+            "claimed_by": 951040
+          }
+        ],
+        [
+          {
+            "armed": false,
+            "shard": "17903",
+            "state": "idle",
+            "target": 0,
+            "applied": 0,
+            "durable": 6,
+            "max_orig": "0/1BF5A70",
+            "claimed_by": 0
+          }
+        ]
+      ],
+      "seconds": 0.04657793045043945
+    },
+    {
+      "node": 47,
+      "sql": "SELECT to_jsonb(i) FROM partdist.shard_identity i ORDER BY global_shard_id",
+      "at": 1793816296.5622454,
+      "rows": [
+        [
+          {
+            "local_oid": "27042",
+            "relfilenode": "27042",
+            "local_relname": "r29_witness_probe_102012",
+            "logical_relid": "27026",
+            "registered_at": "2026-11-04T17:43:01.80457+00:00",
+            "global_shard_id": 102012
+          }
+        ],
+        [
+          {
+            "local_oid": "27054",
+            "relfilenode": "27054",
+            "local_relname": "r29_witness_probe_102013",
+            "logical_relid": "27026",
+            "registered_at": "2026-11-04T18:14:18.061218+00:00",
+            "global_shard_id": 102013
+          }
+        ]
+      ],
+      "seconds": 0.1510145664215088
+    },
+    {
+      "node": 47,
+      "sql": "SELECT pid,backend_type,state,wait_event_type,wait_event,pg_blocking_pids(pid),clock_timestamp()-query_start,left(query,300) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND (state='active' OR backend_type LIKE '%replay%')",
+      "at": 1793816296.7144964,
+      "rows": [
+        [
+          951040,
+          "pg_partdist replay worker",
+          null,
+          "Extension",
+          "Extension",
+          [],
+          null,
+          ""
+        ],
+        [
+          954270,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "0:00:00.665481",
+          "SELECT partdist.pg_raft_heartbeat_multi(1, '0 370 795 370 795')"
+        ]
+      ],
+      "seconds": 0.008331775665283203
+    },
+    {
+      "node": 51,
+      "sql": "SELECT pid,backend_type,state,wait_event_type,wait_event,pg_blocking_pids(pid),clock_timestamp()-query_start,left(query,300) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND (state='active' OR backend_type LIKE '%replay%')",
+      "at": 1793816297.00987,
+      "rows": [
+        [
+          935604,
+          "pg_partdist replay worker",
+          null,
+          "Extension",
+          "Extension",
+          [],
+          null,
+          ""
+        ],
+        [
+          954322,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "0:00:01.815748",
+          "SELECT partdist.pg_raft_catchup()"
+        ],
+        [
+          953356,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "0:03:42.249547",
+          "SELECT partdist.pg_raft_group_prepare_learner_baseline(102013,47,'8a3a0c46-9f38-422c-9975-f39f93fd18c5'::uuid)::text"
+        ]
+      ],
+      "seconds": 0.02664470672607422
+    }
+  ]
+}

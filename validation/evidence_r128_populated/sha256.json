@@ -1,0 +1,47 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "r128 second move first failures preserved; actual source file audit",
+  "redacted": [],
+  "files": {
+    "cleanup-files-audit-r128/result.json": {
+      "sha256": "86de6154c11fb8f27d0cbe6b08ce08a9d9bfd1d50a44ed3f57ed3630a39f9713",
+      "bytes": 1556
+    },
+    "prepare-populated-target-r128/cli-prepare-2.log": {
+      "sha256": "d773c123f2ccc7e7f6bcdcaacb2f492ff2f04dc3a86525b8107696b1e7056503",
+      "bytes": 473
+    },
+    "prepare-populated-target-r128/cli-prepare-1.log": {
+      "sha256": "cbe9ea11c6fc7bcc65cc7497524a8b5a7277228bf1e2b7bddb2b2c737a336244",
+      "bytes": 1165
+    },
+    "prepare-populated-target-r128/failure-node3.log": {
+      "sha256": "ab42bc2cee9235c6cbfc48d4fe92f67225ca5fdbf9972fc90c5b170f3bc3ab78",
+      "bytes": 180000
+    },
+    "prepare-populated-target-r128/failure-node51.log": {
+      "sha256": "59237e42a1673e9e6c079228dbaf2e6c99eeacaaff1e4d1bac909d0f2c938e5a",
+      "bytes": 180000
+    },
+    "prepare-populated-target-r128/cli-prepare-3.log": {
+      "sha256": "032b6ba5cdb6c08b3c5b7a4c9756cf427a90a56d9875ae440f8f92bad060a21d",
+      "bytes": 1154
+    },
+    "prepare-populated-target-r128/failure-node1.log": {
+      "sha256": "aab25de615fee828f28958cefff98ea7897563e95c3edfdbb4f0a878eee596de",
+      "bytes": 180000
+    },
+    "prepare-populated-target-r128/cli-prepare-4.log": {
+      "sha256": "2bd62cb07fd517e0d93389945918413933cfd921619d01a21e77d551e1d58e4a",
+      "bytes": 1217
+    },
+    "prepare-populated-target-r128/failure-node49.log": {
+      "sha256": "bf827d66239f9b08a62d75f9f2141980a04eb5668b0ff5e483c19618724a1d27",
+      "bytes": 180000
+    },
+    "prepare-populated-target-r128/result.json": {
+      "sha256": "1e448d0257ab5c4d3f67760db902b7eb98e5c4ae6d237509d42fbcaf13195603",
+      "bytes": 10739
+    }
+  }
+}

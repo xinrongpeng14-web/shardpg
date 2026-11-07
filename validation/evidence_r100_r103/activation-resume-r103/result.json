@@ -1,0 +1,596 @@
+{
+  "scope": "Actual control-authorized table activation, atomic local fault rollback and lost-reply retry. No replica cleanup or unsafe transaction-protocol override.",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SET citus.enable_ddl_propagation=off;-- Activation is a fixed metadata operation after real physical admission.\n-- The control RDL is its authority. SQL rows are replayable projections and\n-- local PG receipts are atomic with removal of the two known CHECK fences.\n-- No business-protocol setting is disabled by any endpoint in this file.\nCREATE TABLE IF NOT EXISTS partdist.table_activation_authorization (\n operation_id uuid PRIMARY KEY, payload jsonb NOT NULL,\n control_index bigint NOT NULL CHECK(control_index>0),\n control_term bigint NOT NULL CHECK(control_term>0),\n created_at timestamptz NOT NULL DEFAULT clock_timestamp()\n);\nCREATE TABLE IF NOT EXISTS partdist.table_activation_local (\n operation_id uuid NOT NULL REFERENCES partdist.table_activation_authorization(operation_id),\n relation_id oid NOT NULL, relfilenode oid NOT NULL,\n system_identifier text NOT NULL, incarnation uuid NOT NULL,\n released_at timestamptz NOT NULL DEFAULT clock_timestamp(),\n PRIMARY KEY(operation_id,relation_id)\n);\nREVOKE ALL ON partdist.table_activation_authorization,partdist.table_activation_local FROM PUBLIC;\nALTER TABLE partdist.shardpg_onboarding_operation DROP CONSTRAINT IF EXISTS shardpg_onboarding_operation_state_check;\nALTER TABLE partdist.shardpg_onboarding_operation ADD CONSTRAINT shardpg_onboarding_operation_state_check\n CHECK(state IN ('schema_ready','partial','awaiting_membership','activation_authorized','active'));\n\nCREATE OR REPLACE FUNCTION partdist.table_activation_manifest(p_operation uuid)\nRETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE op partdist.shardpg_onboarding_operation%ROWTYPE; result jsonb;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper) OR NOT citus_is_coordinator()\n    OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='table activation manifest requires the coordinator superuser';\n END IF;\n SELECT * INTO STRICT op FROM partdist.shardpg_onboarding_operation WHERE operation_id=p_operation;\n IF op.cluster_uuid::text IS DISTINCT FROM partdist.pg_raft_cluster_uuid()\n    OR NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace\n     WHERE c.oid=op.table_oid AND c.relfilenode=op.table_relfilenode AND c.relname=op.table_name\n       AND n.nspname=op.table_schema AND c.relkind='r' AND c.relpersistence='p')\n    OR EXISTS((SELECT shardid FROM pg_dist_shard WHERE logicalrelid=op.table_oid EXCEPT\n               SELECT shard_id FROM partdist.shardpg_onboarding_shard WHERE operation_id=p_operation)\n      UNION ALL(SELECT shard_id FROM partdist.shardpg_onboarding_shard WHERE operation_id=p_operation EXCEPT\n               SELECT shardid FROM pg_dist_shard WHERE logicalrelid=op.table_oid)) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table activation identity or allocated shard set changed';\n END IF;\n result:=jsonb_build_object('cluster_uuid',op.cluster_uuid,'operation_id',op.operation_id,\n  'schema',op.table_schema,'table',op.table_name,'followers',op.requested_replicas,\n  'shards',(SELECT jsonb_agg(jsonb_build_array(shard_id,shard_id+1) ORDER BY shard_id)\n             FROM partdist.shardpg_onboarding_shard WHERE operation_id=p_operation));\n IF result->'shards' IS NULL OR octet_length(result::text)>767 THEN\n  RAISE EXCEPTION USING ERRCODE='54000',MESSAGE='table activation manifest exceeds the current single-record control format',\n   HINT='Keep the table fenced. Large manifests require a chunked authorization protocol; do not omit shards from the request.';\n END IF;\n RETURN result;\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.table_activation_manifest(uuid) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.table_activation_request_check(p jsonb)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE expected jsonb; proof jsonb; relation_id oid;\nBEGIN\n expected:=partdist.table_activation_manifest((p->>'operation_id')::uuid);\n IF expected IS DISTINCT FROM p THEN\n  RAISE EXCEPTION USING ERRCODE='23505',MESSAGE='table activation request differs from its original immutable manifest';\n END IF;\n SELECT table_oid INTO STRICT relation_id FROM partdist.shardpg_onboarding_operation\n  WHERE operation_id=(p->>'operation_id')::uuid;\n -- Schema/layout and the physical TOAST translation must be verified before\n -- an authorization can exist. The matching replay implementation supplies\n -- this verifier; an incomplete SQL/binary upgrade fails before proposal.\n PERFORM partdist.replica_schema_readiness((p->>'operation_id')::uuid);\n proof:=partdist.shardpg_onboarding_readiness(relation_id::regclass);\n RETURN proof->>'state'='table_replicas_verified' AND proof->>'operation_id'=p->>'operation_id';\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.table_activation_request_check(jsonb) FROM PUBLIC;\n\n-- The control leader obtains fresh checks through an independent coordinator\n-- connection. It never trusts a caller-supplied readiness JSON document.\nCREATE OR REPLACE FUNCTION partdist.table_activation_validate_request(p jsonb)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE raw text; coordinator integer:=current_setting('pg_raft.coordinator_node_id')::integer;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)\n    OR p->>'cluster_uuid' IS DISTINCT FROM partdist.pg_raft_cluster_uuid() THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='activation validation requires the matching cluster superuser';\n END IF;\n raw:=partdist.node_exec(coordinator,format('SELECT partdist.table_activation_request_check(%L::jsonb)::text',p::text));\n RETURN raw IS NOT DISTINCT FROM 'true';\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.table_activation_validate_request(jsonb) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.pg_raft_table_activation_propose(text) RETURNS bigint\nAS '$libdir/pg_raft','pg_raft_table_activation_propose' LANGUAGE C STRICT VOLATILE;\nREVOKE ALL ON FUNCTION partdist.pg_raft_table_activation_propose(text) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.raft_apply_table_activation(p jsonb,p_index bigint,p_term bigint)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE old partdist.table_activation_authorization%ROWTYPE; item jsonb; op uuid; prev bigint:=0;\nBEGIN\n IF p_index IS NULL OR p_index<=0 OR p_term IS NULL OR p_term<=0 OR jsonb_typeof(p) IS DISTINCT FROM 'object'\n    OR (SELECT count(*) FROM jsonb_object_keys(p))<>6\n    OR NOT(p ?& ARRAY['cluster_uuid','operation_id','schema','table','followers','shards'])\n    OR p->>'cluster_uuid' IS DISTINCT FROM partdist.pg_raft_cluster_uuid()\n    OR jsonb_typeof(p->'shards') IS DISTINCT FROM 'array'\n    OR jsonb_array_length(p->'shards')=0 OR octet_length(p::text)>767\n    OR coalesce(p->>'schema','')='' OR coalesce(p->>'table','')=''\n    OR (p->>'followers')::integer NOT BETWEEN 1 AND 16 THEN\n  RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='invalid committed table activation manifest';\n END IF;\n op:=(p->>'operation_id')::uuid;\n IF op IS NULL OR op='00000000-0000-0000-0000-000000000000'::uuid THEN\n  RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='invalid table activation operation identity';\n END IF;\n FOR item IN SELECT value FROM jsonb_array_elements(p->'shards') LOOP\n  IF jsonb_typeof(item)<>'array' OR jsonb_array_length(item)<>2 OR (item->>0)::bigint<=prev\n     OR (item->>1)::bigint<>(item->>0)::bigint+1 OR NOT EXISTS(\n      SELECT 1 FROM partdist.raft_group_genesis WHERE group_id=(item->>0)::bigint\n       AND generation=(item->>1)::bigint AND state='allocated') THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='table activation allocation history is inconsistent';\n  END IF;\n  prev:=(item->>0)::bigint;\n END LOOP;\n SELECT * INTO old FROM partdist.table_activation_authorization WHERE operation_id=op;\n IF FOUND THEN\n  IF old.payload IS DISTINCT FROM p OR old.control_index<>p_index OR old.control_term<>p_term THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='table activation authorization conflicts with committed history';\n  END IF;\n  RETURN true;\n END IF;\n INSERT INTO partdist.table_activation_authorization(operation_id,payload,control_index,control_term)\n VALUES(op,p,p_index,p_term);\n UPDATE partdist.shardpg_onboarding_operation SET state='activation_authorized',updated_at=clock_timestamp()\n  WHERE operation_id=op AND state<>'active';\n RETURN true;\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.raft_apply_table_activation(jsonb,bigint,bigint) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.table_activation_local_check(p_rel oid,p_operation uuid)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist\nSET citus.override_table_visibility=false AS $fn$\nDECLARE auth partdist.table_activation_authorization%ROWTYPE; receipt partdist.table_activation_local%ROWTYPE;\n identity jsonb; registered jsonb; members jsonb; baseline jsonb; relation_row record;\n shard bigint; logical_id oid; physical bigint; constraint_row record; fence_count integer:=0;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)\n    OR current_setting('shardpg.first_shard_coordinator')<>'on'\n    OR current_setting('fsync')<>'on' OR current_setting('full_page_writes')<>'on'\n    OR EXISTS(SELECT 1 FROM pg_prepared_xacts) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation release requires VACU, durable writes and no unresolved prepared transactions';\n END IF;\n PERFORM set_config('synchronous_commit','on',true);\n SELECT * INTO STRICT auth FROM partdist.table_activation_authorization WHERE operation_id=p_operation;\n members:=partdist.pg_raft_membership_status(0);\n IF members IS NULL OR auth.payload->>'cluster_uuid' IS DISTINCT FROM partdist.pg_raft_cluster_uuid()\n    OR (members->>'last_applied')::bigint<auth.control_index THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table activation control authorization is not applied locally';\n END IF;\n identity:=partdist.pg_raft_node_identity_status();\n registered:=partdist.pg_raft_registered_node_identity(current_setting('pg_raft.node_id')::integer);\n IF identity->>'state' IS DISTINCT FROM 'active' OR registered->>'state' IS DISTINCT FROM 'active'\n    OR identity->>'system_identifier' IS DISTINCT FROM registered->>'system_identifier'\n    OR identity->>'incarnation' IS DISTINCT FROM registered->>'incarnation' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation node identity is not current';\n END IF;\n SELECT c.*,n.nspname INTO STRICT relation_row FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.oid=p_rel;\n SELECT global_shard_id,logical_relid INTO shard,logical_id FROM partdist.shard_identity WHERE local_oid=p_rel;\n IF shard IS NULL THEN\n  IF relation_row.nspname<>auth.payload->>'schema' OR relation_row.relname<>auth.payload->>'table'\n     OR NOT EXISTS(SELECT 1 FROM pg_dist_partition WHERE logicalrelid=p_rel AND partmethod='h')\n     OR NOT EXISTS(SELECT 1 FROM pg_dist_node WHERE nodename=registered->>'hostname'\n          AND nodeport=(registered->>'port')::integer AND isactive AND hasmetadata AND noderole='primary') THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation relation is not the authorized metadata table';\n  END IF;\n ELSE\n  IF NOT(auth.payload->'shards' @> jsonb_build_array(jsonb_build_array(shard,shard+1)))\n     OR NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace\n          WHERE c.oid=logical_id AND c.relname=auth.payload->>'table' AND n.nspname=auth.payload->>'schema') THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation relation is not an authorized physical shard';\n  END IF;\n  members:=partdist.pg_raft_membership_status(shard);\n  IF members IS NULL OR members->>'phase' IS DISTINCT FROM 'stable' OR members->>'local_voter' IS DISTINCT FROM 'true'\n     OR members->'learners'<>'[]'::jsonb OR members->'effective_old_voters' IS DISTINCT FROM members->'committed_voters'\n     OR members->'effective_new_voters'<>'[]'::jsonb\n     OR jsonb_array_length(members->'committed_voters')<>(auth.payload->>'followers')::integer+1\n     OR members->>'last_applied' IS DISTINCT FROM members->>'journal_commit_index'\n     OR members->>'last_log_index' IS DISTINCT FROM members->>'journal_commit_index' THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation shard is not an applied member of a stable final configuration';\n  END IF;\n  physical:=partdist.pg_raft_group_committed_plsn(shard);\n  IF partdist.replay_schema_ready(p_rel) IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation replica tuple-layout recovery metadata is unavailable';\n  END IF;\n  IF members->>'role'='leader' THEN\n   IF NOT partdist.pg_raft_group_local_primary_ready(shard,p_rel,physical) THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation leader physical recovery is incomplete';\n   END IF;\n  ELSE\n   baseline:=partdist.shard_baseline_status(p_rel);\n   IF baseline->>'state' IS DISTINCT FROM 'complete' OR baseline->>'baseline_durable' IS DISTINCT FROM 'true'\n      OR baseline->>'checkpoint_durable' IS NULL OR physical IS NULL\n      OR (baseline->>'checkpoint_durable')::bigint<physical THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation follower baseline or durable replay checkpoint is incomplete';\n   END IF;\n  END IF;\n END IF;\n IF relation_row.relkind<>'r' OR relation_row.relpersistence<>'p' OR relation_row.relfilenode=0 THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation relation storage is incompatible';\n END IF;\n SELECT * INTO receipt FROM partdist.table_activation_local WHERE operation_id=p_operation AND relation_id=p_rel;\n IF FOUND AND (receipt.relfilenode<>relation_row.relfilenode OR receipt.system_identifier<>identity->>'system_identifier'\n      OR receipt.incarnation<>(identity->>'incarnation')::uuid) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation receipt belongs to a different relation or node incarnation';\n END IF;\n FOR constraint_row IN SELECT * FROM pg_constraint WHERE conrelid=p_rel\n    AND conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence') LOOP\n  -- Citus/CREATE LIKE may mark a copied CHECK(false) as validated because\n  -- its newly created table is empty. Both forms still enforce all writes.\n  IF constraint_row.contype<>'c' OR pg_get_expr(constraint_row.conbin,p_rel)<>'false' THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation write fence definition changed';\n  END IF;\n  fence_count:=fence_count+1;\n END LOOP;\n IF (fence_count=0)<>(receipt.operation_id IS NOT NULL) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation fence and durable local receipt disagree',\n   HINT='Preserve the relation and operation records; do not remove constraints or insert receipt rows manually.';\n END IF;\n RETURN true;\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.table_activation_local_check(oid,uuid) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.table_activation_local_record(p_rel oid,p_operation uuid)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE identity jsonb:=partdist.pg_raft_node_identity_status();\nBEGIN\n IF EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=p_rel AND conname IN\n    ('shardpg_onboarding_write_fence','shardpg_learner_write_fence')) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation fences remain before receipt commit';\n END IF;\n INSERT INTO partdist.table_activation_local(operation_id,relation_id,relfilenode,system_identifier,incarnation)\n SELECT p_operation,p_rel,relfilenode,identity->>'system_identifier',(identity->>'incarnation')::uuid\n FROM pg_class WHERE oid=p_rel ON CONFLICT DO NOTHING;\n RETURN true;\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.table_activation_local_record(oid,uuid) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.release_activation_fences(oid,uuid) RETURNS boolean\nAS '$libdir/pg_partdist','partdist_release_activation_fences' LANGUAGE C STRICT VOLATILE\nSET citus.enable_ddl_propagation=off SET citus.override_table_visibility=false;\nREVOKE ALL ON FUNCTION partdist.release_activation_fences(oid,uuid) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION shardpg.activate_table(p_table text)\nRETURNS TABLE(step text,detail jsonb) LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE op partdist.shardpg_onboarding_operation%ROWTYPE; manifest jsonb; observed jsonb; status jsonb;\n coordinator record; participant record; item jsonb; endpoint record; voter integer; leader integer;\n idx bigint; raw text; relation_id oid; complete boolean; attempt integer;\nBEGIN\n PERFORM partdist.dtx_assert_standalone_add();\n IF NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table activation must connect to the Citus coordinator';\n END IF;\n SELECT * INTO STRICT op FROM partdist.shardpg_onboarding_operation WHERE table_oid=to_regclass(p_table);\n PERFORM pg_advisory_xact_lock(1936748899,(op.table_oid::bigint%2147483647)::integer);\n manifest:=partdist.table_activation_manifest(op.operation_id);\n SELECT n.hostname,n.port INTO STRICT coordinator FROM partdist.node_map n\n WHERE n.node_id=current_setting('pg_raft.coordinator_node_id')::integer AND n.status='active';\n -- Restart/leadership changes legitimately invalidate a previous route's\n -- term. Reconcile through the normal independent management endpoint before\n -- readiness; never patch partition_map or Citus placements in this caller.\n FOR item IN SELECT value FROM jsonb_array_elements(manifest->'shards') LOOP\n  PERFORM partdist.addr_exec(coordinator.hostname,coordinator.port,\n   format('SELECT detail FROM shardpg.sync_replica_route(%s)',item->>0));\n END LOOP;\n leader:=(partdist.pg_raft_membership_status(0)->>'leader_node')::integer;\n raw:=partdist.node_exec(leader,format('SELECT partdist.pg_raft_table_activation_propose(%L)::text',manifest::text));\n IF NOT coalesce(raw ~ '^[1-9][0-9]*$',false) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table activation proposal result is unknown',\n   HINT='Restore connectivity and retry the same table operation; retain the existing physical replicas.';\n END IF;\n idx:=raw::bigint;\n FOR attempt IN 1..30 LOOP\n  complete:=true;\n  FOR participant IN SELECT nodename,nodeport FROM pg_dist_node WHERE isactive AND hasmetadata AND noderole='primary' LOOP\n   observed:=partdist.addr_exec(participant.nodename,participant.nodeport,format(\n    'SELECT jsonb_build_object(''payload'',payload,''control_index'',control_index)::text FROM partdist.table_activation_authorization WHERE operation_id=%L::uuid',op.operation_id::text),false)::jsonb;\n   IF observed->'payload' IS DISTINCT FROM manifest OR (observed->>'control_index')::bigint IS DISTINCT FROM idx THEN complete:=false; END IF;\n  END LOOP;\n  EXIT WHEN complete;\n  PERFORM pg_sleep(1);\n END LOOP;\n IF NOT complete THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table activation committed; metadata application is pending',\n   DETAIL=format('operation=%s control_index=%s',op.operation_id,idx),HINT='Resume the same table after control application and connectivity recover.';\n END IF;\n -- Release voting physical shards before logical metadata. Removed copies\n -- keep their fences and are never treated as active replicas by this step.\n FOR item IN SELECT value FROM jsonb_array_elements(manifest->'shards') LOOP\n  SELECT n.* INTO STRICT endpoint FROM partdist.partition_map m JOIN partdist.node_map n ON n.node_id=m.primary_node\n   WHERE m.partition_id=(item->>0)::oid AND n.status='active';\n  status:=partdist.addr_exec(endpoint.hostname,endpoint.port,format('SELECT partdist.pg_raft_group_verify_replicas(%s)::text',item->>0))::jsonb;\n  IF status->>'state' IS DISTINCT FROM 'voting_replicas_verified' OR status->>'generation' IS DISTINCT FROM item->>1\n     OR jsonb_array_length(status->'committed_voters')<>op.requested_replicas+1 OR status->'learners'<>'[]'::jsonb THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table replica readiness changed after activation authorization';\n  END IF;\n  FOR voter IN SELECT value::integer FROM jsonb_array_elements_text(status->'committed_voters') LOOP\n   raw:=partdist.node_exec(voter,format('SELECT local_oid::text FROM partdist.shard_identity WHERE global_shard_id=%s',item->>0));\n   relation_id:=raw::oid;\n   raw:=partdist.node_exec(voter,format('SELECT partdist.release_activation_fences(%s::oid,%L::uuid)::text',relation_id,op.operation_id::text));\n   IF raw IS DISTINCT FROM 'true' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='physical fence release result is unknown',\n     DETAIL=format('operation=%s shard=%s node=%s',op.operation_id,item->>0,voter),HINT='Retry the same table; the local PG receipt and constraints are committed atomically.';\n   END IF;\n  END LOOP;\n END LOOP;\n FOR participant IN SELECT nodename,nodeport FROM pg_dist_node WHERE isactive AND hasmetadata AND noderole='primary' ORDER BY nodeid LOOP\n  raw:=partdist.addr_exec(participant.nodename,participant.nodeport,format(\n   'SELECT partdist.release_activation_fences(%L::regclass::oid,%L::uuid)::text',format('%I.%I',op.table_schema,op.table_name),op.operation_id::text));\n  IF raw IS DISTINCT FROM 'true' THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='logical table fence release result is unknown',\n    DETAIL=format('operation=%s endpoint=%s:%s',op.operation_id,participant.nodename,participant.nodeport),HINT='Retry the same table operation; do not replace the table or its journal.';\n  END IF;\n END LOOP;\n UPDATE partdist.shardpg_onboarding_operation SET state='active',updated_at=clock_timestamp() WHERE operation_id=op.operation_id;\n step:='table_active';detail:=jsonb_build_object('operation_id',op.operation_id,'control_index',idx,\n  'table',format('%I.%I',op.table_schema,op.table_name),'business_flow','VACU','source_cleanup_allowed',false);RETURN NEXT;\nEND $fn$;\nREVOKE ALL ON FUNCTION shardpg.activate_table(text) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.shardpg_onboarding_status(p_tbl regclass)\nRETURNS jsonb LANGUAGE sql STABLE AS $fn$\n SELECT jsonb_build_object('operation_id',o.operation_id,'state',o.state,'table_oid',o.table_oid,\n  'cluster_uuid',o.cluster_uuid,'replicas',o.requested_replicas,'admission_ready',o.state='active',\n  'activation_control_index',(SELECT control_index FROM partdist.table_activation_authorization a WHERE a.operation_id=o.operation_id),\n  'shards',coalesce((SELECT jsonb_agg(jsonb_build_object('shard_id',s.shard_id,'allocation_request',s.allocation_request,\n   'placement_node',s.placement_node,'stage',s.stage,'outcome',s.outcome,'control_index',s.control_index,\n   'attempts',s.attempts,'detail',s.detail) ORDER BY s.shard_id)\n   FROM partdist.shardpg_onboarding_shard s WHERE s.operation_id=o.operation_id),'[]'::jsonb))\n FROM partdist.shardpg_onboarding_operation o WHERE o.table_oid=p_tbl\n$fn$;\nREVOKE ALL ON FUNCTION partdist.shardpg_onboarding_status(regclass) FROM PUBLIC;\n",
+      "args": [],
+      "at": 1793738736.889463,
+      "result": null,
+      "seconds": 0.315781831741333
+    },
+    {
+      "node": 2,
+      "sql": "SET citus.enable_ddl_propagation=off;-- Activation is a fixed metadata operation after real physical admission.\n-- The control RDL is its authority. SQL rows are replayable projections and\n-- local PG receipts are atomic with removal of the two known CHECK fences.\n-- No business-protocol setting is disabled by any endpoint in this file.\nCREATE TABLE IF NOT EXISTS partdist.table_activation_authorization (\n operation_id uuid PRIMARY KEY, payload jsonb NOT NULL,\n control_index bigint NOT NULL CHECK(control_index>0),\n control_term bigint NOT NULL CHECK(control_term>0),\n created_at timestamptz NOT NULL DEFAULT clock_timestamp()\n);\nCREATE TABLE IF NOT EXISTS partdist.table_activation_local (\n operation_id uuid NOT NULL REFERENCES partdist.table_activation_authorization(operation_id),\n relation_id oid NOT NULL, relfilenode oid NOT NULL,\n system_identifier text NOT NULL, incarnation uuid NOT NULL,\n released_at timestamptz NOT NULL DEFAULT clock_timestamp(),\n PRIMARY KEY(operation_id,relation_id)\n);\nREVOKE ALL ON partdist.table_activation_authorization,partdist.table_activation_local FROM PUBLIC;\nALTER TABLE partdist.shardpg_onboarding_operation DROP CONSTRAINT IF EXISTS shardpg_onboarding_operation_state_check;\nALTER TABLE partdist.shardpg_onboarding_operation ADD CONSTRAINT shardpg_onboarding_operation_state_check\n CHECK(state IN ('schema_ready','partial','awaiting_membership','activation_authorized','active'));\n\nCREATE OR REPLACE FUNCTION partdist.table_activation_manifest(p_operation uuid)\nRETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE op partdist.shardpg_onboarding_operation%ROWTYPE; result jsonb;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper) OR NOT citus_is_coordinator()\n    OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='table activation manifest requires the coordinator superuser';\n END IF;\n SELECT * INTO STRICT op FROM partdist.shardpg_onboarding_operation WHERE operation_id=p_operation;\n IF op.cluster_uuid::text IS DISTINCT FROM partdist.pg_raft_cluster_uuid()\n    OR NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace\n     WHERE c.oid=op.table_oid AND c.relfilenode=op.table_relfilenode AND c.relname=op.table_name\n       AND n.nspname=op.table_schema AND c.relkind='r' AND c.relpersistence='p')\n    OR EXISTS((SELECT shardid FROM pg_dist_shard WHERE logicalrelid=op.table_oid EXCEPT\n               SELECT shard_id FROM partdist.shardpg_onboarding_shard WHERE operation_id=p_operation)\n      UNION ALL(SELECT shard_id FROM partdist.shardpg_onboarding_shard WHERE operation_id=p_operation EXCEPT\n               SELECT shardid FROM pg_dist_shard WHERE logicalrelid=op.table_oid)) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table activation identity or allocated shard set changed';\n END IF;\n result:=jsonb_build_object('cluster_uuid',op.cluster_uuid,'operation_id',op.operation_id,\n  'schema',op.table_schema,'table',op.table_name,'followers',op.requested_replicas,\n  'shards',(SELECT jsonb_agg(jsonb_build_array(shard_id,shard_id+1) ORDER BY shard_id)\n             FROM partdist.shardpg_onboarding_shard WHERE operation_id=p_operation));\n IF result->'shards' IS NULL OR octet_length(result::text)>767 THEN\n  RAISE EXCEPTION USING ERRCODE='54000',MESSAGE='table activation manifest exceeds the current single-record control format',\n   HINT='Keep the table fenced. Large manifests require a chunked authorization protocol; do not omit shards from the request.';\n END IF;\n RETURN result;\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.table_activation_manifest(uuid) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.table_activation_request_check(p jsonb)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE expected jsonb; proof jsonb; relation_id oid;\nBEGIN\n expected:=partdist.table_activation_manifest((p->>'operation_id')::uuid);\n IF expected IS DISTINCT FROM p THEN\n  RAISE EXCEPTION USING ERRCODE='23505',MESSAGE='table activation request differs from its original immutable manifest';\n END IF;\n SELECT table_oid INTO STRICT relation_id FROM partdist.shardpg_onboarding_operation\n  WHERE operation_id=(p->>'operation_id')::uuid;\n -- Schema/layout and the physical TOAST translation must be verified before\n -- an authorization can exist. The matching replay implementation supplies\n -- this verifier; an incomplete SQL/binary upgrade fails before proposal.\n PERFORM partdist.replica_schema_readiness((p->>'operation_id')::uuid);\n proof:=partdist.shardpg_onboarding_readiness(relation_id::regclass);\n RETURN proof->>'state'='table_replicas_verified' AND proof->>'operation_id'=p->>'operation_id';\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.table_activation_request_check(jsonb) FROM PUBLIC;\n\n-- The control leader obtains fresh checks through an independent coordinator\n-- connection. It never trusts a caller-supplied readiness JSON document.\nCREATE OR REPLACE FUNCTION partdist.table_activation_validate_request(p jsonb)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE raw text; coordinator integer:=current_setting('pg_raft.coordinator_node_id')::integer;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)\n    OR p->>'cluster_uuid' IS DISTINCT FROM partdist.pg_raft_cluster_uuid() THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='activation validation requires the matching cluster superuser';\n END IF;\n raw:=partdist.node_exec(coordinator,format('SELECT partdist.table_activation_request_check(%L::jsonb)::text',p::text));\n RETURN raw IS NOT DISTINCT FROM 'true';\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.table_activation_validate_request(jsonb) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.pg_raft_table_activation_propose(text) RETURNS bigint\nAS '$libdir/pg_raft','pg_raft_table_activation_propose' LANGUAGE C STRICT VOLATILE;\nREVOKE ALL ON FUNCTION partdist.pg_raft_table_activation_propose(text) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.raft_apply_table_activation(p jsonb,p_index bigint,p_term bigint)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE old partdist.table_activation_authorization%ROWTYPE; item jsonb; op uuid; prev bigint:=0;\nBEGIN\n IF p_index IS NULL OR p_index<=0 OR p_term IS NULL OR p_term<=0 OR jsonb_typeof(p) IS DISTINCT FROM 'object'\n    OR (SELECT count(*) FROM jsonb_object_keys(p))<>6\n    OR NOT(p ?& ARRAY['cluster_uuid','operation_id','schema','table','followers','shards'])\n    OR p->>'cluster_uuid' IS DISTINCT FROM partdist.pg_raft_cluster_uuid()\n    OR jsonb_typeof(p->'shards') IS DISTINCT FROM 'array'\n    OR jsonb_array_length(p->'shards')=0 OR octet_length(p::text)>767\n    OR coalesce(p->>'schema','')='' OR coalesce(p->>'table','')=''\n    OR (p->>'followers')::integer NOT BETWEEN 1 AND 16 THEN\n  RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='invalid committed table activation manifest';\n END IF;\n op:=(p->>'operation_id')::uuid;\n IF op IS NULL OR op='00000000-0000-0000-0000-000000000000'::uuid THEN\n  RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='invalid table activation operation identity';\n END IF;\n FOR item IN SELECT value FROM jsonb_array_elements(p->'shards') LOOP\n  IF jsonb_typeof(item)<>'array' OR jsonb_array_length(item)<>2 OR (item->>0)::bigint<=prev\n     OR (item->>1)::bigint<>(item->>0)::bigint+1 OR NOT EXISTS(\n      SELECT 1 FROM partdist.raft_group_genesis WHERE group_id=(item->>0)::bigint\n       AND generation=(item->>1)::bigint AND state='allocated') THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='table activation allocation history is inconsistent';\n  END IF;\n  prev:=(item->>0)::bigint;\n END LOOP;\n SELECT * INTO old FROM partdist.table_activation_authorization WHERE operation_id=op;\n IF FOUND THEN\n  IF old.payload IS DISTINCT FROM p OR old.control_index<>p_index OR old.control_term<>p_term THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='table activation authorization conflicts with committed history';\n  END IF;\n  RETURN true;\n END IF;\n INSERT INTO partdist.table_activation_authorization(operation_id,payload,control_index,control_term)\n VALUES(op,p,p_index,p_term);\n UPDATE partdist.shardpg_onboarding_operation SET state='activation_authorized',updated_at=clock_timestamp()\n  WHERE operation_id=op AND state<>'active';\n RETURN true;\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.raft_apply_table_activation(jsonb,bigint,bigint) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.table_activation_local_check(p_rel oid,p_operation uuid)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist\nSET citus.override_table_visibility=false AS $fn$\nDECLARE auth partdist.table_activation_authorization%ROWTYPE; receipt partdist.table_activation_local%ROWTYPE;\n identity jsonb; registered jsonb; members jsonb; baseline jsonb; relation_row record;\n shard bigint; logical_id oid; physical bigint; constraint_row record; fence_count integer:=0;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)\n    OR current_setting('shardpg.first_shard_coordinator')<>'on'\n    OR current_setting('fsync')<>'on' OR current_setting('full_page_writes')<>'on'\n    OR EXISTS(SELECT 1 FROM pg_prepared_xacts) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation release requires VACU, durable writes and no unresolved prepared transactions';\n END IF;\n PERFORM set_config('synchronous_commit','on',true);\n SELECT * INTO STRICT auth FROM partdist.table_activation_authorization WHERE operation_id=p_operation;\n members:=partdist.pg_raft_membership_status(0);\n IF members IS NULL OR auth.payload->>'cluster_uuid' IS DISTINCT FROM partdist.pg_raft_cluster_uuid()\n    OR (members->>'last_applied')::bigint<auth.control_index THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table activation control authorization is not applied locally';\n END IF;\n identity:=partdist.pg_raft_node_identity_status();\n registered:=partdist.pg_raft_registered_node_identity(current_setting('pg_raft.node_id')::integer);\n IF identity->>'state' IS DISTINCT FROM 'active' OR registered->>'state' IS DISTINCT FROM 'active'\n    OR identity->>'system_identifier' IS DISTINCT FROM registered->>'system_identifier'\n    OR identity->>'incarnation' IS DISTINCT FROM registered->>'incarnation' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation node identity is not current';\n END IF;\n SELECT c.*,n.nspname INTO STRICT relation_row FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.oid=p_rel;\n SELECT global_shard_id,logical_relid INTO shard,logical_id FROM partdist.shard_identity WHERE local_oid=p_rel;\n IF shard IS NULL THEN\n  IF relation_row.nspname<>auth.payload->>'schema' OR relation_row.relname<>auth.payload->>'table'\n     OR NOT EXISTS(SELECT 1 FROM pg_dist_partition WHERE logicalrelid=p_rel AND partmethod='h')\n     OR NOT EXISTS(SELECT 1 FROM pg_dist_node WHERE nodename=registered->>'hostname'\n          AND nodeport=(registered->>'port')::integer AND isactive AND hasmetadata AND noderole='primary') THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation relation is not the authorized metadata table';\n  END IF;\n ELSE\n  IF NOT(auth.payload->'shards' @> jsonb_build_array(jsonb_build_array(shard,shard+1)))\n     OR NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace\n          WHERE c.oid=logical_id AND c.relname=auth.payload->>'table' AND n.nspname=auth.payload->>'schema') THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation relation is not an authorized physical shard';\n  END IF;\n  members:=partdist.pg_raft_membership_status(shard);\n  IF members IS NULL OR members->>'phase' IS DISTINCT FROM 'stable' OR members->>'local_voter' IS DISTINCT FROM 'true'\n     OR members->'learners'<>'[]'::jsonb OR members->'effective_old_voters' IS DISTINCT FROM members->'committed_voters'\n     OR members->'effective_new_voters'<>'[]'::jsonb\n     OR jsonb_array_length(members->'committed_voters')<>(auth.payload->>'followers')::integer+1\n     OR members->>'last_applied' IS DISTINCT FROM members->>'journal_commit_index'\n     OR members->>'last_log_index' IS DISTINCT FROM members->>'journal_commit_index' THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation shard is not an applied member of a stable final configuration';\n  END IF;\n  physical:=partdist.pg_raft_group_committed_plsn(shard);\n  IF partdist.replay_schema_ready(p_rel) IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation replica tuple-layout recovery metadata is unavailable';\n  END IF;\n  IF members->>'role'='leader' THEN\n   IF NOT partdist.pg_raft_group_local_primary_ready(shard,p_rel,physical) THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation leader physical recovery is incomplete';\n   END IF;\n  ELSE\n   baseline:=partdist.shard_baseline_status(p_rel);\n   IF baseline->>'state' IS DISTINCT FROM 'complete' OR baseline->>'baseline_durable' IS DISTINCT FROM 'true'\n      OR baseline->>'checkpoint_durable' IS NULL OR physical IS NULL\n      OR (baseline->>'checkpoint_durable')::bigint<physical THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation follower baseline or durable replay checkpoint is incomplete';\n   END IF;\n  END IF;\n END IF;\n IF relation_row.relkind<>'r' OR relation_row.relpersistence<>'p' OR relation_row.relfilenode=0 THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation relation storage is incompatible';\n END IF;\n SELECT * INTO receipt FROM partdist.table_activation_local WHERE operation_id=p_operation AND relation_id=p_rel;\n IF FOUND AND (receipt.relfilenode<>relation_row.relfilenode OR receipt.system_identifier<>identity->>'system_identifier'\n      OR receipt.incarnation<>(identity->>'incarnation')::uuid) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation receipt belongs to a different relation or node incarnation';\n END IF;\n FOR constraint_row IN SELECT * FROM pg_constraint WHERE conrelid=p_rel\n    AND conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence') LOOP\n  -- Citus/CREATE LIKE may mark a copied CHECK(false) as validated because\n  -- its newly created table is empty. Both forms still enforce all writes.\n  IF constraint_row.contype<>'c' OR pg_get_expr(constraint_row.conbin,p_rel)<>'false' THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation write fence definition changed';\n  END IF;\n  fence_count:=fence_count+1;\n END LOOP;\n IF (fence_count=0)<>(receipt.operation_id IS NOT NULL) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation fence and durable local receipt disagree',\n   HINT='Preserve the relation and operation records; do not remove constraints or insert receipt rows manually.';\n END IF;\n RETURN true;\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.table_activation_local_check(oid,uuid) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.table_activation_local_record(p_rel oid,p_operation uuid)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE identity jsonb:=partdist.pg_raft_node_identity_status();\nBEGIN\n IF EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=p_rel AND conname IN\n    ('shardpg_onboarding_write_fence','shardpg_learner_write_fence')) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation fences remain before receipt commit';\n END IF;\n INSERT INTO partdist.table_activation_local(operation_id,relation_id,relfilenode,system_identifier,incarnation)\n SELECT p_operation,p_rel,relfilenode,identity->>'system_identifier',(identity->>'incarnation')::uuid\n FROM pg_class WHERE oid=p_rel ON CONFLICT DO NOTHING;\n RETURN true;\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.table_activation_local_record(oid,uuid) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.release_activation_fences(oid,uuid) RETURNS boolean\nAS '$libdir/pg_partdist','partdist_release_activation_fences' LANGUAGE C STRICT VOLATILE\nSET citus.enable_ddl_propagation=off SET citus.override_table_visibility=false;\nREVOKE ALL ON FUNCTION partdist.release_activation_fences(oid,uuid) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION shardpg.activate_table(p_table text)\nRETURNS TABLE(step text,detail jsonb) LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE op partdist.shardpg_onboarding_operation%ROWTYPE; manifest jsonb; observed jsonb; status jsonb;\n coordinator record; participant record; item jsonb; endpoint record; voter integer; leader integer;\n idx bigint; raw text; relation_id oid; complete boolean; attempt integer;\nBEGIN\n PERFORM partdist.dtx_assert_standalone_add();\n IF NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table activation must connect to the Citus coordinator';\n END IF;\n SELECT * INTO STRICT op FROM partdist.shardpg_onboarding_operation WHERE table_oid=to_regclass(p_table);\n PERFORM pg_advisory_xact_lock(1936748899,(op.table_oid::bigint%2147483647)::integer);\n manifest:=partdist.table_activation_manifest(op.operation_id);\n SELECT n.hostname,n.port INTO STRICT coordinator FROM partdist.node_map n\n WHERE n.node_id=current_setting('pg_raft.coordinator_node_id')::integer AND n.status='active';\n -- Restart/leadership changes legitimately invalidate a previous route's\n -- term. Reconcile through the normal independent management endpoint before\n -- readiness; never patch partition_map or Citus placements in this caller.\n FOR item IN SELECT value FROM jsonb_array_elements(manifest->'shards') LOOP\n  PERFORM partdist.addr_exec(coordinator.hostname,coordinator.port,\n   format('SELECT detail FROM shardpg.sync_replica_route(%s)',item->>0));\n END LOOP;\n leader:=(partdist.pg_raft_membership_status(0)->>'leader_node')::integer;\n raw:=partdist.node_exec(leader,format('SELECT partdist.pg_raft_table_activation_propose(%L)::text',manifest::text));\n IF NOT coalesce(raw ~ '^[1-9][0-9]*$',false) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table activation proposal result is unknown',\n   HINT='Restore connectivity and retry the same table operation; retain the existing physical replicas.';\n END IF;\n idx:=raw::bigint;\n FOR attempt IN 1..30 LOOP\n  complete:=true;\n  FOR participant IN SELECT nodename,nodeport FROM pg_dist_node WHERE isactive AND hasmetadata AND noderole='primary' LOOP\n   observed:=partdist.addr_exec(participant.nodename,participant.nodeport,format(\n    'SELECT jsonb_build_object(''payload'',payload,''control_index'',control_index)::text FROM partdist.table_activation_authorization WHERE operation_id=%L::uuid',op.operation_id::text),false)::jsonb;\n   IF observed->'payload' IS DISTINCT FROM manifest OR (observed->>'control_index')::bigint IS DISTINCT FROM idx THEN complete:=false; END IF;\n  END LOOP;\n  EXIT WHEN complete;\n  PERFORM pg_sleep(1);\n END LOOP;\n IF NOT complete THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table activation committed; metadata application is pending',\n   DETAIL=format('operation=%s control_index=%s',op.operation_id,idx),HINT='Resume the same table after control application and connectivity recover.';\n END IF;\n -- Release voting physical shards before logical metadata. Removed copies\n -- keep their fences and are never treated as active replicas by this step.\n FOR item IN SELECT value FROM jsonb_array_elements(manifest->'shards') LOOP\n  SELECT n.* INTO STRICT endpoint FROM partdist.partition_map m JOIN partdist.node_map n ON n.node_id=m.primary_node\n   WHERE m.partition_id=(item->>0)::oid AND n.status='active';\n  status:=partdist.addr_exec(endpoint.hostname,endpoint.port,format('SELECT partdist.pg_raft_group_verify_replicas(%s)::text',item->>0))::jsonb;\n  IF status->>'state' IS DISTINCT FROM 'voting_replicas_verified' OR status->>'generation' IS DISTINCT FROM item->>1\n     OR jsonb_array_length(status->'committed_voters')<>op.requested_replicas+1 OR status->'learners'<>'[]'::jsonb THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table replica readiness changed after activation authorization';\n  END IF;\n  FOR voter IN SELECT value::integer FROM jsonb_array_elements_text(status->'committed_voters') LOOP\n   raw:=partdist.node_exec(voter,format('SELECT local_oid::text FROM partdist.shard_identity WHERE global_shard_id=%s',item->>0));\n   relation_id:=raw::oid;\n   raw:=partdist.node_exec(voter,format('SELECT partdist.release_activation_fences(%s::oid,%L::uuid)::text',relation_id,op.operation_id::text));\n   IF raw IS DISTINCT FROM 'true' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='physical fence release result is unknown',\n     DETAIL=format('operation=%s shard=%s node=%s',op.operation_id,item->>0,voter),HINT='Retry the same table; the local PG receipt and constraints are committed atomically.';\n   END IF;\n  END LOOP;\n END LOOP;\n FOR participant IN SELECT nodename,nodeport FROM pg_dist_node WHERE isactive AND hasmetadata AND noderole='primary' ORDER BY nodeid LOOP\n  raw:=partdist.addr_exec(participant.nodename,participant.nodeport,format(\n   'SELECT partdist.release_activation_fences(%L::regclass::oid,%L::uuid)::text',format('%I.%I',op.table_schema,op.table_name),op.operation_id::text));\n  IF raw IS DISTINCT FROM 'true' THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='logical table fence release result is unknown',\n    DETAIL=format('operation=%s endpoint=%s:%s',op.operation_id,participant.nodename,participant.nodeport),HINT='Retry the same table operation; do not replace the table or its journal.';\n  END IF;\n END LOOP;\n UPDATE partdist.shardpg_onboarding_operation SET state='active',updated_at=clock_timestamp() WHERE operation_id=op.operation_id;\n step:='table_active';detail:=jsonb_build_object('operation_id',op.operation_id,'control_index',idx,\n  'table',format('%I.%I',op.table_schema,op.table_name),'business_flow','VACU','source_cleanup_allowed',false);RETURN NEXT;\nEND $fn$;\nREVOKE ALL ON FUNCTION shardpg.activate_table(text) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.shardpg_onboarding_status(p_tbl regclass)\nRETURNS jsonb LANGUAGE sql STABLE AS $fn$\n SELECT jsonb_build_object('operation_id',o.operation_id,'state',o.state,'table_oid',o.table_oid,\n  'cluster_uuid',o.cluster_uuid,'replicas',o.requested_replicas,'admission_ready',o.state='active',\n  'activation_control_index',(SELECT control_index FROM partdist.table_activation_authorization a WHERE a.operation_id=o.operation_id),\n  'shards',coalesce((SELECT jsonb_agg(jsonb_build_object('shard_id',s.shard_id,'allocation_request',s.allocation_request,\n   'placement_node',s.placement_node,'stage',s.stage,'outcome',s.outcome,'control_index',s.control_index,\n   'attempts',s.attempts,'detail',s.detail) ORDER BY s.shard_id)\n   FROM partdist.shardpg_onboarding_shard s WHERE s.operation_id=o.operation_id),'[]'::jsonb))\n FROM partdist.shardpg_onboarding_operation o WHERE o.table_oid=p_tbl\n$fn$;\nREVOKE ALL ON FUNCTION partdist.shardpg_onboarding_status(regclass) FROM PUBLIC;\n",
+      "args": [],
+      "at": 1793738737.6471803,
+      "result": null,
+      "seconds": 0.26477932929992676
+    },
+    {
+      "node": 3,
+      "sql": "SET citus.enable_ddl_propagation=off;-- Activation is a fixed metadata operation after real physical admission.\n-- The control RDL is its authority. SQL rows are replayable projections and\n-- local PG receipts are atomic with removal of the two known CHECK fences.\n-- No business-protocol setting is disabled by any endpoint in this file.\nCREATE TABLE IF NOT EXISTS partdist.table_activation_authorization (\n operation_id uuid PRIMARY KEY, payload jsonb NOT NULL,\n control_index bigint NOT NULL CHECK(control_index>0),\n control_term bigint NOT NULL CHECK(control_term>0),\n created_at timestamptz NOT NULL DEFAULT clock_timestamp()\n);\nCREATE TABLE IF NOT EXISTS partdist.table_activation_local (\n operation_id uuid NOT NULL REFERENCES partdist.table_activation_authorization(operation_id),\n relation_id oid NOT NULL, relfilenode oid NOT NULL,\n system_identifier text NOT NULL, incarnation uuid NOT NULL,\n released_at timestamptz NOT NULL DEFAULT clock_timestamp(),\n PRIMARY KEY(operation_id,relation_id)\n);\nREVOKE ALL ON partdist.table_activation_authorization,partdist.table_activation_local FROM PUBLIC;\nALTER TABLE partdist.shardpg_onboarding_operation DROP CONSTRAINT IF EXISTS shardpg_onboarding_operation_state_check;\nALTER TABLE partdist.shardpg_onboarding_operation ADD CONSTRAINT shardpg_onboarding_operation_state_check\n CHECK(state IN ('schema_ready','partial','awaiting_membership','activation_authorized','active'));\n\nCREATE OR REPLACE FUNCTION partdist.table_activation_manifest(p_operation uuid)\nRETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE op partdist.shardpg_onboarding_operation%ROWTYPE; result jsonb;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper) OR NOT citus_is_coordinator()\n    OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='table activation manifest requires the coordinator superuser';\n END IF;\n SELECT * INTO STRICT op FROM partdist.shardpg_onboarding_operation WHERE operation_id=p_operation;\n IF op.cluster_uuid::text IS DISTINCT FROM partdist.pg_raft_cluster_uuid()\n    OR NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace\n     WHERE c.oid=op.table_oid AND c.relfilenode=op.table_relfilenode AND c.relname=op.table_name\n       AND n.nspname=op.table_schema AND c.relkind='r' AND c.relpersistence='p')\n    OR EXISTS((SELECT shardid FROM pg_dist_shard WHERE logicalrelid=op.table_oid EXCEPT\n               SELECT shard_id FROM partdist.shardpg_onboarding_shard WHERE operation_id=p_operation)\n      UNION ALL(SELECT shard_id FROM partdist.shardpg_onboarding_shard WHERE operation_id=p_operation EXCEPT\n               SELECT shardid FROM pg_dist_shard WHERE logicalrelid=op.table_oid)) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table activation identity or allocated shard set changed';\n END IF;\n result:=jsonb_build_object('cluster_uuid',op.cluster_uuid,'operation_id',op.operation_id,\n  'schema',op.table_schema,'table',op.table_name,'followers',op.requested_replicas,\n  'shards',(SELECT jsonb_agg(jsonb_build_array(shard_id,shard_id+1) ORDER BY shard_id)\n             FROM partdist.shardpg_onboarding_shard WHERE operation_id=p_operation));\n IF result->'shards' IS NULL OR octet_length(result::text)>767 THEN\n  RAISE EXCEPTION USING ERRCODE='54000',MESSAGE='table activation manifest exceeds the current single-record control format',\n   HINT='Keep the table fenced. Large manifests require a chunked authorization protocol; do not omit shards from the request.';\n END IF;\n RETURN result;\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.table_activation_manifest(uuid) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.table_activation_request_check(p jsonb)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE expected jsonb; proof jsonb; relation_id oid;\nBEGIN\n expected:=partdist.table_activation_manifest((p->>'operation_id')::uuid);\n IF expected IS DISTINCT FROM p THEN\n  RAISE EXCEPTION USING ERRCODE='23505',MESSAGE='table activation request differs from its original immutable manifest';\n END IF;\n SELECT table_oid INTO STRICT relation_id FROM partdist.shardpg_onboarding_operation\n  WHERE operation_id=(p->>'operation_id')::uuid;\n -- Schema/layout and the physical TOAST translation must be verified before\n -- an authorization can exist. The matching replay implementation supplies\n -- this verifier; an incomplete SQL/binary upgrade fails before proposal.\n PERFORM partdist.replica_schema_readiness((p->>'operation_id')::uuid);\n proof:=partdist.shardpg_onboarding_readiness(relation_id::regclass);\n RETURN proof->>'state'='table_replicas_verified' AND proof->>'operation_id'=p->>'operation_id';\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.table_activation_request_check(jsonb) FROM PUBLIC;\n\n-- The control leader obtains fresh checks through an independent coordinator\n-- connection. It never trusts a caller-supplied readiness JSON document.\nCREATE OR REPLACE FUNCTION partdist.table_activation_validate_request(p jsonb)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE raw text; coordinator integer:=current_setting('pg_raft.coordinator_node_id')::integer;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)\n    OR p->>'cluster_uuid' IS DISTINCT FROM partdist.pg_raft_cluster_uuid() THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='activation validation requires the matching cluster superuser';\n END IF;\n raw:=partdist.node_exec(coordinator,format('SELECT partdist.table_activation_request_check(%L::jsonb)::text',p::text));\n RETURN raw IS NOT DISTINCT FROM 'true';\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.table_activation_validate_request(jsonb) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.pg_raft_table_activation_propose(text) RETURNS bigint\nAS '$libdir/pg_raft','pg_raft_table_activation_propose' LANGUAGE C STRICT VOLATILE;\nREVOKE ALL ON FUNCTION partdist.pg_raft_table_activation_propose(text) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.raft_apply_table_activation(p jsonb,p_index bigint,p_term bigint)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE old partdist.table_activation_authorization%ROWTYPE; item jsonb; op uuid; prev bigint:=0;\nBEGIN\n IF p_index IS NULL OR p_index<=0 OR p_term IS NULL OR p_term<=0 OR jsonb_typeof(p) IS DISTINCT FROM 'object'\n    OR (SELECT count(*) FROM jsonb_object_keys(p))<>6\n    OR NOT(p ?& ARRAY['cluster_uuid','operation_id','schema','table','followers','shards'])\n    OR p->>'cluster_uuid' IS DISTINCT FROM partdist.pg_raft_cluster_uuid()\n    OR jsonb_typeof(p->'shards') IS DISTINCT FROM 'array'\n    OR jsonb_array_length(p->'shards')=0 OR octet_length(p::text)>767\n    OR coalesce(p->>'schema','')='' OR coalesce(p->>'table','')=''\n    OR (p->>'followers')::integer NOT BETWEEN 1 AND 16 THEN\n  RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='invalid committed table activation manifest';\n END IF;\n op:=(p->>'operation_id')::uuid;\n IF op IS NULL OR op='00000000-0000-0000-0000-000000000000'::uuid THEN\n  RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='invalid table activation operation identity';\n END IF;\n FOR item IN SELECT value FROM jsonb_array_elements(p->'shards') LOOP\n  IF jsonb_typeof(item)<>'array' OR jsonb_array_length(item)<>2 OR (item->>0)::bigint<=prev\n     OR (item->>1)::bigint<>(item->>0)::bigint+1 OR NOT EXISTS(\n      SELECT 1 FROM partdist.raft_group_genesis WHERE group_id=(item->>0)::bigint\n       AND generation=(item->>1)::bigint AND state='allocated') THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='table activation allocation history is inconsistent';\n  END IF;\n  prev:=(item->>0)::bigint;\n END LOOP;\n SELECT * INTO old FROM partdist.table_activation_authorization WHERE operation_id=op;\n IF FOUND THEN\n  IF old.payload IS DISTINCT FROM p OR old.control_index<>p_index OR old.control_term<>p_term THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='table activation authorization conflicts with committed history';\n  END IF;\n  RETURN true;\n END IF;\n INSERT INTO partdist.table_activation_authorization(operation_id,payload,control_index,control_term)\n VALUES(op,p,p_index,p_term);\n UPDATE partdist.shardpg_onboarding_operation SET state='activation_authorized',updated_at=clock_timestamp()\n  WHERE operation_id=op AND state<>'active';\n RETURN true;\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.raft_apply_table_activation(jsonb,bigint,bigint) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.table_activation_local_check(p_rel oid,p_operation uuid)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist\nSET citus.override_table_visibility=false AS $fn$\nDECLARE auth partdist.table_activation_authorization%ROWTYPE; receipt partdist.table_activation_local%ROWTYPE;\n identity jsonb; registered jsonb; members jsonb; baseline jsonb; relation_row record;\n shard bigint; logical_id oid; physical bigint; constraint_row record; fence_count integer:=0;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)\n    OR current_setting('shardpg.first_shard_coordinator')<>'on'\n    OR current_setting('fsync')<>'on' OR current_setting('full_page_writes')<>'on'\n    OR EXISTS(SELECT 1 FROM pg_prepared_xacts) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation release requires VACU, durable writes and no unresolved prepared transactions';\n END IF;\n PERFORM set_config('synchronous_commit','on',true);\n SELECT * INTO STRICT auth FROM partdist.table_activation_authorization WHERE operation_id=p_operation;\n members:=partdist.pg_raft_membership_status(0);\n IF members IS NULL OR auth.payload->>'cluster_uuid' IS DISTINCT FROM partdist.pg_raft_cluster_uuid()\n    OR (members->>'last_applied')::bigint<auth.control_index THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table activation control authorization is not applied locally';\n END IF;\n identity:=partdist.pg_raft_node_identity_status();\n registered:=partdist.pg_raft_registered_node_identity(current_setting('pg_raft.node_id')::integer);\n IF identity->>'state' IS DISTINCT FROM 'active' OR registered->>'state' IS DISTINCT FROM 'active'\n    OR identity->>'system_identifier' IS DISTINCT FROM registered->>'system_identifier'\n    OR identity->>'incarnation' IS DISTINCT FROM registered->>'incarnation' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation node identity is not current';\n END IF;\n SELECT c.*,n.nspname INTO STRICT relation_row FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.oid=p_rel;\n SELECT global_shard_id,logical_relid INTO shard,logical_id FROM partdist.shard_identity WHERE local_oid=p_rel;\n IF shard IS NULL THEN\n  IF relation_row.nspname<>auth.payload->>'schema' OR relation_row.relname<>auth.payload->>'table'\n     OR NOT EXISTS(SELECT 1 FROM pg_dist_partition WHERE logicalrelid=p_rel AND partmethod='h')\n     OR NOT EXISTS(SELECT 1 FROM pg_dist_node WHERE nodename=registered->>'hostname'\n          AND nodeport=(registered->>'port')::integer AND isactive AND hasmetadata AND noderole='primary') THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation relation is not the authorized metadata table';\n  END IF;\n ELSE\n  IF NOT(auth.payload->'shards' @> jsonb_build_array(jsonb_build_array(shard,shard+1)))\n     OR NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace\n          WHERE c.oid=logical_id AND c.relname=auth.payload->>'table' AND n.nspname=auth.payload->>'schema') THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation relation is not an authorized physical shard';\n  END IF;\n  members:=partdist.pg_raft_membership_status(shard);\n  IF members IS NULL OR members->>'phase' IS DISTINCT FROM 'stable' OR members->>'local_voter' IS DISTINCT FROM 'true'\n     OR members->'learners'<>'[]'::jsonb OR members->'effective_old_voters' IS DISTINCT FROM members->'committed_voters'\n     OR members->'effective_new_voters'<>'[]'::jsonb\n     OR jsonb_array_length(members->'committed_voters')<>(auth.payload->>'followers')::integer+1\n     OR members->>'last_applied' IS DISTINCT FROM members->>'journal_commit_index'\n     OR members->>'last_log_index' IS DISTINCT FROM members->>'journal_commit_index' THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation shard is not an applied member of a stable final configuration';\n  END IF;\n  physical:=partdist.pg_raft_group_committed_plsn(shard);\n  IF partdist.replay_schema_ready(p_rel) IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation replica tuple-layout recovery metadata is unavailable';\n  END IF;\n  IF members->>'role'='leader' THEN\n   IF NOT partdist.pg_raft_group_local_primary_ready(shard,p_rel,physical) THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation leader physical recovery is incomplete';\n   END IF;\n  ELSE\n   baseline:=partdist.shard_baseline_status(p_rel);\n   IF baseline->>'state' IS DISTINCT FROM 'complete' OR baseline->>'baseline_durable' IS DISTINCT FROM 'true'\n      OR baseline->>'checkpoint_durable' IS NULL OR physical IS NULL\n      OR (baseline->>'checkpoint_durable')::bigint<physical THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation follower baseline or durable replay checkpoint is incomplete';\n   END IF;\n  END IF;\n END IF;\n IF relation_row.relkind<>'r' OR relation_row.relpersistence<>'p' OR relation_row.relfilenode=0 THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation relation storage is incompatible';\n END IF;\n SELECT * INTO receipt FROM partdist.table_activation_local WHERE operation_id=p_operation AND relation_id=p_rel;\n IF FOUND AND (receipt.relfilenode<>relation_row.relfilenode OR receipt.system_identifier<>identity->>'system_identifier'\n      OR receipt.incarnation<>(identity->>'incarnation')::uuid) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation receipt belongs to a different relation or node incarnation';\n END IF;\n FOR constraint_row IN SELECT * FROM pg_constraint WHERE conrelid=p_rel\n    AND conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence') LOOP\n  -- Citus/CREATE LIKE may mark a copied CHECK(false) as validated because\n  -- its newly created table is empty. Both forms still enforce all writes.\n  IF constraint_row.contype<>'c' OR pg_get_expr(constraint_row.conbin,p_rel)<>'false' THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation write fence definition changed';\n  END IF;\n  fence_count:=fence_count+1;\n END LOOP;\n IF (fence_count=0)<>(receipt.operation_id IS NOT NULL) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation fence and durable local receipt disagree',\n   HINT='Preserve the relation and operation records; do not remove constraints or insert receipt rows manually.';\n END IF;\n RETURN true;\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.table_activation_local_check(oid,uuid) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.table_activation_local_record(p_rel oid,p_operation uuid)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE identity jsonb:=partdist.pg_raft_node_identity_status();\nBEGIN\n IF EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=p_rel AND conname IN\n    ('shardpg_onboarding_write_fence','shardpg_learner_write_fence')) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation fences remain before receipt commit';\n END IF;\n INSERT INTO partdist.table_activation_local(operation_id,relation_id,relfilenode,system_identifier,incarnation)\n SELECT p_operation,p_rel,relfilenode,identity->>'system_identifier',(identity->>'incarnation')::uuid\n FROM pg_class WHERE oid=p_rel ON CONFLICT DO NOTHING;\n RETURN true;\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.table_activation_local_record(oid,uuid) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.release_activation_fences(oid,uuid) RETURNS boolean\nAS '$libdir/pg_partdist','partdist_release_activation_fences' LANGUAGE C STRICT VOLATILE\nSET citus.enable_ddl_propagation=off SET citus.override_table_visibility=false;\nREVOKE ALL ON FUNCTION partdist.release_activation_fences(oid,uuid) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION shardpg.activate_table(p_table text)\nRETURNS TABLE(step text,detail jsonb) LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE op partdist.shardpg_onboarding_operation%ROWTYPE; manifest jsonb; observed jsonb; status jsonb;\n coordinator record; participant record; item jsonb; endpoint record; voter integer; leader integer;\n idx bigint; raw text; relation_id oid; complete boolean; attempt integer;\nBEGIN\n PERFORM partdist.dtx_assert_standalone_add();\n IF NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table activation must connect to the Citus coordinator';\n END IF;\n SELECT * INTO STRICT op FROM partdist.shardpg_onboarding_operation WHERE table_oid=to_regclass(p_table);\n PERFORM pg_advisory_xact_lock(1936748899,(op.table_oid::bigint%2147483647)::integer);\n manifest:=partdist.table_activation_manifest(op.operation_id);\n SELECT n.hostname,n.port INTO STRICT coordinator FROM partdist.node_map n\n WHERE n.node_id=current_setting('pg_raft.coordinator_node_id')::integer AND n.status='active';\n -- Restart/leadership changes legitimately invalidate a previous route's\n -- term. Reconcile through the normal independent management endpoint before\n -- readiness; never patch partition_map or Citus placements in this caller.\n FOR item IN SELECT value FROM jsonb_array_elements(manifest->'shards') LOOP\n  PERFORM partdist.addr_exec(coordinator.hostname,coordinator.port,\n   format('SELECT detail FROM shardpg.sync_replica_route(%s)',item->>0));\n END LOOP;\n leader:=(partdist.pg_raft_membership_status(0)->>'leader_node')::integer;\n raw:=partdist.node_exec(leader,format('SELECT partdist.pg_raft_table_activation_propose(%L)::text',manifest::text));\n IF NOT coalesce(raw ~ '^[1-9][0-9]*$',false) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table activation proposal result is unknown',\n   HINT='Restore connectivity and retry the same table operation; retain the existing physical replicas.';\n END IF;\n idx:=raw::bigint;\n FOR attempt IN 1..30 LOOP\n  complete:=true;\n  FOR participant IN SELECT nodename,nodeport FROM pg_dist_node WHERE isactive AND hasmetadata AND noderole='primary' LOOP\n   observed:=partdist.addr_exec(participant.nodename,participant.nodeport,format(\n    'SELECT jsonb_build_object(''payload'',payload,''control_index'',control_index)::text FROM partdist.table_activation_authorization WHERE operation_id=%L::uuid',op.operation_id::text),false)::jsonb;\n   IF observed->'payload' IS DISTINCT FROM manifest OR (observed->>'control_index')::bigint IS DISTINCT FROM idx THEN complete:=false; END IF;\n  END LOOP;\n  EXIT WHEN complete;\n  PERFORM pg_sleep(1);\n END LOOP;\n IF NOT complete THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table activation committed; metadata application is pending',\n   DETAIL=format('operation=%s control_index=%s',op.operation_id,idx),HINT='Resume the same table after control application and connectivity recover.';\n END IF;\n -- Release voting physical shards before logical metadata. Removed copies\n -- keep their fences and are never treated as active replicas by this step.\n FOR item IN SELECT value FROM jsonb_array_elements(manifest->'shards') LOOP\n  SELECT n.* INTO STRICT endpoint FROM partdist.partition_map m JOIN partdist.node_map n ON n.node_id=m.primary_node\n   WHERE m.partition_id=(item->>0)::oid AND n.status='active';\n  status:=partdist.addr_exec(endpoint.hostname,endpoint.port,format('SELECT partdist.pg_raft_group_verify_replicas(%s)::text',item->>0))::jsonb;\n  IF status->>'state' IS DISTINCT FROM 'voting_replicas_verified' OR status->>'generation' IS DISTINCT FROM item->>1\n     OR jsonb_array_length(status->'committed_voters')<>op.requested_replicas+1 OR status->'learners'<>'[]'::jsonb THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table replica readiness changed after activation authorization';\n  END IF;\n  FOR voter IN SELECT value::integer FROM jsonb_array_elements_text(status->'committed_voters') LOOP\n   raw:=partdist.node_exec(voter,format('SELECT local_oid::text FROM partdist.shard_identity WHERE global_shard_id=%s',item->>0));\n   relation_id:=raw::oid;\n   raw:=partdist.node_exec(voter,format('SELECT partdist.release_activation_fences(%s::oid,%L::uuid)::text',relation_id,op.operation_id::text));\n   IF raw IS DISTINCT FROM 'true' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='physical fence release result is unknown',\n     DETAIL=format('operation=%s shard=%s node=%s',op.operation_id,item->>0,voter),HINT='Retry the same table; the local PG receipt and constraints are committed atomically.';\n   END IF;\n  END LOOP;\n END LOOP;\n FOR participant IN SELECT nodename,nodeport FROM pg_dist_node WHERE isactive AND hasmetadata AND noderole='primary' ORDER BY nodeid LOOP\n  raw:=partdist.addr_exec(participant.nodename,participant.nodeport,format(\n   'SELECT partdist.release_activation_fences(%L::regclass::oid,%L::uuid)::text',format('%I.%I',op.table_schema,op.table_name),op.operation_id::text));\n  IF raw IS DISTINCT FROM 'true' THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='logical table fence release result is unknown',\n    DETAIL=format('operation=%s endpoint=%s:%s',op.operation_id,participant.nodename,participant.nodeport),HINT='Retry the same table operation; do not replace the table or its journal.';\n  END IF;\n END LOOP;\n UPDATE partdist.shardpg_onboarding_operation SET state='active',updated_at=clock_timestamp() WHERE operation_id=op.operation_id;\n step:='table_active';detail:=jsonb_build_object('operation_id',op.operation_id,'control_index',idx,\n  'table',format('%I.%I',op.table_schema,op.table_name),'business_flow','VACU','source_cleanup_allowed',false);RETURN NEXT;\nEND $fn$;\nREVOKE ALL ON FUNCTION shardpg.activate_table(text) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.shardpg_onboarding_status(p_tbl regclass)\nRETURNS jsonb LANGUAGE sql STABLE AS $fn$\n SELECT jsonb_build_object('operation_id',o.operation_id,'state',o.state,'table_oid',o.table_oid,\n  'cluster_uuid',o.cluster_uuid,'replicas',o.requested_replicas,'admission_ready',o.state='active',\n  'activation_control_index',(SELECT control_index FROM partdist.table_activation_authorization a WHERE a.operation_id=o.operation_id),\n  'shards',coalesce((SELECT jsonb_agg(jsonb_build_object('shard_id',s.shard_id,'allocation_request',s.allocation_request,\n   'placement_node',s.placement_node,'stage',s.stage,'outcome',s.outcome,'control_index',s.control_index,\n   'attempts',s.attempts,'detail',s.detail) ORDER BY s.shard_id)\n   FROM partdist.shardpg_onboarding_shard s WHERE s.operation_id=o.operation_id),'[]'::jsonb))\n FROM partdist.shardpg_onboarding_operation o WHERE o.table_oid=p_tbl\n$fn$;\nREVOKE ALL ON FUNCTION partdist.shardpg_onboarding_status(regclass) FROM PUBLIC;\n",
+      "args": [],
+      "at": 1793738738.1922855,
+      "result": null,
+      "seconds": 0.5311381816864014
+    },
+    {
+      "node": 49,
+      "sql": "SET citus.enable_ddl_propagation=off;-- Activation is a fixed metadata operation after real physical admission.\n-- The control RDL is its authority. SQL rows are replayable projections and\n-- local PG receipts are atomic with removal of the two known CHECK fences.\n-- No business-protocol setting is disabled by any endpoint in this file.\nCREATE TABLE IF NOT EXISTS partdist.table_activation_authorization (\n operation_id uuid PRIMARY KEY, payload jsonb NOT NULL,\n control_index bigint NOT NULL CHECK(control_index>0),\n control_term bigint NOT NULL CHECK(control_term>0),\n created_at timestamptz NOT NULL DEFAULT clock_timestamp()\n);\nCREATE TABLE IF NOT EXISTS partdist.table_activation_local (\n operation_id uuid NOT NULL REFERENCES partdist.table_activation_authorization(operation_id),\n relation_id oid NOT NULL, relfilenode oid NOT NULL,\n system_identifier text NOT NULL, incarnation uuid NOT NULL,\n released_at timestamptz NOT NULL DEFAULT clock_timestamp(),\n PRIMARY KEY(operation_id,relation_id)\n);\nREVOKE ALL ON partdist.table_activation_authorization,partdist.table_activation_local FROM PUBLIC;\nALTER TABLE partdist.shardpg_onboarding_operation DROP CONSTRAINT IF EXISTS shardpg_onboarding_operation_state_check;\nALTER TABLE partdist.shardpg_onboarding_operation ADD CONSTRAINT shardpg_onboarding_operation_state_check\n CHECK(state IN ('schema_ready','partial','awaiting_membership','activation_authorized','active'));\n\nCREATE OR REPLACE FUNCTION partdist.table_activation_manifest(p_operation uuid)\nRETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE op partdist.shardpg_onboarding_operation%ROWTYPE; result jsonb;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper) OR NOT citus_is_coordinator()\n    OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='table activation manifest requires the coordinator superuser';\n END IF;\n SELECT * INTO STRICT op FROM partdist.shardpg_onboarding_operation WHERE operation_id=p_operation;\n IF op.cluster_uuid::text IS DISTINCT FROM partdist.pg_raft_cluster_uuid()\n    OR NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace\n     WHERE c.oid=op.table_oid AND c.relfilenode=op.table_relfilenode AND c.relname=op.table_name\n       AND n.nspname=op.table_schema AND c.relkind='r' AND c.relpersistence='p')\n    OR EXISTS((SELECT shardid FROM pg_dist_shard WHERE logicalrelid=op.table_oid EXCEPT\n               SELECT shard_id FROM partdist.shardpg_onboarding_shard WHERE operation_id=p_operation)\n      UNION ALL(SELECT shard_id FROM partdist.shardpg_onboarding_shard WHERE operation_id=p_operation EXCEPT\n               SELECT shardid FROM pg_dist_shard WHERE logicalrelid=op.table_oid)) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table activation identity or allocated shard set changed';\n END IF;\n result:=jsonb_build_object('cluster_uuid',op.cluster_uuid,'operation_id',op.operation_id,\n  'schema',op.table_schema,'table',op.table_name,'followers',op.requested_replicas,\n  'shards',(SELECT jsonb_agg(jsonb_build_array(shard_id,shard_id+1) ORDER BY shard_id)\n             FROM partdist.shardpg_onboarding_shard WHERE operation_id=p_operation));\n IF result->'shards' IS NULL OR octet_length(result::text)>767 THEN\n  RAISE EXCEPTION USING ERRCODE='54000',MESSAGE='table activation manifest exceeds the current single-record control format',\n   HINT='Keep the table fenced. Large manifests require a chunked authorization protocol; do not omit shards from the request.';\n END IF;\n RETURN result;\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.table_activation_manifest(uuid) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.table_activation_request_check(p jsonb)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE expected jsonb; proof jsonb; relation_id oid;\nBEGIN\n expected:=partdist.table_activation_manifest((p->>'operation_id')::uuid);\n IF expected IS DISTINCT FROM p THEN\n  RAISE EXCEPTION USING ERRCODE='23505',MESSAGE='table activation request differs from its original immutable manifest';\n END IF;\n SELECT table_oid INTO STRICT relation_id FROM partdist.shardpg_onboarding_operation\n  WHERE operation_id=(p->>'operation_id')::uuid;\n -- Schema/layout and the physical TOAST translation must be verified before\n -- an authorization can exist. The matching replay implementation supplies\n -- this verifier; an incomplete SQL/binary upgrade fails before proposal.\n PERFORM partdist.replica_schema_readiness((p->>'operation_id')::uuid);\n proof:=partdist.shardpg_onboarding_readiness(relation_id::regclass);\n RETURN proof->>'state'='table_replicas_verified' AND proof->>'operation_id'=p->>'operation_id';\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.table_activation_request_check(jsonb) FROM PUBLIC;\n\n-- The control leader obtains fresh checks through an independent coordinator\n-- connection. It never trusts a caller-supplied readiness JSON document.\nCREATE OR REPLACE FUNCTION partdist.table_activation_validate_request(p jsonb)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE raw text; coordinator integer:=current_setting('pg_raft.coordinator_node_id')::integer;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)\n    OR p->>'cluster_uuid' IS DISTINCT FROM partdist.pg_raft_cluster_uuid() THEN\n  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='activation validation requires the matching cluster superuser';\n END IF;\n raw:=partdist.node_exec(coordinator,format('SELECT partdist.table_activation_request_check(%L::jsonb)::text',p::text));\n RETURN raw IS NOT DISTINCT FROM 'true';\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.table_activation_validate_request(jsonb) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.pg_raft_table_activation_propose(text) RETURNS bigint\nAS '$libdir/pg_raft','pg_raft_table_activation_propose' LANGUAGE C STRICT VOLATILE;\nREVOKE ALL ON FUNCTION partdist.pg_raft_table_activation_propose(text) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.raft_apply_table_activation(p jsonb,p_index bigint,p_term bigint)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE old partdist.table_activation_authorization%ROWTYPE; item jsonb; op uuid; prev bigint:=0;\nBEGIN\n IF p_index IS NULL OR p_index<=0 OR p_term IS NULL OR p_term<=0 OR jsonb_typeof(p) IS DISTINCT FROM 'object'\n    OR (SELECT count(*) FROM jsonb_object_keys(p))<>6\n    OR NOT(p ?& ARRAY['cluster_uuid','operation_id','schema','table','followers','shards'])\n    OR p->>'cluster_uuid' IS DISTINCT FROM partdist.pg_raft_cluster_uuid()\n    OR jsonb_typeof(p->'shards') IS DISTINCT FROM 'array'\n    OR jsonb_array_length(p->'shards')=0 OR octet_length(p::text)>767\n    OR coalesce(p->>'schema','')='' OR coalesce(p->>'table','')=''\n    OR (p->>'followers')::integer NOT BETWEEN 1 AND 16 THEN\n  RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='invalid committed table activation manifest';\n END IF;\n op:=(p->>'operation_id')::uuid;\n IF op IS NULL OR op='00000000-0000-0000-0000-000000000000'::uuid THEN\n  RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='invalid table activation operation identity';\n END IF;\n FOR item IN SELECT value FROM jsonb_array_elements(p->'shards') LOOP\n  IF jsonb_typeof(item)<>'array' OR jsonb_array_length(item)<>2 OR (item->>0)::bigint<=prev\n     OR (item->>1)::bigint<>(item->>0)::bigint+1 OR NOT EXISTS(\n      SELECT 1 FROM partdist.raft_group_genesis WHERE group_id=(item->>0)::bigint\n       AND generation=(item->>1)::bigint AND state='allocated') THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='table activation allocation history is inconsistent';\n  END IF;\n  prev:=(item->>0)::bigint;\n END LOOP;\n SELECT * INTO old FROM partdist.table_activation_authorization WHERE operation_id=op;\n IF FOUND THEN\n  IF old.payload IS DISTINCT FROM p OR old.control_index<>p_index OR old.control_term<>p_term THEN\n   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='table activation authorization conflicts with committed history';\n  END IF;\n  RETURN true;\n END IF;\n INSERT INTO partdist.table_activation_authorization(operation_id,payload,control_index,control_term)\n VALUES(op,p,p_index,p_term);\n UPDATE partdist.shardpg_onboarding_operation SET state='activation_authorized',updated_at=clock_timestamp()\n  WHERE operation_id=op AND state<>'active';\n RETURN true;\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.raft_apply_table_activation(jsonb,bigint,bigint) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.table_activation_local_check(p_rel oid,p_operation uuid)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist\nSET citus.override_table_visibility=false AS $fn$\nDECLARE auth partdist.table_activation_authorization%ROWTYPE; receipt partdist.table_activation_local%ROWTYPE;\n identity jsonb; registered jsonb; members jsonb; baseline jsonb; relation_row record;\n shard bigint; logical_id oid; physical bigint; constraint_row record; fence_count integer:=0;\nBEGIN\n IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)\n    OR current_setting('shardpg.first_shard_coordinator')<>'on'\n    OR current_setting('fsync')<>'on' OR current_setting('full_page_writes')<>'on'\n    OR EXISTS(SELECT 1 FROM pg_prepared_xacts) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation release requires VACU, durable writes and no unresolved prepared transactions';\n END IF;\n PERFORM set_config('synchronous_commit','on',true);\n SELECT * INTO STRICT auth FROM partdist.table_activation_authorization WHERE operation_id=p_operation;\n members:=partdist.pg_raft_membership_status(0);\n IF members IS NULL OR auth.payload->>'cluster_uuid' IS DISTINCT FROM partdist.pg_raft_cluster_uuid()\n    OR (members->>'last_applied')::bigint<auth.control_index THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table activation control authorization is not applied locally';\n END IF;\n identity:=partdist.pg_raft_node_identity_status();\n registered:=partdist.pg_raft_registered_node_identity(current_setting('pg_raft.node_id')::integer);\n IF identity->>'state' IS DISTINCT FROM 'active' OR registered->>'state' IS DISTINCT FROM 'active'\n    OR identity->>'system_identifier' IS DISTINCT FROM registered->>'system_identifier'\n    OR identity->>'incarnation' IS DISTINCT FROM registered->>'incarnation' THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation node identity is not current';\n END IF;\n SELECT c.*,n.nspname INTO STRICT relation_row FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.oid=p_rel;\n SELECT global_shard_id,logical_relid INTO shard,logical_id FROM partdist.shard_identity WHERE local_oid=p_rel;\n IF shard IS NULL THEN\n  IF relation_row.nspname<>auth.payload->>'schema' OR relation_row.relname<>auth.payload->>'table'\n     OR NOT EXISTS(SELECT 1 FROM pg_dist_partition WHERE logicalrelid=p_rel AND partmethod='h')\n     OR NOT EXISTS(SELECT 1 FROM pg_dist_node WHERE nodename=registered->>'hostname'\n          AND nodeport=(registered->>'port')::integer AND isactive AND hasmetadata AND noderole='primary') THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation relation is not the authorized metadata table';\n  END IF;\n ELSE\n  IF NOT(auth.payload->'shards' @> jsonb_build_array(jsonb_build_array(shard,shard+1)))\n     OR NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace\n          WHERE c.oid=logical_id AND c.relname=auth.payload->>'table' AND n.nspname=auth.payload->>'schema') THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation relation is not an authorized physical shard';\n  END IF;\n  members:=partdist.pg_raft_membership_status(shard);\n  IF members IS NULL OR members->>'phase' IS DISTINCT FROM 'stable' OR members->>'local_voter' IS DISTINCT FROM 'true'\n     OR members->'learners'<>'[]'::jsonb OR members->'effective_old_voters' IS DISTINCT FROM members->'committed_voters'\n     OR members->'effective_new_voters'<>'[]'::jsonb\n     OR jsonb_array_length(members->'committed_voters')<>(auth.payload->>'followers')::integer+1\n     OR members->>'last_applied' IS DISTINCT FROM members->>'journal_commit_index'\n     OR members->>'last_log_index' IS DISTINCT FROM members->>'journal_commit_index' THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation shard is not an applied member of a stable final configuration';\n  END IF;\n  physical:=partdist.pg_raft_group_committed_plsn(shard);\n  IF partdist.replay_schema_ready(p_rel) IS DISTINCT FROM true THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation replica tuple-layout recovery metadata is unavailable';\n  END IF;\n  IF members->>'role'='leader' THEN\n   IF NOT partdist.pg_raft_group_local_primary_ready(shard,p_rel,physical) THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation leader physical recovery is incomplete';\n   END IF;\n  ELSE\n   baseline:=partdist.shard_baseline_status(p_rel);\n   IF baseline->>'state' IS DISTINCT FROM 'complete' OR baseline->>'baseline_durable' IS DISTINCT FROM 'true'\n      OR baseline->>'checkpoint_durable' IS NULL OR physical IS NULL\n      OR (baseline->>'checkpoint_durable')::bigint<physical THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation follower baseline or durable replay checkpoint is incomplete';\n   END IF;\n  END IF;\n END IF;\n IF relation_row.relkind<>'r' OR relation_row.relpersistence<>'p' OR relation_row.relfilenode=0 THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation relation storage is incompatible';\n END IF;\n SELECT * INTO receipt FROM partdist.table_activation_local WHERE operation_id=p_operation AND relation_id=p_rel;\n IF FOUND AND (receipt.relfilenode<>relation_row.relfilenode OR receipt.system_identifier<>identity->>'system_identifier'\n      OR receipt.incarnation<>(identity->>'incarnation')::uuid) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation receipt belongs to a different relation or node incarnation';\n END IF;\n FOR constraint_row IN SELECT * FROM pg_constraint WHERE conrelid=p_rel\n    AND conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence') LOOP\n  -- Citus/CREATE LIKE may mark a copied CHECK(false) as validated because\n  -- its newly created table is empty. Both forms still enforce all writes.\n  IF constraint_row.contype<>'c' OR pg_get_expr(constraint_row.conbin,p_rel)<>'false' THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation write fence definition changed';\n  END IF;\n  fence_count:=fence_count+1;\n END LOOP;\n IF (fence_count=0)<>(receipt.operation_id IS NOT NULL) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation fence and durable local receipt disagree',\n   HINT='Preserve the relation and operation records; do not remove constraints or insert receipt rows manually.';\n END IF;\n RETURN true;\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.table_activation_local_check(oid,uuid) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.table_activation_local_record(p_rel oid,p_operation uuid)\nRETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE identity jsonb:=partdist.pg_raft_node_identity_status();\nBEGIN\n IF EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=p_rel AND conname IN\n    ('shardpg_onboarding_write_fence','shardpg_learner_write_fence')) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation fences remain before receipt commit';\n END IF;\n INSERT INTO partdist.table_activation_local(operation_id,relation_id,relfilenode,system_identifier,incarnation)\n SELECT p_operation,p_rel,relfilenode,identity->>'system_identifier',(identity->>'incarnation')::uuid\n FROM pg_class WHERE oid=p_rel ON CONFLICT DO NOTHING;\n RETURN true;\nEND $fn$;\nREVOKE ALL ON FUNCTION partdist.table_activation_local_record(oid,uuid) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.release_activation_fences(oid,uuid) RETURNS boolean\nAS '$libdir/pg_partdist','partdist_release_activation_fences' LANGUAGE C STRICT VOLATILE\nSET citus.enable_ddl_propagation=off SET citus.override_table_visibility=false;\nREVOKE ALL ON FUNCTION partdist.release_activation_fences(oid,uuid) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION shardpg.activate_table(p_table text)\nRETURNS TABLE(step text,detail jsonb) LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$\nDECLARE op partdist.shardpg_onboarding_operation%ROWTYPE; manifest jsonb; observed jsonb; status jsonb;\n coordinator record; participant record; item jsonb; endpoint record; voter integer; leader integer;\n idx bigint; raw text; relation_id oid; complete boolean; attempt integer;\nBEGIN\n PERFORM partdist.dtx_assert_standalone_add();\n IF NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table activation must connect to the Citus coordinator';\n END IF;\n SELECT * INTO STRICT op FROM partdist.shardpg_onboarding_operation WHERE table_oid=to_regclass(p_table);\n PERFORM pg_advisory_xact_lock(1936748899,(op.table_oid::bigint%2147483647)::integer);\n manifest:=partdist.table_activation_manifest(op.operation_id);\n SELECT n.hostname,n.port INTO STRICT coordinator FROM partdist.node_map n\n WHERE n.node_id=current_setting('pg_raft.coordinator_node_id')::integer AND n.status='active';\n -- Restart/leadership changes legitimately invalidate a previous route's\n -- term. Reconcile through the normal independent management endpoint before\n -- readiness; never patch partition_map or Citus placements in this caller.\n FOR item IN SELECT value FROM jsonb_array_elements(manifest->'shards') LOOP\n  PERFORM partdist.addr_exec(coordinator.hostname,coordinator.port,\n   format('SELECT detail FROM shardpg.sync_replica_route(%s)',item->>0));\n END LOOP;\n leader:=(partdist.pg_raft_membership_status(0)->>'leader_node')::integer;\n raw:=partdist.node_exec(leader,format('SELECT partdist.pg_raft_table_activation_propose(%L)::text',manifest::text));\n IF NOT coalesce(raw ~ '^[1-9][0-9]*$',false) THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table activation proposal result is unknown',\n   HINT='Restore connectivity and retry the same table operation; retain the existing physical replicas.';\n END IF;\n idx:=raw::bigint;\n FOR attempt IN 1..30 LOOP\n  complete:=true;\n  FOR participant IN SELECT nodename,nodeport FROM pg_dist_node WHERE isactive AND hasmetadata AND noderole='primary' LOOP\n   observed:=partdist.addr_exec(participant.nodename,participant.nodeport,format(\n    'SELECT jsonb_build_object(''payload'',payload,''control_index'',control_index)::text FROM partdist.table_activation_authorization WHERE operation_id=%L::uuid',op.operation_id::text),false)::jsonb;\n   IF observed->'payload' IS DISTINCT FROM manifest OR (observed->>'control_index')::bigint IS DISTINCT FROM idx THEN complete:=false; END IF;\n  END LOOP;\n  EXIT WHEN complete;\n  PERFORM pg_sleep(1);\n END LOOP;\n IF NOT complete THEN\n  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table activation committed; metadata application is pending',\n   DETAIL=format('operation=%s control_index=%s',op.operation_id,idx),HINT='Resume the same table after control application and connectivity recover.';\n END IF;\n -- Release voting physical shards before logical metadata. Removed copies\n -- keep their fences and are never treated as active replicas by this step.\n FOR item IN SELECT value FROM jsonb_array_elements(manifest->'shards') LOOP\n  SELECT n.* INTO STRICT endpoint FROM partdist.partition_map m JOIN partdist.node_map n ON n.node_id=m.primary_node\n   WHERE m.partition_id=(item->>0)::oid AND n.status='active';\n  status:=partdist.addr_exec(endpoint.hostname,endpoint.port,format('SELECT partdist.pg_raft_group_verify_replicas(%s)::text',item->>0))::jsonb;\n  IF status->>'state' IS DISTINCT FROM 'voting_replicas_verified' OR status->>'generation' IS DISTINCT FROM item->>1\n     OR jsonb_array_length(status->'committed_voters')<>op.requested_replicas+1 OR status->'learners'<>'[]'::jsonb THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table replica readiness changed after activation authorization';\n  END IF;\n  FOR voter IN SELECT value::integer FROM jsonb_array_elements_text(status->'committed_voters') LOOP\n   raw:=partdist.node_exec(voter,format('SELECT local_oid::text FROM partdist.shard_identity WHERE global_shard_id=%s',item->>0));\n   relation_id:=raw::oid;\n   raw:=partdist.node_exec(voter,format('SELECT partdist.release_activation_fences(%s::oid,%L::uuid)::text',relation_id,op.operation_id::text));\n   IF raw IS DISTINCT FROM 'true' THEN\n    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='physical fence release result is unknown',\n     DETAIL=format('operation=%s shard=%s node=%s',op.operation_id,item->>0,voter),HINT='Retry the same table; the local PG receipt and constraints are committed atomically.';\n   END IF;\n  END LOOP;\n END LOOP;\n FOR participant IN SELECT nodename,nodeport FROM pg_dist_node WHERE isactive AND hasmetadata AND noderole='primary' ORDER BY nodeid LOOP\n  raw:=partdist.addr_exec(participant.nodename,participant.nodeport,format(\n   'SELECT partdist.release_activation_fences(%L::regclass::oid,%L::uuid)::text',format('%I.%I',op.table_schema,op.table_name),op.operation_id::text));\n  IF raw IS DISTINCT FROM 'true' THEN\n   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='logical table fence release result is unknown',\n    DETAIL=format('operation=%s endpoint=%s:%s',op.operation_id,participant.nodename,participant.nodeport),HINT='Retry the same table operation; do not replace the table or its journal.';\n  END IF;\n END LOOP;\n UPDATE partdist.shardpg_onboarding_operation SET state='active',updated_at=clock_timestamp() WHERE operation_id=op.operation_id;\n step:='table_active';detail:=jsonb_build_object('operation_id',op.operation_id,'control_index',idx,\n  'table',format('%I.%I',op.table_schema,op.table_name),'business_flow','VACU','source_cleanup_allowed',false);RETURN NEXT;\nEND $fn$;\nREVOKE ALL ON FUNCTION shardpg.activate_table(text) FROM PUBLIC;\n\nCREATE OR REPLACE FUNCTION partdist.shardpg_onboarding_status(p_tbl regclass)\nRETURNS jsonb LANGUAGE sql STABLE AS $fn$\n SELECT jsonb_build_object('operation_id',o.operation_id,'state',o.state,'table_oid',o.table_oid,\n  'cluster_uuid',o.cluster_uuid,'replicas',o.requested_replicas,'admission_ready',o.state='active',\n  'activation_control_index',(SELECT control_index FROM partdist.table_activation_authorization a WHERE a.operation_id=o.operation_id),\n  'shards',coalesce((SELECT jsonb_agg(jsonb_build_object('shard_id',s.shard_id,'allocation_request',s.allocation_request,\n   'placement_node',s.placement_node,'stage',s.stage,'outcome',s.outcome,'control_index',s.control_index,\n   'attempts',s.attempts,'detail',s.detail) ORDER BY s.shard_id)\n   FROM partdist.shardpg_onboarding_shard s WHERE s.operation_id=o.operation_id),'[]'::jsonb))\n FROM partdist.shardpg_onboarding_operation o WHERE o.table_oid=p_tbl\n$fn$;\nREVOKE ALL ON FUNCTION partdist.shardpg_onboarding_status(regclass) FROM PUBLIC;\n",
+      "args": [],
+      "at": 1793738739.4569013,
+      "result": null,
+      "seconds": 0.2097616195678711
+    },
+    {
+      "node": 49,
+      "sql": "SELECT 'public.r29_witness_probe'::regclass::oid",
+      "args": [],
+      "at": 1793738741.1397133,
+      "result": [
+        [
+          18123
+        ]
+      ],
+      "seconds": 0.5351214408874512
+    },
+    {
+      "node": 49,
+      "sql": "SELECT (SELECT count(*) FROM pg_constraint WHERE conrelid=%s::oid AND conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence')),(SELECT count(*) FROM partdist.table_activation_local WHERE relation_id=%s::oid AND operation_id=%s::uuid)",
+      "args": [
+        18123,
+        18123,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793738742.4569244,
+      "result": [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds": 0.23888802528381348
+    },
+    {
+      "node": 1,
+      "sql": "SELECT detail FROM shardpg.sync_replica_route(102012) WHERE true",
+      "args": [],
+      "at": 1793738743.3834636,
+      "error": {
+        "code": "25001",
+        "message": "cluster management requires a standalone top-level statement",
+        "detail": null,
+        "hint": "Use a single SELECT * FROM shardpg.add_node(host, port), shardpg.sync_node_metadata(host, port), shardpg.sync_replica_route(group_id), or shardpg.activate_table(table_name) with literal or bound values, outside any transaction block; do not combine it with other statements or data operations."
+      },
+      "seconds": 0.2467789649963379
+    },
+    {
+      "node": 1,
+      "sql": "SELECT pg_sleep(0) FROM shardpg.sync_replica_route(102012)",
+      "args": [],
+      "at": 1793738744.128408,
+      "error": {
+        "code": "25001",
+        "message": "cluster management requires a standalone top-level statement",
+        "detail": null,
+        "hint": "Use a single SELECT * FROM shardpg.add_node(host, port), shardpg.sync_node_metadata(host, port), shardpg.sync_replica_route(group_id), or shardpg.activate_table(table_name) with literal or bound values, outside any transaction block; do not combine it with other statements or data operations."
+      },
+      "seconds": 0.055667877197265625
+    },
+    {
+      "node": 1,
+      "sql": "SELECT detail FROM shardpg.sync_replica_route(102012); SELECT 1",
+      "args": [],
+      "at": 1793738744.90714,
+      "error": {
+        "code": "25001",
+        "message": "cluster management requires a standalone top-level statement",
+        "detail": null,
+        "hint": "Use a single SELECT * FROM shardpg.add_node(host, port), shardpg.sync_node_metadata(host, port), shardpg.sync_replica_route(group_id), or shardpg.activate_table(table_name) with literal or bound values, outside any transaction block; do not combine it with other statements or data operations."
+      },
+      "seconds": 0.821829080581665
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.activate_table('public.r29_witness_probe')",
+      "args": [],
+      "at": 1793738746.8795311,
+      "result": [
+        [
+          "table_active",
+          {
+            "table": "public.r29_witness_probe",
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+            "business_flow": "VACU",
+            "control_index": 514,
+            "source_cleanup_allowed": false
+          }
+        ]
+      ],
+      "seconds": 185.07412219047546
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM shardpg.activate_table('public.r29_witness_probe')",
+      "args": [],
+      "at": 1793738932.8969631,
+      "result": [
+        [
+          "table_active",
+          {
+            "table": "public.r29_witness_probe",
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+            "business_flow": "VACU",
+            "control_index": 514,
+            "source_cleanup_allowed": false
+          }
+        ]
+      ],
+      "seconds": 154.51181840896606
+    },
+    {
+      "node": 1,
+      "sql": "SELECT 'public.r29_witness_probe'::regclass::oid",
+      "args": [],
+      "at": 1793739088.4657354,
+      "result": [
+        [
+          19880
+        ]
+      ],
+      "seconds": 0.901925802230835
+    },
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT count(*) FROM pg_constraint WHERE conrelid=%s::oid AND conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence')),(SELECT count(*) FROM partdist.table_activation_local WHERE relation_id=%s::oid AND operation_id=%s::uuid)",
+      "args": [
+        19880,
+        19880,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793739090.6933568,
+      "result": [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds": 0.48270726203918457
+    },
+    {
+      "node": 1,
+      "sql": "SELECT global_shard_id,local_oid FROM partdist.shard_identity WHERE global_shard_id IN (102012,102013) ORDER BY 1",
+      "args": [],
+      "at": 1793739092.1506495,
+      "result": [],
+      "seconds": 0.9974896907806396
+    },
+    {
+      "node": 2,
+      "sql": "SELECT 'public.r29_witness_probe'::regclass::oid",
+      "args": [],
+      "at": 1793739094.1320357,
+      "result": [
+        [
+          18068
+        ]
+      ],
+      "seconds": 0.08965659141540527
+    },
+    {
+      "node": 2,
+      "sql": "SELECT (SELECT count(*) FROM pg_constraint WHERE conrelid=%s::oid AND conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence')),(SELECT count(*) FROM partdist.table_activation_local WHERE relation_id=%s::oid AND operation_id=%s::uuid)",
+      "args": [
+        18068,
+        18068,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793739094.9319072,
+      "result": [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds": 0.22469663619995117
+    },
+    {
+      "node": 2,
+      "sql": "SELECT global_shard_id,local_oid FROM partdist.shard_identity WHERE global_shard_id IN (102012,102013) ORDER BY 1",
+      "args": [],
+      "at": 1793739095.7181675,
+      "result": [
+        [
+          102012,
+          18060
+        ]
+      ],
+      "seconds": 0.4502596855163574
+    },
+    {
+      "node": 2,
+      "sql": "SELECT (SELECT count(*) FROM pg_constraint WHERE conrelid=%s::oid AND conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence')),(SELECT count(*) FROM partdist.table_activation_local WHERE relation_id=%s::oid AND operation_id=%s::uuid)",
+      "args": [
+        18060,
+        18060,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793739096.7365115,
+      "result": [
+        [
+          1,
+          0
+        ]
+      ],
+      "seconds": 0.18584108352661133
+    },
+    {
+      "node": 3,
+      "sql": "SELECT 'public.r29_witness_probe'::regclass::oid",
+      "args": [],
+      "at": 1793739097.1859872,
+      "result": [
+        [
+          26241
+        ]
+      ],
+      "seconds": 0.2497570514678955
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT count(*) FROM pg_constraint WHERE conrelid=%s::oid AND conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence')),(SELECT count(*) FROM partdist.table_activation_local WHERE relation_id=%s::oid AND operation_id=%s::uuid)",
+      "args": [
+        26241,
+        26241,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793739098.1616244,
+      "result": [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds": 0.2364342212677002
+    },
+    {
+      "node": 3,
+      "sql": "SELECT global_shard_id,local_oid FROM partdist.shard_identity WHERE global_shard_id IN (102012,102013) ORDER BY 1",
+      "args": [],
+      "at": 1793739098.9764504,
+      "result": [
+        [
+          102012,
+          26300
+        ],
+        [
+          102013,
+          26233
+        ]
+      ],
+      "seconds": 0.2500150203704834
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT count(*) FROM pg_constraint WHERE conrelid=%s::oid AND conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence')),(SELECT count(*) FROM partdist.table_activation_local WHERE relation_id=%s::oid AND operation_id=%s::uuid)",
+      "args": [
+        26300,
+        26300,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793739099.9367976,
+      "result": [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds": 0.21283459663391113
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT count(*) FROM pg_constraint WHERE conrelid=%s::oid AND conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence')),(SELECT count(*) FROM partdist.table_activation_local WHERE relation_id=%s::oid AND operation_id=%s::uuid)",
+      "args": [
+        26233,
+        26233,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793739101.6350138,
+      "result": [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds": 0.8001565933227539
+    },
+    {
+      "node": 49,
+      "sql": "SELECT 'public.r29_witness_probe'::regclass::oid",
+      "args": [],
+      "at": 1793739105.9477932,
+      "result": [
+        [
+          18123
+        ]
+      ],
+      "seconds": 0.7621006965637207
+    },
+    {
+      "node": 49,
+      "sql": "SELECT (SELECT count(*) FROM pg_constraint WHERE conrelid=%s::oid AND conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence')),(SELECT count(*) FROM partdist.table_activation_local WHERE relation_id=%s::oid AND operation_id=%s::uuid)",
+      "args": [
+        18123,
+        18123,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793739110.1341288,
+      "result": [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds": 0.5884127616882324
+    },
+    {
+      "node": 49,
+      "sql": "SELECT global_shard_id,local_oid FROM partdist.shard_identity WHERE global_shard_id IN (102012,102013) ORDER BY 1",
+      "args": [],
+      "at": 1793739113.2248504,
+      "result": [
+        [
+          102012,
+          18138
+        ],
+        [
+          102013,
+          18187
+        ]
+      ],
+      "seconds": 1.003220796585083
+    },
+    {
+      "node": 49,
+      "sql": "SELECT (SELECT count(*) FROM pg_constraint WHERE conrelid=%s::oid AND conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence')),(SELECT count(*) FROM partdist.table_activation_local WHERE relation_id=%s::oid AND operation_id=%s::uuid)",
+      "args": [
+        18138,
+        18138,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793739116.6445773,
+      "result": [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds": 0.3208045959472656
+    },
+    {
+      "node": 49,
+      "sql": "SELECT (SELECT count(*) FROM pg_constraint WHERE conrelid=%s::oid AND conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence')),(SELECT count(*) FROM partdist.table_activation_local WHERE relation_id=%s::oid AND operation_id=%s::uuid)",
+      "args": [
+        18187,
+        18187,
+        "a3787aeb-01c9-43d6-9702-afa1ff39639a"
+      ],
+      "at": 1793739119.1404681,
+      "result": [
+        [
+          0,
+          1
+        ]
+      ],
+      "seconds": 0.0648031234741211
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_status('public.r29_witness_probe'::regclass)",
+      "args": [],
+      "at": 1793739120.137349,
+      "result": [
+        [
+          {
+            "state": "active",
+            "shards": [
+              {
+                "stage": "placement_admitted",
+                "detail": null,
+                "outcome": "confirmed",
+                "attempts": 5,
+                "shard_id": 102012,
+                "control_index": 100,
+                "placement_node": 2,
+                "allocation_request": "75a48217-7d4a-4147-8d92-4c672600935c"
+              },
+              {
+                "stage": "placement_admitted",
+                "detail": null,
+                "outcome": "confirmed",
+                "attempts": 3,
+                "shard_id": 102013,
+                "control_index": 101,
+                "placement_node": 3,
+                "allocation_request": "bf2fb468-f373-4646-9c7f-6a3ba4c898b3"
+              }
+            ],
+            "replicas": 1,
+            "table_oid": "19880",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+            "admission_ready": true,
+            "activation_control_index": 514
+          }
+        ]
+      ],
+      "seconds": 1.0781216621398926
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793739122.159711,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.7488932609558105
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793739123.7155392,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.2664756774902344
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793739124.3885162,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.2584965229034424
+    },
+    {
+      "node": 49,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts)",
+      "args": [],
+      "at": 1793739125.6860785,
+      "result": [
+        [
+          "on",
+          0
+        ]
+      ],
+      "seconds": 0.20954275131225586
+    }
+  ],
+  "continued_from": "activation-live-r100",
+  "authorization_index": 514,
+  "operation": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+  "preserved_reply_receipt": [
+    0,
+    1
+  ],
+  "activate": [
+    [
+      "table_active",
+      {
+        "table": "public.r29_witness_probe",
+        "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+        "business_flow": "VACU",
+        "control_index": 514,
+        "source_cleanup_allowed": false
+      }
+    ]
+  ],
+  "repeat": [
+    [
+      "table_active",
+      {
+        "table": "public.r29_witness_probe",
+        "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+        "business_flow": "VACU",
+        "control_index": 514,
+        "source_cleanup_allowed": false
+      }
+    ]
+  ],
+  "receipts": {
+    "2:102012": [
+      1,
+      0
+    ],
+    "3:102012": [
+      0,
+      1
+    ],
+    "3:102013": [
+      0,
+      1
+    ],
+    "49:102012": [
+      0,
+      1
+    ],
+    "49:102013": [
+      0,
+      1
+    ]
+  },
+  "status": {
+    "state": "active",
+    "shards": [
+      {
+        "stage": "placement_admitted",
+        "detail": null,
+        "outcome": "confirmed",
+        "attempts": 5,
+        "shard_id": 102012,
+        "control_index": 100,
+        "placement_node": 2,
+        "allocation_request": "75a48217-7d4a-4147-8d92-4c672600935c"
+      },
+      {
+        "stage": "placement_admitted",
+        "detail": null,
+        "outcome": "confirmed",
+        "attempts": 3,
+        "shard_id": 102013,
+        "control_index": 101,
+        "placement_node": 3,
+        "allocation_request": "bf2fb468-f373-4646-9c7f-6a3ba4c898b3"
+      }
+    ],
+    "replicas": 1,
+    "table_oid": "19880",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "operation_id": "a3787aeb-01c9-43d6-9702-afa1ff39639a",
+    "admission_ready": true,
+    "activation_control_index": 514
+  },
+  "vacu_prepared": {
+    "1": [
+      "on",
+      0
+    ],
+    "2": [
+      "on",
+      0
+    ],
+    "3": [
+      "on",
+      0
+    ],
+    "49": [
+      "on",
+      0
+    ]
+  },
+  "passed": true
+}

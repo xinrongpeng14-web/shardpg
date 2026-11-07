@@ -1,0 +1,19 @@
+{
+  "steps": [
+    {
+      "command": [
+        "python3",
+        "/source/validation/resume_native_r337.py"
+      ],
+      "code": 0
+    },
+    {
+      "command": [
+        "python3",
+        "/source/validation/business_normal_r316.py"
+      ],
+      "code": 1
+    }
+  ],
+  "error": "AssertionError('business_normal_r316')"
+}

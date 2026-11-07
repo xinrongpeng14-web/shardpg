@@ -1,0 +1,40 @@
+{
+  "scope": "Compile exact proposal retry and scoped native metadata commit, resume the committed node51 join, then verify real VACU business data.",
+  "stages": [
+    {
+      "stage": "quiesce_r108",
+      "start": 1793741670.4348247,
+      "code": 0,
+      "seconds": 27.83275055885315
+    },
+    {
+      "stage": "build_r108",
+      "start": 1793741698.2682033,
+      "code": 0,
+      "seconds": 39.9487361907959
+    },
+    {
+      "stage": "upgrade_metadata_retry_r108",
+      "start": 1793741738.217532,
+      "code": 0,
+      "seconds": 192.14719939231873
+    },
+    {
+      "stage": "node_admission_resume_r108",
+      "start": 1793741930.3656406,
+      "code": 0,
+      "seconds": 228.01587009429932
+    },
+    {
+      "stage": "business_vacu_r108",
+      "start": 1793742158.3836715,
+      "code": 1,
+      "seconds": 464.0845580101013
+    }
+  ],
+  "previous_outcome": {
+    "passed": true,
+    "error": null
+  },
+  "error": "AssertionError('business_vacu_r108')"
+}

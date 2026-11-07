@@ -1,0 +1,114 @@
+{
+  "scope": "Preserve r331 matching build, normal stop, original-directory recovery and branch serialization. Includes the ACK scheduling component test, which is not real cluster durability evidence.",
+  "directories": [
+    "quiesce-r332",
+    "branch-repair-concurrency-r318",
+    "build-r331",
+    "upgrade-recovery-r333",
+    "continue-recovery-r334",
+    "ack-deadline-component-r336"
+  ],
+  "redacted": [],
+  "files": {
+    "ack-deadline-component-r336/result.json": {
+      "bytes": 593,
+      "sha256": "b23a323ab6e659963698083997ce8de92cfa8ef7f8967af3ef33e15ddcfc1835"
+    },
+    "ack-deadline-component-r336/result.log": {
+      "bytes": 119,
+      "sha256": "5d101d54f9fd177fa6888258bc4bc3ebdd03c529dfe18044f4fecb4c6fe21e14"
+    },
+    "branch-repair-concurrency-r318/result.json": {
+      "bytes": 10803,
+      "sha256": "daaa2efcf7e5f0a7dff442033d3a6b45d510e4e9b0c1722387f08da445598c27"
+    },
+    "build-r331/pg-partdist-src.log": {
+      "bytes": 2760,
+      "sha256": "766770a78d053be32c905f0957d117cd2423c73202a6de444085536d415fd94f"
+    },
+    "build-r331/pg-raft-src.log": {
+      "bytes": 2967,
+      "sha256": "e7b7c3283dcab9e0420d597d387d1407b1fd725724835e4344d7f5c2bb2ac7dd"
+    },
+    "build-r331/result.json": {
+      "bytes": 1103,
+      "sha256": "4f22b26c60437693b5aca886f7a7eaa5ca3140240b69d1f93ab72ab5d1c95a63"
+    },
+    "continue-recovery-r334/branch_repair_concurrency_r318.log": {
+      "bytes": 91,
+      "sha256": "562822006433315322905fdd8edede3778d667024bb70be0fa157daf6a2dafe2"
+    },
+    "continue-recovery-r334/build_ack_window_r331.log": {
+      "bytes": 38,
+      "sha256": "00e31e7a516321938095ffe42b2d931a2c7ad4519e6cf15e1c1c84c2601ef291"
+    },
+    "continue-recovery-r334/quiesce_r332.log": {
+      "bytes": 52,
+      "sha256": "cda5a9965cd6593969c2b9ff4261c3de8525a7b6101332029e1b26004f85229b"
+    },
+    "continue-recovery-r334/result.json": {
+      "bytes": 557,
+      "sha256": "28e88b7c2c2c7abceef5f423cf8514adb9bb4520991f6ffc4ea5aa941e2e3075"
+    },
+    "continue-recovery-r334/upgrade_recovery_r333.log": {
+      "bytes": 204,
+      "sha256": "37387e63ac590bfb7f3f1b1add1f8b60379917207e91b38166b873c05cba5ee2"
+    },
+    "quiesce-r332/result.json": {
+      "bytes": 24187,
+      "sha256": "b35c7a1219b10ffa7a72a3b3535572f3604661c2ecfd48138d4aefdc141f61aa"
+    },
+    "quiesce-r332/stop-1.log": {
+      "bytes": 56,
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d"
+    },
+    "quiesce-r332/stop-2.log": {
+      "bytes": 56,
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d"
+    },
+    "quiesce-r332/stop-3.log": {
+      "bytes": 56,
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d"
+    },
+    "quiesce-r332/stop-47.log": {
+      "bytes": 56,
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d"
+    },
+    "quiesce-r332/stop-51.log": {
+      "bytes": 57,
+      "sha256": "e7b24f63c690806243625ca8cb53f81f1a71a030c6c34a3820e76021c6810564"
+    },
+    "upgrade-recovery-r333/install-pg-partdist-src.log": {
+      "bytes": 1754,
+      "sha256": "d91816d4eeb85d5d797ec974040c2dbd00d15fcad57ba52646de71f181c58243"
+    },
+    "upgrade-recovery-r333/install-pg-raft-src.log": {
+      "bytes": 2315,
+      "sha256": "5392e71f296dae2f23b383b61f73500840d609221748a777a68812c8a64bc571"
+    },
+    "upgrade-recovery-r333/result.json": {
+      "bytes": 1800639,
+      "sha256": "c12384da05b53b6eea36be156f56efc9895e8080c83f48a887423a977dbd4acd"
+    },
+    "upgrade-recovery-r333/start-1.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "upgrade-recovery-r333/start-2.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "upgrade-recovery-r333/start-3.log": {
+      "bytes": 54,
+      "sha256": "55cbef0d0d6fa340b7c897beeb2d1f44d9d9da284c9db7ffbadbd3c18661762c"
+    },
+    "upgrade-recovery-r333/start-47.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "upgrade-recovery-r333/start-51.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    }
+  }
+}

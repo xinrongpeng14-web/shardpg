@@ -1,0 +1,106 @@
+{
+  "scope": "Read the exact branch evidence after r367's node47 unknown result. No\nbusiness transaction, marker repair, replay toggle or decision write. Retain\nserver errors and SQL timings to distinguish bounded lookup from missing data.\n",
+  "calls": [
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_clog_recovery_identity(%s::oid,65536)",
+      "args": [
+        27054
+      ],
+      "at": 1793851945.2708938,
+      "rows": [
+        [
+          {
+            "gxid": 1407374883678733,
+            "status": 2,
+            "start_ts": 3400008,
+            "commit_ts": 3400009
+          }
+        ]
+      ],
+      "seconds": 2.047151565551758
+    },
+    {
+      "node": 47,
+      "sql": "SELECT * FROM partdist.prepared_branch_decision(%s::oid,65536,3400008)",
+      "args": [
+        27054
+      ],
+      "at": 1793851947.4815593,
+      "rows": [
+        [
+          114689,
+          102012,
+          1407374883678733,
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 56.29817533493042
+    },
+    {
+      "node": 47,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793852003.7903347,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 1.2815017700195312
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.shard_clog_recovery_identity(%s::oid,65536)",
+      "args": [
+        18496
+      ],
+      "at": 1793852006.5495825,
+      "rows": [
+        [
+          {
+            "gxid": 1407374883678733,
+            "status": 2,
+            "start_ts": 3400008,
+            "commit_ts": 3400009
+          }
+        ]
+      ],
+      "seconds": 0.2582247257232666
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.prepared_branch_decision(%s::oid,65536,3400008)",
+      "args": [
+        18496
+      ],
+      "at": 1793852006.8099446,
+      "rows": [
+        [
+          114689,
+          102012,
+          1407374883678733,
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 7.03261661529541
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,114689)",
+      "args": [],
+      "at": 1793852013.8435898,
+      "rows": [
+        [
+          1,
+          3400009
+        ]
+      ],
+      "seconds": 0.6615986824035645
+    }
+  ],
+  "complete": true
+}

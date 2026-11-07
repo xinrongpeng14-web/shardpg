@@ -1,0 +1,130 @@
+{
+  "scope": "Actual CLI learner preparation onto node51 already hosting business group102013; preserve its data through a normal target restart. Group102012 uses the existing VACU-committed business row. No source cleanup claim in this test.",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT source_leader FROM partdist.replica_move_intent WHERE operation_key='move:4:-2147483648:49:51' AND group_id=102012",
+      "args": [],
+      "at": 1793769469.7814207,
+      "result": [
+        [
+          3
+        ]
+      ],
+      "seconds": 2.153211832046509
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_membership_status(102012)",
+      "args": [],
+      "at": 1793769471.9410253,
+      "result": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [
+              51
+            ],
+            "generation": 102013,
+            "local_node": 3,
+            "config_term": 87,
+            "leader_node": 49,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 579,
+            "current_term": 88,
+            "last_applied": 734,
+            "last_log_index": 734,
+            "committed_voters": [
+              3,
+              49
+            ],
+            "effective_learners": [
+              51
+            ],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              49
+            ],
+            "journal_commit_index": 734,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 87,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 579
+          }
+        ]
+      ],
+      "seconds": 3.8186614513397217
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_membership_status(102012)",
+      "args": [],
+      "at": 1793769475.7859454,
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [
+              51
+            ],
+            "generation": 102013,
+            "local_node": 49,
+            "config_term": 87,
+            "leader_node": 49,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 579,
+            "current_term": 88,
+            "last_applied": 734,
+            "last_log_index": 734,
+            "committed_voters": [
+              3,
+              49
+            ],
+            "effective_learners": [
+              51
+            ],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              49
+            ],
+            "journal_commit_index": 734,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 87,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 579
+          }
+        ]
+      ],
+      "seconds": 2.92498779296875
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(102012)",
+      "args": [],
+      "at": 1793769478.7295134,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: voting replica 3 is not physically ready: Target replica readiness failed (XX000): replay_catchup: shard 26300 \u8ffd\u5e73\u8d85\u65f6 (1000 ms, applied=477 \u76ee\u6807=632)",
+        "detail": "Target replica readiness failed (XX000): replay_catchup: shard 26300 \u8ffd\u5e73\u8d85\u65f6 (1000 ms, applied=477 \u76ee\u6807=632)",
+        "hint": "Preserve every replica. Restore connectivity and replay, then retry the verification."
+      },
+      "seconds": 65.50172877311707
+    }
+  ],
+  "restarts": [],
+  "error": "ObjectNotInPrerequisiteState('pg_raft: voting replica 3 is not physically ready: Target replica readiness failed (XX000): replay_catchup: shard 26300 \u8ffd\u5e73\u8d85\u65f6 (1000 ms, applied=477 \u76ee\u6807=632)\\nDETAIL:  Target replica readiness failed (XX000): replay_catchup: shard 26300 \u8ffd\u5e73\u8d85\u65f6 (1000 ms, applied=477 \u76ee\u6807=632)\\nHINT:  Preserve every replica. Restore connectivity and replay, then retry the verification.\\n')"
+}

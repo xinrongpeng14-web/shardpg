@@ -1,0 +1,221 @@
+{
+  "scope": "Real product learner invitation/storage and targeted physical baseline through integrated local capture. Source has prior completed membership transfer; no business migration/cleanup claim.",
+  "request": "0f7a84cf-6786-4cec-9673-0811f28f5179",
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [],
+            "generation": 102013,
+            "local_node": 3,
+            "config_term": 22,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 76,
+            "current_term": 32,
+            "last_applied": 132,
+            "last_log_index": 132,
+            "committed_voters": [
+              3
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3
+            ],
+            "journal_commit_index": 132,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 23,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 77
+          }
+        ]
+      ]
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_group_add_learner(%s,%s,%s::uuid)",
+      "args": [
+        102012,
+        49,
+        "0f7a84cf-6786-4cec-9673-0811f28f5179"
+      ],
+      "result": [
+        [
+          133
+        ]
+      ]
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_group_add_learner(%s,%s,%s::uuid)",
+      "args": [
+        102012,
+        49,
+        "0f7a84cf-6786-4cec-9673-0811f28f5179"
+      ],
+      "result": [
+        [
+          133
+        ]
+      ]
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        102012
+      ],
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [
+              49
+            ],
+            "generation": 102013,
+            "local_node": 3,
+            "config_term": 32,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 133,
+            "current_term": 32,
+            "last_applied": 132,
+            "last_log_index": 133,
+            "committed_voters": [
+              3
+            ],
+            "effective_learners": [
+              49
+            ],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3
+            ],
+            "journal_commit_index": 133,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 32,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 133
+          }
+        ]
+      ]
+    },
+    {
+      "node": 49,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off; -- Fixed, local extension schema. No setting disables VACU business transactions.\nCREATE TABLE IF NOT EXISTS partdist.learner_storage_prepare (\n    group_id bigint PRIMARY KEY CHECK (group_id > 0),\n    invitation uuid NOT NULL UNIQUE,\n    source_node integer NOT NULL CHECK (source_node BETWEEN 1 AND 65534),\n    target_node integer NOT NULL CHECK (target_node BETWEEN 1 AND 65534),\n    generation numeric NOT NULL,\n    incarnation numeric NOT NULL,\n    local_oid oid NOT NULL UNIQUE,\n    relfilenode oid NOT NULL,\n    logical_oid oid NOT NULL,\n    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),\n    CHECK (source_node <> target_node AND local_oid <> 0 AND relfilenode <> 0),\n    CHECK (invitation <> '00000000-0000-0000-0000-000000000000'::uuid)\n);\nREVOKE ALL ON partdist.learner_storage_prepare FROM PUBLIC;\n\n-- This creates only the one absent shard's empty schema and records its OID\n-- in the same PG transaction. The independent baseline/import step must run\n-- in a LATER standalone statement and verify committed catalog/WAL plus the\n-- durable RLI/prefix receipt. These SQL rows confer no vote or cleanup right.\nCREATE OR REPLACE FUNCTION partdist.prepare_learner_storage(\n    p_group_id bigint, p_source integer, p_invitation uuid)\nRETURNS jsonb LANGUAGE plpgsql VOLATILE STRICT\nSET search_path=pg_catalog,partdist\nSET citus.override_table_visibility=false\nSET citus.enable_ddl_propagation=off\nAS $fn$\nDECLARE\n    v_stage jsonb;\n    v_identity jsonb;\n    v_old partdist.learner_storage_prepare%ROWTYPE;\n    v_logical oid;\n    v_name text;\n    v_name_parts text[];\n    v_schema name;\n    v_local oid;\n    v_filenode oid;\n    v_target integer := current_setting('pg_raft.node_id')::integer;\nBEGIN\n    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=current_user AND rolsuper) THEN\n        RAISE EXCEPTION USING ERRCODE='42501', MESSAGE='learner storage preparation requires superuser';\n    END IF;\n    -- C endpoint requires autocommit/no prior transaction writes, pulls fresh\n    -- authenticated source evidence, and verifies the entire control allocation.\n    v_stage := partdist.pg_raft_group_stage_learner(p_group_id,p_source,p_invitation);\n    IF v_stage->>'state' <> 'prefix_staged_nonvoting' THEN\n        RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='learner prefix is not durably staged';\n    END IF;\n    v_identity := partdist.pg_raft_local_incarnation_status(p_group_id);\n    IF v_identity->>'state' <> 'staging' OR\n       (v_identity->>'authorization_group_id')::bigint <> p_group_id OR\n       (v_identity->>'request_id')::uuid <> p_invitation THEN\n        RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='learner storage invitation and local incarnation disagree';\n    END IF;\n    PERFORM pg_catalog.pg_advisory_xact_lock(1381190739, (p_group_id % 2147483647)::integer);\n    SELECT logicalrelid INTO STRICT v_logical FROM pg_catalog.pg_dist_shard WHERE shardid=p_group_id;\n    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class WHERE oid=v_logical AND relkind='r' AND relpersistence='p') THEN\n        RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='learner logical table metadata is missing or incompatible',\n            HINT='Synchronize Citus metadata through the coordinator and verify the shard schema; do not create metadata rows manually.';\n    END IF;\n    -- shard_name() can return an unqualified identifier when its namespace\n    -- was visible inside Citus. Never let our security search_path select the\n    -- physical relation's schema (in particular pg_catalog).\n    SELECT n.nspname INTO STRICT v_schema FROM pg_catalog.pg_class c\n      JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE c.oid=v_logical;\n    v_name_parts := pg_catalog.parse_ident(pg_catalog.shard_name(v_logical,p_group_id),true);\n    v_name := format('%I.%I',v_schema,v_name_parts[array_length(v_name_parts,1)]);\n    SELECT * INTO v_old FROM partdist.learner_storage_prepare WHERE group_id=p_group_id;\n    IF FOUND THEN\n        v_local := pg_catalog.to_regclass(v_name)::oid;\n        SELECT relfilenode INTO v_filenode FROM pg_catalog.pg_class WHERE oid=v_local;\n        IF v_old.invitation<>p_invitation OR v_old.source_node<>p_source OR v_old.target_node<>v_target OR\n           v_old.generation<>(v_identity->>'group_generation')::numeric OR\n           v_old.incarnation<>(v_identity->>'local_incarnation')::numeric OR\n           v_old.logical_oid<>v_logical OR v_local IS DISTINCT FROM v_old.local_oid OR\n           v_filenode IS DISTINCT FROM v_old.relfilenode OR\n           NOT EXISTS (SELECT 1 FROM partdist.shard_identity WHERE global_shard_id=p_group_id\n                        AND local_oid=v_old.local_oid AND relfilenode=v_old.relfilenode\n                        AND logical_relid=v_logical) THEN\n            RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='existing learner storage does not match the original preparation',\n                HINT='Preserve existing tables and operation records; use the same invitation and inspect identity/OID/relfilenode changes.';\n        END IF;\n        RETURN jsonb_build_object('state','empty_schema_prepared','group_id',p_group_id,\n            'local_oid',v_local::bigint,'relfilenode',v_filenode::bigint,'already_prepared',true,\n            'baseline_verified',false,'voting',false);\n    END IF;\n    IF pg_catalog.to_regclass(v_name) IS NOT NULL OR\n       EXISTS (SELECT 1 FROM partdist.shard_identity WHERE global_shard_id=p_group_id) THEN\n        RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='target already has this shard without matching preparation provenance',\n            HINT='This operation preserves existing data. Recover or retire that exact replica through the verified rejoin protocol; other shards on this worker are permitted.';\n    END IF;\n    IF EXISTS (SELECT 1 FROM pg_catalog.pg_prepared_xacts) THEN\n        RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='prepared transactions prevent new learner storage preparation',\n            HINT='Resolve pending transactions using their VACU decisions, then retry the same invitation.';\n    END IF;\n    EXECUTE format('CREATE TABLE %s (LIKE %s INCLUDING ALL)',v_name,v_logical::regclass);\n    EXECUTE format('ALTER TABLE %s SET (autovacuum_enabled=off,toast.autovacuum_enabled=off)',v_name);\n    EXECUTE format('ALTER TABLE %s ADD CONSTRAINT shardpg_learner_write_fence CHECK(false) NOT VALID',v_name);\n    v_local := pg_catalog.to_regclass(v_name)::oid;\n    IF partdist.register_shard_identity(v_local) IS DISTINCT FROM p_group_id THEN\n        RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='new target relation does not match the global shard identity';\n    END IF;\n    SELECT relfilenode INTO STRICT v_filenode FROM pg_catalog.pg_class WHERE oid=v_local;\n    IF pg_catalog.pg_relation_size(v_local)<>0 THEN\n        RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='new learner heap is unexpectedly nonempty';\n    END IF;\n    INSERT INTO partdist.learner_storage_prepare\n        (group_id,invitation,source_node,target_node,generation,incarnation,local_oid,relfilenode,logical_oid)\n    VALUES(p_group_id,p_invitation,p_source,v_target,(v_identity->>'group_generation')::numeric,\n        (v_identity->>'local_incarnation')::numeric,v_local,v_filenode,v_logical);\n    RETURN jsonb_build_object('state','empty_schema_prepared','group_id',p_group_id,\n        'local_oid',v_local::bigint,'relfilenode',v_filenode::bigint,'already_prepared',false,\n        'baseline_verified',false,'voting',false);\nEND\n$fn$;\nREVOKE ALL ON FUNCTION partdist.prepare_learner_storage(bigint,integer,uuid) FROM PUBLIC;\nCOMMENT ON FUNCTION partdist.prepare_learner_storage(bigint,integer,uuid) IS\n'Prepare exactly one absent learner shard schema under authenticated durable invitation; atomic catalog/OID receipt and idempotent retry, preserves all other shards. Requires standalone autocommit on target worker. No physical baseline, Raft activation, voting, routing or source-cleanup authorization.';\n\nCOMMIT;",
+      "args": [],
+      "result": null
+    },
+    {
+      "node": 49,
+      "sql": "BEGIN; SET LOCAL citus.enable_ddl_propagation=off; CREATE OR REPLACE FUNCTION partdist.replay_mapping_status(oid)\nRETURNS jsonb AS '$libdir/pg_partdist','pg_partdist_replay_mapping_status'\nLANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;\nREVOKE ALL ON FUNCTION partdist.replay_mapping_status(oid) FROM PUBLIC;\n\n-- Every invocation revalidates and independently imports the committed prefix\n-- before any physical replay. The plan comes from that verified RDL, not SQL\n-- metadata or a caller-provided source file locator. No business GUC is changed.\nCREATE OR REPLACE FUNCTION partdist.restore_learner_baseline(\n    p_group bigint,p_source integer,p_invitation uuid,p_timeout_ms integer DEFAULT 60000)\nRETURNS jsonb LANGUAGE plpgsql VOLATILE STRICT\nSET search_path=pg_catalog,partdist\nSET citus.override_table_visibility=false\nAS $fn$\nDECLARE\n    imported jsonb;\n    plan jsonb;\n    mapping jsonb;\n    baseline jsonb;\n    loc oid;\n    expected jsonb;\n    observed jsonb;\n    roles integer[];\n    ords integer[];\n    spcs oid[];\n    dbs oid[];\n    rels oid[];\n    applied bigint;\n    mapping_created boolean := false;\nBEGIN\n    IF p_timeout_ms<1 OR p_timeout_ms>300000 THEN\n        RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='learner replay timeout must be between 1 and 300000 ms';\n    END IF;\n    imported := partdist.pg_raft_group_import_learner(p_group,p_source,p_invitation);\n    loc := (imported->>'local_oid')::oid;\n    plan := imported->'baseline_plan';\n    IF plan IS NULL OR plan='null'::jsonb THEN\n        RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='no complete committed targeted learner baseline is available',\n            HINT='Run pg_raft_group_prepare_learner_baseline alone on the source data leader and retry that same invitation until baseline_committed, then resume here.';\n    END IF;\n    IF (plan->>'end_plsn')::bigint>(imported->>'physical_plsn')::bigint OR\n       (plan->>'end_index')::bigint>(imported->>'journal_commit_index')::bigint THEN\n        RAISE EXCEPTION USING ERRCODE='XX001', MESSAGE='baseline exceeds the independently durable imported prefix';\n    END IF;\n    baseline := partdist.shard_baseline_status(loc);\n    mapping := partdist.replay_mapping_status(loc);\n        SELECT array_agg(x.role ORDER BY x.role,x.ord),array_agg(x.ord ORDER BY x.role,x.ord),\n               array_agg(x.spc::oid ORDER BY x.role,x.ord),array_agg(x.db::oid ORDER BY x.role,x.ord),\n               array_agg(x.relnum::oid ORDER BY x.role,x.ord)\n          INTO roles,ords,spcs,dbs,rels FROM jsonb_to_recordset(plan->'fileset')\n          AS x(role integer,ord integer,spc bigint,db bigint,relnum bigint);\n    IF mapping->>'state'='missing' THEN\n        IF baseline->>'state'<>'missing' OR baseline->>'checkpoint_durable' IS NOT NULL OR pg_relation_size(loc)<>0 THEN\n            RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='learner lost its replay mapping or has unexplained physical data',\n                HINT='Preserve the relation, checkpoint, baseline and RDL. Restore the exact verified mapping through controlled recovery; never initialize over this state.';\n        END IF;\n        PERFORM partdist.replay_set_locmap(loc::regclass,roles,ords,spcs,dbs,rels,(plan->>'base_plsn')::bigint);\n        mapping_created := true;\n        mapping := partdist.replay_mapping_status(loc);\n    END IF;\n    IF mapping->>'state'<>'present' OR mapping->>'base_plsn' IS DISTINCT FROM plan->>'base_plsn' THEN\n        RAISE EXCEPTION USING ERRCODE='XX001', MESSAGE='persisted learner replay origin conflicts with its committed baseline';\n    END IF;\n    SELECT jsonb_agg(jsonb_build_array(x.role,x.ord,x.spc,x.db,x.relnum,l.spc::bigint,l.db::bigint,l.relnum::bigint)\n                     ORDER BY x.role,x.ord)\n      INTO expected FROM jsonb_to_recordset(plan->'fileset') AS x(role integer,ord integer,spc bigint,db bigint,relnum bigint)\n      FULL JOIN partdist.shard_fileset(loc::regclass) l ON x.role=l.role AND x.ord=l.ord;\n    SELECT jsonb_agg(jsonb_build_array(x.role,x.ord,x.spc,x.db,x.relnum,x.local_spc,x.local_db,x.local_relnum)\n                     ORDER BY x.role,x.ord)\n      INTO observed FROM jsonb_to_recordset(mapping->'fileset') AS x(role integer,ord integer,spc bigint,db bigint,relnum bigint,\n                                                                 local_spc bigint,local_db bigint,local_relnum bigint);\n    IF expected IS DISTINCT FROM observed THEN\n        RAISE EXCEPTION USING ERRCODE='XX001', MESSAGE='learner file mapping differs from the source baseline or local relation fileset',\n            HINT='Inspect schema, indexes, TOAST and relation identities; do not overwrite the existing mapping.';\n    END IF;\n    IF NOT mapping_created THEN\n        -- The first call may have persisted locmap but failed before its\n        -- mandatory PG checkpoint. Repeat only the verified identical map\n        -- and complete that checkpoint before arming physical replay.\n        PERFORM partdist.replay_set_locmap(loc::regclass,roles,ords,spcs,dbs,rels,(plan->>'base_plsn')::bigint);\n    END IF;\n    PERFORM partdist.replay_enable(loc::regclass);\n    -- Stop at this baseline END. Later catchup/admission has its own fresh\n    -- committed upper bound; local flush alone never authorizes replay.\n    applied := partdist.replay_catchup(loc::regclass,(plan->>'end_plsn')::bigint,p_timeout_ms);\n    baseline := partdist.shard_baseline_status(loc);\n    IF baseline->>'state'<>'complete' OR baseline->>'baseline_durable'<>'true' OR\n       baseline->>'base_plsn' IS DISTINCT FROM plan->>'base_plsn' OR\n       baseline->>'end_plsn' IS DISTINCT FROM plan->>'end_plsn' OR\n       (baseline->>'checkpoint_durable')::bigint<(plan->>'end_plsn')::bigint THEN\n        RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='learner replay has not established a matching durable baseline',\n            HINT='Inspect replay_status, shard_baseline_status and server logs, then resume the same invitation. Do not switch routing or clean the source.';\n    END IF;\n    RETURN jsonb_build_object('state','baseline_restored_nonvoting','group_id',p_group,\n        'local_oid',loc::bigint,'baseline_plan',plan,'baseline',baseline,'applied_plsn',applied,\n        'restart_verified',false,'voting',false,'source_cleanup_allowed',false);\nEND\n$fn$;\nREVOKE ALL ON FUNCTION partdist.restore_learner_baseline(bigint,integer,uuid,integer) FROM PUBLIC;\n\nCOMMIT;",
+      "args": [],
+      "result": null
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.prepare_learner_storage(%s,%s,%s::uuid)",
+      "args": [
+        102012,
+        3,
+        "0f7a84cf-6786-4cec-9673-0811f28f5179"
+      ],
+      "error": {
+        "code": "P0002",
+        "message": "query returned no rows",
+        "detail": null,
+        "hint": null
+      }
+    }
+  ],
+  "before": {
+    "role": "leader",
+    "phase": "stable",
+    "source": "durable_config_journal",
+    "group_id": 102012,
+    "learners": [],
+    "generation": 102013,
+    "local_node": 3,
+    "config_term": 22,
+    "leader_node": 3,
+    "local_voter": true,
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "config_index": 76,
+    "current_term": 32,
+    "last_applied": 132,
+    "last_log_index": 132,
+    "committed_voters": [
+      3
+    ],
+    "effective_learners": [],
+    "committed_new_voters": [],
+    "effective_new_voters": [],
+    "effective_old_voters": [
+      3
+    ],
+    "journal_commit_index": 132,
+    "target_progress_available": false,
+    "configuration_snapshot_kind": "retained_prefix_checkpoint",
+    "configuration_snapshot_term": 23,
+    "membership_change_supported": false,
+    "configuration_snapshot_index": 77
+  },
+  "invite": 133,
+  "after_invite": {
+    "role": "leader",
+    "phase": "stable",
+    "source": "durable_config_journal",
+    "group_id": 102012,
+    "learners": [
+      49
+    ],
+    "generation": 102013,
+    "local_node": 3,
+    "config_term": 32,
+    "leader_node": 3,
+    "local_voter": true,
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "config_index": 133,
+    "current_term": 32,
+    "last_applied": 132,
+    "last_log_index": 133,
+    "committed_voters": [
+      3
+    ],
+    "effective_learners": [
+      49
+    ],
+    "committed_new_voters": [],
+    "effective_new_voters": [],
+    "effective_old_voters": [
+      3
+    ],
+    "journal_commit_index": 133,
+    "target_progress_available": false,
+    "configuration_snapshot_kind": "retained_prefix_checkpoint",
+    "configuration_snapshot_term": 32,
+    "membership_change_supported": false,
+    "configuration_snapshot_index": 133
+  },
+  "error": "NoDataFound('query returned no rows\\nCONTEXT:  PL/pgSQL function prepare_learner_storage(bigint,integer,uuid) line 30 at SQL statement\\n')"
+}

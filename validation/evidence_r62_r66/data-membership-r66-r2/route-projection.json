@@ -1,0 +1,80 @@
+{
+  "1": {
+    "partition_map": [
+      [
+        {
+          "version": 22,
+          "shard_mvcc": false,
+          "updated_at": "2026-11-03T13:24:05.669346+00:00",
+          "partition_id": "102012",
+          "primary_node": 3,
+          "primary_term": 23,
+          "secondary_nodes": []
+        }
+      ]
+    ],
+    "citus_placements": [
+      [
+        {
+          "groupid": 2,
+          "shardid": 102012,
+          "shardstate": 1,
+          "placementid": 5,
+          "shardlength": 0
+        }
+      ]
+    ]
+  },
+  "2": {
+    "partition_map": [
+      [
+        {
+          "version": 22,
+          "shard_mvcc": false,
+          "updated_at": "2026-11-03T13:24:24.101338+00:00",
+          "partition_id": "102012",
+          "primary_node": 3,
+          "primary_term": 23,
+          "secondary_nodes": []
+        }
+      ]
+    ],
+    "citus_placements": [
+      [
+        {
+          "groupid": 2,
+          "shardid": 102012,
+          "shardstate": 1,
+          "placementid": 5,
+          "shardlength": 0
+        }
+      ]
+    ]
+  },
+  "3": {
+    "partition_map": [
+      [
+        {
+          "version": 22,
+          "shard_mvcc": false,
+          "updated_at": "2026-11-03T13:24:08.408678+00:00",
+          "partition_id": "102012",
+          "primary_node": 3,
+          "primary_term": 23,
+          "secondary_nodes": []
+        }
+      ]
+    ],
+    "citus_placements": [
+      [
+        {
+          "groupid": 2,
+          "shardid": 102012,
+          "shardstate": 1,
+          "placementid": 5,
+          "shardlength": 0
+        }
+      ]
+    ]
+  }
+}

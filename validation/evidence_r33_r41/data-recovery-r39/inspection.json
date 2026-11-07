@@ -1,0 +1,140 @@
+{
+  "2": {
+    "state": [
+      [
+        102010,
+        "membership_unavailable",
+        2,
+        0,
+        5,
+        5,
+        3,
+        0,
+        0,
+        0
+      ]
+    ],
+    "membership": [
+      [
+        null
+      ]
+    ],
+    "inventory": [
+      [
+        {
+          "prefix_count": 0,
+          "physical_max_plsn": 8,
+          "verified_from_plsn": 1,
+          "verified_through_plsn": 0
+        }
+      ]
+    ],
+    "log": [
+      [
+        1,
+        1,
+        "OP_NOOP",
+        {},
+        true
+      ],
+      [
+        2,
+        1,
+        "OP_NOOP",
+        {},
+        true
+      ],
+      [
+        3,
+        2,
+        "OP_NOOP",
+        {},
+        true
+      ],
+      [
+        4,
+        2,
+        "OP_PARWAL",
+        {
+          "gxid": 281474976775085,
+          "info": 1,
+          "rmid": 255,
+          "flags": 4,
+          "nbytes": 72,
+          "orig_lsn": "0/4B72D18",
+          "partition_lsn": 1
+        },
+        true
+      ]
+    ],
+    "identity": [
+      [
+        102010,
+        18038,
+        18038,
+        "r23_recovery_probe_102010",
+        18046,
+        "2026-11-03 05:49:33.824478+00:00"
+      ]
+    ],
+    "prepared": []
+  },
+  "3": {
+    "state": [
+      [
+        102011,
+        "hardstate_error",
+        1,
+        0,
+        0,
+        2,
+        2,
+        0,
+        0,
+        0
+      ]
+    ],
+    "membership": [
+      [
+        null
+      ]
+    ],
+    "inventory": [
+      [
+        {
+          "prefix_count": 0,
+          "physical_max_plsn": 6,
+          "verified_from_plsn": 1,
+          "verified_through_plsn": 0
+        }
+      ]
+    ],
+    "log": [
+      [
+        1,
+        1,
+        "OP_NOOP",
+        {},
+        true
+      ],
+      [
+        2,
+        1,
+        "OP_NOOP",
+        {},
+        true
+      ]
+    ],
+    "identity": [
+      [
+        102011,
+        26215,
+        26215,
+        "r23_recovery_probe_102011",
+        26223,
+        "2026-11-03 05:49:57.660478+00:00"
+      ]
+    ],
+    "prepared": []
+  }
+}

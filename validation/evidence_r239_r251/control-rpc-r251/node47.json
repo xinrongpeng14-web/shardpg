@@ -1,0 +1,166 @@
+{
+  "node": 47,
+  "calls": [
+    {
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "at": 1793837103.5397189,
+      "rows": [
+        [
+          "on",
+          1,
+          0,
+          1
+        ]
+      ],
+      "seconds": 0.2747688293457031
+    },
+    {
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_outcome t WHERE dtxid=135169",
+      "at": 1793837103.8150077,
+      "rows": [],
+      "seconds": 0.016431093215942383
+    },
+    {
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_coord_tx t WHERE dtxid=135169",
+      "at": 1793837103.83207,
+      "rows": [
+        [
+          {
+            "dtxid": 135169,
+            "phase": "ABORT",
+            "coord_gsid": 102012,
+            "created_at": "2026-11-05T00:03:40.218047+00:00"
+          }
+        ]
+      ],
+      "seconds": 0.503185510635376
+    },
+    {
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_coord_branch t WHERE dtxid=135169",
+      "at": 1793837104.470411,
+      "rows": [
+        [
+          {
+            "gid": "shardpg_fc_135169_102012_1",
+            "port": 18747,
+            "vote": true,
+            "dtxid": 135169,
+            "gsids": [
+              102012
+            ],
+            "hostname": "127.0.0.1"
+          }
+        ],
+        [
+          {
+            "gid": "shardpg_fc_135169_102012_2",
+            "port": 18747,
+            "vote": false,
+            "dtxid": 135169,
+            "gsids": [
+              102013
+            ],
+            "hostname": "127.0.0.1"
+          }
+        ]
+      ],
+      "seconds": 0.016396522521972656
+    },
+    {
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_participant t WHERE dtxid=135169",
+      "at": 1793837104.4875817,
+      "rows": [
+        [
+          {
+            "gid": "shardpg_fc_135169_102012_1",
+            "dtxid": 135169,
+            "gsids": [
+              102012
+            ],
+            "noted_at": "2026-11-05T00:04:20.495698+00:00",
+            "coord_gsid": 102012
+          }
+        ]
+      ],
+      "seconds": 0.010208845138549805
+    },
+    {
+      "sql": "SELECT pid,backend_type,application_name,state,wait_event_type,wait_event,pg_blocking_pids(pid),clock_timestamp()-query_start,left(query,600) FROM pg_stat_activity WHERE state='active' AND pid<>pg_backend_pid()",
+      "at": 1793837104.505326,
+      "rows": [
+        [
+          1041809,
+          "pg_partdist asynchronous commit",
+          "",
+          "active",
+          "Extension",
+          "Extension",
+          [],
+          "0:14:24.207401",
+          "SELECT partdist.dtx_dispatch()"
+        ],
+        [
+          1045118,
+          "client backend",
+          "shardpg_dtx_internal",
+          "active",
+          null,
+          null,
+          [],
+          "0:00:24.042727",
+          "SELECT partdist.dtx_rejected_decide('{\"node_id\": 47, \"incarnation\": \"fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9\", \"cluster_uuid\": \"1dd4d518-2667-43e5-848c-a9fed74262ae\", \"system_identifier\": \"7703653417874925446\"}'::jsonb,102012,135169,'{102012,102013}'::bigint[])"
+        ],
+        [
+          1045173,
+          "client backend",
+          "",
+          "active",
+          "Lock",
+          "advisory",
+          [
+            1045118
+          ],
+          "0:00:08.527853",
+          "SELECT partdist.dtx_status(102012, 135169)"
+        ],
+        [
+          1045228,
+          "client backend",
+          "",
+          "active",
+          null,
+          null,
+          [],
+          "0:00:00.241078",
+          "SELECT partdist.pg_raft_catchup()"
+        ]
+      ],
+      "seconds": 0.036661386489868164
+    },
+    {
+      "sql": "SELECT group_id,state,current_term,commit_index,last_applied,partdist.pg_raft_group_service_ready(group_id) FROM partdist.pg_raft_group_status() WHERE group_id IN (102012,102013)",
+      "at": 1793837104.5430012,
+      "rows": [
+        [
+          102012,
+          "leader",
+          126,
+          1295,
+          1295,
+          true
+        ],
+        [
+          102013,
+          "leader",
+          136,
+          1444,
+          1444,
+          true
+        ]
+      ],
+      "seconds": 1.289555311203003
+    }
+  ],
+  "connect_seconds": 0.7821957403793931,
+  "finished": true
+}

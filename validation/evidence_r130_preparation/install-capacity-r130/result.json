@@ -1,0 +1,804 @@
+{
+  "scope": "Install actual runtime/reserved group capacity accounting after populated\ntarget preparation and its exact retry complete. Preserve identities, original\noperation UUIDs and every replica. Only this disposable fixture, no restart.\n",
+  "calls": [
+    {
+      "node": 1,
+      "at": 1793771133.5292466,
+      "label": null,
+      "sql": "SELECT pid,application_name,left(query,200) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND (application_name IN ('shardpgctl','r129-populated-target') OR query LIKE 'SELECT * FROM shardpg.prepare_replica_move(%%' OR query LIKE 'SELECT * FROM shardpg.cleanup_replica_move(%%' OR query LIKE 'SELECT partdist.cleanup_retired_replica(%%' OR query LIKE 'SELECT * FROM shardpg.switch_replica_move(%%' OR query LIKE 'SELECT detail FROM shardpg.activate_table(%%' OR query LIKE 'SELECT detail FROM shardpg.sync_replica_route(%%' OR query LIKE 'SELECT partdist.pg_raft_group_verify_replicas(%%')",
+      "result": [],
+      "seconds": 0.9093418121337891
+    },
+    {
+      "node": 3,
+      "at": 1793771134.4391367,
+      "label": null,
+      "sql": "SELECT pid,application_name,left(query,200) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND (application_name IN ('shardpgctl','r129-populated-target') OR query LIKE 'SELECT * FROM shardpg.prepare_replica_move(%%' OR query LIKE 'SELECT * FROM shardpg.cleanup_replica_move(%%' OR query LIKE 'SELECT partdist.cleanup_retired_replica(%%' OR query LIKE 'SELECT * FROM shardpg.switch_replica_move(%%' OR query LIKE 'SELECT detail FROM shardpg.activate_table(%%' OR query LIKE 'SELECT detail FROM shardpg.sync_replica_route(%%' OR query LIKE 'SELECT partdist.pg_raft_group_verify_replicas(%%')",
+      "result": [],
+      "seconds": 0.7778210639953613
+    },
+    {
+      "node": 49,
+      "at": 1793771135.2275844,
+      "label": null,
+      "sql": "SELECT pid,application_name,left(query,200) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND (application_name IN ('shardpgctl','r129-populated-target') OR query LIKE 'SELECT * FROM shardpg.prepare_replica_move(%%' OR query LIKE 'SELECT * FROM shardpg.cleanup_replica_move(%%' OR query LIKE 'SELECT partdist.cleanup_retired_replica(%%' OR query LIKE 'SELECT * FROM shardpg.switch_replica_move(%%' OR query LIKE 'SELECT detail FROM shardpg.activate_table(%%' OR query LIKE 'SELECT detail FROM shardpg.sync_replica_route(%%' OR query LIKE 'SELECT partdist.pg_raft_group_verify_replicas(%%')",
+      "result": [],
+      "seconds": 0.8526666164398193
+    },
+    {
+      "node": 51,
+      "at": 1793771136.0809233,
+      "label": null,
+      "sql": "SELECT pid,application_name,left(query,200) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND (application_name IN ('shardpgctl','r129-populated-target') OR query LIKE 'SELECT * FROM shardpg.prepare_replica_move(%%' OR query LIKE 'SELECT * FROM shardpg.cleanup_replica_move(%%' OR query LIKE 'SELECT partdist.cleanup_retired_replica(%%' OR query LIKE 'SELECT * FROM shardpg.switch_replica_move(%%' OR query LIKE 'SELECT detail FROM shardpg.activate_table(%%' OR query LIKE 'SELECT detail FROM shardpg.sync_replica_route(%%' OR query LIKE 'SELECT partdist.pg_raft_group_verify_replicas(%%')",
+      "result": [],
+      "seconds": 2.449094772338867
+    },
+    {
+      "node": 1,
+      "at": 1793771138.5307899,
+      "label": null,
+      "sql": "SELECT group_id,change_action,change_id FROM partdist.scale_operation_change WHERE operation_key='move:4:0:49:51' ORDER BY group_id,change_action",
+      "result": [
+        [
+          102013,
+          "learner_add",
+          "72ba70df-7ab8-4a56-93ec-1a15096167f0"
+        ],
+        [
+          102013,
+          "learner_promote",
+          "bfc8e73c-4dcf-409c-af5c-0c5351836ea6"
+        ],
+        [
+          102013,
+          "member_remove",
+          "d3eebdf9-ffbf-4be4-95ec-2365dc2a9b76"
+        ]
+      ],
+      "seconds": 0.4749178886413574
+    },
+    {
+      "node": 1,
+      "at": 1793771139.007464,
+      "label": "node_admission",
+      "sql": null,
+      "result": null,
+      "seconds": 1.7180769443511963
+    },
+    {
+      "node": 1,
+      "at": 1793771140.7313302,
+      "label": "replica_move_prepare",
+      "sql": null,
+      "result": null,
+      "seconds": 2.2722036838531494
+    },
+    {
+      "node": 2,
+      "at": 1793771143.2234228,
+      "label": "node_admission",
+      "sql": null,
+      "result": null,
+      "seconds": 5.013325452804565
+    },
+    {
+      "node": 2,
+      "at": 1793771148.4553814,
+      "label": "replica_move_prepare",
+      "sql": null,
+      "result": null,
+      "seconds": 2.0766327381134033
+    },
+    {
+      "node": 3,
+      "at": 1793771150.77249,
+      "label": "node_admission",
+      "sql": null,
+      "result": null,
+      "seconds": 4.950470209121704
+    },
+    {
+      "node": 3,
+      "at": 1793771155.781219,
+      "label": "replica_move_prepare",
+      "sql": null,
+      "result": null,
+      "seconds": 1.677548885345459
+    },
+    {
+      "node": 47,
+      "at": 1793771157.4622734,
+      "label": "node_admission",
+      "sql": null,
+      "result": null,
+      "seconds": 1.7459156513214111
+    },
+    {
+      "node": 47,
+      "at": 1793771159.2183943,
+      "label": "replica_move_prepare",
+      "sql": null,
+      "result": null,
+      "seconds": 2.0189929008483887
+    },
+    {
+      "node": 49,
+      "at": 1793771161.2403145,
+      "label": "node_admission",
+      "sql": null,
+      "result": null,
+      "seconds": 2.5210325717926025
+    },
+    {
+      "node": 49,
+      "at": 1793771163.7685559,
+      "label": "replica_move_prepare",
+      "sql": null,
+      "result": null,
+      "seconds": 1.5010857582092285
+    },
+    {
+      "node": 51,
+      "at": 1793771165.4264433,
+      "label": "node_admission",
+      "sql": null,
+      "result": null,
+      "seconds": 2.029064893722534
+    },
+    {
+      "node": 51,
+      "at": 1793771167.4678016,
+      "label": "replica_move_prepare",
+      "sql": null,
+      "result": null,
+      "seconds": 1.2453360557556152
+    },
+    {
+      "node": 57,
+      "at": 1793771168.7677531,
+      "label": "node_admission",
+      "sql": null,
+      "result": null,
+      "seconds": 1.431440830230713
+    },
+    {
+      "node": 57,
+      "at": 1793771170.2080607,
+      "label": "replica_move_prepare",
+      "sql": null,
+      "result": null,
+      "seconds": 1.468458890914917
+    },
+    {
+      "node": 49,
+      "at": 1793771171.694849,
+      "label": null,
+      "sql": "SELECT current_setting('shardpg.test_replica_cleanup_fault')",
+      "result": [
+        [
+          "0"
+        ]
+      ],
+      "seconds": 0.5761511325836182
+    },
+    {
+      "node": 1,
+      "at": 1793771172.2722106,
+      "label": null,
+      "sql": "SELECT partdist.node_group_capacity()",
+      "result": [
+        [
+          {
+            "groups": 1,
+            "group_ids": [
+              0
+            ],
+            "max_groups": 256,
+            "free_groups": 255
+          }
+        ]
+      ],
+      "seconds": 1.709160327911377
+    },
+    {
+      "node": 2,
+      "at": 1793771173.990247,
+      "label": null,
+      "sql": "SELECT partdist.node_group_capacity()",
+      "result": [
+        [
+          {
+            "groups": 2,
+            "group_ids": [
+              0,
+              102010
+            ],
+            "max_groups": 256,
+            "free_groups": 254
+          }
+        ]
+      ],
+      "seconds": 1.2877047061920166
+    },
+    {
+      "node": 3,
+      "at": 1793771175.4252648,
+      "label": null,
+      "sql": "SELECT partdist.node_group_capacity()",
+      "result": [
+        [
+          {
+            "groups": 4,
+            "group_ids": [
+              0,
+              102011,
+              102012,
+              102013
+            ],
+            "max_groups": 256,
+            "free_groups": 252
+          }
+        ]
+      ],
+      "seconds": 1.2968096733093262
+    },
+    {
+      "node": 47,
+      "at": 1793771176.7355607,
+      "label": null,
+      "sql": "SELECT partdist.node_group_capacity()",
+      "result": [
+        [
+          {
+            "groups": 1,
+            "group_ids": [
+              0
+            ],
+            "max_groups": 256,
+            "free_groups": 255
+          }
+        ]
+      ],
+      "seconds": 1.1983349323272705
+    },
+    {
+      "node": 49,
+      "at": 1793771177.9776435,
+      "label": null,
+      "sql": "SELECT partdist.node_group_capacity()",
+      "result": [
+        [
+          {
+            "groups": 2,
+            "group_ids": [
+              0,
+              102012
+            ],
+            "max_groups": 192,
+            "free_groups": 190
+          }
+        ]
+      ],
+      "seconds": 1.5263311862945557
+    },
+    {
+      "node": 51,
+      "at": 1793771179.5293882,
+      "label": null,
+      "sql": "SELECT partdist.node_group_capacity()",
+      "result": [
+        [
+          {
+            "groups": 3,
+            "group_ids": [
+              0,
+              102012,
+              102013
+            ],
+            "max_groups": 256,
+            "free_groups": 253
+          }
+        ]
+      ],
+      "seconds": 1.1963965892791748
+    },
+    {
+      "node": 57,
+      "at": 1793771180.7287176,
+      "label": null,
+      "sql": "SELECT partdist.node_group_capacity()",
+      "result": [
+        [
+          {
+            "groups": 1,
+            "group_ids": [
+              0
+            ],
+            "max_groups": 256,
+            "free_groups": 255
+          }
+        ]
+      ],
+      "seconds": 1.4962127208709717
+    },
+    {
+      "node": 51,
+      "at": 1793771182.2521403,
+      "label": null,
+      "sql": "SELECT count(*) FROM partdist.raft_group",
+      "result": [
+        [
+          0
+        ]
+      ],
+      "seconds": 0.4860270023345947
+    },
+    {
+      "node": 51,
+      "at": 1793771182.7426782,
+      "label": null,
+      "sql": "SELECT partdist.node_admission_observation()",
+      "result": [
+        [
+          {
+            "user": "postgres",
+            "vacu": "on",
+            "fsync": "on",
+            "hooks": true,
+            "nodes": [
+              [
+                1,
+                1,
+                "127.0.0.1",
+                18733,
+                "primary",
+                true,
+                true,
+                true
+              ],
+              [
+                2,
+                2,
+                "127.0.0.1",
+                18734,
+                "primary",
+                true,
+                true,
+                true
+              ],
+              [
+                3,
+                0,
+                "127.0.0.1",
+                18732,
+                "primary",
+                true,
+                true,
+                true
+              ],
+              [
+                4,
+                3,
+                "127.0.0.1",
+                18749,
+                "primary",
+                true,
+                true,
+                true
+              ],
+              [
+                6,
+                5,
+                "127.0.0.1",
+                18751,
+                "primary",
+                true,
+                true,
+                true
+              ]
+            ],
+            "binary": {
+              "format": 1,
+              "postgres": 160014,
+              "block_size": 8192,
+              "long_bytes": 8,
+              "datum_bytes": 8,
+              "float_radix": 2,
+              "little_endian": true,
+              "maximum_alignment": 8,
+              "double_max_exponent": 1024,
+              "double_mantissa_bits": 53,
+              "relation_segment_blocks": 131072
+            },
+            "groups": 3,
+            "shards": [
+              [
+                102010,
+                "public",
+                "r23_recovery_probe",
+                "t",
+                "-2147483648",
+                "-1",
+                "h",
+                "s",
+                3,
+                "id"
+              ],
+              [
+                102011,
+                "public",
+                "r23_recovery_probe",
+                "t",
+                "0",
+                "2147483647",
+                "h",
+                "s",
+                3,
+                "id"
+              ],
+              [
+                102012,
+                "public",
+                "r29_witness_probe",
+                "t",
+                "-2147483648",
+                "-1",
+                "h",
+                "s",
+                4,
+                "id"
+              ],
+              [
+                102013,
+                "public",
+                "r29_witness_probe",
+                "t",
+                "0",
+                "2147483647",
+                "h",
+                "s",
+                4,
+                "id"
+              ]
+            ],
+            "node_id": "51",
+            "service": {
+              "ok": true,
+              "port": 18751,
+              "stage": "service_self_identity",
+              "reason": "ok",
+              "node_id": 51,
+              "uses_server_credentials": true
+            },
+            "database": "postgres",
+            "identity": {
+              "state": "active",
+              "genesis": [
+                {
+                  "node_id": 1,
+                  "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                  "system_identifier": "7703647012090128673"
+                },
+                {
+                  "node_id": 2,
+                  "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                  "system_identifier": "7703647070037064057"
+                },
+                {
+                  "node_id": 3,
+                  "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                  "system_identifier": "7703647113010010516"
+                }
+              ],
+              "node_id": 51,
+              "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "system_identifier": "7703775174982876909"
+            },
+            "prepared": 0,
+            "protocol": 1,
+            "versions": {
+              "citus": "13.1-1",
+              "pg_raft": "1.0",
+              "pg_partdist": "1.0"
+            },
+            "group_ids": [
+              0,
+              102012,
+              102013
+            ],
+            "superuser": true,
+            "max_groups": 256,
+            "coordinator": false,
+            "in_recovery": false,
+            "max_workers": 32,
+            "max_prepared": 100,
+            "raft_enabled": "on",
+            "vacu_pending": 0,
+            "apply_workers": 1,
+            "coordinator_id": "1",
+            "full_page_writes": "on"
+          }
+        ]
+      ],
+      "seconds": 2.835599899291992
+    }
+  ],
+  "installed": [
+    1,
+    2,
+    3,
+    47,
+    49,
+    51,
+    57
+  ],
+  "inventory": {},
+  "changes_before": [
+    [
+      102013,
+      "learner_add",
+      "72ba70df-7ab8-4a56-93ec-1a15096167f0"
+    ],
+    [
+      102013,
+      "learner_promote",
+      "bfc8e73c-4dcf-409c-af5c-0c5351836ea6"
+    ],
+    [
+      102013,
+      "member_remove",
+      "d3eebdf9-ffbf-4be4-95ec-2365dc2a9b76"
+    ]
+  ],
+  "source_hashes": {
+    "node_admission": "7cd78e88150e428a9498e42f7967bef813113c243005de4f551ede3a55a6447c",
+    "replica_move_prepare": "047bf4e92d875a9361c13a369c1587347e001c0986e072cbb42151d4ffe92dba"
+  },
+  "capacities": {
+    "1": {
+      "groups": 1,
+      "group_ids": [
+        0
+      ],
+      "max_groups": 256,
+      "free_groups": 255
+    },
+    "2": {
+      "groups": 2,
+      "group_ids": [
+        0,
+        102010
+      ],
+      "max_groups": 256,
+      "free_groups": 254
+    },
+    "3": {
+      "groups": 4,
+      "group_ids": [
+        0,
+        102011,
+        102012,
+        102013
+      ],
+      "max_groups": 256,
+      "free_groups": 252
+    },
+    "47": {
+      "groups": 1,
+      "group_ids": [
+        0
+      ],
+      "max_groups": 256,
+      "free_groups": 255
+    },
+    "49": {
+      "groups": 2,
+      "group_ids": [
+        0,
+        102012
+      ],
+      "max_groups": 192,
+      "free_groups": 190
+    },
+    "51": {
+      "groups": 3,
+      "group_ids": [
+        0,
+        102012,
+        102013
+      ],
+      "max_groups": 256,
+      "free_groups": 253
+    },
+    "57": {
+      "groups": 1,
+      "group_ids": [
+        0
+      ],
+      "max_groups": 256,
+      "free_groups": 255
+    }
+  },
+  "legacy_target_count": 0,
+  "target_observation": {
+    "user": "postgres",
+    "vacu": "on",
+    "fsync": "on",
+    "hooks": true,
+    "nodes": [
+      [
+        1,
+        1,
+        "127.0.0.1",
+        18733,
+        "primary",
+        true,
+        true,
+        true
+      ],
+      [
+        2,
+        2,
+        "127.0.0.1",
+        18734,
+        "primary",
+        true,
+        true,
+        true
+      ],
+      [
+        3,
+        0,
+        "127.0.0.1",
+        18732,
+        "primary",
+        true,
+        true,
+        true
+      ],
+      [
+        4,
+        3,
+        "127.0.0.1",
+        18749,
+        "primary",
+        true,
+        true,
+        true
+      ],
+      [
+        6,
+        5,
+        "127.0.0.1",
+        18751,
+        "primary",
+        true,
+        true,
+        true
+      ]
+    ],
+    "binary": {
+      "format": 1,
+      "postgres": 160014,
+      "block_size": 8192,
+      "long_bytes": 8,
+      "datum_bytes": 8,
+      "float_radix": 2,
+      "little_endian": true,
+      "maximum_alignment": 8,
+      "double_max_exponent": 1024,
+      "double_mantissa_bits": 53,
+      "relation_segment_blocks": 131072
+    },
+    "groups": 3,
+    "shards": [
+      [
+        102010,
+        "public",
+        "r23_recovery_probe",
+        "t",
+        "-2147483648",
+        "-1",
+        "h",
+        "s",
+        3,
+        "id"
+      ],
+      [
+        102011,
+        "public",
+        "r23_recovery_probe",
+        "t",
+        "0",
+        "2147483647",
+        "h",
+        "s",
+        3,
+        "id"
+      ],
+      [
+        102012,
+        "public",
+        "r29_witness_probe",
+        "t",
+        "-2147483648",
+        "-1",
+        "h",
+        "s",
+        4,
+        "id"
+      ],
+      [
+        102013,
+        "public",
+        "r29_witness_probe",
+        "t",
+        "0",
+        "2147483647",
+        "h",
+        "s",
+        4,
+        "id"
+      ]
+    ],
+    "node_id": "51",
+    "service": {
+      "ok": true,
+      "port": 18751,
+      "stage": "service_self_identity",
+      "reason": "ok",
+      "node_id": 51,
+      "uses_server_credentials": true
+    },
+    "database": "postgres",
+    "identity": {
+      "state": "active",
+      "genesis": [
+        {
+          "node_id": 1,
+          "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+          "system_identifier": "7703647012090128673"
+        },
+        {
+          "node_id": 2,
+          "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+          "system_identifier": "7703647070037064057"
+        },
+        {
+          "node_id": 3,
+          "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+          "system_identifier": "7703647113010010516"
+        }
+      ],
+      "node_id": 51,
+      "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "system_identifier": "7703775174982876909"
+    },
+    "prepared": 0,
+    "protocol": 1,
+    "versions": {
+      "citus": "13.1-1",
+      "pg_raft": "1.0",
+      "pg_partdist": "1.0"
+    },
+    "group_ids": [
+      0,
+      102012,
+      102013
+    ],
+    "superuser": true,
+    "max_groups": 256,
+    "coordinator": false,
+    "in_recovery": false,
+    "max_workers": 32,
+    "max_prepared": 100,
+    "raft_enabled": "on",
+    "vacu_pending": 0,
+    "apply_workers": 1,
+    "coordinator_id": "1",
+    "full_page_writes": "on"
+  },
+  "passed": true
+}

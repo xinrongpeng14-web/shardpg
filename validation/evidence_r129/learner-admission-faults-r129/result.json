@@ -1,0 +1,446 @@
+{
+  "scope": "Resume the real failed STAGING admission without replacing its baseline.\nInject ERROR after receipt/hardstate and backend exit after hardstate/ACTIVE.\nAll calls use the original invitation. Backend exits and simulated errors\nare not power-loss tests; post-restart physical acceptance follows separately.\n",
+  "invitation": "3cc21a22-0526-497b-83e7-1a530e7d4ef3",
+  "calls": [
+    {
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(102012)",
+      "args": [],
+      "at": 1793769249.238153,
+      "result": [
+        [
+          {
+            "state": "staging",
+            "status": "present",
+            "node_id": 51,
+            "group_id": 102012,
+            "sequence": 3,
+            "request_id": "3cc21a22-0526-497b-83e7-1a530e7d4ef3",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102013,
+            "local_incarnation": 1,
+            "system_identifier": "7703775174982876909",
+            "authorization_term": 87,
+            "authorization_index": 579,
+            "authorization_group_id": 102012
+          }
+        ]
+      ],
+      "seconds": 0.4414856433868408
+    },
+    {
+      "sql": "SELECT to_jsonb(i) FROM partdist.shard_identity i WHERE global_shard_id=102013",
+      "args": [],
+      "at": 1793769251.9465196,
+      "result": [
+        [
+          {
+            "local_oid": "18496",
+            "relfilenode": "18496",
+            "local_relname": "r29_witness_probe_102013",
+            "logical_relid": "18363",
+            "registered_at": "2026-11-04T00:06:00.240374+00:00",
+            "global_shard_id": 102013
+          }
+        ]
+      ],
+      "seconds": 0.2691190242767334
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_learner_admission_status(102012,3,%s::uuid)",
+      "args": [
+        "3cc21a22-0526-497b-83e7-1a530e7d4ef3"
+      ],
+      "at": 1793769253.5025816,
+      "result": [
+        [
+          {
+            "state": "admission_recorded",
+            "source": 3,
+            "group_id": 102012,
+            "local_voting_granted": false,
+            "source_cleanup_allowed": false
+          }
+        ]
+      ],
+      "seconds": 0.4473905563354492
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_learner_admission_status(102012,3,'11111111-1111-4111-8111-111111111111')",
+      "args": [],
+      "at": 1793769254.985938,
+      "error": {
+        "code": "22023",
+        "message": "pg_raft: learner admission belongs to another source or invitation",
+        "detail": null,
+        "hint": null,
+        "text": "pg_raft: learner admission belongs to another source or invitation\n"
+      },
+      "seconds": 0.2539186477661133
+    },
+    {
+      "sql": "SET pg_raft.test_learner_admission_fault=1",
+      "args": [],
+      "at": 1793769256.200413,
+      "result": null,
+      "seconds": 0.020846128463745117
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_admit_learner(102012,3,%s::uuid)",
+      "args": [
+        "3cc21a22-0526-497b-83e7-1a530e7d4ef3"
+      ],
+      "at": 1793769256.2228568,
+      "error": {
+        "code": "58030",
+        "message": "pg_raft: injected learner admission failure after durable receipt",
+        "detail": null,
+        "hint": null,
+        "text": "pg_raft: injected learner admission failure after durable receipt\n"
+      },
+      "seconds": 1.0221343040466309
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(102012)",
+      "args": [],
+      "at": 1793769258.676797,
+      "result": [
+        [
+          {
+            "state": "staging",
+            "status": "present",
+            "node_id": 51,
+            "group_id": 102012,
+            "sequence": 3,
+            "request_id": "3cc21a22-0526-497b-83e7-1a530e7d4ef3",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102013,
+            "local_incarnation": 1,
+            "system_identifier": "7703775174982876909",
+            "authorization_term": 87,
+            "authorization_index": 579,
+            "authorization_group_id": 102012
+          }
+        ]
+      ],
+      "seconds": 0.2719690799713135
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102012)",
+      "args": [],
+      "at": 1793769260.2138808,
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 0,
+            "present": false,
+            "group_id": 102012,
+            "local_scope_pin": false,
+            "slot_generation": 0,
+            "retirement_supported": false,
+            "local_transaction_pin": false
+          }
+        ]
+      ],
+      "seconds": 0.04054713249206543
+    },
+    {
+      "sql": "SET pg_raft.test_learner_admission_fault=2",
+      "args": [],
+      "at": 1793769261.5280437,
+      "result": null,
+      "seconds": 0.021852731704711914
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_admit_learner(102012,3,%s::uuid)",
+      "args": [
+        "3cc21a22-0526-497b-83e7-1a530e7d4ef3"
+      ],
+      "at": 1793769261.5705125,
+      "error": {
+        "code": "58030",
+        "message": "pg_raft: injected learner admission failure after durable hardstate",
+        "detail": null,
+        "hint": null,
+        "text": "pg_raft: injected learner admission failure after durable hardstate\n"
+      },
+      "seconds": 16.433430194854736
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(102012)",
+      "args": [],
+      "at": 1793769278.7578325,
+      "result": [
+        [
+          {
+            "state": "staging",
+            "status": "present",
+            "node_id": 51,
+            "group_id": 102012,
+            "sequence": 3,
+            "request_id": "3cc21a22-0526-497b-83e7-1a530e7d4ef3",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102013,
+            "local_incarnation": 1,
+            "system_identifier": "7703775174982876909",
+            "authorization_term": 87,
+            "authorization_index": 579,
+            "authorization_group_id": 102012
+          }
+        ]
+      ],
+      "seconds": 0.3086545467376709
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102012)",
+      "args": [],
+      "at": 1793769281.5324962,
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 0,
+            "present": false,
+            "group_id": 102012,
+            "local_scope_pin": false,
+            "slot_generation": 0,
+            "retirement_supported": false,
+            "local_transaction_pin": false
+          }
+        ]
+      ],
+      "seconds": 0.9726657867431641
+    },
+    {
+      "sql": "SET pg_raft.test_learner_admission_fault=4",
+      "args": [],
+      "at": 1793769284.4826443,
+      "result": null,
+      "seconds": 0.4657630920410156
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_admit_learner(102012,3,%s::uuid)",
+      "args": [
+        "3cc21a22-0526-497b-83e7-1a530e7d4ef3"
+      ],
+      "at": 1793769285.1686554,
+      "error": {
+        "code": null,
+        "message": null,
+        "detail": null,
+        "hint": null,
+        "text": "SSL connection has been closed unexpectedly\n"
+      },
+      "seconds": 16.784972190856934
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(102012)",
+      "args": [],
+      "at": 1793769302.75613,
+      "result": [
+        [
+          {
+            "state": "staging",
+            "status": "present",
+            "node_id": 51,
+            "group_id": 102012,
+            "sequence": 3,
+            "request_id": "3cc21a22-0526-497b-83e7-1a530e7d4ef3",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102013,
+            "local_incarnation": 1,
+            "system_identifier": "7703775174982876909",
+            "authorization_term": 87,
+            "authorization_index": 579,
+            "authorization_group_id": 102012
+          }
+        ]
+      ],
+      "seconds": 0.19291138648986816
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_lifetime_status(102012)",
+      "args": [],
+      "at": 1793769304.1793733,
+      "result": [
+        [
+          {
+            "closing": false,
+            "holders": 0,
+            "present": false,
+            "group_id": 102012,
+            "local_scope_pin": false,
+            "slot_generation": 0,
+            "retirement_supported": false,
+            "local_transaction_pin": false
+          }
+        ]
+      ],
+      "seconds": 0.01746678352355957
+    },
+    {
+      "sql": "SET pg_raft.test_learner_admission_fault=5",
+      "args": [],
+      "at": 1793769304.703471,
+      "result": null,
+      "seconds": 0.028052091598510742
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_admit_learner(102012,3,%s::uuid)",
+      "args": [
+        "3cc21a22-0526-497b-83e7-1a530e7d4ef3"
+      ],
+      "at": 1793769304.7361803,
+      "error": {
+        "code": null,
+        "message": null,
+        "detail": null,
+        "hint": null,
+        "text": "SSL connection has been closed unexpectedly\n"
+      },
+      "seconds": 14.00219988822937
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(102012)",
+      "args": [],
+      "at": 1793769320.0344527,
+      "result": [
+        [
+          {
+            "state": "active",
+            "status": "present",
+            "node_id": 51,
+            "group_id": 102012,
+            "sequence": 4,
+            "request_id": "55404c56-3190-18dc-47b3-9d05fa300b08",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102013,
+            "local_incarnation": 1,
+            "system_identifier": "7703775174982876909",
+            "authorization_term": 87,
+            "authorization_index": 579,
+            "authorization_group_id": 102012
+          }
+        ]
+      ],
+      "seconds": 0.16497063636779785
+    },
+    {
+      "sql": "SELECT partdist.prepare_learner_storage(102012,3,%s::uuid)",
+      "args": [
+        "3cc21a22-0526-497b-83e7-1a530e7d4ef3"
+      ],
+      "at": 1793769321.173512,
+      "error": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout",
+        "detail": null,
+        "hint": null,
+        "text": "canceling statement due to lock timeout\nCONTEXT:  PL/pgSQL function prepare_learner_storage(bigint,integer,uuid) line 25 at assignment\n"
+      },
+      "seconds": 2.515977382659912
+    }
+  ],
+  "original_identity": {
+    "state": "staging",
+    "status": "present",
+    "node_id": 51,
+    "group_id": 102012,
+    "sequence": 3,
+    "request_id": "3cc21a22-0526-497b-83e7-1a530e7d4ef3",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "group_generation": 102013,
+    "local_incarnation": 1,
+    "system_identifier": "7703775174982876909",
+    "authorization_term": 87,
+    "authorization_index": 579,
+    "authorization_group_id": 102012
+  },
+  "original_files": {
+    "pg_raft_durable_log.102012": "ba258190e01e2856dcac0a7bea269b5e94681d6c0d5b3a3dc4eb0a51267f49f0",
+    "pg_raft_learner_baseline.102012": "4fd58653b388ee110782de1ced50f4fa1f7d54d756a637cb46f6df36d6222789",
+    "pg_raft_learner_stage.102012": "1ffce983c335e22bd3d472f5c27fd43422111cdbf3395be57e7c8cae2754aa83"
+  },
+  "existing_shard_identity": [
+    [
+      {
+        "local_oid": "18496",
+        "relfilenode": "18496",
+        "local_relname": "r29_witness_probe_102013",
+        "logical_relid": "18363",
+        "registered_at": "2026-11-04T00:06:00.240374+00:00",
+        "global_shard_id": 102013
+      }
+    ]
+  ],
+  "receipt_status": {
+    "state": "admission_recorded",
+    "source": 3,
+    "group_id": 102012,
+    "local_voting_granted": false,
+    "source_cleanup_allowed": false
+  },
+  "states_after_fault": {
+    "1": {
+      "state": "staging",
+      "status": "present",
+      "node_id": 51,
+      "group_id": 102012,
+      "sequence": 3,
+      "request_id": "3cc21a22-0526-497b-83e7-1a530e7d4ef3",
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "group_generation": 102013,
+      "local_incarnation": 1,
+      "system_identifier": "7703775174982876909",
+      "authorization_term": 87,
+      "authorization_index": 579,
+      "authorization_group_id": 102012
+    },
+    "2": {
+      "state": "staging",
+      "status": "present",
+      "node_id": 51,
+      "group_id": 102012,
+      "sequence": 3,
+      "request_id": "3cc21a22-0526-497b-83e7-1a530e7d4ef3",
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "group_generation": 102013,
+      "local_incarnation": 1,
+      "system_identifier": "7703775174982876909",
+      "authorization_term": 87,
+      "authorization_index": 579,
+      "authorization_group_id": 102012
+    },
+    "4": {
+      "state": "staging",
+      "status": "present",
+      "node_id": 51,
+      "group_id": 102012,
+      "sequence": 3,
+      "request_id": "3cc21a22-0526-497b-83e7-1a530e7d4ef3",
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "group_generation": 102013,
+      "local_incarnation": 1,
+      "system_identifier": "7703775174982876909",
+      "authorization_term": 87,
+      "authorization_index": 579,
+      "authorization_group_id": 102012
+    },
+    "5": {
+      "state": "active",
+      "status": "present",
+      "node_id": 51,
+      "group_id": 102012,
+      "sequence": 4,
+      "request_id": "55404c56-3190-18dc-47b3-9d05fa300b08",
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "group_generation": 102013,
+      "local_incarnation": 1,
+      "system_identifier": "7703775174982876909",
+      "authorization_term": 87,
+      "authorization_index": 579,
+      "authorization_group_id": 102012
+    }
+  },
+  "error": "LockNotAvailable('canceling statement due to lock timeout\\nCONTEXT:  PL/pgSQL function prepare_learner_storage(bigint,integer,uuid) line 25 at assignment\\n')"
+}

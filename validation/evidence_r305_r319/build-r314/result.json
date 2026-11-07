@@ -1,0 +1,38 @@
+{
+  "scope": "Build serialized branch terminal repair in a separate private copy.\nThe running r305 libraries and original closure validation remain untouched.\nThis is a build result, not concurrent runtime acceptance.\n",
+  "steps": [
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-raft-src-r314-branch-lock",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 0.9781179307028651
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-partdist-src-r314-branch-lock",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 15.578194637782872
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [],
+    "pg-partdist-src": [
+      "src/dtx/dtx_coordinator.c",
+      "sql/repair_branch_terminal.sql",
+      "sql/pg_partdist--1.0.sql"
+    ]
+  },
+  "passed": true
+}

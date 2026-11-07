@@ -1,0 +1,1792 @@
+{
+  "scope": "Real data-group barrier retry after recovering the full-window failure; no new fault/power-loss claim.",
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_membership_status(102013)",
+      "at": 1793728520.7728097,
+      "result": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 3,
+            "config_term": 42,
+            "leader_node": 49,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 106,
+            "current_term": 50,
+            "last_applied": 300,
+            "last_log_index": 300,
+            "committed_voters": [
+              3,
+              49
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              49
+            ],
+            "journal_commit_index": 300,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 42,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 106
+          }
+        ]
+      ]
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_membership_status(102013)",
+      "at": 1793728521.8944154,
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 49,
+            "config_term": 42,
+            "leader_node": 49,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 106,
+            "current_term": 50,
+            "last_applied": 300,
+            "last_log_index": 300,
+            "committed_voters": [
+              3,
+              49
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              49
+            ],
+            "journal_commit_index": 300,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 42,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 106
+          }
+        ]
+      ]
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_propose(102013,'OP_NOOP','{}')",
+      "at": 1793728524.203691,
+      "result": [
+        [
+          300
+        ]
+      ]
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_propose(102013,'OP_NOOP','{}')",
+      "at": 1793728526.395635,
+      "result": [
+        [
+          300
+        ]
+      ]
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_group_propose(102013,'OP_NOOP','{}')",
+      "at": 1793728527.7736151,
+      "result": [
+        [
+          300
+        ]
+      ]
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_membership_status(102013)",
+      "at": 1793728528.965794,
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102013,
+            "learners": [],
+            "generation": 102014,
+            "local_node": 49,
+            "config_term": 42,
+            "leader_node": 49,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 106,
+            "current_term": 50,
+            "last_applied": 300,
+            "last_log_index": 300,
+            "committed_voters": [
+              3,
+              49
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              49
+            ],
+            "journal_commit_index": 300,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 42,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 106
+          }
+        ]
+      ]
+    },
+    {
+      "node": 49,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator')",
+      "at": 1793728530.678356,
+      "result": [
+        [
+          "on"
+        ]
+      ]
+    }
+  ],
+  "before": {
+    "3": {
+      "role": "follower",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102013,
+      "learners": [],
+      "generation": 102014,
+      "local_node": 3,
+      "config_term": 42,
+      "leader_node": 49,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 106,
+      "current_term": 50,
+      "last_applied": 300,
+      "last_log_index": 300,
+      "committed_voters": [
+        3,
+        49
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3,
+        49
+      ],
+      "journal_commit_index": 300,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 42,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 106
+    },
+    "49": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102013,
+      "learners": [],
+      "generation": 102014,
+      "local_node": 49,
+      "config_term": 42,
+      "leader_node": 49,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 106,
+      "current_term": 50,
+      "last_applied": 300,
+      "last_log_index": 300,
+      "committed_voters": [
+        3,
+        49
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3,
+        49
+      ],
+      "journal_commit_index": 300,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 42,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 106
+    }
+  },
+  "noops_before": [
+    [
+      1,
+      1
+    ],
+    [
+      2,
+      2
+    ],
+    [
+      3,
+      3
+    ],
+    [
+      4,
+      4
+    ],
+    [
+      5,
+      5
+    ],
+    [
+      8,
+      6
+    ],
+    [
+      11,
+      7
+    ],
+    [
+      13,
+      8
+    ],
+    [
+      15,
+      9
+    ],
+    [
+      17,
+      10
+    ],
+    [
+      19,
+      11
+    ],
+    [
+      21,
+      12
+    ],
+    [
+      31,
+      13
+    ],
+    [
+      42,
+      14
+    ],
+    [
+      44,
+      15
+    ],
+    [
+      46,
+      16
+    ],
+    [
+      49,
+      17
+    ],
+    [
+      51,
+      18
+    ],
+    [
+      53,
+      19
+    ],
+    [
+      55,
+      20
+    ],
+    [
+      57,
+      21
+    ],
+    [
+      59,
+      22
+    ],
+    [
+      61,
+      23
+    ],
+    [
+      63,
+      24
+    ],
+    [
+      65,
+      25
+    ],
+    [
+      67,
+      26
+    ],
+    [
+      69,
+      27
+    ],
+    [
+      71,
+      28
+    ],
+    [
+      75,
+      31
+    ],
+    [
+      77,
+      32
+    ],
+    [
+      78,
+      33
+    ],
+    [
+      81,
+      34
+    ],
+    [
+      83,
+      35
+    ],
+    [
+      85,
+      36
+    ],
+    [
+      87,
+      37
+    ],
+    [
+      90,
+      38
+    ],
+    [
+      92,
+      39
+    ],
+    [
+      94,
+      40
+    ],
+    [
+      96,
+      41
+    ],
+    [
+      98,
+      42
+    ],
+    [
+      107,
+      43
+    ],
+    [
+      110,
+      44
+    ],
+    [
+      112,
+      45
+    ],
+    [
+      114,
+      46
+    ],
+    [
+      156,
+      47
+    ],
+    [
+      157,
+      47
+    ],
+    [
+      158,
+      47
+    ],
+    [
+      159,
+      47
+    ],
+    [
+      160,
+      47
+    ],
+    [
+      161,
+      47
+    ],
+    [
+      162,
+      47
+    ],
+    [
+      163,
+      47
+    ],
+    [
+      164,
+      47
+    ],
+    [
+      165,
+      47
+    ],
+    [
+      166,
+      47
+    ],
+    [
+      167,
+      47
+    ],
+    [
+      168,
+      47
+    ],
+    [
+      169,
+      47
+    ],
+    [
+      170,
+      47
+    ],
+    [
+      171,
+      47
+    ],
+    [
+      172,
+      47
+    ],
+    [
+      173,
+      47
+    ],
+    [
+      174,
+      47
+    ],
+    [
+      175,
+      47
+    ],
+    [
+      176,
+      47
+    ],
+    [
+      177,
+      47
+    ],
+    [
+      178,
+      47
+    ],
+    [
+      179,
+      47
+    ],
+    [
+      180,
+      47
+    ],
+    [
+      181,
+      47
+    ],
+    [
+      182,
+      47
+    ],
+    [
+      183,
+      47
+    ],
+    [
+      184,
+      47
+    ],
+    [
+      185,
+      47
+    ],
+    [
+      186,
+      47
+    ],
+    [
+      187,
+      47
+    ],
+    [
+      188,
+      47
+    ],
+    [
+      189,
+      47
+    ],
+    [
+      190,
+      47
+    ],
+    [
+      191,
+      47
+    ],
+    [
+      192,
+      47
+    ],
+    [
+      193,
+      47
+    ],
+    [
+      194,
+      47
+    ],
+    [
+      195,
+      47
+    ],
+    [
+      196,
+      47
+    ],
+    [
+      197,
+      47
+    ],
+    [
+      198,
+      47
+    ],
+    [
+      199,
+      47
+    ],
+    [
+      200,
+      47
+    ],
+    [
+      201,
+      47
+    ],
+    [
+      202,
+      47
+    ],
+    [
+      203,
+      47
+    ],
+    [
+      204,
+      47
+    ],
+    [
+      205,
+      47
+    ],
+    [
+      206,
+      47
+    ],
+    [
+      207,
+      47
+    ],
+    [
+      208,
+      47
+    ],
+    [
+      209,
+      47
+    ],
+    [
+      210,
+      47
+    ],
+    [
+      211,
+      47
+    ],
+    [
+      212,
+      48
+    ],
+    [
+      213,
+      48
+    ],
+    [
+      214,
+      48
+    ],
+    [
+      215,
+      48
+    ],
+    [
+      216,
+      48
+    ],
+    [
+      217,
+      48
+    ],
+    [
+      218,
+      48
+    ],
+    [
+      219,
+      48
+    ],
+    [
+      220,
+      48
+    ],
+    [
+      221,
+      48
+    ],
+    [
+      222,
+      48
+    ],
+    [
+      223,
+      48
+    ],
+    [
+      224,
+      48
+    ],
+    [
+      225,
+      48
+    ],
+    [
+      226,
+      48
+    ],
+    [
+      227,
+      48
+    ],
+    [
+      228,
+      48
+    ],
+    [
+      229,
+      48
+    ],
+    [
+      230,
+      48
+    ],
+    [
+      231,
+      48
+    ],
+    [
+      232,
+      48
+    ],
+    [
+      233,
+      48
+    ],
+    [
+      234,
+      48
+    ],
+    [
+      235,
+      48
+    ],
+    [
+      236,
+      48
+    ],
+    [
+      237,
+      48
+    ],
+    [
+      238,
+      48
+    ],
+    [
+      239,
+      48
+    ],
+    [
+      240,
+      48
+    ],
+    [
+      241,
+      48
+    ],
+    [
+      242,
+      48
+    ],
+    [
+      243,
+      48
+    ],
+    [
+      244,
+      48
+    ],
+    [
+      245,
+      48
+    ],
+    [
+      246,
+      48
+    ],
+    [
+      247,
+      48
+    ],
+    [
+      248,
+      48
+    ],
+    [
+      249,
+      48
+    ],
+    [
+      250,
+      48
+    ],
+    [
+      251,
+      48
+    ],
+    [
+      252,
+      48
+    ],
+    [
+      253,
+      48
+    ],
+    [
+      254,
+      48
+    ],
+    [
+      255,
+      48
+    ],
+    [
+      256,
+      48
+    ],
+    [
+      257,
+      48
+    ],
+    [
+      258,
+      48
+    ],
+    [
+      259,
+      48
+    ],
+    [
+      260,
+      48
+    ],
+    [
+      261,
+      48
+    ],
+    [
+      262,
+      48
+    ],
+    [
+      263,
+      48
+    ],
+    [
+      264,
+      48
+    ],
+    [
+      265,
+      48
+    ],
+    [
+      266,
+      48
+    ],
+    [
+      267,
+      48
+    ],
+    [
+      268,
+      48
+    ],
+    [
+      269,
+      48
+    ],
+    [
+      270,
+      48
+    ],
+    [
+      271,
+      48
+    ],
+    [
+      272,
+      48
+    ],
+    [
+      273,
+      48
+    ],
+    [
+      274,
+      48
+    ],
+    [
+      275,
+      48
+    ],
+    [
+      276,
+      48
+    ],
+    [
+      277,
+      48
+    ],
+    [
+      278,
+      48
+    ],
+    [
+      279,
+      48
+    ],
+    [
+      280,
+      48
+    ],
+    [
+      281,
+      48
+    ],
+    [
+      282,
+      48
+    ],
+    [
+      283,
+      48
+    ],
+    [
+      284,
+      48
+    ],
+    [
+      285,
+      48
+    ],
+    [
+      286,
+      48
+    ],
+    [
+      287,
+      48
+    ],
+    [
+      288,
+      48
+    ],
+    [
+      289,
+      48
+    ],
+    [
+      290,
+      48
+    ],
+    [
+      291,
+      48
+    ],
+    [
+      292,
+      48
+    ],
+    [
+      293,
+      48
+    ],
+    [
+      294,
+      48
+    ],
+    [
+      295,
+      48
+    ],
+    [
+      296,
+      48
+    ],
+    [
+      297,
+      48
+    ],
+    [
+      298,
+      48
+    ],
+    [
+      299,
+      50
+    ]
+  ],
+  "replies": [
+    300,
+    300,
+    300
+  ],
+  "after": {
+    "role": "leader",
+    "phase": "stable",
+    "source": "durable_config_journal",
+    "group_id": 102013,
+    "learners": [],
+    "generation": 102014,
+    "local_node": 49,
+    "config_term": 42,
+    "leader_node": 49,
+    "local_voter": true,
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "config_index": 106,
+    "current_term": 50,
+    "last_applied": 300,
+    "last_log_index": 300,
+    "committed_voters": [
+      3,
+      49
+    ],
+    "effective_learners": [],
+    "committed_new_voters": [],
+    "effective_new_voters": [],
+    "effective_old_voters": [
+      3,
+      49
+    ],
+    "journal_commit_index": 300,
+    "target_progress_available": false,
+    "configuration_snapshot_kind": "retained_prefix_checkpoint",
+    "configuration_snapshot_term": 42,
+    "membership_change_supported": false,
+    "configuration_snapshot_index": 106
+  },
+  "noops_after": [
+    [
+      1,
+      1
+    ],
+    [
+      2,
+      2
+    ],
+    [
+      3,
+      3
+    ],
+    [
+      4,
+      4
+    ],
+    [
+      5,
+      5
+    ],
+    [
+      8,
+      6
+    ],
+    [
+      11,
+      7
+    ],
+    [
+      13,
+      8
+    ],
+    [
+      15,
+      9
+    ],
+    [
+      17,
+      10
+    ],
+    [
+      19,
+      11
+    ],
+    [
+      21,
+      12
+    ],
+    [
+      31,
+      13
+    ],
+    [
+      42,
+      14
+    ],
+    [
+      44,
+      15
+    ],
+    [
+      46,
+      16
+    ],
+    [
+      49,
+      17
+    ],
+    [
+      51,
+      18
+    ],
+    [
+      53,
+      19
+    ],
+    [
+      55,
+      20
+    ],
+    [
+      57,
+      21
+    ],
+    [
+      59,
+      22
+    ],
+    [
+      61,
+      23
+    ],
+    [
+      63,
+      24
+    ],
+    [
+      65,
+      25
+    ],
+    [
+      67,
+      26
+    ],
+    [
+      69,
+      27
+    ],
+    [
+      71,
+      28
+    ],
+    [
+      75,
+      31
+    ],
+    [
+      77,
+      32
+    ],
+    [
+      78,
+      33
+    ],
+    [
+      81,
+      34
+    ],
+    [
+      83,
+      35
+    ],
+    [
+      85,
+      36
+    ],
+    [
+      87,
+      37
+    ],
+    [
+      90,
+      38
+    ],
+    [
+      92,
+      39
+    ],
+    [
+      94,
+      40
+    ],
+    [
+      96,
+      41
+    ],
+    [
+      98,
+      42
+    ],
+    [
+      107,
+      43
+    ],
+    [
+      110,
+      44
+    ],
+    [
+      112,
+      45
+    ],
+    [
+      114,
+      46
+    ],
+    [
+      156,
+      47
+    ],
+    [
+      157,
+      47
+    ],
+    [
+      158,
+      47
+    ],
+    [
+      159,
+      47
+    ],
+    [
+      160,
+      47
+    ],
+    [
+      161,
+      47
+    ],
+    [
+      162,
+      47
+    ],
+    [
+      163,
+      47
+    ],
+    [
+      164,
+      47
+    ],
+    [
+      165,
+      47
+    ],
+    [
+      166,
+      47
+    ],
+    [
+      167,
+      47
+    ],
+    [
+      168,
+      47
+    ],
+    [
+      169,
+      47
+    ],
+    [
+      170,
+      47
+    ],
+    [
+      171,
+      47
+    ],
+    [
+      172,
+      47
+    ],
+    [
+      173,
+      47
+    ],
+    [
+      174,
+      47
+    ],
+    [
+      175,
+      47
+    ],
+    [
+      176,
+      47
+    ],
+    [
+      177,
+      47
+    ],
+    [
+      178,
+      47
+    ],
+    [
+      179,
+      47
+    ],
+    [
+      180,
+      47
+    ],
+    [
+      181,
+      47
+    ],
+    [
+      182,
+      47
+    ],
+    [
+      183,
+      47
+    ],
+    [
+      184,
+      47
+    ],
+    [
+      185,
+      47
+    ],
+    [
+      186,
+      47
+    ],
+    [
+      187,
+      47
+    ],
+    [
+      188,
+      47
+    ],
+    [
+      189,
+      47
+    ],
+    [
+      190,
+      47
+    ],
+    [
+      191,
+      47
+    ],
+    [
+      192,
+      47
+    ],
+    [
+      193,
+      47
+    ],
+    [
+      194,
+      47
+    ],
+    [
+      195,
+      47
+    ],
+    [
+      196,
+      47
+    ],
+    [
+      197,
+      47
+    ],
+    [
+      198,
+      47
+    ],
+    [
+      199,
+      47
+    ],
+    [
+      200,
+      47
+    ],
+    [
+      201,
+      47
+    ],
+    [
+      202,
+      47
+    ],
+    [
+      203,
+      47
+    ],
+    [
+      204,
+      47
+    ],
+    [
+      205,
+      47
+    ],
+    [
+      206,
+      47
+    ],
+    [
+      207,
+      47
+    ],
+    [
+      208,
+      47
+    ],
+    [
+      209,
+      47
+    ],
+    [
+      210,
+      47
+    ],
+    [
+      211,
+      47
+    ],
+    [
+      212,
+      48
+    ],
+    [
+      213,
+      48
+    ],
+    [
+      214,
+      48
+    ],
+    [
+      215,
+      48
+    ],
+    [
+      216,
+      48
+    ],
+    [
+      217,
+      48
+    ],
+    [
+      218,
+      48
+    ],
+    [
+      219,
+      48
+    ],
+    [
+      220,
+      48
+    ],
+    [
+      221,
+      48
+    ],
+    [
+      222,
+      48
+    ],
+    [
+      223,
+      48
+    ],
+    [
+      224,
+      48
+    ],
+    [
+      225,
+      48
+    ],
+    [
+      226,
+      48
+    ],
+    [
+      227,
+      48
+    ],
+    [
+      228,
+      48
+    ],
+    [
+      229,
+      48
+    ],
+    [
+      230,
+      48
+    ],
+    [
+      231,
+      48
+    ],
+    [
+      232,
+      48
+    ],
+    [
+      233,
+      48
+    ],
+    [
+      234,
+      48
+    ],
+    [
+      235,
+      48
+    ],
+    [
+      236,
+      48
+    ],
+    [
+      237,
+      48
+    ],
+    [
+      238,
+      48
+    ],
+    [
+      239,
+      48
+    ],
+    [
+      240,
+      48
+    ],
+    [
+      241,
+      48
+    ],
+    [
+      242,
+      48
+    ],
+    [
+      243,
+      48
+    ],
+    [
+      244,
+      48
+    ],
+    [
+      245,
+      48
+    ],
+    [
+      246,
+      48
+    ],
+    [
+      247,
+      48
+    ],
+    [
+      248,
+      48
+    ],
+    [
+      249,
+      48
+    ],
+    [
+      250,
+      48
+    ],
+    [
+      251,
+      48
+    ],
+    [
+      252,
+      48
+    ],
+    [
+      253,
+      48
+    ],
+    [
+      254,
+      48
+    ],
+    [
+      255,
+      48
+    ],
+    [
+      256,
+      48
+    ],
+    [
+      257,
+      48
+    ],
+    [
+      258,
+      48
+    ],
+    [
+      259,
+      48
+    ],
+    [
+      260,
+      48
+    ],
+    [
+      261,
+      48
+    ],
+    [
+      262,
+      48
+    ],
+    [
+      263,
+      48
+    ],
+    [
+      264,
+      48
+    ],
+    [
+      265,
+      48
+    ],
+    [
+      266,
+      48
+    ],
+    [
+      267,
+      48
+    ],
+    [
+      268,
+      48
+    ],
+    [
+      269,
+      48
+    ],
+    [
+      270,
+      48
+    ],
+    [
+      271,
+      48
+    ],
+    [
+      272,
+      48
+    ],
+    [
+      273,
+      48
+    ],
+    [
+      274,
+      48
+    ],
+    [
+      275,
+      48
+    ],
+    [
+      276,
+      48
+    ],
+    [
+      277,
+      48
+    ],
+    [
+      278,
+      48
+    ],
+    [
+      279,
+      48
+    ],
+    [
+      280,
+      48
+    ],
+    [
+      281,
+      48
+    ],
+    [
+      282,
+      48
+    ],
+    [
+      283,
+      48
+    ],
+    [
+      284,
+      48
+    ],
+    [
+      285,
+      48
+    ],
+    [
+      286,
+      48
+    ],
+    [
+      287,
+      48
+    ],
+    [
+      288,
+      48
+    ],
+    [
+      289,
+      48
+    ],
+    [
+      290,
+      48
+    ],
+    [
+      291,
+      48
+    ],
+    [
+      292,
+      48
+    ],
+    [
+      293,
+      48
+    ],
+    [
+      294,
+      48
+    ],
+    [
+      295,
+      48
+    ],
+    [
+      296,
+      48
+    ],
+    [
+      297,
+      48
+    ],
+    [
+      298,
+      48
+    ],
+    [
+      299,
+      50
+    ]
+  ],
+  "passed": true
+}

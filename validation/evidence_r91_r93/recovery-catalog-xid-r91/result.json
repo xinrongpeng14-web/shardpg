@@ -1,0 +1,250 @@
+{
+  "scope": "Live existing-identity verification with native XID and rolled-back catalog changes.\n\nOnly a no-op identity-row UPDATE is attempted and always rolled back. Initial\nbootstrap still rejects an explicit transaction before any durable mutation.\n",
+  "calls": [
+    {
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(102010)",
+      "result": [
+        [
+          {
+            "state": "active",
+            "status": "present",
+            "node_id": 2,
+            "group_id": 102010,
+            "sequence": 2,
+            "request_id": "8824dd16-4d54-2e0a-050b-633172610976",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102011,
+            "local_incarnation": 1,
+            "system_identifier": "7703647070037064057",
+            "authorization_term": 90,
+            "authorization_index": 93,
+            "authorization_group_id": 0
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT global_shard_id,local_oid,relfilenode,local_relname,logical_relid,xmin::text FROM partdist.shard_identity WHERE global_shard_id=102010",
+      "result": [
+        [
+          102010,
+          18038,
+          18038,
+          "r23_recovery_probe_102010",
+          18046,
+          "65494"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_membership_status(102010)",
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102010,
+            "learners": [],
+            "generation": 102011,
+            "local_node": 2,
+            "config_term": 0,
+            "leader_node": 2,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 0,
+            "current_term": 58,
+            "last_applied": 132,
+            "last_log_index": 132,
+            "committed_voters": [
+              2
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              2
+            ],
+            "journal_commit_index": 132,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 1,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 1
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT pg_current_xact_id()",
+      "result": [
+        [
+          "97942"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_local_primary_ready(102010,18038,partdist.pg_raft_group_committed_plsn(102010))",
+      "result": [
+        [
+          true
+        ]
+      ]
+    },
+    {
+      "sql": "UPDATE partdist.shard_identity SET relfilenode=relfilenode WHERE global_shard_id=102010",
+      "result": null
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_local_primary_ready(102010,18038,partdist.pg_raft_group_committed_plsn(102010))",
+      "error": {
+        "code": "25001",
+        "message": "pg_raft: replica identity depends on uncommitted catalog changes"
+      }
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_bootstrap_allocated(102010)",
+      "error": {
+        "code": "25001",
+        "message": "pg_raft: data bootstrap requires one standalone autocommit statement"
+      }
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(102010)",
+      "result": [
+        [
+          {
+            "state": "active",
+            "status": "present",
+            "node_id": 2,
+            "group_id": 102010,
+            "sequence": 2,
+            "request_id": "8824dd16-4d54-2e0a-050b-633172610976",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102011,
+            "local_incarnation": 1,
+            "system_identifier": "7703647070037064057",
+            "authorization_term": 90,
+            "authorization_index": 93,
+            "authorization_group_id": 0
+          }
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT global_shard_id,local_oid,relfilenode,local_relname,logical_relid,xmin::text FROM partdist.shard_identity WHERE global_shard_id=102010",
+      "result": [
+        [
+          102010,
+          18038,
+          18038,
+          "r23_recovery_probe_102010",
+          18046,
+          "65494"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT partdist.pg_raft_group_local_primary_ready(102010,18038,partdist.pg_raft_group_committed_plsn(102010))",
+      "result": [
+        [
+          true
+        ]
+      ]
+    }
+  ],
+  "identity_before": [
+    [
+      {
+        "state": "active",
+        "status": "present",
+        "node_id": 2,
+        "group_id": 102010,
+        "sequence": 2,
+        "request_id": "8824dd16-4d54-2e0a-050b-633172610976",
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "group_generation": 102011,
+        "local_incarnation": 1,
+        "system_identifier": "7703647070037064057",
+        "authorization_term": 90,
+        "authorization_index": 93,
+        "authorization_group_id": 0
+      }
+    ]
+  ],
+  "catalog_before": [
+    [
+      102010,
+      18038,
+      18038,
+      "r23_recovery_probe_102010",
+      18046,
+      "65494"
+    ]
+  ],
+  "membership": {
+    "role": "leader",
+    "phase": "stable",
+    "source": "durable_config_journal",
+    "group_id": 102010,
+    "learners": [],
+    "generation": 102011,
+    "local_node": 2,
+    "config_term": 0,
+    "leader_node": 2,
+    "local_voter": true,
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "config_index": 0,
+    "current_term": 58,
+    "last_applied": 132,
+    "last_log_index": 132,
+    "committed_voters": [
+      2
+    ],
+    "effective_learners": [],
+    "committed_new_voters": [],
+    "effective_new_voters": [],
+    "effective_old_voters": [
+      2
+    ],
+    "journal_commit_index": 132,
+    "target_progress_available": false,
+    "configuration_snapshot_kind": "retained_prefix_checkpoint",
+    "configuration_snapshot_term": 1,
+    "membership_change_supported": false,
+    "configuration_snapshot_index": 1
+  },
+  "existing_with_xid": true,
+  "own_catalog_rejected": true,
+  "bootstrap_guard_preserved": true,
+  "identity_after": [
+    [
+      {
+        "state": "active",
+        "status": "present",
+        "node_id": 2,
+        "group_id": 102010,
+        "sequence": 2,
+        "request_id": "8824dd16-4d54-2e0a-050b-633172610976",
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "group_generation": 102011,
+        "local_incarnation": 1,
+        "system_identifier": "7703647070037064057",
+        "authorization_term": 90,
+        "authorization_index": 93,
+        "authorization_group_id": 0
+      }
+    ]
+  ],
+  "catalog_after": [
+    [
+      102010,
+      18038,
+      18038,
+      "r23_recovery_probe_102010",
+      18046,
+      "65494"
+    ]
+  ],
+  "passed": true
+}

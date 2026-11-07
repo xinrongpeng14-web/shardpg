@@ -1,0 +1,98 @@
+{
+  "scope": "Actual extension with a synthetic PostgreSQL wire peer for response boundaries, plus read-only polling on the real node. Wire tests do NOT prove database commit durability.",
+  "cases": [
+    {
+      "case": "success",
+      "connections": 1,
+      "requests": 1,
+      "result": [
+        [
+          "1"
+        ]
+      ],
+      "seconds": 0.19790190644562244,
+      "passed": true
+    },
+    {
+      "case": "late_error",
+      "connections": 1,
+      "requests": 1,
+      "error": {
+        "code": "08006",
+        "message": "DTX control request failed",
+        "detail": "ERROR:  synthetic late commit failure\n"
+      },
+      "seconds": 0.2062439378350973,
+      "passed": true
+    },
+    {
+      "case": "open_transaction",
+      "connections": 1,
+      "requests": 1,
+      "error": {
+        "code": "08006",
+        "message": "DTX control request failed",
+        "detail": "The single independent transaction did not finish; outcome is unknown."
+      },
+      "seconds": 1.5325686875730753,
+      "passed": true
+    },
+    {
+      "case": "drop_reply",
+      "connections": 1,
+      "requests": 1,
+      "error": {
+        "code": "08006",
+        "message": "DTX control response connection failed; outcome is unknown",
+        "detail": null
+      },
+      "seconds": 0.2245330223813653,
+      "passed": true
+    },
+    {
+      "case": "cancel_wait",
+      "connections": 1,
+      "requests": 1,
+      "closed_after_cancel": true,
+      "error": {
+        "code": "57014",
+        "message": "canceling statement due to statement timeout",
+        "detail": null
+      },
+      "seconds": 1.5580697087571025,
+      "passed": true
+    },
+    {
+      "case": "real_scoped_poll",
+      "pids": [
+        [
+          1042032,
+          "SELECT partdist.dtx_votes(9223372036854775806)"
+        ],
+        [
+          1042032,
+          "SELECT partdist.dtx_votes(9223372036854775806)"
+        ],
+        [
+          1042032,
+          "SELECT partdist.dtx_votes(9223372036854775806)"
+        ],
+        [
+          1042032,
+          "SELECT partdist.dtx_votes(9223372036854775806)"
+        ],
+        [
+          1042032,
+          "SELECT partdist.dtx_votes(9223372036854775806)"
+        ]
+      ],
+      "result": [
+        [
+          "TIMEOUT"
+        ]
+      ],
+      "passed": true
+    }
+  ],
+  "passed": true
+}

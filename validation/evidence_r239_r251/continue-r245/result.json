@@ -1,0 +1,13 @@
+{
+  "scope": "Continue the same original read after scoped RPC recovery, only if real restart and response boundaries have passed.",
+  "steps": [
+    {
+      "command": [
+        "python3",
+        "/source/validation/resume_native_r244.py"
+      ],
+      "code": 1
+    }
+  ],
+  "error": "AssertionError('resume_native_r244')"
+}

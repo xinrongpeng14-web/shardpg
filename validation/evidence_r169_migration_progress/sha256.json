@@ -1,0 +1,63 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "Snapshot of ongoing real 51-to-47 migration, not acceptance completion. Original invitation retained. Learner independent Raft apply progressed 128 to 672 to 1183, physical PLSN 1052. Original CLI reached await_target_restart. Initial lock and replay-readiness errors retained. Existing voter physical readiness eventually passed, source leader transferred 3 to 51 through the product protocol. Target restart, membership promotion, cleanup and shrink remain pending. Read-only lock samples identify a normal heartbeat holding the transition advisory lock; no lock or metadata was changed.",
+  "redacted": [],
+  "files": {
+    "barrier-locks-r169/result.json": {
+      "sha256": "41bd6455ec494226da39f939e4cef256d468d948c378061269fe23065efba97c",
+      "bytes": 32293
+    },
+    "migration-observe-r168/progress-node51.log": {
+      "sha256": "8201a462e4538263548bf9712485e78028713baffb0695abfd0fd8efea0f251b",
+      "bytes": 126
+    },
+    "migration-observe-r168/progress-node47.log": {
+      "sha256": "29208b6c10d1b8de210034f232412e60cd539254089099deedcb83c700774d83",
+      "bytes": 1677
+    },
+    "migration-observe-r168/target-apply.json": {
+      "sha256": "e86a9ba3e9b54ed75ca4a1d2bee1c5a5f077a73f69a712bad2ed1f3cf250f7c5",
+      "bytes": 1024
+    },
+    "migration-observe-r168/result-followup.json": {
+      "sha256": "e836c95f32be8978c2e467cf239af1283072dce5160c40e21d7326b3e91897fa",
+      "bytes": 1451
+    },
+    "migration-observe-r168/active-snapshot.json": {
+      "sha256": "499ff945acbda54ed5b024cfc46c634d81ff9da229b2a4b276806dd9206b0272",
+      "bytes": 405
+    },
+    "migration-observe-r168/progress-node3.log": {
+      "sha256": "0a70929f1ef94a7bdab7486d607a324fb1ee53af51254ab107727a9f5ca112ea",
+      "bytes": 1762
+    },
+    "migration-observe-r168/result.json": {
+      "sha256": "ec8910b213936c6971aba678374001a33363255765325cd7b031a0bccdc15a5d",
+      "bytes": 2801
+    },
+    "migration-observe-r169/result.json": {
+      "sha256": "196dc90a8a232bdf0028dd09764b031b215c9ea12d93bde1c4d41bdcc634b5e9",
+      "bytes": 8478
+    },
+    "prepare-fault-replicas-r149/102012-prepare-3.log": {
+      "sha256": "b23e4e92fffbcc29483517aaccfb33a6ac28e1894885ff37db49cd5f39afbb81",
+      "bytes": 1593
+    },
+    "prepare-fault-replicas-r149/102012-prepare-4.log": {
+      "sha256": "20671b9e66092f36a9fb94e7c57d2ccfd7932bd7b66b4d0bfbbb0a8bca3345ea",
+      "bytes": 460
+    },
+    "prepare-fault-replicas-r149/102012-prepare-1.log": {
+      "sha256": "5a0b6f203baf2f40be0aed535eac07cc2dc160ea1c647b1297f821076ec6b706",
+      "bytes": 473
+    },
+    "prepare-fault-replicas-r149/102012-prepare-2.log": {
+      "sha256": "2db34278c40271b5148817fa1914392e19e9d183720bbc7e9545fdc02ad20ba8",
+      "bytes": 1593
+    },
+    "prepare-fault-replicas-r149/result.json": {
+      "sha256": "1c9b8f1841805332969ff8011cf718d68eefbae820b17585589d18d5af6d9b2c",
+      "bytes": 18210
+    }
+  }
+}

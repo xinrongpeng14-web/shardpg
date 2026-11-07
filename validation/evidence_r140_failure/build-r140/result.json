@@ -1,0 +1,50 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "routing-report-visitor",
+      "code": 0,
+      "seconds": 1.7864793706685305
+    },
+    {
+      "label": "test_node_identity_rdl.py",
+      "code": 0,
+      "seconds": 2.2495671529322863
+    },
+    {
+      "label": "test_node_identity_rdl_verifier.py",
+      "code": 0,
+      "seconds": 2.9527324298396707
+    },
+    {
+      "label": "test_control_request_confirmation.py",
+      "code": 0,
+      "seconds": 2.046161448583007
+    },
+    {
+      "label": "pg-raft-src-r140-delivery",
+      "code": 0,
+      "seconds": 41.14886116608977
+    },
+    {
+      "label": "pg-partdist-src-r140-delivery",
+      "code": 0,
+      "seconds": 0.06578699871897697
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_node_identity_rdl.c",
+      "src/raft_consensus.c",
+      "test/test_control_request_confirmation.py"
+    ],
+    "pg-partdist-src": [
+      "sql/decision_projection_replay.sql",
+      "sql/dtx_outcomes.sql",
+      "sql/node_removal.sql",
+      "sql/pg_partdist--1.0.sql",
+      "sql/first_shard_coordinator.sql"
+    ]
+  },
+  "passed": true
+}

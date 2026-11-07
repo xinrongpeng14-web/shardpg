@@ -1,0 +1,8 @@
+{
+  "pg_raft_durable_log.102012": "7a615e3137efd3603498a04abab6016cb6498b8a1ed461904620988958a0fb3a",
+  "pg_raft_hardstate.102012": "b64e4354e2ada5e4e958248e3e4521065cc9fa18e7df9bbe8ee76927b3807cd2",
+  "pg_raft_initial_baseline.102012": "322a12d9511476649bcc7dbe6600b7dcfa6c9a418425f28fd262cc5fb42711be",
+  "pg_raft_local_incarnation.history": "08110c23df304d3b688b6ca3f01dba6283242f2e92a2c09f3a022e0ef9ea4fe9",
+  "pg_raft_local_incarnation.witness": "70f8693989ef0379fe735b933ae77faf458b0415d4564a0968873a46eb8ad8f2",
+  "pg_raft_seen.102012": "2735fe9861aa3097dec806f2878b6ee98b95d355bb0c5ad66e7862c4302760dd"
+}

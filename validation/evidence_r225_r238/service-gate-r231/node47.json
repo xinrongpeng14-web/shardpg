@@ -1,0 +1,1847 @@
+{
+  "node": 47,
+  "observations": [
+    {
+      "at": 1793834309.7706244,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834312.7883859,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834315.7941234,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834318.8045409,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834321.812779,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834324.8187714,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834327.837184,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834330.9820158,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834333.9993749,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834337.0067322,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834340.0118153,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834343.032386,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834346.0476031,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834349.0557246,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834352.0638244,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834355.2366607,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834358.271781,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834361.304422,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834364.3088434,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834367.3128626,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834370.3201432,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834373.326833,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834376.9927208,
+      "connection_or_status": {
+        "code": "42883",
+        "message": "function partdist.pg_raft_group_service_ready(bigint) does not exist"
+      }
+    },
+    {
+      "at": 1793834381.9861913,
+      "connection_or_status": {
+        "code": "42883",
+        "message": "function partdist.pg_raft_group_service_ready(bigint) does not exist"
+      }
+    },
+    {
+      "at": 1793834389.8119504,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834397.0291727,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834404.0656552,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834409.8118474,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834416.0755916,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834422.2736783,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834428.5057206,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834434.3341725,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834441.0678456,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834449.2913609,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834457.9650517,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834465.067255,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834472.0864775,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834476.3224285,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          133,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834481.0563278,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          133,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834487.0777,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          133,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834493.0449145,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834499.8197362,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834514.5101335,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834522.0471394,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834527.298964,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834535.337491,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834540.9707625,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834545.0749207,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834548.810519,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834552.234284,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834556.5038207,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834560.3300304,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834564.7452397,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834569.7999756,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834573.50948,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834577.5098011,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834581.4780936,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834588.0184085,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834592.0581884,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834596.047863,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834600.3331463,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834604.3132365,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834609.0618885,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834613.2465134,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834618.98069,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834624.5691717,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834630.327847,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834634.0509892,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834639.5772014,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834644.0817132,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834648.294061,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834652.575112,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834658.540662,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834665.4816408,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834670.224632,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834674.0871286,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834680.8306708,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834689.332374,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834696.8725872,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834701.0007534,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834705.5255249,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834708.8646812,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834713.5597339,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834717.2394624,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834722.2429614,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834726.0481935,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834730.076991,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834734.5461547,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834738.2716568,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834744.9938633,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834750.4650726,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834754.5086603,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          134,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834759.4967358,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "leader",
+          135,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102013,
+        "term": 135,
+        "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 0",
+        "error": {
+          "code": "0A000",
+          "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 27054\uff09\u6267\u884c\u67e5\u8be2",
+          "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+        }
+      }
+    },
+    {
+      "at": 1793834763.4843402,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "leader",
+          135,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102013,
+        "term": 135,
+        "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 0",
+        "error": {
+          "code": "0A000",
+          "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 27054\uff09\u6267\u884c\u67e5\u8be2",
+          "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+        }
+      }
+    },
+    {
+      "at": 1793834767.3897142,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "leader",
+          135,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102013,
+        "term": 135,
+        "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 0",
+        "error": {
+          "code": "0A000",
+          "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 27054\uff09\u6267\u884c\u67e5\u8be2",
+          "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+        }
+      }
+    },
+    {
+      "at": 1793834771.2180495,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "leader",
+          135,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102013,
+        "term": 135,
+        "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 0",
+        "error": {
+          "code": "0A000",
+          "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 27054\uff09\u6267\u884c\u67e5\u8be2",
+          "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+        }
+      }
+    },
+    {
+      "at": 1793834775.7942164,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "leader",
+          135,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102013,
+        "term": 135,
+        "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 0",
+        "error": {
+          "code": "0A000",
+          "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 27054\uff09\u6267\u884c\u67e5\u8be2",
+          "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+        }
+      }
+    },
+    {
+      "at": 1793834780.0547018,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "leader",
+          135,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102013,
+        "term": 135,
+        "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 0",
+        "error": {
+          "code": "0A000",
+          "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 27054\uff09\u6267\u884c\u67e5\u8be2",
+          "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+        }
+      }
+    },
+    {
+      "at": 1793834786.4929445,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "leader",
+          135,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102013,
+        "term": 135,
+        "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 0",
+        "error": {
+          "code": "0A000",
+          "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 27054\uff09\u6267\u884c\u67e5\u8be2",
+          "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+        }
+      }
+    },
+    {
+      "at": 1793834790.8371675,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "leader",
+          135,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102013,
+        "term": 135,
+        "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 0",
+        "error": {
+          "code": "0A000",
+          "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 27054\uff09\u6267\u884c\u67e5\u8be2",
+          "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+        }
+      }
+    },
+    {
+      "at": 1793834794.5549507,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "leader",
+          135,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102013,
+        "term": 135,
+        "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 0",
+        "error": {
+          "code": "0A000",
+          "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 27054\uff09\u6267\u884c\u67e5\u8be2",
+          "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+        }
+      }
+    },
+    {
+      "at": 1793834800.467342,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "leader",
+          135,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102013,
+        "term": 135,
+        "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 0",
+        "error": {
+          "code": "0A000",
+          "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 27054\uff09\u6267\u884c\u67e5\u8be2",
+          "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+        }
+      }
+    },
+    {
+      "at": 1793834806.5620842,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "leader",
+          135,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102013,
+        "term": 135,
+        "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 0",
+        "error": {
+          "code": "0A000",
+          "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 27054\uff09\u6267\u884c\u67e5\u8be2",
+          "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+        }
+      }
+    },
+    {
+      "at": 1793834813.2573807,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "leader",
+          135,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102013,
+        "term": 135,
+        "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 0",
+        "error": {
+          "code": "0A000",
+          "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 27054\uff09\u6267\u884c\u67e5\u8be2",
+          "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+        }
+      }
+    },
+    {
+      "at": 1793834819.5750847,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "leader",
+          135,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102013,
+        "term": 135,
+        "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 0",
+        "error": {
+          "code": "0A000",
+          "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 27054\uff09\u6267\u884c\u67e5\u8be2",
+          "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+        }
+      }
+    },
+    {
+      "at": 1793834823.7896466,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "leader",
+          135,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102013,
+        "term": 135,
+        "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 0",
+        "error": {
+          "code": "0A000",
+          "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 27054\uff09\u6267\u884c\u67e5\u8be2",
+          "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+        }
+      }
+    },
+    {
+      "at": 1793834828.480015,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "leader",
+          135,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102013,
+        "term": 135,
+        "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 0",
+        "error": {
+          "code": "0A000",
+          "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 27054\uff09\u6267\u884c\u67e5\u8be2",
+          "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+        }
+      }
+    },
+    {
+      "at": 1793834832.2541893,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "leader",
+          135,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102013,
+        "term": 135,
+        "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 0",
+        "error": {
+          "code": "0A000",
+          "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 27054\uff09\u6267\u884c\u67e5\u8be2",
+          "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+        }
+      }
+    },
+    {
+      "at": 1793834836.5135047,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "leader",
+          135,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102013,
+        "term": 135,
+        "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 0",
+        "error": {
+          "code": "0A000",
+          "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 27054\uff09\u6267\u884c\u67e5\u8be2",
+          "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+        }
+      }
+    },
+    {
+      "at": 1793834842.975923,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "leader",
+          135,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102013,
+        "term": 135,
+        "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 0",
+        "error": {
+          "code": "0A000",
+          "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 27054\uff09\u6267\u884c\u67e5\u8be2",
+          "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+        }
+      }
+    },
+    {
+      "at": 1793834849.8248549,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "leader",
+          135,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102013,
+        "term": 135,
+        "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 0",
+        "error": {
+          "code": "0A000",
+          "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 27054\uff09\u6267\u884c\u67e5\u8be2",
+          "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+        }
+      }
+    },
+    {
+      "at": 1793834856.0728042,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "leader",
+          135,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102013,
+        "term": 135,
+        "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 0",
+        "error": {
+          "code": "0A000",
+          "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 27054\uff09\u6267\u884c\u67e5\u8be2",
+          "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+        }
+      }
+    },
+    {
+      "at": 1793834863.7290497,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "leader",
+          135,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102013,
+        "term": 135,
+        "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 0",
+        "error": {
+          "code": "0A000",
+          "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 27054\uff09\u6267\u884c\u67e5\u8be2",
+          "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+        }
+      }
+    },
+    {
+      "at": 1793834870.3197296,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "leader",
+          135,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102013,
+        "term": 135,
+        "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 0",
+        "error": {
+          "code": "0A000",
+          "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 27054\uff09\u6267\u884c\u67e5\u8be2",
+          "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+        }
+      }
+    },
+    {
+      "at": 1793834874.546638,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "leader",
+          135,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102013,
+        "term": 135,
+        "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 0",
+        "error": {
+          "code": "0A000",
+          "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 27054\uff09\u6267\u884c\u67e5\u8be2",
+          "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+        }
+      }
+    },
+    {
+      "at": 1793834880.7811172,
+      "state": [
+        [
+          102012,
+          "follower",
+          125,
+          false
+        ],
+        [
+          102013,
+          "leader",
+          135,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102013,
+        "term": 135,
+        "sql": "SELECT id FROM public.r29_witness_probe_102013 LIMIT 0",
+        "error": {
+          "code": "0A000",
+          "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 27054\uff09\u6267\u884c\u67e5\u8be2",
+          "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+        }
+      }
+    }
+  ]
+}

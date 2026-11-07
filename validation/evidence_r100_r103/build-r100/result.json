@@ -1,0 +1,26 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r100-verification-report",
+      "code": 0,
+      "seconds": 35.82106658350676
+    },
+    {
+      "label": "pg-partdist-src-r100-verification-report",
+      "code": 0,
+      "seconds": 0.1802794337272644
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c"
+    ],
+    "pg-partdist-src": [
+      "sql/replica_schema.sql",
+      "sql/onboarding_readiness.sql",
+      "sql/pg_partdist--1.0.sql"
+    ]
+  },
+  "passed": true
+}

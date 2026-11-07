@@ -1,0 +1,41 @@
+{
+  "scope": "Offline build and semantic configuration regression in the disposable fixture.",
+  "steps": [
+    {
+      "label": "test_handover_touch_lifetime",
+      "code": 0,
+      "seconds": 0.8660573707893491
+    },
+    {
+      "label": "test_control_apply_scheduling",
+      "code": 0,
+      "seconds": 0.39622049033641815
+    },
+    {
+      "label": "pg-raft-src-r165-apply-scheduling",
+      "code": 0,
+      "seconds": 66.80022206064314
+    },
+    {
+      "label": "pg-partdist-src-r165-apply-scheduling",
+      "code": 0,
+      "seconds": 3.446344352327287
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/topology_monitor.c",
+      "src/raft_consensus.c",
+      "include/pg_raft.h",
+      "test/test_control_apply_scheduling.py"
+    ],
+    "pg-partdist-src": [
+      "src/wal/partwal_sync.c",
+      "sql/dtx_outcomes.sql",
+      "sql/node_admission.sql",
+      "sql/pg_partdist--1.0.sql",
+      "test/test_handover_touch_lifetime.py"
+    ]
+  },
+  "passed": true
+}

@@ -1,0 +1,13 @@
+{
+  "steps": [
+    {
+      "label": "barrier_retry_live_r88",
+      "code": 0
+    },
+    {
+      "label": "original_replica_recovery_r88",
+      "code": -2
+    }
+  ],
+  "scope": "Wait for existing r88 upgrade result, then real barrier retries and original same-UUID recovery. No environment reinitialization."
+}

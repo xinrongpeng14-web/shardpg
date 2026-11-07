@@ -1,0 +1,318 @@
+{
+  "scope": "Read-only diagnosis while original transaction 114689 recovers; no retry of business writes.",
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT pid,backend_type,state,wait_event_type,wait_event,pg_blocking_pids(pid),clock_timestamp()-query_start,left(query,700) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active'",
+      "at": 1793820316.7714581,
+      "rows": [
+        [
+          972492,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "0:00:01.243649",
+          "SELECT partdist.pg_raft_heartbeat_multi(1, '0 370 800 370 800')"
+        ],
+        [
+          972615,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "0:00:00.017704",
+          "SELECT partdist.pg_raft_catchup()"
+        ]
+      ],
+      "seconds": 0.20553302764892578
+    },
+    {
+      "node": 3,
+      "sql": "SELECT to_jsonb(x) FROM pg_prepared_xacts x",
+      "at": 1793820316.9786212,
+      "rows": [
+        [
+          {
+            "gid": "shardpg_fc_114689_102012_1",
+            "owner": "postgres",
+            "database": "postgres",
+            "prepared": "2026-11-04T19:17:25.25407+00:00",
+            "transaction": "129128"
+          }
+        ]
+      ],
+      "seconds": 0.00931096076965332
+    },
+    {
+      "node": 3,
+      "sql": "SELECT to_jsonb(p) FROM partdist.dtx_coord_tx p WHERE dtxid=114689",
+      "at": 1793820316.9899163,
+      "rows": [
+        [
+          {
+            "dtxid": 114689,
+            "phase": "PREPARE",
+            "coord_gsid": 102012,
+            "created_at": "2026-11-04T19:17:02.556233+00:00"
+          }
+        ]
+      ],
+      "seconds": 0.009466171264648438
+    },
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_pending_list()",
+      "at": 1793820317.000078,
+      "error": {
+        "code": "42883",
+        "message": "function partdist.dtx_pending_list() does not exist"
+      },
+      "seconds": 0.015433549880981445
+    },
+    {
+      "node": 3,
+      "sql": "SELECT to_jsonb(p) FROM partdist.partition_map p WHERE partition_id IN (102012,102013)",
+      "at": 1793820317.0179007,
+      "rows": [
+        [
+          {
+            "version": 131,
+            "shard_mvcc": false,
+            "updated_at": "2026-11-04T19:10:12.015193+00:00",
+            "partition_id": "102013",
+            "primary_node": 51,
+            "primary_term": 116,
+            "secondary_nodes": [
+              3,
+              47
+            ],
+            "replica_generation": 102014,
+            "replica_config_term": 81,
+            "replica_config_index": 931,
+            "replica_primary_term": 112
+          }
+        ],
+        [
+          {
+            "version": 135,
+            "shard_mvcc": false,
+            "updated_at": "2026-11-04T19:23:21.20707+00:00",
+            "partition_id": "102012",
+            "primary_node": 51,
+            "primary_term": 115,
+            "secondary_nodes": [
+              3,
+              47
+            ],
+            "replica_generation": 102013,
+            "replica_config_term": 89,
+            "replica_config_index": 740,
+            "replica_primary_term": 110
+          }
+        ]
+      ],
+      "seconds": 0.010601520538330078
+    },
+    {
+      "node": 51,
+      "sql": "SELECT pid,backend_type,state,wait_event_type,wait_event,pg_blocking_pids(pid),clock_timestamp()-query_start,left(query,700) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active'",
+      "at": 1793820317.4756577,
+      "rows": [
+        [
+          972610,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "0:00:01.006930",
+          "SELECT partdist.pg_raft_catchup()"
+        ],
+        [
+          972618,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "0:00:00.031878",
+          "SELECT partdist.pg_raft_peer_hello_v2(decode($1,'hex'),$2::integer[],$3::integer,$4::integer,decode($5,'hex'),$6::text,decode($7,'hex'))"
+        ]
+      ],
+      "seconds": 0.03156900405883789
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(x) FROM pg_prepared_xacts x",
+      "at": 1793820317.5083535,
+      "rows": [],
+      "seconds": 0.02313685417175293
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(p) FROM partdist.dtx_coord_tx p WHERE dtxid=114689",
+      "at": 1793820317.532604,
+      "rows": [],
+      "seconds": 0.017554521560668945
+    },
+    {
+      "node": 51,
+      "sql": "SELECT * FROM partdist.dtx_pending_list()",
+      "at": 1793820317.552888,
+      "error": {
+        "code": "42883",
+        "message": "function partdist.dtx_pending_list() does not exist"
+      },
+      "seconds": 0.010053873062133789
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(p) FROM partdist.partition_map p WHERE partition_id IN (102012,102013)",
+      "at": 1793820317.7013457,
+      "rows": [
+        [
+          {
+            "version": 131,
+            "shard_mvcc": false,
+            "updated_at": "2026-11-04T19:10:26.747176+00:00",
+            "partition_id": "102013",
+            "primary_node": 51,
+            "primary_term": 116,
+            "secondary_nodes": [
+              3,
+              47
+            ],
+            "replica_generation": 102014,
+            "replica_config_term": 81,
+            "replica_config_index": 931,
+            "replica_primary_term": 112
+          }
+        ],
+        [
+          {
+            "version": 135,
+            "shard_mvcc": false,
+            "updated_at": "2026-11-04T19:23:23.979892+00:00",
+            "partition_id": "102012",
+            "primary_node": 51,
+            "primary_term": 115,
+            "secondary_nodes": [
+              3,
+              47
+            ],
+            "replica_generation": 102013,
+            "replica_config_term": 89,
+            "replica_config_index": 740,
+            "replica_primary_term": 110
+          }
+        ]
+      ],
+      "seconds": 0.031065940856933594
+    },
+    {
+      "node": 1,
+      "sql": "SELECT pid,backend_type,state,wait_event_type,wait_event,pg_blocking_pids(pid),clock_timestamp()-query_start,left(query,700) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active'",
+      "at": 1793820317.9574637,
+      "rows": [
+        [
+          935526,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "0:00:00.001839",
+          "SELECT partdist.pg_raft_apply_committed()"
+        ],
+        [
+          972587,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "0:00:06.730455",
+          "SELECT partdist.pg_raft_catchup()"
+        ]
+      ],
+      "seconds": 0.02523946762084961
+    },
+    {
+      "node": 1,
+      "sql": "SELECT to_jsonb(x) FROM pg_prepared_xacts x",
+      "at": 1793820317.9850686,
+      "rows": [],
+      "seconds": 0.018507003784179688
+    },
+    {
+      "node": 1,
+      "sql": "SELECT to_jsonb(p) FROM partdist.dtx_coord_tx p WHERE dtxid=114689",
+      "at": 1793820318.0049827,
+      "rows": [],
+      "seconds": 0.006960391998291016
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM partdist.dtx_pending_list()",
+      "at": 1793820318.0133536,
+      "error": {
+        "code": "42883",
+        "message": "function partdist.dtx_pending_list() does not exist"
+      },
+      "seconds": 0.0005931854248046875
+    },
+    {
+      "node": 1,
+      "sql": "SELECT to_jsonb(p) FROM partdist.partition_map p WHERE partition_id IN (102012,102013)",
+      "at": 1793820318.0151718,
+      "rows": [
+        [
+          {
+            "version": 131,
+            "shard_mvcc": false,
+            "updated_at": "2026-11-04T19:10:08.040358+00:00",
+            "partition_id": "102013",
+            "primary_node": 51,
+            "primary_term": 116,
+            "secondary_nodes": [
+              3,
+              47
+            ],
+            "replica_generation": 102014,
+            "replica_config_term": 81,
+            "replica_config_index": 931,
+            "replica_primary_term": 112
+          }
+        ],
+        [
+          {
+            "version": 135,
+            "shard_mvcc": false,
+            "updated_at": "2026-11-04T19:23:19.717665+00:00",
+            "partition_id": "102012",
+            "primary_node": 51,
+            "primary_term": 115,
+            "secondary_nodes": [
+              3,
+              47
+            ],
+            "replica_generation": 102013,
+            "replica_config_term": 89,
+            "replica_config_index": 740,
+            "replica_primary_term": 110
+          }
+        ]
+      ],
+      "seconds": 0.0014472007751464844
+    }
+  ],
+  "files": {
+    "node3/pg_parwal/26300/diverged": null,
+    "node3/pg_parwal/26233/diverged": null,
+    "node51/pg_parwal/18689/diverged": null,
+    "node51/pg_parwal/18496/diverged": null
+  }
+}

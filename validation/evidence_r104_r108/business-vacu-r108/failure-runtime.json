@@ -1,0 +1,89 @@
+{
+  "1": {
+    "active": [
+      [
+        560617,
+        "",
+        null,
+        null,
+        "SELECT partdist.pg_raft_apply_committed()",
+        "0:00:00.276665"
+      ],
+      [
+        565282,
+        "",
+        null,
+        null,
+        "SELECT partdist.pg_raft_catchup()",
+        "0:00:06.735702"
+      ]
+    ],
+    "prepared": []
+  },
+  "3": {
+    "active": [
+      [
+        563851,
+        "pg_raft_rpc",
+        null,
+        null,
+        "SELECT partdist.pg_raft_heartbeat_multi(1, '0 325 547 325 547')",
+        "0:00:00.833687"
+      ],
+      [
+        565285,
+        "shardpg_dtx_internal",
+        null,
+        null,
+        "SELECT partdist.dtx_refresh(102012)",
+        "0:00:06.138266"
+      ],
+      [
+        565289,
+        "pg_raft_rpc",
+        null,
+        null,
+        "SELECT partdist.pg_raft_heartbeat_multi(49, '102013 69 578 69 578')",
+        "0:00:00.825949"
+      ]
+    ],
+    "prepared": []
+  },
+  "49": {
+    "active": [
+      [
+        565317,
+        "pg_partdist_reprovision",
+        "LWLock",
+        "pg_raft_durable_log",
+        "SELECT partdist.reprovision_demoted(102013, 3)",
+        "0:00:01.364031"
+      ],
+      [
+        565314,
+        "pg_raft_rpc",
+        null,
+        null,
+        "SELECT (partdist.pg_raft_membership_status(0)->>'last_log_index')::bigint",
+        "0:00:00.885642"
+      ],
+      [
+        563479,
+        "pg_raft_rpc",
+        "LWLock",
+        "pg_raft_durable_log",
+        "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 65 307 65 307')",
+        "0:00:00.183806"
+      ],
+      [
+        565322,
+        "shardpg_dtx_internal",
+        null,
+        null,
+        "SELECT partdist.dtx_refresh(102013)",
+        "0:00:00.373105"
+      ]
+    ],
+    "prepared": []
+  }
+}

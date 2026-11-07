@@ -1,0 +1,19 @@
+{
+  "prior_attempt": {
+    "scope": "install projection code; no data repair, no change of voter sets",
+    "nodes": {
+      "1": "installed"
+    }
+  },
+  "scope": "install projection code; no data repair, no change of voter sets",
+  "nodes": {
+    "1": "installed",
+    "2": "installed",
+    "3": "installed",
+    "47": "installed",
+    "49": "installed",
+    "51": "installed",
+    "57": "installed"
+  },
+  "passed": true
+}

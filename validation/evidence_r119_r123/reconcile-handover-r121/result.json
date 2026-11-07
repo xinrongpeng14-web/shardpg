@@ -1,0 +1,109 @@
+{
+  "scope": "Actual proof-bearing recovery of the r119 promotion warning; no manual marker deletion or metadata edits. Preserve original evidence and all business rows.",
+  "calls": [
+    {
+      "node": 51,
+      "sql": "SELECT partdist.finish_handover_reconciliation(18496,%s,%s::jsonb)",
+      "args": [
+        "2026-11-04 01:34:50.471542+00|\u590d\u5236\u6302\u94a9\u5931\u8d25\uff1a\u672c\u4e8b\u52a1\u5df2\u4e2d\u6b62\uff0c\u4f46 leader \u4fa7\u7684\u7269\u7406\u622a\u65ad\u4e0d\u968f\u56de\u6eda\u64a4\u9500\uff0c\u526f\u672c\u53ef\u80fd\u5df2\u5206\u53c9\uff08\u00a713 \u7ea6\u675f 13\uff09",
+        "{}"
+      ],
+      "at": 1793758013.402175,
+      "error": {
+        "code": "55000",
+        "message": "handover warning reconciliation requires a live verified Raft boundary",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 1.5671064853668213
+    },
+    {
+      "node": 51,
+      "sql": "BEGIN; SELECT partdist.pg_raft_group_reconcile_handover_warning(102013)",
+      "args": [],
+      "at": 1793758014.970023,
+      "error": {
+        "code": "25001",
+        "message": "replica warning reconciliation requires durable standalone superuser autocommit",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.7676107883453369
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning(102013)",
+      "args": [],
+      "at": 1793758015.7383347,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: local leader recovery is incomplete",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 29.409939765930176
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning(102013)",
+      "args": [],
+      "at": 1793758050.234538,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: local recovery requires an applied stable committed prefix",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.7333297729492188
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning(102013)",
+      "args": [],
+      "at": 1793758056.1462014,
+      "error": {
+        "code": "55000",
+        "message": "voter 3 physical pages, transaction outcomes or recovery boundary differ; warning retained",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 86.86755013465881
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning(102013)",
+      "args": [],
+      "at": 1793758148.1868706,
+      "error": {
+        "code": "55000",
+        "message": "voter 3 physical pages, transaction outcomes or recovery boundary differ; warning retained",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 84.21595764160156
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning(102013)",
+      "args": [],
+      "at": 1793758237.4184494,
+      "error": {
+        "code": "55000",
+        "message": "voter 3 physical pages, transaction outcomes or recovery boundary differ; warning retained",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 128.57726192474365
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_reconcile_handover_warning(102013)",
+      "args": [],
+      "at": 1793758371.0050879,
+      "seconds": 82.65697288513184
+    }
+  ],
+  "warning_before": "2026-11-04 01:34:50.471542+00|\u590d\u5236\u6302\u94a9\u5931\u8d25\uff1a\u672c\u4e8b\u52a1\u5df2\u4e2d\u6b62\uff0c\u4f46 leader \u4fa7\u7684\u7269\u7406\u622a\u65ad\u4e0d\u968f\u56de\u6eda\u64a4\u9500\uff0c\u526f\u672c\u53ef\u80fd\u5df2\u5206\u53c9\uff08\u00a713 \u7ea6\u675f 13\uff09\n",
+  "warning_sha256": "2429859acf932b0d5f3f73ebf0203392ca1668881b335b0d9da4975323f14d8b",
+  "error": "KeyboardInterrupt()"
+}

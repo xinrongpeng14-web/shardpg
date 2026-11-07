@@ -1,0 +1,82 @@
+{
+  "scope": "Offline private build for original native PREPARE recovery; no existing environment writes.",
+  "steps": [
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_native_prepared_identity.py"
+      ],
+      "code": 0,
+      "seconds": 0.36845774110406637
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_pending_verdict_dispatch.py"
+      ],
+      "code": 0,
+      "seconds": 0.21980417054146528
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_replayed_verdict.py"
+      ],
+      "code": 0,
+      "seconds": 0.21677998919039965
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_pending_branch_journal.py"
+      ],
+      "code": 0,
+      "seconds": 0.31814367044717073
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-raft-src/test/test_replica_verification_barrier.py"
+      ],
+      "code": 0,
+      "seconds": 0.23036479577422142
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-raft-src-r180-native-identity",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 0.18185319751501083
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-partdist-src-r180-native-identity",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 10.269431814551353
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [],
+    "pg-partdist-src": [
+      "src/shard_xid.c",
+      "src/raft_boundary.c",
+      "src/dtx_pending.c",
+      "sql/pg_partdist--1.0.sql",
+      "sql/replayed_verdict.sql",
+      "test/test_pending_verdict_dispatch.py",
+      "test/test_native_prepared_identity.py"
+    ]
+  },
+  "passed": true
+}

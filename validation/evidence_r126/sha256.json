@@ -1,0 +1,51 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "r126 metadata receipt atomicity and actual replica switch; Citus catalog visibility fixture failure preserved with separate continuation",
+  "redacted": [],
+  "files": {
+    "install-move-retry-r126/result.json": {
+      "sha256": "5d75f629d3d6bd93814f14827922164a48710f4906dc957cbcacbbdc2d74436c",
+      "bytes": 32045
+    },
+    "metadata-activation-r126/result.json": {
+      "sha256": "c7ffec8272f458c72bde506d08012667c6c141422abfc0015d8ecb7990c6a845",
+      "bytes": 5248
+    },
+    "switch-business-migration-r126/failure-node3.log": {
+      "sha256": "c6ecde2896a6fcb6abd65cd1b0f52461c0deb0829b6842b60aa106e5751fd17a",
+      "bytes": 180000
+    },
+    "switch-business-migration-r126/failure-node51.log": {
+      "sha256": "5c43173e23865d5490a8ff5c6f9b0f210df3b56e53c145bdf96daa981de770cd",
+      "bytes": 180000
+    },
+    "switch-business-migration-r126/cli-switch-1.log": {
+      "sha256": "4da011ba5eef02697e39edd729d5f726285bb6bc171c4ec7e4b65314306bd420",
+      "bytes": 316
+    },
+    "switch-business-migration-r126/failure-node1.log": {
+      "sha256": "0b18718e63a4bb07fccf3e1a127b6f8243f34c6490af7b75aaa78520ff505990",
+      "bytes": 180000
+    },
+    "switch-business-migration-r126/observation-1793764427.json": {
+      "sha256": "8665df78cc3b6086a538f5b8f76f47c0d4af28ba92a3074a3cbda9fdd4a63912",
+      "bytes": 994
+    },
+    "switch-business-migration-r126/failure-node49.log": {
+      "sha256": "66783e70d823fe896b78d8b60627bbe9caaae44b151c163d538a63968bdbfc30",
+      "bytes": 180000
+    },
+    "switch-business-migration-r126/observation-1793763909.json": {
+      "sha256": "1130427bb3834b9e53af2c9b7a5a3e535d212a07e783d45c836fc517566a47cb",
+      "bytes": 1451
+    },
+    "switch-business-migration-r126/result.json": {
+      "sha256": "27117d7f443a321734f9cbe40caed897e5618d4000bfc920288ed55960fa64f2",
+      "bytes": 11990
+    },
+    "switch-business-migration-r126-resume/result.json": {
+      "sha256": "fd6294fb891e2d5a3cc4497916dca3d5e30cab037f9168a2f92c1fd7818f9a9f",
+      "bytes": 13827
+    }
+  }
+}

@@ -1,0 +1,134 @@
+{
+  "1": [
+    [
+      478453,
+      "",
+      "client backend",
+      "active",
+      null,
+      null,
+      "SELECT partdist.pg_raft_apply_committed()"
+    ],
+    [
+      480133,
+      "",
+      "client backend",
+      "active",
+      null,
+      null,
+      "SELECT partdist.pg_raft_catchup()"
+    ]
+  ],
+  "3": [
+    [
+      478950,
+      "pg_raft_rpc",
+      "client backend",
+      "active",
+      "LWLock",
+      "pg_raft_durable_log",
+      "SELECT partdist.pg_raft_rpc('PV 301 2 434 297 0')"
+    ],
+    [
+      478979,
+      "",
+      "client backend",
+      "active",
+      "LWLock",
+      "pg_raft_durable_log",
+      "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT NULL"
+    ],
+    [
+      480162,
+      "shardpg_dtx_internal",
+      "client backend",
+      "active",
+      null,
+      null,
+      "SELECT partdist.dtx_refresh(102012)"
+    ],
+    [
+      480164,
+      "pg_raft_rpc",
+      "client backend",
+      "active",
+      "LWLock",
+      "pg_raft_durable_log",
+      "SELECT (partdist.pg_raft_membership_status(0)->>'last_log_index')::bigint"
+    ],
+    [
+      480165,
+      "",
+      "client backend",
+      "active",
+      null,
+      null,
+      "SELECT partdist.pg_raft_catchup()"
+    ],
+    [
+      480170,
+      "pg_partdist_reprovision",
+      "client backend",
+      "active",
+      "LWLock",
+      "pg_raft_durable_log",
+      "SELECT partdist.reprovision_demoted(102012, 0)"
+    ],
+    [
+      480177,
+      "pg_raft_rpc",
+      "client backend",
+      "active",
+      "LWLock",
+      "pg_raft_durable_log",
+      "SELECT partdist.pg_raft_peer_hello_v2(decode($1,'hex'),$2::integer[],$3::integer,$4::integer,decode($5,'hex'),$6::text,decode($7,'hex'))"
+    ]
+  ],
+  "49": [
+    [
+      478441,
+      "",
+      "client backend",
+      "active",
+      null,
+      null,
+      "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT NULL"
+    ],
+    [
+      478459,
+      "",
+      "client backend",
+      "active",
+      "LWLock",
+      "pg_raft_durable_log",
+      "SELECT partdist.pg_raft_restore_local_replicas()"
+    ],
+    [
+      478970,
+      "pg_raft_rpc",
+      "client backend",
+      "active",
+      null,
+      null,
+      "SELECT partdist.pg_raft_rpc('PV 301 2 434 297 0')"
+    ],
+    [
+      480166,
+      "pg_raft_rpc",
+      "client backend",
+      "active",
+      null,
+      null,
+      "SELECT partdist.pg_raft_heartbeat_multi(3, '102012 43 245 43 245')"
+    ],
+    [
+      480182,
+      "pg_partdist_reprovision",
+      "client backend",
+      "active",
+      null,
+      null,
+      "SELECT partdist.reprovision_demoted(102013, 3)"
+    ]
+  ]
+}

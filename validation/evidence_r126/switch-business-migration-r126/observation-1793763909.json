@@ -1,0 +1,67 @@
+{
+  "at": 1793763909.968971,
+  "observations": {
+    "1": {
+      "activity": [
+        [
+          672965,
+          "shardpgctl",
+          "active",
+          "Extension",
+          "Extension",
+          184,
+          "SELECT * FROM shardpg.switch_replica_move(E'move:4:0:49:51');"
+        ],
+        [
+          673670,
+          "citus_run_command gpid=30000672965",
+          "active",
+          "Extension",
+          "Extension",
+          66,
+          "SELECT detail FROM shardpg.sync_replica_route(102013)"
+        ]
+      ]
+    },
+    "3": {
+      "activity": []
+    },
+    "51": {
+      "activity": [
+        [
+          673967,
+          "citus_run_command gpid=30000672965",
+          "active",
+          null,
+          null,
+          18,
+          "SELECT partdist.replica_route_evidence(102013)::text"
+        ]
+      ]
+    }
+  },
+  "operation": [
+    [
+      {
+        "outcome": "confirmed",
+        "attempts": 17,
+        "evidence": {
+          "shards": [
+            102013
+          ]
+        },
+        "shard_ids": [
+          102013
+        ],
+        "created_at": "2026-11-04T00:04:21.680807+00:00",
+        "updated_at": "2026-11-04T03:19:50.706909+00:00",
+        "source_node": 49,
+        "target_node": 51,
+        "operation_key": "move:4:0:49:51",
+        "operation_kind": "move_replica",
+        "attempted_stage": "membership_committed",
+        "confirmed_stage": "membership_committed"
+      }
+    ]
+  ]
+}

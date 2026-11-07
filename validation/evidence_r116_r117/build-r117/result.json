@@ -1,0 +1,46 @@
+{
+  "scope": "Offline incremental build in the one disposable container; no host install.",
+  "steps": [
+    {
+      "label": "pg-raft-src-r117-recovery",
+      "code": 0,
+      "seconds": 19.01854493934661
+    },
+    {
+      "label": "pg-partdist-src-r117-recovery",
+      "code": 0,
+      "seconds": 8.699268301948905
+    },
+    {
+      "label": "test_retired_storage_io",
+      "code": 0,
+      "seconds": 0.49934450909495354
+    },
+    {
+      "label": "test_clog_baseline_batch",
+      "code": 0,
+      "seconds": 0.35006975941359997
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c",
+      "sql/data_replica_retirement.sql"
+    ],
+    "pg-partdist-src": [
+      "Makefile",
+      "src/pg_partdist.c",
+      "src/shard_clog.c",
+      "src/replay/replay_worker.c",
+      "src/replay/replay_schema.c",
+      "src/dtx/dtx_coordinator.c",
+      "sql/replica_move_cleanup.sql",
+      "sql/pg_partdist--1.0.sql",
+      "include/shard_replay.h",
+      "include/replay_schema.h",
+      "test/test_clog_baseline_batch.py",
+      "test/test_retired_storage_io.py"
+    ]
+  },
+  "passed": true
+}

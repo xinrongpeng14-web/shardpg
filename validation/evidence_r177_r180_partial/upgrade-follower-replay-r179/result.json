@@ -1,0 +1,48 @@
+{
+  "scope": "Connect native follower recovery to ordinary lazy replay at its verified committed marker.\nC runtime stays r177. The later normal sender identity/subtransaction C changes\nare NOT installed by this SQL-only update. No transaction or routing rows edited.\n",
+  "runtime_c": "r177",
+  "nodes": [
+    {
+      "node": 51,
+      "at": 1793822732.2661378,
+      "before_sha256": "83cc55221629641253b0ec228927016bc2affd9313948a89ff5c22e50a8baa36",
+      "after_sha256": "99734fdeb57d2e4d6a46d0ff124e0acff3235e4b4be9cdd0acd506d79305a642",
+      "installed": true,
+      "seconds": 0.2881653308868408
+    },
+    {
+      "node": 3,
+      "at": 1793822733.2968256,
+      "before_sha256": "83cc55221629641253b0ec228927016bc2affd9313948a89ff5c22e50a8baa36",
+      "after_sha256": "99734fdeb57d2e4d6a46d0ff124e0acff3235e4b4be9cdd0acd506d79305a642",
+      "installed": true,
+      "seconds": 0.9743452072143555
+    },
+    {
+      "node": 47,
+      "at": 1793822735.5784583,
+      "before_sha256": "83cc55221629641253b0ec228927016bc2affd9313948a89ff5c22e50a8baa36",
+      "after_sha256": "99734fdeb57d2e4d6a46d0ff124e0acff3235e4b4be9cdd0acd506d79305a642",
+      "installed": true,
+      "seconds": 0.49251699447631836
+    },
+    {
+      "node": 1,
+      "at": 1793822736.3524404,
+      "before_sha256": "83cc55221629641253b0ec228927016bc2affd9313948a89ff5c22e50a8baa36",
+      "after_sha256": "99734fdeb57d2e4d6a46d0ff124e0acff3235e4b4be9cdd0acd506d79305a642",
+      "installed": true,
+      "seconds": 0.14318561553955078
+    },
+    {
+      "node": 2,
+      "at": 1793822737.0146801,
+      "before_sha256": "83cc55221629641253b0ec228927016bc2affd9313948a89ff5c22e50a8baa36",
+      "after_sha256": "99734fdeb57d2e4d6a46d0ff124e0acff3235e4b4be9cdd0acd506d79305a642",
+      "installed": true,
+      "seconds": 0.5159327983856201
+    }
+  ],
+  "sql_sha256": "2426715e7a8317b471ea51f9a15f65e7a35867108086b23c11289d762d3617e5",
+  "passed": true
+}

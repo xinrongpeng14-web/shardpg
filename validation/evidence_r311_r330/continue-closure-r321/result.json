@@ -1,0 +1,20 @@
+{
+  "scope": "Continue the original recovery, all-members-online VACU work and public migration/cleanup/removal stages only after full original-image proof passes.",
+  "steps": [
+    {
+      "command": [
+        "python3",
+        "/source/validation/continue_reconciliation_r320.py"
+      ],
+      "code": 0
+    },
+    {
+      "command": [
+        "python3",
+        "/source/validation/resume_native_r311.py"
+      ],
+      "code": 1
+    }
+  ],
+  "error": "AssertionError('resume_native_r311')"
+}

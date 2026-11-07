@@ -1,0 +1,244 @@
+{
+  "scope": "Preserve the real stale address inventory and canonical identities before r217 recovery. Read only.",
+  "calls": [
+    {
+      "node": 47,
+      "sql": "SELECT to_jsonb(m) FROM partdist.node_map m ORDER BY node_id",
+      "at": 1793831312.5550587,
+      "rows": [
+        [
+          {
+            "port": 18732,
+            "status": "active",
+            "node_id": 1,
+            "hostname": "127.0.0.1",
+            "display_name": null,
+            "last_heartbeat": "2026-11-02T19:09:53.422976+00:00"
+          }
+        ],
+        [
+          {
+            "port": 18733,
+            "status": "active",
+            "node_id": 2,
+            "hostname": "127.0.0.1",
+            "display_name": null,
+            "last_heartbeat": "2026-11-02T19:09:53.422976+00:00"
+          }
+        ],
+        [
+          {
+            "port": 18734,
+            "status": "active",
+            "node_id": 3,
+            "hostname": "127.0.0.1",
+            "display_name": null,
+            "last_heartbeat": "2026-11-04T16:17:37.26892+00:00"
+          }
+        ],
+        [
+          {
+            "port": 18747,
+            "status": "active",
+            "node_id": 47,
+            "hostname": "127.0.0.1",
+            "display_name": "edge47",
+            "last_heartbeat": "2026-11-04T17:42:20.749091+00:00"
+          }
+        ],
+        [
+          {
+            "port": 18757,
+            "status": "active",
+            "node_id": 57,
+            "hostname": "127.0.0.1",
+            "display_name": "edge57",
+            "last_heartbeat": "2026-11-04T16:24:51.243077+00:00"
+          }
+        ]
+      ],
+      "seconds": 0.43558311462402344
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_registered_node_identity(51),partdist.pg_raft_registered_node_identity(57)",
+      "at": 1793831312.9912825,
+      "rows": [
+        [
+          {
+            "port": 18751,
+            "state": "active",
+            "node_id": 51,
+            "hostname": "127.0.0.1",
+            "last_term": 37,
+            "last_index": 69,
+            "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703775174982876909",
+            "ledger_commit_index": 775
+          },
+          {
+            "port": 18757,
+            "state": "retired",
+            "node_id": 57,
+            "hostname": "127.0.0.1",
+            "last_term": 354,
+            "last_index": 689,
+            "incarnation": "fea4aa25-dee0-4ea3-83d1-25b546cf4126",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703796048602213863",
+            "ledger_commit_index": 775
+          }
+        ]
+      ],
+      "seconds": 0.2938406467437744
+    },
+    {
+      "node": 47,
+      "sql": "SELECT dtxid,coord_gsid,phase FROM partdist.dtx_coord_tx ORDER BY dtxid",
+      "at": 1793831313.288501,
+      "rows": [
+        [
+          122881,
+          102013,
+          "PREPARE"
+        ],
+        [
+          122882,
+          102013,
+          "PREPARE"
+        ]
+      ],
+      "seconds": 0.44815850257873535
+    },
+    {
+      "node": 47,
+      "sql": "SELECT dtxid,coord_gsid,verdict,commit_ts,decided_plsn FROM partdist.dtx_outcome WHERE dtxid IN (122881,122882)",
+      "at": 1793831313.7397003,
+      "rows": [
+        [
+          122881,
+          102013,
+          2,
+          0,
+          1139
+        ],
+        [
+          122882,
+          102013,
+          2,
+          0,
+          1144
+        ]
+      ],
+      "seconds": 0.028846025466918945
+    },
+    {
+      "node": 1,
+      "sql": "SELECT to_jsonb(m) FROM partdist.node_map m ORDER BY node_id",
+      "at": 1793831314.5795946,
+      "rows": [
+        [
+          {
+            "port": 18732,
+            "status": "active",
+            "node_id": 1,
+            "hostname": "127.0.0.1",
+            "display_name": null,
+            "last_heartbeat": "2026-11-02T18:45:29.557148+00:00"
+          }
+        ],
+        [
+          {
+            "port": 18733,
+            "status": "active",
+            "node_id": 2,
+            "hostname": "127.0.0.1",
+            "display_name": null,
+            "last_heartbeat": "2026-11-02T18:45:29.557148+00:00"
+          }
+        ],
+        [
+          {
+            "port": 18734,
+            "status": "active",
+            "node_id": 3,
+            "hostname": "127.0.0.1",
+            "display_name": null,
+            "last_heartbeat": "2026-11-03T10:54:58.185799+00:00"
+          }
+        ],
+        [
+          {
+            "port": 18747,
+            "status": "active",
+            "node_id": 47,
+            "hostname": "127.0.0.1",
+            "display_name": "edge47",
+            "last_heartbeat": "2026-11-04T17:42:10.981698+00:00"
+          }
+        ],
+        [
+          {
+            "port": 18751,
+            "status": "active",
+            "node_id": 51,
+            "hostname": "127.0.0.1",
+            "display_name": null,
+            "last_heartbeat": "2026-11-03T21:40:28.394778+00:00"
+          }
+        ]
+      ],
+      "seconds": 0.2143557071685791
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.pg_raft_registered_node_identity(51),partdist.pg_raft_registered_node_identity(57)",
+      "at": 1793831314.8125017,
+      "rows": [
+        [
+          {
+            "port": 18751,
+            "state": "active",
+            "node_id": 51,
+            "hostname": "127.0.0.1",
+            "last_term": 37,
+            "last_index": 69,
+            "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703775174982876909",
+            "ledger_commit_index": 775
+          },
+          {
+            "port": 18757,
+            "state": "retired",
+            "node_id": 57,
+            "hostname": "127.0.0.1",
+            "last_term": 354,
+            "last_index": 689,
+            "incarnation": "fea4aa25-dee0-4ea3-83d1-25b546cf4126",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703796048602213863",
+            "ledger_commit_index": 775
+          }
+        ]
+      ],
+      "seconds": 0.43593478202819824
+    },
+    {
+      "node": 1,
+      "sql": "SELECT dtxid,coord_gsid,phase FROM partdist.dtx_coord_tx ORDER BY dtxid",
+      "at": 1793831315.2495642,
+      "rows": [],
+      "seconds": 0.005658388137817383
+    },
+    {
+      "node": 1,
+      "sql": "SELECT dtxid,coord_gsid,verdict,commit_ts,decided_plsn FROM partdist.dtx_outcome WHERE dtxid IN (122881,122882)",
+      "at": 1793831315.25645,
+      "rows": [],
+      "seconds": 0.003095388412475586
+    }
+  ],
+  "finished": true
+}

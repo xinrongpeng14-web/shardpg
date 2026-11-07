@@ -1,0 +1,288 @@
+{
+  "3": {
+    "baseline": [
+      [
+        {
+          "state": "complete",
+          "end_plsn": 39,
+          "base_plsn": 36,
+          "baseline_durable": true,
+          "checkpoint_durable": 187,
+          "completed_durable_plsn": 39
+        }
+      ]
+    ],
+    "mapping": [
+      [
+        {
+          "state": "present",
+          "fileset": [
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 0,
+              "relnum": 18138,
+              "local_db": 5,
+              "local_spc": 1663,
+              "local_relnum": 26300
+            },
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 1,
+              "relnum": 18144,
+              "local_db": 5,
+              "local_spc": 1663,
+              "local_relnum": 26306
+            },
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 2,
+              "relnum": 18141,
+              "local_db": 5,
+              "local_spc": 1663,
+              "local_relnum": 26303
+            },
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 3,
+              "relnum": 18142,
+              "local_db": 5,
+              "local_spc": 1663,
+              "local_relnum": 26304
+            }
+          ],
+          "base_plsn": 36
+        }
+      ]
+    ],
+    "fileset": [
+      [
+        0,
+        0,
+        1663,
+        5,
+        26300
+      ],
+      [
+        1,
+        0,
+        1663,
+        5,
+        26306
+      ],
+      [
+        2,
+        0,
+        1663,
+        5,
+        26303
+      ],
+      [
+        3,
+        0,
+        1663,
+        5,
+        26304
+      ]
+    ],
+    "replay": [
+      [
+        {
+          "armed": true,
+          "shard": "26300",
+          "state": "idle",
+          "target": 187,
+          "applied": 187,
+          "durable": 187,
+          "max_orig": "0/7177398",
+          "claimed_by": 459582
+        }
+      ]
+    ],
+    "rli": [
+      [
+        {
+          "state": "active",
+          "status": "present",
+          "node_id": 3,
+          "group_id": 102012,
+          "sequence": 6,
+          "request_id": "e039ca1f-524c-098c-a790-1d0ade909ddf",
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "group_generation": 102013,
+          "local_incarnation": 1,
+          "system_identifier": "7703647113010010516",
+          "authorization_term": 7,
+          "authorization_index": 11,
+          "authorization_group_id": 102012
+        }
+      ]
+    ],
+    "prepare": [
+      [
+        {
+          "group_id": 102012,
+          "local_oid": "26300",
+          "created_at": "2026-11-03T11:25:34.667089+00:00",
+          "generation": 102013,
+          "invitation": "1f13642d-4939-4137-8236-6a084f3808bf",
+          "incarnation": 1,
+          "logical_oid": "26241",
+          "relfilenode": "26300",
+          "source_node": 2,
+          "target_node": 3
+        }
+      ]
+    ]
+  },
+  "49": {
+    "baseline": [
+      [
+        {
+          "state": "complete",
+          "end_plsn": 136,
+          "base_plsn": 99,
+          "baseline_durable": true,
+          "checkpoint_durable": 149,
+          "completed_durable_plsn": 136
+        }
+      ]
+    ],
+    "mapping": [
+      [
+        {
+          "state": "present",
+          "fileset": [
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 0,
+              "relnum": 26300,
+              "local_db": 5,
+              "local_spc": 1663,
+              "local_relnum": 18138
+            },
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 1,
+              "relnum": 26306,
+              "local_db": 5,
+              "local_spc": 1663,
+              "local_relnum": 18144
+            },
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 2,
+              "relnum": 26303,
+              "local_db": 5,
+              "local_spc": 1663,
+              "local_relnum": 18141
+            },
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 3,
+              "relnum": 26304,
+              "local_db": 5,
+              "local_spc": 1663,
+              "local_relnum": 18142
+            }
+          ],
+          "base_plsn": 99
+        }
+      ]
+    ],
+    "fileset": [
+      [
+        0,
+        0,
+        1663,
+        5,
+        18138
+      ],
+      [
+        1,
+        0,
+        1663,
+        5,
+        18144
+      ],
+      [
+        2,
+        0,
+        1663,
+        5,
+        18141
+      ],
+      [
+        3,
+        0,
+        1663,
+        5,
+        18142
+      ]
+    ],
+    "replay": [
+      [
+        {
+          "armed": true,
+          "shard": "18138",
+          "state": "idle",
+          "target": 0,
+          "applied": 0,
+          "durable": 149,
+          "max_orig": "0/6286960",
+          "claimed_by": 459643
+        }
+      ]
+    ],
+    "rli": [
+      [
+        {
+          "state": "active",
+          "status": "present",
+          "node_id": 49,
+          "group_id": 102012,
+          "sequence": 2,
+          "request_id": "04f3fa96-b665-bf68-3e33-7e19bbf59e9b",
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "group_generation": 102013,
+          "local_incarnation": 1,
+          "system_identifier": "7703663248650136432",
+          "authorization_term": 32,
+          "authorization_index": 133,
+          "authorization_group_id": 102012
+        }
+      ]
+    ],
+    "prepare": [
+      [
+        {
+          "group_id": 102012,
+          "local_oid": "18138",
+          "created_at": "2026-11-03T15:09:33.879385+00:00",
+          "generation": 102013,
+          "invitation": "0f7a84cf-6786-4cec-9673-0811f28f5179",
+          "incarnation": 1,
+          "logical_oid": "18123",
+          "relfilenode": "18138",
+          "source_node": 3,
+          "target_node": 49
+        }
+      ]
+    ]
+  }
+}

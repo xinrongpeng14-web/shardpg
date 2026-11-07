@@ -1,0 +1,92 @@
+{
+  "prepared": [
+    [
+      "r39_data_restore_lock",
+      "64436"
+    ]
+  ],
+  "activity": [
+    [
+      329408,
+      "SELECT last_log_index FROM partdist.pg_raft_group_status() WHERE group_id = 0",
+      "active",
+      "Lock",
+      "advisory",
+      [
+        329410
+      ]
+    ],
+    [
+      329410,
+      "SELECT gid FROM pg_prepared_xacts",
+      "active",
+      "Lock",
+      "relation",
+      [
+        0
+      ]
+    ],
+    [
+      329659,
+      "SELECT count(*) FROM partdist.pg_raft_group_status()",
+      "active",
+      "Lock",
+      "advisory",
+      [
+        329410,
+        329408,
+        329586
+      ]
+    ],
+    [
+      329722,
+      "SELECT partdist.pg_raft_heartbeat_multi(1, '0 134 160 134 160')",
+      "active",
+      "LWLock",
+      "pg_raft_durable_log",
+      []
+    ],
+    [
+      329586,
+      "SELECT last_log_index FROM partdist.pg_raft_group_status() WHERE group_id = 0",
+      "active",
+      "Lock",
+      "advisory",
+      [
+        329410,
+        329408
+      ]
+    ],
+    [
+      329725,
+      "SELECT commit_index,last_applied FROM partdist.pg_raft_group_status() WHERE group_id=0 AND state NOT IN ('hardstate_error','identity_unavailable','membership_unavailable')",
+      "active",
+      "Lock",
+      "advisory",
+      [
+        329410,
+        329408,
+        329586,
+        329659
+      ]
+    ]
+  ],
+  "locks": [
+    [
+      "ShareRowExclusiveLock",
+      false,
+      329410
+    ],
+    [
+      "RowExclusiveLock",
+      true,
+      null
+    ]
+  ],
+  "cancelled_test_select": [
+    [
+      329410,
+      true
+    ]
+  ]
+}

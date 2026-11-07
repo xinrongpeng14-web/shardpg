@@ -1,0 +1,682 @@
+{
+  "scope": "Real two-shard VACU commit and rollback with 256-byte values. Run after both real replica moves and source cleanups. Separate workers remain real VACU participants; unknown COMMIT is recorded and never retried as a new insert.",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793787665.5249195,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.17262887954711914
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793787666.0229201,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.21452879905700684
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793787666.533657,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.45415401458740234
+    },
+    {
+      "node": 51,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1793787668.4544938,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.03342175483703613
+    },
+    {
+      "node": 1,
+      "sql": "SELECT primary_node FROM partdist.partition_map WHERE partition_id=%s::oid",
+      "args": [
+        102012
+      ],
+      "at": 1793787669.2554708,
+      "result": [
+        [
+          51
+        ]
+      ],
+      "seconds": 0.4240086078643799
+    },
+    {
+      "node": 1,
+      "sql": "SELECT primary_node FROM partdist.partition_map WHERE partition_id=%s::oid",
+      "args": [
+        102013
+      ],
+      "at": 1793787670.9954793,
+      "result": [
+        [
+          3
+        ]
+      ],
+      "seconds": 0.23608136177062988
+    },
+    {
+      "node": 1,
+      "sql": "SELECT primary_node FROM partdist.partition_map WHERE partition_id=%s::oid",
+      "args": [
+        102012
+      ],
+      "at": 1793787671.4927845,
+      "result": [
+        [
+          51
+        ]
+      ],
+      "seconds": 0.23216605186462402
+    },
+    {
+      "node": 1,
+      "sql": "SELECT primary_node FROM partdist.partition_map WHERE partition_id=%s::oid",
+      "args": [
+        102013
+      ],
+      "at": 1793787672.2078302,
+      "result": [
+        [
+          3
+        ]
+      ],
+      "seconds": 0.03090667724609375
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787672.7467864,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 4.28408145904541
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787681.4469755,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 4.602687358856201
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787691.209549,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 5.537150859832764
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787703.2845018,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 9.427375793457031
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787716.749317,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 4.479212999343872
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787726.2605226,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 9.168966054916382
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787739.9920287,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 4.71460485458374
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787748.0229979,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 2.4311959743499756
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787754.2444131,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 3.171522378921509
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787762.935077,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 12.08767580986023
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787778.7216492,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 3.841183662414551
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787786.7604516,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 3.483389377593994
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787794.970734,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 3.7815499305725098
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787802.9895194,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 0.7676262855529785
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787808.174032,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 5.793408632278442
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787818.4375832,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 7.55046272277832
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787830.6998625,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 5.5742902755737305
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787839.9656851,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 3.059272527694702
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787846.4615736,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 4.22540020942688
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787854.274531,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 1.67057204246521
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787859.5373847,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 4.194076776504517
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787867.9847143,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 1.7792537212371826
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787873.261652,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 2.0240795612335205
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787879.695275,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 7.77060341835022
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787892.734095,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 1.2269647121429443
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787897.9569616,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 3.5128095149993896
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787905.1985486,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 4.066565990447998
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787912.7275202,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 3.2194159030914307
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787919.5042403,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 2.2601165771484375
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787926.2229319,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 4.74129843711853
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787934.9837213,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 7.267855644226074
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787946.7132576,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 3.566023588180542
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787954.0278754,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 1.4665672779083252
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787959.2428632,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 4.271336078643799
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_group_verify_replicas(%s)",
+      "args": [
+        102012
+      ],
+      "at": 1793787967.9434698,
+      "error": {
+        "code": "55000",
+        "message": "pg_raft: current data leader term is not committed",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 5.309889078140259
+    }
+  ],
+  "vacu_before": {
+    "1": [
+      "on",
+      0,
+      0,
+      0
+    ],
+    "2": [
+      "on",
+      0,
+      0,
+      0
+    ],
+    "3": [
+      "on",
+      0,
+      0,
+      0
+    ],
+    "51": [
+      "on",
+      0,
+      0,
+      0
+    ]
+  },
+  "primary_before": {
+    "102012": 51,
+    "102013": 3
+  },
+  "primary_at_write": {
+    "102012": 51,
+    "102013": 3
+  },
+  "pre_write_proofs": {},
+  "error": "AssertionError('readiness did not converge: pg_raft: current data leader term is not committed\\n')"
+}

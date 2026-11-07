@@ -1,0 +1,7 @@
+{
+  "scope": "read-only observed learner progress after the first r74 recovery timeout, before or during normal quiesce",
+  "unavailable": {
+    "code": null,
+    "message": "node already stopping"
+  }
+}

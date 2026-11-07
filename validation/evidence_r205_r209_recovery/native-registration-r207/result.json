@@ -1,0 +1,193 @@
+{
+  "scope": "Read-only native PREPARE registration/projection identity diagnosis; no state repair.",
+  "calls": [
+    {
+      "node": 51,
+      "sql": "SELECT current_setting('pg_partdist.node_id'),(SELECT groupid FROM pg_dist_local_group)",
+      "at": 1793829077.3437295,
+      "rows": [
+        [
+          "-1",
+          5
+        ]
+      ],
+      "seconds": 0.15405964851379395
+    },
+    {
+      "node": 51,
+      "sql": "SELECT gid,transaction::text,prepared FROM pg_prepared_xacts ORDER BY gid",
+      "at": 1793829077.498572,
+      "rows": [
+        [
+          "shardpg_fc_122881_102013_2",
+          "126554",
+          "2026-11-04 20:54:34.495686+00:00"
+        ],
+        [
+          "shardpg_fc_122882_102013_2",
+          "126567",
+          "2026-11-04 20:56:25.526724+00:00"
+        ]
+      ],
+      "seconds": 0.011155843734741211
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(p) FROM partdist.dtx_participant p WHERE dtxid IN (122881,122882) ORDER BY dtxid,gid",
+      "at": 1793829077.51043,
+      "rows": [
+        [
+          {
+            "gid": "shardpg_fc_122881_102013_2",
+            "dtxid": 122881,
+            "gsids": [
+              102012
+            ],
+            "noted_at": "2026-11-04T20:54:34.348818+00:00",
+            "coord_gsid": 102013
+          }
+        ],
+        [
+          {
+            "gid": "shardpg_fc_122882_102013_2",
+            "dtxid": 122882,
+            "gsids": [
+              102012
+            ],
+            "noted_at": "2026-11-04T20:56:25.055474+00:00",
+            "coord_gsid": 102013
+          }
+        ]
+      ],
+      "seconds": 0.012804508209228516
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(p) FROM partdist.dtx_outcome p WHERE dtxid IN (122881,122882) ORDER BY dtxid",
+      "at": 1793829077.5239978,
+      "rows": [
+        [
+          {
+            "dtxid": 122881,
+            "verdict": 2,
+            "commit_ts": 0,
+            "coord_gsid": 102013,
+            "chosen_plsn": 0,
+            "decided_plsn": 1139,
+            "participants": [
+              102012,
+              102013
+            ],
+            "forgotten_plsn": 0
+          }
+        ],
+        [
+          {
+            "dtxid": 122882,
+            "verdict": 2,
+            "commit_ts": 0,
+            "coord_gsid": 102013,
+            "chosen_plsn": 0,
+            "decided_plsn": 1144,
+            "participants": [],
+            "forgotten_plsn": 0
+          }
+        ]
+      ],
+      "seconds": 0.03958702087402344
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(p) FROM partdist.dtx_coord_tx p WHERE dtxid IN (122881,122882) ORDER BY dtxid",
+      "at": 1793829077.5706415,
+      "rows": [],
+      "seconds": 0.17026948928833008
+    },
+    {
+      "node": 47,
+      "sql": "SELECT current_setting('pg_partdist.node_id'),(SELECT groupid FROM pg_dist_local_group)",
+      "at": 1793829078.479613,
+      "rows": [
+        [
+          "-1",
+          7
+        ]
+      ],
+      "seconds": 0.025874614715576172
+    },
+    {
+      "node": 47,
+      "sql": "SELECT gid,transaction::text,prepared FROM pg_prepared_xacts ORDER BY gid",
+      "at": 1793829078.514567,
+      "rows": [],
+      "seconds": 0.014591693878173828
+    },
+    {
+      "node": 47,
+      "sql": "SELECT to_jsonb(p) FROM partdist.dtx_participant p WHERE dtxid IN (122881,122882) ORDER BY dtxid,gid",
+      "at": 1793829078.536034,
+      "rows": [],
+      "seconds": 0.18318939208984375
+    },
+    {
+      "node": 47,
+      "sql": "SELECT to_jsonb(p) FROM partdist.dtx_outcome p WHERE dtxid IN (122881,122882) ORDER BY dtxid",
+      "at": 1793829078.7208333,
+      "rows": [
+        [
+          {
+            "dtxid": 122881,
+            "verdict": 2,
+            "commit_ts": 0,
+            "coord_gsid": 102013,
+            "chosen_plsn": 0,
+            "decided_plsn": 1139,
+            "participants": [
+              102012,
+              102013
+            ],
+            "forgotten_plsn": 0
+          }
+        ],
+        [
+          {
+            "dtxid": 122882,
+            "verdict": 2,
+            "commit_ts": 0,
+            "coord_gsid": 102013,
+            "chosen_plsn": 0,
+            "decided_plsn": 1144,
+            "participants": [],
+            "forgotten_plsn": 0
+          }
+        ]
+      ],
+      "seconds": 0.05992007255554199
+    },
+    {
+      "node": 47,
+      "sql": "SELECT to_jsonb(p) FROM partdist.dtx_coord_tx p WHERE dtxid IN (122881,122882) ORDER BY dtxid",
+      "at": 1793829078.793852,
+      "rows": [
+        [
+          {
+            "dtxid": 122881,
+            "phase": "PREPARE",
+            "coord_gsid": 102013,
+            "created_at": "2026-11-04T20:53:57.341514+00:00"
+          }
+        ],
+        [
+          {
+            "dtxid": 122882,
+            "phase": "PREPARE",
+            "coord_gsid": 102013,
+            "created_at": "2026-11-04T20:55:24.237655+00:00"
+          }
+        ]
+      ],
+      "seconds": 0.19000911712646484
+    }
+  ],
+  "finished": true
+}

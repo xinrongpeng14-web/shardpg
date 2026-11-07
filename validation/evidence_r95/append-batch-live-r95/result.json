@@ -1,0 +1,205 @@
+{
+  "scope": "Real follower retransmission of existing committed ParWAL descriptors.\n\nChecks full/partial/conflicting batch replies and rollback with unchanged\nindependent history. Does not claim new-log crash or power-loss verification.\n",
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "at": 1793734269.6761653,
+      "rollback": false,
+      "result": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [],
+            "generation": 102013,
+            "local_node": 3,
+            "config_term": 37,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 198,
+            "current_term": 53,
+            "last_applied": 266,
+            "last_log_index": 266,
+            "committed_voters": [
+              3,
+              49
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              49
+            ],
+            "journal_commit_index": 266,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 37,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 198
+          }
+        ]
+      ],
+      "seconds": 0.7888696193695068
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "at": 1793734270.4657786,
+      "rollback": false,
+      "result": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 102012,
+            "learners": [],
+            "generation": 102013,
+            "local_node": 49,
+            "config_term": 37,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 198,
+            "current_term": 53,
+            "last_applied": 266,
+            "last_log_index": 266,
+            "committed_voters": [
+              3,
+              49
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              3,
+              49
+            ],
+            "journal_commit_index": 266,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 37,
+            "membership_change_supported": false,
+            "configuration_snapshot_index": 198
+          }
+        ]
+      ],
+      "seconds": 1.236985683441162
+    },
+    {
+      "node": 49,
+      "sql": "SELECT partdist.pg_raft_append_entries_batch(%s,%s,%s,%s,%s,%s,%s::bigint[],%s,%s::text[],%s::text[])",
+      "at": 1793734271.8989084,
+      "rollback": false,
+      "result": [
+        [
+          "0 0"
+        ]
+      ],
+      "seconds": 1.3149306774139404
+    }
+  ],
+  "before": {
+    "3": {
+      "role": "leader",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102012,
+      "learners": [],
+      "generation": 102013,
+      "local_node": 3,
+      "config_term": 37,
+      "leader_node": 3,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 198,
+      "current_term": 53,
+      "last_applied": 266,
+      "last_log_index": 266,
+      "committed_voters": [
+        3,
+        49
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3,
+        49
+      ],
+      "journal_commit_index": 266,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 37,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 198
+    },
+    "49": {
+      "role": "follower",
+      "phase": "stable",
+      "source": "durable_config_journal",
+      "group_id": 102012,
+      "learners": [],
+      "generation": 102013,
+      "local_node": 49,
+      "config_term": 37,
+      "leader_node": 3,
+      "local_voter": true,
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "config_index": 198,
+      "current_term": 53,
+      "last_applied": 266,
+      "last_log_index": 266,
+      "committed_voters": [
+        3,
+        49
+      ],
+      "effective_learners": [],
+      "committed_new_voters": [],
+      "effective_new_voters": [],
+      "effective_old_voters": [
+        3,
+        49
+      ],
+      "journal_commit_index": 266,
+      "target_progress_available": false,
+      "configuration_snapshot_kind": "retained_prefix_checkpoint",
+      "configuration_snapshot_term": 37,
+      "membership_change_supported": false,
+      "configuration_snapshot_index": 198
+    }
+  },
+  "batch": {
+    "leader": 3,
+    "follower": 49,
+    "term": 53,
+    "indices": [
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35
+    ],
+    "entry_term": 14,
+    "hashes": {
+      "28": "9742e724601f48d9737becb3444ede54452d5f0d5119f0303e62f90a07cc399b",
+      "29": "1eb6fa80bb8c388212e5b4943906201d588380f59d4680a2733c9f1528d87950",
+      "30": "78dc2534dc710979ebc1ca1aa2e839812522bd39512cbada55f883ab492640ad",
+      "31": "ab9ed3c43edcd2d9e76e9abfc7cad7fcef8d008275a182819a2c2796da572133",
+      "32": "ebfa779bd9c5d687dec1014f5dce216094223f27f2d8b2c8586c7af35df0b4b2",
+      "33": "402f5d78e28f6679e15b452cdd8588c2f76cfd185b0dfd3fc958106c3e0f919f",
+      "34": "0aead7cfed53da538bde1d607196bd6a1e7192d37df32a5a6a5d27defc4fe1bd",
+      "35": "0c27399fddd15ed7b1f02aa5ed198b444f3e3739133ee450f39aac3d19ce6c8b"
+    }
+  },
+  "first": "0 0",
+  "error": "AssertionError(('first', '0 0'))"
+}

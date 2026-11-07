@@ -1,0 +1,30 @@
+{
+  "scope": "Strictly sequential isolated recovery, real outcome and CLI acceptance.",
+  "steps": [
+    {
+      "script": "quiesce_r142",
+      "at": 1793787299.684984,
+      "seconds": 65.53278470039368,
+      "code": 0
+    },
+    {
+      "script": "upgrade_delivery_r142",
+      "at": 1793787365.2185266,
+      "seconds": 247.2591519355774,
+      "code": 0
+    },
+    {
+      "script": "fresh_extension_r142_resume",
+      "at": 1793787612.4793556,
+      "seconds": 51.46926307678223,
+      "code": 0
+    },
+    {
+      "script": "business_vacu_r142",
+      "at": 1793787663.9495063,
+      "seconds": 309.74209666252136,
+      "code": 1
+    }
+  ],
+  "error": "AssertionError('business_vacu_r142')"
+}

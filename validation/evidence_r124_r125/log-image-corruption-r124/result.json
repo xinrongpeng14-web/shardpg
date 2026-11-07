@@ -1,0 +1,266 @@
+{
+  "scope": "Real file corruption/truncation negatives in the disposable fixture only.\nAll seven instances stop before each edit. Only node51 runs for the read-only\ncomparison, without quorum. Original bytes are restored while stopped and\nhash-verified in finally. These are simulated corruption tests, not power loss.\n",
+  "cases": [
+    {
+      "label": "nonzero_unlogged_hole",
+      "error": {
+        "code": "0A000",
+        "message": "physical page lacks a complete final baseline image",
+        "detail": "role=2 ordinal=0 fork=1 block=1 image_plsn=0 last_change=0 baseline=(577,697)"
+      },
+      "restored_sha256": "d698e580a728514c73df055ad39003cd545ce8719d55d692d4e1e71c397e6616"
+    },
+    {
+      "label": "short_physical_file",
+      "error": {
+        "code": "XX001",
+        "message": "current physical length differs from retained log history",
+        "detail": "role=2 ordinal=0 fork=1 current=2 logged=3"
+      },
+      "restored_sha256": "d698e580a728514c73df055ad39003cd545ce8719d55d692d4e1e71c397e6616"
+    },
+    {
+      "label": "changed_logged_page",
+      "error": {
+        "code": "XX001",
+        "message": "physical page differs from committed full-page image",
+        "detail": "role=2 ordinal=0 fork=1 block=0 image_plsn=581"
+      },
+      "restored_sha256": "d698e580a728514c73df055ad39003cd545ce8719d55d692d4e1e71c397e6616"
+    },
+    {
+      "label": "changed_referenced_outcome",
+      "error": {
+        "code": "XX001",
+        "message": "referenced transaction outcome differs from its logged baseline",
+        "detail": "shard_xid=8192"
+      },
+      "restored_sha256": "31a7b2fe08a28fe05a2699670e6c68bcd42b4edeb82befa98fd4cc10a31d539a"
+    },
+    {
+      "label": "restored_positive",
+      "proof": {
+        "blocks": 29,
+        "format": "retained_full_images_v1",
+        "baseline_end": 697,
+        "baseline_full": 577,
+        "verified_from_plsn": 1,
+        "implicit_zero_holes": 1,
+        "referenced_outcomes": 6,
+        "verified_through_plsn": 708,
+        "physical_images_verified": true,
+        "warning_archival_authorized": false
+      }
+    }
+  ],
+  "commands": [
+    {
+      "args": [
+        "runuser",
+        "-u",
+        "postgres",
+        "--",
+        "env",
+        "PGPASSFILE=/work/scale-e2e-v8/pgpass",
+        "/work/pg-install/bin/pg_ctl",
+        "-D",
+        "/work/scale-e2e-v8/node51",
+        "-w",
+        "-t",
+        "60",
+        "-l",
+        "/work/scale-e2e-v8/node51/server.log",
+        "start"
+      ],
+      "code": 0
+    },
+    {
+      "args": [
+        "runuser",
+        "-u",
+        "postgres",
+        "--",
+        "env",
+        "PGPASSFILE=/work/scale-e2e-v8/pgpass",
+        "/work/pg-install/bin/pg_ctl",
+        "-D",
+        "/work/scale-e2e-v8/node51",
+        "-w",
+        "-t",
+        "60",
+        "-m",
+        "fast",
+        "stop"
+      ],
+      "code": 0
+    },
+    {
+      "args": [
+        "runuser",
+        "-u",
+        "postgres",
+        "--",
+        "env",
+        "PGPASSFILE=/work/scale-e2e-v8/pgpass",
+        "/work/pg-install/bin/pg_ctl",
+        "-D",
+        "/work/scale-e2e-v8/node51",
+        "-w",
+        "-t",
+        "60",
+        "-l",
+        "/work/scale-e2e-v8/node51/server.log",
+        "start"
+      ],
+      "code": 0
+    },
+    {
+      "args": [
+        "runuser",
+        "-u",
+        "postgres",
+        "--",
+        "env",
+        "PGPASSFILE=/work/scale-e2e-v8/pgpass",
+        "/work/pg-install/bin/pg_ctl",
+        "-D",
+        "/work/scale-e2e-v8/node51",
+        "-w",
+        "-t",
+        "60",
+        "-m",
+        "fast",
+        "stop"
+      ],
+      "code": 0
+    },
+    {
+      "args": [
+        "runuser",
+        "-u",
+        "postgres",
+        "--",
+        "env",
+        "PGPASSFILE=/work/scale-e2e-v8/pgpass",
+        "/work/pg-install/bin/pg_ctl",
+        "-D",
+        "/work/scale-e2e-v8/node51",
+        "-w",
+        "-t",
+        "60",
+        "-l",
+        "/work/scale-e2e-v8/node51/server.log",
+        "start"
+      ],
+      "code": 0
+    },
+    {
+      "args": [
+        "runuser",
+        "-u",
+        "postgres",
+        "--",
+        "env",
+        "PGPASSFILE=/work/scale-e2e-v8/pgpass",
+        "/work/pg-install/bin/pg_ctl",
+        "-D",
+        "/work/scale-e2e-v8/node51",
+        "-w",
+        "-t",
+        "60",
+        "-m",
+        "fast",
+        "stop"
+      ],
+      "code": 0
+    },
+    {
+      "args": [
+        "runuser",
+        "-u",
+        "postgres",
+        "--",
+        "env",
+        "PGPASSFILE=/work/scale-e2e-v8/pgpass",
+        "/work/pg-install/bin/pg_ctl",
+        "-D",
+        "/work/scale-e2e-v8/node51",
+        "-w",
+        "-t",
+        "60",
+        "-l",
+        "/work/scale-e2e-v8/node51/server.log",
+        "start"
+      ],
+      "code": 0
+    },
+    {
+      "args": [
+        "runuser",
+        "-u",
+        "postgres",
+        "--",
+        "env",
+        "PGPASSFILE=/work/scale-e2e-v8/pgpass",
+        "/work/pg-install/bin/pg_ctl",
+        "-D",
+        "/work/scale-e2e-v8/node51",
+        "-w",
+        "-t",
+        "60",
+        "-m",
+        "fast",
+        "stop"
+      ],
+      "code": 0
+    },
+    {
+      "args": [
+        "runuser",
+        "-u",
+        "postgres",
+        "--",
+        "env",
+        "PGPASSFILE=/work/scale-e2e-v8/pgpass",
+        "/work/pg-install/bin/pg_ctl",
+        "-D",
+        "/work/scale-e2e-v8/node51",
+        "-w",
+        "-t",
+        "60",
+        "-l",
+        "/work/scale-e2e-v8/node51/server.log",
+        "start"
+      ],
+      "code": 0
+    },
+    {
+      "args": [
+        "runuser",
+        "-u",
+        "postgres",
+        "--",
+        "env",
+        "PGPASSFILE=/work/scale-e2e-v8/pgpass",
+        "/work/pg-install/bin/pg_ctl",
+        "-D",
+        "/work/scale-e2e-v8/node51",
+        "-w",
+        "-t",
+        "60",
+        "-m",
+        "fast",
+        "stop"
+      ],
+      "code": 0
+    }
+  ],
+  "originals": {
+    "base/5/18499_fsm": "d698e580a728514c73df055ad39003cd545ce8719d55d692d4e1e71c397e6616",
+    "base/5/18496": "104af7b0514d41db0f9eb6c2c8168694bacec83ffb60e9b12632dca82dd2be01",
+    "pg_shard_clog/18496/00000000": "31a7b2fe08a28fe05a2699670e6c68bcd42b4edeb82befa98fd4cc10a31d539a"
+  },
+  "xid": 8192,
+  "passed": true,
+  "all_original_files_restored": true
+}

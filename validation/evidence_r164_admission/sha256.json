@@ -1,0 +1,67 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "Original node47 request advanced through learner776 and real JOINT777/FINAL778; stable voters [1,2,3,47,51] and checkpoint778, observed commit/applied779. Citus metadata registration verified. CLI failed afterward on display-name unknown reply; this remains a failed full CLI invocation. The original name intent is preserved for retry. Not power-loss or full data-migration acceptance.",
+  "redacted": [],
+  "files": {
+    "admission-observe-r164/node1.log": {
+      "sha256": "380282b8b2aaa1e51f0a351e950ea5a50f1b1aaec0af01dbd59f236cd110aec6",
+      "bytes": 180000
+    },
+    "admission-observe-r164/node47.log": {
+      "sha256": "088282d872f72d7b5087c052d28474bf2a6dc73ad8cea638c26ddfbe625c79e0",
+      "bytes": 180000
+    },
+    "admission-observe-r164/result.json": {
+      "sha256": "8b1b34addd3db97a5e52c89e36013e28cbd8ecaf0ab2aba813b72f83df732f25",
+      "bytes": 6772
+    },
+    "admission-observe-r165/result.json": {
+      "sha256": "99701e3ef618d7e39e21130cce80d16f97353e2d55fefcb38694c49d14367ab2",
+      "bytes": 5459
+    },
+    "admit-fault-target-r164-resume/node1.log": {
+      "sha256": "d0ed3b20e8ae34510d5e22ead862ed186096fb591deee6a8c723c4ffe5af15cd",
+      "bytes": 160000
+    },
+    "admit-fault-target-r164-resume/add-original-retry-2.log": {
+      "sha256": "fd823f19d0ad42c3991eb9c706f7ad12078ea326901418bf20a6b10891375545",
+      "bytes": 2901
+    },
+    "admit-fault-target-r164-resume/node3.log": {
+      "sha256": "adce72753e0d07c989a8223ff65b95528c6b1fbae84b1f89ae75beaf518c8f01",
+      "bytes": 160000
+    },
+    "admit-fault-target-r164-resume/node47.log": {
+      "sha256": "b1a07d8b4d282e955653088cf3886f53557185c114a7a759e90a837c6923fc39",
+      "bytes": 160000
+    },
+    "admit-fault-target-r164-resume/add-original-retry-1.log": {
+      "sha256": "e6143dc8b4fc462b06478e3757019a7a3cbcfa703f49a2d07117da44b9b25e3a",
+      "bytes": 2236
+    },
+    "admit-fault-target-r164-resume/node2.log": {
+      "sha256": "425d1c12c6fde22cfb1c2ad61d66f6a1a069ff0ffd2a1f8314582d1c8afa315f",
+      "bytes": 160000
+    },
+    "admit-fault-target-r164-resume/result.json": {
+      "sha256": "37135bb1aec95d69722447c9055cafb6a1f1d5e2638b61ab413e7902e12cc40a",
+      "bytes": 10323
+    },
+    "admit-fault-target-r164-resume/node51.log": {
+      "sha256": "ca5fb66d5b1228f6e02e8dc107bfad7cdb136805fc2e0c967fb7e53feff09a7b",
+      "bytes": 160000
+    },
+    "continue-r164-admission/admit_fault_target_r164_resume.log": {
+      "sha256": "8fa185d2aa592b19486f22496961648ba500d7b8ebb9c4b383fe1838db3c2a64",
+      "bytes": 3774
+    },
+    "continue-r164-admission/upgrade_admission_r164.log": {
+      "sha256": "987c831e021d5bd4ced61487faf2238298bc06c38f95e1afe70dee9569f78ee9",
+      "bytes": 83
+    },
+    "continue-r164-admission/result.json": {
+      "sha256": "87ef309efdc672265bea770be5832d72ea859d2bfa9cfb10a5b7b36eed52f185",
+      "bytes": 527
+    }
+  }
+}

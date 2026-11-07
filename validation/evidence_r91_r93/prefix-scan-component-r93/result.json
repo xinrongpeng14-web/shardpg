@@ -1,0 +1,14 @@
+{
+  "test_durable_prefix_visit": {
+    "code": 0,
+    "output": "PASS real RDL traversal: pending/commit separation, exact bytes, bounds, cancellation, truncate/checkpoint, changed named inode fences result\n"
+  },
+  "test_durable_log_read_window": {
+    "code": 0,
+    "output": "PASS buffered real RDL: 502 entries, 9 pread calls, multi-window payloads, EINTR/short read/EIO/EOF, CRC at window boundary, truncated tail\n"
+  },
+  "test_ingress_batch_retry": {
+    "code": 0,
+    "output": "PASS production batch retry dispatch: contiguous same-term ingress, committed retry, old-term/gap/alias fallback, partial/failed commit; journal/network shims\n"
+  }
+}

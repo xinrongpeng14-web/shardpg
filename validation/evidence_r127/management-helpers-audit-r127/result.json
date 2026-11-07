@@ -1,0 +1,71 @@
+{
+  "scope": "Read actual helper definitions and extension ownership; no catalog edits.",
+  "nodes": {
+    "1": [
+      [
+        "partdist.addr_exec(text,integer,text,boolean)",
+        "CREATE OR REPLACE FUNCTION partdist.addr_exec(p_host text, p_port integer, p_cmd text, p_strict boolean DEFAULT true)\n RETURNS text\n LANGUAGE plpgsql\nAS $function$\nDECLARE\n    r record;\nBEGIN\n    SELECT * INTO r FROM pg_catalog.master_run_on_worker(ARRAY[p_host], ARRAY[p_port], ARRAY[p_cmd], false);\n    IF r.success THEN\n        RETURN r.result;\n    END IF;\n    IF p_strict THEN\n        RAISE EXCEPTION '%:% \u4e0a\u6267\u884c\u5931\u8d25\uff1a%', p_host, p_port, r.result;\n    END IF;\n    RETURN NULL;\nEND $function$\n",
+        "pg_partdist"
+      ],
+      [
+        "partdist.colocated_bucket(text)",
+        "CREATE OR REPLACE FUNCTION partdist.colocated_bucket(p_shard text, OUT colocationid integer, OUT minv integer, OUT sids bigint[], OUT names text[])\n RETURNS record\n LANGUAGE sql\n STABLE\nAS $function$\n    WITH me AS (\n        SELECT s.shardid, p.colocationid, s.shardminvalue\n          FROM pg_catalog.pg_dist_shard s\n          JOIN pg_catalog.pg_dist_partition p ON p.logicalrelid = s.logicalrelid AND p.partmethod = 'h'\n         WHERE s.shardid::text = p_shard\n            OR pg_catalog.shard_name(s.logicalrelid, s.shardid) = p_shard\n         LIMIT 1)\n    SELECT me.colocationid::integer, me.shardminvalue::integer,\n           array_agg(s.shardid ORDER BY s.shardid),\n           array_agg(pg_catalog.shard_name(s.logicalrelid, s.shardid) ORDER BY s.shardid)\n      FROM me\n      JOIN pg_catalog.pg_dist_partition p ON p.colocationid = me.colocationid AND p.partmethod = 'h'\n      JOIN pg_catalog.pg_dist_shard s ON s.logicalrelid = p.logicalrelid AND s.shardminvalue = me.shardminvalue\n     GROUP BY me.colocationid, me.shardminvalue\n$function$\n",
+        "pg_partdist"
+      ],
+      [
+        "partdist.group_leader_now(bigint,integer[])",
+        "CREATE OR REPLACE FUNCTION partdist.group_leader_now(p_gid bigint, p_extra integer[] DEFAULT '{}'::integer[])\n RETURNS integer\n LANGUAGE plpgsql\nAS $function$\nDECLARE\n    m record;\n    n integer;\nBEGIN\n    SELECT primary_node, secondary_nodes INTO m FROM partdist.partition_map WHERE partition_id = p_gid::oid;\n    IF NOT FOUND THEN\n        RETURN NULL;\n    END IF;\n    FOREACH n IN ARRAY (ARRAY[m.primary_node] || m.secondary_nodes || p_extra) LOOP\n        IF partdist.node_group_status(n, p_gid, 'state') = 'leader' THEN\n            RETURN n;\n        END IF;\n    END LOOP;\n    RETURN NULL;\nEND $function$\n",
+        "pg_partdist"
+      ],
+      [
+        "partdist.node_exec(integer,text,boolean)",
+        "CREATE OR REPLACE FUNCTION partdist.node_exec(p_node integer, p_cmd text, p_strict boolean DEFAULT true)\n RETURNS text\n LANGUAGE plpgsql\nAS $function$\nDECLARE\n    h text;\n    p integer;\nBEGIN\n    SELECT hostname, port INTO h, p FROM partdist.node_map WHERE node_id = p_node;\n    IF h IS NULL THEN\n        IF p_strict THEN\n            RAISE EXCEPTION 'node_map \u91cc\u6ca1\u6709\u8282\u70b9 %', p_node;\n        END IF;\n        RETURN NULL;\n    END IF;\n    RETURN partdist.addr_exec(h, p, p_cmd, p_strict);\nEND $function$\n",
+        "pg_partdist"
+      ]
+    ],
+    "51": [
+      [
+        "partdist.addr_exec(text,integer,text,boolean)",
+        "CREATE OR REPLACE FUNCTION partdist.addr_exec(p_host text, p_port integer, p_cmd text, p_strict boolean DEFAULT true)\n RETURNS text\n LANGUAGE plpgsql\nAS $function$\nDECLARE\n    r record;\nBEGIN\n    SELECT * INTO r FROM pg_catalog.master_run_on_worker(ARRAY[p_host], ARRAY[p_port], ARRAY[p_cmd], false);\n    IF r.success THEN\n        RETURN r.result;\n    END IF;\n    IF p_strict THEN\n        RAISE EXCEPTION '%:% \u4e0a\u6267\u884c\u5931\u8d25\uff1a%', p_host, p_port, r.result;\n    END IF;\n    RETURN NULL;\nEND $function$\n",
+        "pg_partdist"
+      ],
+      [
+        "partdist.colocated_bucket(text)",
+        "CREATE OR REPLACE FUNCTION partdist.colocated_bucket(p_shard text, OUT colocationid integer, OUT minv integer, OUT sids bigint[], OUT names text[])\n RETURNS record\n LANGUAGE sql\n STABLE\nAS $function$\n    WITH me AS (\n        SELECT s.shardid, p.colocationid, s.shardminvalue\n          FROM pg_catalog.pg_dist_shard s\n          JOIN pg_catalog.pg_dist_partition p ON p.logicalrelid = s.logicalrelid AND p.partmethod = 'h'\n         WHERE s.shardid::text = p_shard\n            OR pg_catalog.shard_name(s.logicalrelid, s.shardid) = p_shard\n         LIMIT 1)\n    SELECT me.colocationid::integer, me.shardminvalue::integer,\n           array_agg(s.shardid ORDER BY s.shardid),\n           array_agg(pg_catalog.shard_name(s.logicalrelid, s.shardid) ORDER BY s.shardid)\n      FROM me\n      JOIN pg_catalog.pg_dist_partition p ON p.colocationid = me.colocationid AND p.partmethod = 'h'\n      JOIN pg_catalog.pg_dist_shard s ON s.logicalrelid = p.logicalrelid AND s.shardminvalue = me.shardminvalue\n     GROUP BY me.colocationid, me.shardminvalue\n$function$\n",
+        "pg_partdist"
+      ],
+      [
+        "partdist.group_leader_now(bigint,integer[])",
+        "CREATE OR REPLACE FUNCTION partdist.group_leader_now(p_gid bigint, p_extra integer[] DEFAULT '{}'::integer[])\n RETURNS integer\n LANGUAGE plpgsql\nAS $function$\nDECLARE\n    m record;\n    n integer;\nBEGIN\n    SELECT primary_node, secondary_nodes INTO m FROM partdist.partition_map WHERE partition_id = p_gid::oid;\n    IF NOT FOUND THEN\n        RETURN NULL;\n    END IF;\n    FOREACH n IN ARRAY (ARRAY[m.primary_node] || m.secondary_nodes || p_extra) LOOP\n        IF partdist.node_group_status(n, p_gid, 'state') = 'leader' THEN\n            RETURN n;\n        END IF;\n    END LOOP;\n    RETURN NULL;\nEND $function$\n",
+        "pg_partdist"
+      ],
+      [
+        "partdist.node_exec(integer,text,boolean)",
+        "CREATE OR REPLACE FUNCTION partdist.node_exec(p_node integer, p_cmd text, p_strict boolean DEFAULT true)\n RETURNS text\n LANGUAGE plpgsql\nAS $function$\nDECLARE\n    h text;\n    p integer;\nBEGIN\n    SELECT hostname, port INTO h, p FROM partdist.node_map WHERE node_id = p_node;\n    IF h IS NULL THEN\n        IF p_strict THEN\n            RAISE EXCEPTION 'node_map \u91cc\u6ca1\u6709\u8282\u70b9 %', p_node;\n        END IF;\n        RETURN NULL;\n    END IF;\n    RETURN partdist.addr_exec(h, p, p_cmd, p_strict);\nEND $function$\n",
+        "pg_partdist"
+      ]
+    ],
+    "57": [
+      [
+        "partdist.addr_exec(text,integer,text,boolean)",
+        "CREATE OR REPLACE FUNCTION partdist.addr_exec(p_host text, p_port integer, p_cmd text, p_strict boolean DEFAULT true)\n RETURNS text\n LANGUAGE plpgsql\nAS $function$\nDECLARE\n    r record;\nBEGIN\n    SELECT * INTO r FROM pg_catalog.master_run_on_worker(ARRAY[p_host], ARRAY[p_port], ARRAY[p_cmd], false);\n    IF r.success THEN\n        RETURN r.result;\n    END IF;\n    IF p_strict THEN\n        RAISE EXCEPTION '%:% \u4e0a\u6267\u884c\u5931\u8d25\uff1a%', p_host, p_port, r.result;\n    END IF;\n    RETURN NULL;\nEND $function$\n",
+        "pg_partdist"
+      ],
+      [
+        "partdist.colocated_bucket(text)",
+        "CREATE OR REPLACE FUNCTION partdist.colocated_bucket(p_shard text, OUT colocationid integer, OUT minv integer, OUT sids bigint[], OUT names text[])\n RETURNS record\n LANGUAGE sql\n STABLE\nAS $function$\n    WITH me AS (\n        SELECT s.shardid, p.colocationid, s.shardminvalue\n          FROM pg_catalog.pg_dist_shard s\n          JOIN pg_catalog.pg_dist_partition p ON p.logicalrelid = s.logicalrelid AND p.partmethod = 'h'\n         WHERE s.shardid::text = p_shard\n            OR pg_catalog.shard_name(s.logicalrelid, s.shardid) = p_shard\n         LIMIT 1)\n    SELECT me.colocationid::integer, me.shardminvalue::integer,\n           array_agg(s.shardid ORDER BY s.shardid),\n           array_agg(pg_catalog.shard_name(s.logicalrelid, s.shardid) ORDER BY s.shardid)\n      FROM me\n      JOIN pg_catalog.pg_dist_partition p ON p.colocationid = me.colocationid AND p.partmethod = 'h'\n      JOIN pg_catalog.pg_dist_shard s ON s.logicalrelid = p.logicalrelid AND s.shardminvalue = me.shardminvalue\n     GROUP BY me.colocationid, me.shardminvalue\n$function$\n",
+        "pg_partdist"
+      ],
+      [
+        "partdist.group_leader_now(bigint,integer[])",
+        "CREATE OR REPLACE FUNCTION partdist.group_leader_now(p_gid bigint, p_extra integer[] DEFAULT '{}'::integer[])\n RETURNS integer\n LANGUAGE plpgsql\nAS $function$\nDECLARE\n    m record;\n    n integer;\nBEGIN\n    SELECT primary_node, secondary_nodes INTO m FROM partdist.partition_map WHERE partition_id = p_gid::oid;\n    IF NOT FOUND THEN\n        RETURN NULL;\n    END IF;\n    FOREACH n IN ARRAY (ARRAY[m.primary_node] || m.secondary_nodes || p_extra) LOOP\n        IF partdist.node_group_status(n, p_gid, 'state') = 'leader' THEN\n            RETURN n;\n        END IF;\n    END LOOP;\n    RETURN NULL;\nEND $function$\n",
+        "pg_partdist"
+      ],
+      [
+        "partdist.node_exec(integer,text,boolean)",
+        "CREATE OR REPLACE FUNCTION partdist.node_exec(p_node integer, p_cmd text, p_strict boolean DEFAULT true)\n RETURNS text\n LANGUAGE plpgsql\nAS $function$\nDECLARE\n    h text;\n    p integer;\nBEGIN\n    SELECT hostname, port INTO h, p FROM partdist.node_map WHERE node_id = p_node;\n    IF h IS NULL THEN\n        IF p_strict THEN\n            RAISE EXCEPTION 'node_map \u91cc\u6ca1\u6709\u8282\u70b9 %', p_node;\n        END IF;\n        RETURN NULL;\n    END IF;\n    RETURN partdist.addr_exec(h, p, p_cmd, p_strict);\nEND $function$\n",
+        "pg_partdist"
+      ]
+    ]
+  }
+}

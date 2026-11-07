@@ -1,0 +1,64 @@
+{
+  "scope": "Recover the actually migrated primary after r66's failed restart. Install source/SQL only in the marked seven-node fixture; retain all committed member and data history.",
+  "previous_requests": {
+    "promote": "2c8a6b60-0946-43ee-ba0a-72786c518f8f",
+    "remove": "7440669f-3be4-4b13-9a24-7f87df44c3e5",
+    "conflict": "efcb9a3f-b4be-4db0-b460-f26c3c9404ee"
+  },
+  "steps": [
+    {
+      "label": "install",
+      "code": 0
+    },
+    {
+      "label": "install-partdist",
+      "code": 0
+    },
+    {
+      "label": "2-start-1",
+      "code": 0
+    },
+    {
+      "label": "3-start-2",
+      "code": 0
+    },
+    {
+      "label": "4-start-3",
+      "code": 0
+    },
+    {
+      "label": "5-start-47",
+      "code": 0
+    },
+    {
+      "label": "6-start-49",
+      "code": 0
+    },
+    {
+      "label": "7-start-51",
+      "code": 0
+    },
+    {
+      "label": "8-start-57",
+      "code": 0
+    }
+  ],
+  "source_hashes": {
+    "src/raft_consensus.c": "c3638c56312135010a181cb12bd0ae071dbd9fe5e7f80344c8a59cec97b40da6",
+    "sql/local_primary_recovery.sql": "05dfe92caa24f979aad4e8a7365c9a8a56c105c27e2b597315ccbc2a87ac0b2d",
+    "sql/pg_raft--1.0.sql": "46560885136453cc3616d58789a76db34c94a0491df20f5f42c237df1d20cb72",
+    "Makefile": "923c09f57ef2a0acac5c19ebaaa98cce7c0de08f63cb84623f2e9d30fba0da26",
+    "partdist/src/replay/replay_checkpoint.c": "8433b517dcacb5e590ad79049b70e9b76c3ed788ed384cab423981685b1895e1"
+  },
+  "prepared_before": {
+    "1": [],
+    "2": [],
+    "3": [],
+    "47": [],
+    "49": [],
+    "51": [],
+    "57": []
+  },
+  "transient": [],
+  "error": "IndexError('tuple index out of range')"
+}

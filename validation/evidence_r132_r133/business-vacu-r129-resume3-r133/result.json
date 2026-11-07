@@ -1,0 +1,1479 @@
+{
+  "scope": "Continue only after the recorded original COMMIT and ROLLBACK. Resolve\nread-only transaction 81925's unknown response through original durable records;\nnever redo the writes or rollback. Retry only fresh read-only verification.\n",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777318.7167091,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.7909731864929199
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777319.5085347,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.9955554008483887
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777320.507934,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.9430146217346191
+    },
+    {
+      "node": 49,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777321.4903944,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.9805252552032471
+    },
+    {
+      "node": 51,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777322.471904,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.9946174621582031
+    },
+    {
+      "node": 57,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777324.4886847,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 3.6784911155700684
+    },
+    {
+      "node": 3,
+      "sql": "SELECT local_oid,partdist.pg_raft_group_committed_plsn(102013) FROM partdist.shard_identity WHERE global_shard_id=102013",
+      "args": [],
+      "at": 1793777328.266204,
+      "result": [
+        [
+          26233,
+          733
+        ]
+      ],
+      "seconds": 6.6898064613342285
+    },
+    {
+      "node": 3,
+      "sql": "SELECT g,d.* FROM generate_series(1,%s) g CROSS JOIN LATERAL partdist.partwal_read_dtx_record(%s::oid,g) d WHERE d.dtxid=81925 ORDER BY g",
+      "args": [
+        733,
+        26233
+      ],
+      "at": 1793777334.9751966,
+      "result": [
+        [
+          731,
+          1,
+          81925,
+          102013,
+          0,
+          0,
+          []
+        ],
+        [
+          733,
+          2,
+          81925,
+          102013,
+          0,
+          2,
+          [
+            102012,
+            102013
+          ]
+        ]
+      ],
+      "seconds": 6.945888519287109
+    },
+    {
+      "node": 51,
+      "sql": "SELECT local_oid,partdist.pg_raft_group_committed_plsn(102013) FROM partdist.shard_identity WHERE global_shard_id=102013",
+      "args": [],
+      "at": 1793777341.9233234,
+      "result": [
+        [
+          18496,
+          733
+        ]
+      ],
+      "seconds": 5.537153005599976
+    },
+    {
+      "node": 51,
+      "sql": "SELECT g,d.* FROM generate_series(1,%s) g CROSS JOIN LATERAL partdist.partwal_read_dtx_record(%s::oid,g) d WHERE d.dtxid=81925 ORDER BY g",
+      "args": [
+        733,
+        18496
+      ],
+      "at": 1793777347.4729786,
+      "result": [
+        [
+          731,
+          1,
+          81925,
+          102013,
+          0,
+          0,
+          []
+        ],
+        [
+          733,
+          2,
+          81925,
+          102013,
+          0,
+          2,
+          [
+            102012,
+            102013
+          ]
+        ]
+      ],
+      "seconds": 9.512753963470459
+    },
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1290001,
+          1290004
+        ]
+      ],
+      "at": 1793777356.9925048,
+      "error": {
+        "code": "08006",
+        "message": "DTX control request failed",
+        "detail": "ERROR:  participant prepare failed or timed out\nCONTEXT:  PL/pgSQL function dtx_coordinate(bigint) line 22 at RAISE\n"
+      },
+      "seconds": 62.20768737792969
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777419.4164922,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 2.099785566329956
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777421.7122777,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.550995111465454
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777423.4290643,
+      "result": [
+        [
+          "on",
+          1,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.8369851112365723
+    },
+    {
+      "node": 49,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777424.2686796,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 2.2110579013824463
+    },
+    {
+      "node": 51,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777426.4954727,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          [
+            {
+              "dtxid": 81926,
+              "phase": "ABORT",
+              "coord_gsid": 102013,
+              "created_at": "2026-11-04T07:29:32.274511+00:00"
+            }
+          ]
+        ]
+      ],
+      "seconds": 1.2210667133331299
+    },
+    {
+      "node": 57,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777427.9439461,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.9750747680664062
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777434.9593666,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.7796218395233154
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777435.7574496,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.7182974815368652
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777437.4869204,
+      "result": [
+        [
+          "on",
+          1,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.2736594676971436
+    },
+    {
+      "node": 49,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777438.7627344,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 2.9186954498291016
+    },
+    {
+      "node": 51,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777441.7065506,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          [
+            {
+              "dtxid": 81926,
+              "phase": "ABORT",
+              "coord_gsid": 102013,
+              "created_at": "2026-11-04T07:29:32.274511+00:00"
+            }
+          ]
+        ]
+      ],
+      "seconds": 2.064286708831787
+    },
+    {
+      "node": 57,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777444.256607,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 4.224294900894165
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777453.5149868,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.4081032276153564
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777454.9596531,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.0339958667755127
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777456.0075405,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.197145938873291
+    },
+    {
+      "node": 49,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777457.2150056,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.718902826309204
+    },
+    {
+      "node": 51,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777458.956535,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.2231171131134033
+    },
+    {
+      "node": 57,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777460.2041657,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.5283362865447998
+    },
+    {
+      "node": 1,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe WHERE id=ANY(%s::bigint[]) ORDER BY id",
+      "args": [
+        [
+          1290001,
+          1290004
+        ]
+      ],
+      "at": 1793777461.740993,
+      "result": [
+        [
+          1290001,
+          256,
+          "36d891cf528510148a57ef01241bd076"
+        ],
+        [
+          1290004,
+          256,
+          "cf310cf464f3c031ddd0649a615dffd4"
+        ]
+      ],
+      "seconds": 81.74268674850464
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777543.6967673,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.7589495182037354
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777545.4708843,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.3069045543670654
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777546.955198,
+      "result": [
+        [
+          "on",
+          1,
+          0,
+          [
+            {
+              "dtxid": 81927,
+              "phase": "PREPARE",
+              "coord_gsid": 102012,
+              "created_at": "2026-11-04T07:31:04.997229+00:00"
+            }
+          ]
+        ]
+      ],
+      "seconds": 0.9977414608001709
+    },
+    {
+      "node": 49,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777547.9560835,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.7664327621459961
+    },
+    {
+      "node": 51,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777548.7253988,
+      "result": [
+        [
+          "on",
+          1,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.0561566352844238
+    },
+    {
+      "node": 57,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777549.922449,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 2.1172034740448
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777557.1783159,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.5934238433837891
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777557.7762191,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.7657194137573242
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777558.7075388,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          [
+            {
+              "dtxid": 81927,
+              "phase": "PREPARE",
+              "coord_gsid": 102012,
+              "created_at": "2026-11-04T07:31:04.997229+00:00"
+            }
+          ]
+        ]
+      ],
+      "seconds": 0.7509524822235107
+    },
+    {
+      "node": 49,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777559.4678597,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 9.794945478439331
+    },
+    {
+      "node": 51,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777569.2769113,
+      "result": [
+        [
+          "on",
+          1,
+          0,
+          []
+        ]
+      ],
+      "seconds": 4.9189064502716064
+    },
+    {
+      "node": 57,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777574.2523265,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 2.2438395023345947
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777581.5256872,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 2.168034791946411
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777583.6992013,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.9996309280395508
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777584.712995,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          [
+            {
+              "dtxid": 81927,
+              "phase": "PREPARE",
+              "coord_gsid": 102012,
+              "created_at": "2026-11-04T07:31:04.997229+00:00"
+            }
+          ]
+        ]
+      ],
+      "seconds": 1.2378664016723633
+    },
+    {
+      "node": 49,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777585.9838402,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.7108409404754639
+    },
+    {
+      "node": 51,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777587.7238023,
+      "result": [
+        [
+          "on",
+          1,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.0193138122558594
+    },
+    {
+      "node": 57,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777588.7468517,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 2.943880796432495
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777596.9539797,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.8042726516723633
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777598.9797983,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 2.5210578441619873
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777601.6659286,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          [
+            {
+              "dtxid": 81927,
+              "phase": "PREPARE",
+              "coord_gsid": 102012,
+              "created_at": "2026-11-04T07:31:04.997229+00:00"
+            }
+          ]
+        ]
+      ],
+      "seconds": 1.3572742938995361
+    },
+    {
+      "node": 49,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777603.4475472,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.0129542350769043
+    },
+    {
+      "node": 51,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777604.5050957,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 2.2572479248046875
+    },
+    {
+      "node": 57,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777607.4567223,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 2.038316011428833
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777614.6984098,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 3.2449138164520264
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777617.9550288,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.8275210857391357
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777620.665558,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          [
+            {
+              "dtxid": 81927,
+              "phase": "PREPARE",
+              "coord_gsid": 102012,
+              "created_at": "2026-11-04T07:31:04.997229+00:00"
+            }
+          ]
+        ]
+      ],
+      "seconds": 3.0354080200195312
+    },
+    {
+      "node": 49,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777623.7277281,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 3.732813596725464
+    },
+    {
+      "node": 51,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777627.4850934,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 8.763404846191406
+    },
+    {
+      "node": 57,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777636.7219472,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 5.955363035202026
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777648.486707,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.5264444351196289
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777649.0363402,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.5144069194793701
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777650.7793663,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          [
+            {
+              "dtxid": 81927,
+              "phase": "PREPARE",
+              "coord_gsid": 102012,
+              "created_at": "2026-11-04T07:31:04.997229+00:00"
+            }
+          ]
+        ]
+      ],
+      "seconds": 0.9003524780273438
+    },
+    {
+      "node": 49,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777651.6853065,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.0012094974517822
+    },
+    {
+      "node": 51,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777652.6914725,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.8796987533569336
+    },
+    {
+      "node": 57,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777653.5796611,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.6860246658325195
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777659.517514,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.7674734592437744
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777660.458679,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.217792272567749
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777661.6914613,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          [
+            {
+              "dtxid": 81927,
+              "phase": "PREPARE",
+              "coord_gsid": 102012,
+              "created_at": "2026-11-04T07:31:04.997229+00:00"
+            }
+          ]
+        ]
+      ],
+      "seconds": 1.8091747760772705
+    },
+    {
+      "node": 49,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777663.7188334,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 2.2991702556610107
+    },
+    {
+      "node": 51,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777666.0262053,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.993823766708374
+    },
+    {
+      "node": 57,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777667.16885,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.2708024978637695
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777673.774957,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.9062445163726807
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777674.6870267,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.2630643844604492
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777675.0140028,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          [
+            {
+              "dtxid": 81927,
+              "phase": "PREPARE",
+              "coord_gsid": 102012,
+              "created_at": "2026-11-04T07:31:04.997229+00:00"
+            }
+          ]
+        ]
+      ],
+      "seconds": 0.7355554103851318
+    },
+    {
+      "node": 49,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777676.2482736,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.2505292892456055
+    },
+    {
+      "node": 51,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777677.5031374,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.5867693424224854
+    },
+    {
+      "node": 57,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777678.2412527,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.5051915645599365
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777684.9493506,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 1.7332205772399902
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777686.6925397,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.4953444004058838
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777687.9190636,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.8285109996795654
+    },
+    {
+      "node": 49,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777688.766802,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 3.201960325241089
+    },
+    {
+      "node": 51,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777692.5345974,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.7086760997772217
+    },
+    {
+      "node": 57,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t)",
+      "args": [],
+      "at": 1793777693.2667253,
+      "result": [
+        [
+          "on",
+          0,
+          0,
+          []
+        ]
+      ],
+      "seconds": 0.4601399898529053
+    }
+  ],
+  "original_commit": 81921,
+  "unknown_read_only": 81925,
+  "transactions": {
+    "1": [
+      "on",
+      0,
+      0,
+      []
+    ],
+    "2": [
+      "on",
+      0,
+      0,
+      []
+    ],
+    "3": [
+      "on",
+      0,
+      0,
+      []
+    ],
+    "49": [
+      "on",
+      0,
+      0,
+      []
+    ],
+    "51": [
+      "on",
+      0,
+      0,
+      []
+    ],
+    "57": [
+      "on",
+      0,
+      0,
+      []
+    ]
+  },
+  "unknown_read_decisions": {
+    "3": [
+      [
+        731,
+        1,
+        81925,
+        102013,
+        0,
+        0,
+        []
+      ],
+      [
+        733,
+        2,
+        81925,
+        102013,
+        0,
+        2,
+        [
+          102012,
+          102013
+        ]
+      ]
+    ],
+    "51": [
+      [
+        731,
+        1,
+        81925,
+        102013,
+        0,
+        0,
+        []
+      ],
+      [
+        733,
+        2,
+        81925,
+        102013,
+        0,
+        2,
+        [
+          102012,
+          102013
+        ]
+      ]
+    ]
+  },
+  "after_rollback": [
+    [
+      1290001,
+      256,
+      "36d891cf528510148a57ef01241bd076"
+    ],
+    [
+      1290004,
+      256,
+      "cf310cf464f3c031ddd0649a615dffd4"
+    ]
+  ],
+  "passed": true
+}

@@ -1,0 +1,14 @@
+{
+  "scope": "Stop only the repeated original r128 learner-preparation test after the\nsame product retry defect was reproduced. Preserve all storage and requests.\n",
+  "at": 1793768755.190272,
+  "runner": [
+    696541
+  ],
+  "cancel": [
+    [
+      700698,
+      "SELECT * FROM shardpg.prepare_replica_move(E'102012', E'127.0.0.1', 18749, E'127.0.0.1', 18751);",
+      true
+    ]
+  ]
+}

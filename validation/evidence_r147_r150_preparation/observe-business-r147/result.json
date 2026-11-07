@@ -1,0 +1,167 @@
+{
+  "scope": "Read-only wait and lock observation of the existing disposable fixture.\nNo process signal, configuration change, business write or protocol bypass.\n",
+  "nodes": {
+    "1": {
+      "activity": [
+        [
+          828304,
+          "r147-real-vacu",
+          "client backend",
+          "active",
+          null,
+          null,
+          "50.308480",
+          [],
+          "COMMIT"
+        ],
+        [
+          828682,
+          "",
+          "client backend",
+          "active",
+          null,
+          null,
+          "0.991759",
+          [],
+          "SELECT partdist.pg_raft_catchup()"
+        ]
+      ],
+      "advisory_locks": [
+        [
+          "advisory",
+          828304,
+          0,
+          4,
+          8,
+          "ShareLock",
+          true
+        ],
+        [
+          "advisory",
+          828304,
+          1,
+          4,
+          8,
+          "ShareLock",
+          true
+        ]
+      ]
+    },
+    "3": {
+      "activity": [
+        [
+          828312,
+          "citus_internal gpid=30000828304",
+          "client backend",
+          "active",
+          null,
+          null,
+          "47.561857",
+          [],
+          "CALL partdist.dtx_handoff()"
+        ],
+        [
+          828378,
+          "shardpg_dtx_internal",
+          "client backend",
+          "active",
+          null,
+          null,
+          "47.376815",
+          [],
+          "SELECT partdist.dtx_coordinate(98305)"
+        ],
+        [
+          828578,
+          "shardpg_dtx_internal",
+          "client backend",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          "16.357448",
+          [],
+          "SELECT partdist.dtx_decide(102013,98305,2,'{102012,102013}'::bigint[],0)"
+        ],
+        [
+          828649,
+          "",
+          "client backend",
+          "active",
+          "LWLock",
+          "pg_raft_durable_log",
+          "0.313244",
+          [],
+          "SELECT partdist.pg_raft_apply_committed()"
+        ]
+      ],
+      "advisory_locks": [
+        [
+          "advisory",
+          822362,
+          1936745540,
+          1,
+          2,
+          "ExclusiveLock",
+          true
+        ],
+        [
+          "advisory",
+          828578,
+          0,
+          98305,
+          1,
+          "ExclusiveLock",
+          true
+        ]
+      ]
+    },
+    "51": {
+      "activity": [
+        [
+          825603,
+          "",
+          "client backend",
+          "active",
+          null,
+          null,
+          "0.466634",
+          [],
+          "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT NULL"
+        ],
+        [
+          828630,
+          "",
+          "client backend",
+          "active",
+          null,
+          null,
+          "9.706047",
+          [],
+          "SELECT partdist.pg_raft_catchup()"
+        ],
+        [
+          828686,
+          "pg_raft_rpc",
+          "client backend",
+          "active",
+          null,
+          null,
+          "1.018766",
+          [],
+          "SELECT partdist.pg_raft_append_entries_batch(101::bigint, 3, 1012::bigint, 101::bigint, 1012::bigint, 102013::bigint, ARRAY[1013,1014,1015]::bigint[], 101::bigint, ARRAY['{\"partiti"
+        ]
+      ],
+      "advisory_locks": [
+        [
+          "advisory",
+          828686,
+          0,
+          102013,
+          21062,
+          "ExclusiveLock",
+          true
+        ]
+      ]
+    }
+  }
+}

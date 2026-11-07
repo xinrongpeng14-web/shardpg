@@ -1,0 +1,281 @@
+{
+  "scope": "Real table-level readiness over both admitted data groups; preserve all business write fences. Not table activation or business migration.",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT conrelid,conname,convalidated,pg_get_expr(conbin,conrelid) FROM pg_constraint WHERE conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence') ORDER BY 1,2",
+      "args": [],
+      "at": 1793735415.669679,
+      "result": [
+        [
+          19863,
+          "shardpg_onboarding_write_fence",
+          false,
+          "false"
+        ],
+        [
+          19880,
+          "shardpg_onboarding_write_fence",
+          false,
+          "false"
+        ]
+      ],
+      "seconds": 0.2834758758544922
+    },
+    {
+      "node": 2,
+      "sql": "SELECT conrelid,conname,convalidated,pg_get_expr(conbin,conrelid) FROM pg_constraint WHERE conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence') ORDER BY 1,2",
+      "args": [],
+      "at": 1793735415.9544034,
+      "result": [
+        [
+          18038,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          18046,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          18060,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          18068,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ]
+      ],
+      "seconds": 0.4884212017059326
+    },
+    {
+      "node": 3,
+      "sql": "SELECT conrelid,conname,convalidated,pg_get_expr(conbin,conrelid) FROM pg_constraint WHERE conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence') ORDER BY 1,2",
+      "args": [],
+      "at": 1793735416.4461145,
+      "result": [
+        [
+          26215,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          26223,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          26233,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          26241,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          26300,
+          "shardpg_learner_write_fence",
+          false,
+          "false"
+        ],
+        [
+          26300,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ]
+      ],
+      "seconds": 0.23544645309448242
+    },
+    {
+      "node": 49,
+      "sql": "SELECT conrelid,conname,convalidated,pg_get_expr(conbin,conrelid) FROM pg_constraint WHERE conname IN ('shardpg_onboarding_write_fence','shardpg_learner_write_fence') ORDER BY 1,2",
+      "args": [],
+      "at": 1793735416.682373,
+      "result": [
+        [
+          18114,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          18123,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          18138,
+          "shardpg_learner_write_fence",
+          false,
+          "false"
+        ],
+        [
+          18138,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ],
+        [
+          18187,
+          "shardpg_learner_write_fence",
+          false,
+          "false"
+        ],
+        [
+          18187,
+          "shardpg_onboarding_write_fence",
+          true,
+          "false"
+        ]
+      ],
+      "seconds": 1.0248439311981201
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.shardpg_onboarding_readiness('public.r29_witness_probe'::regclass)",
+      "args": [],
+      "at": 1793735417.7081418,
+      "error": {
+        "code": "P0001",
+        "message": "127.0.0.1:18749 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: voting replica 3 is not physically ready",
+        "detail": null,
+        "hint": null
+      },
+      "seconds": 84.77955460548401
+    }
+  ],
+  "fences_before": {
+    "1": [
+      [
+        19863,
+        "shardpg_onboarding_write_fence",
+        false,
+        "false"
+      ],
+      [
+        19880,
+        "shardpg_onboarding_write_fence",
+        false,
+        "false"
+      ]
+    ],
+    "2": [
+      [
+        18038,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        18046,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        18060,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        18068,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ]
+    ],
+    "3": [
+      [
+        26215,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        26223,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        26233,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        26241,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        26300,
+        "shardpg_learner_write_fence",
+        false,
+        "false"
+      ],
+      [
+        26300,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ]
+    ],
+    "49": [
+      [
+        18114,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        18123,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        18138,
+        "shardpg_learner_write_fence",
+        false,
+        "false"
+      ],
+      [
+        18138,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ],
+      [
+        18187,
+        "shardpg_learner_write_fence",
+        false,
+        "false"
+      ],
+      [
+        18187,
+        "shardpg_onboarding_write_fence",
+        true,
+        "false"
+      ]
+    ]
+  },
+  "error": "RaiseException('127.0.0.1:18749 \u4e0a\u6267\u884c\u5931\u8d25\uff1aERROR:  pg_raft: voting replica 3 is not physically ready\\nCONTEXT:  PL/pgSQL function addr_exec(text,integer,text,boolean) line 10 at RAISE\\nPL/pgSQL function shardpg_onboarding_readiness(regclass) line 47 at assignment\\n')"
+}

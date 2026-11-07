@@ -1,0 +1,288 @@
+{
+  "3": {
+    "pending": [
+      [
+        false,
+        0
+      ]
+    ],
+    "coord": [],
+    "decision": [
+      [
+        61441,
+        102012,
+        2,
+        0,
+        [
+          102012,
+          102013
+        ],
+        281,
+        [],
+        "2026-11-03 22:18:55.735387+00:00"
+      ]
+    ],
+    "102012-membership": [
+      [
+        {
+          "role": "leader",
+          "phase": "stable",
+          "source": "durable_config_journal",
+          "group_id": 102012,
+          "learners": [],
+          "generation": 102013,
+          "local_node": 3,
+          "config_term": 37,
+          "leader_node": 3,
+          "local_voter": true,
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "config_index": 198,
+          "current_term": 69,
+          "last_applied": 364,
+          "last_log_index": 364,
+          "committed_voters": [
+            3,
+            49
+          ],
+          "effective_learners": [],
+          "committed_new_voters": [],
+          "effective_new_voters": [],
+          "effective_old_voters": [
+            3,
+            49
+          ],
+          "journal_commit_index": 364,
+          "target_progress_available": false,
+          "configuration_snapshot_kind": "retained_prefix_checkpoint",
+          "configuration_snapshot_term": 37,
+          "membership_change_supported": false,
+          "configuration_snapshot_index": 198
+        }
+      ]
+    ],
+    "102012-bound": [
+      [
+        282
+      ]
+    ],
+    "102012-clog": [
+      [
+        26300,
+        "st=0 sts=0 cts=0",
+        false
+      ]
+    ],
+    "102012-rows": [],
+    "102013-membership": [
+      [
+        {
+          "role": "follower",
+          "phase": "stable",
+          "source": "durable_config_journal",
+          "group_id": 102013,
+          "learners": [],
+          "generation": 102014,
+          "local_node": 3,
+          "config_term": 42,
+          "leader_node": 49,
+          "local_voter": true,
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "config_index": 106,
+          "current_term": 71,
+          "last_applied": 592,
+          "last_log_index": 624,
+          "committed_voters": [
+            3,
+            49
+          ],
+          "effective_learners": [],
+          "committed_new_voters": [],
+          "effective_new_voters": [],
+          "effective_old_voters": [
+            3,
+            49
+          ],
+          "journal_commit_index": 592,
+          "target_progress_available": false,
+          "configuration_snapshot_kind": "retained_prefix_checkpoint",
+          "configuration_snapshot_term": 42,
+          "membership_change_supported": false,
+          "configuration_snapshot_index": 106
+        }
+      ]
+    ],
+    "102013-bound": [
+      [
+        379
+      ]
+    ],
+    "102013-clog": [
+      [
+        26233,
+        "st=0 sts=0 cts=0",
+        false
+      ]
+    ],
+    "102013-rows": {
+      "error": "0A000",
+      "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 26233\uff09\u6267\u884c\u67e5\u8be2",
+      "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+    },
+    "parwal-decision": [
+      [
+        2,
+        61441,
+        102012,
+        0,
+        2,
+        [
+          102012,
+          102013
+        ]
+      ]
+    ]
+  },
+  "49": {
+    "pending": [
+      [
+        false,
+        0
+      ]
+    ],
+    "coord": [],
+    "decision": [
+      [
+        61441,
+        102012,
+        2,
+        0,
+        [
+          102012,
+          102013
+        ],
+        281,
+        [],
+        "2026-11-03 22:18:57.422997+00:00"
+      ]
+    ],
+    "102012-membership": [
+      [
+        {
+          "role": "follower",
+          "phase": "stable",
+          "source": "durable_config_journal",
+          "group_id": 102012,
+          "learners": [],
+          "generation": 102013,
+          "local_node": 49,
+          "config_term": 37,
+          "leader_node": 3,
+          "local_voter": true,
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "config_index": 198,
+          "current_term": 69,
+          "last_applied": 364,
+          "last_log_index": 364,
+          "committed_voters": [
+            3,
+            49
+          ],
+          "effective_learners": [],
+          "committed_new_voters": [],
+          "effective_new_voters": [],
+          "effective_old_voters": [
+            3,
+            49
+          ],
+          "journal_commit_index": 364,
+          "target_progress_available": false,
+          "configuration_snapshot_kind": "retained_prefix_checkpoint",
+          "configuration_snapshot_term": 37,
+          "membership_change_supported": false,
+          "configuration_snapshot_index": 198
+        }
+      ]
+    ],
+    "102012-bound": [
+      [
+        282
+      ]
+    ],
+    "102012-clog": [
+      [
+        18138,
+        "st=0 sts=0 cts=0",
+        false
+      ]
+    ],
+    "102012-rows": {
+      "error": "0A000",
+      "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 18138\uff09\u6267\u884c\u67e5\u8be2",
+      "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002"
+    },
+    "102013-membership": [
+      [
+        {
+          "role": "leader",
+          "phase": "stable",
+          "source": "durable_config_journal",
+          "group_id": 102013,
+          "learners": [],
+          "generation": 102014,
+          "local_node": 49,
+          "config_term": 42,
+          "leader_node": 49,
+          "local_voter": true,
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "config_index": 106,
+          "current_term": 71,
+          "last_applied": 592,
+          "last_log_index": 628,
+          "committed_voters": [
+            3,
+            49
+          ],
+          "effective_learners": [],
+          "committed_new_voters": [],
+          "effective_new_voters": [],
+          "effective_old_voters": [
+            3,
+            49
+          ],
+          "journal_commit_index": 592,
+          "target_progress_available": false,
+          "configuration_snapshot_kind": "retained_prefix_checkpoint",
+          "configuration_snapshot_term": 42,
+          "membership_change_supported": false,
+          "configuration_snapshot_index": 106
+        }
+      ]
+    ],
+    "102013-bound": [
+      [
+        379
+      ]
+    ],
+    "102013-clog": [
+      [
+        18187,
+        "st=0 sts=0 cts=0",
+        false
+      ]
+    ],
+    "102013-rows": [],
+    "parwal-decision": [
+      [
+        2,
+        61441,
+        102012,
+        0,
+        2,
+        [
+          102012,
+          102013
+        ]
+      ]
+    ]
+  }
+}

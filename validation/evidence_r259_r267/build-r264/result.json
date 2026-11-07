@@ -1,0 +1,31 @@
+{
+  "scope": "Private build for verified follower replay resume and selected final outcome baseline. No install or running library mutation.",
+  "steps": [
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-raft-src-r264-verified-resume",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 2,
+      "seconds": 43.09489613678306
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c",
+      "sql/pg_raft--1.0.sql",
+      "sql/handover_reconciliation.sql"
+    ],
+    "pg-partdist-src": [
+      "src/shard_clog.c",
+      "src/replay/replica_log_image.c",
+      "include/shard_clog.h",
+      "test/test_log_image_postbaseline.py"
+    ]
+  },
+  "error": "AssertionError('pg-raft-src')"
+}

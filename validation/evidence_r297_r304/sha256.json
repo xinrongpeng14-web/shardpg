@@ -1,0 +1,81 @@
+{
+  "scope": "Preserve original-directory restart, all-three real physical-image PASS, verified replay resume and negative corruption refusal, then first baseline/checkpoint observation race failure and subsequent recovered follower proof. No migration closure PASS claimed.",
+  "directories": [
+    "upgrade-recovery-r297",
+    "continue-closure-r300",
+    "diagnose-resume-r304",
+    "continue-recovery-r299",
+    "original-image-recovery-r298"
+  ],
+  "redacted": [],
+  "files": {
+    "continue-closure-r300/result.json": {
+      "bytes": 255,
+      "sha256": "cc2580ef6f65f735931d355f25ef043138c2b6fd78642efa17c34f66476862ee"
+    },
+    "continue-recovery-r299/recover_original_images_r298.log": {
+      "bytes": 663,
+      "sha256": "e63669a03d60b808124c65520afbf5ec34f34692b0759eba89e928932bc15f3d"
+    },
+    "continue-recovery-r299/result.json": {
+      "bytes": 522,
+      "sha256": "2c128a37bde4a29f2fcd04715b2eeb6f9d585ee44c073da767dcda5efd1d52a6"
+    },
+    "continue-recovery-r299/upgrade_recovery_r297.log": {
+      "bytes": 204,
+      "sha256": "56176f15a199c5c5ff7ec31403809e3ae24ed01703834d6846d8a26dd0603ac4"
+    },
+    "diagnose-resume-r304/result.json": {
+      "bytes": 3678,
+      "sha256": "8d2cd2b5797389079dc0106578a158476cf9953685f37994837f6eef5f91fbcc"
+    },
+    "original-image-recovery-r298/failure-node3.log": {
+      "bytes": 220000,
+      "sha256": "515afc17de71cecb2b942bcc93b00e0a2690239aeb18d45ecf3ca0b5a757f152"
+    },
+    "original-image-recovery-r298/failure-node47.log": {
+      "bytes": 220000,
+      "sha256": "662be02eabfc8af564bee9e4c9f74e564594864d655b0149311afee336196340"
+    },
+    "original-image-recovery-r298/failure-node51.log": {
+      "bytes": 220000,
+      "sha256": "271e954dd05afcf3e5bba0ed0caeaac5a80e99f7b75b7ed19b309490cad688af"
+    },
+    "original-image-recovery-r298/result.json": {
+      "bytes": 19991,
+      "sha256": "811e95f117a6a564d8cc5e403edecd6de6c15f9db7cbb291fb88b65f8430491a"
+    },
+    "upgrade-recovery-r297/install-pg-partdist-src.log": {
+      "bytes": 1729,
+      "sha256": "f11b3ea7b399ec7ba1755e406eeb716838d65eedf07800128cc788ac0c679a06"
+    },
+    "upgrade-recovery-r297/install-pg-raft-src.log": {
+      "bytes": 2325,
+      "sha256": "3e8013649a74e1f60abd1800366f2d04c7b4d81543666f8c05fce5ab7e2cad2e"
+    },
+    "upgrade-recovery-r297/result.json": {
+      "bytes": 1777075,
+      "sha256": "39d6d742f8de3da431fd9d9d525f8aaf3481615aac9d019974512fbb49050ebc"
+    },
+    "upgrade-recovery-r297/start-1.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "upgrade-recovery-r297/start-2.log": {
+      "bytes": 54,
+      "sha256": "55cbef0d0d6fa340b7c897beeb2d1f44d9d9da284c9db7ffbadbd3c18661762c"
+    },
+    "upgrade-recovery-r297/start-3.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "upgrade-recovery-r297/start-47.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "upgrade-recovery-r297/start-51.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    }
+  }
+}

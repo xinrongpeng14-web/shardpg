@@ -1,0 +1,53 @@
+{
+  "scope": "Rebuild after the r287 historical abort-metadata classifier omission. Validate the\ncomplete pre-baseline payload and retain the newer baseline as authority.\nNo install or running library changes.\n",
+  "steps": [
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_log_image_history_order.py"
+      ],
+      "code": 0,
+      "seconds": 2.396443370729685
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_log_image_postbaseline.py"
+      ],
+      "code": 0,
+      "seconds": 3.885419965721667
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-raft-src-r264-verified-resume",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 0.6212647082284093
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-partdist-src-r264-verified-resume",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 18.30967526976019
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [],
+    "pg-partdist-src": [
+      "src/replay/replica_log_image.c",
+      "test/test_log_image_postbaseline.py"
+    ]
+  },
+  "passed": true
+}

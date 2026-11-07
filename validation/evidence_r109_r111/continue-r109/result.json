@@ -1,0 +1,24 @@
+{
+  "scope": "Install the built exact-completion fix, verify actual CLI resumption, then retry business acceptance after the earlier read-only failure. Never run compilation concurrently with this business test.",
+  "stages": [
+    {
+      "stage": "upgrade_completion_cli_r109",
+      "start": 1793742768.7096899,
+      "code": 0,
+      "seconds": 203.67378044128418
+    },
+    {
+      "stage": "cli_node_resume_r109",
+      "start": 1793742972.399632,
+      "code": 0,
+      "seconds": 222.30469369888306
+    },
+    {
+      "stage": "business_vacu_r109",
+      "start": 1793743194.716467,
+      "code": 1,
+      "seconds": 312.24993228912354
+    }
+  ],
+  "error": "AssertionError('business_vacu_r109')"
+}

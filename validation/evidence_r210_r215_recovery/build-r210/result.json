@@ -1,0 +1,66 @@
+{
+  "scope": "Offline private build for metadata-only terminal recovery touch classification; no existing environment writes.",
+  "steps": [
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_handover_touch_lifetime.py"
+      ],
+      "code": 0,
+      "seconds": 0.456862960010767
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/test/test_pending_verdict_dispatch.py"
+      ],
+      "code": 0,
+      "seconds": 0.7058731345459819
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-raft-src/test/test_retained_native_decision.py"
+      ],
+      "code": 0,
+      "seconds": 0.7973485579714179
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-raft-src-r210-retained-verdict",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 63.20780623331666
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-partdist-src-r210-retained-verdict",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 13.734319205395877
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c",
+      "test/test_retained_native_decision.py"
+    ],
+    "pg-partdist-src": [
+      "src/raft_boundary.c",
+      "src/dtx_pending.c",
+      "src/dtx/dtx_participant.c",
+      "test/test_pending_verdict_dispatch.py"
+    ]
+  },
+  "passed": true
+}

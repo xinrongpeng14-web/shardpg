@@ -1,0 +1,1951 @@
+{
+  "scope": "Upgrade SQL in the sole disposable fixture and observe automatic VACU\nABORT of the original failed read 81922. No manual decision, metadata deletion,\nbusiness replay, membership change or PostgreSQL restart is performed.\n",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776012.4691002,
+      "result": [
+        [
+          [],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 1.2691175937652588
+    },
+    {
+      "node": 2,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776013.7432296,
+      "result": [
+        [
+          [
+            {
+              "dtxid": 36867,
+              "phase": "OPEN",
+              "coord_gsid": 102012,
+              "created_at": "2026-11-03T12:04:28.667854+00:00"
+            }
+          ],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 1.0228142738342285
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776014.7669086,
+      "result": [
+        [
+          [
+            {
+              "dtxid": 81922,
+              "phase": "OPEN",
+              "coord_gsid": 102012,
+              "created_at": "2026-11-04T06:52:26.535099+00:00"
+            }
+          ],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 1.4549052715301514
+    },
+    {
+      "node": 47,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776016.2229505,
+      "result": [
+        [
+          [],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 2.7272439002990723
+    },
+    {
+      "node": 49,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776018.9514203,
+      "result": [
+        [
+          [],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 1.4800574779510498
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776020.4878335,
+      "result": [
+        [
+          [],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 1.2515959739685059
+    },
+    {
+      "node": 57,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776021.7405472,
+      "result": [
+        [
+          [],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 1.517033576965332
+    },
+    {
+      "node": 3,
+      "sql": "SELECT to_jsonb(b) FROM partdist.dtx_coord_branch b WHERE dtxid=81922 ORDER BY gid",
+      "label": null,
+      "args": [],
+      "at": 1793776023.2591798,
+      "result": [
+        [
+          {
+            "gid": "shardpg_fc_81922_102012_3",
+            "port": 18734,
+            "vote": false,
+            "dtxid": 81922,
+            "gsids": [
+              102012
+            ],
+            "hostname": "127.0.0.1"
+          }
+        ],
+        [
+          {
+            "gid": "shardpg_fc_81922_102012_4",
+            "port": 18751,
+            "vote": false,
+            "dtxid": 81922,
+            "gsids": [
+              102013
+            ],
+            "hostname": "127.0.0.1"
+          }
+        ]
+      ],
+      "seconds": 0.7355420589447021
+    },
+    {
+      "node": 1,
+      "sql": "SELECT pid,application_name,left(query,200) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND (application_name='shardpgctl' OR application_name LIKE 'r129-real-vacu%%' OR query LIKE 'SELECT * FROM shardpg.%%replica_move(%%' OR query LIKE 'SELECT partdist.pg_raft_group_verify_replicas(%%')",
+      "label": null,
+      "args": [],
+      "at": 1793776024.0001137,
+      "result": [],
+      "seconds": 1.4766333103179932
+    },
+    {
+      "node": 1,
+      "sql": null,
+      "label": "node_admission",
+      "args": [],
+      "at": 1793776025.6732006,
+      "result": null,
+      "seconds": 2.0013742446899414
+    },
+    {
+      "node": 1,
+      "sql": null,
+      "label": "node_retirement",
+      "args": [],
+      "at": 1793776027.6781745,
+      "result": null,
+      "seconds": 0.5505027770996094
+    },
+    {
+      "node": 1,
+      "sql": null,
+      "label": "node_removal",
+      "args": [],
+      "at": 1793776028.424622,
+      "result": null,
+      "seconds": 1.8587872982025146
+    },
+    {
+      "node": 2,
+      "sql": "SELECT pid,application_name,left(query,200) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND (application_name='shardpgctl' OR application_name LIKE 'r129-real-vacu%%' OR query LIKE 'SELECT * FROM shardpg.%%replica_move(%%' OR query LIKE 'SELECT partdist.pg_raft_group_verify_replicas(%%')",
+      "label": null,
+      "args": [],
+      "at": 1793776030.5202806,
+      "result": [],
+      "seconds": 0.6972193717956543
+    },
+    {
+      "node": 2,
+      "sql": null,
+      "label": "node_admission",
+      "args": [],
+      "at": 1793776031.2208068,
+      "result": null,
+      "seconds": 2.2588648796081543
+    },
+    {
+      "node": 2,
+      "sql": null,
+      "label": "node_retirement",
+      "args": [],
+      "at": 1793776033.5067394,
+      "result": null,
+      "seconds": 0.7136993408203125
+    },
+    {
+      "node": 2,
+      "sql": null,
+      "label": "node_removal",
+      "args": [],
+      "at": 1793776034.2477105,
+      "result": null,
+      "seconds": 1.4755055904388428
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,left(query,200) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND (application_name='shardpgctl' OR application_name LIKE 'r129-real-vacu%%' OR query LIKE 'SELECT * FROM shardpg.%%replica_move(%%' OR query LIKE 'SELECT partdist.pg_raft_group_verify_replicas(%%')",
+      "label": null,
+      "args": [],
+      "at": 1793776035.733807,
+      "result": [],
+      "seconds": 1.5484740734100342
+    },
+    {
+      "node": 3,
+      "sql": null,
+      "label": "node_admission",
+      "args": [],
+      "at": 1793776037.4385989,
+      "result": null,
+      "seconds": 3.2666521072387695
+    },
+    {
+      "node": 3,
+      "sql": null,
+      "label": "node_retirement",
+      "args": [],
+      "at": 1793776040.7750218,
+      "result": null,
+      "seconds": 0.9277048110961914
+    },
+    {
+      "node": 3,
+      "sql": null,
+      "label": "node_removal",
+      "args": [],
+      "at": 1793776042.0137243,
+      "result": null,
+      "seconds": 1.7166736125946045
+    },
+    {
+      "node": 47,
+      "sql": "SELECT pid,application_name,left(query,200) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND (application_name='shardpgctl' OR application_name LIKE 'r129-real-vacu%%' OR query LIKE 'SELECT * FROM shardpg.%%replica_move(%%' OR query LIKE 'SELECT partdist.pg_raft_group_verify_replicas(%%')",
+      "label": null,
+      "args": [],
+      "at": 1793776043.74175,
+      "result": [],
+      "seconds": 2.968118906021118
+    },
+    {
+      "node": 47,
+      "sql": null,
+      "label": "node_admission",
+      "args": [],
+      "at": 1793776046.7148912,
+      "result": null,
+      "seconds": 3.961724042892456
+    },
+    {
+      "node": 47,
+      "sql": null,
+      "label": "node_retirement",
+      "args": [],
+      "at": 1793776050.9431736,
+      "result": null,
+      "seconds": 1.5649700164794922
+    },
+    {
+      "node": 47,
+      "sql": null,
+      "label": "node_removal",
+      "args": [],
+      "at": 1793776052.5237827,
+      "result": null,
+      "seconds": 2.685380458831787
+    },
+    {
+      "node": 49,
+      "sql": "SELECT pid,application_name,left(query,200) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND (application_name='shardpgctl' OR application_name LIKE 'r129-real-vacu%%' OR query LIKE 'SELECT * FROM shardpg.%%replica_move(%%' OR query LIKE 'SELECT partdist.pg_raft_group_verify_replicas(%%')",
+      "label": null,
+      "args": [],
+      "at": 1793776055.2278495,
+      "result": [],
+      "seconds": 1.285841941833496
+    },
+    {
+      "node": 49,
+      "sql": null,
+      "label": "node_admission",
+      "args": [],
+      "at": 1793776056.5162685,
+      "result": null,
+      "seconds": 1.9354641437530518
+    },
+    {
+      "node": 49,
+      "sql": null,
+      "label": "node_retirement",
+      "args": [],
+      "at": 1793776058.691455,
+      "result": null,
+      "seconds": 1.2631468772888184
+    },
+    {
+      "node": 49,
+      "sql": null,
+      "label": "node_removal",
+      "args": [],
+      "at": 1793776060.0083885,
+      "result": null,
+      "seconds": 2.4961130619049072
+    },
+    {
+      "node": 51,
+      "sql": "SELECT pid,application_name,left(query,200) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND (application_name='shardpgctl' OR application_name LIKE 'r129-real-vacu%%' OR query LIKE 'SELECT * FROM shardpg.%%replica_move(%%' OR query LIKE 'SELECT partdist.pg_raft_group_verify_replicas(%%')",
+      "label": null,
+      "args": [],
+      "at": 1793776062.7211301,
+      "result": [],
+      "seconds": 2.745389699935913
+    },
+    {
+      "node": 51,
+      "sql": null,
+      "label": "node_admission",
+      "args": [],
+      "at": 1793776065.5369437,
+      "result": null,
+      "seconds": 4.994861602783203
+    },
+    {
+      "node": 51,
+      "sql": null,
+      "label": "node_retirement",
+      "args": [],
+      "at": 1793776070.7650056,
+      "result": null,
+      "seconds": 1.967923879623413
+    },
+    {
+      "node": 51,
+      "sql": null,
+      "label": "node_removal",
+      "args": [],
+      "at": 1793776072.7476537,
+      "result": null,
+      "seconds": 2.172407627105713
+    },
+    {
+      "node": 57,
+      "sql": "SELECT pid,application_name,left(query,200) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND (application_name='shardpgctl' OR application_name LIKE 'r129-real-vacu%%' OR query LIKE 'SELECT * FROM shardpg.%%replica_move(%%' OR query LIKE 'SELECT partdist.pg_raft_group_verify_replicas(%%')",
+      "label": null,
+      "args": [],
+      "at": 1793776074.9895005,
+      "result": [],
+      "seconds": 1.223365068435669
+    },
+    {
+      "node": 57,
+      "sql": null,
+      "label": "node_admission",
+      "args": [],
+      "at": 1793776076.2156773,
+      "result": null,
+      "seconds": 2.343980312347412
+    },
+    {
+      "node": 57,
+      "sql": null,
+      "label": "node_retirement",
+      "args": [],
+      "at": 1793776078.9750726,
+      "result": null,
+      "seconds": 1.5387704372406006
+    },
+    {
+      "node": 57,
+      "sql": null,
+      "label": "node_removal",
+      "args": [],
+      "at": 1793776080.7631354,
+      "result": null,
+      "seconds": 1.5202317237854004
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.node_admission_observation()",
+      "label": null,
+      "args": [],
+      "at": 1793776082.9701247,
+      "result": [
+        [
+          {
+            "user": "postgres",
+            "vacu": "on",
+            "fsync": "on",
+            "hooks": true,
+            "nodes": [
+              [
+                1,
+                1,
+                "127.0.0.1",
+                18733,
+                "primary",
+                true,
+                true,
+                true
+              ],
+              [
+                2,
+                2,
+                "127.0.0.1",
+                18734,
+                "primary",
+                true,
+                true,
+                true
+              ],
+              [
+                3,
+                0,
+                "127.0.0.1",
+                18732,
+                "primary",
+                true,
+                true,
+                true
+              ],
+              [
+                4,
+                3,
+                "127.0.0.1",
+                18749,
+                "primary",
+                true,
+                true,
+                true
+              ],
+              [
+                6,
+                5,
+                "127.0.0.1",
+                18751,
+                "primary",
+                true,
+                true,
+                true
+              ]
+            ],
+            "binary": {
+              "format": 1,
+              "postgres": 160014,
+              "block_size": 8192,
+              "long_bytes": 8,
+              "datum_bytes": 8,
+              "float_radix": 2,
+              "little_endian": true,
+              "maximum_alignment": 8,
+              "double_max_exponent": 1024,
+              "double_mantissa_bits": 53,
+              "relation_segment_blocks": 131072
+            },
+            "groups": 4,
+            "shards": [
+              [
+                102010,
+                "public",
+                "r23_recovery_probe",
+                "t",
+                "-2147483648",
+                "-1",
+                "h",
+                "s",
+                3,
+                "id"
+              ],
+              [
+                102011,
+                "public",
+                "r23_recovery_probe",
+                "t",
+                "0",
+                "2147483647",
+                "h",
+                "s",
+                3,
+                "id"
+              ],
+              [
+                102012,
+                "public",
+                "r29_witness_probe",
+                "t",
+                "-2147483648",
+                "-1",
+                "h",
+                "s",
+                4,
+                "id"
+              ],
+              [
+                102013,
+                "public",
+                "r29_witness_probe",
+                "t",
+                "0",
+                "2147483647",
+                "h",
+                "s",
+                4,
+                "id"
+              ]
+            ],
+            "node_id": "3",
+            "service": {
+              "ok": true,
+              "port": 18734,
+              "stage": "service_self_identity",
+              "reason": "ok",
+              "node_id": 3,
+              "uses_server_credentials": true
+            },
+            "database": "postgres",
+            "identity": {
+              "state": "active",
+              "genesis": [
+                {
+                  "node_id": 1,
+                  "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                  "system_identifier": "7703647012090128673"
+                },
+                {
+                  "node_id": 2,
+                  "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                  "system_identifier": "7703647070037064057"
+                },
+                {
+                  "node_id": 3,
+                  "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                  "system_identifier": "7703647113010010516"
+                }
+              ],
+              "node_id": 3,
+              "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "system_identifier": "7703647113010010516"
+            },
+            "prepared": 0,
+            "protocol": 1,
+            "versions": {
+              "citus": "13.1-1",
+              "pg_raft": "1.0",
+              "pg_partdist": "1.0"
+            },
+            "group_ids": [
+              0,
+              102011,
+              102012,
+              102013
+            ],
+            "superuser": true,
+            "max_groups": 256,
+            "coordinator": false,
+            "in_recovery": false,
+            "max_workers": 32,
+            "max_prepared": 100,
+            "raft_enabled": "on",
+            "vacu_pending": 0,
+            "apply_workers": 1,
+            "coordinator_id": "1",
+            "full_page_writes": "on",
+            "coordinator_pending": 1
+          }
+        ]
+      ],
+      "seconds": 7.066382169723511
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.node_admission_check_observation(%s::jsonb,%s::jsonb,%s)",
+      "label": null,
+      "args": [
+        "{\"user\": \"postgres\", \"vacu\": \"on\", \"fsync\": \"on\", \"hooks\": true, \"nodes\": [[1, 1, \"127.0.0.1\", 18733, \"primary\", true, true, true], [2, 2, \"127.0.0.1\", 18734, \"primary\", true, true, true], [3, 0, \"127.0.0.1\", 18732, \"primary\", true, true, true], [4, 3, \"127.0.0.1\", 18749, \"primary\", true, true, true], [6, 5, \"127.0.0.1\", 18751, \"primary\", true, true, true]], \"binary\": {\"format\": 1, \"postgres\": 160014, \"block_size\": 8192, \"long_bytes\": 8, \"datum_bytes\": 8, \"float_radix\": 2, \"little_endian\": true, \"maximum_alignment\": 8, \"double_max_exponent\": 1024, \"double_mantissa_bits\": 53, \"relation_segment_blocks\": 131072}, \"groups\": 4, \"shards\": [[102010, \"public\", \"r23_recovery_probe\", \"t\", \"-2147483648\", \"-1\", \"h\", \"s\", 3, \"id\"], [102011, \"public\", \"r23_recovery_probe\", \"t\", \"0\", \"2147483647\", \"h\", \"s\", 3, \"id\"], [102012, \"public\", \"r29_witness_probe\", \"t\", \"-2147483648\", \"-1\", \"h\", \"s\", 4, \"id\"], [102013, \"public\", \"r29_witness_probe\", \"t\", \"0\", \"2147483647\", \"h\", \"s\", 4, \"id\"]], \"node_id\": \"3\", \"service\": {\"ok\": true, \"port\": 18734, \"stage\": \"service_self_identity\", \"reason\": \"ok\", \"node_id\": 3, \"uses_server_credentials\": true}, \"database\": \"postgres\", \"identity\": {\"state\": \"active\", \"genesis\": [{\"node_id\": 1, \"incarnation\": \"97a2875b-65ef-4c91-818c-7cb424031bb8\", \"system_identifier\": \"7703647012090128673\"}, {\"node_id\": 2, \"incarnation\": \"e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be\", \"system_identifier\": \"7703647070037064057\"}, {\"node_id\": 3, \"incarnation\": \"81af8b53-2507-4cdb-b39c-78c49b1f2e36\", \"system_identifier\": \"7703647113010010516\"}], \"node_id\": 3, \"incarnation\": \"81af8b53-2507-4cdb-b39c-78c49b1f2e36\", \"cluster_uuid\": \"1dd4d518-2667-43e5-848c-a9fed74262ae\", \"system_identifier\": \"7703647113010010516\"}, \"prepared\": 0, \"protocol\": 1, \"versions\": {\"citus\": \"13.1-1\", \"pg_raft\": \"1.0\", \"pg_partdist\": \"1.0\"}, \"group_ids\": [0, 102011, 102012, 102013], \"superuser\": true, \"max_groups\": 256, \"coordinator\": false, \"in_recovery\": false, \"max_workers\": 32, \"max_prepared\": 100, \"raft_enabled\": \"on\", \"vacu_pending\": 0, \"apply_workers\": 1, \"coordinator_id\": \"1\", \"full_page_writes\": \"on\", \"coordinator_pending\": 1}",
+        "{\"user\": \"postgres\", \"vacu\": \"on\", \"fsync\": \"on\", \"hooks\": true, \"nodes\": [[1, 1, \"127.0.0.1\", 18733, \"primary\", true, true, true], [2, 2, \"127.0.0.1\", 18734, \"primary\", true, true, true], [3, 0, \"127.0.0.1\", 18732, \"primary\", true, true, true], [4, 3, \"127.0.0.1\", 18749, \"primary\", true, true, true], [6, 5, \"127.0.0.1\", 18751, \"primary\", true, true, true]], \"binary\": {\"format\": 1, \"postgres\": 160014, \"block_size\": 8192, \"long_bytes\": 8, \"datum_bytes\": 8, \"float_radix\": 2, \"little_endian\": true, \"maximum_alignment\": 8, \"double_max_exponent\": 1024, \"double_mantissa_bits\": 53, \"relation_segment_blocks\": 131072}, \"groups\": 4, \"shards\": [[102010, \"public\", \"r23_recovery_probe\", \"t\", \"-2147483648\", \"-1\", \"h\", \"s\", 3, \"id\"], [102011, \"public\", \"r23_recovery_probe\", \"t\", \"0\", \"2147483647\", \"h\", \"s\", 3, \"id\"], [102012, \"public\", \"r29_witness_probe\", \"t\", \"-2147483648\", \"-1\", \"h\", \"s\", 4, \"id\"], [102013, \"public\", \"r29_witness_probe\", \"t\", \"0\", \"2147483647\", \"h\", \"s\", 4, \"id\"]], \"node_id\": \"3\", \"service\": {\"ok\": true, \"port\": 18734, \"stage\": \"service_self_identity\", \"reason\": \"ok\", \"node_id\": 3, \"uses_server_credentials\": true}, \"database\": \"postgres\", \"identity\": {\"state\": \"active\", \"genesis\": [{\"node_id\": 1, \"incarnation\": \"97a2875b-65ef-4c91-818c-7cb424031bb8\", \"system_identifier\": \"7703647012090128673\"}, {\"node_id\": 2, \"incarnation\": \"e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be\", \"system_identifier\": \"7703647070037064057\"}, {\"node_id\": 3, \"incarnation\": \"81af8b53-2507-4cdb-b39c-78c49b1f2e36\", \"system_identifier\": \"7703647113010010516\"}], \"node_id\": 3, \"incarnation\": \"81af8b53-2507-4cdb-b39c-78c49b1f2e36\", \"cluster_uuid\": \"1dd4d518-2667-43e5-848c-a9fed74262ae\", \"system_identifier\": \"7703647113010010516\"}, \"prepared\": 0, \"protocol\": 1, \"versions\": {\"citus\": \"13.1-1\", \"pg_raft\": \"1.0\", \"pg_partdist\": \"1.0\"}, \"group_ids\": [0, 102011, 102012, 102013], \"superuser\": true, \"max_groups\": 256, \"coordinator\": false, \"in_recovery\": false, \"max_workers\": 32, \"max_prepared\": 100, \"raft_enabled\": \"on\", \"vacu_pending\": 0, \"apply_workers\": 1, \"coordinator_id\": \"1\", \"full_page_writes\": \"on\", \"coordinator_pending\": 1}",
+        "original rejected read"
+      ],
+      "at": 1793776090.2590518,
+      "error": {
+        "code": "55000",
+        "message": "node preflight failed at original rejected read: unresolved transactions",
+        "detail": "PG prepared=0 VACU pending=0 coordinator registrations=1"
+      },
+      "seconds": 0.663062572479248
+    },
+    {
+      "node": 1,
+      "sql": null,
+      "label": "first_shard_coordinator",
+      "args": [],
+      "at": 1793776090.9422462,
+      "result": null,
+      "seconds": 1.0874018669128418
+    },
+    {
+      "node": 2,
+      "sql": null,
+      "label": "first_shard_coordinator",
+      "args": [],
+      "at": 1793776092.096165,
+      "result": null,
+      "seconds": 1.4725847244262695
+    },
+    {
+      "node": 47,
+      "sql": null,
+      "label": "first_shard_coordinator",
+      "args": [],
+      "at": 1793776093.6805148,
+      "result": null,
+      "seconds": 2.595691442489624
+    },
+    {
+      "node": 49,
+      "sql": null,
+      "label": "first_shard_coordinator",
+      "args": [],
+      "at": 1793776096.4312484,
+      "result": null,
+      "seconds": 2.047687530517578
+    },
+    {
+      "node": 51,
+      "sql": null,
+      "label": "first_shard_coordinator",
+      "args": [],
+      "at": 1793776098.7341535,
+      "result": null,
+      "seconds": 1.973228931427002
+    },
+    {
+      "node": 57,
+      "sql": null,
+      "label": "first_shard_coordinator",
+      "args": [],
+      "at": 1793776100.937866,
+      "result": null,
+      "seconds": 1.6366569995880127
+    },
+    {
+      "node": 3,
+      "sql": null,
+      "label": "first_shard_coordinator",
+      "args": [],
+      "at": 1793776102.6749792,
+      "result": null,
+      "seconds": 0.7802581787109375
+    },
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776103.5214217,
+      "result": [
+        [
+          [],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.5138535499572754
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776104.0417588,
+      "result": [
+        [
+          [
+            {
+              "dtxid": 81922,
+              "phase": "OPEN",
+              "coord_gsid": 102012,
+              "created_at": "2026-11-04T06:52:26.535099+00:00"
+            }
+          ],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.37319040298461914
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776104.6845863,
+      "result": [
+        [
+          [],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 1.230964183807373
+    },
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776110.950912,
+      "result": [
+        [
+          [],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.9901103973388672
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776111.9845812,
+      "result": [
+        [
+          [
+            {
+              "dtxid": 81922,
+              "phase": "ABORT",
+              "coord_gsid": 102012,
+              "created_at": "2026-11-04T06:52:26.535099+00:00"
+            }
+          ],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 1.4545061588287354
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776113.5181515,
+      "result": [
+        [
+          [],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.6614997386932373
+    },
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776119.524765,
+      "result": [
+        [
+          [],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 2.226151704788208
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776121.9592059,
+      "result": [
+        [
+          [
+            {
+              "dtxid": 81922,
+              "phase": "ABORT",
+              "coord_gsid": 102012,
+              "created_at": "2026-11-04T06:52:26.535099+00:00"
+            }
+          ],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 2.2170755863189697
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776124.2036512,
+      "result": [
+        [
+          [],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 1.2550427913665771
+    },
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776130.4787047,
+      "result": [
+        [
+          [],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 1.4681613445281982
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776132.1865888,
+      "result": [
+        [
+          [
+            {
+              "dtxid": 81922,
+              "phase": "ABORT",
+              "coord_gsid": 102012,
+              "created_at": "2026-11-04T06:52:26.535099+00:00"
+            }
+          ],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.5012345314025879
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776132.7339704,
+      "result": [
+        [
+          [],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 1.271920919418335
+    },
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776139.2264025,
+      "result": [
+        [
+          [],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 1.7275042533874512
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776140.975638,
+      "result": [
+        [
+          [
+            {
+              "dtxid": 81922,
+              "phase": "ABORT",
+              "coord_gsid": 102012,
+              "created_at": "2026-11-04T06:52:26.535099+00:00"
+            }
+          ],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 1.2634129524230957
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776142.2637098,
+      "result": [
+        [
+          [],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 1.1633212566375732
+    },
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776148.4836216,
+      "result": [
+        [
+          [],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.956477165222168
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776149.4710507,
+      "result": [
+        [
+          [
+            {
+              "dtxid": 81922,
+              "phase": "ABORT",
+              "coord_gsid": 102012,
+              "created_at": "2026-11-04T06:52:26.535099+00:00"
+            }
+          ],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.7531287670135498
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776150.2438707,
+      "result": [
+        [
+          [],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.9449493885040283
+    },
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776156.2293487,
+      "result": [
+        [
+          [],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.46341586112976074
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776156.7181005,
+      "result": [
+        [
+          [
+            {
+              "dtxid": 81922,
+              "phase": "ABORT",
+              "coord_gsid": 102012,
+              "created_at": "2026-11-04T06:52:26.535099+00:00"
+            }
+          ],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.4707143306732178
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776157.1980386,
+      "result": [
+        [
+          [],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.7261455059051514
+    },
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776162.9467664,
+      "result": [
+        [
+          [],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.29747509956359863
+    },
+    {
+      "node": 3,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776163.264107,
+      "result": [
+        [
+          [],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.9200708866119385
+    },
+    {
+      "node": 51,
+      "sql": "SELECT (SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM partdist.dtx_coord_tx t),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),current_setting('shardpg.first_shard_coordinator')",
+      "label": null,
+      "args": [],
+      "at": 1793776164.1932378,
+      "result": [
+        [
+          [],
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 1.8154311180114746
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM partdist.dtx_route WHERE gxid=81922",
+      "label": null,
+      "args": [],
+      "at": 1793776166.18685,
+      "result": [],
+      "seconds": 0.5372881889343262
+    },
+    {
+      "node": 3,
+      "sql": "SELECT local_oid,partdist.pg_raft_group_committed_plsn(102012) FROM partdist.shard_identity WHERE global_shard_id=102012",
+      "label": null,
+      "args": [],
+      "at": 1793776166.7538714,
+      "result": [
+        [
+          26300,
+          651
+        ]
+      ],
+      "seconds": 0.962214469909668
+    },
+    {
+      "node": 3,
+      "sql": "SELECT g,d.* FROM generate_series(1,%s) g CROSS JOIN LATERAL partdist.partwal_read_dtx_record(%s::oid,g) d WHERE d.dtxid=81922 ORDER BY g",
+      "label": null,
+      "args": [
+        651,
+        26300
+      ],
+      "at": 1793776167.7676766,
+      "result": [
+        [
+          651,
+          2,
+          81922,
+          102012,
+          0,
+          2,
+          [
+            102012,
+            102013
+          ]
+        ]
+      ],
+      "seconds": 2.9208638668060303
+    },
+    {
+      "node": 51,
+      "sql": "SELECT local_oid,partdist.pg_raft_group_committed_plsn(102012) FROM partdist.shard_identity WHERE global_shard_id=102012",
+      "label": null,
+      "args": [],
+      "at": 1793776170.917087,
+      "result": [
+        [
+          18689,
+          651
+        ]
+      ],
+      "seconds": 1.030256986618042
+    },
+    {
+      "node": 51,
+      "sql": "SELECT g,d.* FROM generate_series(1,%s) g CROSS JOIN LATERAL partdist.partwal_read_dtx_record(%s::oid,g) d WHERE d.dtxid=81922 ORDER BY g",
+      "label": null,
+      "args": [
+        651,
+        18689
+      ],
+      "at": 1793776171.9540203,
+      "result": [
+        [
+          651,
+          2,
+          81922,
+          102012,
+          0,
+          2,
+          [
+            102012,
+            102013
+          ]
+        ]
+      ],
+      "seconds": 1.585174560546875
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.node_admission_observation()",
+      "label": null,
+      "args": [],
+      "at": 1793776173.7599854,
+      "result": [
+        [
+          {
+            "user": "postgres",
+            "vacu": "on",
+            "fsync": "on",
+            "hooks": true,
+            "nodes": [
+              [
+                1,
+                1,
+                "127.0.0.1",
+                18733,
+                "primary",
+                true,
+                true,
+                true
+              ],
+              [
+                2,
+                2,
+                "127.0.0.1",
+                18734,
+                "primary",
+                true,
+                true,
+                true
+              ],
+              [
+                3,
+                0,
+                "127.0.0.1",
+                18732,
+                "primary",
+                true,
+                true,
+                true
+              ],
+              [
+                4,
+                3,
+                "127.0.0.1",
+                18749,
+                "primary",
+                true,
+                true,
+                true
+              ],
+              [
+                6,
+                5,
+                "127.0.0.1",
+                18751,
+                "primary",
+                true,
+                true,
+                true
+              ]
+            ],
+            "binary": {
+              "format": 1,
+              "postgres": 160014,
+              "block_size": 8192,
+              "long_bytes": 8,
+              "datum_bytes": 8,
+              "float_radix": 2,
+              "little_endian": true,
+              "maximum_alignment": 8,
+              "double_max_exponent": 1024,
+              "double_mantissa_bits": 53,
+              "relation_segment_blocks": 131072
+            },
+            "groups": 4,
+            "shards": [
+              [
+                102010,
+                "public",
+                "r23_recovery_probe",
+                "t",
+                "-2147483648",
+                "-1",
+                "h",
+                "s",
+                3,
+                "id"
+              ],
+              [
+                102011,
+                "public",
+                "r23_recovery_probe",
+                "t",
+                "0",
+                "2147483647",
+                "h",
+                "s",
+                3,
+                "id"
+              ],
+              [
+                102012,
+                "public",
+                "r29_witness_probe",
+                "t",
+                "-2147483648",
+                "-1",
+                "h",
+                "s",
+                4,
+                "id"
+              ],
+              [
+                102013,
+                "public",
+                "r29_witness_probe",
+                "t",
+                "0",
+                "2147483647",
+                "h",
+                "s",
+                4,
+                "id"
+              ]
+            ],
+            "node_id": "3",
+            "service": {
+              "ok": true,
+              "port": 18734,
+              "stage": "service_self_identity",
+              "reason": "ok",
+              "node_id": 3,
+              "uses_server_credentials": true
+            },
+            "database": "postgres",
+            "identity": {
+              "state": "active",
+              "genesis": [
+                {
+                  "node_id": 1,
+                  "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                  "system_identifier": "7703647012090128673"
+                },
+                {
+                  "node_id": 2,
+                  "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                  "system_identifier": "7703647070037064057"
+                },
+                {
+                  "node_id": 3,
+                  "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                  "system_identifier": "7703647113010010516"
+                }
+              ],
+              "node_id": 3,
+              "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "system_identifier": "7703647113010010516"
+            },
+            "prepared": 0,
+            "protocol": 1,
+            "versions": {
+              "citus": "13.1-1",
+              "pg_raft": "1.0",
+              "pg_partdist": "1.0"
+            },
+            "group_ids": [
+              0,
+              102011,
+              102012,
+              102013
+            ],
+            "superuser": true,
+            "max_groups": 256,
+            "coordinator": false,
+            "in_recovery": false,
+            "max_workers": 32,
+            "max_prepared": 100,
+            "raft_enabled": "on",
+            "vacu_pending": 0,
+            "apply_workers": 1,
+            "coordinator_id": "1",
+            "full_page_writes": "on",
+            "coordinator_pending": 0
+          }
+        ]
+      ],
+      "seconds": 2.955418348312378
+    }
+  ],
+  "source_hashes": {
+    "node_admission": "2946e225f98a9d7b7c9a0072e6aa8760f9ce0af4d76d711d800f3677d2a9b51c",
+    "node_retirement": "38f4e1eee3c57bb9d5a6c94e0dcaf352de8b947faf1d4673846fa6c7b1dcd87d",
+    "node_removal": "413f34e46a7ef8d2b3343d3c28f7b6f1c693062f03c4f9c4bb309544efd42c0e",
+    "first_shard_coordinator": "5dc7768d00119c7f4f3df9d944cc7aadc4a5269f9a2a9b5da09787330139bac6"
+  },
+  "installed": {
+    "1": [
+      "node_admission",
+      "node_retirement",
+      "node_removal",
+      "first_shard_coordinator"
+    ],
+    "2": [
+      "node_admission",
+      "node_retirement",
+      "node_removal",
+      "first_shard_coordinator"
+    ],
+    "3": [
+      "node_admission",
+      "node_retirement",
+      "node_removal",
+      "first_shard_coordinator"
+    ],
+    "47": [
+      "node_admission",
+      "node_retirement",
+      "node_removal",
+      "first_shard_coordinator"
+    ],
+    "49": [
+      "node_admission",
+      "node_retirement",
+      "node_removal",
+      "first_shard_coordinator"
+    ],
+    "51": [
+      "node_admission",
+      "node_retirement",
+      "node_removal",
+      "first_shard_coordinator"
+    ],
+    "57": [
+      "node_admission",
+      "node_retirement",
+      "node_removal",
+      "first_shard_coordinator"
+    ]
+  },
+  "before": {
+    "1": [
+      [],
+      0,
+      0,
+      "on"
+    ],
+    "2": [
+      [
+        {
+          "dtxid": 36867,
+          "phase": "OPEN",
+          "coord_gsid": 102012,
+          "created_at": "2026-11-03T12:04:28.667854+00:00"
+        }
+      ],
+      0,
+      0,
+      "on"
+    ],
+    "3": [
+      [
+        {
+          "dtxid": 81922,
+          "phase": "OPEN",
+          "coord_gsid": 102012,
+          "created_at": "2026-11-04T06:52:26.535099+00:00"
+        }
+      ],
+      0,
+      0,
+      "on"
+    ],
+    "47": [
+      [],
+      0,
+      0,
+      "on"
+    ],
+    "49": [
+      [],
+      0,
+      0,
+      "on"
+    ],
+    "51": [
+      [],
+      0,
+      0,
+      "on"
+    ],
+    "57": [
+      [],
+      0,
+      0,
+      "on"
+    ]
+  },
+  "negative_votes": [
+    [
+      {
+        "gid": "shardpg_fc_81922_102012_3",
+        "port": 18734,
+        "vote": false,
+        "dtxid": 81922,
+        "gsids": [
+          102012
+        ],
+        "hostname": "127.0.0.1"
+      }
+    ],
+    [
+      {
+        "gid": "shardpg_fc_81922_102012_4",
+        "port": 18751,
+        "vote": false,
+        "dtxid": 81922,
+        "gsids": [
+          102013
+        ],
+        "hostname": "127.0.0.1"
+      }
+    ]
+  ],
+  "blocked_preflight": {
+    "user": "postgres",
+    "vacu": "on",
+    "fsync": "on",
+    "hooks": true,
+    "nodes": [
+      [
+        1,
+        1,
+        "127.0.0.1",
+        18733,
+        "primary",
+        true,
+        true,
+        true
+      ],
+      [
+        2,
+        2,
+        "127.0.0.1",
+        18734,
+        "primary",
+        true,
+        true,
+        true
+      ],
+      [
+        3,
+        0,
+        "127.0.0.1",
+        18732,
+        "primary",
+        true,
+        true,
+        true
+      ],
+      [
+        4,
+        3,
+        "127.0.0.1",
+        18749,
+        "primary",
+        true,
+        true,
+        true
+      ],
+      [
+        6,
+        5,
+        "127.0.0.1",
+        18751,
+        "primary",
+        true,
+        true,
+        true
+      ]
+    ],
+    "binary": {
+      "format": 1,
+      "postgres": 160014,
+      "block_size": 8192,
+      "long_bytes": 8,
+      "datum_bytes": 8,
+      "float_radix": 2,
+      "little_endian": true,
+      "maximum_alignment": 8,
+      "double_max_exponent": 1024,
+      "double_mantissa_bits": 53,
+      "relation_segment_blocks": 131072
+    },
+    "groups": 4,
+    "shards": [
+      [
+        102010,
+        "public",
+        "r23_recovery_probe",
+        "t",
+        "-2147483648",
+        "-1",
+        "h",
+        "s",
+        3,
+        "id"
+      ],
+      [
+        102011,
+        "public",
+        "r23_recovery_probe",
+        "t",
+        "0",
+        "2147483647",
+        "h",
+        "s",
+        3,
+        "id"
+      ],
+      [
+        102012,
+        "public",
+        "r29_witness_probe",
+        "t",
+        "-2147483648",
+        "-1",
+        "h",
+        "s",
+        4,
+        "id"
+      ],
+      [
+        102013,
+        "public",
+        "r29_witness_probe",
+        "t",
+        "0",
+        "2147483647",
+        "h",
+        "s",
+        4,
+        "id"
+      ]
+    ],
+    "node_id": "3",
+    "service": {
+      "ok": true,
+      "port": 18734,
+      "stage": "service_self_identity",
+      "reason": "ok",
+      "node_id": 3,
+      "uses_server_credentials": true
+    },
+    "database": "postgres",
+    "identity": {
+      "state": "active",
+      "genesis": [
+        {
+          "node_id": 1,
+          "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+          "system_identifier": "7703647012090128673"
+        },
+        {
+          "node_id": 2,
+          "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+          "system_identifier": "7703647070037064057"
+        },
+        {
+          "node_id": 3,
+          "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+          "system_identifier": "7703647113010010516"
+        }
+      ],
+      "node_id": 3,
+      "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "system_identifier": "7703647113010010516"
+    },
+    "prepared": 0,
+    "protocol": 1,
+    "versions": {
+      "citus": "13.1-1",
+      "pg_raft": "1.0",
+      "pg_partdist": "1.0"
+    },
+    "group_ids": [
+      0,
+      102011,
+      102012,
+      102013
+    ],
+    "superuser": true,
+    "max_groups": 256,
+    "coordinator": false,
+    "in_recovery": false,
+    "max_workers": 32,
+    "max_prepared": 100,
+    "raft_enabled": "on",
+    "vacu_pending": 0,
+    "apply_workers": 1,
+    "coordinator_id": "1",
+    "full_page_writes": "on",
+    "coordinator_pending": 1
+  },
+  "after": {
+    "1": [
+      [],
+      0,
+      0,
+      "on"
+    ],
+    "3": [
+      [],
+      0,
+      0,
+      "on"
+    ],
+    "51": [
+      [],
+      0,
+      0,
+      "on"
+    ]
+  },
+  "route_after": [],
+  "durable_aborts": {
+    "3": [
+      [
+        651,
+        2,
+        81922,
+        102012,
+        0,
+        2,
+        [
+          102012,
+          102013
+        ]
+      ]
+    ],
+    "51": [
+      [
+        651,
+        2,
+        81922,
+        102012,
+        0,
+        2,
+        [
+          102012,
+          102013
+        ]
+      ]
+    ]
+  },
+  "preflight_after": {
+    "user": "postgres",
+    "vacu": "on",
+    "fsync": "on",
+    "hooks": true,
+    "nodes": [
+      [
+        1,
+        1,
+        "127.0.0.1",
+        18733,
+        "primary",
+        true,
+        true,
+        true
+      ],
+      [
+        2,
+        2,
+        "127.0.0.1",
+        18734,
+        "primary",
+        true,
+        true,
+        true
+      ],
+      [
+        3,
+        0,
+        "127.0.0.1",
+        18732,
+        "primary",
+        true,
+        true,
+        true
+      ],
+      [
+        4,
+        3,
+        "127.0.0.1",
+        18749,
+        "primary",
+        true,
+        true,
+        true
+      ],
+      [
+        6,
+        5,
+        "127.0.0.1",
+        18751,
+        "primary",
+        true,
+        true,
+        true
+      ]
+    ],
+    "binary": {
+      "format": 1,
+      "postgres": 160014,
+      "block_size": 8192,
+      "long_bytes": 8,
+      "datum_bytes": 8,
+      "float_radix": 2,
+      "little_endian": true,
+      "maximum_alignment": 8,
+      "double_max_exponent": 1024,
+      "double_mantissa_bits": 53,
+      "relation_segment_blocks": 131072
+    },
+    "groups": 4,
+    "shards": [
+      [
+        102010,
+        "public",
+        "r23_recovery_probe",
+        "t",
+        "-2147483648",
+        "-1",
+        "h",
+        "s",
+        3,
+        "id"
+      ],
+      [
+        102011,
+        "public",
+        "r23_recovery_probe",
+        "t",
+        "0",
+        "2147483647",
+        "h",
+        "s",
+        3,
+        "id"
+      ],
+      [
+        102012,
+        "public",
+        "r29_witness_probe",
+        "t",
+        "-2147483648",
+        "-1",
+        "h",
+        "s",
+        4,
+        "id"
+      ],
+      [
+        102013,
+        "public",
+        "r29_witness_probe",
+        "t",
+        "0",
+        "2147483647",
+        "h",
+        "s",
+        4,
+        "id"
+      ]
+    ],
+    "node_id": "3",
+    "service": {
+      "ok": true,
+      "port": 18734,
+      "stage": "service_self_identity",
+      "reason": "ok",
+      "node_id": 3,
+      "uses_server_credentials": true
+    },
+    "database": "postgres",
+    "identity": {
+      "state": "active",
+      "genesis": [
+        {
+          "node_id": 1,
+          "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+          "system_identifier": "7703647012090128673"
+        },
+        {
+          "node_id": 2,
+          "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+          "system_identifier": "7703647070037064057"
+        },
+        {
+          "node_id": 3,
+          "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+          "system_identifier": "7703647113010010516"
+        }
+      ],
+      "node_id": 3,
+      "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "system_identifier": "7703647113010010516"
+    },
+    "prepared": 0,
+    "protocol": 1,
+    "versions": {
+      "citus": "13.1-1",
+      "pg_raft": "1.0",
+      "pg_partdist": "1.0"
+    },
+    "group_ids": [
+      0,
+      102011,
+      102012,
+      102013
+    ],
+    "superuser": true,
+    "max_groups": 256,
+    "coordinator": false,
+    "in_recovery": false,
+    "max_workers": 32,
+    "max_prepared": 100,
+    "raft_enabled": "on",
+    "vacu_pending": 0,
+    "apply_workers": 1,
+    "coordinator_id": "1",
+    "full_page_writes": "on",
+    "coordinator_pending": 0
+  },
+  "passed": true
+}

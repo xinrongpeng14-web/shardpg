@@ -1,0 +1,119 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "r159 new business PREPARE timed out; original 106498 ABORT confirmed on both replicas without reinsert. r160 first profiler failed a fixture assertion (30s vs 30000 display) before any transaction. r2 real read and write COMMIT returned with unchanged 30s prepare timeout; sampled native prepared and votes. Original rows/outcomes checked, normal cleanup observed. Diagnostic sampling affects load; not a full normal acceptance or power-loss test",
+  "redacted": [],
+  "files": {
+    "business-vacu-r159/failure-node3.log": {
+      "sha256": "0d42ea1caaa1373fe9e79a33f35a49aadce54f1661ce7fef02bc2b5a17dce434",
+      "bytes": 180000
+    },
+    "business-vacu-r159/failure-node51.log": {
+      "sha256": "ddf432d79611a7a85090bbd6ef60b073b2db2fa39a87f684c385ba0c5e331d8b",
+      "bytes": 180000
+    },
+    "business-vacu-r159/failure-node1.log": {
+      "sha256": "b1234b0e30c4d182468c5e380b1113e29c95578d7c067f1134b1de910565a31c",
+      "bytes": 180000
+    },
+    "business-vacu-r159/failure-node2.log": {
+      "sha256": "f3252c09e3c8b25b0dfa4bc10e5f4fe705383d0d58fdf0fa838903a4dd68bbce",
+      "bytes": 180000
+    },
+    "business-vacu-r159/result.json": {
+      "sha256": "f8117fd428ff4566ace52a2fe9d5faf90af7f420137468cd43bff2aa7223ec03",
+      "bytes": 39665
+    },
+    "continue-r159/business_vacu_r159.log": {
+      "sha256": "7da964923af4c846afdef596824e39322076a95635886510871da5416a60f064",
+      "bytes": 3550
+    },
+    "continue-r159/upgrade_recovery_r159_resume.log": {
+      "sha256": "0d902a5fe1d3667dbf4402b47e0a7b564236bcff26894c215ef784b13c563379",
+      "bytes": 89
+    },
+    "continue-r159/foreground_refresh_r159.log": {
+      "sha256": "fc45fcffb00cea9eaf872c77b2823adfa55a312c513a281d6f597d0c2ee04cc9",
+      "bytes": 84
+    },
+    "continue-r159/result.json": {
+      "sha256": "9b1d297f5720ae5515cbc7a1f0a4dd13fdab00b2a0030848dfd758bf9d1b6953",
+      "bytes": 649
+    },
+    "observe-business-r159-r160/node1.log": {
+      "sha256": "d4a14f360dca4ccbbedd4f0b934388273dd8e854bc6bda19a2ab3a9c99c5cc0d",
+      "bytes": 180000
+    },
+    "observe-business-r159-r160/node3.log": {
+      "sha256": "fa44e4b4d773138d6cf0ea8f5cb04a218d89453679fd66a8b58f898a18f7e576",
+      "bytes": 180000
+    },
+    "observe-business-r159-r160/result.json": {
+      "sha256": "2e2079c8d9d13378c9af6eca732e97ebb2e108b1c6df8e74ba8cc6ff2eb21249",
+      "bytes": 27574
+    },
+    "observe-business-r159-r160/node51.log": {
+      "sha256": "34fb724288695a03df979e8768071d9b139c7e3283eb8a5f60c374e070d860e7",
+      "bytes": 180000
+    },
+    "profile-vacu-r160/samples-node1.jsonl": {
+      "sha256": "2ab196e9a2cf7056ff4806a7ed5d82d8c66bfb8a03f61ec23cdafecaf2933aef",
+      "bytes": 889
+    },
+    "profile-vacu-r160/node1.log": {
+      "sha256": "71cb39576d2728fcfa33f72c94bf2e61619aea03ab9ad0a991f748b56de6e6cb",
+      "bytes": 190
+    },
+    "profile-vacu-r160/node3.log": {
+      "sha256": "3f7bf5dbf073e5aad91c2af5b8c503e2c23ce4d983339848d7e9444a8a6fae44",
+      "bytes": 132
+    },
+    "profile-vacu-r160/samples-node51.jsonl": {
+      "sha256": "bb7abbe70ec7290c82271a76a794a87a14cf7e0addec4abbccc3f38ba92f9800",
+      "bytes": 1210
+    },
+    "profile-vacu-r160/samples-node3.jsonl": {
+      "sha256": "c53cc227983ff59401d4da12256d7a967915d6b14deefc6f03f4c4713b2e3768",
+      "bytes": 1889
+    },
+    "profile-vacu-r160/result.json": {
+      "sha256": "217fa4b363f30a6773e039a2a9eeabd5e227fb5e51b60728934585d53ce830a3",
+      "bytes": 1959
+    },
+    "profile-vacu-r160/node51.log": {
+      "sha256": "482113fda368ff1f1ea77e16c155bcf51d163e371607b5f67af3629c7c8dac47",
+      "bytes": 69
+    },
+    "profile-vacu-r160-r2/samples-node1.jsonl": {
+      "sha256": "70e9bf509a0156a66915f96746de2c0dda23965089c8c506f52157ba3223df46",
+      "bytes": 43829
+    },
+    "profile-vacu-r160-r2/node1.log": {
+      "sha256": "2a4380bb277ff6a9caa0b4ec4026eaac45b210ad227460595613561c82b57ca5",
+      "bytes": 7141
+    },
+    "profile-vacu-r160-r2/node3.log": {
+      "sha256": "fa061ab6a5f029be1c52256f68ffcf42f239579dee643a80e115a456f8f66722",
+      "bytes": 15525
+    },
+    "profile-vacu-r160-r2/samples-node51.jsonl": {
+      "sha256": "03b234e54baeecb7213eaa30b7bcfed8519d7ab0c9e93c34e9e0a7ce0133e898",
+      "bytes": 79627
+    },
+    "profile-vacu-r160-r2/samples-node3.jsonl": {
+      "sha256": "d26a8df7077d756e838fd19397c297a070b84262180badb9f83acabb6b563487",
+      "bytes": 147695
+    },
+    "profile-vacu-r160-r2/result.json": {
+      "sha256": "3fa95045887ed214b17c54ff8bb88d16ae3ae009043716b8554cdea26e2fe846",
+      "bytes": 8007
+    },
+    "profile-vacu-r160-r2/node51.log": {
+      "sha256": "26635a2c7799c7991b0ad8ffeb380b18d514353b7212f43e0e4dc5d552ff22a2",
+      "bytes": 12120
+    },
+    "recover-profile-r160/result.json": {
+      "sha256": "1be49875b1ad128caa76b89c438424fd37c1dee50f896f88b58da01874018cf7",
+      "bytes": 11253
+    }
+  }
+}

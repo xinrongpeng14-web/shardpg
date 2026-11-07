@@ -1,0 +1,284 @@
+{
+  "node": 51,
+  "observations": [
+    {
+      "at": 1793834309.776076,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834312.7829134,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834315.7953856,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834318.8053696,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834321.8113792,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834324.819651,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834327.9643652,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834330.9740689,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834333.9958267,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834337.0080464,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834340.0138252,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834343.0347304,
+      "connection_or_status": {
+        "code": null,
+        "message": null
+      }
+    },
+    {
+      "at": 1793834346.5869584,
+      "connection_or_status": {
+        "code": "42883",
+        "message": "function partdist.pg_raft_group_service_ready(bigint) does not exist"
+      }
+    },
+    {
+      "at": 1793834353.3324802,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834359.07405,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834364.7619712,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834371.053832,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834377.23392,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834384.5534818,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834393.4982753,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834401.5798926,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834407.51893,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834413.7640157,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834421.4784837,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834427.5194602,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834433.971162,
+      "connection_or_status": {
+        "code": "55P03",
+        "message": "canceling statement due to lock timeout"
+      }
+    },
+    {
+      "at": 1793834439.0178003,
+      "state": [
+        [
+          102012,
+          "follower",
+          124,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          133,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834442.766138,
+      "state": [
+        [
+          102012,
+          "follower",
+          124,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          133,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834447.0852401,
+      "state": [
+        [
+          102012,
+          "follower",
+          124,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          133,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834452.8223999,
+      "state": [
+        [
+          102012,
+          "candidate",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          133,
+          false
+        ]
+      ]
+    },
+    {
+      "at": 1793834456.8237693,
+      "state": [
+        [
+          102012,
+          "leader",
+          125,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          133,
+          false
+        ]
+      ],
+      "probe": {
+        "group": 102012,
+        "term": 125,
+        "sql": "SELECT id FROM public.r29_witness_probe_102012 LIMIT 0",
+        "error": {
+          "code": "55000",
+          "message": "shard 102012 leader term 125 has not completed current-term physical recovery",
+          "detail": null
+        }
+      }
+    }
+  ],
+  "pending_leader_rejected": true,
+  "finished": true
+}

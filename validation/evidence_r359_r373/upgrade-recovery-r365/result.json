@@ -1,0 +1,263 @@
+{
+  "scope": "Resume only the profile/service checks after r359's completed install and\nrecovery checks. PostgreSQL renders 120000ms as 2min; query pg_settings' value\nand unit. Retain the original fixture assertion failure without reinstalling.\n",
+  "preceding_completed_checks": "upgrade-recovery-r359/result.json",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT name,setting,unit FROM pg_settings WHERE name IN ('shardpg.prepare_timeout_ms','shardpg.coordinate_timeout_ms') ORDER BY name",
+      "at": 1793851771.0866773,
+      "rows": [
+        [
+          "shardpg.coordinate_timeout_ms",
+          "180000",
+          "ms"
+        ],
+        [
+          "shardpg.prepare_timeout_ms",
+          "120000",
+          "ms"
+        ]
+      ],
+      "seconds": 0.6397335529327393
+    },
+    {
+      "node": 2,
+      "sql": "SELECT name,setting,unit FROM pg_settings WHERE name IN ('shardpg.prepare_timeout_ms','shardpg.coordinate_timeout_ms') ORDER BY name",
+      "at": 1793851771.7286277,
+      "rows": [
+        [
+          "shardpg.coordinate_timeout_ms",
+          "180000",
+          "ms"
+        ],
+        [
+          "shardpg.prepare_timeout_ms",
+          "120000",
+          "ms"
+        ]
+      ],
+      "seconds": 0.24063920974731445
+    },
+    {
+      "node": 3,
+      "sql": "SELECT name,setting,unit FROM pg_settings WHERE name IN ('shardpg.prepare_timeout_ms','shardpg.coordinate_timeout_ms') ORDER BY name",
+      "at": 1793851771.9707427,
+      "rows": [
+        [
+          "shardpg.coordinate_timeout_ms",
+          "180000",
+          "ms"
+        ],
+        [
+          "shardpg.prepare_timeout_ms",
+          "120000",
+          "ms"
+        ]
+      ],
+      "seconds": 0.11203217506408691
+    },
+    {
+      "node": 47,
+      "sql": "SELECT name,setting,unit FROM pg_settings WHERE name IN ('shardpg.prepare_timeout_ms','shardpg.coordinate_timeout_ms') ORDER BY name",
+      "at": 1793851772.2241762,
+      "rows": [
+        [
+          "shardpg.coordinate_timeout_ms",
+          "180000",
+          "ms"
+        ],
+        [
+          "shardpg.prepare_timeout_ms",
+          "120000",
+          "ms"
+        ]
+      ],
+      "seconds": 0.6024255752563477
+    },
+    {
+      "node": 51,
+      "sql": "SELECT name,setting,unit FROM pg_settings WHERE name IN ('shardpg.prepare_timeout_ms','shardpg.coordinate_timeout_ms') ORDER BY name",
+      "at": 1793851772.8286219,
+      "rows": [
+        [
+          "shardpg.coordinate_timeout_ms",
+          "180000",
+          "ms"
+        ],
+        [
+          "shardpg.prepare_timeout_ms",
+          "120000",
+          "ms"
+        ]
+      ],
+      "seconds": 0.9748620986938477
+    },
+    {
+      "node": 3,
+      "sql": "SELECT group_id,state,current_term,partdist.pg_raft_group_service_ready(group_id) FROM partdist.pg_raft_group_status() WHERE group_id IN (102012,102013) ORDER BY group_id",
+      "at": 1793851773.8082192,
+      "rows": [
+        [
+          102012,
+          "follower",
+          138,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          151,
+          false
+        ]
+      ],
+      "seconds": 0.23357582092285156
+    },
+    {
+      "node": 47,
+      "sql": "SELECT group_id,state,current_term,partdist.pg_raft_group_service_ready(group_id) FROM partdist.pg_raft_group_status() WHERE group_id IN (102012,102013) ORDER BY group_id",
+      "at": 1793851774.0437195,
+      "rows": [
+        [
+          102012,
+          "follower",
+          138,
+          false
+        ],
+        [
+          102013,
+          "follower",
+          151,
+          false
+        ]
+      ],
+      "seconds": 0.5210561752319336
+    },
+    {
+      "node": 51,
+      "sql": "SELECT group_id,state,current_term,partdist.pg_raft_group_service_ready(group_id) FROM partdist.pg_raft_group_status() WHERE group_id IN (102012,102013) ORDER BY group_id",
+      "at": 1793851774.566032,
+      "rows": [
+        [
+          102012,
+          "leader",
+          138,
+          true
+        ],
+        [
+          102013,
+          "leader",
+          151,
+          true
+        ]
+      ],
+      "seconds": 0.24411511421203613
+    }
+  ],
+  "profile": {
+    "1": [
+      [
+        "shardpg.coordinate_timeout_ms",
+        "180000",
+        "ms"
+      ],
+      [
+        "shardpg.prepare_timeout_ms",
+        "120000",
+        "ms"
+      ]
+    ],
+    "2": [
+      [
+        "shardpg.coordinate_timeout_ms",
+        "180000",
+        "ms"
+      ],
+      [
+        "shardpg.prepare_timeout_ms",
+        "120000",
+        "ms"
+      ]
+    ],
+    "3": [
+      [
+        "shardpg.coordinate_timeout_ms",
+        "180000",
+        "ms"
+      ],
+      [
+        "shardpg.prepare_timeout_ms",
+        "120000",
+        "ms"
+      ]
+    ],
+    "47": [
+      [
+        "shardpg.coordinate_timeout_ms",
+        "180000",
+        "ms"
+      ],
+      [
+        "shardpg.prepare_timeout_ms",
+        "120000",
+        "ms"
+      ]
+    ],
+    "51": [
+      [
+        "shardpg.coordinate_timeout_ms",
+        "180000",
+        "ms"
+      ],
+      [
+        "shardpg.prepare_timeout_ms",
+        "120000",
+        "ms"
+      ]
+    ]
+  },
+  "service_recovery": {
+    "3": [
+      [
+        102012,
+        "follower",
+        138,
+        false
+      ],
+      [
+        102013,
+        "follower",
+        151,
+        false
+      ]
+    ],
+    "47": [
+      [
+        102012,
+        "follower",
+        138,
+        false
+      ],
+      [
+        102013,
+        "follower",
+        151,
+        false
+      ]
+    ],
+    "51": [
+      [
+        102012,
+        "leader",
+        138,
+        true
+      ],
+      [
+        102013,
+        "leader",
+        151,
+        true
+      ]
+    ]
+  },
+  "passed": true
+}

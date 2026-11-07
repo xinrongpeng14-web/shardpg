@@ -1,0 +1,5 @@
+{
+  "scope": "Read-only post-r218 PREPARE/promotion diagnosis; retain the original failed reads and node log window. No retries or business queries.",
+  "finished": true,
+  "at": 1793833742.3186731
+}

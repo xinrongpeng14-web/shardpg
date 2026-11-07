@@ -1,0 +1,37 @@
+{
+  "scope": "Measure complete production identity replay on a copied real control log.\nOnly stopped disposable node 51 is copied. The profile has no election or\nbusiness authority; compare all resulting ledger bytes before reporting time.\n",
+  "files": {
+    "pg_raft_durable_log.0": {
+      "size": 141538,
+      "sha256": "e3e24a784fcfc97d602f4eea1fb9d65d88624abab1a7d8de727079db00dab697"
+    },
+    ".raft-group-0000000000000000.lock": {
+      "size": 73,
+      "sha256": "2dc7023be46dc10d9b71657097839126f5da67d99f8e3b51f0089c8606c0da3a"
+    },
+    "pg_raft_node_genesis": {
+      "size": 120,
+      "sha256": "c53a5fa6c0ea5af9b2241ccac22e480271331444d9926faae14cc9cdc21cd74c"
+    },
+    "pg_raft_node_genesis.guard": {
+      "size": 120,
+      "sha256": "c53a5fa6c0ea5af9b2241ccac22e480271331444d9926faae14cc9cdc21cd74c"
+    }
+  },
+  "runs": [
+    {
+      "label": "before",
+      "seconds": 0.21666425000876188,
+      "output": "commit=703 last=703 iterations=10\n",
+      "code": 0
+    },
+    {
+      "label": "after",
+      "seconds": 0.45946673955768347,
+      "output": "commit=703 last=703 iterations=10\n",
+      "code": 0
+    }
+  ],
+  "same_ledger_bytes": true,
+  "passed": true
+}

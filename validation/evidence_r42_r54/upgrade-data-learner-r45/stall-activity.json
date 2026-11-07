@@ -1,0 +1,159 @@
+{
+  "1": {
+    "activity": [
+      [
+        346642,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:15.199800",
+        "SELECT partdist.pg_raft_report_data_leader_batch('[[102011,3,7,[]],[102013,3,2,[]]]')"
+      ],
+      [
+        346354,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:01.242889",
+        "SELECT partdist.pg_raft_report_data_leader_batch('[[102010,2,12,[]],[102012,2,3,[]]]')"
+      ],
+      [
+        346733,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.061090",
+        "SELECT pid,backend_type,state,wait_event_type,wait_event,pg_blocking_pids(pid),clock_timestamp()-query_start,left(query,300) FROM pg_stat_activity WHERE datname=current_database() AND state<>'idle'"
+      ]
+    ],
+    "locks": []
+  },
+  "2": {
+    "activity": [
+      [
+        346691,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:07.543666",
+        "SELECT partdist.pg_raft_heartbeat_multi(1, '0 167 205 154 202')"
+      ],
+      [
+        346731,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:00.997576",
+        "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT NULL"
+      ],
+      [
+        346738,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.265125",
+        "SELECT pid,backend_type,state,wait_event_type,wait_event,pg_blocking_pids(pid),clock_timestamp()-query_start,left(query,300) FROM pg_stat_activity WHERE datname=current_database() AND state<>'idle'"
+      ],
+      [
+        346737,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:00.318400",
+        "SELECT partdist.pg_raft_peer_hello_v2(decode($1,'hex'),$2::integer[],$3::integer,$4::integer,decode($5,'hex'),$6::text,decode($7,'hex'))"
+      ]
+    ],
+    "locks": []
+  },
+  "3": {
+    "activity": [
+      [
+        346735,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:02.225206",
+        "SELECT partdist.pg_raft_membership_status(102013)"
+      ],
+      [
+        346711,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:01.653921",
+        "SELECT partdist.pg_raft_append_entries(167::bigint, 1, 233::bigint, 167::bigint, 202::bigint, 234::bigint, 167::bigint, 'OP_PARTITION_PRIMARY_BATCH', '{\"pp\":[[102011,3,7,3,[]],[102013,3,2,0,[]]]}', 0::bigint, NULL)"
+      ],
+      [
+        346693,
+        "client backend",
+        "active",
+        "LWLock",
+        "pg_raft_durable_log",
+        [],
+        "0:00:08.438538",
+        "SELECT partdist.pg_raft_append_entries(167::bigint, 1, 232::bigint, 167::bigint, 202::bigint, 233::bigint, 167::bigint, 'OP_PARTITION_PRIMARY_BATCH', '{\"pp\":[[102010,2,12,2,[]],[102012,2,3,0,[]]]}', 0::bigint, NULL)"
+      ],
+      [
+        346715,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:02.489295",
+        "SELECT partdist.pg_raft_apply_committed()"
+      ],
+      [
+        346741,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:00.391928",
+        "SELECT pid,backend_type,state,wait_event_type,wait_event,pg_blocking_pids(pid),clock_timestamp()-query_start,left(query,300) FROM pg_stat_activity WHERE datname=current_database() AND state<>'idle'"
+      ],
+      [
+        346728,
+        "client backend",
+        "active",
+        null,
+        null,
+        [],
+        "0:00:02.978585",
+        "SELECT partdist.dtx_refresh(102013)"
+      ]
+    ],
+    "locks": [
+      [
+        346096,
+        "advisory",
+        "ExclusiveLock",
+        false,
+        null,
+        null,
+        0,
+        0,
+        21062
+      ]
+    ]
+  }
+}

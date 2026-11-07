@@ -1,0 +1,12 @@
+[
+  [
+    623000,
+    "shardpgctl",
+    "active",
+    "Extension",
+    "Extension",
+    "88.974838",
+    [],
+    "SELECT * FROM shardpg.switch_replica_move(E'move:4:0:49:51');"
+  ]
+]

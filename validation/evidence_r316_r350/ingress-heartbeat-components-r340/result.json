@@ -1,0 +1,39 @@
+{
+  "scope": "Run the two changed production-code component tests only after r338 ends.\nNo library installation, database connection, process signal or data-directory\nmutation. Test files live in disposable /tmp within the designated container.\n",
+  "steps": [
+    {
+      "command": [
+        "python3",
+        "/source/pg-raft-src/test/test_heartbeat_ack_deadline.py"
+      ],
+      "code": 0
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-raft-src/test/test_append_prefix_guard.py"
+      ],
+      "code": 0
+    }
+  ],
+  "closure_terminal": {
+    "steps": [
+      {
+        "command": [
+          "python3",
+          "/source/validation/resume_native_r337.py"
+        ],
+        "code": 0
+      },
+      {
+        "command": [
+          "python3",
+          "/source/validation/business_normal_r316.py"
+        ],
+        "code": 1
+      }
+    ],
+    "error": "AssertionError('business_normal_r316')"
+  },
+  "passed": true
+}

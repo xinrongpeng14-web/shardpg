@@ -1,0 +1,16 @@
+{
+  "scope": "Finish the existing r95 attempt, then build/test only the marked fixture.",
+  "stages": [
+    {
+      "stage": "table_readiness_r97",
+      "start": 1793735413.4389107,
+      "code": 1,
+      "seconds": 98.26757860183716
+    }
+  ],
+  "previous_outcome": {
+    "passed": true,
+    "error": null
+  },
+  "error": "AssertionError('table_readiness_r97')"
+}

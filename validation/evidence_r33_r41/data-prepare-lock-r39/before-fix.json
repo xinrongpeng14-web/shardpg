@@ -1,0 +1,6 @@
+{
+  "scope": "Reproduce PREPARE-held relation lock preventing local replica discovery.\nThis is a lock lifecycle test, not business transaction or power-loss evidence.\nLeaves the exact prepared transaction in place for the fixed-binary resume.\n",
+  "prepared_gid": "r39_data_restore_lock",
+  "group_id": 102012,
+  "error": "InternalError_('cannot modify \"r29_witness_probe_102012\" because it is a shard of a distributed table\\nHINT:  Use the distributed table or set citus.enable_manual_changes_to_shards to on to modify shards directly\\n')"
+}

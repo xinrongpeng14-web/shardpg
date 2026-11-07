@@ -1,0 +1,444 @@
+{
+  "2": {
+    "groups": {
+      "columns": [
+        "group_id",
+        "state",
+        "current_term",
+        "leader_node_id",
+        "last_log_index",
+        "commit_index",
+        "last_applied",
+        "cluster_size",
+        "base_index",
+        "base_term"
+      ],
+      "rows": [
+        [
+          0,
+          "follower",
+          202,
+          1,
+          282,
+          282,
+          282,
+          3,
+          0,
+          0
+        ],
+        [
+          102010,
+          "follower",
+          25,
+          0,
+          67,
+          67,
+          67,
+          1,
+          0,
+          0
+        ],
+        [
+          102012,
+          "follower",
+          15,
+          0,
+          55,
+          55,
+          55,
+          1,
+          0,
+          0
+        ]
+      ]
+    },
+    "lifetime": {
+      "columns": [
+        "pg_raft_group_lifetime_status"
+      ],
+      "rows": [
+        [
+          {
+            "closing": false,
+            "holders": 0,
+            "present": true,
+            "group_id": 0,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": false
+          }
+        ],
+        [
+          {
+            "closing": false,
+            "holders": 2,
+            "present": true,
+            "group_id": 102010,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ],
+        [
+          {
+            "closing": false,
+            "holders": 1,
+            "present": true,
+            "group_id": 102012,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ]
+      ]
+    },
+    "locks": {
+      "columns": [
+        "pid",
+        "locktype",
+        "mode",
+        "granted",
+        "classid",
+        "objid",
+        "objsubid",
+        "virtualtransaction"
+      ],
+      "rows": [
+        [
+          384050,
+          "advisory",
+          "ExclusiveLock",
+          true,
+          0,
+          102010,
+          21062,
+          "5/860"
+        ],
+        [
+          384050,
+          "advisory",
+          "ExclusiveLock",
+          true,
+          1936745540,
+          1,
+          2,
+          "5/860"
+        ],
+        [
+          384046,
+          "advisory",
+          "ExclusiveLock",
+          false,
+          0,
+          102010,
+          21062,
+          "4/0"
+        ]
+      ]
+    },
+    "activity": {
+      "columns": [
+        "pid",
+        "backend_type",
+        "state",
+        "wait_event_type",
+        "wait_event",
+        "pg_blocking_pids",
+        "?column?",
+        "left"
+      ],
+      "rows": [
+        [
+          384044,
+          "pg_raft apply",
+          null,
+          "Extension",
+          "Extension",
+          [],
+          null,
+          ""
+        ],
+        [
+          384045,
+          "pg_raft",
+          null,
+          "Extension",
+          "Extension",
+          [],
+          null,
+          ""
+        ],
+        [
+          384046,
+          "pg_raft",
+          null,
+          "Lock",
+          "advisory",
+          [
+            384050
+          ],
+          null,
+          ""
+        ],
+        [
+          384050,
+          "pg_partdist asynchronous commit",
+          null,
+          "Extension",
+          "Extension",
+          [],
+          null,
+          ""
+        ],
+        [
+          384052,
+          "Citus Maintenance Daemon: 5/10",
+          null,
+          "Extension",
+          "Extension",
+          [],
+          null,
+          ""
+        ],
+        [
+          386334,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "0:00:00.229117",
+          "SELECT pid,backend_type,state,wait_event_type,wait_event,pg_blocking_pids(pid),clock_timestamp()-query_start,left(query,300) FROM pg_stat_activity WHERE datname=current_database() AND (state<>'idle' OR backend_type<>'client backend')"
+        ]
+      ]
+    }
+  },
+  "3": {
+    "groups": {
+      "columns": [
+        "group_id",
+        "state",
+        "current_term",
+        "leader_node_id",
+        "last_log_index",
+        "commit_index",
+        "last_applied",
+        "cluster_size",
+        "base_index",
+        "base_term"
+      ],
+      "rows": [
+        [
+          0,
+          "follower",
+          202,
+          1,
+          282,
+          282,
+          282,
+          3,
+          0,
+          0
+        ],
+        [
+          102011,
+          "leader",
+          20,
+          3,
+          59,
+          59,
+          59,
+          1,
+          0,
+          0
+        ],
+        [
+          102013,
+          "leader",
+          15,
+          3,
+          45,
+          45,
+          45,
+          1,
+          0,
+          0
+        ]
+      ]
+    },
+    "lifetime": {
+      "columns": [
+        "pg_raft_group_lifetime_status"
+      ],
+      "rows": [
+        [
+          {
+            "closing": false,
+            "holders": 0,
+            "present": true,
+            "group_id": 0,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": false
+          }
+        ],
+        [
+          {
+            "closing": false,
+            "holders": 3,
+            "present": true,
+            "group_id": 102011,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ],
+        [
+          {
+            "closing": false,
+            "holders": 3,
+            "present": true,
+            "group_id": 102013,
+            "local_scope_pin": false,
+            "slot_generation": 1,
+            "retirement_supported": false,
+            "local_transaction_pin": true
+          }
+        ]
+      ]
+    },
+    "locks": {
+      "columns": [
+        "pid",
+        "locktype",
+        "mode",
+        "granted",
+        "classid",
+        "objid",
+        "objsubid",
+        "virtualtransaction"
+      ],
+      "rows": [
+        [
+          384072,
+          "advisory",
+          "ExclusiveLock",
+          true,
+          1936745540,
+          1,
+          2,
+          "5/178"
+        ]
+      ]
+    },
+    "activity": {
+      "columns": [
+        "pid",
+        "backend_type",
+        "state",
+        "wait_event_type",
+        "wait_event",
+        "pg_blocking_pids",
+        "?column?",
+        "left"
+      ],
+      "rows": [
+        [
+          384065,
+          "pg_raft apply",
+          null,
+          null,
+          null,
+          [],
+          null,
+          ""
+        ],
+        [
+          384066,
+          "pg_raft",
+          null,
+          "Extension",
+          "Extension",
+          [],
+          null,
+          ""
+        ],
+        [
+          384067,
+          "pg_raft",
+          null,
+          "Extension",
+          "Extension",
+          [],
+          null,
+          ""
+        ],
+        [
+          384072,
+          "pg_partdist asynchronous commit",
+          null,
+          null,
+          null,
+          [],
+          null,
+          ""
+        ],
+        [
+          384079,
+          "Citus Maintenance Daemon: 5/10",
+          null,
+          "Extension",
+          "Extension",
+          [],
+          null,
+          ""
+        ],
+        [
+          386113,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "0:00:00.047541",
+          "SELECT (j->>'journal_commit_index')::bigint,       (j->>'last_applied')::bigint FROM (SELECT partdist.pg_raft_membership_status(0) j) s WHERE j IS NOT NULL"
+        ],
+        [
+          386341,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "0:00:00.228728",
+          "SELECT partdist.pg_raft_heartbeat_multi(1, '0 202 282 202 282')"
+        ],
+        [
+          386340,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "0:00:00.481299",
+          "SELECT partdist.dtx_refresh(102011)"
+        ],
+        [
+          386342,
+          "client backend",
+          "active",
+          null,
+          null,
+          [],
+          "0:00:00.030177",
+          "SELECT pid,backend_type,state,wait_event_type,wait_event,pg_blocking_pids(pid),clock_timestamp()-query_start,left(query,300) FROM pg_stat_activity WHERE datname=current_database() AND (state<>'idle' OR backend_type<>'client backend')"
+        ]
+      ]
+    }
+  }
+}

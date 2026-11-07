@@ -1,0 +1,45 @@
+{
+  "scope": "Finalize the isolated service-ready build after review added late-commit-error retention. No install or running library mutation.",
+  "steps": [
+    {
+      "command": [
+        "python3",
+        "/source/pg-raft-src/test/test_async_commit_result.py"
+      ],
+      "code": 0,
+      "seconds": 0.1652202820405364
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-raft-src-r225-service-ready",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 38.13991409633309
+    },
+    {
+      "command": [
+        "make",
+        "-C",
+        "/work/pg-partdist-src-r225-service-ready",
+        "-j1",
+        "PG_CONFIG=/work/pg-install/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "code": 0,
+      "seconds": 0.06711859814822674
+    }
+  ],
+  "changed_files": {
+    "pg-raft-src": [
+      "src/raft_consensus.c",
+      "test/test_async_commit_result.py"
+    ],
+    "pg-partdist-src": []
+  },
+  "passed": true
+}

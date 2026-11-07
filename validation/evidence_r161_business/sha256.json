@@ -1,0 +1,55 @@
+{
+  "source": "/work/scale-e2e-v8/evidence",
+  "scope": "r161 real VACU 110593 COMMIT returned in 36.95s; immediate read failed 40001. Original COMMIT/3300002 verified on both coordinator replicas; no INSERT was repeated. r162 resume read original rows and MD5, performed and rolled back real updates, checked original data unchanged and observed normal prepared/pending/coordinator cleanup. Original immediate-read failure remains failed; not uninterrupted normal acceptance or power-loss verification",
+  "redacted": [],
+  "files": {
+    "business-vacu-r161-r2/failure-node3.log": {
+      "sha256": "1d007276f72849efe6bb43b09afadd3eaa8054ce77932373d4995df6f9b7927b",
+      "bytes": 180000
+    },
+    "business-vacu-r161-r2/failure-node51.log": {
+      "sha256": "7128aa494daa7157e3462ddcbfe0042ae6a6b72ddc729aac2b4c2920029b4984",
+      "bytes": 180000
+    },
+    "business-vacu-r161-r2/failure-node1.log": {
+      "sha256": "d858f81fc1e33d6a2bc89f11b017ff8d286963cc7c57099bf7194b8d962eb7c0",
+      "bytes": 180000
+    },
+    "business-vacu-r161-r2/failure-node2.log": {
+      "sha256": "513ac4ffa79405e97fe3bceee0d8743a864682d061e1e2190ca28f013b42b2d9",
+      "bytes": 180000
+    },
+    "business-vacu-r161-r2/result.json": {
+      "sha256": "5e6a3e46f48de24c6757d2644d2e100cce98d58c613345c9afe76aa73021d41d",
+      "bytes": 40617
+    },
+    "business-vacu-r161-resume/result.json": {
+      "sha256": "5b7dd527cb21c16f4ee4169ed309637c72e91fe3acf93923817f85fbcceed3d2",
+      "bytes": 22096
+    },
+    "continue-r161-r2/business_vacu_r161_r2.log": {
+      "sha256": "ae4150ff7395a1b0383c7d97e5e9e465f88f4306ebb43908b655aea7bca8fe38",
+      "bytes": 3730
+    },
+    "continue-r161-r2/result.json": {
+      "sha256": "87df5f69ea2a078bafdae70bc15b4c23352675fa43a7402fe101071d7c6828e9",
+      "bytes": 371
+    },
+    "observe-business-r161-r162/node1.log": {
+      "sha256": "1d74db8133e5d102c5d997266db250740cf94c097cb6f2432e35d80838810581",
+      "bytes": 180000
+    },
+    "observe-business-r161-r162/node3.log": {
+      "sha256": "4a66e10c4b7fa9a678c4c6957567dd9135731cd256e6d57e92ae3cb7b377a808",
+      "bytes": 180000
+    },
+    "observe-business-r161-r162/result.json": {
+      "sha256": "c5bbba05c145b09c85af80604b591de04f77489b59b146957cac2e28dda97300",
+      "bytes": 29095
+    },
+    "observe-business-r161-r162/node51.log": {
+      "sha256": "ba9e64de58ff6e74ac913a2962cc816f0b5b4317552f3671d9305b72e9e974c0",
+      "bytes": 180000
+    }
+  }
+}

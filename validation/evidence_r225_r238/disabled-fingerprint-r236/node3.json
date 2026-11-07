@@ -1,0 +1,134 @@
+{
+  "node": 3,
+  "calls": [
+    {
+      "stage": "before",
+      "sql": "SELECT to_jsonb(s) FROM partdist.pg_raft_group_status() s WHERE group_id=102013",
+      "args": [],
+      "at": 1793835519.7790575,
+      "rows": [
+        [
+          {
+            "state": "follower",
+            "group_id": 102013,
+            "base_term": 0,
+            "base_index": 0,
+            "cluster_size": 3,
+            "commit_index": 1437,
+            "current_term": 135,
+            "last_applied": 1437,
+            "last_log_index": 1437,
+            "leader_node_id": 47
+          }
+        ]
+      ],
+      "seconds": 0.9755682945251465
+    },
+    {
+      "stage": "fingerprint",
+      "sql": "SELECT partdist.shard_physical_fingerprint(%s::oid)",
+      "args": [
+        26233
+      ],
+      "at": 1793835520.757609,
+      "rows": [
+        [
+          {
+            "forks": [
+              {
+                "ord": 0,
+                "fork": 0,
+                "role": 0,
+                "blocks": 1,
+                "sha256": "d4fd95b41df2846726d41abfff6be7e9ddfb122da97f6212296c8ccb77627a5e",
+                "abort_metadata_sha256": "5ebd43ca4a6acd8477988b3da38ea3c5e6239e1fd6da50e18220bd79219cef05"
+              },
+              {
+                "ord": 0,
+                "fork": 0,
+                "role": 1,
+                "blocks": 2,
+                "sha256": "fcaf353627262e7781e216543f00dd84aea90dec7bc9d018281fd68e92d92580",
+                "abort_metadata_sha256": "fcaf353627262e7781e216543f00dd84aea90dec7bc9d018281fd68e92d92580"
+              },
+              {
+                "ord": 0,
+                "fork": 0,
+                "role": 2,
+                "blocks": 21,
+                "sha256": "56bfd383d52af674908534454bf5ef306a91b8164021be5465ed37d967e83912",
+                "abort_metadata_sha256": "9cf5cc30d36d639c01a5500f8cf624cb87bf64cdd4a0e0700012fb7d2649e3c8"
+              },
+              {
+                "ord": 0,
+                "fork": 1,
+                "role": 2,
+                "blocks": 3,
+                "sha256": "2e0f56290e75dc3b1d81bf3615a2e149ccf54e10b49d8be906a7eae8809d05cb",
+                "abort_metadata_sha256": "2e0f56290e75dc3b1d81bf3615a2e149ccf54e10b49d8be906a7eae8809d05cb"
+              },
+              {
+                "ord": 0,
+                "fork": 0,
+                "role": 3,
+                "blocks": 2,
+                "sha256": "086b20c2e3849cbdac9de7008f9a848dde1d2f14e4949f11a1435003a9bfaf00",
+                "abort_metadata_sha256": "086b20c2e3849cbdac9de7008f9a848dde1d2f14e4949f11a1435003a9bfaf00"
+              }
+            ],
+            "blocks": 29,
+            "format": "physical_sha256_toast_owner_v2",
+            "abort_start_slots": {
+              "8192": 0,
+              "12288": 0,
+              "16384": 0,
+              "24576": 1800001,
+              "28672": 1900002,
+              "32769": 2600014,
+              "61441": 3300006
+            },
+            "abort_metadata_protocol": 1
+          }
+        ]
+      ],
+      "seconds": 0.49712586402893066
+    },
+    {
+      "stage": "after",
+      "sql": "SELECT to_jsonb(s) FROM partdist.pg_raft_group_status() s WHERE group_id=102013",
+      "args": [],
+      "at": 1793835521.2565472,
+      "rows": [
+        [
+          {
+            "state": "follower",
+            "group_id": 102013,
+            "base_term": 0,
+            "base_index": 0,
+            "cluster_size": 3,
+            "commit_index": 1437,
+            "current_term": 135,
+            "last_applied": 1437,
+            "last_log_index": 1437,
+            "leader_node_id": 47
+          }
+        ]
+      ],
+      "seconds": 1.069890022277832
+    },
+    {
+      "stage": "pending",
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count()",
+      "args": [],
+      "at": 1793835522.3274322,
+      "rows": [
+        [
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.20329904556274414
+    }
+  ],
+  "finished": true
+}

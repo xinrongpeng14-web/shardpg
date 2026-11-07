@@ -1,0 +1,5 @@
+{
+  "scope": "Real initial data-group restarts and PREPARE lock lifecycle, no business writes.",
+  "commands": [],
+  "error": "AssertionError((None, ('membership_unavailable', 3, 21, 20, 21)))"
+}

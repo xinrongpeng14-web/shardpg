@@ -1,0 +1,134 @@
+[
+  {
+    "node": 51,
+    "at": 1793844477.7545004,
+    "rows": [
+      [
+        1079184,
+        "pg_raft_rpc",
+        "idle",
+        "Client",
+        "ClientRead",
+        "SELECT partdist.handover_image_observation(102013)::text",
+        [],
+        null,
+        null
+      ],
+      [
+        1079842,
+        "pg_partdist_reprovision",
+        "active",
+        null,
+        null,
+        "SELECT partdist.reprovision_demoted(102013, 0)",
+        [],
+        "AccessShareLock",
+        true
+      ],
+      [
+        1079842,
+        "pg_partdist_reprovision",
+        "active",
+        null,
+        null,
+        "SELECT partdist.reprovision_demoted(102013, 0)",
+        [],
+        "AccessExclusiveLock",
+        true
+      ],
+      [
+        1079977,
+        "pg_raft_rpc",
+        "active",
+        "Lock",
+        "relation",
+        "SELECT partdist.handover_image_observation(102013)::text",
+        [
+          1079842
+        ],
+        "AccessShareLock",
+        false
+      ]
+    ]
+  },
+  {
+    "node": 47,
+    "at": 1793844478.4716115,
+    "rows": [
+      [
+        1078564,
+        "r308-original-image-recovery",
+        "idle",
+        "Client",
+        "ClientRead",
+        "SELECT partdist.pg_raft_group_reconcile_handover_warning(102013)",
+        [],
+        null,
+        null
+      ],
+      [
+        1079886,
+        "pg_raft_rpc",
+        "idle",
+        "Client",
+        "ClientRead",
+        "SELECT partdist.handover_image_observation(102013)::text",
+        [],
+        null,
+        null
+      ]
+    ]
+  },
+  {
+    "node": 3,
+    "at": 1793844478.7431364,
+    "rows": [
+      [
+        1078499,
+        "r308-original-image-recovery",
+        "active",
+        null,
+        null,
+        "SELECT partdist.pg_raft_group_reconcile_handover_warning(102013)",
+        [],
+        "AccessShareLock",
+        true
+      ],
+      [
+        1078499,
+        "r308-original-image-recovery",
+        "active",
+        null,
+        null,
+        "SELECT partdist.pg_raft_group_reconcile_handover_warning(102013)",
+        [],
+        "AccessExclusiveLock",
+        true
+      ],
+      [
+        1079020,
+        "pg_raft_rpc",
+        "idle",
+        "Client",
+        "ClientRead",
+        "SELECT partdist.handover_image_observation(102013)::text",
+        [],
+        null,
+        null
+      ],
+      [
+        1079926,
+        "pg_raft_rpc",
+        "active",
+        "Lock",
+        "relation",
+        "SELECT partdist.handover_peer_observation(102013)::text",
+        [
+          1078499
+        ],
+        "AccessShareLock",
+        false
+      ]
+    ]
+  }
+]

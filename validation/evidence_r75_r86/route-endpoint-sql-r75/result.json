@@ -1,0 +1,64 @@
+{
+  "scope": "Execute the actual Citus placement UPDATE extracted from raft_apply.c against transaction-local fixtures. Tests address+port mapping, not a multi-host migration.",
+  "cases": [
+    {
+      "label": "same port different host selects host-b",
+      "changed": 1,
+      "result": [
+        [
+          200
+        ]
+      ]
+    },
+    {
+      "label": "exact repeat changes no row",
+      "changed": 0,
+      "result": [
+        [
+          200
+        ]
+      ]
+    },
+    {
+      "label": "same port reverse endpoint selects host-a",
+      "changed": 1,
+      "result": [
+        [
+          100
+        ]
+      ]
+    },
+    {
+      "label": "inactive endpoint is not used",
+      "changed": 0,
+      "result": [
+        [
+          100
+        ]
+      ]
+    },
+    {
+      "label": "unmapped host cannot match by port",
+      "changed": 0,
+      "result": [
+        [
+          100
+        ]
+      ]
+    },
+    {
+      "label": "multiple placements preserved",
+      "changed": 0,
+      "result": [
+        [
+          100
+        ],
+        [
+          300
+        ]
+      ]
+    }
+  ],
+  "production_sql": "UPDATE pg_dist_placement p SET groupid = n.groupid FROM partdist.node_map m, pg_dist_node n WHERE m.node_id = %d AND n.nodeport = m.port AND n.nodename = m.hostname   AND n.noderole = 'primary' AND n.isactive   AND p.shardid = %u AND p.groupid <> n.groupid   AND (SELECT count(*) FROM pg_dist_placement q        WHERE q.shardid = p.shardid) = 1",
+  "passed": true
+}

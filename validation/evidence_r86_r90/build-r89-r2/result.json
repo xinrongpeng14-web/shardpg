@@ -1,0 +1,25 @@
+{
+  "steps": [
+    {
+      "label": "batch-dispatch",
+      "code": 0,
+      "seconds": 0.21958088781684637
+    },
+    {
+      "label": "clog-emission",
+      "code": 0,
+      "seconds": 0.22443512175232172
+    },
+    {
+      "label": "pg-raft-src",
+      "code": 0,
+      "seconds": 14.819436739198864
+    },
+    {
+      "label": "pg-partdist-src",
+      "code": 0,
+      "seconds": 1.429128646850586
+    }
+  ],
+  "passed": true
+}

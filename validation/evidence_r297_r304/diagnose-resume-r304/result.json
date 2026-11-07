@@ -1,0 +1,138 @@
+[
+  {
+    "sql": "SELECT partdist.shard_baseline_status(18496::oid),partdist.replay_mapping_status(18496::oid)",
+    "time": 1793843249.5194268,
+    "rows": [
+      [
+        {
+          "state": "complete",
+          "end_plsn": 697,
+          "base_plsn": 577,
+          "baseline_durable": true,
+          "checkpoint_durable": 1169,
+          "completed_durable_plsn": 697
+        },
+        {
+          "state": "present",
+          "fileset": [
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 0,
+              "relnum": 26233,
+              "local_db": 5,
+              "local_spc": 1663,
+              "local_relnum": 18496
+            },
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 1,
+              "relnum": 26239,
+              "local_db": 5,
+              "local_spc": 1663,
+              "local_relnum": 18501
+            },
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 2,
+              "relnum": 26237,
+              "local_db": 5,
+              "local_spc": 1663,
+              "local_relnum": 18499
+            },
+            {
+              "db": 5,
+              "ord": 0,
+              "spc": 1663,
+              "role": 3,
+              "relnum": 26238,
+              "local_db": 5,
+              "local_spc": 1663,
+              "local_relnum": 18500
+            }
+          ],
+          "base_plsn": 577,
+          "durable_verified": true
+        }
+      ]
+    ],
+    "seconds": 0.31439733505249023
+  },
+  {
+    "sql": "SELECT * FROM partdist.replay_status() WHERE shard=18496",
+    "time": 1793843249.8362179,
+    "rows": [
+      [
+        18496,
+        true,
+        "idle",
+        1071406,
+        1169,
+        1169,
+        1169,
+        "0/36006AA8"
+      ]
+    ],
+    "seconds": 0.14470481872558594
+  },
+  {
+    "sql": "SELECT partdist.pg_raft_group_local_recovery_status(102013)",
+    "time": 1793843249.9828782,
+    "rows": [
+      [
+        {
+          "role": "follower",
+          "phase": "stable",
+          "source": "durable_config_journal",
+          "group_id": 102013,
+          "learners": [],
+          "generation": 102014,
+          "local_node": 51,
+          "config_term": 115,
+          "leader_node": 3,
+          "local_voter": true,
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "config_index": 1367,
+          "current_term": 147,
+          "last_applied": 1464,
+          "physical_plsn": 1169,
+          "replica_ready": true,
+          "last_log_index": 1464,
+          "committed_voters": [
+            3,
+            47,
+            51
+          ],
+          "node_incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+          "system_identifier": "7703775174982876909",
+          "effective_learners": [],
+          "rdl_config_verified": true,
+          "committed_new_voters": [],
+          "effective_new_voters": [],
+          "effective_old_voters": [
+            3,
+            47,
+            51
+          ],
+          "journal_commit_index": 1464,
+          "verified_commit_term": 147,
+          "verified_commit_index": 1464,
+          "source_cleanup_allowed": false,
+          "local_recovery_verified": true,
+          "target_progress_available": false,
+          "configuration_snapshot_kind": "retained_prefix_checkpoint",
+          "configuration_snapshot_term": 115,
+          "membership_change_supported": false,
+          "configuration_snapshot_index": 1367,
+          "baseline_incarnation_verified": true
+        }
+      ]
+    ],
+    "seconds": 9.845779657363892
+  }
+]

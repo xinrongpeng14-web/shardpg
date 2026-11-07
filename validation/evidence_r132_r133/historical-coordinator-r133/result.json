@@ -1,0 +1,258 @@
+{
+  "scope": "Read-only inspect original registration 36867 on retired former coordinator node2; never delete or synthesize a decision",
+  "calls": [
+    {
+      "node": 2,
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_coord_tx t WHERE dtxid=36867",
+      "at": 1793776601.4236565,
+      "result": [
+        [
+          {
+            "dtxid": 36867,
+            "phase": "OPEN",
+            "coord_gsid": 102012,
+            "created_at": "2026-11-03T12:04:28.667854+00:00"
+          }
+        ]
+      ],
+      "seconds": 1.3448386192321777
+    },
+    {
+      "node": 2,
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_coord_branch t WHERE dtxid=36867",
+      "at": 1793776602.7690432,
+      "result": [
+        [
+          {
+            "gid": "shardpg_fc_36867_102012_3",
+            "port": 18733,
+            "vote": false,
+            "dtxid": 36867,
+            "gsids": [
+              102012
+            ],
+            "hostname": "127.0.0.1"
+          }
+        ]
+      ],
+      "seconds": 1.970233678817749
+    },
+    {
+      "node": 2,
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_participant t WHERE dtxid=36867",
+      "at": 1793776604.9658039,
+      "result": [],
+      "seconds": 2.217759609222412
+    },
+    {
+      "node": 2,
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_decision t WHERE dtxid=36867",
+      "at": 1793776607.1868782,
+      "result": [],
+      "seconds": 1.3398325443267822
+    },
+    {
+      "node": 2,
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_commit_decided t WHERE dtxid=36867",
+      "at": 1793776608.531139,
+      "result": [],
+      "seconds": 0.6664242744445801
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(102012)",
+      "at": 1793776609.1983814,
+      "result": [
+        [
+          {
+            "state": "retired",
+            "status": "present",
+            "node_id": 2,
+            "group_id": 102012,
+            "sequence": 5,
+            "request_id": "7440669f-3be4-4b13-9a24-7f87df44c3e5",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102013,
+            "local_incarnation": 1,
+            "system_identifier": "7703647070037064057",
+            "authorization_term": 22,
+            "authorization_index": 76,
+            "authorization_group_id": 102012
+          }
+        ]
+      ],
+      "seconds": 1.254671573638916
+    },
+    {
+      "node": 3,
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_coord_tx t WHERE dtxid=36867",
+      "at": 1793776610.459449,
+      "result": [],
+      "seconds": 1.4661147594451904
+    },
+    {
+      "node": 3,
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_coord_branch t WHERE dtxid=36867",
+      "at": 1793776611.9263055,
+      "result": [],
+      "seconds": 1.0823183059692383
+    },
+    {
+      "node": 3,
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_participant t WHERE dtxid=36867",
+      "at": 1793776613.0095239,
+      "result": [],
+      "seconds": 1.0088567733764648
+    },
+    {
+      "node": 3,
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_decision t WHERE dtxid=36867",
+      "at": 1793776614.0193775,
+      "result": [],
+      "seconds": 1.1801066398620605
+    },
+    {
+      "node": 3,
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_commit_decided t WHERE dtxid=36867",
+      "at": 1793776615.2004328,
+      "result": [],
+      "seconds": 0.4699873924255371
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(102012)",
+      "at": 1793776615.6749215,
+      "result": [
+        [
+          {
+            "state": "active",
+            "status": "present",
+            "node_id": 3,
+            "group_id": 102012,
+            "sequence": 6,
+            "request_id": "e039ca1f-524c-098c-a790-1d0ade909ddf",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102013,
+            "local_incarnation": 1,
+            "system_identifier": "7703647113010010516",
+            "authorization_term": 7,
+            "authorization_index": 11,
+            "authorization_group_id": 102012
+          }
+        ]
+      ],
+      "seconds": 0.5156528949737549
+    },
+    {
+      "node": 3,
+      "sql": "SELECT local_oid,partdist.pg_raft_group_committed_plsn(102012) FROM partdist.shard_identity WHERE global_shard_id=102012",
+      "at": 1793776616.1916153,
+      "result": [
+        [
+          26300,
+          664
+        ]
+      ],
+      "seconds": 1.0238680839538574
+    },
+    {
+      "node": 3,
+      "sql": "SELECT g,d.* FROM generate_series(1,664) g CROSS JOIN LATERAL partdist.partwal_read_dtx_record(26300::oid,g) d WHERE d.dtxid=36867 ORDER BY g",
+      "at": 1793776617.2167015,
+      "result": [],
+      "seconds": 1.570052146911621
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_coord_tx t WHERE dtxid=36867",
+      "at": 1793776618.9667437,
+      "result": [],
+      "seconds": 1.5734930038452148
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_coord_branch t WHERE dtxid=36867",
+      "at": 1793776620.5428042,
+      "result": [],
+      "seconds": 0.8910303115844727
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_participant t WHERE dtxid=36867",
+      "at": 1793776621.4350533,
+      "result": [],
+      "seconds": 1.0435755252838135
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_decision t WHERE dtxid=36867",
+      "at": 1793776622.4809303,
+      "result": [],
+      "seconds": 0.9909210205078125
+    },
+    {
+      "node": 51,
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_commit_decided t WHERE dtxid=36867",
+      "at": 1793776623.476164,
+      "result": [],
+      "seconds": 0.7881960868835449
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_local_incarnation_status(102012)",
+      "at": 1793776624.2661057,
+      "result": [
+        [
+          {
+            "state": "active",
+            "status": "present",
+            "node_id": 51,
+            "group_id": 102012,
+            "sequence": 4,
+            "request_id": "55404c56-3190-18dc-47b3-9d05fa300b08",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "group_generation": 102013,
+            "local_incarnation": 1,
+            "system_identifier": "7703775174982876909",
+            "authorization_term": 87,
+            "authorization_index": 579,
+            "authorization_group_id": 102012
+          }
+        ]
+      ],
+      "seconds": 1.4992475509643555
+    },
+    {
+      "node": 51,
+      "sql": "SELECT local_oid,partdist.pg_raft_group_committed_plsn(102012) FROM partdist.shard_identity WHERE global_shard_id=102012",
+      "at": 1793776625.7668078,
+      "result": [
+        [
+          18689,
+          664
+        ]
+      ],
+      "seconds": 1.1948001384735107
+    },
+    {
+      "node": 51,
+      "sql": "SELECT g,d.* FROM generate_series(1,664) g CROSS JOIN LATERAL partdist.partwal_read_dtx_record(18689::oid,g) d WHERE d.dtxid=36867 ORDER BY g",
+      "at": 1793776626.9658678,
+      "result": [],
+      "seconds": 2.2745537757873535
+    },
+    {
+      "node": 1,
+      "sql": "SELECT * FROM partdist.dtx_route WHERE gxid=36867",
+      "at": 1793776629.2419164,
+      "result": [
+        [
+          36867,
+          102012
+        ]
+      ],
+      "seconds": 0.2621595859527588
+    }
+  ],
+  "observation_complete": true
+}

@@ -1,0 +1,29 @@
+{
+  "scope": "Reproduce PREPARE-held relation lock preventing local replica discovery.\nThis is a lock lifecycle test, not business transaction or power-loss evidence.\nLeaves the exact prepared transaction in place for the fixed-binary resume.\n",
+  "prepared_gid": "r39_data_restore_lock",
+  "group_id": 102012,
+  "prepared": true,
+  "prepared_after_restart": [
+    [
+      "r39_data_restore_lock"
+    ]
+  ],
+  "restore_error": {
+    "code": "55P03",
+    "message": "canceling statement due to lock timeout",
+    "context": null
+  },
+  "locks": [
+    [
+      "RowExclusiveLock",
+      true,
+      null
+    ],
+    [
+      "ShareRowExclusiveLock",
+      false,
+      329408
+    ]
+  ],
+  "reproduced": true
+}

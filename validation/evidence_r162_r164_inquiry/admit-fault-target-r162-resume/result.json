@@ -1,0 +1,306 @@
+{
+  "scope": "Join prepared node47 through the real CLI for the three-voter business tests.\nThe local instance was never admitted. Preserve its original identity and\nPGDATA, start with the existing cluster service credentials (same password),\nthen use precheck/add/retry; no peers, votes or metadata are patched manually.\n",
+  "calls": [
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_node_identity_status()",
+      "args": [],
+      "at": 1793809082.2882552,
+      "rows": [
+        [
+          {
+            "state": "staging",
+            "genesis": [
+              {
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "system_identifier": "7703647012090128673"
+              },
+              {
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "system_identifier": "7703647070037064057"
+              },
+              {
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "system_identifier": "7703647113010010516"
+              }
+            ],
+            "node_id": 47,
+            "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703653417874925446"
+          }
+        ]
+      ],
+      "seconds": 0.9249846935272217
+    },
+    {
+      "node": 1,
+      "sql": "SELECT to_jsonb(i) FROM partdist.node_admission_intent i WHERE identity->>'node_id'='47'",
+      "args": [],
+      "at": 1793809083.2151704,
+      "rows": [
+        [
+          {
+            "port": 18747,
+            "hostname": "127.0.0.1",
+            "identity": {
+              "node_id": 47,
+              "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+              "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+              "system_identifier": "7703653417874925446"
+            },
+            "stage_id": "d0cea9f3-677c-4a68-820e-2800c964ab26",
+            "address_id": "29b7ddd2-57d5-4cf6-9e87-00d31afdb5d9",
+            "created_at": "2026-11-04T16:14:38.302267+00:00",
+            "activate_id": "6d9f3900-71c5-453d-96e2-643a5efdef73",
+            "operation_key": "add:1dd4d518-2667-43e5-848c-a9fed74262ae:47:fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9"
+          }
+        ]
+      ],
+      "seconds": 0.524787187576294
+    }
+  ],
+  "commands": [
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "--connect-timeout",
+        "20",
+        "add-node",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18747",
+        "--node-name",
+        "edge47"
+      ],
+      "label": "add-original-retry-1",
+      "at": 1793809083.7431405,
+      "code": 1,
+      "seconds": 63.04935050010681
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "--connect-timeout",
+        "20",
+        "add-node",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18747",
+        "--node-name",
+        "edge47"
+      ],
+      "label": "add-original-retry-2",
+      "at": 1793809151.804802,
+      "code": 1,
+      "seconds": 67.17165803909302
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "--connect-timeout",
+        "20",
+        "add-node",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18747",
+        "--node-name",
+        "edge47"
+      ],
+      "label": "add-original-retry-3",
+      "at": 1793809223.9943686,
+      "code": 1,
+      "seconds": 67.7685546875
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "--connect-timeout",
+        "20",
+        "add-node",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18747",
+        "--node-name",
+        "edge47"
+      ],
+      "label": "add-original-retry-4",
+      "at": 1793809296.7843857,
+      "code": 1,
+      "seconds": 90.74118995666504
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "--connect-timeout",
+        "20",
+        "add-node",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18747",
+        "--node-name",
+        "edge47"
+      ],
+      "label": "add-original-retry-5",
+      "at": 1793809392.6899605,
+      "code": 1,
+      "seconds": 70.78250098228455
+    },
+    {
+      "command": [
+        "python3",
+        "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+        "--coordinator-host",
+        "127.0.0.1",
+        "--coordinator-port",
+        "18732",
+        "--user",
+        "postgres",
+        "--psql",
+        "/work/pg-install/bin/psql",
+        "--timeout",
+        "600",
+        "--connect-timeout",
+        "20",
+        "add-node",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18747",
+        "--node-name",
+        "edge47"
+      ],
+      "label": "add-original-retry-6",
+      "at": 1793809468.49247,
+      "code": 1,
+      "seconds": 56.02142786979675
+    }
+  ],
+  "original_identity": {
+    "state": "not_admitted",
+    "genesis": [
+      {
+        "node_id": 1,
+        "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+        "system_identifier": "7703647012090128673"
+      },
+      {
+        "node_id": 2,
+        "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+        "system_identifier": "7703647070037064057"
+      },
+      {
+        "node_id": 3,
+        "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+        "system_identifier": "7703647113010010516"
+      }
+    ],
+    "node_id": 47,
+    "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "system_identifier": "7703653417874925446"
+  },
+  "current_identity_before": {
+    "state": "staging",
+    "genesis": [
+      {
+        "node_id": 1,
+        "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+        "system_identifier": "7703647012090128673"
+      },
+      {
+        "node_id": 2,
+        "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+        "system_identifier": "7703647070037064057"
+      },
+      {
+        "node_id": 3,
+        "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+        "system_identifier": "7703647113010010516"
+      }
+    ],
+    "node_id": 47,
+    "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "system_identifier": "7703653417874925446"
+  },
+  "intent_before": {
+    "port": 18747,
+    "hostname": "127.0.0.1",
+    "identity": {
+      "node_id": 47,
+      "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "system_identifier": "7703653417874925446"
+    },
+    "stage_id": "d0cea9f3-677c-4a68-820e-2800c964ab26",
+    "address_id": "29b7ddd2-57d5-4cf6-9e87-00d31afdb5d9",
+    "created_at": "2026-11-04T16:14:38.302267+00:00",
+    "activate_id": "6d9f3900-71c5-453d-96e2-643a5efdef73",
+    "operation_key": "add:1dd4d518-2667-43e5-848c-a9fed74262ae:47:fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9"
+  },
+  "error": "AssertionError('\u6b63\u5728\u8bfb\u53d6\u6301\u4e45\u63a7\u5236\u7ec4\u914d\u7f6e\u4e0e\u8eab\u4efd\uff1b\u67e5\u8be2\u53ef\u80fd\u89e6\u53d1\u6062\u590d\u6216\u9694\u79bb\u635f\u574f\u7ec4\uff0c\u8bf7\u4fdd\u7559\u539f\u6709\u6587\u4ef6\u548c\u670d\u52a1\u65e5\u5fd7\u3002\u8be5\u9884\u68c0\u4e0d\u4f1a\u4e3b\u52a8\u4fee\u6539 pg_raft.peers \u6216\u53d1\u8d77\u6210\u5458\u53d8\u66f4\u3002\\n\u9519\u8bef\uff1a\u63a7\u5236\u7ec4 Leader \u4e0d\u7a33\u5b9a\u6216\u8fd1\u671f\u6ca1\u6709\u89c2\u5bdf\u5230\u591a\u6570\u6d3e\u5e94\u7b54\uff1b\u8bf7\u68c0\u67e5\u8282\u70b9\u5065\u5eb7\u540e\u91cd\u8bd5\u3002\\n')"
+}

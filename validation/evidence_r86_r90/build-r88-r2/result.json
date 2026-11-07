@@ -1,0 +1,21 @@
+{
+  "steps": [
+    {
+      "label": "membership_journal_mutations",
+      "code": 0,
+      "seconds": 0.6544702053070068
+    },
+    {
+      "label": "barrier",
+      "code": 0,
+      "seconds": 0.14775657653808594
+    },
+    {
+      "label": "build",
+      "code": 0,
+      "seconds": 24.326065063476562
+    }
+  ],
+  "first_failure": "build-r88: old extraction fixture omitted the previously introduced replica_delivery field/helper; product full_window_barrier passed",
+  "passed": true
+}

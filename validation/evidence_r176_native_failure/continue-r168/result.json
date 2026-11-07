@@ -1,0 +1,48 @@
+{
+  "scope": "Sequential build/recovery/acceptance in the one disposable fixture.\nNever compile while dedicated instances run; never time out child cleanup.\n",
+  "steps": [
+    {
+      "script": "park_retired_r165",
+      "at": 1793813737.2877722,
+      "code": 0,
+      "seconds": 18.913893699645996
+    },
+    {
+      "script": "outcome_read_lock_r166",
+      "at": 1793813756.2060409,
+      "code": 0,
+      "seconds": 25.83855962753296
+    },
+    {
+      "script": "inquiry_latency_r166",
+      "at": 1793813782.0476537,
+      "code": 0,
+      "seconds": 11.97841477394104
+    },
+    {
+      "script": "admit_fault_target_r168_resume",
+      "at": 1793813794.027239,
+      "code": 0,
+      "seconds": 161.45862579345703
+    },
+    {
+      "script": "node_name_retry_r167",
+      "at": 1793813955.4975312,
+      "code": 0,
+      "seconds": 191.21457242965698
+    },
+    {
+      "script": "prepare_fault_replicas_r149",
+      "at": 1793814146.716358,
+      "code": 0,
+      "seconds": 4710.067060709
+    },
+    {
+      "script": "native_delivery_fault_r143",
+      "at": 1793818857.5519202,
+      "code": 1,
+      "seconds": 2056.466497898102
+    }
+  ],
+  "error": "AssertionError('native_delivery_fault_r143')"
+}

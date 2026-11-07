@@ -1,0 +1,153 @@
+{
+  "scope": "Preserve original-directory recovery, fixture-format/coordinator mistakes, successful service recovery, and the real orphan-reader timeout/long-query diagnosis before the SQL optimization. No business closure PASS is implied.",
+  "directories": [
+    "continue-closure-r366",
+    "upgrade-recovery-r365",
+    "continue-closure-r368",
+    "upgrade-recovery-r359",
+    "orphan-read-live-r362",
+    "orphan-read-diagnostic-r369",
+    "orphan-read-live-r367",
+    "continue-closure-r363",
+    "continue-recovery-r361"
+  ],
+  "redacted": [],
+  "files": {
+    "continue-closure-r363/result.json": {
+      "bytes": 502,
+      "sha256": "9145af427cde49098da81dafdbcbff9031e65de006d2ab1a89a1b280804921af"
+    },
+    "continue-closure-r366/orphan_read_live_r362.log": {
+      "bytes": 211,
+      "sha256": "51ea47934066807c7cb9a54045780c99ead6ee85de8fc0a78b39438a358f91f7"
+    },
+    "continue-closure-r366/result.json": {
+      "bytes": 711,
+      "sha256": "629d14b1fb9f9a0ef7871e15aec9f234cf85626497adf4fea31e0f3c45a54478"
+    },
+    "continue-closure-r366/resume_recovery_r365.log": {
+      "bytes": 82,
+      "sha256": "7770e2afce6711fdf41d98509373c9274ea408ec473fa8c6d33cd50168981796"
+    },
+    "continue-closure-r368/orphan_read_live_r367.log": {
+      "bytes": 334,
+      "sha256": "9868630ca7fc17a017749c3cbc1d33eb321bce41dcd67c41099b3fb6829614fd"
+    },
+    "continue-closure-r368/result.json": {
+      "bytes": 507,
+      "sha256": "79bf09d5617e26085ae3b60d1c37620aeb838a67afa33fa55ea6182c676c8471"
+    },
+    "continue-recovery-r361/quiesce_r358.log": {
+      "bytes": 73,
+      "sha256": "6ff19754a8d4ce2ddc83ae8a88093dc1eb62790fb550a1359918517f952867c9"
+    },
+    "continue-recovery-r361/result.json": {
+      "bytes": 324,
+      "sha256": "da3df284ac1aedb3b48d27905232a71d47baab772a0cc691ebe8aa83625e5d97"
+    },
+    "continue-recovery-r361/upgrade_recovery_r359.log": {
+      "bytes": 323,
+      "sha256": "e107941a88693fd829f3775bc2d88d247636a46a79392e2270c818e423da6bd6"
+    },
+    "orphan-read-diagnostic-r369/node47.log": {
+      "bytes": 150000,
+      "sha256": "1459f037128e25a9c8ebb1b902ee049014f26ee1940143ad9d78a0c910f2a931"
+    },
+    "orphan-read-diagnostic-r369/node51.log": {
+      "bytes": 150000,
+      "sha256": "e04877b4f811432d39c652d2bd9e703ea0b385e6c268177e53180e16fa8d6619"
+    },
+    "orphan-read-diagnostic-r369/result.json": {
+      "bytes": 2345,
+      "sha256": "0d86017813f48b57ff5f5813ba5ee14d98d346767c24135854104ffb4ed69fb7"
+    },
+    "orphan-read-live-r362/failure-node3.log": {
+      "bytes": 200000,
+      "sha256": "8d6c9fe504c2e299dab09d86ded853b80b01688058a892d89bc7733530cff955"
+    },
+    "orphan-read-live-r362/failure-node47.log": {
+      "bytes": 200000,
+      "sha256": "442f08b82b59379cd233166071130d79fa67ec7ad8c9020bff441239cbf65d87"
+    },
+    "orphan-read-live-r362/failure-node51.log": {
+      "bytes": 200000,
+      "sha256": "316a72a601ba8a68b56d6a093fcac41a3287b3ddd8fe1bb63172189c47b1801c"
+    },
+    "orphan-read-live-r362/result.json": {
+      "bytes": 1364,
+      "sha256": "1865fc2d9f950748cb1ad568321139c85bd1156514ae512cf4ba7282d20724cf"
+    },
+    "orphan-read-live-r367/failure-node3.log": {
+      "bytes": 200000,
+      "sha256": "91ae526d201aee55aee426dccf5e142181d3bcae1dd31c64b8eea7746a526828"
+    },
+    "orphan-read-live-r367/failure-node47.log": {
+      "bytes": 200000,
+      "sha256": "55af1e2e274968b3051907fd3794c9998b97b68b83e2680856bb8229300acfae"
+    },
+    "orphan-read-live-r367/failure-node51.log": {
+      "bytes": 200000,
+      "sha256": "3d763c80e150ef092947e2cb86170b7187fb8141d67ae2f48c700e03770f6903"
+    },
+    "orphan-read-live-r367/result.json": {
+      "bytes": 4133,
+      "sha256": "12ee27634cd18cb52be9b582253e781b0dd863a92c36a8f82a8cd6ca75690a7b"
+    },
+    "upgrade-recovery-r359/failure-node1.log": {
+      "bytes": 180000,
+      "sha256": "6d452912958174a9844aa3e0f0658da1f54fa09770f52c76bbc491867cd35ee7"
+    },
+    "upgrade-recovery-r359/failure-node2.log": {
+      "bytes": 180000,
+      "sha256": "399967f229c78ebcbe63620633dc52dbabe67e0466209f5337a8d5cf9e9ff3d2"
+    },
+    "upgrade-recovery-r359/failure-node3.log": {
+      "bytes": 180000,
+      "sha256": "25260159944d6b8728ed6c2feb7f245f36565a721214139d780f73da9ab578eb"
+    },
+    "upgrade-recovery-r359/failure-node47.log": {
+      "bytes": 180000,
+      "sha256": "01f8ed271f3bab843f6c01256538a1e61629010ca2f2f05582eda46f0a910243"
+    },
+    "upgrade-recovery-r359/failure-node51.log": {
+      "bytes": 180000,
+      "sha256": "b90cf2fcec441acac2a10c0008195f8f01294fb12416968f8428bf4d6d730d7c"
+    },
+    "upgrade-recovery-r359/install-pg-partdist-src.log": {
+      "bytes": 1758,
+      "sha256": "ada31e8e696379fb12b8baeeac301a4444a3970384ddaa91c187dc4e62cf5510"
+    },
+    "upgrade-recovery-r359/install-pg-raft-src.log": {
+      "bytes": 2319,
+      "sha256": "50cc6cb6b490fa0ba207b65e873c2439d7418d46bf398a33fd417623e543d76b"
+    },
+    "upgrade-recovery-r359/result.json": {
+      "bytes": 1812171,
+      "sha256": "1fd6e55f77b30d4910a1ad49bac5f70ab548c28f0ca18c5248e218a98f4c889f"
+    },
+    "upgrade-recovery-r359/start-1.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "upgrade-recovery-r359/start-2.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "upgrade-recovery-r359/start-3.log": {
+      "bytes": 53,
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2"
+    },
+    "upgrade-recovery-r359/start-47.log": {
+      "bytes": 53,
+      "sha256": "1e71001bad1c6c15d18b94ca0c08e4b5c2e03092a42c069bcc69255efa07a2c2"
+    },
+    "upgrade-recovery-r359/start-51.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "upgrade-recovery-r365/result.json": {
+      "bytes": 5701,
+      "sha256": "ba020162eb2acad770e9784a4251161c7a691bdbe57e0080de67b0c994f2d8e8"
+    }
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "scope": "Install checked local canonical-decision lookup before bounded remote fallback.\nC runtime stays r177. The later normal sender identity/subtransaction C changes\nare NOT installed by this SQL-only update. No transaction or routing rows edited.\n",
+  "runtime_c": "r177",
+  "nodes": [
+    {
+      "node": 51,
+      "at": 1793822414.072468,
+      "before_sha256": "a4202f8ced38c1afb4c73940254df04a8daef96843f930bf3d3a113ea28a3abe",
+      "after_sha256": "2d1e1e1e48ffb8bc0c4d50619dc2d8886fb622e360ded0c88af0f536a443d75e",
+      "installed": true,
+      "seconds": 0.7429037094116211
+    },
+    {
+      "node": 3,
+      "at": 1793822415.2684472,
+      "before_sha256": "a4202f8ced38c1afb4c73940254df04a8daef96843f930bf3d3a113ea28a3abe",
+      "after_sha256": "2d1e1e1e48ffb8bc0c4d50619dc2d8886fb622e360ded0c88af0f536a443d75e",
+      "installed": true,
+      "seconds": 0.5554931163787842
+    },
+    {
+      "node": 47,
+      "at": 1793822416.7537594,
+      "before_sha256": "a4202f8ced38c1afb4c73940254df04a8daef96843f930bf3d3a113ea28a3abe",
+      "after_sha256": "2d1e1e1e48ffb8bc0c4d50619dc2d8886fb622e360ded0c88af0f536a443d75e",
+      "installed": true,
+      "seconds": 0.4938173294067383
+    },
+    {
+      "node": 1,
+      "at": 1793822417.7445931,
+      "before_sha256": "a4202f8ced38c1afb4c73940254df04a8daef96843f930bf3d3a113ea28a3abe",
+      "after_sha256": "2d1e1e1e48ffb8bc0c4d50619dc2d8886fb622e360ded0c88af0f536a443d75e",
+      "installed": true,
+      "seconds": 0.8412182331085205
+    },
+    {
+      "node": 2,
+      "at": 1793822419.0094264,
+      "before_sha256": "a4202f8ced38c1afb4c73940254df04a8daef96843f930bf3d3a113ea28a3abe",
+      "after_sha256": "2d1e1e1e48ffb8bc0c4d50619dc2d8886fb622e360ded0c88af0f536a443d75e",
+      "installed": true,
+      "seconds": 0.502770185470581
+    }
+  ],
+  "sql_sha256": "ff87a31580b99e614b12ee89b08e6d31f23d2f2e1076649fb8fc4d20ff43cf5f",
+  "passed": true
+}

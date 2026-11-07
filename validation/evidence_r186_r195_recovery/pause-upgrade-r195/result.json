@@ -1,0 +1,8 @@
+{
+  "scope": "Pause only the stalled r191 verifier for the diagnosed immutable duplicate ABORT repair. Preserve every node and transaction for normal restart.",
+  "script_pids": [
+    996867
+  ],
+  "at": 1793826791.827504,
+  "original_conflict_retained": true
+}

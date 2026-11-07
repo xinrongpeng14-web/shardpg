@@ -1,0 +1,6 @@
+{
+  "reason": "Current term 49 cannot append its barrier: retained last term 48, last 298, commit 171, ordinary ring limit 127. Stop this validation to apply recovery fix; no history is removed.",
+  "pids": [
+    490599
+  ]
+}
