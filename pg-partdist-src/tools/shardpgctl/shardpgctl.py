@@ -787,7 +787,8 @@ def _add_sql_contract(psql: Psql, host: str, port: int, label: str) -> dict:
     return value['functions']
 
 
-def _add_binary_protocol(psql: Psql, host: str, port: int, label: str) -> dict:
+def _add_binary_protocol(psql: Psql, host: str, port: int, label: str,
+                         *, require_business_ready: bool = True) -> dict:
     """Read actual loaded C-library ABI markers and this backend's hooks.
 
     This is an interface/version check, not proof of identical binaries or
@@ -807,6 +808,20 @@ def _add_binary_protocol(psql: Psql, host: str, port: int, label: str) -> dict:
             raise ScaleError(f'{label} ({host}:{port}) 缺少 {component} 二进制协议报告；请检查匹配扩展和 SQL 安装。')
         for field, expected in required.items():
             observed = actual.get(field)
+            # Admission changes the control voter set and fixed Citus metadata;
+            # it neither prepares a business driver nor creates a data replica.
+            # Still validate the entire report's types/known ABI versions and
+            # compare it byte-for-value across all nodes below. Readiness for
+            # these separate data operations remains mandatory in their server
+            # preflights. Never advertise an unimplemented provider as ready.
+            if not require_business_ready and component in ('driver', 'worker_create'):
+                if type(observed) is not type(expected):
+                    raise ScaleError(f'{label} ({host}:{port}) 的 {component} 协议字段 {field} 类型无效。')
+                allowed = (expected,) if field == 'api_version' else (0, expected)
+                if type(expected) is int and observed not in allowed:
+                    raise ScaleError(f'{label} ({host}:{port}) 的 {component} 协议版本 {field} '
+                                     f'为 {observed!r}，不属于支持的版本 {allowed!r}；请核对配套构建。')
+                continue
             if type(observed) is not type(expected) or observed != expected:
                 raise ScaleError(f'{label} ({host}:{port}) 的 {component} 二进制协议 {field} '
                                  f'为 {observed!r}，要求 {expected!r}；'
@@ -821,7 +836,8 @@ def _check_add_sql_contract(psql: Psql, coord: dict, nodes: list[dict], identiti
     if own is None:
         raise ScaleError('找不到已验证的协调者地址；无法比较 SQL 兼容性。')
     reference = _add_sql_contract(psql, own['host'], own['port'], '协调者')
-    reference_binary = _add_binary_protocol(psql, own['host'], own['port'], '协调者')
+    reference_binary = _add_binary_protocol(psql, own['host'], own['port'], '协调者',
+                                            require_business_ready=False)
     endpoints = {(own['host'], own['port'])}
     candidates = [(n['host'], n['port'], f"控制组节点 {n['id']}")
                   for n in nodes if n['id'] in identities]
@@ -831,7 +847,7 @@ def _check_add_sql_contract(psql: Psql, coord: dict, nodes: list[dict], identiti
             continue
         endpoints.add((host, port))
         other = _add_sql_contract(psql, host, port, label)
-        other_binary = _add_binary_protocol(psql, host, port, label)
+        other_binary = _add_binary_protocol(psql, host, port, label, require_business_ready=False)
         for signature in ADD_SQL_CONTRACT:
             changed = [field for field in reference[signature] if reference[signature][field] != other[signature][field]]
             if changed:
@@ -839,8 +855,19 @@ def _check_add_sql_contract(psql: Psql, coord: dict, nodes: list[dict], identiti
                                  f'{", ".join(changed)}；请核对配套扩展 SQL、权限与发布/升级记录，'
                                  '不要仅凭相同版本号加入节点。')
         if other_binary != reference_binary:
+            changed = [f'{component}.{field}'
+                       for component, required in ADD_BINARY_PROTOCOL_REQUIRED.items()
+                       for field in required
+                       if other_binary[component].get(field) != reference_binary[component].get(field)]
             raise ScaleError(f'{label} ({host}:{port}) 的加载中复制协议与协调者不一致；'
+                             f'差异字段：{", ".join(changed) or "附加协议字段"}；'
                              '请核对扩展二进制、服务预加载与一致的升级记录。')
+    if any(reference_binary[component].get(field) != expected
+           for component in ('driver', 'worker_create')
+           for field, expected in ADD_BINARY_PROTOCOL_REQUIRED[component].items()):
+        print('注意：业务驱动者、worker 创建或恢复能力尚未全部就绪。'
+              '本次预检只允许控制组接纳和固定 Citus 元数据登记；'
+              '副本迁移及业务写入仍须通过各自服务端能力检查。', file=sys.stderr)
 
 
 def _local_address_inventory(psql: Psql, host: str, port: int, label: str,

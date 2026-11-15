@@ -179,6 +179,35 @@ class PreflightTests(unittest.TestCase):
         with self.assertRaisesRegex(cli.ScaleError, '目标.*无法读取加载中扩展的复制协议.*shared_preload'):
             cli._add_binary_protocol(db, 'node3', 5434, '目标节点')
 
+    def test_control_admission_reports_unready_data_without_granting_capabilities(self):
+        report = copy.deepcopy(cli.ADD_BINARY_PROTOCOL_REQUIRED)
+        report['driver'].update(kernel_hook_slots_present=False,
+                                citus_scoped_hook_present=False,
+                                driver_prepare_ready=False, remote_commits_blocked=True)
+        for key, value in report['worker_create'].items():
+            report['worker_create'][key] = False if type(value) is bool else 0
+        db = Mock(json=Mock(return_value=copy.deepcopy(report)))
+        observed = cli._add_binary_protocol(db, 'node3', 5434, '目标节点',
+                                            require_business_ready=False)
+        self.assertEqual(observed, report)
+        self.assertFalse(observed['driver']['driver_prepare_ready'])
+        self.assertTrue(observed['driver']['remote_commits_blocked'])
+        with self.assertRaises(cli.ScaleError):
+            cli._add_binary_protocol(db, 'node3', 5434, '目标节点')
+
+    def test_control_admission_still_rejects_unknown_or_malformed_data_abi(self):
+        for component, field, value in [('driver', 'api_version', 0),
+                                         ('driver', 'driver_prepare_ready', 0),
+                                         ('worker_create', 'provider_version', 1),
+                                         ('worker_create', 'provider_version', 3),
+                                         ('worker_create', 'scram_plus_probe_present', None),
+                                         ('raft', 'follower_ingress', 0)]:
+            report = copy.deepcopy(cli.ADD_BINARY_PROTOCOL_REQUIRED)
+            report[component][field] = value
+            db = Mock(json=Mock(return_value=report))
+            with self.subTest(component=component, field=field, value=value), self.assertRaises(cli.ScaleError):
+                cli._add_binary_protocol(db, 'node3', 5434, '目标节点', require_business_ready=False)
+
     def test_add_sql_contract_full_preflight_with_nonvoting_coordinator(self):
         db, state, identities, _, statuses = control_fixture(leader=2)
         state['committed_voters'] = [2]
