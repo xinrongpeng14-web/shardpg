@@ -45,8 +45,8 @@ include $(PGXS)
 
 all: pg_raft_init_history pg_raft_init_new_cluster pg_raft_repair_history_component pg_raft_repair_cluster_identity pg_raft_repair_local_incarnation pg_raft_node_genesis
 
-pg_raft_init_history: tools/raft_init_history.c src/raft_seen_index.c include/raft_seen_index.h src/raft_cluster_identity.c include/raft_cluster_identity.h src/raft_local_incarnation.c include/raft_local_incarnation.h
-	$(CC) -std=c11 -O2 -Wall -Wextra -Iinclude tools/raft_init_history.c src/raft_seen_index.c src/raft_cluster_identity.c src/raft_local_incarnation.c -o $@
+pg_raft_init_history: tools/raft_init_history.c src/raft_seen_index.c include/raft_seen_index.h src/raft_cluster_identity.c include/raft_cluster_identity.h src/raft_local_incarnation.c include/raft_local_incarnation.h src/raft_durable_log.c include/raft_durable_log.h include/raft_bootstrap_format.h
+	$(CC) -std=c11 -O2 -Wall -Wextra -Iinclude tools/raft_init_history.c src/raft_seen_index.c src/raft_cluster_identity.c src/raft_local_incarnation.c src/raft_durable_log.c -o $@
 
 pg_raft_init_new_cluster: tools/raft_init_new_cluster.c include/raft_bootstrap_format.h src/raft_seen_index.c src/raft_cluster_identity.c src/raft_local_incarnation.c src/raft_node_identity.c src/raft_durable_log.c
 	$(CC) -std=c11 -O2 -Wall -Wextra -Iinclude tools/raft_init_new_cluster.c src/raft_seen_index.c src/raft_cluster_identity.c src/raft_local_incarnation.c src/raft_node_identity.c src/raft_durable_log.c -o $@

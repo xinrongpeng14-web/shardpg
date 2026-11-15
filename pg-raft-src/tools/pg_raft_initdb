@@ -68,5 +68,5 @@ if not match:
 subprocess.run([str(bin_dir / 'pg_raft_init_history'), str(data), match[1],
                 str(a.node_id), str(uuid.UUID(a.cluster_uuid)),
                 a.bootstrap_voters], check=True)
-print(f'Initialized node {a.node_id} history, cluster identity, and local replica incarnation ledger in {data}; '
+print(f'Initialized node {a.node_id} history, control journal and hardstate, cluster identity, and local replica incarnation ledger in {data}; '
       'cluster membership is not granted.')
