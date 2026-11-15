@@ -7,7 +7,7 @@ DECLARE leader integer; status jsonb; own jsonb; remote jsonb; node integer;
  query text := $q$SELECT jsonb_build_object(
   'raft',partdist.pg_raft_replication_protocol(),
   'partdist',partdist.pg_partdist_replication_protocol(),
-  'driver',partdist.dtx_driver_protocol_status(),
+  'driver',partdist.dtx_driver_protocol_status() - 'local_transaction_requires_prepare',
   'worker_create',partdist.worker_create_capabilities(),
   'interfaces',jsonb_build_array(
    to_regprocedure('partdist.dtx_driver_protocol_status()') IS NOT NULL,

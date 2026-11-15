@@ -720,9 +720,21 @@ partdist_dtx_router_hooks_ready(PG_FUNCTION_ARGS)
     PG_RETURN_BOOL(hooks_installed);
 }
 
-/* Observation only: exported hook symbols do not prove a working driver
- * protocol. Until full local prepare, sealed participant recovery and fault
- * verification exist, explicitly report that remote commits are blocked. */
+/* A router with no local transaction state has no local PG changes to lose
+ * after the shard coordinator chooses COMMIT. All its actual participants
+ * still use the ordinary VACU PREPARE and durable decision path. An assigned
+ * native XID is deliberately conservative: catalog writes, ordinary-table
+ * writes and local row locks cannot silently join that stateless protocol. */
+static bool
+router_local_state_requires_prepare(void)
+{
+    return TransactionIdIsValid(GetTopTransactionIdIfAny()) ||
+           PartWALTouchedCount() > 0 || branch_gid[0] != '\0' || driver_seal.active;
+}
+
+/* Native driver PREPARE remains unavailable. Report stateless delegation
+ * separately; neither a hook symbol nor this observation authorizes a local
+ * write. router_commit rechecks the real transaction before any handoff. */
 PG_FUNCTION_INFO_V1(partdist_dtx_driver_protocol_status);
 Datum
 partdist_dtx_driver_protocol_status(PG_FUNCTION_ARGS)
@@ -738,8 +750,11 @@ partdist_dtx_driver_protocol_status(PG_FUNCTION_ARGS)
                         errmsg("VACU driver status requires superuser")));
     json = psprintf("{\"api_version\":1,\"kernel_hook_slots_present\":%s,"
                     "\"citus_scoped_hook_present\":%s,\"driver_prepare_ready\":false,"
-                    "\"remote_commits_blocked\":true}", kernel ? "true" : "false",
-                    citus ? "true" : "false");
+                    "\"stateless_driver_ready\":%s,\"local_transaction_requires_prepare\":%s,"
+                    "\"remote_commits_blocked\":%s}", kernel ? "true" : "false",
+                    citus ? "true" : "false", hooks_installed ? "true" : "false",
+                    router_local_state_requires_prepare() ? "true" : "false",
+                    hooks_installed ? "false" : "true");
     PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(json)));
 }
 
@@ -982,15 +997,13 @@ router_commit(void)
     char *result;
     int64 gsid;
     if (!router_started) return false;
-    /* The current delegated path may durably choose COMMIT on a remote shard
-     * while the driver's own PG transaction is still abortable. A later
-     * error or crash can therefore split the global decision from local WAL.
-     * Refuse before parking any socket or requesting a decision until the
-     * durable local PREPARE, sealed participant history and same-decision
-     * recovery protocol have been implemented and verified together. */
-    ereport(ERROR,
+    /* Preserve the native-driver guard for every transaction with local
+     * state. A stateless router can delegate: it has no local business or
+     * catalog commit to disagree with the participants' durable decision. */
+    if (router_local_state_requires_prepare())
+        ereport(ERROR,
             (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-             errmsg("VACU remote commit requires durable local driver preparation"),
+             errmsg("VACU remote commit with local transaction state requires durable local driver preparation"),
              errdetail("The local driver cannot yet recover its original prepared transaction from the coordinator's durable decision."),
              errhint("Preserve the transaction outcome and upgrade only after the local PREPARE and recovery protocol is verified; no remote commit decision was requested by this path.")));
     /* Quiesce task sockets and finish enrolment, including COPY/empty branches.

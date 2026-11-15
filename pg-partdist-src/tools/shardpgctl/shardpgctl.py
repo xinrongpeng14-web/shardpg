@@ -316,7 +316,7 @@ LEFT JOIN pg_catalog.pg_proc p ON p.oid = pg_catalog.to_regprocedure(expected.si
 ADD_BINARY_PROTOCOL_PROBE = """SELECT pg_catalog.jsonb_build_object(
  'raft',partdist.pg_raft_replication_protocol(),
  'partdist',partdist.pg_partdist_replication_protocol(),
- 'driver',partdist.dtx_driver_protocol_status(),
+ 'driver',partdist.dtx_driver_protocol_status() - 'local_transaction_requires_prepare',
  'worker_create',partdist.worker_create_capabilities())::text"""
 ADD_BINARY_PROTOCOL_REQUIRED = {
     'raft': {'protocol': 1, 'rdl_data_format': 4, 'follower_ingress': 1,
