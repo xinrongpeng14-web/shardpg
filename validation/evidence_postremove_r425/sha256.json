@@ -1,0 +1,38 @@
+{
+  "scope": "Preserve original committed transaction read and new rollback resume, including original identifiers and normal cleanup.",
+  "directories": [
+    "post-remove-read-resume-r419",
+    "post-remove-cleanup-observe-r423"
+  ],
+  "redacted": [],
+  "files": {
+    "post-remove-cleanup-observe-r423/result.json": {
+      "bytes": 1287,
+      "sha256": "eea62c20fa655af23fcf88208e86a556e883aef4b398838ffcdd770b00365ace"
+    },
+    "post-remove-read-resume-r419/node1.log": {
+      "bytes": 180000,
+      "sha256": "b6e3ab656cbbaf0c80f315698703ba47c37d0f9e28a05d8ffa874eccdc926960"
+    },
+    "post-remove-read-resume-r419/node2.log": {
+      "bytes": 180000,
+      "sha256": "84200ad2ed8cddd04199cb61f2ade0dd0cbddee77a2140bb2b2389347b4833a0"
+    },
+    "post-remove-read-resume-r419/node3.log": {
+      "bytes": 180000,
+      "sha256": "edb73db061f34806c9aa92ae9ad9f6fc30f64a33f6f5eb1c9195f0287a18cd29"
+    },
+    "post-remove-read-resume-r419/node47.log": {
+      "bytes": 180000,
+      "sha256": "d3d0ba67e609d8371c7be6a5d48a1d2cba787d9b1c4ffb3825094b8b3765e520"
+    },
+    "post-remove-read-resume-r419/node51.log": {
+      "bytes": 180000,
+      "sha256": "204ea446b5e4515132c440f2827cb3b9a014b0af248c0bcfb8ece4731f6bb64e"
+    },
+    "post-remove-read-resume-r419/result.json": {
+      "bytes": 30341,
+      "sha256": "95fb5b323b87e1448940e35f0a26822b69335ab25a67dfa6f79330d3a5d5032d"
+    }
+  }
+}

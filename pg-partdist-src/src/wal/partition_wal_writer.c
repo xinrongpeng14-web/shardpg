@@ -22,12 +22,20 @@
 #include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <linux/fs.h>
+#endif
 
 #include "partition_wal_writer.h"
 #include "partition_wal.h"
 #include "partwal_conflict.h"
+#include "partwal_pristine.h"
+#include "partwal_sync.h"
+#include "shard_durable_io.h"
+#include "shard_writer_lease.h"
 
 #include "access/xlog.h"
+#include "access/xact.h"
 #include "access/xlog_internal.h"
 #include "fmgr.h"
 #include "miscadmin.h"
@@ -35,12 +43,21 @@
 #include "utils/memutils.h"
 
 void
-PartWALPrepareCaptureContext(void)
+PartWALPrepareCaptureContext(Oid partition_id)
 {
-    typedef void (*PrepareCaptureFn)(void);
-    void **rv = find_rendezvous_variable("partdist_partwal_prepare_capture_v1");
-    if (*rv != NULL)
-        ((PrepareCaptureFn)*rv)();
+    typedef void (*PrepareCaptureFn)(Oid);
+    void **rv = find_rendezvous_variable("partdist_partwal_prepare_capture_v2");
+    if (!OidIsValid(partition_id) || !IsTransactionState())
+        ereport(ERROR,
+                (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                 errmsg("ParWAL capture requires a shard identity and an active transaction")));
+    ShardDurablePinTransaction();
+    if (*rv == NULL)
+        ereport(ERROR,
+                (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                 errmsg("ParWAL durable capture preparation is unavailable"),
+                 errhint("Preload and enable pg_raft, recover the node/group identity, then retry; no unproven local append is allowed.")));
+    ((PrepareCaptureFn)*rv)(partition_id);
 }
 
 /* ================================================================== */
@@ -80,7 +97,18 @@ static uint64 checkpoint_tmp_seq = 0;
 int shardpg_test_partwal_checkpoint_fault = 0;
 int shardpg_test_partwal_after_capture = 0;
 bool shardpg_test_partwal_segment_switch_sync_fail = false;
+bool shardpg_test_partwal_zero_write = false;
 #endif
+
+static ssize_t
+partwal_segment_write(int fd, const void *buffer, size_t size)
+{
+#ifdef SHARDPG_FAULT_TESTING
+    if (shardpg_test_partwal_zero_write)
+        return 0;
+#endif
+    return write(fd, buffer, size);
+}
 
 static PartWALDeferEnt *
 defer_find(Oid partition_id)
@@ -143,7 +171,7 @@ defer_sync_ent(PartWALDeferEnt *e)
             ereport(ERROR,
                     (errcode_for_file_access(),
                      errmsg("pg_partdist: 批量落盘：打不开段文件 \"%s\": %m", abspath)));
-        if (pg_fsync(fd) != 0)
+        if (ShardDurableSyncFd(fd) != 0)
         {
             close(fd);
             ereport(ERROR,
@@ -162,7 +190,10 @@ defer_sync_ent(PartWALDeferEnt *e)
 void
 PartWALDeferSyncBegin(void)
 {
-    n_defer_ents = 0;
+    if (PartWALDeferSync || n_defer_ents != 0)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("previous deferred partition WAL synchronization is unresolved"),
+                        errhint("Resume or reconcile the original request before starting another batch.")));
     PartWALDeferSync = true;
 }
 
@@ -204,11 +235,12 @@ PartWALDeferSyncReset(void)
 /* Checkpoint file I/O                                                  */
 /* ================================================================== */
 
-void
-WritePartWALCheckpoint(Oid partition_id,
-                       RelFileNumber relfilenode,
-                       XLogRecPtr last_wal_lsn,
-                       uint64 last_part_lsn)
+static void
+write_checkpoint_internal(Oid partition_id,
+                          RelFileNumber relfilenode,
+                          XLogRecPtr last_wal_lsn,
+                          uint64 last_part_lsn,
+                          bool pristine)
 {
     char                  dirpath[MAXPGPATH];
     char                  path[MAXPGPATH];
@@ -218,6 +250,31 @@ WritePartWALCheckpoint(Oid partition_id,
     const char           *ptr;
     size_t                remaining;
     int                   tmp_tries;
+    PartWALCheckpointFile  previous;
+    bool                  exists;
+
+    if (!PartWALCtl || !PartWALCtl->lock ||
+        !LWLockHeldByMeInMode(PartWALCtl->lock, LW_EXCLUSIVE))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("checkpoint write requires the exclusive ParWAL lock"),
+                        errhint("Retry through the authorized log or recovery operation.")));
+    if (pristine)
+    {
+        typedef bool (*PristineHeld)(Oid, RelFileNumber);
+        void **slot = find_rendezvous_variable("partdist_pristine_scope_held_v1");
+        if (!IsTransactionState() || !PartWALCtl || !PartWALCtl->lock ||
+            !LWLockHeldByMeInMode(PartWALCtl->lock, LW_EXCLUSIVE) ||
+            *slot == NULL || !((PristineHeld) *slot)(partition_id, relfilenode) ||
+            last_wal_lsn != InvalidXLogRecPtr || last_part_lsn != 0)
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("pristine checkpoint creation lacks its exact authenticated scope")));
+    }
+    exists = ReadPartWALCheckpointDurable(partition_id, &previous);
+    if (pristine ? exists : !exists)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg(pristine ? "pristine checkpoint already exists for partition %u" :
+                               "checkpoint disappeared for partition %u", partition_id),
+                        errhint("Preserve the directory and resume the original authenticated recovery request.")));
 
     snprintf(dirpath, MAXPGPATH, "%s/%s/%u",
              DataDir, PARTITION_WAL_DIR, partition_id);
@@ -296,7 +353,7 @@ WritePartWALCheckpoint(Oid partition_id,
                 (errmsg("pg_partdist: simulated checkpoint file sync failure before acknowledgement")));
     }
 #endif
-    if (pg_fsync(fd) != 0)
+    if (ShardDurableSyncFd(fd) != 0)
     {
         int save_errno = errno;
 
@@ -317,63 +374,239 @@ WritePartWALCheckpoint(Oid partition_id,
     /* The file is already fsynced. A same-directory rename atomically
      * replaces the checkpoint; the subsequent checked directory fsync makes
      * both the replacement and new segment directory entries durable. */
-    if (rename(tmp, path) != 0)
+    /* Atomic no-replace avoids the crash window of link/unlink leaving a
+     * two-link checkpoint that cannot pass the strict recovery check. */
+    if (pristine)
+    {
+#ifdef __linux__
+        if (renameat2(AT_FDCWD, tmp, AT_FDCWD, path, RENAME_NOREPLACE) != 0)
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("could not create pristine checkpoint \"%s\": %m", path)));
+#else
+        errno = ENOTSUP;
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("atomic no-replace checkpoint creation is unsupported: %m")));
+#endif
+    }
+    else if (rename(tmp, path) != 0)
         ereport(ERROR,
                 (errcode_for_file_access(),
                  errmsg("pg_partdist: could not rename checkpoint "
                         "\"%s\" to \"%s\": %m", tmp, path)));
 #ifdef SHARDPG_FAULT_TESTING
+    if (shardpg_test_partwal_checkpoint_fault == 4)
+    {
+        /* Disposable process-crash test: no power-loss claim. */
+        (void) kill(MyProcPid, SIGKILL);
+        elog(ERROR, "could not terminate checkpoint fault-test backend");
+    }
     if (shardpg_test_partwal_checkpoint_fault == 3)
         ereport(ERROR,
                 (errmsg("pg_partdist: simulated checkpoint directory sync failure before acknowledgement")));
 #endif
-    if (fsync_fname_ext(dirpath, true, false, ERROR) != 0)
+    if (ShardDurableSyncDirectory(dirpath) != 0)
         ereport(ERROR,
                 (errcode_for_file_access(),
                  errmsg("pg_partdist: could not fsync checkpoint directory \"%s\": %m",
                         dirpath)));
 }
 
+void
+WritePartWALCheckpoint(Oid partition_id, RelFileNumber relfilenode,
+                       XLogRecPtr last_wal_lsn, uint64 last_part_lsn)
+{
+    write_checkpoint_internal(partition_id, relfilenode, last_wal_lsn,
+                              last_part_lsn, false);
+}
+
+void
+WritePartWALCheckpointPristine(Oid partition_id, RelFileNumber relfilenode)
+{
+    write_checkpoint_internal(partition_id, relfilenode, InvalidXLogRecPtr, 0, true);
+}
+
 bool
-ReadPartWALCheckpoint(Oid partition_id, PartWALCheckpointFile *out)
+ReadPartWALCheckpointOnDisk(Oid partition_id, PartWALCheckpointFile *out)
 {
     char    path[MAXPGPATH];
+    struct stat st;
     int     fd;
-    ssize_t nb;
+    size_t  done = 0;
 
-    /* P7-N41：批内延迟模式下，本 backend 看到的是尚未落盘的最新 checkpoint */
-    if (n_defer_ents > 0)
-    {
-        int i;
-
-        for (i = 0; i < n_defer_ents; i++)
-            if (defer_ents[i].partition_id == partition_id)
-            {
-                out->magic = PARTWAL_CHECKPOINT_MAGIC;
-                out->relfilenode = defer_ents[i].relfilenode;
-                out->last_wal_lsn = defer_ents[i].last_wal_lsn;
-                out->last_part_lsn = defer_ents[i].last_part_lsn;
-                return true;
-            }
-    }
+    if (!OidIsValid(partition_id) || out == NULL)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("invalid partition WAL checkpoint request")));
 
     snprintf(path, MAXPGPATH, "%s/%s/%u/%s",
              DataDir, PARTITION_WAL_DIR, partition_id,
              PARTWAL_CHECKPOINT_FILENAME);
 
-    fd = open(path, O_RDONLY, 0);
+    fd = open(path, O_RDONLY | O_NOFOLLOW, 0);
     if (fd < 0)
-        return false;
+    {
+        if (errno == ENOENT)
+            return false;
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("could not open partition WAL checkpoint \"%s\": %m", path),
+                        errhint("Preserve the original files and correct the storage or permission error.")));
+    }
 
-    nb = read(fd, out, sizeof(*out));
-    close(fd);
-
-    if (nb != (ssize_t) sizeof(*out))
-        return false;
+    if (fstat(fd, &st) != 0)
+    {
+        int save_errno = errno;
+        (void) close(fd);
+        errno = save_errno;
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("could not inspect partition WAL checkpoint \"%s\": %m", path)));
+    }
+    if (!S_ISREG(st.st_mode) || st.st_size != (off_t) sizeof(*out))
+    {
+        (void) close(fd);
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("partition WAL checkpoint \"%s\" has an invalid type or size", path),
+                        errhint("Preserve the original files and reconcile this shard against its durable Raft history.")));
+    }
+    while (done < sizeof(*out))
+    {
+        ssize_t nb = read(fd, (char *) out + done, sizeof(*out) - done);
+        if (nb < 0 && errno == EINTR)
+            continue;
+        if (nb <= 0)
+        {
+            int save_errno = nb == 0 ? EIO : errno;
+            (void) close(fd);
+            errno = save_errno;
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("could not read complete partition WAL checkpoint \"%s\": %m", path)));
+        }
+        done += (size_t) nb;
+    }
+    if (close(fd) != 0)
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("could not close partition WAL checkpoint \"%s\": %m", path)));
     if (out->magic != PARTWAL_CHECKPOINT_MAGIC)
-        return false;
-
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("partition WAL checkpoint \"%s\" has invalid magic", path),
+                        errhint("Preserve the original files and reconcile this shard against its durable Raft history.")));
     return true;
+}
+
+bool
+ReadPartWALCheckpointDurable(Oid partition_id, PartWALCheckpointFile *out)
+{
+    char dirpath[MAXPGPATH];
+    int dfd = -1, fd = -1, saved_errno;
+    const char *stage = "open directory";
+    struct stat st, named;
+    size_t done = 0;
+
+    if (!OidIsValid(partition_id) || out == NULL)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("invalid partition WAL checkpoint request")));
+    snprintf(dirpath, sizeof(dirpath), "%s/%s/%u", DataDir,
+             PARTITION_WAL_DIR, partition_id);
+    dfd = open(dirpath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    if (dfd < 0)
+        goto failed;
+    stage = "open checkpoint";
+    fd = openat(dfd, PARTWAL_CHECKPOINT_FILENAME, O_RDONLY | O_NOFOLLOW);
+    if (fd < 0)
+    {
+        if (errno == ENOENT)
+        {
+            (void) close(dfd);
+            return false;
+        }
+        goto failed;
+    }
+    stage = "inspect checkpoint";
+    if (fstat(fd, &st) != 0)
+        goto failed;
+    if (!S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_size != sizeof(*out))
+    {
+        errno = EINVAL;
+        goto failed;
+    }
+    stage = "read checkpoint";
+    while (done < sizeof(*out))
+    {
+        ssize_t n = read(fd, (char *) out + done, sizeof(*out) - done);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+        {
+            if (n == 0)
+                errno = EIO;
+            goto failed;
+        }
+        done += n;
+    }
+    if (out->magic != PARTWAL_CHECKPOINT_MAGIC)
+    {
+        errno = EINVAL;
+        stage = "validate checkpoint magic";
+        goto failed;
+    }
+    stage = "sync checkpoint";
+    if (ShardDurableSyncFd(fd) != 0)
+        goto failed;
+    stage = "sync checkpoint directory";
+    if (ShardDurableSyncFd(dfd) != 0)
+        goto failed;
+    stage = "recheck checkpoint name";
+    if (fstatat(dfd, PARTWAL_CHECKPOINT_FILENAME, &named, AT_SYMLINK_NOFOLLOW) != 0)
+        goto failed;
+    if (!S_ISREG(named.st_mode) || named.st_nlink != 1 ||
+        named.st_dev != st.st_dev || named.st_ino != st.st_ino ||
+        named.st_size != st.st_size)
+    {
+        errno = ESTALE;
+        goto failed;
+    }
+    if (close(fd) != 0)
+    {
+        fd = -1;
+        stage = "close checkpoint";
+        goto failed;
+    }
+    fd = -1;
+    if (close(dfd) != 0)
+    {
+        dfd = -1;
+        stage = "close checkpoint directory";
+        goto failed;
+    }
+    return true;
+
+failed:
+    saved_errno = errno;
+    if (fd >= 0)
+        (void) close(fd);
+    if (dfd >= 0)
+        (void) close(dfd);
+    errno = saved_errno;
+    ereport(ERROR, (errcode_for_file_access(),
+                    errmsg("could not %s for partition %u: %m", stage, partition_id),
+                    errhint("Preserve the original files; verify identity and reconcile against durable Raft history.")));
+    return false;
+}
+
+bool
+ReadPartWALCheckpoint(Oid partition_id, PartWALCheckpointFile *out)
+{
+    int i;
+
+    /* Deferred entries are transaction-local state, not durable evidence. */
+    for (i = 0; i < n_defer_ents; i++)
+        if (defer_ents[i].partition_id == partition_id)
+        {
+            out->magic = PARTWAL_CHECKPOINT_MAGIC;
+            out->relfilenode = defer_ents[i].relfilenode;
+            out->last_wal_lsn = defer_ents[i].last_wal_lsn;
+            out->last_part_lsn = defer_ents[i].last_part_lsn;
+            return true;
+        }
+    return ReadPartWALCheckpointOnDisk(partition_id, out);
 }
 
 
@@ -381,10 +614,12 @@ ReadPartWALCheckpoint(Oid partition_id, PartWALCheckpointFile *out)
 /* Segment file helpers                                                 */
 /* ================================================================== */
 
+static void verify_writer_segment_extents(Oid partition_id);
+
 /*
  * OpenWriterSegment — open (or create) the segment file for segno.
- * Closes any previously open fd first.
- * On open, seeks to the end and truncates any partial record tail.
+ * Closes any previously open fd first. A torn tail must be reconciled by
+ * the authorized recovery path before opening a writer; this does not repair it.
  */
 static void
 OpenWriterSegment(PartitionWALWriter *writer, XLogSegNo segno)
@@ -392,6 +627,7 @@ OpenWriterSegment(PartitionWALWriter *writer, XLogSegNo segno)
     char *rel;
     char  relpath[MAXPGPATH];
     char  abspath[MAXPGPATH];
+    struct stat opened, named;
     int   fd;
 
     if (writer->fd >= 0)
@@ -405,7 +641,7 @@ OpenWriterSegment(PartitionWALWriter *writer, XLogSegNo segno)
             ereport(ERROR,
                     (errmsg("pg_partdist: simulated old-segment sync failure before checkpoint")));
 #endif
-        if (pg_fsync(writer->fd) != 0)
+        if (ShardDurableSyncFd(writer->fd) != 0)
             ereport(ERROR,
                     (errcode_for_file_access(),
                      errmsg("pg_partdist: fsync failed for partition %u WAL: %m",
@@ -424,20 +660,34 @@ OpenWriterSegment(PartitionWALWriter *writer, XLogSegNo segno)
 
     snprintf(abspath, MAXPGPATH, "%s/%s", DataDir, relpath);
 
-    /* O_APPEND for safe concurrent operation */
-    fd = open(abspath, O_WRONLY | O_CREAT | O_APPEND, 0600);
+    /* A cached writer may return to a segment that appeared since it was
+     * created. Recheck extents before opening it; authority still needs an
+     * independent transaction-scoped writer fence. */
+    verify_writer_segment_extents(writer->partition_id);
+    /* O_APPEND selects the file offset; it does not serialize log writers. */
+    fd = open(abspath, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0600);
     if (fd < 0)
         ereport(ERROR,
                 (errcode_for_file_access(),
                  errmsg("pg_partdist: could not open partition WAL segment "
                         "\"%s\": %m", abspath)));
+    if (fstat(fd, &opened) != 0 || lstat(abspath, &named) != 0 ||
+        !S_ISREG(opened.st_mode) || !S_ISREG(named.st_mode) ||
+        opened.st_nlink != 1 || named.st_nlink != 1 ||
+        opened.st_dev != named.st_dev || opened.st_ino != named.st_ino)
+    {
+        (void) close(fd);
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("partition WAL segment \"%s\" has an invalid or changed identity", abspath),
+                        errhint("Preserve the files and reconcile the original shard history.")));
+    }
 
     /*
      * In parwal-2.0 records are variable-length (header + data_len bytes).
      * We cannot truncate to a fixed-size boundary like the old code did.
-     * The file is simply opened at its current end (O_APPEND does this).
-     * Partial records at the tail of a crashed file are skipped by the
-     * reader because they will have invalid magic or truncated data.
+     * The file is opened at its current end (O_APPEND does this). Writer
+     * creation checks physical extents, but still requires an independent
+     * Raft authority and concurrency fence for safe use.
      */
 
     writer->fd            = fd;
@@ -445,78 +695,147 @@ OpenWriterSegment(PartitionWALWriter *writer, XLogSegNo segno)
     writer->enospc_stalled = false;
 }
 
+/* Detect a removed/replaced segment before a cached writer uses its fd.
+ * This is not a substitute for a writer lease or RDL/epoch validation. */
+static void
+check_writer_segment_identity(const PartitionWALWriter *writer)
+{
+    char *relative;
+    char path[MAXPGPATH];
+    struct stat opened, named;
+    int n;
+
+    if (writer->fd < 0)
+        return;
+    if (writer->current_segno == 0)
+        ereport(ERROR, (errmsg("partition WAL writer has no segment identity")));
+    relative = GetPartitionWALPath(writer->partition_id, writer->current_segno);
+    n = snprintf(path, sizeof(path), "%s/%s", DataDir, relative);
+    pfree(relative);
+    if (n < 0 || n >= (int) sizeof(path))
+        ereport(ERROR, (errmsg("partition WAL segment path is too long")));
+    if (fstat(writer->fd, &opened) != 0 || lstat(path, &named) != 0 ||
+        !S_ISREG(opened.st_mode) || !S_ISREG(named.st_mode) ||
+        opened.st_nlink != 1 || named.st_nlink != 1 ||
+        opened.st_dev != named.st_dev || opened.st_ino != named.st_ino)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("cached partition WAL writer's segment \"%s\" was removed or replaced", path),
+                        errhint("Stop using the cached writer and reconcile the original Raft history.")));
+}
+
 /* ================================================================== */
 /* Public API                                                           */
 /* ================================================================== */
 
+/* This is only a physical extent check. It does not establish the record
+ * bytes against RDL, grant a recovery scope, or fence other writer caches. */
+static void
+verify_writer_segment_extents(Oid partition_id)
+{
+    PartWALSegName *segments;
+    int count = 0, i;
+
+    segments = PartWALListSegmentsStrict(partition_id, &count);
+    for (i = 0; i < count; ++i)
+    {
+        char path[MAXPGPATH];
+        struct stat opened, after, named;
+        off_t at = 0;
+        uint64 prior_plsn = 0;
+        int fd, pathlen;
+
+        pathlen = snprintf(path, sizeof(path), "%s/%s/%u/%s", DataDir,
+                           PARTITION_WAL_DIR, partition_id, segments[i]);
+        if (pathlen < 0 || pathlen >= (int) sizeof(path))
+            ereport(ERROR, (errmsg("partition WAL segment path is too long")));
+        fd = OpenTransientFile(path, O_RDONLY | O_NOFOLLOW | PG_BINARY);
+        if (fd < 0)
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("could not open partition WAL segment \"%s\": %m", path)));
+        if (fstat(fd, &opened) != 0 || !S_ISREG(opened.st_mode) || opened.st_nlink != 1 ||
+            opened.st_size < 0)
+        {
+            (void) CloseTransientFile(fd);
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("partition WAL segment \"%s\" has an invalid file identity", path)));
+        }
+        while (at < opened.st_size)
+        {
+            PartWALRecord record;
+            size_t got = 0;
+
+            if (opened.st_size - at < (off_t) sizeof(record))
+            {
+                (void) CloseTransientFile(fd);
+                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                                errmsg("partition WAL segment \"%s\" has a partial record header at %lld", path, (long long) at),
+                                errhint("Preserve the segment and resume exact Raft log reconciliation.")));
+            }
+            while (got < sizeof(record))
+            {
+                ssize_t n = pread(fd, (char *) &record + got,
+                                  sizeof(record) - got, at + (off_t) got);
+                if (n < 0 && errno == EINTR)
+                    continue;
+                if (n <= 0)
+                {
+                    int saved = n == 0 ? EIO : errno;
+                    (void) CloseTransientFile(fd);
+                    errno = saved;
+                    ereport(ERROR, (errcode_for_file_access(),
+                                    errmsg("could not read partition WAL segment \"%s\": %m", path)));
+                }
+                got += (size_t) n;
+            }
+            if (record.magic != PARTWAL_MAGIC || record.partition_id != partition_id ||
+                record.version < PARTWAL_RECORD_VERSION_2 ||
+                record.version > PARTWAL_RECORD_VERSION_3 ||
+                record.partition_lsn == 0 || record.partition_lsn <= prior_plsn ||
+                (uint64) record.data_len > (uint64) (opened.st_size - at - sizeof(record)))
+            {
+                (void) CloseTransientFile(fd);
+                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                                errmsg("partition WAL segment \"%s\" has an invalid or partial record at %lld", path, (long long) at),
+                                errhint("Preserve the segment and reconcile the exact Raft log before retrying.")));
+            }
+            prior_plsn = record.partition_lsn;
+            at += (off_t) sizeof(record) + (off_t) record.data_len;
+        }
+        if (fstat(fd, &after) != 0 || lstat(path, &named) != 0 ||
+            !S_ISREG(named.st_mode) || named.st_nlink != 1 ||
+            after.st_dev != opened.st_dev || after.st_ino != opened.st_ino ||
+            after.st_size != opened.st_size || named.st_dev != opened.st_dev ||
+            named.st_ino != opened.st_ino || named.st_size != opened.st_size)
+        {
+            (void) CloseTransientFile(fd);
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("partition WAL segment \"%s\" changed during inventory", path),
+                            errhint("Retry the same request after concurrent storage operations finish.")));
+        }
+        if (CloseTransientFile(fd) != 0)
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("could not close partition WAL segment \"%s\": %m", path)));
+    }
+    if (segments)
+        pfree(segments);
+}
+
 /*
- * GetLastWrittenPartitionLSN — scan pg_parwal/<partition_id>/ segment files
- * and return the highest partition_lsn found (0 if none).
- *
- * We read PartWALRecord headers sequentially, skipping data payloads.
- * To avoid O(records) cost, we first try the checkpoint file.
+ * GetLastWrittenPartitionLSN — report the checkpoint position.  A missing
+ * checkpoint cannot establish an empty history or authorize reuse of PLSNs.
  */
 uint64
 GetLastWrittenPartitionLSN(Oid partition_id)
 {
     PartWALCheckpointFile chk;
 
-    /* Fast path: checkpoint file has the answer */
     if (ReadPartWALCheckpoint(partition_id, &chk))
         return chk.last_part_lsn;
-
-    /*
-     * Slow path: no checkpoint file (first run or after reset).
-     * Scan all segment files.
-     */
-    {
-        char            dirpath[MAXPGPATH];
-        PartWALSegName *segfiles;
-        int             nfiles = 0;
-        int             i;
-        uint64          max_lsn = 0;
-
-        snprintf(dirpath, MAXPGPATH, "%s/%s/%u",
-                 DataDir, PARTITION_WAL_DIR, partition_id);
-
-        /* 2026-10-12：全部段、升序（原来最多 256 段，之后的段被漏掉） */
-        segfiles = PartWALListSegments(partition_id, &nfiles);
-        if (nfiles == 0)
-            return 0;
-
-        for (i = 0; i < nfiles; i++)
-        {
-            char          filepath[MAXPGPATH];
-            int           fd;
-            PartWALRecord rec;
-            ssize_t       nb;
-
-            snprintf(filepath, MAXPGPATH, "%s/%s", dirpath, segfiles[i]);
-            fd = open(filepath, O_RDONLY, 0);
-            if (fd < 0)
-                continue;
-
-            while ((nb = read(fd, &rec, sizeof(PartWALRecord)))
-                   == (ssize_t) sizeof(PartWALRecord))
-            {
-                if (rec.magic == PARTWAL_MAGIC &&
-                    rec.partition_id == partition_id &&
-                    rec.partition_lsn > max_lsn)
-                    max_lsn = rec.partition_lsn;
-
-                /* Skip variable-length payload */
-                if (rec.data_len > 0)
-                {
-                    if (lseek(fd, (off_t) rec.data_len, SEEK_CUR) < 0)
-                        break;
-                }
-            }
-
-            close(fd);
-        }
-
-        return max_lsn;
-    }
+    ereport(ERROR,
+            (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+             errmsg("partition %u has no verified ParWAL checkpoint", partition_id),
+             errhint("Preserve the directory and resume its authenticated initial-baseline or durable-history recovery request.")));
+    return 0;
 }
 
 /*
@@ -525,13 +844,24 @@ GetLastWrittenPartitionLSN(Oid partition_id)
 PartitionWALWriter *
 CreatePartitionWALWriter(Oid partition_id, RelFileNumber relfilenode)
 {
-    PartitionWALWriter    *w;
+    PartitionWALWriter    *volatile w = NULL;
+    ShardWriterLease      *lease;
     PartWALCheckpointFile  chk;
 
-    /* Ensure the directory exists */
-    InitPartitionWALDirectory(partition_id);
-
+    lease = ShardWriterLeaseAcquire(partition_id, relfilenode);
+    PG_TRY();
+    {
     PartWALConflictEnsureAppendAllowed(partition_id);
+    /* Missing directories and missing historical checkpoints are not proof
+     * of a new shard. Only the exact authenticated pristine scope may create
+     * a zero checkpoint, and it requires its documented locks. */
+    if (!ReadPartWALCheckpointDurable(partition_id, &chk))
+    {
+        PartWALInitializePristineCheckpoint(partition_id);
+        if (!ReadPartWALCheckpointDurable(partition_id, &chk))
+            elog(ERROR, "pristine ParWAL checkpoint disappeared after initialization");
+    }
+    verify_writer_segment_extents(partition_id);
     w = (PartitionWALWriter *) MemoryContextAllocZero(TopMemoryContext,
                                                        sizeof(PartitionWALWriter));
     w->partition_id    = partition_id;
@@ -551,20 +881,31 @@ CreatePartitionWALWriter(Oid partition_id, RelFileNumber relfilenode)
             w->relfilenode = chk.relfilenode;
     }
     else
-    {
-        w->last_partition_lsn = GetLastWrittenPartitionLSN(partition_id);
-        w->last_wal_lsn       = InvalidXLogRecPtr;
+        elog(ERROR, "partition %u checkpoint disappeared while opening its writer", partition_id);
+    if (w->last_partition_lsn != ShardWriterLeaseVerifiedPlsn(lease))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("partition %u checkpoint does not match its verified writer scope", partition_id),
+                        errhint("Reconcile the original durable Raft and ParWAL history before retrying.")));
+    w->lease = lease;
+    ShardWriterLeaseBind(lease, (void *) w);
     }
-
-    return w;
+    PG_CATCH();
+    {
+        if (w) pfree((void *) w);
+        if (!ShardWriterLeaseRelease(lease))
+            elog(WARNING, "could not release unused writer lease after initialization failure");
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    return (PartitionWALWriter *) w;
 }
 
 /*
  * FlushPartitionWALWriter — write all buffered bytes to the current segment.
  * If with_fsync, also fsync and update the checkpoint file.
  */
-void
-FlushPartitionWALWriter(PartitionWALWriter *writer, bool with_fsync)
+static void
+flush_partition_wal_writer_locked(PartitionWALWriter *writer, bool with_fsync)
 {
     ssize_t written;
     int     remaining;
@@ -573,6 +914,7 @@ FlushPartitionWALWriter(PartitionWALWriter *writer, bool with_fsync)
     if (writer->fd < 0)
         return;
 
+    check_writer_segment_identity(writer);
     PartWALConflictEnsureAppendAllowed(writer->partition_id);
 
     /*
@@ -590,11 +932,13 @@ FlushPartitionWALWriter(PartitionWALWriter *writer, bool with_fsync)
         ssize_t this_written;
 
         do {
-            this_written = write(writer->fd, ptr, remaining);
+            this_written = partwal_segment_write(writer->fd, ptr, remaining);
         } while (this_written < 0 && errno == EINTR);
 
-        if (this_written < 0)
+        if (this_written <= 0)
         {
+            if (this_written == 0)
+                errno = EIO;
             if (errno == ENOSPC)
             {
                 close(writer->fd);
@@ -625,7 +969,7 @@ FlushPartitionWALWriter(PartitionWALWriter *writer, bool with_fsync)
          * "落盘成功才 ack" 来保证「多数派提交 == 多数派已持久化」。若这里只
          * 告警，一次 EIO 仍会产生 ack，多数派提交就不再蕴含持久化。
          */
-        if (pg_fsync(writer->fd) != 0)
+        if (ShardDurableSyncFd(writer->fd) != 0)
             ereport(ERROR,
                     (errcode_for_file_access(),
                      errmsg("pg_partdist: fsync failed for partition %u WAL: %m",
@@ -639,6 +983,60 @@ FlushPartitionWALWriter(PartitionWALWriter *writer, bool with_fsync)
     }
 
     writer->buf_used = 0;
+}
+
+void
+FlushPartitionWALWriter(PartitionWALWriter *writer, bool with_fsync)
+{
+    volatile bool acquired = false;
+    volatile bool success = false;
+
+    if (writer == NULL)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("invalid partition WAL writer")));
+    if (!ShardWriterLeaseHeld(writer->lease))
+    {
+        ShardWriterLeasePoison(writer->lease);
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("partition WAL writer has no current verified lease"),
+                        errhint("Resume the original durable writer recovery request.")));
+    }
+    ShardWriterLeaseTouch(writer->lease);
+    if (writer->fd < 0)
+    {
+        if (writer->buf_used != 0)
+        {
+            ShardWriterLeasePoison(writer->lease);
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("partition WAL writer has buffered bytes but no open segment"),
+                            errhint("Preserve the buffer and recover the original append request.")));
+        }
+        return;
+    }
+    if (!PartWALCtl || !PartWALCtl->lock)
+        ereport(ERROR, (errmsg("partition WAL serialization lock is unavailable")));
+    if (!LWLockHeldByMeInMode(PartWALCtl->lock, LW_EXCLUSIVE))
+    {
+        if (LWLockHeldByMe(PartWALCtl->lock) ||
+            !LWLockConditionalAcquire(PartWALCtl->lock, LW_EXCLUSIVE))
+            ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                            errmsg("partition WAL serialization lock is busy"),
+                            errhint("Retry the original request after the current writer completes.")));
+        acquired = true;
+    }
+    PG_TRY();
+    {
+        flush_partition_wal_writer_locked(writer, with_fsync);
+        success = true;
+    }
+    PG_FINALLY();
+    {
+        if (!success)
+            ShardWriterLeasePoison(writer->lease);
+        if (acquired)
+            LWLockRelease(PartWALCtl->lock);
+    }
+    PG_END_TRY();
 }
 
 /*
@@ -677,8 +1075,8 @@ AppendPartWALRecord(PartitionWALWriter *writer,
  *
  * 返回值 = 本次是否真的写入了字节。
  */
-bool
-AppendPartWALRecordAt(PartitionWALWriter *writer,
+static bool
+append_partwal_record_at_impl(PartitionWALWriter *writer,
                       uint64 expected_partition_lsn,
                       XLogRecPtr orig_lsn,
                       uint8 rmid,
@@ -692,6 +1090,17 @@ AppendPartWALRecordAt(PartitionWALWriter *writer,
     PartWALRecord rec;
     uint64        assigned_plsn;
     uint32        total_size;
+
+    /* Validate before durable capture, cursor changes, or physical writes. */
+    if (writer == NULL || writer->buf_used < 0 ||
+        writer->buf_used > PARWAL_WRITER_BUFFER_SIZE ||
+        (data_len != 0 && raw_data == NULL) ||
+        (uint64) data_len + sizeof(PartWALRecord) > INT_MAX)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("invalid partition WAL writer record or buffer size")));
+    if (writer->last_partition_lsn == PG_UINT64_MAX && expected_partition_lsn == 0)
+        ereport(ERROR, (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                        errmsg("partition WAL position is exhausted")));
 
     PartWALConflictEnsureAppendAllowed(writer->partition_id);
 
@@ -720,7 +1129,11 @@ AppendPartWALRecordAt(PartitionWALWriter *writer,
                                   uint8, uint64, const char *, uint32);
         void **rv = find_rendezvous_variable("partdist_partwal_capture_v1");
 
-        if (*rv != NULL)
+        if (*rv == NULL)
+            ereport(ERROR,
+                    (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                     errmsg("ParWAL durable capture hook is unavailable for partition %u", writer->partition_id),
+                     errhint("Preload and enable pg_raft and recover this data group before retrying; no record has been appended.")));
         {
             ((CaptureFn)*rv)(writer->partition_id, assigned_plsn, orig_lsn,
                              rmid, info, flags, gxid, raw_data, data_len);
@@ -783,15 +1196,16 @@ AppendPartWALRecordAt(PartitionWALWriter *writer,
     {
         OpenWriterSegment(writer, new_segno);
     }
+    check_writer_segment_identity(writer);
 
     total_size = (uint32) sizeof(PartWALRecord) + data_len;
 
     /* Flush buffer if it would overflow */
-    if (writer->buf_used + (int) total_size > PARWAL_WRITER_BUFFER_SIZE)
+    if (total_size > (uint32) (PARWAL_WRITER_BUFFER_SIZE - writer->buf_used))
         FlushPartitionWALWriter(writer, false);
 
     /* If total_size itself exceeds the buffer, write directly */
-    if ((int) total_size > PARWAL_WRITER_BUFFER_SIZE)
+    if (total_size > PARWAL_WRITER_BUFFER_SIZE)
     {
         ssize_t   nb;
         ssize_t   remaining;
@@ -814,13 +1228,17 @@ AppendPartWALRecordAt(PartitionWALWriter *writer,
         remaining = sizeof(PartWALRecord);
         while (remaining > 0)
         {
-            do { nb = write(writer->fd, ptr, remaining); }
+            do { nb = partwal_segment_write(writer->fd, ptr, remaining); }
             while (nb < 0 && errno == EINTR);
             if (nb <= 0)
+            {
+                if (nb == 0)
+                    errno = EIO;
                 ereport(ERROR,
                         (errcode_for_file_access(),
                          errmsg("pg_partdist: write error for partition %u: %m",
                                 writer->partition_id)));
+            }
             ptr += nb;
             remaining -= nb;
         }
@@ -831,14 +1249,18 @@ AppendPartWALRecordAt(PartitionWALWriter *writer,
             remaining = (ssize_t) data_len;
             while (remaining > 0)
             {
-                do { nb = write(writer->fd, ptr, remaining); }
+                do { nb = partwal_segment_write(writer->fd, ptr, remaining); }
                 while (nb < 0 && errno == EINTR);
                 if (nb <= 0)
+                {
+                    if (nb == 0)
+                        errno = EIO;
                     ereport(ERROR,
                             (errcode_for_file_access(),
                              errmsg("pg_partdist: write error (data) for "
                                     "partition %u: %m",
                                     writer->partition_id)));
+                }
                 ptr += nb;
                 remaining -= nb;
             }
@@ -883,28 +1305,134 @@ AppendPartWALRecordAt(PartitionWALWriter *writer,
     return true;
 }
 
+bool
+AppendPartWALRecordAt(PartitionWALWriter *writer, uint64 expected_partition_lsn,
+                      XLogRecPtr orig_lsn, uint8 rmid, uint8 info,
+                      const char *raw_data, uint32 data_len,
+                      GlobalTransactionId gxid, uint8 flags)
+{
+    volatile bool success = false;
+    bool result = false;
+
+    if (!writer || !ShardWriterLeaseHeld(writer->lease))
+    {
+        if (writer) ShardWriterLeasePoison(writer->lease);
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("partition WAL append has no current verified writer lease"),
+                        errhint("Resume the original durable writer recovery request.")));
+    }
+    ShardWriterLeaseTouch(writer->lease);
+    PG_TRY();
+    {
+        result = append_partwal_record_at_impl(writer, expected_partition_lsn,
+                                               orig_lsn, rmid, info, raw_data,
+                                               data_len, gxid, flags);
+        success = true;
+    }
+    PG_FINALLY();
+    {
+        if (!success) ShardWriterLeasePoison(writer->lease);
+    }
+    PG_END_TRY();
+    return result;
+}
+
 /*
  * DestroyPartitionWALWriter — flush, fsync (with checkpoint), close, pfree.
  */
 void
 DestroyPartitionWALWriter(PartitionWALWriter *writer)
 {
+    volatile bool acquired = false;
+    volatile bool synced = false;
     if (writer == NULL)
         return;
 
     FlushPartitionWALWriter(writer, true);  /* final flush with fsync + checkpoint */
 
+    /* A deferred flush cannot release its lifetime lease while its physical
+     * bytes/checkpoint are still unsynchronized. */
+    if (defer_find(writer->partition_id) != NULL)
+    {
+        if (!PartWALCtl || !PartWALCtl->lock)
+            ereport(ERROR, (errmsg("partition WAL serialization lock is unavailable")));
+        if (!LWLockHeldByMeInMode(PartWALCtl->lock, LW_EXCLUSIVE))
+        {
+            if (LWLockHeldByMe(PartWALCtl->lock) ||
+                !LWLockConditionalAcquire(PartWALCtl->lock, LW_EXCLUSIVE))
+                ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                                errmsg("partition WAL synchronization is busy"),
+                                errhint("Retry the original writer close after the current operation completes.")));
+            acquired = true;
+        }
+        PG_TRY();
+        {
+            PartWALDeferSyncPartition(writer->partition_id);
+            synced = true;
+        }
+        PG_FINALLY();
+        {
+            if (!synced) ShardWriterLeasePoison(writer->lease);
+            if (acquired) LWLockRelease(PartWALCtl->lock);
+        }
+        PG_END_TRY();
+    }
+
     if (writer->fd >= 0)
     {
         if (close(writer->fd) != 0)
+        {
+            writer->fd = -1;
+            ShardWriterLeasePoison(writer->lease);
             ereport(ERROR,
                     (errcode_for_file_access(),
                      errmsg("pg_partdist: close failed for partition %u WAL: %m",
                             writer->partition_id)));
+        }
         writer->fd = -1;
     }
-
+    if (!ShardWriterLeaseRelease(writer->lease))
+        ereport(ERROR, (errmsg("partition WAL writer lease could not be released")));
+    writer->lease = NULL;
     pfree(writer);
+}
+
+bool
+RecoverPartitionWALWriter(PartitionWALWriter *writer)
+{
+    uint64 plsn;
+    XLogRecPtr wal;
+
+    if (!writer || !PartWALCtl || !PartWALCtl->lock ||
+        LWLockHeldByMe(PartWALCtl->lock) ||
+        !ShardWriterLeaseRecover(writer->lease, &plsn, &wal))
+        return false;
+    if (writer->fd >= 0)
+    {
+        if (close(writer->fd) != 0)
+        {
+            writer->fd = -1;
+            ShardWriterLeasePoison(writer->lease);
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("could not close reconciled partition WAL writer: %m")));
+        }
+        writer->fd = -1;
+    }
+    /* The authority has already reconciled and synced the exact original
+     * ingress records before it permits this backend to discard the buffer. */
+    writer->buf_used = 0;
+    writer->current_segno = 0;
+    writer->last_partition_lsn = plsn;
+    writer->last_wal_lsn = wal;
+    return true;
+}
+
+PartitionWALWriter *
+FindPartitionWALWriterForRecovery(Oid partition_id, RelFileNumber relfilenode,
+                                  const pg_uuid_t *request)
+{
+    return (PartitionWALWriter *) ShardWriterLeaseFindWriter(partition_id,
+                                                             relfilenode, request);
 }
 
 #ifdef SHARDPG_FAULT_TESTING
@@ -1063,7 +1591,7 @@ TruncatePartWALTo(Oid partition_id, RelFileNumber relfilenode,
                                     filepath, (long long) first_bad)));
                 else
                 {
-                    if (pg_fsync(fd) != 0)
+                    if (ShardDurableSyncFd(fd) != 0)
                         ereport(WARNING,
                                 (errcode_for_file_access(),
                                  errmsg("pg_partdist: 截断后 fsync 失败 \"%s\": %m",
@@ -1113,13 +1641,13 @@ TruncatePartWALTo(Oid partition_id, RelFileNumber relfilenode,
                 if (buf != NULL)
                     pfree(buf);
             }
-            if (ok && pg_fsync(out_fd) != 0)
+            if (ok && ShardDurableSyncFd(out_fd) != 0)
                 ok = false;
             if (in_fd >= 0)
                 CloseTransientFile(in_fd);
             if (out_fd >= 0)
                 CloseTransientFile(out_fd);
-            if (ok && durable_rename(tmppath, filepath, WARNING) == 0)
+            if (ok && ShardDurableRenameSameDirectory(tmppath, filepath) == 0)
                 truncated = true;
             else
             {

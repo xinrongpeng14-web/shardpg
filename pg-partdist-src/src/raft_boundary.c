@@ -33,12 +33,16 @@
 #include "lib/stringinfo.h"
 #include "miscadmin.h"
 #include "storage/fd.h"
+#include "storage/lmgr.h"
+#include "postmaster/interrupt.h"
 #include "utils/builtins.h"
 #include "utils/guc.h"		/* GetConfigOption：读 pg_raft.node_id */
 #include "utils/memutils.h"	/* TopMemoryContext：P7-N4 稀疏索引 */
 #include "utils/pg_lsn.h"
 #include "utils/jsonb.h"
 #include "utils/acl.h"
+#include "utils/uuid.h"
+#include "utils/timestamp.h"
 
 #include <fcntl.h>
 #include <errno.h>
@@ -56,7 +60,10 @@
 #include "partition_wal.h"
 #include "partition_wal_header.h"
 #include "partition_wal_writer.h"
+#include "partwal_pristine.h"
 #include "partwal_conflict.h"
+#include "shard_storage_guard.h"
+#include "shard_durable_io.h"
 #include "partwal_sync.h"		/* PartWALCtl：truncate 与追加者互斥 */
 #include "dtx_record.h"			/* DTX-2PC 记录载荷（DTX_2PC_DESIGN.md §5） */
 #include "shard_clog.h"			/* P7-N12：升主节点把 in-doubt 决议落进分片 clog */
@@ -197,6 +204,20 @@ pg_partdist_partwal_notify_primary_switch(PG_FUNCTION_ARGS)
 	int			me = raft_local_node_id();
 	Oid			loid;
 
+	{
+		typedef bool (*PrimarySwitchPermitFn)(Oid, int32, int32, XLogRecPtr);
+		void **slot = find_rendezvous_variable("partdist_verified_primary_switch_v1");
+		PrimarySwitchPermitFn verify = (PrimarySwitchPermitFn) *slot;
+
+		if (!superuser() || !OidIsValid(partition_id) || new_primary_node <= 0 ||
+			verify == NULL || !verify(partition_id, old_primary_node,
+									 new_primary_node, switch_orig_lsn))
+			ereport(ERROR,
+					(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+					 errmsg("primary switch lacks an exact committed Raft apply proof"),
+					 errhint("Apply the verified group-zero record; direct SQL arguments are not authority.")));
+	}
+
 	ereport(LOG,
 			(errmsg("pg_partdist: primary switch notified for partition %u: %d -> %d at %X/%X",
 					partition_id,
@@ -205,18 +226,27 @@ pg_partdist_partwal_notify_primary_switch(PG_FUNCTION_ARGS)
 					LSN_FORMAT_ARGS(switch_orig_lsn))));
 
 	if (me <= 0)
-	{
-		ereport(WARNING,
-				(errmsg("pg_partdist: 取不到本节点的 raft 编号（pg_raft.node_id），"
-						"分片 %u 的角色交接被跳过", partition_id),
-				 errdetail("交接靠比对 primary_node 与本节点编号来判方向，"
-						   "拿不到编号就无从判断 —— 宁可不做，也不猜。")));
-		PG_RETURN_VOID();
-	}
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("cannot apply primary switch without a recovered local Raft identity")));
 
 	loid = local_oid_for_shard(partition_id);
 	if (!OidIsValid(loid))
 		PG_RETURN_VOID();		/* 本节点不承载该分片：与我无关 */
+	/* A stale global-to-local observation cannot authorize writes into an OID
+	 * that is being reused for another physical incarnation. */
+	ShardDurablePinTransaction();
+	if (!ShardStorageTryTransactionWriteLock(loid))
+		ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+					 errmsg("primary switch storage is reserved by an in-flight creation"),
+					 errhint("Release the transition and retry the original committed switch.")));
+	if (!ConditionalLockRelationOid(loid, AccessShareLock))
+		ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+					 errmsg("primary switch relation is being changed or retired"),
+					 errhint("Release the transition and retry the original committed switch.")));
+	if (local_oid_for_shard(partition_id) != loid)
+		ereport(ERROR, (errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
+					 errmsg("primary switch local shard identity changed while acquiring its storage fence")));
 
 	if (new_primary_node == me)
 	{
@@ -303,8 +333,8 @@ static bool partwal_find_record(Oid partition_id, uint64 target,
 PG_FUNCTION_INFO_V1(pg_partdist_partwal_prepare_sxid);
 PG_FUNCTION_INFO_V1(pg_partdist_shard_verdict_apply);
 
-Datum
-pg_partdist_partwal_prepare_sxid(PG_FUNCTION_ARGS)
+static Datum
+pg_partdist_partwal_prepare_sxid_storage_impl(PG_FUNCTION_ARGS)
 {
 	Oid				partition_id = PG_GETARG_OID(0);
 	int64			dtxid = PG_GETARG_INT64(1);
@@ -386,8 +416,8 @@ pg_partdist_partwal_prepare_sxid(PG_FUNCTION_ARGS)
  * ——本节点此刻是该组 leader（升主序列），副本随流得到同一本账。
  * 复制失败保留原槽并返回 false；终局只能在分片多数派确认后发布。
  */
-Datum
-pg_partdist_shard_verdict_apply(PG_FUNCTION_ARGS)
+static Datum
+pg_partdist_shard_verdict_apply_storage_impl(PG_FUNCTION_ARGS)
 {
 	Oid				partition_id = PG_GETARG_OID(0);
 	TransactionId	sxid = ShardXidFromSql(PG_GETARG_INT64(1));
@@ -516,8 +546,37 @@ PG_FUNCTION_INFO_V1(pg_partdist_partwal_read_record);
 PG_FUNCTION_INFO_V1(pg_partdist_partwal_follower_append);
 PG_FUNCTION_INFO_V1(pg_partdist_partwal_follower_append_fresh);
 PG_FUNCTION_INFO_V1(pg_partdist_partwal_verify_and_sync_record);
+PG_FUNCTION_INFO_V1(pg_partdist_partwal_verify_foreign_and_sync_record);
+PG_FUNCTION_INFO_V1(pg_partdist_partwal_foreign_marker_state);
 PG_FUNCTION_INFO_V1(pg_partdist_partwal_defer_sync_begin);
 PG_FUNCTION_INFO_V1(pg_partdist_partwal_defer_sync_end);
+
+/* These legacy SQL entry points must not expose unsynchronized checkpoint
+ * updates. A future coordinator may authorize an exact backend-local batch;
+ * SQL arguments or superuser privilege alone are not that authorization.
+ * The callback is a bounded local check and must never wait or enter SPI,
+ * because end repeats it while holding PartWALCtl. */
+static void
+partwal_require_deferred_scope(void)
+{
+    typedef bool (*DeferredScope)(void);
+    void **slot = find_rendezvous_variable("partdist_verified_deferred_sync_scope_v1");
+
+    if (!superuser() || !slot || !*slot || !((DeferredScope) *slot)())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                        errmsg("deferred ParWAL sync requires an exact internal Raft batch scope")));
+}
+
+/* Raft callers hold a group transition. A business transaction can hold
+ * the replay lock while waiting for that transition, so never wait here. */
+static void
+partwal_require_replay_exclusive(Oid partition_id)
+{
+    if (!PartWALConflictReplayTryExclusive(partition_id))
+        ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                        errmsg("partition %u replay or business access is busy", partition_id),
+                        errhint("Retry the same Raft request after active accesses finish.")));
+}
 
 /*
  * P7-N41 group commit：pg_raft 的批量 AppendEntries 接收端在批前/批后调这一对。
@@ -527,6 +586,7 @@ PG_FUNCTION_INFO_V1(pg_partdist_partwal_defer_sync_end);
 Datum
 pg_partdist_partwal_defer_sync_begin(PG_FUNCTION_ARGS)
 {
+	partwal_require_deferred_scope();
 	PartWALDeferSyncBegin();
 	PG_RETURN_BOOL(true);
 }
@@ -534,12 +594,30 @@ pg_partdist_partwal_defer_sync_begin(PG_FUNCTION_ARGS)
 Datum
 pg_partdist_partwal_defer_sync_end(PG_FUNCTION_ARGS)
 {
-	PG_RETURN_INT32(PartWALDeferSyncEnd());
+	volatile int count = 0;
+	partwal_require_deferred_scope();
+	if (PartWALCtl == NULL || PartWALCtl->lock == NULL ||
+		!LWLockConditionalAcquire(PartWALCtl->lock, LW_EXCLUSIVE))
+		ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+						errmsg("deferred ParWAL synchronization is busy"),
+						errhint("Retry the original authenticated batch.")));
+	PG_TRY();
+	{
+		partwal_require_deferred_scope();
+		count = PartWALDeferSyncEnd();
+	}
+	PG_FINALLY(); { LWLockRelease(PartWALCtl->lock); }
+	PG_END_TRY();
+	PG_RETURN_INT32(count);
 }
 PG_FUNCTION_INFO_V1(pg_partdist_follower_set_applied_part_lsn);
 PG_FUNCTION_INFO_V1(pg_partdist_partwal_truncate_to);
 PG_FUNCTION_INFO_V1(pg_partdist_partwal_stage_conflict_truncate);
 PG_FUNCTION_INFO_V1(pg_partdist_partwal_conflict_truncate_status);
+PG_FUNCTION_INFO_V1(pg_partdist_partwal_conflict_durable_intent);
+PG_FUNCTION_INFO_V1(pg_partdist_replication_protocol);
+PG_FUNCTION_INFO_V1(pg_partdist_partwal_recovery_demote);
+PG_FUNCTION_INFO_V1(pg_partdist_shard_storage_fence);
 PG_FUNCTION_INFO_V1(pg_partdist_partwal_resolve_conflict_truncate);
 PG_FUNCTION_INFO_V1(pg_partdist_partwal_verify_prefix_inventory);
 
@@ -618,6 +696,54 @@ partwal_find_record_scan(Oid partition_id, uint64 target,
 	}
 
 	return found;
+}
+
+/* Installed only around a Raft transition holding a verified, identity-bound
+ * descriptor. The callback must match every field and byte in this backend;
+ * SQL privileges or an RPC sender name are not proof. */
+typedef bool (*PartWALRecordPermitFn)(Oid, uint64, XLogRecPtr, uint8,
+                                     uint8, uint8, uint64, const char *, uint32);
+static bool
+partwal_valid_record_class(int flags)
+{
+    return flags == 0 || flags == PARTWAL_FLAG_DATA ||
+           flags == PARTWAL_FLAG_MARKER || flags == PARTWAL_FLAG_CTRL ||
+           flags == PARTWAL_FLAG_DTX;
+}
+
+static void
+partwal_require_exact_permit(const char *name, Oid partition_id, uint64 plsn,
+                             XLogRecPtr orig_lsn, uint8 rmid, uint8 info,
+                             uint8 flags, uint64 gxid, const char *bytes, uint32 len)
+{
+    void **slot = find_rendezvous_variable(name);
+    PartWALRecordPermitFn verify = (PartWALRecordPermitFn) *slot;
+
+    if (verify == NULL || !verify(partition_id, plsn, orig_lsn, rmid, info,
+                                  flags, gxid, bytes, len))
+        ereport(ERROR,
+                (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                 errmsg("ParWAL verification lacks an exact Raft provenance proof"),
+                 errhint("Use the internal Raft transition and identity-bound RDL recovery path; SQL arguments alone are not authority.")));
+}
+
+typedef bool (*PartWALConflictPermitFn)(Oid, uint64, uint64, uint64,
+                                       uint64, uint64, uint32, uint64);
+static void
+partwal_require_conflict_permit(Oid partition_id, uint64 group_id,
+                                uint64 index, uint64 keep_plsn,
+                                uint64 old_term, uint64 replacement_term,
+                                uint32 operation, uint64 final_plsn)
+{
+    void **slot = find_rendezvous_variable("partdist_verified_parwal_conflict_v1");
+    PartWALConflictPermitFn verify = (PartWALConflictPermitFn) *slot;
+
+    if (verify == NULL || !verify(partition_id, group_id, index, keep_plsn,
+                                  old_term, replacement_term, operation, final_plsn))
+        ereport(ERROR,
+                (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                 errmsg("ParWAL conflict transition lacks exact Raft authorization"),
+                 errhint("Use the Raft transition holding the verified durable RDL and physical conflict proof.")));
 }
 
 /* ------------------------------------------------------------------ */
@@ -984,6 +1110,217 @@ partwal_read_exact_at(int fd, const char *path, void *buf, size_t len, off_t at)
 	}
 }
 
+/* PostgreSQL's pg_fsync may intentionally become a no-op when fsync is
+ * reloaded off. Force the actual OS sync too, so an off/on reload between
+ * checks cannot turn a skipped sync into a durability confirmation. */
+static int
+partwal_strict_fsync(int fd)
+{
+    return ShardDurableSyncFd(fd);
+}
+
+static int
+partwal_strict_fsync_dir(const char *path)
+{
+    int fd, rc, saved;
+    if (!enableFsync) { errno = EPERM; return -1; }
+    fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -1;
+    rc = ShardDurableSyncFd(fd);
+    saved = errno;
+    if (close(fd) != 0 && rc == 0) { rc = -1; saved = errno; }
+    if (rc == 0 && !enableFsync) { rc = -1; saved = EPERM; }
+    errno = saved;
+    return rc;
+}
+
+/* A missing physical directory is not an empty replica. A Raft descriptor
+ * alone cannot recreate the physical baseline or the rest of PG WAL. */
+void
+PartWALRequireExistingDirectory(Oid partition_id)
+{
+    char dir[MAXPGPATH], parent[MAXPGPATH];
+    struct stat held, named;
+    volatile int fd = -1;
+    int saved;
+
+    if (snprintf(dir, sizeof(dir), "%s/%s/%u", DataDir, PARTITION_WAL_DIR,
+                 partition_id) >= (int) sizeof(dir) ||
+        snprintf(parent, sizeof(parent), "%s/%s", DataDir, PARTITION_WAL_DIR) >= (int) sizeof(parent))
+        elog(ERROR, "ParWAL directory path is too long");
+    fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("cannot open existing ParWAL directory for partition %u: %m", partition_id),
+                        errhint("Preserve the replica history and restore its exact baseline before retrying.")));
+    PG_TRY();
+    {
+        if (fstat(fd, &held) != 0 || lstat(dir, &named) != 0 ||
+            !S_ISDIR(held.st_mode) || !S_ISDIR(named.st_mode) ||
+            held.st_dev != named.st_dev || held.st_ino != named.st_ino)
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("ParWAL directory identity changed for partition %u", partition_id)));
+        if (partwal_strict_fsync(fd) != 0 || partwal_strict_fsync_dir(parent) != 0)
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("cannot synchronize ParWAL directory for partition %u: %m", partition_id)));
+        if (lstat(dir, &named) != 0 || !S_ISDIR(named.st_mode) ||
+            held.st_dev != named.st_dev || held.st_ino != named.st_ino)
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("ParWAL directory was replaced for partition %u", partition_id)));
+    }
+    PG_FINALLY();
+    {
+        saved = errno;
+        if (fd >= 0) (void) close(fd);
+        errno = saved;
+    }
+    PG_END_TRY();
+}
+
+/* Verifiers can truncate an authorized partial tail. Never follow a
+ * symlink or accept a hard-linked/replaced file as the replica segment. */
+static int
+partwal_open_verified_segment(const char *path, struct stat *opened)
+{
+    struct stat named;
+    int fd = OpenTransientFile(path, O_RDWR | O_NOFOLLOW | PG_BINARY);
+
+    if (fd < 0)
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("cannot open ParWAL segment \"%s\": %m", path)));
+    if (fstat(fd, opened) != 0 || lstat(path, &named) != 0 ||
+        !S_ISREG(opened->st_mode) || !S_ISREG(named.st_mode) ||
+        opened->st_nlink != 1 || named.st_nlink != 1 ||
+        opened->st_dev != named.st_dev || opened->st_ino != named.st_ino)
+    {
+        (void) CloseTransientFile(fd);
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("ParWAL segment \"%s\" has an invalid or changed identity", path),
+                        errhint("Preserve the segment and recover its exact replica history.")));
+    }
+    return fd;
+}
+
+static bool pristine_scope_active = false;
+static Oid pristine_scope_partition = InvalidOid;
+static RelFileNumber pristine_scope_relation = InvalidRelFileNumber;
+
+/* Bounded backend-local proof, valid only inside the authenticated begin/end
+ * scope while its exact transaction, storage fence and ParWAL lock remain. */
+static bool
+partwal_pristine_scope_held(Oid partition_id, RelFileNumber relfilenode)
+{
+    return pristine_scope_active && pristine_scope_partition == partition_id &&
+           pristine_scope_relation == relfilenode && IsTransactionState() &&
+           ShardStorageTransactionWriteHeld(partition_id) && PartWALCtl != NULL &&
+           PartWALCtl->lock != NULL && LWLockHeldByMeInMode(PartWALCtl->lock, LW_EXCLUSIVE);
+}
+
+void
+PartWALPristineInit(void)
+{
+    *find_rendezvous_variable("partdist_pristine_scope_held_v1") =
+        (void *) partwal_pristine_scope_held;
+}
+
+void
+PartWALInitializePristineCheckpoint(Oid partition_id)
+{
+    void **slot = find_rendezvous_variable("partdist_verified_pristine_checkpoint_v1");
+    const PartWALPristineProviderV1 *provider = slot ? *slot : NULL;
+    volatile bool scoped = false;
+    RelFileNumber baseline = InvalidRelFileNumber;
+    PartWALCheckpointFile checkpoint;
+    PartWALSegName *segments;
+    bool present;
+    int nfiles = 0;
+
+    if (!OidIsValid(partition_id) || !IsTransactionState() ||
+        !ShardStorageTransactionWriteHeld(partition_id) || PartWALCtl == NULL ||
+        PartWALCtl->lock == NULL || !LWLockHeldByMeInMode(PartWALCtl->lock, LW_EXCLUSIVE))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pristine checkpoint initialization lacks its transaction and exclusive ParWAL lock")));
+    if (!provider || provider->version != 1 || provider->bytes != sizeof(*provider) ||
+        !provider->begin || !provider->end)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pristine checkpoint authority is unavailable for partition %u", partition_id),
+                        errhint("Preserve the files and resume the original authenticated baseline request.")));
+    if (pristine_scope_active)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_IN_USE),
+                        errmsg("another pristine checkpoint scope is already active")));
+
+    PG_TRY();
+    {
+        HOLD_INTERRUPTS();
+        PG_TRY(); { scoped = provider->begin(partition_id, &baseline); }
+        PG_FINALLY(); { RESUME_INTERRUPTS(); }
+        PG_END_TRY();
+        if (!scoped || !RelFileNumberIsValid(baseline))
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("partition %u has no verified pristine baseline and group history", partition_id),
+                            errhint("Preserve its current files; restore the exact original identity or use controlled rejoin.")));
+        pristine_scope_partition = partition_id;
+        pristine_scope_relation = baseline;
+        pristine_scope_active = true;
+        PartWALRequireExistingDirectory(partition_id);
+        present = ReadPartWALCheckpointDurable(partition_id, &checkpoint);
+        segments = PartWALListSegmentsStrict(partition_id, &nfiles);
+        if (segments) pfree(segments);
+        if (nfiles != 0 || (present &&
+            (checkpoint.relfilenode != baseline || checkpoint.last_wal_lsn != InvalidXLogRecPtr ||
+             checkpoint.last_part_lsn != 0)))
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("partition %u is not the authorized pristine baseline", partition_id),
+                            errhint("Preserve the checkpoint and segment history; do not reset the replica.")));
+        if (!present)
+            WritePartWALCheckpointPristine(partition_id, baseline);
+        if (!ReadPartWALCheckpointDurable(partition_id, &checkpoint) ||
+            checkpoint.relfilenode != baseline || checkpoint.last_wal_lsn != InvalidXLogRecPtr ||
+            checkpoint.last_part_lsn != 0)
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("partition %u pristine checkpoint outcome could not be verified", partition_id),
+                            errhint("Retain the original request and retry after storage is available.")));
+    }
+    PG_FINALLY();
+    {
+        pristine_scope_active = false;
+        pristine_scope_partition = InvalidOid;
+        pristine_scope_relation = InvalidRelFileNumber;
+        if (scoped) provider->end();
+    }
+    PG_END_TRY();
+}
+
+/* Only the scoped bootstrap coordinator can supply the independent proof.
+ * Take PartWALCtl conditionally: caller already owns group transition, while
+ * normal capture acquires PartWALCtl before the Raft journal. */
+PG_FUNCTION_INFO_V1(pg_partdist_partwal_initialize_pristine);
+Datum
+pg_partdist_partwal_initialize_pristine(PG_FUNCTION_ARGS)
+{
+    Oid partition_id = PG_GETARG_OID(0);
+
+    if (!superuser() || !OidIsValid(partition_id) ||
+        !ShardStorageTransactionWriteHeld(partition_id))
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                        errmsg("pristine ParWAL initialization lacks an authorized transaction storage scope")));
+    if (PartWALCtl == NULL || PartWALCtl->lock == NULL ||
+        !LWLockConditionalAcquire(PartWALCtl->lock, LW_EXCLUSIVE))
+        ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                        errmsg("partition %u ParWAL initialization is busy", partition_id),
+                        errhint("Retry the original authenticated baseline request.")));
+    PG_TRY();
+    {
+        PartWALInitializePristineCheckpoint(partition_id);
+    }
+    PG_FINALLY();
+    {
+        LWLockRelease(PartWALCtl->lock);
+    }
+    PG_END_TRY();
+    PG_RETURN_BOOL(true);
+}
+
 /* A segment scan used to issue one pread per header (and per payload
  * chunk), even when its entire range was already sequential and locked.
  * Keep a bounded window ONLY for this open segment and this verification.
@@ -1050,7 +1387,6 @@ partwal_verify_and_sync_locked(Oid partition_id, uint64 target,
 	PartWALSegName *segfiles;
 	PartWALCheckpointFile chk;
 	char dirpath[MAXPGPATH];
-	char chkpath[MAXPGPATH];
 	char partial_path[MAXPGPATH] = {0};
 	off_t partial_at = 0;
 	uint64 partial_plsn = 0;
@@ -1064,38 +1400,43 @@ partwal_verify_and_sync_locked(Oid partition_id, uint64 target,
 
 	if (!OidIsValid(partition_id) || target == 0)
 		ereport(ERROR, (errmsg("partwal durability: invalid partition or partition LSN")));
-	PartWALDeferSyncPartition(partition_id);
-	InitPartitionWALDirectory(partition_id);
+	PartWALRequireExistingDirectory(partition_id);
 	snprintf(dirpath, sizeof(dirpath), "%s/%s/%u",
 			 DataDir, PARTITION_WAL_DIR, partition_id);
-	snprintf(chkpath, sizeof(chkpath), "%s/%s", dirpath,
-			 PARTWAL_CHECKPOINT_FILENAME);
-	have_chk = ReadPartWALCheckpoint(partition_id, &chk);
+	have_chk = ReadPartWALCheckpointDurable(partition_id, &chk);
 	if (!have_chk)
 	{
-		if (stat(chkpath, &st) == 0 || errno != ENOENT)
-			ereport(ERROR,
-					(errmsg("partwal durability: checkpoint for partition %u is unreadable or corrupt",
-							partition_id)));
-		memset(&chk, 0, sizeof(chk));
-		chk.magic = PARTWAL_CHECKPOINT_MAGIC;
-		chk.relfilenode = (RelFileNumber) partition_id;
+		if (target != 1)
+			ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+							errmsg("partition %u is missing a historical ParWAL checkpoint", partition_id),
+							errhint("Preserve its files and recover the original history or use controlled rejoin.")));
+		PartWALInitializePristineCheckpoint(partition_id);
+		have_chk = ReadPartWALCheckpointDurable(partition_id, &chk);
+		if (!have_chk)
+			elog(ERROR, "pristine ParWAL checkpoint disappeared after initialization");
 	}
+	/* Deferred state may advance a checkpoint. Establish its independently
+	 * authorized existence first, then durably drain and reread it. */
+	PartWALDeferSyncPartition(partition_id);
+	if (!ReadPartWALCheckpointDurable(partition_id, &chk))
+		elog(ERROR, "ParWAL checkpoint disappeared during deferred synchronization");
 
-	segfiles = PartWALListSegments(partition_id, &nfiles);
+	segfiles = PartWALListSegmentsStrict(partition_id, &nfiles);
 	for (i = 0; i < nfiles; i++)
 	{
 		char path[MAXPGPATH];
-		int fd;
+		volatile int fd = -1;
 		PartWALReadWindow window;
 		off_t at = 0;
 
 		snprintf(path, sizeof(path), "%s/%s", dirpath, segfiles[i]);
-		fd = OpenTransientFile(path, O_RDWR | PG_BINARY);
-		if (fd < 0 || fstat(fd, &st) != 0)
+		fd = partwal_open_verified_segment(path, &st);
+		PG_TRY();
+		{
+		if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode))
 			ereport(ERROR,
 					(errcode_for_file_access(),
-					 errmsg("partwal durability: cannot inspect segment \"%s\": %m", path)));
+					 errmsg("partwal durability: invalid segment \"%s\": %m", path)));
         window.fd = fd;
         window.path = path;
         window.size = st.st_size;
@@ -1120,7 +1461,8 @@ partwal_verify_and_sync_locked(Oid partition_id, uint64 target,
 			partwal_window_read(&window, &rec, sizeof(rec), at);
 			body_at = at + (off_t) sizeof(rec);
 			if (rec.magic != PARTWAL_MAGIC || rec.partition_id != partition_id ||
-				rec.version < PARTWAL_RECORD_VERSION_2)
+				rec.version < PARTWAL_RECORD_VERSION_2 ||
+				rec.version > PARTWAL_RECORD_VERSION_3)
 				ereport(ERROR,
 						(errmsg("partwal durability: malformed record in \"%s\" at offset %lld",
 								path, (long long) at)));
@@ -1157,7 +1499,7 @@ partwal_verify_and_sync_locked(Oid partition_id, uint64 target,
 											partition_id, (unsigned long long) target)));
 					checked += (uint32) n;
 				}
-				if (pg_fsync(fd) != 0)
+				if (partwal_strict_fsync(fd) != 0)
 					ereport(ERROR,
 							(errcode_for_file_access(),
 							 errmsg("partwal durability: fsync failed for \"%s\": %m", path)));
@@ -1166,15 +1508,25 @@ partwal_verify_and_sync_locked(Oid partition_id, uint64 target,
 			at = body_at + (off_t) rec.data_len;
 		}
 		if (CloseTransientFile(fd) != 0)
+		{
+			fd = -1;
 			ereport(ERROR,
 					(errcode_for_file_access(),
 					 errmsg("partwal durability: close failed for \"%s\": %m", path)));
+		}
+		fd = -1;
+		}
+		PG_FINALLY(); { if (fd >= 0) CloseTransientFile(fd); }
+		PG_END_TRY();
 	}
 	if (segfiles != NULL)
 		pfree(segfiles);
 	if (partial_path[0] != '\0')
 	{
-		int fd;
+		volatile int fd = -1;
+		PartWALRecord expected;
+		uint64 partial_len, expected_len, checked;
+		struct stat tail_stat;
 
 		/* A partial record can be discarded only beyond the complete,
 		 * checkpointed predecessor and at the final physical segment. */
@@ -1186,29 +1538,71 @@ partwal_verify_and_sync_locked(Oid partition_id, uint64 target,
 			ereport(ERROR,
 					(errmsg("partwal durability: incomplete tail cannot be safely repaired for partition %u LSN %llu",
 							partition_id, (unsigned long long) target)));
-		fd = OpenTransientFile(partial_path, O_RDWR | PG_BINARY);
-		if (fd < 0 || ftruncate(fd, partial_at) != 0 || pg_fsync(fd) != 0)
-			ereport(ERROR,
-					(errcode_for_file_access(),
-					 errmsg("partwal durability: could not durably trim incomplete tail \"%s\": %m",
-							partial_path)));
-		if (CloseTransientFile(fd) != 0 ||
-			fsync_fname_ext(dirpath, true, false, ERROR) != 0)
-			ereport(ERROR,
-					(errcode_for_file_access(),
-					 errmsg("partwal durability: could not sync trimmed tail \"%s\": %m",
-							partial_path)));
+		fd = partwal_open_verified_segment(partial_path, &tail_stat);
+		PG_TRY();
+		{
+			if (fstat(fd, &tail_stat) != 0 || !S_ISREG(tail_stat.st_mode) ||
+				tail_stat.st_size <= partial_at)
+				ereport(ERROR, (errmsg("partwal durability: invalid partial tail \"%s\"", partial_path)));
+			memset(&expected, 0, sizeof(expected));
+			expected.magic = PARTWAL_MAGIC;
+			expected.partition_id = partition_id;
+			expected.orig_lsn = orig_lsn;
+			expected.partition_lsn = target;
+			expected.rmid = rmid;
+			expected.info = info;
+			expected.version = PARTWAL_RECORD_VERSION_3;
+			expected.flags = flags;
+			expected.data_len = data_len;
+			expected.gxid = gxid;
+			partial_len = (uint64) (tail_stat.st_size - partial_at);
+			expected_len = sizeof(expected) + (uint64) data_len;
+			if (partial_len >= expected_len)
+				ereport(ERROR, (errmsg("partwal durability: incomplete tail length is inconsistent")));
+			for (checked = 0; checked < partial_len; )
+			{
+				char bytes[8192];
+				const char *want;
+				size_t n;
+				if (checked < sizeof(expected))
+				{
+					n = Min(sizeof(bytes), (size_t) (sizeof(expected) - checked));
+					want = (const char *) &expected + checked;
+				}
+				else
+				{
+					n = Min(sizeof(bytes), (size_t) (expected_len - checked));
+					want = data + (checked - sizeof(expected));
+				}
+				n = Min(n, (size_t) (partial_len - checked));
+				partwal_read_exact_at(fd, partial_path, bytes, n, partial_at + (off_t) checked);
+				if (memcmp(bytes, want, n) != 0)
+					ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+								 errmsg("partwal durability: partial tail differs from the exact Raft record")));
+				checked += n;
+			}
+			if (ftruncate(fd, partial_at) != 0 || partwal_strict_fsync(fd) != 0)
+				ereport(ERROR, (errcode_for_file_access(),
+								 errmsg("partwal durability: could not durably trim incomplete tail \"%s\": %m", partial_path)));
+			if (CloseTransientFile(fd) != 0)
+			{
+				fd = -1;
+				ereport(ERROR, (errcode_for_file_access(),
+								 errmsg("partwal durability: could not close trimmed tail \"%s\": %m", partial_path)));
+			}
+			fd = -1;
+			if (partwal_strict_fsync_dir(dirpath) != 0)
+				ereport(ERROR, (errcode_for_file_access(),
+								 errmsg("partwal durability: could not sync trimmed tail \"%s\": %m", partial_path)));
+		}
+		PG_FINALLY(); { if (fd >= 0) CloseTransientFile(fd); }
+		PG_END_TRY();
 	}
 
 	if (have_chk && chk.last_part_lsn < target - 1)
 		ereport(ERROR,
 				(errmsg("partwal durability: checkpoint gap before partition %u LSN %llu",
 						partition_id, (unsigned long long) target)));
-	if (!have_chk && target != 1)
-		ereport(ERROR,
-				(errmsg("partwal durability: missing checkpoint before partition %u LSN %llu",
-						partition_id, (unsigned long long) target)));
-
 	if (!found)
 	{
 		PartitionWALWriter *writer;
@@ -1230,7 +1624,7 @@ partwal_verify_and_sync_locked(Oid partition_id, uint64 target,
 	else
 	{
 		/* Sync the segment directory entry before promoting the checkpoint. */
-		if (fsync_fname_ext(dirpath, true, false, ERROR) != 0)
+		if (partwal_strict_fsync_dir(dirpath) != 0)
 			ereport(ERROR,
 					(errcode_for_file_access(),
 					 errmsg("partwal durability: directory fsync failed for \"%s\": %m",
@@ -1247,8 +1641,8 @@ partwal_verify_and_sync_locked(Oid partition_id, uint64 target,
 	return target;
 }
 
-Datum
-pg_partdist_partwal_verify_and_sync_record(PG_FUNCTION_ARGS)
+static Datum
+pg_partdist_partwal_verify_and_sync_record_storage_impl(PG_FUNCTION_ARGS)
 {
 	Oid partition_id = PG_GETARG_OID(0);
 	int64 plsn = PG_GETARG_INT64(1);
@@ -1264,9 +1658,14 @@ pg_partdist_partwal_verify_and_sync_record(PG_FUNCTION_ARGS)
 		ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
 					 errmsg("partwal durability recovery requires superuser")));
 
-	if (plsn <= 0 || rmid < 0 || rmid > UINT8_MAX || info < 0 ||
-		info > UINT8_MAX || flags < 0 || flags > UINT8_MAX || gxid < 0)
+	/* GXID is an unsigned bit pattern transported as SQL bigint. Source
+	 * node IDs >= 32768 legitimately make the SQL representation negative. */
+	if (!OidIsValid(partition_id) || plsn <= 0 || rmid < 0 || rmid > UINT8_MAX || info < 0 ||
+		info > UINT8_MAX || !partwal_valid_record_class(flags))
 		ereport(ERROR, (errmsg("partwal durability: invalid RDL record fields")));
+	partwal_require_exact_permit("partdist_verified_parwal_record_v1", partition_id,
+			(uint64) plsn, orig_lsn, (uint8) rmid, (uint8) info, (uint8) flags,
+			(uint64) gxid, VARDATA_ANY(data), (uint32) VARSIZE_ANY_EXHDR(data));
 	if (PartWALCtl == NULL || PartWALCtl->lock == NULL)
 		ereport(ERROR, (errmsg("partwal durability: partition WAL lock is unavailable")));
 	LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
@@ -1291,6 +1690,79 @@ pg_partdist_partwal_verify_and_sync_record(PG_FUNCTION_ARGS)
 	PG_RETURN_INT64((int64) result);
 }
 
+/* Raft calls this only after proving the exact RDL/FGI descriptor was
+ * authored by another admitted node. Persist the foreign fence even for an
+ * exact physical retry: a previous attempt may have crashed after the bytes
+ * reached disk but before publishing the role evidence. */
+static Datum
+pg_partdist_partwal_verify_foreign_and_sync_record_storage_impl(PG_FUNCTION_ARGS)
+{
+    Oid partition_id = PG_GETARG_OID(0);
+    int64 plsn = PG_GETARG_INT64(1);
+    XLogRecPtr orig_lsn = PG_GETARG_LSN(2);
+    int32 rmid = PG_GETARG_INT32(3), info = PG_GETARG_INT32(4);
+    int32 flags = PG_GETARG_INT32(5);
+    int64 gxid = PG_GETARG_INT64(6);
+    bytea *data = PG_GETARG_BYTEA_PP(7);
+    uint64 result = 0;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                        errmsg("foreign ParWAL verification requires superuser")));
+    if (!OidIsValid(partition_id) || plsn <= 0 || rmid < 0 || rmid > UINT8_MAX ||
+        info < 0 || info > UINT8_MAX || flags < 0 || flags > UINT8_MAX ||
+        (flags != 0 && flags != PARTWAL_FLAG_DATA && flags != PARTWAL_FLAG_MARKER))
+        ereport(ERROR, (errmsg("foreign ParWAL verification requires a valid DATA or MARKER descriptor")));
+    if (PartWALCtl == NULL || PartWALCtl->lock == NULL)
+        elog(ERROR, "foreign ParWAL verification: partition WAL lock is unavailable");
+    partwal_require_exact_permit("partdist_verified_parwal_record_v1", partition_id,
+            (uint64) plsn, orig_lsn, (uint8) rmid, (uint8) info, (uint8) flags,
+            (uint64) gxid, VARDATA_ANY(data), (uint32) VARSIZE_ANY_EXHDR(data));
+    partwal_require_exact_permit("partdist_verified_foreign_record_v1", partition_id,
+            (uint64) plsn, orig_lsn, (uint8) rmid, (uint8) info, (uint8) flags,
+            (uint64) gxid, VARDATA_ANY(data), (uint32) VARSIZE_ANY_EXHDR(data));
+    partwal_require_replay_exclusive(partition_id);
+    PG_TRY();
+    {
+        /* The durable foreign marker is written before any new physical
+         * bytes or positive acknowledgement. A failed live-slot update also
+         * occurs before physical mutation. RDL is the recovery authority. */
+        ShardForeignMarkWrite(partition_id, true);
+        ShardReplicaNoteForeignAppend(partition_id);
+        LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+        PG_TRY();
+        {
+            PartWALConflictRecoveryBegin();
+            result = partwal_verify_and_sync_locked(partition_id, (uint64) plsn,
+                        orig_lsn, (uint8) rmid, (uint8) info, (uint8) flags,
+                        (GlobalTransactionId) gxid,
+                        VARDATA_ANY(data), (uint32) VARSIZE_ANY_EXHDR(data));
+        }
+        PG_FINALLY();
+        {
+            PartWALConflictRecoveryEnd();
+            LWLockRelease(PartWALCtl->lock);
+        }
+        PG_END_TRY();
+    }
+    PG_FINALLY(); { PartWALConflictReplayUnlock(partition_id, true); }
+    PG_END_TRY();
+    PG_RETURN_INT64((int64) result);
+}
+
+static Datum
+pg_partdist_partwal_foreign_marker_state_storage_impl(PG_FUNCTION_ARGS)
+{
+    Oid partition_id = PG_GETARG_OID(0);
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                        errmsg("foreign marker inspection requires superuser")));
+    if (!OidIsValid(partition_id))
+        ereport(ERROR, (errmsg("foreign marker inspection requires a valid partition")));
+    PG_RETURN_BOOL(ShardForeignMarkRead(partition_id));
+}
+
 typedef struct PartWALVerifyRecord
 {
 	uint64 plsn;
@@ -1311,23 +1783,31 @@ typedef struct PartWALVerifyRecord
 static bool
 partwal_verify_present_batch_locked(Oid partition_id,
 								   const PartWALVerifyRecord *records, int count,
-								   bool append_tail)
+								   bool append_tail, uint64 *verified_through)
 {
 	PartWALCheckpointFile chk;
 	PartWALSegName *segments;
 	bool found[32] = {false};
 	bool complete = true;
+	bool suffix_gap = false;
 	char dir[MAXPGPATH];
 	int nsegments, i, j;
 	uint64 maximum = 0;
 	uint64 physical_max = 0;
 	XLogRecPtr maximum_wal = InvalidXLogRecPtr;
 
-	PartWALDeferSyncPartition(partition_id);
-	if (!ReadPartWALCheckpoint(partition_id, &chk))
+	*verified_through = 0;
+
+	if (!ReadPartWALCheckpointDurable(partition_id, &chk))
 		return false;
+	PartWALDeferSyncPartition(partition_id);
+	if (!ReadPartWALCheckpointDurable(partition_id, &chk))
+		elog(ERROR, "ParWAL checkpoint disappeared during deferred synchronization");
 	for (j = 0; j < count; j++)
 	{
+		if (j > 0 && (records[j - 1].plsn == PG_UINT64_MAX ||
+					 records[j].plsn != records[j - 1].plsn + 1))
+			return false;
 		if (!append_tail && chk.last_part_lsn < records[j].plsn - 1)
 			return false;
 		if (records[j].plsn > maximum)
@@ -1337,21 +1817,23 @@ partwal_verify_present_batch_locked(Oid partition_id,
 		}
 	}
 	snprintf(dir, sizeof(dir), "%s/%s/%u", DataDir, PARTITION_WAL_DIR, partition_id);
-	segments = PartWALListSegments(partition_id, &nsegments);
+	segments = PartWALListSegmentsStrict(partition_id, &nsegments);
 	for (i = 0; i < nsegments; i++)
 	{
 		char path[MAXPGPATH];
 		struct stat st;
 		off_t at = 0;
 		bool touched = false;
-		int fd;
+		volatile int fd = -1;
 		PartWALReadWindow window;
 
 		snprintf(path, sizeof(path), "%s/%s", dir, segments[i]);
-		fd = OpenTransientFile(path, O_RDWR | PG_BINARY);
-		if (fd < 0 || fstat(fd, &st) != 0)
+		fd = partwal_open_verified_segment(path, &st);
+		PG_TRY();
+		{
+		if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode))
 			ereport(ERROR, (errcode_for_file_access(),
-						 errmsg("partwal batch durability: cannot inspect \"%s\": %m", path)));
+							 errmsg("partwal batch durability: invalid segment \"%s\": %m", path)));
         window.fd = fd;
         window.path = path;
         window.size = st.st_size;
@@ -1371,7 +1853,8 @@ partwal_verify_present_batch_locked(Oid partition_id,
 			partwal_window_read(&window, &rec, sizeof(rec), at);
 			body_at = at + (off_t) sizeof(rec);
 			if (rec.magic != PARTWAL_MAGIC || rec.partition_id != partition_id ||
-				rec.version < PARTWAL_RECORD_VERSION_2)
+				rec.version < PARTWAL_RECORD_VERSION_2 ||
+				rec.version > PARTWAL_RECORD_VERSION_3)
 				ereport(ERROR, (errmsg("partwal batch durability: malformed record in \"%s\"", path)));
 			if (st.st_size - body_at < (off_t) rec.data_len)
 			{
@@ -1387,7 +1870,8 @@ partwal_verify_present_batch_locked(Oid partition_id,
 
 				if (rec.partition_lsn != expected->plsn)
 					continue;
-				if (found[j] || rec.orig_lsn != expected->orig_lsn ||
+				if (found[j] || rec.version != PARTWAL_RECORD_VERSION_3 ||
+					rec.orig_lsn != expected->orig_lsn ||
 					rec.rmid != expected->rmid || rec.info != expected->info ||
 					rec.flags != expected->flags || PartWALRecordGxid(&rec) != expected->gxid ||
 					rec.data_len != expected->len)
@@ -1409,15 +1893,65 @@ partwal_verify_present_batch_locked(Oid partition_id,
 			}
 			at = body_at + (off_t) rec.data_len;
 		}
-		if (touched && pg_fsync(fd) != 0)
+		if (touched && partwal_strict_fsync(fd) != 0)
 			ereport(ERROR, (errcode_for_file_access(),
 						 errmsg("partwal batch durability: sync failed for \"%s\": %m", path)));
 		if (CloseTransientFile(fd) != 0)
+		{
+			fd = -1;
 			ereport(ERROR, (errcode_for_file_access(),
 						 errmsg("partwal batch durability: close failed for \"%s\": %m", path)));
+		}
+		fd = -1;
+		}
+		PG_FINALLY(); { if (fd >= 0) CloseTransientFile(fd); }
+		PG_END_TRY();
 	}
 	if (segments != NULL)
 		pfree(segments);
+	/* A flush can persist several complete, exactly authorized records before
+	 * its checkpoint is published. Advance only the contiguous prefix after
+	 * the old checkpoint, after syncing every matching segment and directory.
+	 * A gap/later record is never inferred from max(PLSN). The remaining tail
+	 * is still reconciled by the exact single-record path below. */
+	if (chk.last_part_lsn != PG_UINT64_MAX && records[0].plsn > chk.last_part_lsn + 1)
+		return false;
+	{
+		uint64 verified = chk.last_part_lsn;
+		XLogRecPtr verified_wal = chk.last_wal_lsn;
+		for (j = 0; j < count; j++)
+		{
+			if (records[j].plsn <= chk.last_part_lsn)
+				continue;
+			if (!found[j])
+			{
+				suffix_gap = true;
+				continue;
+			}
+			if (suffix_gap || verified == PG_UINT64_MAX || records[j].plsn != verified + 1)
+				return false;
+			verified = records[j].plsn;
+			if (records[j].orig_lsn != InvalidXLogRecPtr)
+				verified_wal = records[j].orig_lsn;
+		}
+		if (verified > chk.last_part_lsn)
+		{
+			if (partwal_strict_fsync_dir(dir) != 0)
+				ereport(ERROR, (errcode_for_file_access(),
+							 errmsg("partwal batch durability: directory sync before checkpoint failed: %m")));
+			WritePartWALCheckpoint(partition_id, chk.relfilenode, verified_wal, verified);
+			chk.last_part_lsn = verified;
+			chk.last_wal_lsn = verified_wal;
+		}
+	}
+	/* The fallback must not rescan an already verified record while a later
+	 * partial tail exists: single-record recovery rightly refuses that case.
+	 * Publish only the exact, present, checkpointed prefix of this batch. */
+	for (j = 0; j < count && found[j] && records[j].plsn <= chk.last_part_lsn; j++)
+		*verified_through = records[j].plsn;
+	if (*verified_through && partwal_strict_fsync_dir(dir) != 0)
+		ereport(ERROR, (errcode_for_file_access(),
+					 errmsg("partwal batch durability: directory sync before verified prefix failed: %m")));
 	if (complete && append_tail)
 	{
 		int first_missing = count;
@@ -1441,7 +1975,7 @@ partwal_verify_present_batch_locked(Oid partition_id,
 			 * or gaps may be filled by a checkpoint-only guess. */
 			if (chk.last_part_lsn != physical_max)
 				return false;
-			if (fsync_fname_ext(dir, true, false, ERROR) != 0)
+			if (partwal_strict_fsync_dir(dir) != 0)
 				ereport(ERROR, (errcode_for_file_access(),
 						 errmsg("partwal batch durability: directory sync before append failed: %m")));
 			writer = CreatePartitionWALWriter(partition_id, chk.relfilenode);
@@ -1487,7 +2021,7 @@ partwal_verify_present_batch_locked(Oid partition_id,
 		complete = complete && found[j];
 	if (!complete)
 		return false;
-	if (fsync_fname_ext(dir, true, false, ERROR) != 0)
+	if (partwal_strict_fsync_dir(dir) != 0)
 		ereport(ERROR, (errcode_for_file_access(),
 					 errmsg("partwal batch durability: directory sync failed for \"%s\": %m", dir)));
 	if (chk.last_part_lsn == maximum - 1)
@@ -1501,8 +2035,8 @@ partwal_verify_present_batch_locked(Oid partition_id,
 }
 
 PG_FUNCTION_INFO_V1(pg_partdist_partwal_verify_and_sync_batch);
-Datum
-pg_partdist_partwal_verify_and_sync_batch(PG_FUNCTION_ARGS)
+static Datum
+pg_partdist_partwal_verify_and_sync_batch_storage_impl(PG_FUNCTION_ARGS)
 {
 	Oid partition_id = PG_GETARG_OID(0);
 	ArrayType *payloads = PG_GETARG_ARRAYTYPE_P(1);
@@ -1511,6 +2045,7 @@ pg_partdist_partwal_verify_and_sync_batch(PG_FUNCTION_ARGS)
 	Oid types[2] = {TEXTARRAYOID, TEXTARRAYOID};
 	Datum args[2] = {PointerGetDatum(payloads), PointerGetDatum(hexes)};
 	uint64 total = 0;
+	uint64 verified_through = 0;
 	int count, i, j;
 
 	if (!superuser())
@@ -1552,8 +2087,8 @@ pg_partdist_partwal_verify_and_sync_batch(PG_FUNCTION_ARGS)
 		info = DatumGetInt32(v[3]); flags = DatumGetInt32(v[4]);
 		gxid = DatumGetInt64(v[5]); nbytes = DatumGetInt64(v[6]);
 		raw = DatumGetByteaPP(v[7]);
-		if (plsn <= 0 || gxid < 0 || rmid < 0 || rmid > UINT8_MAX ||
-			info < 0 || info > UINT8_MAX || flags < 0 || flags > UINT8_MAX ||
+		if (plsn <= 0 || rmid < 0 || rmid > UINT8_MAX ||
+			info < 0 || info > UINT8_MAX || !partwal_valid_record_class(flags) ||
 			nbytes < 0 || (uint64) nbytes != VARSIZE_ANY_EXHDR(raw))
 			elog(ERROR, "partwal batch durability: invalid record fields or byte count");
 		total += (uint64) nbytes;
@@ -1566,6 +2101,16 @@ pg_partdist_partwal_verify_and_sync_batch(PG_FUNCTION_ARGS)
 		records[i].len = (uint32) nbytes;
 		records[i].data = SPI_palloc(Max((size_t) nbytes, (size_t) 1));
 		memcpy(records[i].data, VARDATA_ANY(raw), (size_t) nbytes);
+		partwal_require_exact_permit("partdist_verified_parwal_record_v1", partition_id,
+				records[i].plsn, records[i].orig_lsn, records[i].rmid,
+				records[i].info, records[i].flags, records[i].gxid,
+				records[i].data, records[i].len);
+		/* This batch path does not publish a foreign-record fence. It is
+		 * therefore limited to exact, independently authorized local IGC. */
+		partwal_require_exact_permit("partdist_verified_local_ingress_batch_v1", partition_id,
+				records[i].plsn, records[i].orig_lsn, records[i].rmid,
+				records[i].info, records[i].flags, records[i].gxid,
+				records[i].data, records[i].len);
 	}
 	SPI_finish();
 	if (PartWALCtl == NULL || PartWALCtl->lock == NULL)
@@ -1574,8 +2119,10 @@ pg_partdist_partwal_verify_and_sync_batch(PG_FUNCTION_ARGS)
 	PG_TRY();
 	{
 		PartWALConflictRecoveryBegin();
-		if (!partwal_verify_present_batch_locked(partition_id, records, count, true))
+		if (!partwal_verify_present_batch_locked(partition_id, records, count, true,
+												 &verified_through))
 			for (i = 0; i < count; i++)
+				if (records[i].plsn > verified_through)
 				(void) partwal_verify_and_sync_locked(partition_id, records[i].plsn,
 					records[i].orig_lsn, records[i].rmid, records[i].info, records[i].flags,
 					records[i].gxid, records[i].data, records[i].len);
@@ -1591,8 +2138,8 @@ pg_partdist_partwal_verify_and_sync_batch(PG_FUNCTION_ARGS)
 	PG_RETURN_INT32(count);
 }
 
-Datum
-pg_partdist_partwal_read_record(PG_FUNCTION_ARGS)
+static Datum
+pg_partdist_partwal_read_record_storage_impl(PG_FUNCTION_ARGS)
 {
 	Oid				partition_id = PG_GETARG_OID(0);
 	int64			partition_lsn = PG_GETARG_INT64(1);
@@ -1621,8 +2168,8 @@ pg_partdist_partwal_read_record(PG_FUNCTION_ARGS)
 		memcpy(VARDATA(payload), data, rec.data_len);
 
 	/*
-	 * gxid 走 int64 传输：节点号最多 16 位、本地 xid 48 位，合起来 64 位里
-	 * 最高位恒为 0，所以塞进有符号 bigint 不会变负数。
+	 * gxid 的 64 位位模式通过 SQL bigint 传输。来源节点号占高 16 位，
+	 * 节点号 >= 32768 时显示为负数；读取方必须保留其原始位模式。
 	 *
 	 * 2.0 老段流由 PartWALRecordGxid() 归一成 node=0 的 gxid —— 直接整读
 	 * rec.gxid 会把 36..39 的结构体填充垃圾当成节点号。
@@ -1755,8 +2302,8 @@ pg_partdist_shard_absorb_tail_xids(PG_FUNCTION_ARGS)
 
 static Datum follower_append_impl(FunctionCallInfo fcinfo, bool fresh_append);
 
-Datum
-pg_partdist_partwal_follower_append(PG_FUNCTION_ARGS)
+static Datum
+pg_partdist_partwal_follower_append_storage_impl(PG_FUNCTION_ARGS)
 {
 	return follower_append_impl(fcinfo, false);
 }
@@ -1766,8 +2313,8 @@ pg_partdist_partwal_follower_append(PG_FUNCTION_ARGS)
  * 另起入口而不是给原函数加第 9 个参数 —— 加参数要先 DROP 旧签名，9 个节点
  * 滚动升级期间会出现"新 pg_raft 调旧签名"的重载歧义窗口。
  */
-Datum
-pg_partdist_partwal_follower_append_fresh(PG_FUNCTION_ARGS)
+static Datum
+pg_partdist_partwal_follower_append_fresh_storage_impl(PG_FUNCTION_ARGS)
 {
 	return follower_append_impl(fcinfo, true);
 }
@@ -1784,8 +2331,23 @@ follower_append_impl(FunctionCallInfo fcinfo, bool fresh_append)
 	int64				gxid = PG_GETARG_INT64(6);
 	bytea			   *data = PG_GETARG_BYTEA_PP(7);
 	PartitionWALWriter *writer;
-	volatile bool		foreign_heap_rec = false;	/* P7-N23 */
 	bool duplicate_exact = false;
+
+	if (!superuser() || !OidIsValid(partition_id) || partition_lsn <= 0 ||
+		rmid < 0 || rmid > UINT8_MAX || info < 0 || info > UINT8_MAX ||
+		flags < 0 || flags > UINT8_MAX)
+		ereport(ERROR, (errmsg("legacy follower append requires a valid authorized descriptor")));
+	partwal_require_exact_permit("partdist_verified_parwal_record_v1", partition_id,
+			(uint64) partition_lsn, orig_lsn, (uint8) rmid, (uint8) info,
+			(uint8) flags, (uint64) gxid, VARDATA_ANY(data), (uint32) VARSIZE_ANY_EXHDR(data));
+	/* Historical records encode DATA both as zero and as DATA. Preserve the
+	 * exact original flags while applying the same foreign provenance guard. */
+	if (flags == 0 || flags == PARTWAL_FLAG_DATA || flags == PARTWAL_FLAG_MARKER)
+		partwal_require_exact_permit("partdist_verified_foreign_record_v1", partition_id,
+				(uint64) partition_lsn, orig_lsn, (uint8) rmid, (uint8) info,
+				(uint8) flags, (uint64) gxid, VARDATA_ANY(data), (uint32) VARSIZE_ANY_EXHDR(data));
+	else if (flags != PARTWAL_FLAG_CTRL && flags != PARTWAL_FLAG_DTX)
+		ereport(ERROR, (errmsg("legacy follower append has an invalid record class")));
 
 	/*
 	 * ★ 与其余段文件写入者互斥（见 AppendDtxRecord 里那段长注释）。
@@ -1795,6 +2357,18 @@ follower_append_impl(FunctionCallInfo fcinfo, bool fresh_append)
 	 * 落盘后回写。与并发的 PartWALFlush 交错会让"顺序追加"被误判成
 	 * 重传去重（silently 丢字节）或空洞（ERROR 拒绝 ack）。
 	 */
+	if (PartWALCtl == NULL || PartWALCtl->lock == NULL)
+		ereport(ERROR, (errmsg("follower append: partition WAL lock is unavailable")));
+	partwal_require_replay_exclusive(partition_id);
+	PG_TRY();
+	{
+	/* Exact remote provenance is already proven, including on retries.
+	 * Fence before any ParWAL mutation, not after its acknowledgement. */
+	if (flags == 0 || flags == PARTWAL_FLAG_DATA || flags == PARTWAL_FLAG_MARKER)
+	{
+		ShardForeignMarkWrite(partition_id, true);
+		ShardReplicaNoteForeignAppend(partition_id);
+	}
 	if (PartWALCtl != NULL)
 		LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
 	PG_TRY();
@@ -1920,23 +2494,13 @@ follower_append_impl(FunctionCallInfo fcinfo, bool fresh_append)
 		 * 返回值：真正写入返回该编号；重传去重（已落过盘）也返回该编号 ——
 		 * 对调用方而言"这条已持久化"是同一个结论，都应当 ack。
 		 */
-		/*
-		 * ★ P7-N23：返回值 = 是否真的落了字节（重传去重返回 false）。真落下的一条
-		 * DATA/MARKER 必然是**别的 leader** 写的 —— 本节点自己当主时的记录走 demux
-		 * 本地落盘，从不经这里。CTRL/DTX 不算：它们不改堆也不改提交状态，
-		 * dtx_close_indoubt 直接从流里读 DTX。
-		 */
-		if (AppendPartWALRecordAt(writer,
-								  (uint64) partition_lsn,
-								  orig_lsn,
-								  (uint8) rmid,
-								  (uint8) info,
-								  VARDATA_ANY(data),
-								  (uint32) VARSIZE_ANY_EXHDR(data),
-								  (GlobalTransactionId) gxid,
-								  (uint8) flags) &&
-			(flags & (PARTWAL_FLAG_CTRL | PARTWAL_FLAG_DTX)) == 0)
-			foreign_heap_rec = true;
+		/* Remote DATA/MARKER provenance was fenced before this append,
+		 * including exact retries; CTRL/DTX remain non-foreign. */
+		(void) AppendPartWALRecordAt(writer,
+									 (uint64) partition_lsn, orig_lsn,
+									 (uint8) rmid, (uint8) info,
+									 VARDATA_ANY(data), (uint32) VARSIZE_ANY_EXHDR(data),
+									 (GlobalTransactionId) gxid, (uint8) flags);
 
 		/*
 		 * ★ P7-N18（2026-09-18，shardpg-test 线解冻）：**在 append 时就抬发号水位**。
@@ -2003,9 +2567,9 @@ follower_append_impl(FunctionCallInfo fcinfo, bool fresh_append)
 	}
 	PG_END_TRY();
 
-	/* 放掉 PartWALCtl->lock 之后再取 ReplayCtl->lock：不嵌套，零锁序风险 */
-	if (foreign_heap_rec)
-		ShardReplicaNoteForeignAppend(partition_id);
+	}
+	PG_FINALLY(); { PartWALConflictReplayUnlock(partition_id, true); }
+	PG_END_TRY();
 
 	PG_RETURN_INT64(partition_lsn);
 }
@@ -2065,8 +2629,8 @@ partwal_conflict_json(const PartWALConflictIntent *intent, bool present)
 										  CStringGetDatum(buf.data)));
 }
 
-Datum
-pg_partdist_partwal_verify_prefix_inventory(PG_FUNCTION_ARGS)
+static Datum
+pg_partdist_partwal_verify_prefix_inventory_storage_impl(PG_FUNCTION_ARGS)
 {
 	Oid partition_id = PG_GETARG_OID(0);
 	int64 keep_plsn = PG_GETARG_INT64(1);
@@ -2081,7 +2645,10 @@ pg_partdist_partwal_verify_prefix_inventory(PG_FUNCTION_ARGS)
 		ereport(ERROR, (errmsg("partwal conflict: invalid prefix inventory boundary")));
 	if (PartWALCtl == NULL || PartWALCtl->lock == NULL)
 		ereport(ERROR, (errmsg("partwal conflict: partition WAL lock unavailable")));
-	PartWALConflictReplayLock(partition_id, false);
+	if (!PartWALConflictReplayTryShared(partition_id))
+		ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+						errmsg("partition %u replay is busy during physical inventory", partition_id),
+						errhint("Retry the same operation after replay or conflict recovery finishes.")));
 	PG_TRY();
 	{
 		LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
@@ -2113,8 +2680,115 @@ pg_partdist_partwal_verify_prefix_inventory(PG_FUNCTION_ARGS)
 	PG_RETURN_JSONB_P(status);
 }
 
+static Datum
+pg_partdist_partwal_recovery_demote_storage_impl(PG_FUNCTION_ARGS)
+{
+	Oid shard = PG_GETARG_OID(0);
+	int64 group = PG_GETARG_INT64(1);
+	int64 generation = PG_GETARG_INT64(2);
+	int64 term = PG_GETARG_INT64(3);
+	int64 committed = PG_GETARG_INT64(4);
+	int64 replay_plsn = PG_GETARG_INT64(5);
+	pg_uuid_t *request = PG_GETARG_UUID_P(6);
+	bool nonzero = false;
+	int i;
+	typedef bool (*RecoveryProofFn)(Oid, uint64, uint64, uint64, uint64,
+								 uint64, const unsigned char *);
+	void **rv;
+
+	if (!superuser())
+		ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+					 errmsg("Raft recovery demotion requires superuser")));
+	for (i = 0; i < UUID_LEN; i++)
+		nonzero |= request->data[i] != 0;
+	if (!OidIsValid(shard) || group <= 0 || generation <= 0 || term <= 0 ||
+		committed <= 0 || replay_plsn < 0 || !nonzero)
+		ereport(ERROR, (errmsg("invalid recovery demotion identity or boundary")));
+	rv = find_rendezvous_variable("partdist_verified_recovery_demote_v1");
+	if (*rv == NULL || !((RecoveryProofFn) *rv)(shard, (uint64) group,
+			(uint64) generation, (uint64) term, (uint64) committed,
+			(uint64) replay_plsn, request->data))
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("Raft recovery demotion lacks an exact scoped authorization"),
+				 errhint("Use the verified Raft recovery path after draining business access; retry the same request.")));
+	if (!PartWALConflictReplayTryExclusive(shard))
+		ereport(ERROR,
+				(errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+				 errmsg("shard %u recovery demotion is waiting for an in-flight replay or role operation", shard),
+				 errhint("Release the Raft transition lock and retry the same request.")));
+	PG_TRY();
+	{
+		ShardReplicaRecoveryDemote(shard);
+	}
+	PG_FINALLY();
+	{
+		PartWALConflictReplayUnlock(shard, true);
+	}
+	PG_END_TRY();
+	PG_RETURN_BOOL(true);
+}
+
 Datum
-pg_partdist_partwal_conflict_truncate_status(PG_FUNCTION_ARGS)
+pg_partdist_replication_protocol(PG_FUNCTION_ARGS)
+{
+	StringInfoData buf;
+	void **prepare = find_rendezvous_variable("partdist_partwal_prepare_capture_v2");
+	void **capture = find_rendezvous_variable("partdist_partwal_capture_v1");
+	void **replicate = find_rendezvous_variable("partdist_partwal_replicate_hook");
+	void **try_fence = find_rendezvous_variable("partdist_shard_storage_try_fence_v1");
+	void **held_fence = find_rendezvous_variable("partdist_shard_storage_fence_held_v1");
+
+	initStringInfo(&buf);
+	appendStringInfo(&buf,
+		"{\"api_version\":1,\"exact_record_scoped_proof\":1,"
+		"\"foreign_verifier\":1,\"durable_conflict_intent\":1,"
+		"\"primary_switch_scoped_proof\":1,"
+		"\"recovery_demote_scoped_proof\":1,\"partwal_sql_storage_fence\":1,"
+		"\"prepare_capture_version\":2,"
+		"\"capture_hook_required\":true,\"replicate_hook_required_for_touched\":true,"
+		"\"prepare_hook_installed\":%s,\"capture_hook_installed\":%s,"
+		"\"replicate_hook_installed\":%s,\"storage_try_hook_installed\":%s,"
+		"\"storage_held_hook_installed\":%s}",
+		*prepare ? "true" : "false", *capture ? "true" : "false",
+		*replicate ? "true" : "false", *try_fence ? "true" : "false",
+		*held_fence ? "true" : "false");
+	PG_RETURN_JSONB_P(DatumGetJsonbP(DirectFunctionCall1(jsonb_in,
+													 CStringGetDatum(buf.data))));
+}
+
+static Datum
+pg_partdist_partwal_conflict_durable_intent_storage_impl(PG_FUNCTION_ARGS)
+{
+	Oid partition_id = PG_GETARG_OID(0);
+	PartWALConflictIntent intent;
+	Jsonb *status;
+	bool present;
+
+	if (!superuser())
+		ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+					 errmsg("partwal durable conflict status requires superuser")));
+	if (!OidIsValid(partition_id))
+		ereport(ERROR, (errmsg("partwal conflict: invalid partition")));
+	if (!PartWALConflictReplayTryShared(partition_id))
+		ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+						errmsg("partition %u replay is busy during conflict intent verification", partition_id),
+						errhint("Retry the same operation after replay or conflict recovery finishes.")));
+	PG_TRY();
+	{
+		present = PartWALConflictReadDurable(partition_id, &intent);
+		status = partwal_conflict_json(&intent, present);
+	}
+	PG_FINALLY();
+	{
+		PartWALConflictReplayUnlock(partition_id, false);
+	}
+	PG_END_TRY();
+	PG_RETURN_JSONB_P(status);
+}
+
+static Datum
+pg_partdist_partwal_conflict_truncate_status_storage_impl(PG_FUNCTION_ARGS)
 {
 	Oid partition_id = PG_GETARG_OID(0);
 	PartWALConflictIntent intent;
@@ -2141,8 +2815,8 @@ pg_partdist_partwal_conflict_truncate_status(PG_FUNCTION_ARGS)
 	PG_RETURN_JSONB_P(status);
 }
 
-Datum
-pg_partdist_partwal_stage_conflict_truncate(PG_FUNCTION_ARGS)
+static Datum
+pg_partdist_partwal_stage_conflict_truncate_storage_impl(PG_FUNCTION_ARGS)
 {
 	Oid partition_id = PG_GETARG_OID(0);
 	int64 group_id = PG_GETARG_INT64(1);
@@ -2156,14 +2830,17 @@ pg_partdist_partwal_stage_conflict_truncate(PG_FUNCTION_ARGS)
 	if (!superuser())
 		ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
 					 errmsg("partwal conflict mutation requires superuser")));
-	if (group_id <= 0 || conflict_index <= 0 || keep_plsn < 0 ||
+	if (!OidIsValid(partition_id) || group_id <= 0 || conflict_index <= 0 || keep_plsn < 0 ||
 		old_term <= 0 || replacement_term <= old_term)
 		ereport(ERROR, (errmsg("partwal conflict: invalid stage arguments")));
 	if (PartWALCtl == NULL || PartWALCtl->lock == NULL)
 		ereport(ERROR, (errmsg("partwal conflict: partition WAL lock unavailable")));
-	PartWALConflictReplayLock(partition_id, true);
+	partwal_require_replay_exclusive(partition_id);
 	PG_TRY();
 	{
+		partwal_require_conflict_permit(partition_id, (uint64) group_id,
+				(uint64) conflict_index, (uint64) keep_plsn, (uint64) old_term,
+				(uint64) replacement_term, 1, 0);
 		PartWALConflictCheckApplyBoundary(partition_id, (uint64) keep_plsn);
 		LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
 		PG_TRY();
@@ -2188,8 +2865,8 @@ pg_partdist_partwal_stage_conflict_truncate(PG_FUNCTION_ARGS)
 	PG_RETURN_JSONB_P(status);
 }
 
-Datum
-pg_partdist_partwal_resolve_conflict_truncate(PG_FUNCTION_ARGS)
+static Datum
+pg_partdist_partwal_resolve_conflict_truncate_storage_impl(PG_FUNCTION_ARGS)
 {
 	Oid partition_id = PG_GETARG_OID(0);
 	int64 group_id = PG_GETARG_INT64(1);
@@ -2200,6 +2877,7 @@ pg_partdist_partwal_resolve_conflict_truncate(PG_FUNCTION_ARGS)
 	int64 expected_final = PG_GETARG_INT64(6);
 	uint32 resolution;
 	PartWALConflictIntent intent;
+	PartWALConflictIntent existing;
 	Jsonb *status;
 
 	if (!superuser())
@@ -2211,14 +2889,21 @@ pg_partdist_partwal_resolve_conflict_truncate(PG_FUNCTION_ARGS)
 		resolution = PARTWAL_CONFLICT_COMMIT_NEW;
 	else
 		ereport(ERROR, (errmsg("partwal conflict: resolution must be restore_old or commit_new")));
-	if (group_id <= 0 || conflict_index <= 0 || old_term <= 0 ||
+	if (!OidIsValid(partition_id) || group_id <= 0 || conflict_index <= 0 || old_term <= 0 ||
 		replacement_term <= old_term || expected_final < 0)
 		ereport(ERROR, (errmsg("partwal conflict: invalid resolution arguments")));
 	if (PartWALCtl == NULL || PartWALCtl->lock == NULL)
 		ereport(ERROR, (errmsg("partwal conflict: partition WAL lock unavailable")));
-	PartWALConflictReplayLock(partition_id, true);
+	partwal_require_replay_exclusive(partition_id);
 	PG_TRY();
 	{
+		if (!PartWALConflictRead(partition_id, &existing))
+			ereport(ERROR, (errmsg("partwal conflict: no durable stage to authorize")));
+		partwal_require_conflict_permit(partition_id, (uint64) group_id,
+				(uint64) conflict_index, existing.keep_plsn, (uint64) old_term,
+				(uint64) replacement_term,
+				resolution == PARTWAL_CONFLICT_RESTORE_OLD ? 2 : 3,
+				(uint64) expected_final);
 		LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
 		PG_TRY();
 		{
@@ -2342,12 +3027,12 @@ AppendDtxRecord(Oid partition_id, int kind, int64 dtxid, int64 coord_gsid,
 	 * 调用点（PRE_PREPARE 的 PartDistDtxPrePrepareFinish、COMMIT PREPARED 的
 	 * 阶段 3、以及 SQL 入口）此时都不持有该锁，不会自锁。
 	 */
-	PartWALPrepareCaptureContext();
+	PartWALPrepareCaptureContext(partition_id);
 	if (PartWALCtl != NULL)
 		LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
 	PG_TRY();
 	{
-		InitPartitionWALDirectory(partition_id);
+		PartWALRequireExistingDirectory(partition_id);
 		writer = CreatePartitionWALWriter(partition_id, (RelFileNumber) partition_id);
 		if (writer == NULL)
 			ereport(ERROR,
@@ -2391,8 +3076,63 @@ AppendDtxRecord(Oid partition_id, int kind, int64 dtxid, int64 coord_gsid,
 
 PG_FUNCTION_INFO_V1(pg_partdist_partwal_append_dtx_record);
 
-Datum
-pg_partdist_partwal_append_dtx_record(PG_FUNCTION_ARGS)
+/* Called only from an exact backend-scoped Raft operation. The callback must
+ * remain installed and validate the complete bytes for the entire append;
+ * SQL privileges or knowledge of the wire format are not authorization. */
+static Datum
+pg_partdist_partwal_append_dtx_driver_storage_impl(PG_FUNCTION_ARGS)
+{
+    Oid partition_id = PG_GETARG_OID(0);
+    bytea *payload = PG_GETARG_BYTEA_PP(1);
+    const unsigned char *data = (const unsigned char *) VARDATA_ANY(payload);
+    Size len = VARSIZE_ANY_EXHDR(payload);
+    DtxDriverWireInfo *info = palloc0(sizeof(*info));
+    typedef bool (*DriverWriteProof)(Oid, uint8, const unsigned char *, size_t);
+    void **slot = find_rendezvous_variable("partdist_dtx_driver_write_scope_v1");
+    DriverWriteProof proof = (DriverWriteProof) *slot;
+    PartitionWALWriter *writer;
+    uint64 assigned;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                        errmsg("DTX driver append requires a Raft-controlled operation")));
+    DtxDriverWireValidate(data, len, info);
+    if (!OidIsValid(partition_id) || !proof || !proof(partition_id, info->kind, data, len))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("DTX driver append lacks an exact active Raft authorization")));
+    PartWALPrepareCaptureContext(partition_id);
+    if (PartWALCtl == NULL)
+        ereport(ERROR, (errmsg("ParWAL shared state is unavailable")));
+    LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+    PG_TRY();
+    {
+        /* Recheck the scoped bytes after capture preparation and before any
+         * physical append. The provider also verifies group and capability. */
+        if (*slot != (void *) proof || !proof(partition_id, info->kind, data, len))
+            ereport(ERROR, (errmsg("DTX driver authorization changed before append")));
+        PartWALRequireExistingDirectory(partition_id);
+        writer = CreatePartitionWALWriter(partition_id, (RelFileNumber) partition_id);
+        if (!writer)
+            ereport(ERROR, (errmsg("cannot create DTX driver ParWAL writer")));
+        AppendPartWALRecord(writer, InvalidXLogRecPtr, (uint8) RM_XACT_ID,
+                            info->kind, (const char *) data, (uint32) len,
+                            InvalidGlobalXid, PARTWAL_FLAG_DTX);
+        FlushPartitionWALWriter(writer, true);
+        assigned = writer->last_partition_lsn;
+        DestroyPartitionWALWriter(writer);
+    }
+    PG_FINALLY();
+    {
+        LWLockRelease(PartWALCtl->lock);
+    }
+    PG_END_TRY();
+    PG_RETURN_INT64((int64) assigned);
+}
+
+PG_FUNCTION_INFO_V1(pg_partdist_partwal_append_dtx_driver);
+
+static Datum
+pg_partdist_partwal_append_dtx_record_storage_impl(PG_FUNCTION_ARGS)
 {
 	Oid					partition_id = PG_GETARG_OID(0);
 	int32				kind = PG_GETARG_INT32(1);
@@ -2503,6 +3243,20 @@ partwal_read_dtx_record_internal(FunctionCallInfo fcinfo, bool required)
 			pfree(data);
 		PG_RETURN_NULL();
 	}
+	if (rec.flags != PARTWAL_FLAG_DTX)
+		ereport(ERROR,
+				(errcode(ERRCODE_DATA_CORRUPTED),
+				 errmsg("invalid DTX record flags %u at partition %u position %lld",
+						(unsigned) rec.flags, partition_id, (long long) partition_lsn)));
+	/* A future or corrupt kind must never be interpreted as the legacy
+	 * payload just because its length happens to fit. New driver records
+	 * require their own exact committed-descriptor verification and decoder. */
+	if (!DtxRecordKindIsValid((int) rec.info))
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("unknown DTX record kind %u at partition %u position %lld",
+						(unsigned) rec.info, partition_id, (long long) partition_lsn),
+				 errhint("Use a version that can verify and replay this exact record; preserve the log.")));
 
 	if (data == NULL || rec.data_len < sizeof(DtxRecordPayload))
 		ereport(ERROR,
@@ -2541,15 +3295,15 @@ partwal_read_dtx_record_internal(FunctionCallInfo fcinfo, bool required)
 /* Exploratory readers may ask beyond the tail. Recovery must distinguish a
  * non-DTX record from a missing record inside its committed physical bound. */
 PG_FUNCTION_INFO_V1(pg_partdist_partwal_read_dtx_record);
-Datum
-pg_partdist_partwal_read_dtx_record(PG_FUNCTION_ARGS)
+static Datum
+pg_partdist_partwal_read_dtx_record_storage_impl(PG_FUNCTION_ARGS)
 {
     return partwal_read_dtx_record_internal(fcinfo, false);
 }
 
 PG_FUNCTION_INFO_V1(pg_partdist_partwal_read_dtx_record_required);
-Datum
-pg_partdist_partwal_read_dtx_record_required(PG_FUNCTION_ARGS)
+static Datum
+pg_partdist_partwal_read_dtx_record_required_storage_impl(PG_FUNCTION_ARGS)
 {
     return partwal_read_dtx_record_internal(fcinfo, true);
 }
@@ -2688,8 +3442,8 @@ pg_partdist_readonly_marker_matches(PG_FUNCTION_ARGS)
 }
 
 PG_FUNCTION_INFO_V1(pg_partdist_confirm_existing_parwal);
-Datum
-pg_partdist_confirm_existing_parwal(PG_FUNCTION_ARGS)
+static Datum
+pg_partdist_confirm_existing_parwal_storage_impl(PG_FUNCTION_ARGS)
 {
     Oid shard=PG_GETARG_OID(0);
     if (!superuser()) elog(ERROR,"ParWAL recovery requires superuser");
@@ -2699,8 +3453,8 @@ pg_partdist_confirm_existing_parwal(PG_FUNCTION_ARGS)
 }
 
 PG_FUNCTION_INFO_V1(pg_partdist_append_readonly_terminal);
-Datum
-pg_partdist_append_readonly_terminal(PG_FUNCTION_ARGS)
+static Datum
+pg_partdist_append_readonly_terminal_storage_impl(PG_FUNCTION_ARGS)
 {
     Oid shard=PG_GETARG_OID(0);
     uint64 origin=(uint64)PG_GETARG_INT64(1);
@@ -2740,8 +3494,8 @@ pg_partdist_marker_branch_matches(PG_FUNCTION_ARGS)
 }
 
 PG_FUNCTION_INFO_V1(pg_partdist_terminal_marker_replayed);
-Datum
-pg_partdist_terminal_marker_replayed(PG_FUNCTION_ARGS)
+static Datum
+pg_partdist_terminal_marker_replayed_storage_impl(PG_FUNCTION_ARGS)
 {
     bytea *data = PG_GETARG_BYTEA_PP(2);
     if (!superuser())
@@ -2753,8 +3507,8 @@ pg_partdist_terminal_marker_replayed(PG_FUNCTION_ARGS)
 }
 
 PG_FUNCTION_INFO_V1(pg_partdist_shard_clog_recovery_identity);
-Datum
-pg_partdist_shard_clog_recovery_identity(PG_FUNCTION_ARGS)
+static Datum
+pg_partdist_shard_clog_recovery_identity_storage_impl(PG_FUNCTION_ARGS)
 {
     ShardClogSlot slot;
     char *json;
@@ -2766,4 +3520,185 @@ pg_partdist_shard_clog_recovery_identity(PG_FUNCTION_ARGS)
         (unsigned long long)slot.global_xid,(unsigned long long)slot.start_ts,
         (unsigned long long)slot.commit_ts,slot.status);
     PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in,CStringGetDatum(json)));
+}
+
+/* Hold a transaction-scoped creation fence across all SQL calls made by a
+ * Raft operation. This is conditional to avoid waiting under a group lock;
+ * failure must unwind the caller's transition and retry the same request. */
+static Datum
+partwal_storage_transaction_call(FunctionCallInfo fcinfo, PGFunction operation)
+{
+    Oid shard = PG_GETARG_OID(0);
+    Datum result;
+    TimestampTz reload_time = PgReloadTime;
+    if (!enableFsync || ConfigReloadPending)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("ParWAL operation requires fsync=on and no pending configuration reload")));
+    ShardDurablePinTransaction();
+    if (!ShardStorageTryTransactionWriteLock(shard))
+        ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                        errmsg("shard %u storage is reserved by an in-flight creation", shard),
+                        errhint("Release the Raft transition and retry the same request.")));
+    result = operation(fcinfo);
+    if (!enableFsync || ConfigReloadPending || PgReloadTime != reload_time)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("configuration changed or is pending during a ParWAL operation"),
+                        errhint("Retry the original request after configuration reload completes.")));
+    return result;
+}
+
+Datum
+pg_partdist_shard_storage_fence(PG_FUNCTION_ARGS)
+{
+    Oid shard = PG_GETARG_OID(0);
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                        errmsg("shard storage fence requires superuser")));
+    if (!enableFsync || ConfigReloadPending)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("shard storage fence requires fsync=on and no pending configuration reload")));
+    ShardDurablePinTransaction();
+    if (!ShardStorageTryTransactionWriteLock(shard))
+        ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                        errmsg("shard %u storage is reserved by an in-flight creation", shard),
+                        errhint("Release the Raft transition and retry the same request.")));
+    PG_RETURN_BOOL(true);
+}
+
+Datum
+pg_partdist_partwal_verify_and_sync_record(PG_FUNCTION_ARGS)
+{
+    return partwal_storage_transaction_call(fcinfo, pg_partdist_partwal_verify_and_sync_record_storage_impl);
+}
+
+Datum
+pg_partdist_partwal_verify_foreign_and_sync_record(PG_FUNCTION_ARGS)
+{
+    return partwal_storage_transaction_call(fcinfo, pg_partdist_partwal_verify_foreign_and_sync_record_storage_impl);
+}
+
+Datum
+pg_partdist_partwal_follower_append(PG_FUNCTION_ARGS)
+{
+    return partwal_storage_transaction_call(fcinfo, pg_partdist_partwal_follower_append_storage_impl);
+}
+
+Datum
+pg_partdist_partwal_follower_append_fresh(PG_FUNCTION_ARGS)
+{
+    return partwal_storage_transaction_call(fcinfo, pg_partdist_partwal_follower_append_fresh_storage_impl);
+}
+
+Datum
+pg_partdist_partwal_verify_prefix_inventory(PG_FUNCTION_ARGS)
+{
+    return partwal_storage_transaction_call(fcinfo, pg_partdist_partwal_verify_prefix_inventory_storage_impl);
+}
+
+Datum
+pg_partdist_partwal_recovery_demote(PG_FUNCTION_ARGS)
+{
+    return partwal_storage_transaction_call(fcinfo, pg_partdist_partwal_recovery_demote_storage_impl);
+}
+
+Datum
+pg_partdist_partwal_conflict_durable_intent(PG_FUNCTION_ARGS)
+{
+    return partwal_storage_transaction_call(fcinfo, pg_partdist_partwal_conflict_durable_intent_storage_impl);
+}
+
+Datum
+pg_partdist_partwal_conflict_truncate_status(PG_FUNCTION_ARGS)
+{
+    return partwal_storage_transaction_call(fcinfo, pg_partdist_partwal_conflict_truncate_status_storage_impl);
+}
+
+Datum
+pg_partdist_partwal_stage_conflict_truncate(PG_FUNCTION_ARGS)
+{
+    return partwal_storage_transaction_call(fcinfo, pg_partdist_partwal_stage_conflict_truncate_storage_impl);
+}
+
+Datum
+pg_partdist_partwal_resolve_conflict_truncate(PG_FUNCTION_ARGS)
+{
+    return partwal_storage_transaction_call(fcinfo, pg_partdist_partwal_resolve_conflict_truncate_storage_impl);
+}
+
+Datum
+pg_partdist_partwal_verify_and_sync_batch(PG_FUNCTION_ARGS)
+{
+    return partwal_storage_transaction_call(fcinfo, pg_partdist_partwal_verify_and_sync_batch_storage_impl);
+}
+
+Datum
+pg_partdist_partwal_read_record(PG_FUNCTION_ARGS)
+{
+    return partwal_storage_transaction_call(fcinfo, pg_partdist_partwal_read_record_storage_impl);
+}
+
+Datum
+pg_partdist_partwal_foreign_marker_state(PG_FUNCTION_ARGS)
+{
+    return partwal_storage_transaction_call(fcinfo, pg_partdist_partwal_foreign_marker_state_storage_impl);
+}
+
+Datum
+pg_partdist_partwal_append_dtx_record(PG_FUNCTION_ARGS)
+{
+    return partwal_storage_transaction_call(fcinfo, pg_partdist_partwal_append_dtx_record_storage_impl);
+}
+
+Datum
+pg_partdist_partwal_append_dtx_driver(PG_FUNCTION_ARGS)
+{
+    return partwal_storage_transaction_call(fcinfo, pg_partdist_partwal_append_dtx_driver_storage_impl);
+}
+
+Datum
+pg_partdist_partwal_read_dtx_record(PG_FUNCTION_ARGS)
+{
+    return partwal_storage_transaction_call(fcinfo, pg_partdist_partwal_read_dtx_record_storage_impl);
+}
+
+Datum
+pg_partdist_partwal_read_dtx_record_required(PG_FUNCTION_ARGS)
+{
+    return partwal_storage_transaction_call(fcinfo, pg_partdist_partwal_read_dtx_record_required_storage_impl);
+}
+
+Datum
+pg_partdist_partwal_prepare_sxid(PG_FUNCTION_ARGS)
+{
+    return partwal_storage_transaction_call(fcinfo, pg_partdist_partwal_prepare_sxid_storage_impl);
+}
+
+Datum
+pg_partdist_shard_verdict_apply(PG_FUNCTION_ARGS)
+{
+    return partwal_storage_transaction_call(fcinfo, pg_partdist_shard_verdict_apply_storage_impl);
+}
+
+Datum
+pg_partdist_confirm_existing_parwal(PG_FUNCTION_ARGS)
+{
+    return partwal_storage_transaction_call(fcinfo, pg_partdist_confirm_existing_parwal_storage_impl);
+}
+
+Datum
+pg_partdist_append_readonly_terminal(PG_FUNCTION_ARGS)
+{
+    return partwal_storage_transaction_call(fcinfo, pg_partdist_append_readonly_terminal_storage_impl);
+}
+
+Datum
+pg_partdist_terminal_marker_replayed(PG_FUNCTION_ARGS)
+{
+    return partwal_storage_transaction_call(fcinfo, pg_partdist_terminal_marker_replayed_storage_impl);
+}
+
+Datum
+pg_partdist_shard_clog_recovery_identity(PG_FUNCTION_ARGS)
+{
+    return partwal_storage_transaction_call(fcinfo, pg_partdist_shard_clog_recovery_identity_storage_impl);
 }

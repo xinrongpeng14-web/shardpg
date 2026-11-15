@@ -1,0 +1,108 @@
+{
+  "scope": "Observe node51 address projection on node65 without management requests.\n\nOnly fixed plain SELECTs on SQL tables are run in read-only transactions. SQL\nraft_log is a projection, not authoritative RDL. This script also records a\nbounded, preselected log excerpt and references earlier retirement evidence.\n",
+  "started": 1794243449.548566,
+  "nodes": {
+    "1": {
+      "node_map_51": [],
+      "citus_port_18751": [],
+      "sql_raft_log_status_projection": [
+        [
+          919,
+          392,
+          "OP_NODE_STATUS",
+          true,
+          "51",
+          null,
+          null,
+          "active"
+        ],
+        [
+          918,
+          392,
+          "OP_NODE_STATUS",
+          true,
+          "51",
+          null,
+          null,
+          "active"
+        ],
+        [
+          917,
+          392,
+          "OP_NODE_STATUS",
+          true,
+          "51",
+          null,
+          null,
+          "active"
+        ],
+        [
+          916,
+          392,
+          "OP_NODE_STATUS",
+          true,
+          "51",
+          null,
+          null,
+          "active"
+        ],
+        [
+          915,
+          392,
+          "OP_NODE_STATUS",
+          true,
+          "51",
+          null,
+          null,
+          "active"
+        ]
+      ]
+    },
+    "65": {
+      "node_map_51": [
+        [
+          51,
+          "node51",
+          5432,
+          "active",
+          null
+        ]
+      ],
+      "citus_port_18751": [],
+      "sql_raft_log_status_projection": []
+    }
+  },
+  "previous_retired_identity": {
+    "port": 18751,
+    "state": "retired",
+    "node_id": 51,
+    "hostname": "127.0.0.1",
+    "last_term": 392,
+    "last_index": 914,
+    "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "system_identifier": "7703775174982876909",
+    "ledger_commit_index": 914
+  },
+  "previous_completed_removal": {
+    "port": 18751,
+    "state": "complete",
+    "node_id": 51,
+    "hostname": "127.0.0.1",
+    "request_id": "b2a9906a-9f31-4cef-b996-c4b18eea3987",
+    "operation_key": "remove:1dd4d518-2667-43e5-848c-a9fed74262ae:51:39aae49a-dd9e-481b-8102-b5184bac7823",
+    "completed_retry": true,
+    "history_retained": true,
+    "target_probe_required": false,
+    "retired_endpoint_sealed": true
+  },
+  "target_log_excerpt": [
+    "2026-11-09 16:51:27.000 UTC [3200811] ERROR:  node 51 address projection conflicts with its committed identity",
+    "2026-11-09 16:51:27.000 UTC [3200811] HINT:  Retain the mapping and identity history; do not overwrite an endpoint belonging to a different node.",
+    "2026-11-09 16:51:27.000 UTC [3200811] CONTEXT:  PL/pgSQL function reconcile_node_address_inventory() line 17 at RAISE",
+    "\tSQL statement \"SELECT partdist.reconcile_node_address_inventory()\"",
+    "2026-11-09 16:51:27.000 UTC [3200811] STATEMENT:  SELECT partdist.pg_raft_apply_committed()"
+  ],
+  "complete": true,
+  "finished": 1794243454.0240953
+}

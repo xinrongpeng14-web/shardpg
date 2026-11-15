@@ -1,0 +1,12 @@
+{
+  "scope": "Run the corrected control-RDL historical identity component test.\n\nUses only the designated disposable container and temporary directories inside\nits fixture. This is not an integration test of PostgreSQL apply or admission.\n",
+  "started": 1794578358.2595623,
+  "passed": true,
+  "sha256": {
+    "test/test_node_status_history.py": "d23868adb8f793e0d87e56117d5e563b6bdc36337eff57ea810146e5bd2ad3e2",
+    "src/raft_node_identity_rdl.c": "8374da89ed9a090fe81b0a60f57a814b9c72b4bdb68b0cb78ebcef3ea073e9c0",
+    "include/raft_node_identity_rdl.h": "39b5d53622dfb3cc117f79482ec66dd2bbd0652130b262468c93255d07ada8d3"
+  },
+  "returncode": 0,
+  "finished": 1794578402.8059483
+}

@@ -1,0 +1,17 @@
+{
+  "scope": "Archive the entire node65 r520 evidence directory, redacting credentials.\n\nDoes not open a password file or contact any database; source files stay intact.\nThe manifest records hashes both before redaction and for exported bytes.\n",
+  "files": {
+    "result.json": {
+      "source_sha256": "3928d4671d445d357799d5f847e9522869799747081cc9e4b3e5cdf334624d4c",
+      "export_sha256": "5c1ee658f5c5a2b34b736bd10f3d6c8ace7cc5d86a56de18739ae87c6475d027",
+      "export_bytes": 48747,
+      "redactions": 0
+    },
+    "add-resume.log": {
+      "source_sha256": "8ed463b9c26c6ec71f1e9ba40fd532e2659bebaa886f779df1a2b6a6f8184f40",
+      "export_sha256": "8ed463b9c26c6ec71f1e9ba40fd532e2659bebaa886f779df1a2b6a6f8184f40",
+      "export_bytes": 2637,
+      "redactions": 0
+    }
+  }
+}

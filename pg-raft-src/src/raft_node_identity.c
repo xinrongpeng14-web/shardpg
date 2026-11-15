@@ -33,6 +33,18 @@ int rni_hostname_valid(const char *hostname) {
     }
     return i<=RNI_HOST_MAX;
 }
+int rni_auth_principal_valid(const char *principal) {
+    size_t i,n;
+    if(!principal || !principal[0] || !strcmp(principal,"postgres"))return 0;
+    for(n=0;n<=RNI_AUTH_PRINCIPAL_MAX && principal[n];n++){}
+    if(!n || n>RNI_AUTH_PRINCIPAL_MAX)return 0;
+    for(i=0;i<n;i++) {
+        unsigned char c=(unsigned char)principal[i];
+        if(!((c>='a'&&c<='z') || (c>='A'&&c<='Z') ||
+             (c>='0'&&c<='9') || c=='_' || c=='-' || c=='.'))return 0;
+    }
+    return 1;
+}
 static int identity_valid(const RniNodeIdentity *id) {
     return id && id->node_id && id->node_id<UINT16_MAX && id->system_identifier && nonzero(id->incarnation);
 }
@@ -211,6 +223,7 @@ static int ledger_valid(const RniNodeLedger *l) {
     uint32_t i,j;
     if(!l || !nonzero(l->cluster_uuid) || l->node_count>RNI_MAX_NODES ||
        l->event_count>RNI_MAX_EVENTS || l->identity_count>RNI_MAX_EVENTS+RNI_MAX_NODES ||
+       l->principal_count>RNI_MAX_EVENTS ||
        l->applied_index>INT64_MAX || l->last_term>INT64_MAX ||
        ((!l->applied_index)!=(!l->last_term)))return 0;
     for(i=0;i<l->node_count;i++) {
@@ -218,7 +231,29 @@ static int ledger_valid(const RniNodeLedger *l) {
         if(!identity_valid(&n->identity) || n->state<RNI_STAGING || n->state>RNI_RETIRED ||
            n->last_index>l->applied_index || n->last_term>l->last_term ||
            ((!n->last_index)!=(!n->last_term)) ||
-           (n->port ? (n->port>65535 || !rni_hostname_valid(n->hostname)) : n->hostname[0]!=0))return 0;
+           (n->port ? (n->port>65535 || !rni_hostname_valid(n->hostname)) : n->hostname[0]!=0) ||
+           (n->active_principal[0] ? (!rni_auth_principal_valid(n->active_principal) ||
+              !n->auth_activate_index || n->auth_activate_index>l->applied_index) : n->auth_activate_index!=0) ||
+           (n->staged_principal[0] ? (!rni_auth_principal_valid(n->staged_principal) ||
+              !nonzero(n->auth_stage_request) || !n->auth_stage_index ||
+              n->auth_stage_index>l->applied_index) :
+              (nonzero(n->auth_stage_request) || n->auth_stage_index!=0)) ||
+           n->rli_anchor_present>1 ||
+           (n->rli_anchor_present ? (!n->rli_anchor_index || !n->rli_anchor_term ||
+             n->rli_anchor_index>l->applied_index || n->rli_anchor_term>l->last_term) :
+             (n->rli_anchor_sequence || n->rli_anchor_index || n->rli_anchor_term)) ||
+           (n->database_oid ? (!nonzero(n->database_uuid) || !n->database_name_len ||
+              n->database_name_len>sizeof(n->database_name) || !n->database_bind_index ||
+              !n->database_bind_term || n->database_bind_index>l->applied_index ||
+              n->database_bind_term>l->last_term) :
+             (nonzero(n->database_uuid) || n->database_name_len ||
+              n->database_bind_index || n->database_bind_term)) ||
+           n->database_feature_state>2 ||
+           (n->database_feature_state ? (!n->database_disabled_index || !n->database_disabled_term ||
+              n->database_disabled_index>l->applied_index || n->database_disabled_term>l->last_term) :
+             (n->database_disabled_index || n->database_disabled_term)) ||
+           ((n->database_feature_state==2) != (n->database_oid!=0)) ||
+           (n->state!=RNI_ACTIVE && (n->active_principal[0] || n->staged_principal[0])))return 0;
         for(j=0;j<i;j++)if(l->nodes[j].identity.node_id==n->identity.node_id ||
             (n->port && n->port==l->nodes[j].port && !strcmp(n->hostname,l->nodes[j].hostname)))return 0;
     }
@@ -241,7 +276,7 @@ int rni_ledger_apply(RniNodeLedger *ledger,const RniNodeEvent *event,uint64_t co
         if(!memcmp(ledger->seen_requests[i],event->request_id,16))goto bad;
     for(i=0;i<ledger->node_count;i++) {
         if(ledger->nodes[i].identity.node_id==event->identity.node_id)slot=i;
-        if(ledger->nodes[i].state==RNI_RETIRED)retired=i;
+        if(ledger->nodes[i].state==RNI_RETIRED && !ledger->nodes[i].database_feature_state)retired=i;
     }
     if(event->kind==RNI_STAGE) {
         if(slot!=UINT32_MAX && ledger->nodes[slot].state!=RNI_RETIRED)goto bad;
@@ -273,17 +308,34 @@ int rni_ledger_apply(RniNodeLedger *ledger,const RniNodeEvent *event,uint64_t co
                    !strcmp(ledger->nodes[i].hostname,event->hostname))goto bad;
         }
     }
+    /* A bound database cannot silently disappear when a retired node slot or
+     * node ID is recycled. Explicit database retirement is not yet available. */
+    if(event->kind==RNI_STAGE && slot<ledger->node_count && ledger->nodes[slot].database_feature_state)goto bad;
     /* All checks precede publication; no failure is possible below. */
     if(event->kind==RNI_STAGE) {
         if(slot==ledger->node_count)ledger->node_count++;
         ledger->seen_identities[ledger->identity_count++]=event->identity;
     }
     entry=&ledger->nodes[slot];entry->identity=event->identity;
-    if(event->kind==RNI_STAGE) {entry->port=0;memset(entry->hostname,0,sizeof entry->hostname);}
+    if(event->kind==RNI_STAGE) {
+        entry->port=0;memset(entry->hostname,0,sizeof entry->hostname);
+        memset(entry->active_principal,0,sizeof entry->active_principal);
+        memset(entry->staged_principal,0,sizeof entry->staged_principal);
+        memset(entry->auth_stage_request,0,sizeof entry->auth_stage_request);
+        entry->auth_stage_index=0;entry->auth_activate_index=0;
+        entry->rli_anchor_sequence=0;entry->rli_anchor_index=0;entry->rli_anchor_term=0;
+        entry->rli_anchor_present=0;memset(entry->rli_anchor_sha256,0,sizeof entry->rli_anchor_sha256);
+    }
     if(event->kind==RNI_ADDRESS) {
         strcpy(entry->hostname,event->hostname);entry->port=event->port;
     } else
         entry->state=event->kind==RNI_STAGE?RNI_STAGING:(event->kind==RNI_ACTIVATE?RNI_ACTIVE:RNI_RETIRED);
+    if(event->kind==RNI_RETIRE) {
+        memset(entry->active_principal,0,sizeof entry->active_principal);
+        memset(entry->staged_principal,0,sizeof entry->staged_principal);
+        memset(entry->auth_stage_request,0,sizeof entry->auth_stage_request);
+        entry->auth_stage_index=0;entry->auth_activate_index=0;
+    }
     entry->last_index=event->log_index;entry->last_term=event->log_term;
     memcpy(ledger->seen_requests[ledger->event_count++],event->request_id,16);
     ledger->applied_index=event->log_index;ledger->last_term=event->log_term;
@@ -311,6 +363,77 @@ int rni_ledger_lookup(const RniNodeLedger *ledger,uint32_t node,RniNodeIdentity 
 int rni_ledger_active(const RniNodeLedger *ledger,const RniNodeIdentity *identity) {
     int state=rni_ledger_state(ledger,identity);
     return state<0 ? -1 : state==RNI_ACTIVE;
+}
+
+int rni_ledger_apply_auth(RniNodeLedger *ledger,const RniAuthEvent *input,uint64_t committed) {
+    RniAuthEvent copy;const RniAuthEvent *event;RniNodeLedgerEntry *entry=NULL;uint32_t i;
+    if(!input){errno=EINVAL;return -1;}
+    copy=*input;event=&copy;
+    if(!ledger_valid(ledger) || !identity_valid(&event->identity) ||
+       !rni_auth_principal_valid(event->principal) || !nonzero(event->request_id) ||
+       memcmp(ledger->cluster_uuid,event->cluster_uuid,16) ||
+       !event->log_index || event->log_index<=ledger->applied_index ||
+       event->log_index>committed || committed>INT64_MAX || !event->log_term ||
+       event->log_term<ledger->last_term || event->log_term>INT64_MAX ||
+       ledger->event_count>=RNI_MAX_EVENTS ||
+       event->kind<RNI_AUTH_STAGE || event->kind>RNI_AUTH_REVOKE)goto bad;
+    for(i=0;i<ledger->event_count;i++)
+        if(!memcmp(ledger->seen_requests[i],event->request_id,16))goto bad;
+    for(i=0;i<ledger->node_count;i++)
+        if(ledger->nodes[i].identity.node_id==event->identity.node_id) {
+            entry=&ledger->nodes[i];break;
+        }
+    if(!entry || entry->state!=RNI_ACTIVE || !identity_equal(&entry->identity,&event->identity))goto bad;
+    if(event->kind==RNI_AUTH_STAGE) {
+        if(nonzero(event->stage_request_id) || entry->staged_principal[0] ||
+           ledger->principal_count>=RNI_MAX_EVENTS)goto bad;
+        for(i=0;i<ledger->principal_count;i++)
+            if(!strcmp(ledger->seen_principals[i],event->principal))goto bad;
+    } else if(event->kind==RNI_AUTH_REVOKE) {
+        if(nonzero(event->stage_request_id) ||
+           strcmp(event->principal,entry->active_principal))goto bad;
+    } else if(!nonzero(event->stage_request_id) ||
+              memcmp(event->stage_request_id,entry->auth_stage_request,16) ||
+              strcmp(event->principal,entry->staged_principal))goto bad;
+
+    /* Staging alone never authorizes the proposed credential. Activation
+     * requires a separately authenticated exact-stage probe at the proposer. */
+    if(event->kind==RNI_AUTH_STAGE) {
+        strcpy(entry->staged_principal,event->principal);
+        memcpy(entry->auth_stage_request,event->request_id,16);
+        entry->auth_stage_index=event->log_index;
+        strcpy(ledger->seen_principals[ledger->principal_count++],event->principal);
+    } else if(event->kind==RNI_AUTH_REVOKE) {
+        memset(entry->active_principal,0,sizeof entry->active_principal);
+        entry->auth_activate_index=0;
+    } else {
+        if(event->kind==RNI_AUTH_ACTIVATE) {
+            strcpy(entry->active_principal,event->principal);
+            entry->auth_activate_index=event->log_index;
+        }
+        memset(entry->staged_principal,0,sizeof entry->staged_principal);
+        memset(entry->auth_stage_request,0,sizeof entry->auth_stage_request);
+        entry->auth_stage_index=0;
+    }
+    memcpy(ledger->seen_requests[ledger->event_count++],event->request_id,16);
+    ledger->applied_index=event->log_index;ledger->last_term=event->log_term;
+    return 0;
+bad:errno=EINVAL;return -1;
+}
+
+int rni_ledger_auth_principal(const RniNodeLedger *ledger,const RniNodeIdentity *identity,
+                              char *out,size_t cap) {
+    uint32_t i;size_t n;
+    if(!ledger_valid(ledger) || !identity_valid(identity) || !out || !cap){errno=EINVAL;return -1;}
+    out[0]=0;
+    for(i=0;i<ledger->node_count;i++)if(ledger->nodes[i].identity.node_id==identity->node_id) {
+        if(!identity_equal(&ledger->nodes[i].identity,identity)){errno=EILSEQ;return -1;}
+        if(ledger->nodes[i].state!=RNI_ACTIVE || !ledger->nodes[i].active_principal[0])return 0;
+        n=strlen(ledger->nodes[i].active_principal);
+        if(n>=cap){errno=ENOSPC;return -1;}
+        memcpy(out,ledger->nodes[i].active_principal,n+1);return 1;
+    }
+    return 0;
 }
 
 static void uuid_text(const unsigned char u[16],char out[37]) {
@@ -398,6 +521,293 @@ int rni_event_decode(const char *payload,uint64_t index,uint64_t term,RniNodeEve
     *out=event;return 0;
 bad:errno=EILSEQ;return -1;
 }
+
+int rni_auth_event_encode(const RniAuthEvent *event,char *out,size_t cap) {
+    char cluster[37],incarnation[37],request[37],stage[37];const char *kind;int n;
+    if(!event || !out || !cap || !nonzero(event->cluster_uuid) ||
+       !identity_valid(&event->identity) || !nonzero(event->request_id) ||
+       !event->log_index || event->log_index>INT64_MAX ||
+       !event->log_term || event->log_term>INT64_MAX ||
+       event->kind<RNI_AUTH_STAGE || event->kind>RNI_AUTH_REVOKE ||
+       !rni_auth_principal_valid(event->principal) ||
+       ((event->kind==RNI_AUTH_STAGE || event->kind==RNI_AUTH_REVOKE) ?
+        nonzero(event->stage_request_id) : !nonzero(event->stage_request_id)))
+    {errno=EINVAL;return -1;}
+    kind=event->kind==RNI_AUTH_STAGE?"stage":(event->kind==RNI_AUTH_ACTIVATE?"activate":
+         (event->kind==RNI_AUTH_CANCEL?"cancel":"revoke"));
+    uuid_text(event->cluster_uuid,cluster);uuid_text(event->identity.incarnation,incarnation);
+    uuid_text(event->request_id,request);
+    n=snprintf(out,cap,"{\"kind\":\"%s\",\"cluster_uuid\":\"%s\",\"node_id\":%u,"
+                        "\"system_identifier\":\"%llu\",\"incarnation\":\"%s\",\"request_id\":\"%s\",\"method\":\"scram-sha-256\",\"principal\":\"%s\"}",
+               kind,cluster,event->identity.node_id,(unsigned long long)event->identity.system_identifier,
+               incarnation,request,event->principal);
+    if(n<0 || (size_t)n>=cap || (size_t)n>=RNI_EVENT_MAX_BYTES){errno=EMSGSIZE;return -1;}
+    if(event->kind==RNI_AUTH_ACTIVATE || event->kind==RNI_AUTH_CANCEL) {
+        int extra;
+        uuid_text(event->stage_request_id,stage);
+        extra=snprintf(out+n-1,cap-(size_t)n+1,",\"stage_request_id\":\"%s\"}",stage);
+        if(extra<0 || (size_t)extra>=cap-(size_t)n+1 || (size_t)(n-1+extra)>=RNI_EVENT_MAX_BYTES)
+        {errno=EMSGSIZE;return -1;}
+    }
+    return 0;
+}
+
+int rni_auth_event_decode(const char *payload,uint64_t index,uint64_t term,RniAuthEvent *out) {
+    RniAuthEvent event;char canonical[RNI_EVENT_MAX_BYTES];const char *p;size_t n,len=0;uint64_t node,sid;
+    if(!payload || !out || !index || index>INT64_MAX || !term || term>INT64_MAX)goto bad;
+    for(n=0;n<RNI_EVENT_MAX_BYTES && payload[n];n++){}
+    if(n==RNI_EVENT_MAX_BYTES)goto bad;
+    memset(&event,0,sizeof event);p=payload;
+    if(expect_text(&p,"{\"kind\":\"")<0)goto bad;
+    if(!strncmp(p,"stage\"",6)){event.kind=RNI_AUTH_STAGE;p+=6;}
+    else if(!strncmp(p,"activate\"",9)){event.kind=RNI_AUTH_ACTIVATE;p+=9;}
+    else if(!strncmp(p,"cancel\"",7)){event.kind=RNI_AUTH_CANCEL;p+=7;}
+    else if(!strncmp(p,"revoke\"",7)){event.kind=RNI_AUTH_REVOKE;p+=7;}
+    else goto bad;
+    if(expect_text(&p,",\"cluster_uuid\":\"")<0 || parse_uuid(&p,event.cluster_uuid)<0 ||
+       expect_text(&p,"\",\"node_id\":")<0 || parse_u64(&p,&node)<0 || !node || node>=UINT16_MAX ||
+       expect_text(&p,",\"system_identifier\":\"")<0 || parse_u64(&p,&sid)<0 || !sid ||
+       expect_text(&p,"\",\"incarnation\":\"")<0 || parse_uuid(&p,event.identity.incarnation)<0 ||
+       expect_text(&p,"\",\"request_id\":\"")<0 || parse_uuid(&p,event.request_id)<0 ||
+       expect_text(&p,"\",\"method\":\"scram-sha-256\",\"principal\":\"")<0)goto bad;
+    while(*p && *p!='\"' && len<=RNI_AUTH_PRINCIPAL_MAX)event.principal[len++]=*p++;
+    if(len>RNI_AUTH_PRINCIPAL_MAX || !rni_auth_principal_valid(event.principal) || expect_text(&p,"\"")<0)goto bad;
+    if(event.kind==RNI_AUTH_ACTIVATE || event.kind==RNI_AUTH_CANCEL) {
+        if(expect_text(&p,",\"stage_request_id\":\"")<0 ||
+           parse_uuid(&p,event.stage_request_id)<0 || expect_text(&p,"\"")<0)goto bad;
+    }
+    if(expect_text(&p,"}")<0 || *p)goto bad;
+    event.identity.node_id=(uint32_t)node;event.identity.system_identifier=sid;
+    event.log_index=index;event.log_term=term;
+    if(rni_auth_event_encode(&event,canonical,sizeof canonical)<0 || strcmp(canonical,payload))goto bad;
+    *out=event;return 0;
+bad:errno=EILSEQ;return -1;
+}
+
+static void digest_text(const unsigned char digest[32],char out[65]) {
+    static const char digits[]="0123456789abcdef";unsigned i;
+    for(i=0;i<32;i++){out[i*2]=digits[digest[i]>>4];out[i*2+1]=digits[digest[i]&15];}
+    out[64]=0;
+}
+static int parse_digest(const char **cursor,unsigned char out[32]) {
+    const char *p=*cursor;unsigned i;
+    for(i=0;i<32;i++) {
+        int a,b;char x=*p++,y;
+        if(!x)return -1;
+        y=*p++;if(!y)return -1;
+        a=x>='0'&&x<='9'?x-'0':(x>='a'&&x<='f'?x-'a'+10:-1);
+        b=y>='0'&&y<='9'?y-'0':(y>='a'&&y<='f'?y-'a'+10:-1);
+        if(a<0 || b<0)return -1;
+        out[i]=(unsigned char)((a<<4)|b);
+    }
+    *cursor=p;return 0;
+}
+int rni_rli_anchor_encode(const RniRliAnchorEvent *event,char *out,size_t cap) {
+    char cluster[37],inc[37],request[37],prior[65],digest[65];int n;
+    if(!event || !out || !cap || !nonzero(event->cluster_uuid) || !identity_valid(&event->identity) ||
+       !nonzero(event->request_id) || !event->log_index || event->log_index>INT64_MAX ||
+       !event->log_term || event->log_term>INT64_MAX || event->previous_sequence>INT64_MAX ||
+       event->sequence>INT64_MAX) {errno=EINVAL;return -1;}
+    uuid_text(event->cluster_uuid,cluster);uuid_text(event->identity.incarnation,inc);
+    uuid_text(event->request_id,request);digest_text(event->previous_sha256,prior);digest_text(event->sha256,digest);
+    n=snprintf(out,cap,"{\"cluster_uuid\":\"%s\",\"node_id\":%u,\"system_identifier\":\"%llu\","
+       "\"incarnation\":\"%s\",\"request_id\":\"%s\",\"previous_sequence\":%llu,"
+       "\"previous_sha256\":\"%s\",\"sequence\":%llu,\"sha256\":\"%s\"}",
+       cluster,event->identity.node_id,(unsigned long long)event->identity.system_identifier,inc,request,
+       (unsigned long long)event->previous_sequence,prior,(unsigned long long)event->sequence,digest);
+    if(n<0 || (size_t)n>=cap || (size_t)n>=RNI_EVENT_MAX_BYTES){errno=EMSGSIZE;return -1;}
+    return 0;
+}
+int rni_rli_anchor_decode(const char *payload,uint64_t index,uint64_t term,RniRliAnchorEvent *out) {
+    RniRliAnchorEvent event={0};char canonical[RNI_EVENT_MAX_BYTES];
+    const char *p;size_t n;uint64_t node,system;
+    if(!payload || !out || !index || index>INT64_MAX || !term || term>INT64_MAX)goto bad;
+    for(n=0;n<RNI_EVENT_MAX_BYTES && payload[n];n++){}
+    if(n==RNI_EVENT_MAX_BYTES)goto bad;
+    p=payload;
+    if(expect_text(&p,"{\"cluster_uuid\":\"")<0 || parse_uuid(&p,event.cluster_uuid)<0 ||
+       expect_text(&p,"\",\"node_id\":")<0 || parse_u64(&p,&node)<0 || !node || node>=UINT16_MAX ||
+       expect_text(&p,",\"system_identifier\":\"")<0 || parse_u64(&p,&system)<0 || !system ||
+       expect_text(&p,"\",\"incarnation\":\"")<0 || parse_uuid(&p,event.identity.incarnation)<0 ||
+       expect_text(&p,"\",\"request_id\":\"")<0 || parse_uuid(&p,event.request_id)<0 ||
+       expect_text(&p,"\",\"previous_sequence\":")<0 || parse_u64(&p,&event.previous_sequence)<0 ||
+       expect_text(&p,",\"previous_sha256\":\"")<0 || parse_digest(&p,event.previous_sha256)<0 ||
+       expect_text(&p,"\",\"sequence\":")<0 || parse_u64(&p,&event.sequence)<0 ||
+       expect_text(&p,",\"sha256\":\"")<0 || parse_digest(&p,event.sha256)<0 ||
+       expect_text(&p,"\"}")<0 || *p)goto bad;
+    event.identity.node_id=(uint32_t)node;event.identity.system_identifier=system;
+    event.log_index=index;event.log_term=term;
+    if(rni_rli_anchor_encode(&event,canonical,sizeof canonical)<0 || strcmp(canonical,payload))goto bad;
+    *out=event;return 0;
+bad:errno=EILSEQ;return -1;
+}
+
+int rni_ledger_apply_rli_anchor(RniNodeLedger *ledger,const RniRliAnchorEvent *input,uint64_t committed) {
+    RniRliAnchorEvent copy;const RniRliAnchorEvent *event;RniNodeLedgerEntry *entry=NULL;uint32_t i;
+    if(!input){errno=EINVAL;return -1;}
+    copy=*input;event=&copy;
+    if(!ledger_valid(ledger) || !identity_valid(&event->identity) || !nonzero(event->request_id) ||
+       memcmp(ledger->cluster_uuid,event->cluster_uuid,16) || !event->log_index ||
+       event->log_index<=ledger->applied_index || event->log_index>committed || committed>INT64_MAX ||
+       !event->log_term || event->log_term<ledger->last_term || event->log_term>INT64_MAX ||
+       event->sequence>INT64_MAX || event->previous_sequence>INT64_MAX || ledger->event_count>=RNI_MAX_EVENTS)
+        goto bad;
+    for(i=0;i<ledger->event_count;i++)if(!memcmp(ledger->seen_requests[i],event->request_id,16))goto bad;
+    for(i=0;i<ledger->node_count;i++)if(ledger->nodes[i].identity.node_id==event->identity.node_id)
+    {entry=&ledger->nodes[i];break;}
+    if(!entry || entry->state!=RNI_ACTIVE || !identity_equal(&entry->identity,&event->identity))goto bad;
+    if(!entry->rli_anchor_present) {
+        /* Initial seq-zero anchoring additionally needs independently proved
+         * pristine node creation; this reducer cannot establish that proof. */
+        if(event->previous_sequence || event->sequence ||
+           memcmp(event->previous_sha256,event->sha256,32))goto bad;
+    } else if(event->previous_sequence!=entry->rli_anchor_sequence ||
+              event->previous_sequence==INT64_MAX || event->sequence!=event->previous_sequence+1 ||
+              memcmp(event->previous_sha256,entry->rli_anchor_sha256,32))goto bad;
+    entry->rli_anchor_present=1;entry->rli_anchor_sequence=event->sequence;
+    entry->rli_anchor_index=event->log_index;entry->rli_anchor_term=event->log_term;
+    memcpy(entry->rli_anchor_sha256,event->sha256,32);
+    memcpy(ledger->seen_requests[ledger->event_count++],event->request_id,16);
+    ledger->applied_index=event->log_index;ledger->last_term=event->log_term;return 0;
+bad:errno=EINVAL;return -1;
+}
+
+int rni_feature_disabled_encode(const RniFeatureDisabledEvent *event,char *out,size_t cap) {
+    char cluster[37],inc[37],request[37];int n;
+    if(!event || !out || !cap || !nonzero(event->cluster_uuid) || !identity_valid(&event->identity) ||
+       !nonzero(event->request_id) || !event->log_index || event->log_index>INT64_MAX ||
+       !event->log_term || event->log_term>INT64_MAX){errno=EINVAL;return -1;}
+    uuid_text(event->cluster_uuid,cluster);uuid_text(event->identity.incarnation,inc);uuid_text(event->request_id,request);
+    n=snprintf(out,cap,"{\"cluster_uuid\":\"%s\",\"node_id\":%u,\"system_identifier\":\"%llu\","
+       "\"incarnation\":\"%s\",\"request_id\":\"%s\"}",cluster,event->identity.node_id,
+       (unsigned long long)event->identity.system_identifier,inc,request);
+    if(n<0 || (size_t)n>=cap || (size_t)n>=RNI_EVENT_MAX_BYTES){errno=EMSGSIZE;return -1;}
+    return 0;
+}
+int rni_feature_disabled_decode(const char *payload,uint64_t index,uint64_t term,RniFeatureDisabledEvent *out) {
+    RniFeatureDisabledEvent event={0};char canonical[RNI_EVENT_MAX_BYTES];const char *p;size_t n;uint64_t node,system;
+    if(!payload || !out || !index || index>INT64_MAX || !term || term>INT64_MAX)goto bad;
+    for(n=0;n<RNI_EVENT_MAX_BYTES && payload[n];n++){}
+    if(n==RNI_EVENT_MAX_BYTES)goto bad;
+    p=payload;
+    if(expect_text(&p,"{\"cluster_uuid\":\"")<0 || parse_uuid(&p,event.cluster_uuid)<0 ||
+       expect_text(&p,"\",\"node_id\":")<0 || parse_u64(&p,&node)<0 || !node || node>=UINT16_MAX ||
+       expect_text(&p,",\"system_identifier\":\"")<0 || parse_u64(&p,&system)<0 || !system ||
+       expect_text(&p,"\",\"incarnation\":\"")<0 || parse_uuid(&p,event.identity.incarnation)<0 ||
+       expect_text(&p,"\",\"request_id\":\"")<0 || parse_uuid(&p,event.request_id)<0 ||
+       expect_text(&p,"\"}")<0 || *p)goto bad;
+    event.identity.node_id=(uint32_t)node;event.identity.system_identifier=system;
+    event.log_index=index;event.log_term=term;
+    if(rni_feature_disabled_encode(&event,canonical,sizeof canonical)<0 || strcmp(canonical,payload))goto bad;
+    *out=event;return 0;
+bad:errno=EILSEQ;return -1;
+}
+int rni_ledger_apply_feature_disabled(RniNodeLedger *ledger,const RniFeatureDisabledEvent *input,uint64_t committed) {
+    RniFeatureDisabledEvent copy;const RniFeatureDisabledEvent *event;RniNodeLedgerEntry *entry=NULL;uint32_t i;
+    if(!input){errno=EINVAL;return -1;}copy=*input;event=&copy;
+    if(!ledger_valid(ledger) || !identity_valid(&event->identity) || !nonzero(event->request_id) ||
+       memcmp(ledger->cluster_uuid,event->cluster_uuid,16) || !event->log_index ||
+       event->log_index<=ledger->applied_index || event->log_index>committed || committed>INT64_MAX ||
+       !event->log_term || event->log_term<ledger->last_term || event->log_term>INT64_MAX ||
+       ledger->event_count>=RNI_MAX_EVENTS)goto bad;
+    for(i=0;i<ledger->event_count;i++)if(!memcmp(ledger->seen_requests[i],event->request_id,16))goto bad;
+    for(i=0;i<ledger->node_count;i++)if(ledger->nodes[i].identity.node_id==event->identity.node_id)
+    {entry=&ledger->nodes[i];break;}
+    /* This says only that the committed control history contains an explicit
+     * disabled event. Its initial provenance and current freshness require
+     * independent local, authenticated and majority proofs. */
+    if(!entry || entry->state!=RNI_ACTIVE || !identity_equal(&entry->identity,&event->identity) ||
+       !entry->rli_anchor_present || entry->database_feature_state)goto bad;
+    entry->database_feature_state=1;entry->database_disabled_index=event->log_index;
+    entry->database_disabled_term=event->log_term;
+    memcpy(ledger->seen_requests[ledger->event_count++],event->request_id,16);
+    ledger->applied_index=event->log_index;ledger->last_term=event->log_term;return 0;
+bad:errno=EINVAL;return -1;
+}
+
+int rni_database_bind_encode(const RniDatabaseBindEvent *event,char *out,size_t cap) {
+    static const char digits[]="0123456789abcdef";
+    char cluster[37],inc[37],request[37],database[37],name[127];
+    uint32_t i;int n;
+    if(!event || !out || !cap || !nonzero(event->cluster_uuid) ||
+       !identity_valid(&event->identity) || !nonzero(event->request_id) ||
+       !nonzero(event->database_uuid) || !event->database_oid ||
+       !event->database_name_len || event->database_name_len>sizeof(event->database_name) ||
+       !event->log_index || event->log_index>INT64_MAX || !event->log_term || event->log_term>INT64_MAX)
+    {errno=EINVAL;return -1;}
+    for(i=0;i<event->database_name_len;i++) {
+        unsigned char c=event->database_name[i];if(!c){errno=EINVAL;return -1;}
+        name[2*i]=digits[c>>4];name[2*i+1]=digits[c&15];
+    }
+    name[2*event->database_name_len]=0;
+    uuid_text(event->cluster_uuid,cluster);uuid_text(event->identity.incarnation,inc);
+    uuid_text(event->request_id,request);uuid_text(event->database_uuid,database);
+    n=snprintf(out,cap,"{\"cluster_uuid\":\"%s\",\"node_id\":%u,\"system_identifier\":\"%llu\","
+       "\"incarnation\":\"%s\",\"request_id\":\"%s\",\"database_uuid\":\"%s\","
+       "\"database_oid\":%u,\"database_name_hex\":\"%s\"}",cluster,event->identity.node_id,
+       (unsigned long long)event->identity.system_identifier,inc,request,database,event->database_oid,name);
+    if(n<0 || (size_t)n>=cap || (size_t)n>=RNI_EVENT_MAX_BYTES){errno=EMSGSIZE;return -1;}
+    return 0;
+}
+
+int rni_database_bind_decode(const char *payload,uint64_t index,uint64_t term,RniDatabaseBindEvent *out) {
+    RniDatabaseBindEvent event={0};char canonical[RNI_EVENT_MAX_BYTES];
+    const char *p;uint64_t node,system,oid;size_t n;
+    if(!payload || !out || !index || index>INT64_MAX || !term || term>INT64_MAX)goto bad;
+    for(n=0;n<RNI_EVENT_MAX_BYTES && payload[n];n++){}
+    if(n==RNI_EVENT_MAX_BYTES)goto bad;
+    p=payload;
+    if(expect_text(&p,"{\"cluster_uuid\":\"")<0 || parse_uuid(&p,event.cluster_uuid)<0 ||
+       expect_text(&p,"\",\"node_id\":")<0 || parse_u64(&p,&node)<0 || !node || node>=UINT16_MAX ||
+       expect_text(&p,",\"system_identifier\":\"")<0 || parse_u64(&p,&system)<0 || !system ||
+       expect_text(&p,"\",\"incarnation\":\"")<0 || parse_uuid(&p,event.identity.incarnation)<0 ||
+       expect_text(&p,"\",\"request_id\":\"")<0 || parse_uuid(&p,event.request_id)<0 ||
+       expect_text(&p,"\",\"database_uuid\":\"")<0 || parse_uuid(&p,event.database_uuid)<0 ||
+       expect_text(&p,"\",\"database_oid\":")<0 || parse_u64(&p,&oid)<0 || !oid || oid>UINT32_MAX ||
+       expect_text(&p,",\"database_name_hex\":\"")<0)goto bad;
+    while(*p && *p!='\"') {
+        int a,b;char x=*p++,y=*p++;
+        if(!y || y=='\"' || event.database_name_len>=sizeof(event.database_name))goto bad;
+        a=x>='0'&&x<='9'?x-'0':(x>='a'&&x<='f'?x-'a'+10:-1);
+        b=y>='0'&&y<='9'?y-'0':(y>='a'&&y<='f'?y-'a'+10:-1);
+        if(a<0 || b<0 || (a==0 && b==0))goto bad;
+        event.database_name[event.database_name_len++]=(unsigned char)((a<<4)|b);
+    }
+    if(expect_text(&p,"\"}")<0 || *p)goto bad;
+    event.identity.node_id=(uint32_t)node;event.identity.system_identifier=system;
+    event.database_oid=(uint32_t)oid;event.log_index=index;event.log_term=term;
+    if(rni_database_bind_encode(&event,canonical,sizeof canonical)<0 || strcmp(canonical,payload))goto bad;
+    *out=event;return 0;
+bad:errno=EILSEQ;return -1;
+}
+
+int rni_ledger_apply_database_bind(RniNodeLedger *ledger,const RniDatabaseBindEvent *input,uint64_t committed) {
+    RniDatabaseBindEvent copy;const RniDatabaseBindEvent *event;RniNodeLedgerEntry *entry=NULL;uint32_t i;
+    if(!input){errno=EINVAL;return -1;}
+    copy=*input;event=&copy;
+    if(!ledger_valid(ledger) || !identity_valid(&event->identity) || !nonzero(event->request_id) ||
+       !nonzero(event->database_uuid) || !event->database_oid || !event->database_name_len ||
+       event->database_name_len>sizeof(event->database_name) ||
+       memchr(event->database_name,0,event->database_name_len) ||
+       memcmp(ledger->cluster_uuid,event->cluster_uuid,16) || !event->log_index ||
+       event->log_index<=ledger->applied_index || event->log_index>committed || committed>INT64_MAX ||
+       !event->log_term || event->log_term<ledger->last_term || event->log_term>INT64_MAX ||
+       ledger->event_count>=RNI_MAX_EVENTS)goto bad;
+    for(i=0;i<ledger->event_count;i++)if(!memcmp(ledger->seen_requests[i],event->request_id,16))goto bad;
+    for(i=0;i<ledger->node_count;i++)if(ledger->nodes[i].identity.node_id==event->identity.node_id)
+    {entry=&ledger->nodes[i];break;}
+    if(!entry || entry->state!=RNI_ACTIVE || !identity_equal(&entry->identity,&event->identity) ||
+       !entry->rli_anchor_present || entry->database_feature_state!=1 || entry->database_oid)goto bad;
+    entry->database_oid=event->database_oid;entry->database_name_len=event->database_name_len;
+    memcpy(entry->database_uuid,event->database_uuid,16);
+    memcpy(entry->database_name,event->database_name,event->database_name_len);
+    entry->database_bind_index=event->log_index;entry->database_bind_term=event->log_term;
+    entry->database_feature_state=2;
+    memcpy(ledger->seen_requests[ledger->event_count++],event->request_id,16);
+    ledger->applied_index=event->log_index;ledger->last_term=event->log_term;return 0;
+bad:errno=EINVAL;return -1;
+}
+
 int rni_replay_begin(RniLedgerReplay *r,RniNodeLedger *ledger,const RniGenesis *genesis,
                      uint64_t base,uint64_t committed) {
     if(!r || !ledger || base!=0 || committed>INT64_MAX || rni_ledger_init(ledger,genesis)<0)
@@ -406,7 +816,8 @@ int rni_replay_begin(RniLedgerReplay *r,RniNodeLedger *ledger,const RniGenesis *
 }
 int rni_replay_entry(RniLedgerReplay *r,uint64_t index,uint64_t term,
                      const char *operation,const char *payload) {
-    RniNodeEvent event;size_t n;
+    RniNodeEvent event;RniAuthEvent auth;RniRliAnchorEvent anchor;RniDatabaseBindEvent database;
+    RniFeatureDisabledEvent disabled;size_t n;
     if(!r || r->failed || !r->ledger || index!=r->next_index || index>r->committed_index ||
        !term || term>INT64_MAX || term<r->previous_term || !operation || !payload) goto bad;
     for(n=0;n<32 && operation[n];n++){}
@@ -416,6 +827,22 @@ int rni_replay_entry(RniLedgerReplay *r,uint64_t index,uint64_t term,
     if(!strcmp(operation,"OP_NODE_IDENTITY") &&
        (rni_event_decode(payload,index,term,&event)<0 ||
         rni_ledger_apply(r->ledger,&event,r->committed_index)<0))
+        goto bad;
+    if(!strcmp(operation,"OP_NODE_AUTH") &&
+       (!r->allow_node_auth || rni_auth_event_decode(payload,index,term,&auth)<0 ||
+        rni_ledger_apply_auth(r->ledger,&auth,r->committed_index)<0))
+        goto bad;
+    if(!strcmp(operation,"OP_RLI_ANCHOR") &&
+       (!r->allow_rli_anchor || rni_rli_anchor_decode(payload,index,term,&anchor)<0 ||
+        rni_ledger_apply_rli_anchor(r->ledger,&anchor,r->committed_index)<0))
+        goto bad;
+    if(!strcmp(operation,"OP_DB_BIND") &&
+       (!r->allow_database_bind || rni_database_bind_decode(payload,index,term,&database)<0 ||
+        rni_ledger_apply_database_bind(r->ledger,&database,r->committed_index)<0))
+        goto bad;
+    if(!strcmp(operation,"OP_FEATURE_DISABLED") &&
+       (!r->allow_database_bind || rni_feature_disabled_decode(payload,index,term,&disabled)<0 ||
+        rni_ledger_apply_feature_disabled(r->ledger,&disabled,r->committed_index)<0))
         goto bad;
     r->next_index++;r->previous_term=term;return 0;
 bad:

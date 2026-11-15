@@ -1,0 +1,45 @@
+--- node64
++++ voter
+@@ -25,26 +25,32 @@
+   END IF;
+   data:=decode(r.record_hex,'hex');
+   IF r.flags=8 THEN
+-   SELECT * INTO d FROM partdist.partwal_read_dtx_record_required(p_oid,r.plsn,r.info,r.flags,data);
+-   IF d.kind<>1 OR coalesce(d.dtxid,0)<=0 OR coalesce(d.coord_gsid,0)<=0 THEN
+-    tx:=NULL;coord:=NULL;transport:=NULL;CONTINUE;
+-   END IF;
+    transport:=(r.descriptor->>'gxid')::bigint;
+    IF coalesce(transport,0)<=0 THEN
+     RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='prepared branch lacks its original physical identity';
+    END IF;
+    -- Concurrent physical writers may interleave PREPARE records and markers.
+    -- Bind by transport identity; never just use the last transaction seen.
+-   preps:=preps || jsonb_build_object(transport::text,
+-     jsonb_build_object('dtxid',d.dtxid,'coord',d.coord_gsid,'record',to_jsonb(r)));
++   -- Keep a locator in this already verified committed RDL view. Opening
++   -- ParWAL separately for every unrelated PREPARE makes an exact read grow
++   -- with all historical transactions. Decode and physically verify only
++   -- the PREPARE selected by the exact marker/native-writer pair below.
++   -- This map is not authority: neither its existence nor SQL visibility
++   -- supplies an outcome, and no physical check of the selected pair is lost.
++   preps:=preps || jsonb_build_object(transport::text,to_jsonb(r));
+   ELSIF partdist.marker_branch_matches(data,p_sxid,p_sts,0) THEN
+    transport:=(r.descriptor->>'gxid')::bigint;
+    prep:=preps->transport::text;
+    IF prep IS NULL THEN RETURN; END IF;
+-   tx:=(prep->>'dtxid')::bigint;coord:=(prep->>'coord')::bigint;
+-   IF partdist.partwal_verify_and_sync_record(p_oid,(prep->'record'->>'plsn')::bigint,
+-       (prep->'record'->'descriptor'->>'orig_lsn')::pg_lsn,1,1,8,transport,
+-       decode(prep->'record'->>'record_hex','hex')) IS DISTINCT FROM (prep->'record'->>'plsn')::bigint THEN
++   SELECT * INTO d FROM partdist.partwal_read_dtx_record_required(p_oid,
++       (prep->>'plsn')::bigint,1,8,decode(prep->>'record_hex','hex'));
++   IF d.kind IS DISTINCT FROM 1 OR coalesce(d.dtxid,0)<=0 OR coalesce(d.coord_gsid,0)<=0 THEN
++    RETURN;
++   END IF;
++   tx:=d.dtxid;coord:=d.coord_gsid;
++   IF partdist.partwal_verify_and_sync_record(p_oid,(prep->>'plsn')::bigint,
++       (prep->'descriptor'->>'orig_lsn')::pg_lsn,1,1,8,transport,
++       decode(prep->>'record_hex','hex')) IS DISTINCT FROM (prep->>'plsn')::bigint THEN
+     RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='prepared branch ParWAL did not match committed history';
+    END IF;
+    IF partdist.partwal_verify_and_sync_record(p_oid,r.plsn,

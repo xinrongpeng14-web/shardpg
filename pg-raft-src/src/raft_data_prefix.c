@@ -54,7 +54,8 @@ static int entry_decode(const void *bytes,size_t length,char op[32],char body[76
         for(i=16+a+b;i<length;i++)
             if(!((p[i]>='0'&&p[i]<='9')||(p[i]>='a'&&p[i]<='f'))) goto bad;
     }
-    else if(h || (strcmp(op,"OP_NOOP") && strcmp(op,"OP_CONFIG") && strcmp(op,"OP_REBASE"))) goto bad;
+    else if(h || (strcmp(op,"OP_NOOP") && strcmp(op,"OP_CONFIG") && strcmp(op,"OP_REBASE") &&
+                  strcmp(op,RAFT_OP_CLEANUP_BEGIN) && strcmp(op,RAFT_OP_CLEANUP_RELEASE))) goto bad;
     return 0;
 bad:errno=EILSEQ;return -1;
 }
@@ -96,7 +97,7 @@ int rdp_decode(const void *bytes,size_t length,const RaftMembershipConfig *genes
         if(len>length-4-off) goto bad;
         e->bytes=p+off;e->length=len;off+=len;
         if(entry_decode(e->bytes,e->length,op,body)<0 ||
-           raft_membership_replay_entry(&replay,i+1,e->term,!strcmp(op,"OP_CONFIG")?body:NULL)<0) goto bad;
+           raft_membership_replay_entry_fenced(&replay,i+1,e->term,op,body)<0) goto bad;
         if(!strcmp(op,"OP_CONFIG"))
         {
             RaftMembershipConfig c; RaftMembershipEvent event; uint32_t node;
@@ -349,7 +350,7 @@ int rdp_original_recovery(RaftDurableLog *log,const RaftMembershipConfig *genesi
                            uint32_t target,const unsigned char *request,
                            uint64_t *index,int *committed,RdpBaseline *baseline)
 {
-    uint64_t last,commit,i,term,found=0;int match=1,rc=-1,saved;
+    uint64_t last,commit,i,term,found=0,caps;int match=1,rc=-1,saved;
     char op[32],body[768],expected[64];const void *bytes;size_t length;
     RdpProof proof={0};RaftMembershipReplay replay;RaftMembershipMachine machine;
     if(!log||!genesis||!index||!committed||!baseline||genesis->old_count!=1||
@@ -359,12 +360,14 @@ int rdp_original_recovery(RaftDurableLog *log,const RaftMembershipConfig *genesi
        last>RDP_MAX_ENTRIES||commit>last||
        raft_membership_replay_begin(&replay,genesis,last,commit)<0)
         {errno=EINVAL;return -1;}
+    if(rdl_get_capabilities(log,&caps)<0)return -1;
+    replay.allow_cleanup_fence = (caps&RDL_CAP_CLEANUP_FENCE)!=0;
     proof.target=target;proof.committed=commit;
     proof.entries=calloc(last?last:1,sizeof(*proof.entries));if(!proof.entries)return -1;
     for(i=1;i<=last;i++)
     {
         if(rdl_get(log,i,&term,&bytes,&length)<0||entry_decode(bytes,length,op,body)<0||
-           raft_membership_replay_entry(&replay,i,term,!strcmp(op,"OP_CONFIG")?body:NULL)<0)goto done;
+           raft_membership_replay_entry_fenced(&replay,i,term,op,body)<0)goto done;
         proof.entries[i-1].term=term;proof.entries[i-1].bytes=bytes;proof.entries[i-1].length=length;
         if(!strcmp(op,"OP_REBASE"))
         {

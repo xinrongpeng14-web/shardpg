@@ -211,3 +211,8 @@ nm -D /work/pg-install/bin/postgres | grep -E \
 该补丁尚未同步为仓库内的 `citus.so` 二进制；需与新 pg_partdist/pg_raft、SQL
 迁移一起构建、部署和重启。协议及验收范围见
 [FIRST_SHARD_COORDINATOR.md](../docs/FIRST_SHARD_COORDINATOR.md)。
+
+`citus-0006-scoped-driver-prepare.patch` 应在 citus-0004 之后应用，为驱动者本地
+PREPARE 增加后端内部授权钩子；缺少回调或回调拒绝时保留 Citus 原有限制。
+该补丁仅提供扩展点，目前没有经完整协议验证的授权提供者，也不代表驱动者
+本地 PREPARE、同一决议恢复或故障验收已经完成。

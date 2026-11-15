@@ -1,0 +1,27 @@
+{
+  "scope": "Preserve the earlier normal repeat and synthetic psql verbose parser checks.",
+  "directories": [
+    "repeat-admit-node64-r499",
+    "verify-error-parser-r501",
+    "verify-error-parser-r500"
+  ],
+  "redacted": [],
+  "files": {
+    "repeat-admit-node64-r499/repeat.log": {
+      "bytes": 2462,
+      "sha256": "927a785e88059c7eed98316d5c7387b38e81261540f08e3f5ca7e23f6e0407f8"
+    },
+    "repeat-admit-node64-r499/result.json": {
+      "bytes": 21417,
+      "sha256": "172bbbc7c2c4d630a5ad9d3062437a38e9f228206a0e59b038227b49f458a209"
+    },
+    "verify-error-parser-r500/result.json": {
+      "bytes": 693,
+      "sha256": "e6bf8ac6b4a6191a3b8beff2a5f93e73be4f25ecb0af97989f9f15c2c38cc9d0"
+    },
+    "verify-error-parser-r501/result.json": {
+      "bytes": 695,
+      "sha256": "580f4d3a3c1d2afeab610b07f95d7fb23b812d8152521e61db6a1114cd8aeb25"
+    }
+  }
+}

@@ -18,9 +18,12 @@
 
 #include "shard_clog.h"		/* T7.4：打标身份的持久证据 */
 #include "shard_fileset.h"
+#include "shard_fileset_intent.h"
 #include "partition_wal.h"
 #include "partwal_sync.h"
 #include "partwal_conflict.h"
+#include "shard_storage_guard.h"
+#include "shard_durable_io.h"
 #include "utils/ruleutils.h"		/* T7.25：pg_get_indexdef_string */
 #include "shard_xid.h"	/* 批次 #10：路由层角色切换 */
 #include "shard_replay.h"	/* 批次 #10：路由层角色切换 */
@@ -29,17 +32,25 @@
 #include "access/table.h"
 #include "access/xact.h"
 #include "access/xloginsert.h"
+#include "access/xlog.h"
 #include "access/xlogrecord.h"
 #include "catalog/pg_class.h"
 #include "catalog/storage_xlog.h"
+#include "common/cryptohash.h"
+#include "lib/stringinfo.h"
 #include "miscadmin.h"
 #include "mb/pg_wchar.h"
+#include "port/pg_crc32c.h"
 #include "storage/fd.h"
 #include "storage/lmgr.h"
+#include "storage/lock.h"
 #include "utils/resowner.h"
 #include "storage/smgr.h"
 #include "utils/elog.h"
 #include "utils/guc.h"          /* application_name */
+#include "utils/fmgroids.h"
+#include "utils/fmgrprotos.h"
+#include "utils/xid8.h"
 #include "utils/jsonb.h"
 #include "utils/syscache.h"
 #include "utils/rel.h"
@@ -47,6 +58,18 @@
 #include "utils/timestamp.h"
 
 #define SHARD_FILESET_FILENAME  "fileset"
+
+/* The lock is conditional because a caller may already hold other database
+ * or ParWAL locks. A competing creation must be retried before any I/O. */
+static void
+shard_fileset_storage_enter(Oid shard)
+{
+    if (!ShardStorageTryWriteLock(shard))
+        ereport(ERROR,
+                (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                 errmsg("shard %u storage is reserved by an in-flight creation", shard),
+                 errhint("Retry this operation after the creation transaction completes.")));
+}
 
 /* ================================================================== */
 /* 构建（catalog 遍历，backend 事务上下文）                            */
@@ -549,7 +572,7 @@ EmitShardDropNotice(Oid shard_oid)
  * 被新表复用、旧哨兵还在，也不会挡住新表的 fileset 变更。
  */
 static bool
-EmitShardDropNoticeOnce(Oid shard_oid)
+EmitShardDropNoticeOnceUnlocked(Oid shard_oid)
 {
     char        sentinel[MAXPGPATH];
     struct stat st;
@@ -567,6 +590,19 @@ EmitShardDropNoticeOnce(Oid shard_oid)
     if (fd >= 0)
         CloseTransientFile(fd);
     return true;
+}
+
+static bool
+EmitShardDropNoticeOnce(Oid shard_oid)
+{
+    volatile bool result = false;
+    volatile bool released = false;
+    shard_fileset_storage_enter(shard_oid);
+    PG_TRY(); { result = EmitShardDropNoticeOnceUnlocked(shard_oid); }
+    PG_FINALLY(); { released = ShardStorageReleaseWriteLock(shard_oid); }
+    PG_END_TRY();
+    if (!released) elog(ERROR, "shard storage write lock was lost");
+    return result;
 }
 
 /*
@@ -1208,7 +1244,7 @@ LoadShardFreeze(Oid shard_oid, ShardFreezeFile *fz)
 }
 
 static void
-StoreShardFreeze(Oid shard_oid, const PartWALFreezeEntry *ents, int n)
+StoreShardFreezeUnlocked(Oid shard_oid, const PartWALFreezeEntry *ents, int n)
 {
     ShardFreezeFile fz;
     char            path[MAXPGPATH];
@@ -1258,6 +1294,17 @@ StoreShardFreeze(Oid shard_oid, const PartWALFreezeEntry *ents, int n)
         CloseTransientFile(fd);
         (void) unlink(tmp);
     }
+}
+
+static void
+StoreShardFreeze(Oid shard_oid, const PartWALFreezeEntry *ents, int n)
+{
+    volatile bool released = false;
+    shard_fileset_storage_enter(shard_oid);
+    PG_TRY(); { StoreShardFreezeUnlocked(shard_oid, ents, n); }
+    PG_FINALLY(); { released = ShardStorageReleaseWriteLock(shard_oid); }
+    PG_END_TRY();
+    if (!released) elog(ERROR, "shard storage write lock was lost");
 }
 
 static bool
@@ -1704,89 +1751,832 @@ fsync_shard_dir(Oid shard_oid)
     (void) fsync_fname(dir, true);
 }
 
+static void shard_marker_write(const char *path, const char *data, size_t len);
+static void shard_marker_write_existing(const char *path, const char *data, size_t len);
+static void shard_marker_remove(const char *path);
+static bool LoadShardFileSetForRecovery(Oid shard_oid, ShardFileSet *fs,
+                                       bool *regular_exact, bool *durable);
+
+static void
+fileset_intent_path(Oid shard, char path[MAXPGPATH])
+{
+    int n = snprintf(path, MAXPGPATH, "%s/%s/%u/fileset.intent",
+                     DataDir, PARTITION_WAL_DIR, shard);
+    if (n < 0 || n >= MAXPGPATH)
+        elog(ERROR, "fileset intent path is too long");
+}
+
+/* A committed intent is not evidence that a missing ParWAL directory was
+ * empty. It may have contained durable shard history. Never recreate that
+ * directory while resolving or recording a fileset transition. */
+static void
+fileset_require_existing_directory(Oid shard)
+{
+    char dir[MAXPGPATH], parent[MAXPGPATH];
+    struct stat held, named;
+    volatile int fd = -1;
+    int saved;
+    int n = snprintf(dir, sizeof(dir), "%s/%s/%u", DataDir, PARTITION_WAL_DIR, shard);
+    if (n < 0 || (size_t) n >= sizeof(dir))
+        elog(ERROR, "fileset directory path is too long");
+    n = snprintf(parent, sizeof(parent), "%s/%s", DataDir, PARTITION_WAL_DIR);
+    if (n < 0 || (size_t) n >= sizeof(parent))
+        elog(ERROR, "ParWAL parent directory path is too long");
+    fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("cannot open existing ParWAL directory for shard %u: %m", shard),
+                        errhint("Preserve the shard history and restore the original directory or use an authenticated rejoin.")));
+    PG_TRY();
+    {
+        if (fstat(fd, &held) != 0 || lstat(dir, &named) != 0 ||
+            !S_ISDIR(held.st_mode) || !S_ISDIR(named.st_mode) ||
+            held.st_dev != named.st_dev || held.st_ino != named.st_ino)
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("ParWAL directory identity changed for shard %u", shard)));
+        if (ShardDurableSyncFd(fd) != 0 || ShardDurableSyncDirectory(parent) != 0)
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("cannot synchronize ParWAL directory for shard %u: %m", shard)));
+        if (lstat(dir, &named) != 0 || !S_ISDIR(named.st_mode) ||
+            held.st_dev != named.st_dev || held.st_ino != named.st_ino)
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("ParWAL directory was replaced for shard %u", shard)));
+    }
+    PG_FINALLY();
+    {
+        saved = errno;
+        if (fd >= 0) (void) close(fd);
+        errno = saved;
+    }
+    PG_END_TRY();
+}
+
+static uint32
+fileset_intent_checksum(const ShardFileSetIntentV1 *intent)
+{
+    ShardFileSetIntentV1 copy = *intent;
+    pg_crc32c crc;
+    copy.checksum = 0;
+    INIT_CRC32C(crc);
+    COMP_CRC32C(crc, &copy, sizeof(copy));
+    FIN_CRC32C(crc);
+    return (uint32) crc;
+}
+
+/* FSI1 digest: fixed big-endian integers, both full 32-entry file sets,
+ * and complete non-self-referential identity. No C padding is serialized.
+ * Including unused entries preserves exact before/after bytes semantics. */
+static void
+fileset_digest_u32(StringInfo out, uint32 value)
+{
+    char b[4];
+    b[0] = value >> 24; b[1] = value >> 16; b[2] = value >> 8; b[3] = value;
+    appendBinaryStringInfo(out, b, sizeof(b));
+}
+
+static void
+fileset_digest_u64(StringInfo out, uint64 value)
+{
+    fileset_digest_u32(out, (uint32) (value >> 32));
+    fileset_digest_u32(out, (uint32) value);
+}
+
+static void
+fileset_digest_set(StringInfo out, const ShardFileSet *set)
+{
+    int i;
+    fileset_digest_u32(out, set->magic);
+    fileset_digest_u32(out, set->shard_oid);
+    fileset_digest_u32(out, (uint32) set->nrels);
+    for (i = 0; i < SHARD_FILESET_MAX_RELS; i++)
+    {
+        const ShardFileSetRel *rel = &set->rels[i];
+        char flags[4] = {rel->role, rel->ord, rel->_pad >> 8, rel->_pad};
+        fileset_digest_u32(out, rel->loc.spcOid);
+        fileset_digest_u32(out, rel->loc.dbOid);
+        fileset_digest_u32(out, rel->loc.relNumber);
+        appendBinaryStringInfo(out, flags, sizeof(flags));
+    }
+}
+
+bool
+ShardFileSetIntentDigestV1(const ShardFileSetIntentV1 *intent, uint8 digest[32])
+{
+    const ShardFileSetIntentProofV1 *p;
+    pg_cryptohash_ctx *hash;
+    StringInfoData bytes;
+    bool ok;
+
+    if (!intent || !digest)
+        return false;
+    p = &intent->proof;
+    initStringInfo(&bytes);
+    appendBinaryStringInfo(&bytes, "FSI1", 4);
+    fileset_digest_u32(&bytes, intent->version);
+    fileset_digest_u64(&bytes, intent->top_full_xid);
+    fileset_digest_u64(&bytes, intent->sub_full_xid);
+    fileset_digest_u32(&bytes, intent->old_present);
+    fileset_digest_set(&bytes, &intent->before);
+    fileset_digest_set(&bytes, &intent->after);
+    appendBinaryStringInfo(&bytes, (const char *) p->cluster_uuid, 16);
+    appendBinaryStringInfo(&bytes, (const char *) p->database_uuid, 16);
+    appendBinaryStringInfo(&bytes, (const char *) p->allocation_uuid, 16);
+    appendBinaryStringInfo(&bytes, (const char *) p->node_incarnation, 16);
+    appendBinaryStringInfo(&bytes, (const char *) p->operation_uuid, 16);
+    fileset_digest_u64(&bytes, p->system_identifier);
+    fileset_digest_u64(&bytes, p->group_id);
+    fileset_digest_u64(&bytes, p->group_generation);
+    fileset_digest_u64(&bytes, p->local_incarnation);
+    fileset_digest_u32(&bytes, p->node_id);
+    fileset_digest_u32(&bytes, p->database_oid);
+    hash = pg_cryptohash_create(PG_SHA256);
+    ok = hash != NULL && pg_cryptohash_init(hash) >= 0 &&
+         pg_cryptohash_update(hash, (const uint8 *) bytes.data, bytes.len) >= 0 &&
+         pg_cryptohash_final(hash, digest, 32) >= 0;
+    if (hash) pg_cryptohash_free(hash);
+    pfree(bytes.data);
+    return ok;
+}
+
+void
+ShardFileSetIntentInit(void)
+{
+    void **slot = find_rendezvous_variable("partdist_fileset_intent_digest_v1");
+    *slot = (void *) ShardFileSetIntentDigestV1;
+}
+
+static bool
+fileset_intent_nonzero(const uint8 *p, Size n)
+{
+    Size i;
+    for (i = 0; i < n; i++) if (p[i] != 0) return true;
+    return false;
+}
+
+enum FileSetNativeXactState
+{
+    FILESET_NATIVE_UNKNOWN,
+    FILESET_NATIVE_IN_PROGRESS,
+    FILESET_NATIVE_COMMITTED,
+    FILESET_NATIVE_ABORTED
+};
+
+/* pg_xact_status checks full-XID epoch, CLOG truncation and the procarray,
+ * including prepared transactions. NULL/unknown is never treated as abort.
+ * Its answer is an observation, not an independent proof that the PG WAL
+ * commit record or the control-history authorization was durable. */
+static enum FileSetNativeXactState
+fileset_pg_xact_status(uint64 full_xid)
+{
+    FmgrInfo flinfo;
+    LOCAL_FCINFO(fcinfo, 1);
+    Datum result;
+    char *status;
+    enum FileSetNativeXactState state = FILESET_NATIVE_UNKNOWN;
+
+    if (!TransactionIdIsNormal(XidFromFullTransactionId(FullTransactionIdFromU64(full_xid))))
+        return FILESET_NATIVE_UNKNOWN;
+    fmgr_info(F_PG_XACT_STATUS, &flinfo);
+    InitFunctionCallInfoData(*fcinfo, &flinfo, 1, InvalidOid, NULL, NULL);
+    fcinfo->args[0].value = FullTransactionIdGetDatum(FullTransactionIdFromU64(full_xid));
+    fcinfo->args[0].isnull = false;
+    result = FunctionCallInvoke(fcinfo);
+    if (fcinfo->isnull)
+        return FILESET_NATIVE_UNKNOWN;
+    status = TextDatumGetCString(result);
+    if (strcmp(status, "in progress") == 0)
+        state = FILESET_NATIVE_IN_PROGRESS;
+    else if (strcmp(status, "committed") == 0)
+        state = FILESET_NATIVE_COMMITTED;
+    else if (strcmp(status, "aborted") == 0)
+        state = FILESET_NATIVE_ABORTED;
+    pfree(status);
+    return state;
+}
+
+/* The independently anchored transition binds these exact top/sub XIDs.
+ * A subtransaction's committed status alone is insufficient: its top-level
+ * transaction can still be running or abort. */
+static enum FileSetNativeXactState
+fileset_native_transaction_outcome(uint64 top_xid, uint64 sub_xid)
+{
+    enum FileSetNativeXactState top, sub;
+
+    if (sub_xid < top_xid)
+        return FILESET_NATIVE_UNKNOWN;
+    top = fileset_pg_xact_status(top_xid);
+    if (top != FILESET_NATIVE_COMMITTED || top_xid == sub_xid)
+        return top;
+    sub = fileset_pg_xact_status(sub_xid);
+    if (sub == FILESET_NATIVE_COMMITTED || sub == FILESET_NATIVE_ABORTED)
+        return sub;
+    return FILESET_NATIVE_UNKNOWN;
+}
+
+static bool
+fileset_intent_identity_valid(const ShardFileSetIntentV1 *intent, Oid shard)
+{
+    const ShardFileSetIntentProofV1 *p = &intent->proof;
+    uint8 digest[32];
+    int i;
+    if (intent->magic != SHARD_FILESET_INTENT_MAGIC ||
+        intent->version != SHARD_FILESET_INTENT_VERSION ||
+        intent->bytes != sizeof(*intent) || intent->reserved != 0 ||
+        intent->checksum != fileset_intent_checksum(intent) ||
+        !TransactionIdIsNormal(XidFromFullTransactionId(FullTransactionIdFromU64(intent->top_full_xid))) ||
+        !TransactionIdIsNormal(XidFromFullTransactionId(FullTransactionIdFromU64(intent->sub_full_xid))) ||
+        intent->sub_full_xid < intent->top_full_xid ||
+        intent->old_present > 1 || intent->after.magic != SHARD_FILESET_MAGIC ||
+        (!intent->old_present &&
+         fileset_intent_nonzero((const uint8 *) &intent->before, sizeof(intent->before))) ||
+        intent->after.shard_oid != shard || intent->after.nrels < 1 ||
+        intent->after.nrels > SHARD_FILESET_MAX_RELS ||
+        (intent->old_present &&
+         (intent->before.magic != SHARD_FILESET_MAGIC || intent->before.shard_oid != shard ||
+          intent->before.nrels < 1 || intent->before.nrels > SHARD_FILESET_MAX_RELS)) ||
+        !p->system_identifier || p->system_identifier != GetSystemIdentifier() ||
+        !p->group_id || p->group_id > PG_INT64_MAX ||
+        !p->group_generation || p->group_generation > PG_INT64_MAX ||
+        !p->local_incarnation || !p->anchor_index || p->anchor_index > PG_INT64_MAX ||
+        !p->anchor_term || p->anchor_term > PG_INT64_MAX ||
+        !p->node_id || p->node_id >= PG_UINT16_MAX || !p->database_oid ||
+        !fileset_intent_nonzero(p->cluster_uuid, sizeof(p->cluster_uuid)) ||
+        !fileset_intent_nonzero(p->database_uuid, sizeof(p->database_uuid)) ||
+        !fileset_intent_nonzero(p->allocation_uuid, sizeof(p->allocation_uuid)) ||
+        !fileset_intent_nonzero(p->node_incarnation, sizeof(p->node_incarnation)) ||
+        !fileset_intent_nonzero(p->operation_uuid, sizeof(p->operation_uuid)) ||
+        !ShardFileSetIntentDigestV1(intent, digest) ||
+        memcmp(digest, p->transition_digest, sizeof(digest)) != 0)
+        return false;
+    for (i = 0; i < intent->after.nrels; i++)
+        if (intent->after.rels[i].loc.dbOid != p->database_oid ||
+            !OidIsValid(intent->after.rels[i].loc.spcOid) ||
+            !RelFileNumberIsValid(intent->after.rels[i].loc.relNumber))
+            return false;
+    if (intent->old_present)
+        for (i = 0; i < intent->before.nrels; i++)
+            if (intent->before.rels[i].loc.dbOid != p->database_oid ||
+                !OidIsValid(intent->before.rels[i].loc.spcOid) ||
+                !RelFileNumberIsValid(intent->before.rels[i].loc.relNumber))
+                return false;
+    return true;
+}
+
+/* Even absence must be checked against an independent committed anchor. A
+ * local intent and fileset can be rolled back or removed together. */
+static const ShardFileSetIntentProviderV1 *
+fileset_intent_provider(void)
+{
+    void **slot = find_rendezvous_variable("partdist_fileset_intent_provider_v1");
+    const ShardFileSetIntentProviderV1 *p = slot ? *slot : NULL;
+    if (!p || p->version != 1 || p->bytes != sizeof(*p) ||
+        !p->begin_guard || !p->end_guard ||
+        !p->begin_inventory || !p->inventory_note ||
+        !p->complete_inventory || !p->fileset_stage_ready || !p->end_inventory ||
+        !p->check_current || !p->authorize ||
+        !p->begin_resolution || !p->complete_resolution || !p->end_resolution)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("fileset identity and transaction-intent provider is unavailable"),
+                        errhint("Load the verified Raft control-history provider and retry the same operation; preserve the files.")));
+    return p;
+}
+
+/* Return false only for ENOENT. Existing malformed, unreadable or unsynced
+ * intent is evidence requiring recovery, never permission to create anew. */
+static bool
+fileset_intent_read(Oid shard, ShardFileSetIntentV1 *intent)
+{
+    char path[MAXPGPATH], dir[MAXPGPATH];
+    struct stat held, named;
+    volatile int fd = -1;
+    size_t offset = 0;
+    int saved;
+    fileset_intent_path(shard, path);
+    snprintf(dir, sizeof(dir), "%s/%s/%u", DataDir, PARTITION_WAL_DIR, shard);
+    fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0 && errno == ENOENT)
+        return false;
+    if (fd < 0)
+        ereport(ERROR, (errcode_for_file_access(), errmsg("cannot open fileset intent \"%s\": %m", path)));
+    PG_TRY();
+    {
+        if (fstat(fd, &held) != 0 || !S_ISREG(held.st_mode) || held.st_nlink != 1 ||
+            held.st_size != (off_t) sizeof(*intent))
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("fileset intent for shard %u has invalid type or size", shard)));
+        while (offset < sizeof(*intent))
+        {
+            ssize_t n = read(fd, (char *) intent + offset, sizeof(*intent) - offset);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0)
+            {
+                if (n == 0) errno = EIO;
+                ereport(ERROR, (errcode_for_file_access(), errmsg("cannot read fileset intent \"%s\": %m", path)));
+            }
+            offset += (size_t) n;
+        }
+        if (!fileset_intent_identity_valid(intent, shard))
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("fileset intent for shard %u has invalid identity or checksum", shard),
+                            errhint("Preserve it and use the original anchored recovery request.")));
+        if (ShardDurableSyncFd(fd) != 0 || ShardDurableSyncDirectory(dir) != 0)
+            ereport(ERROR, (errcode_for_file_access(), errmsg("cannot synchronize fileset intent \"%s\": %m", path)));
+        if (lstat(path, &named) != 0 || !S_ISREG(named.st_mode) || named.st_nlink != 1 ||
+            held.st_dev != named.st_dev || held.st_ino != named.st_ino ||
+            held.st_size != named.st_size)
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("fileset intent identity changed during validation")));
+    }
+    PG_FINALLY();
+    {
+        saved = errno;
+        if (fd >= 0) (void) close(fd);
+        errno = saved;
+    }
+    PG_END_TRY();
+    return true;
+}
+/* Readers may coexist. A fileset replacement upgrades to transaction-level
+ * Exclusive without waiting, so it cannot deadlock with existing users. */
+static bool
+fileset_try_registration_lock(Oid shard_oid)
+{
+    LOCKTAG tag;
+    volatile LockAcquireResult result = LOCKACQUIRE_NOT_AVAIL;
+    SET_LOCKTAG_ADVISORY(tag, 0, UINT32_C(0x53485047), shard_oid,
+                         UINT16_C(0x4653));
+    HOLD_INTERRUPTS();
+    PG_TRY();
+    {
+        result = LockAcquire(&tag, ShareLock, true, true);
+    }
+    PG_FINALLY();
+    {
+        RESUME_INTERRUPTS();
+    }
+    PG_END_TRY();
+    return result != LOCKACQUIRE_NOT_AVAIL;
+}
+
+static bool
+fileset_release_registration_lock(Oid shard_oid)
+{
+    LOCKTAG tag;
+    SET_LOCKTAG_ADVISORY(tag, 0, UINT32_C(0x53485047), shard_oid,
+                         UINT16_C(0x4653));
+    return LockRelease(&tag, ShareLock, true);
+}
+
+bool
+ShardFileSetTryTransactionShared(Oid shard_oid)
+{
+    LOCKTAG tag;
+    if (!OidIsValid(shard_oid) || !IsTransactionState())
+        return false;
+    SET_LOCKTAG_ADVISORY(tag, 0, UINT32_C(0x53485047), shard_oid,
+                         UINT16_C(0x4653));
+    return LockAcquire(&tag, ShareLock, false, true) != LOCKACQUIRE_NOT_AVAIL;
+}
+
+bool
+ShardFileSetTryTransactionExclusive(Oid shard_oid)
+{
+    LOCKTAG tag;
+    if (!OidIsValid(shard_oid) || !IsTransactionState())
+        return false;
+    SET_LOCKTAG_ADVISORY(tag, 0, UINT32_C(0x53485047), shard_oid,
+                         UINT16_C(0x4653));
+    return LockAcquire(&tag, ExclusiveLock, false, true) != LOCKACQUIRE_NOT_AVAIL;
+}
+
+/* A transactional fileset replacement must remain exclusive through PG
+ * commit/abort/PREPARE, including the lifetime of a prepared transaction.
+ * This is a different lock tag from the shared storage fence: never upgrade
+ * that shared lock while another backend may be using it. */
+static void
+fileset_hold_registration_until_outcome(Oid shard_oid)
+{
+    if (!IsTransactionState())
+        ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                        errmsg("shard %u fileset replacement requires a PostgreSQL transaction", shard_oid)));
+    if (!ShardFileSetTryTransactionExclusive(shard_oid))
+        ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                        errmsg("shard %u has another in-flight fileset change", shard_oid),
+                        errhint("Retry after the original transaction or prepared transaction finishes.")));
+}
+
+static bool
+fileset_try_recovery_exclusive(Oid shard_oid)
+{
+    LOCKTAG tag;
+    volatile LockAcquireResult result = LOCKACQUIRE_NOT_AVAIL;
+    SET_LOCKTAG_ADVISORY(tag, 0, UINT32_C(0x53485047), shard_oid,
+                         UINT16_C(0x4653));
+    HOLD_INTERRUPTS();
+    PG_TRY();
+    {
+        result = LockAcquire(&tag, ExclusiveLock, true, true);
+    }
+    PG_FINALLY();
+    {
+        RESUME_INTERRUPTS();
+    }
+    PG_END_TRY();
+    return result != LOCKACQUIRE_NOT_AVAIL;
+}
+
+/* An independently committed anchor can survive a crash before its local
+ * intent was installed. Reconstruct only its exact bytes under a fresh scoped
+ * proof and the same exclusive registration lock used for normal recovery. */
+static void
+fileset_restore_anchored_missing(Oid shard, ShardFileSetIntentV1 *missing,
+                                 const ShardFileSetIntentProviderV1 *provider)
+{
+    ShardFileSetIntentV1 existing;
+    char path[MAXPGPATH];
+    volatile bool scoped = false, locked = false, released = true;
+    int outcome = SHARD_FILESET_INTENT_UNKNOWN;
+
+    missing->checksum = fileset_intent_checksum(missing);
+    if (!fileset_intent_identity_valid(missing, shard))
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("committed fileset intent for shard %u has invalid identity", shard)));
+    if (!fileset_try_recovery_exclusive(shard))
+        ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                        errmsg("fileset intent reconstruction for shard %u is waiting for active users", shard)));
+    locked = true;
+    PG_TRY();
+    {
+        if (fileset_intent_read(shard, &existing))
+        {
+            if (memcmp(&existing, missing, sizeof(existing)) != 0)
+                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                                errmsg("local and committed fileset intents disagree")));
+        }
+        else
+        {
+            HOLD_INTERRUPTS();
+            PG_TRY();
+            {
+                scoped = provider->begin_resolution(missing, &outcome);
+            }
+            PG_FINALLY();
+            {
+                RESUME_INTERRUPTS();
+            }
+            PG_END_TRY();
+            if (!scoped)
+                ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                                errmsg("missing fileset intent has no fresh committed proof")));
+            fileset_require_existing_directory(shard);
+            fileset_intent_path(shard, path);
+            shard_marker_write_existing(path, (const char *) missing, sizeof(*missing));
+        }
+    }
+    PG_FINALLY();
+    {
+        PG_TRY();
+        {
+            if (scoped) provider->end_resolution();
+        }
+        PG_FINALLY();
+        {
+            if (locked)
+            {
+                LOCKTAG tag;
+                SET_LOCKTAG_ADVISORY(tag, 0, UINT32_C(0x53485047), shard,
+                                     UINT16_C(0x4653));
+                released = LockRelease(&tag, ExclusiveLock, true);
+            }
+        }
+        PG_END_TRY();
+    }
+    PG_END_TRY();
+    if (!released) elog(ERROR, "fileset intent reconstruction lock was lost");
+}
+
+/* Called under the session Shared registration fence. A provider holds its
+ * exact independently committed proof throughout resolution; a local file or
+ * catalog observation by itself never determines the transaction outcome. */
+static void
+fileset_reconcile_intent(Oid shard, const ShardFileSet *requested)
+{
+    const ShardFileSetIntentProviderV1 *provider = fileset_intent_provider();
+    ShardFileSetIntentV1 intent;
+    ShardFileSet current;
+    char path[MAXPGPATH], intent_path[MAXPGPATH];
+    struct stat st;
+    bool present, regular, durable;
+    volatile bool locked = false, scoped = false, released = true;
+    volatile int outcome = SHARD_FILESET_INTENT_UNKNOWN;
+
+    if (!fileset_intent_read(shard, &intent))
+    {
+        ShardFileSetIntentV1 missing;
+        bool has_missing = false;
+        memset(&missing, 0, sizeof(missing));
+        FileSetPath(shard, path, NULL);
+        present = lstat(path, &st) == 0;
+        if (!present && errno != ENOENT)
+            ereport(ERROR, (errcode_for_file_access(), errmsg("cannot inspect fileset \"%s\": %m", path)));
+        if (present && (!LoadShardFileSetForRecovery(shard, &current, &regular, &durable) ||
+                        !regular || !durable))
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("fileset for shard %u is not verifiably durable", shard)));
+        if (!provider->check_current(shard, present ? &current : NULL, present,
+                                     &missing, &has_missing))
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("fileset history for shard %u cannot validate the current file and absent intent", shard),
+                            errhint("Reconcile the exact committed anchor and preserve local files before retrying.")));
+        if (!has_missing)
+            return;
+        fileset_restore_anchored_missing(shard, &missing, provider);
+        if (!fileset_intent_read(shard, &intent) ||
+            memcmp(&intent, &missing, sizeof(intent)) != 0)
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("reconstructed fileset intent was not retained exactly")));
+    }
+    if (!fileset_try_recovery_exclusive(shard))
+        ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                        errmsg("fileset recovery for shard %u is waiting for active users", shard),
+                        errhint("Retry the same request after active or prepared transactions finish.")));
+    locked = true;
+    PG_TRY();
+    {
+        ShardFileSetIntentV1 checked;
+        int resolved = SHARD_FILESET_INTENT_UNKNOWN;
+        if (!fileset_intent_read(shard, &checked) || memcmp(&checked, &intent, sizeof(intent)) != 0)
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("fileset intent changed before exclusive recovery")));
+        HOLD_INTERRUPTS();
+        PG_TRY();
+        {
+            scoped = provider->begin_resolution(&intent, &resolved);
+        }
+        PG_FINALLY();
+        {
+            RESUME_INTERRUPTS();
+        }
+        PG_END_TRY();
+        if (!scoped)
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("fileset intent for shard %u lacks a current committed identity proof", shard)));
+        outcome = resolved;
+        if (outcome == SHARD_FILESET_INTENT_CURRENT_TRANSACTION)
+        {
+            if (!IsTransactionState() || !requested ||
+                U64FromFullTransactionId(GetTopFullTransactionIdIfAny()) != intent.top_full_xid ||
+                U64FromFullTransactionId(GetCurrentFullTransactionIdIfAny()) != intent.sub_full_xid ||
+                memcmp(requested, &intent.after, sizeof(*requested)) != 0)
+                ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                                errmsg("fileset intent belongs to a different or incomplete transaction")));
+        }
+        else if (outcome == SHARD_FILESET_INTENT_COMMITTED ||
+                 outcome == SHARD_FILESET_INTENT_ABORT_RECONCILED)
+        {
+            enum FileSetNativeXactState native =
+                fileset_native_transaction_outcome(intent.top_full_xid, intent.sub_full_xid);
+
+            if ((outcome == SHARD_FILESET_INTENT_COMMITTED && native != FILESET_NATIVE_COMMITTED) ||
+                (outcome == SHARD_FILESET_INTENT_ABORT_RECONCILED && native != FILESET_NATIVE_ABORTED))
+                ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                                errmsg("fileset transaction outcome for shard %u is not confirmed by PostgreSQL", shard),
+                                errhint("Preserve the intent; finish the original prepared transaction or restore verifiable PG transaction history.")));
+            FileSetPath(shard, path, NULL);
+            present = lstat(path, &st) == 0;
+            if (!present && errno != ENOENT)
+                ereport(ERROR, (errcode_for_file_access(), errmsg("cannot inspect fileset \"%s\": %m", path)));
+            if (present && (!LoadShardFileSetForRecovery(shard, &current, &regular, &durable) ||
+                            !regular || !durable ||
+                            (memcmp(&current, &intent.after, sizeof(current)) != 0 &&
+                             (!intent.old_present || memcmp(&current, &intent.before, sizeof(current)) != 0))))
+                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                                errmsg("fileset contents do not match the anchored transition"),
+                                errhint("Preserve both files and resolve the original request.")));
+            if (outcome == SHARD_FILESET_INTENT_COMMITTED)
+            {
+                if (!present || memcmp(&current, &intent.after, sizeof(current)) != 0)
+                    shard_marker_write_existing(path, (const char *) &intent.after, sizeof(intent.after));
+            }
+            else if (intent.old_present)
+            {
+                if (!present || memcmp(&current, &intent.before, sizeof(current)) != 0)
+                    shard_marker_write_existing(path, (const char *) &intent.before, sizeof(intent.before));
+            }
+            else if (present)
+                shard_marker_remove(path); /* exact after-image checked above */
+            if (!provider->complete_resolution(&intent, outcome))
+                ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                                errmsg("fileset recovery outcome is not durably confirmed"),
+                                errhint("Preserve the intent and retry the same operation UUID.")));
+            /* Completion may involve remote I/O. Never remove a replacement
+             * or damaged intent if the named inode changed in the meantime. */
+            if (!fileset_intent_read(shard, &checked) ||
+                memcmp(&checked, &intent, sizeof(intent)) != 0)
+                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                                errmsg("fileset intent changed before recovery cleanup"),
+                                errhint("Preserve the current file and reconcile the original operation UUID.")));
+            fileset_intent_path(shard, intent_path);
+            shard_marker_remove(intent_path);
+        }
+        else
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("fileset transaction outcome for shard %u is pending or unknown", shard),
+                            errhint("Resolve the original PREPARE or restore the exact committed anchor; do not remove the intent.")));
+    }
+    PG_FINALLY();
+    {
+        PG_TRY();
+        {
+            if (scoped) provider->end_resolution();
+        }
+        PG_FINALLY();
+        {
+            if (locked)
+            {
+                LOCKTAG tag;
+                SET_LOCKTAG_ADVISORY(tag, 0, UINT32_C(0x53485047), shard,
+                                     UINT16_C(0x4653));
+                released = LockRelease(&tag, ExclusiveLock, true);
+            }
+        }
+        PG_END_TRY();
+    }
+    PG_END_TRY();
+    if (!released) elog(ERROR, "fileset recovery lock was lost");
+}
+
+static void
+fileset_begin_intent(const ShardFileSet *before, bool old_present,
+                     const ShardFileSet *after)
+{
+    const ShardFileSetIntentProviderV1 *provider = fileset_intent_provider();
+    ShardFileSetIntentV1 intent, expected;
+    char path[MAXPGPATH];
+
+    if (!IsTransactionState())
+        ereport(ERROR, (errmsg("fileset changes require a PostgreSQL transaction")));
+    memset(&intent, 0, sizeof(intent));
+    intent.magic = SHARD_FILESET_INTENT_MAGIC;
+    intent.version = SHARD_FILESET_INTENT_VERSION;
+    intent.bytes = sizeof(intent);
+    intent.top_full_xid = U64FromFullTransactionId(GetTopFullTransactionId());
+    intent.sub_full_xid = U64FromFullTransactionId(GetCurrentFullTransactionId());
+    intent.old_present = old_present ? 1 : 0;
+    if (old_present) intent.before = *before;
+    intent.after = *after;
+    expected = intent;
+    /* Do not commit a new control anchor for a directory that is already
+     * known missing or unsynchronizable. Recheck after authorization too:
+     * a lost reply or later I/O error must retain the same operation. */
+    fileset_require_existing_directory(after->shard_oid);
+    /* Provider must first persist the exact operation and independently bind
+     * it to committed group history. It may fill proof, no other fields. */
+    if (!provider->authorize(&intent))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("fileset transition lacks a committed identity and transaction anchor")));
+    memset(&expected.proof, 0, sizeof(expected.proof));
+    {
+        ShardFileSetIntentProofV1 proof = intent.proof;
+        memset(&intent.proof, 0, sizeof(intent.proof));
+        if (memcmp(&intent, &expected, sizeof(intent)) != 0)
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("fileset intent provider changed the authorized transition")));
+        intent.proof = proof;
+    }
+    intent.checksum = fileset_intent_checksum(&intent);
+    if (!fileset_intent_identity_valid(&intent, after->shard_oid))
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("fileset intent provider returned an invalid identity proof")));
+    fileset_require_existing_directory(after->shard_oid);
+    fileset_intent_path(after->shard_oid, path);
+    shard_marker_write_existing(path, (const char *) &intent, sizeof(intent));
+}
+
+static void
+RegisterShardFileSetUnlocked(const ShardFileSet *fs)
+{
+    char    path[MAXPGPATH];
+    char    sentinel[MAXPGPATH];
+    struct stat st;
+    ShardFileSet cur;
+    RelFileLocator locators[SHARD_FILESET_MAX_RELS];
+    bool regular_exact, durable;
+    int     i;
+
+    if (fs->nrels < 1 || fs->nrels > SHARD_FILESET_MAX_RELS ||
+        fs->magic != SHARD_FILESET_MAGIC)
+        ereport(ERROR, (errmsg("invalid shard fileset for %u", fs->shard_oid)));
+    if (IsTransactionState())
+        ShardDurablePinTransaction();
+    /* A drop notice is durable historical evidence. OID reuse alone cannot
+     * authorize erasing it; controlled recovery must resolve the old shard. */
+    ShardDropSentinelPath(fs->shard_oid, sentinel, sizeof(sentinel));
+    if (lstat(sentinel, &st) == 0)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("shard %u has an unresolved drop sentinel", fs->shard_oid),
+                        errhint("Preserve the old shard files and complete an authenticated retirement or rejoin.")));
+    if (errno != ENOENT)
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("cannot inspect shard drop sentinel \"%s\": %m", sentinel)));
+
+    fileset_reconcile_intent(fs->shard_oid, fs);
+    FileSetPath(fs->shard_oid, path, NULL);
+    if (lstat(path, &st) == 0)
+    {
+        if (!LoadShardFileSetForRecovery(fs->shard_oid, &cur,
+                                        &regular_exact, &durable) ||
+            !regular_exact || !durable)
+        {
+            int cause = errno ? errno : EILSEQ;
+            ereport(ERROR, (errcode(cause == EILSEQ ? ERRCODE_DATA_CORRUPTED : ERRCODE_IO_ERROR),
+                            errmsg("shard %u fileset is not verifiably durable", fs->shard_oid),
+                            errdetail("File validation or synchronization failed: %s.", strerror(cause)),
+                            errhint("Preserve the files and recover the exact shard identity before retrying.")));
+        }
+        if (memcmp(&cur, fs, sizeof(*fs)) != 0)
+        {
+            fileset_hold_registration_until_outcome(fs->shard_oid);
+            fileset_begin_intent(&cur, true, fs);
+            shard_marker_write_existing(path, (const char *) fs, sizeof(*fs));
+        }
+    }
+    else if (errno == ENOENT)
+    {
+        fileset_hold_registration_until_outcome(fs->shard_oid);
+        fileset_begin_intent(NULL, false, fs);
+        shard_marker_write_existing(path, (const char *) fs, sizeof(*fs));
+    }
+    else
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("cannot inspect shard fileset \"%s\": %m", path)));
+    /* A rename may have succeeded before a failed directory fsync or a lost
+     * reply. Reread and synchronize the exact named inode on every retry. */
+    if (!LoadShardFileSetForRecovery(fs->shard_oid, &cur,
+                                    &regular_exact, &durable) ||
+        !regular_exact || !durable || memcmp(&cur, fs, sizeof(*fs)) != 0)
+    {
+        int cause = errno ? errno : EILSEQ;
+        ereport(ERROR, (errcode(ERRCODE_IO_ERROR),
+                        errmsg("cannot confirm the durable fileset for shard %u", fs->shard_oid),
+                        errdetail("File validation or synchronization failed: %s.", strerror(cause)),
+                        errhint("Keep the files and retry the same registration after checking storage.")));
+    }
+
+    for (i = 0; i < fs->nrels; i++)
+        locators[i] = fs->rels[i].loc;
+    PartWALSyncRegisterBatch(fs->shard_oid, locators, fs->nrels);
+}
+
 void
 RegisterShardFileSet(const ShardFileSet *fs)
 {
-    char    path[MAXPGPATH];
-    char    tmp[MAXPGPATH];
-    int     fd;
-    ssize_t nb;
-    int     i;
-
-    /* 1) Complete physical locators, including database and tablespace. */
-    for (i = 0; i < fs->nrels; i++)
-        PartWALSyncRegister(fs->shard_oid, &fs->rels[i].loc);
-
-    /* 2) 原子持久化（tmp + fsync + rename），bgworker 启动时重建注册用 */
-    InitPartitionWALDirectory(fs->shard_oid);
-    FileSetPath(fs->shard_oid, path, tmp);
-
-    /*
-     * T7.8：本分片重新登记，说明它又归本节点维护了 —— 清掉上一轮的
-     * "已通知过 DROP" 哨兵，否则同一个 OID 被复用后再删就不再发通知。
-     */
+    const ShardFileSetIntentProviderV1 *volatile provider = NULL;
+    volatile bool released = false;
+    volatile bool registration_locked = false;
+    volatile bool registration_released = true;
+    volatile bool guarded = false;
+    if (fs == NULL || !OidIsValid(fs->shard_oid))
+        ereport(ERROR, (errmsg("invalid shard fileset identity")));
+    shard_fileset_storage_enter(fs->shard_oid);
+    PG_TRY();
     {
-        char sentinel[MAXPGPATH];
-
-        ShardDropSentinelPath(fs->shard_oid, sentinel, sizeof(sentinel));
-        (void) unlink(sentinel);
-    }
-
-    /*
-     * ★ 内容没变就不重写（2026-09-15）。本函数按 DML 频度被每个 backend 调
-     *   （去重只在 backend 本地），连接池一抖动就是一批 backend 各自"首次登记"
-     *   同一分片 —— 每次都是写文件 + fsync + rename，全在写路径上白花，也正是
-     *   上面那个并发窗口的来源。已持久化的内容与本次一致时，上面的 shmem 登记
-     *   已经做完（幂等），这里直接返回；只有 fileset 真变了（DDL）才落盘。
-     */
-    {
-        ShardFileSet    cur;
-
-        if (LoadShardFileSet(fs->shard_oid, &cur) &&
-            memcmp(&cur, fs, sizeof(*fs)) == 0)
-            return;
-    }
-
-    fd = OpenTransientFile(tmp, O_WRONLY | O_CREAT | O_TRUNC | PG_BINARY);
-    if (fd < 0)
-    {
-        ereport(WARNING,
-                (errcode_for_file_access(),
-                 errmsg("pg_partdist: 无法创建 fileset 临时文件 \"%s\": %m",
-                        tmp),
-                 errhint("shmem 登记已生效、本次运行照常捕获，但重启后该分片不会"
-                         "重建登记；修好文件系统后重跑 partdist.register_shard_fileset()。")));
-        return;
-    }
-
-    do {
-        nb = write(fd, fs, sizeof(*fs));
-    } while (nb < 0 && errno == EINTR);
-
-    if (nb == (ssize_t) sizeof(*fs) && pg_fsync(fd) == 0)
-    {
-        CloseTransientFile(fd);
-        if (rename(tmp, path) != 0)
+        registration_locked = fileset_try_registration_lock(fs->shard_oid);
+        if (!registration_locked)
+            ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                            errmsg("shard %u fileset registration is already in progress", fs->shard_oid),
+                            errhint("Retry the same registration.")));
+        provider = fileset_intent_provider();
+        HOLD_INTERRUPTS();
+        PG_TRY();
         {
-            ereport(WARNING,
-                    (errcode_for_file_access(),
-                     errmsg("pg_partdist: 无法就位 fileset 文件 \"%s\": %m",
-                            path),
-                     errhint("shmem 登记已生效、本次运行照常捕获，但重启后该分片不会"
-                             "重建登记；修好文件系统后重跑 partdist.register_shard_fileset()。")));
-            (void) unlink(tmp);
+            guarded = provider->begin_guard(fs->shard_oid);
         }
-        else
-            fsync_shard_dir(fs->shard_oid);
+        PG_FINALLY();
+        {
+            RESUME_INTERRUPTS();
+        }
+        PG_END_TRY();
+        if (!guarded)
+            ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                            errmsg("shard %u fileset identity could not be guarded", fs->shard_oid),
+                            errhint("Retry after the committed identity and epoch can be verified.")));
+        RegisterShardFileSetUnlocked(fs);
     }
-    else
+    PG_FINALLY();
     {
-        ereport(WARNING,
-                (errcode_for_file_access(),
-                 errmsg("pg_partdist: fileset 文件 \"%s\" 写入失败: %m", tmp)));
-        CloseTransientFile(fd);
-        (void) unlink(tmp);
+        PG_TRY();
+        {
+            if (guarded) provider->end_guard();
+        }
+        PG_FINALLY();
+        {
+            if (registration_locked)
+                registration_released = fileset_release_registration_lock(fs->shard_oid);
+            released = ShardStorageReleaseWriteLock(fs->shard_oid);
+        }
+        PG_END_TRY();
     }
+    PG_END_TRY();
+    if (!released || !registration_released)
+        elog(ERROR, "shard fileset registration lock was lost");
 }
 
 bool
@@ -1825,11 +2615,14 @@ LoadShardFileSetForRecovery(Oid shard_oid, ShardFileSet *fs,
 {
     char path[MAXPGPATH];
     char dir[MAXPGPATH];
+    char parent[MAXPGPATH];
     struct stat before;
     struct stat after;
     struct stat named;
     int flags = O_RDONLY | PG_BINARY;
     int fd;
+    int failure = 0;
+    size_t nread = 0;
     bool loaded = false;
 
     *regular_exact = false;
@@ -1841,32 +2634,74 @@ LoadShardFileSetForRecovery(Oid shard_oid, ShardFileSet *fs,
     fd = OpenTransientFile(path, flags);
     if (fd < 0)
         return false;
-    if (fstat(fd, &before) != 0 || !S_ISREG(before.st_mode) ||
-        before.st_size != (off_t) sizeof(*fs))
+    if (fstat(fd, &before) != 0)
+    {
+        failure = errno;
         goto done;
+    }
+    if (!S_ISREG(before.st_mode) || before.st_size != (off_t) sizeof(*fs))
+    {
+        failure = EILSEQ;
+        goto done;
+    }
     *regular_exact = true;
-    if (read(fd, fs, sizeof(*fs)) != (ssize_t) sizeof(*fs) ||
-        fs->magic != SHARD_FILESET_MAGIC || fs->shard_oid != shard_oid ||
+    while (nread < sizeof(*fs))
+    {
+        ssize_t n = read(fd, (char *) fs + nread, sizeof(*fs) - nread);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+        {
+            failure = n < 0 ? errno : EIO;
+            goto done;
+        }
+        nread += (size_t) n;
+    }
+    if (fs->magic != SHARD_FILESET_MAGIC || fs->shard_oid != shard_oid ||
         fs->nrels < 1 || fs->nrels > SHARD_FILESET_MAX_RELS)
+    {
+        failure = EILSEQ;
         goto done;
+    }
     loaded = true;
-    if (!enableFsync || pg_fsync(fd) != 0)
+    if (ShardDurableSyncFd(fd) != 0)
+    {
+        failure = errno ? errno : EIO;
         goto done;
+    }
     snprintf(dir, sizeof(dir), "%s/%s/%u", DataDir,
              PARTITION_WAL_DIR, shard_oid);
-    fsync_fname(dir, true);
-    if (fstat(fd, &after) != 0 || lstat(path, &named) != 0 ||
-        !S_ISREG(named.st_mode) ||
+    snprintf(parent, sizeof(parent), "%s/%s", DataDir, PARTITION_WAL_DIR);
+    if (ShardDurableSyncDirectory(DataDir) != 0 ||
+        ShardDurableSyncDirectory(parent) != 0 ||
+        ShardDurableSyncDirectory(dir) != 0)
+    {
+        failure = errno ? errno : EIO;
+        goto done;
+    }
+    if (fstat(fd, &after) != 0 || lstat(path, &named) != 0)
+    {
+        failure = errno ? errno : EIO;
+        goto done;
+    }
+    if (!S_ISREG(named.st_mode) ||
         before.st_dev != after.st_dev || before.st_ino != after.st_ino ||
         before.st_size != after.st_size ||
         before.st_dev != named.st_dev || before.st_ino != named.st_ino ||
         before.st_size != named.st_size)
+    {
+        failure = EILSEQ;
         goto done;
+    }
     *durable = true;
 
 done:
     if (CloseTransientFile(fd) != 0)
+    {
+        if (!failure) failure = errno ? errno : EIO;
         *durable = false;
+    }
+    errno = failure;
     return loaded;
 }
 
@@ -1929,44 +2764,214 @@ pg_partdist_shard_fileset_status(PG_FUNCTION_ARGS)
     PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(json.data)));
 }
 
+static void
+LoadAndRegisterShardFileSet(Oid shard_oid)
+{
+    const ShardFileSetIntentProviderV1 *volatile provider = NULL;
+    ShardFileSet fs;
+    volatile bool released = false;
+    volatile bool registration_locked = false;
+    volatile bool registration_released = true;
+    volatile bool guarded = false;
+    RelFileLocator locators[SHARD_FILESET_MAX_RELS];
+    char path[MAXPGPATH];
+    char sentinel[MAXPGPATH];
+    struct stat st;
+    bool regular_exact, durable;
+    int i;
+
+    shard_fileset_storage_enter(shard_oid);
+    PG_TRY();
+    {
+        registration_locked = fileset_try_registration_lock(shard_oid);
+        if (!registration_locked)
+            ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                            errmsg("shard %u fileset registration is already in progress", shard_oid)));
+        provider = fileset_intent_provider();
+        HOLD_INTERRUPTS();
+        PG_TRY();
+        {
+            guarded = provider->begin_guard(shard_oid);
+        }
+        PG_FINALLY();
+        {
+            RESUME_INTERRUPTS();
+        }
+        PG_END_TRY();
+        if (!guarded)
+            ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                            errmsg("shard %u fileset identity could not be guarded", shard_oid),
+                            errhint("Retry after the committed identity and epoch can be verified.")));
+        ShardDropSentinelPath(shard_oid, sentinel, sizeof(sentinel));
+        if (lstat(sentinel, &st) == 0)
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("shard %u has an unresolved drop sentinel", shard_oid),
+                            errhint("Preserve its files and complete authenticated retirement or rejoin.")));
+        if (errno != ENOENT)
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("cannot inspect shard drop sentinel \"%s\": %m", sentinel)));
+        /* A retirement sentinel must be resolved before intent recovery can
+         * rewrite or remove anything for an OID that may have been reused. */
+        fileset_reconcile_intent(shard_oid, NULL);
+        FileSetPath(shard_oid, path, NULL);
+        if (lstat(path, &st) == 0)
+        {
+            if (!LoadShardFileSetForRecovery(shard_oid, &fs,
+                                            &regular_exact, &durable) ||
+                !regular_exact || !durable)
+            {
+                int cause = errno ? errno : EILSEQ;
+                ereport(ERROR, (errcode(cause == EILSEQ ? ERRCODE_DATA_CORRUPTED : ERRCODE_IO_ERROR),
+                                errmsg("cannot recover shard %u from its fileset", shard_oid),
+                                errdetail("File validation or synchronization failed: %s.", strerror(cause)),
+                                errhint("Preserve the files and verify the shard identity and storage.")));
+            }
+            for (i = 0; i < fs.nrels; i++)
+                locators[i] = fs.rels[i].loc;
+            PartWALSyncRegisterBatch(shard_oid, locators, fs.nrels);
+            ereport(DEBUG1,
+                    (errmsg("pg_partdist: restored shard %u fileset with %d members",
+                            shard_oid, fs.nrels)));
+        }
+        else if (errno != ENOENT)
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("cannot inspect shard fileset \"%s\": %m", path)));
+    }
+    PG_FINALLY();
+    {
+        PG_TRY();
+        {
+            if (guarded) provider->end_guard();
+        }
+        PG_FINALLY();
+        {
+            if (registration_locked)
+                registration_released = fileset_release_registration_lock(shard_oid);
+            released = ShardStorageReleaseWriteLock(shard_oid);
+        }
+        PG_END_TRY();
+    }
+    PG_END_TRY();
+    if (!released || !registration_released)
+        elog(ERROR, "shard fileset registration lock was lost");
+}
+
 void
 LoadAllShardFileSets(void)
 {
     char           dirpath[MAXPGPATH];
-    DIR           *dir;
+    const ShardFileSetIntentProviderV1 *provider = fileset_intent_provider();
+    DIR           *volatile dir = NULL;
     struct dirent *de;
+    List          *shards = NIL;
+    ListCell      *cell;
+    volatile bool inventory_scoped = false;
+    bool           root_missing = false;
+    struct stat    opened_root, named_root;
 
-    snprintf(dirpath, MAXPGPATH, "%s/%s", DataDir, PARTITION_WAL_DIR);
-
-    dir = AllocateDir(dirpath);
-    if (dir == NULL)
-        return;
-
-    while ((de = ReadDir(dir, dirpath)) != NULL)
+    if (snprintf(dirpath, MAXPGPATH, "%s/%s", DataDir, PARTITION_WAL_DIR) >= MAXPGPATH)
+        elog(ERROR, "ParWAL root directory path is too long");
+    PG_TRY();
     {
-        Oid          shard_oid;
-        char        *endptr;
-        ShardFileSet fs;
-        int          i;
+        /* A filesystem listing cannot prove that a historical directory was
+         * not lost. The independently authenticated inventory stays fenced
+         * through validation and the subsequent mapping publication. */
+        HOLD_INTERRUPTS();
+        PG_TRY();
+        {
+            inventory_scoped = provider->begin_inventory();
+        }
+        PG_FINALLY(); { RESUME_INTERRUPTS(); }
+        PG_END_TRY();
+        if (!inventory_scoped)
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("authoritative shard inventory is unavailable"),
+                            errhint("Restore the independently committed node history and retry recovery.")));
 
-        if (de->d_name[0] == '.')
-            continue;
-
-        shard_oid = (Oid) strtoul(de->d_name, &endptr, 10);
-        if (*endptr != '\0' || shard_oid == 0)
-            continue;
-
-        if (!LoadShardFileSet(shard_oid, &fs))
-            continue;
-
-        for (i = 0; i < fs.nrels; i++)
-            PartWALSyncRegister(shard_oid, &fs.rels[i].loc);
-
-        ereport(DEBUG1,
-                (errmsg("pg_partdist: 从持久化 fileset 重建 shard %u 的 "
-                        "%d 个成员注册", shard_oid, fs.nrels)));
+        dir = AllocateDir(dirpath);
+        if (dir == NULL)
+        {
+            if (errno != ENOENT)
+                ereport(ERROR, (errcode_for_file_access(),
+                                errmsg("cannot inspect ParWAL root \"%s\": %m", dirpath)));
+            root_missing = true;
+        }
+        else if (fstat(dirfd(dir), &opened_root) != 0 || lstat(dirpath, &named_root) != 0 ||
+                 !S_ISDIR(opened_root.st_mode) || !S_ISDIR(named_root.st_mode) ||
+                 opened_root.st_dev != named_root.st_dev || opened_root.st_ino != named_root.st_ino)
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("ParWAL root identity is invalid or changed")));
+        else while ((de = ReadDir(dir, dirpath)) != NULL)
+        {
+            unsigned long parsed;
+            Oid shard_oid;
+            char *endptr;
+            char canonical[32];
+            char shard_path[MAXPGPATH];
+            struct stat shard_stat;
+            if (de->d_name[0] == '.' || de->d_name[0] < '0' || de->d_name[0] > '9')
+                continue;
+            errno = 0;
+            parsed = strtoul(de->d_name, &endptr, 10);
+            if (*endptr != '\0')
+                continue;
+            if (errno == ERANGE || parsed == 0 || parsed > UINT_MAX)
+                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                                errmsg("invalid numeric shard directory \"%s\"", de->d_name)));
+            shard_oid = (Oid) parsed;
+            snprintf(canonical, sizeof(canonical), "%u", shard_oid);
+            if (snprintf(shard_path, sizeof(shard_path), "%s/%s", dirpath, de->d_name) >= (int) sizeof(shard_path))
+                elog(ERROR, "shard directory path is too long");
+            if (lstat(shard_path, &shard_stat) != 0)
+                ereport(ERROR, (errcode_for_file_access(),
+                                errmsg("cannot inspect shard directory \"%s\": %m", shard_path)));
+            if (!S_ISDIR(shard_stat.st_mode))
+                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                                errmsg("shard path \"%s\" is not an actual directory", shard_path)));
+            if (strcmp(canonical, de->d_name) != 0 ||
+                list_member_oid(shards, shard_oid) || !provider->inventory_note(shard_oid))
+                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                                errmsg("shard directory \"%s\" is not in the authoritative inventory", de->d_name),
+                                errhint("Preserve it and resolve its exact identity before retrying.")));
+            shards = lappend_oid(shards, shard_oid);
+        }
+        if (root_missing && (lstat(dirpath, &named_root) == 0 || errno != ENOENT))
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("ParWAL root changed during inventory")));
+        if (!root_missing && (lstat(dirpath, &named_root) != 0 ||
+                              !S_ISDIR(named_root.st_mode) ||
+                              opened_root.st_dev != named_root.st_dev ||
+                              opened_root.st_ino != named_root.st_ino))
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("ParWAL root changed during inventory")));
+        if (!provider->complete_inventory(root_missing))
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("local ParWAL directories do not match the authoritative shard inventory"),
+                            errhint("Preserve all local history; restore missing shard directories or use a controlled rejoin.")));
+        /* Only publish after checking the complete expected set. */
+        foreach(cell, shards)
+            LoadAndRegisterShardFileSet(lfirst_oid(cell));
+        /* This marks one recovery phase only. The provider must keep the
+         * node-wide service/capture fence until all other phases agree. */
+        if (!provider->fileset_stage_ready())
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("shard fileset recovery phase could not be confirmed"),
+                            errhint("Keep recovery fenced and retry after the remaining histories are verified.")));
     }
-    FreeDir(dir);
+    PG_FINALLY();
+    {
+        PG_TRY();
+        {
+            if (inventory_scoped) provider->end_inventory();
+        }
+        PG_FINALLY();
+        {
+            if (dir) FreeDir(dir);
+        }
+        PG_END_TRY();
+    }
+    PG_END_TRY();
+    list_free(shards);
 }
 
 /* ================================================================== */
@@ -3519,12 +4524,240 @@ shard_diverged_path(char *path, size_t len, Oid shard_oid)
              DataDir, PARTITION_WAL_DIR, shard_oid, SHARD_DIVERGED_FILENAME);
 }
 
+/* Markers are non-transactional recovery state.  Never replace a valid marker
+ * with a partial one, and never report a failed durable write as success. */
+static void
+shard_marker_sync_dir(const char *dir)
+{
+    int fd, rc, saved;
+
+    if (!enableFsync)
+        ereport(ERROR, (errmsg("pg_partdist: marker directory synchronization requires fsync=on")));
+    if (fsync_fname_ext(dir, true, false, ERROR) != 0)
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("pg_partdist: cannot synchronize marker directory \"%s\": %m", dir)));
+    fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("pg_partdist: cannot open marker directory \"%s\": %m", dir)));
+    rc = fsync(fd);
+    saved = errno;
+    if (close(fd) != 0 && rc == 0) { rc = -1; saved = errno; }
+    if (rc != 0 || !enableFsync)
+    {
+        errno = rc != 0 ? saved : EPERM;
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("pg_partdist: cannot synchronize marker directory \"%s\": %m", dir)));
+    }
+}
+
+static void
+shard_marker_write_internal(const char *path, const char *data, size_t len,
+                            bool allow_create_directory)
+{
+    static uint64 sequence = 0;
+    char dir[MAXPGPATH], parent[MAXPGPATH], tmp[MAXPGPATH];
+    char *slash;
+    volatile int fd = -1;
+    size_t written = 0;
+    int rc;
+
+    if (!enableFsync)
+        ereport(ERROR, (errmsg("pg_partdist: marker persistence requires fsync=on")));
+    strlcpy(dir, path, sizeof(dir));
+    slash = strrchr(dir, '/');
+    if (slash == NULL)
+        elog(ERROR, "invalid shard marker path");
+    *slash = '\0';
+    strlcpy(parent, dir, sizeof(parent));
+    slash = strrchr(parent, '/');
+    if (slash == NULL)
+        elog(ERROR, "invalid shard marker parent");
+    *slash = '\0';
+    if (allow_create_directory &&
+        pg_mkdir_p(dir, pg_dir_create_mode) != 0 && errno != EEXIST)
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("pg_partdist: cannot create marker directory \"%s\": %m", dir)));
+    /* pg_mkdir_p can create both pg_parwal and the shard directory. */
+    shard_marker_sync_dir(DataDir);
+    shard_marker_sync_dir(parent);
+    shard_marker_sync_dir(dir);
+    PG_TRY();
+    {
+        int attempts = 0;
+
+        /* A crashed process may have left a temp file with a reused PID.
+         * O_EXCL preserves it as evidence; retry a distinct name. */
+        do
+        {
+            if (snprintf(tmp, sizeof(tmp), "%s.tmp.%d.%llu", path, MyProcPid,
+                         (unsigned long long) ++sequence) >= (int) sizeof(tmp))
+                elog(ERROR, "shard marker temporary path too long");
+            fd = OpenTransientFile(tmp, O_CREAT | O_EXCL | O_WRONLY | PG_BINARY);
+        } while (fd < 0 && errno == EEXIST && ++attempts < 1024);
+        if (fd < 0)
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("pg_partdist: cannot create marker \"%s\": %m", tmp)));
+        while (written < len)
+        {
+            ssize_t n = write(fd, data + written, len - written);
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n <= 0)
+            {
+                if (n == 0) errno = ENOSPC;
+                ereport(ERROR, (errcode_for_file_access(),
+                                errmsg("pg_partdist: cannot write marker \"%s\": %m", tmp)));
+            }
+            written += n;
+        }
+        if (!enableFsync)
+            ereport(ERROR, (errmsg("pg_partdist: marker synchronization requires fsync=on")));
+        if (pg_fsync(fd) != 0 || fsync(fd) != 0)
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("pg_partdist: cannot synchronize marker \"%s\": %m", tmp)));
+        if (!enableFsync)
+            ereport(ERROR, (errmsg("pg_partdist: fsync was disabled during marker synchronization")));
+        rc = CloseTransientFile(fd);
+        fd = -1;
+        if (rc != 0)
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("pg_partdist: cannot close marker \"%s\": %m", tmp)));
+        if (durable_rename(tmp, path, ERROR) != 0)
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("pg_partdist: cannot install marker \"%s\": %m", path)));
+        shard_marker_sync_dir(dir);
+    }
+    PG_FINALLY();
+    {
+        if (fd >= 0)
+            CloseTransientFile(fd);
+    }
+    PG_END_TRY();
+}
+
+static void
+shard_marker_write(const char *path, const char *data, size_t len)
+{
+    shard_marker_write_internal(path, data, len, true);
+}
+
+static void
+shard_marker_write_existing(const char *path, const char *data, size_t len)
+{
+    shard_marker_write_internal(path, data, len, false);
+}
+
+static void
+shard_marker_remove(const char *path)
+{
+    char dir[MAXPGPATH];
+    char *slash;
+    int unlink_error = 0;
+    struct stat st;
+
+    if (!enableFsync)
+        ereport(ERROR, (errmsg("pg_partdist: marker removal requires fsync=on")));
+    if (unlink(path) != 0)
+        unlink_error = errno;
+    if (unlink_error != 0 && unlink_error != ENOENT)
+    {
+        errno = unlink_error;
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("pg_partdist: cannot remove marker \"%s\": %m", path)));
+    }
+    strlcpy(dir, path, sizeof(dir));
+    slash = strrchr(dir, '/');
+    if (slash == NULL)
+        elog(ERROR, "invalid shard marker path");
+    *slash = '\0';
+    /* A retry after unlink succeeded but directory fsync failed must fsync
+     * again, rather than interpreting ENOENT as a durable deletion. */
+    if (unlink_error == ENOENT && stat(dir, &st) != 0)
+    {
+        if (errno == ENOENT)
+            return;
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("pg_partdist: cannot stat marker directory \"%s\": %m", dir)));
+    }
+    shard_marker_sync_dir(dir);
+}
+
+/* A missing file is absence; a broken, unreadable or malformed file is not. */
+static int
+shard_marker_read(const char *path, char *buf, size_t capacity)
+{
+    volatile int fd = -1;
+    struct stat st;
+    size_t used = 0;
+    int rc;
+    int flags = O_RDONLY | PG_BINARY;
+
+#ifdef O_NOFOLLOW
+    flags |= O_NOFOLLOW;
+#endif
+    fd = OpenTransientFile(path, flags);
+    if (fd < 0)
+    {
+        if (errno == ENOENT)
+            return -1;
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("pg_partdist: cannot open marker \"%s\": %m", path)));
+    }
+    PG_TRY();
+    {
+        if (fstat(fd, &st) != 0)
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("pg_partdist: cannot stat marker \"%s\": %m", path)));
+        if (!S_ISREG(st.st_mode) || st.st_size <= 0 || (uint64) st.st_size >= capacity)
+            ereport(ERROR, (errmsg("pg_partdist: invalid marker file \"%s\"", path)));
+        while (used < (size_t) st.st_size)
+        {
+            ssize_t n = read(fd, buf + used, (size_t) st.st_size - used);
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n <= 0)
+            {
+                if (n == 0) errno = EIO;
+                ereport(ERROR, (errcode_for_file_access(),
+                                errmsg("pg_partdist: cannot read marker \"%s\": %m", path)));
+            }
+            used += n;
+        }
+        buf[used] = '\0';
+        rc = CloseTransientFile(fd);
+        fd = -1;
+        if (rc != 0)
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("pg_partdist: cannot close marker \"%s\": %m", path)));
+    }
+    PG_FINALLY();
+    {
+        if (fd >= 0)
+            CloseTransientFile(fd);
+    }
+    PG_END_TRY();
+    return (int) used;
+}
+
+static bool
+shard_marker_read_bool(const char *path)
+{
+    char buf[4];
+    int n = shard_marker_read(path, buf, sizeof(buf));
+
+    if (n < 0)
+        return false;
+    if (n != 2 || memcmp(buf, "1\n", 2) != 0)
+        ereport(ERROR, (errmsg("pg_partdist: invalid role marker \"%s\"", path)));
+    return true;
+}
+
 static void
 ShardMarkDivergedUnlocked(Oid shard_oid, const char *reason)
 {
     char    path[MAXPGPATH];
     char    buf[512];
-    int     fd;
     int     n;
 
     if (!OidIsValid(shard_oid))
@@ -3548,20 +4781,7 @@ ShardMarkDivergedUnlocked(Oid shard_oid, const char *reason)
         buf[n] = '\0';
     }
 
-    fd = OpenTransientFile(path, O_CREAT | O_WRONLY | O_TRUNC | PG_BINARY);
-    if (fd < 0)
-    {
-        /* 目录可能还没建（分片从没写过流）—— 记不下就只告警，不再添乱 */
-        ereport(WARNING,
-                (errcode_for_file_access(),
-                 errmsg("pg_partdist: 无法写分叉标记 \"%s\": %m", path)));
-        return;
-    }
-    if (write(fd, buf, n) != n || pg_fsync(fd) != 0)
-        ereport(WARNING,
-                (errcode_for_file_access(),
-                 errmsg("pg_partdist: 分叉标记 \"%s\" 落盘不完整: %m", path)));
-    CloseTransientFile(fd);
+    shard_marker_write(path, buf, n);
 
     /* T7.27：通知心跳工作者有新标记待自动修复 */
     PartWALNoteDivergedPending();
@@ -3570,12 +4790,20 @@ ShardMarkDivergedUnlocked(Oid shard_oid, const char *reason)
 void
 ShardMarkDiverged(Oid shard_oid, const char *reason)
 {
+    volatile bool released = false;
     if (!OidIsValid(shard_oid)) return;
     /* The same lock protects proof-bearing warning archival. A new warning
      * cannot be mistaken for the one that was independently reconciled. */
-    PartWALConflictReplayLock(shard_oid,true);
-    PG_TRY(); { ShardMarkDivergedUnlocked(shard_oid,reason); }
-    PG_FINALLY(); { PartWALConflictReplayUnlock(shard_oid,true); } PG_END_TRY();
+    shard_fileset_storage_enter(shard_oid);
+    PG_TRY();
+    {
+        PartWALConflictReplayLock(shard_oid,true);
+        PG_TRY(); { ShardMarkDivergedUnlocked(shard_oid,reason); }
+        PG_FINALLY(); { PartWALConflictReplayUnlock(shard_oid,true); } PG_END_TRY();
+    }
+    PG_FINALLY(); { released = ShardStorageReleaseWriteLock(shard_oid); }
+    PG_END_TRY();
+    if (!released) elog(ERROR, "shard storage write lock was lost");
 }
 
 /* 返回标记内容（palloc），没有标记返回 NULL */
@@ -3584,19 +4812,14 @@ ShardDivergedReason(Oid shard_oid)
 {
     char    path[MAXPGPATH];
     char    buf[512];
-    int     fd;
     int     n;
 
     if (!OidIsValid(shard_oid))
         return NULL;
 
     shard_diverged_path(path, MAXPGPATH, shard_oid);
-    fd = OpenTransientFile(path, O_RDONLY | PG_BINARY);
-    if (fd < 0)
-        return NULL;
-    n = read(fd, buf, sizeof(buf) - 1);
-    CloseTransientFile(fd);
-    if (n <= 0)
+    n = shard_marker_read(path, buf, sizeof(buf));
+    if (n < 0)
         return NULL;
     buf[n] = '\0';
     if (buf[n - 1] == '\n')
@@ -3608,14 +4831,19 @@ void
 ShardClearDiverged(Oid shard_oid)
 {
     char    path[MAXPGPATH];
+    volatile bool released = false;
 
     if (!OidIsValid(shard_oid))
         return;
-    shard_diverged_path(path, MAXPGPATH, shard_oid);
-    if (unlink(path) != 0 && errno != ENOENT)
-        ereport(WARNING,
-                (errcode_for_file_access(),
-                 errmsg("pg_partdist: 分叉标记 \"%s\" 删除失败: %m", path)));
+    shard_fileset_storage_enter(shard_oid);
+    PG_TRY();
+    {
+        shard_diverged_path(path, MAXPGPATH, shard_oid);
+        shard_marker_remove(path);
+    }
+    PG_FINALLY(); { released = ShardStorageReleaseWriteLock(shard_oid); }
+    PG_END_TRY();
+    if (!released) elog(ERROR, "shard storage write lock was lost");
 }
 
 PG_FUNCTION_INFO_V1(partdist_shard_divergence);
@@ -3669,57 +4897,39 @@ shard_promoted_path(char *path, size_t len, Oid shard_oid)
              DataDir, PARTITION_WAL_DIR, shard_oid, SHARD_PROMOTED_FILENAME);
 }
 
-void
-ShardPromotedMarkWrite(Oid shard_oid, bool promoted)
+static void
+ShardPromotedMarkWriteUnlocked(Oid shard_oid, bool promoted)
 {
-    char    path[MAXPGPATH];
-    int     fd;
+    char path[MAXPGPATH];
 
     if (!OidIsValid(shard_oid))
         return;
     shard_promoted_path(path, MAXPGPATH, shard_oid);
-
     if (!promoted)
     {
-        if (unlink(path) != 0 && errno != ENOENT)
-            ereport(WARNING,
-                    (errcode_for_file_access(),
-                     errmsg("pg_partdist: 升主记号 \"%s\" 删除失败: %m", path)));
+        /* If unlink or its directory sync fails, recovery may see the old
+         * promoted file.  Fence it before attempting the removal. */
+        if (ShardPromotedMarkRead(shard_oid))
+            ShardForeignMarkWrite(shard_oid, true);
+        shard_marker_remove(path);
         return;
     }
-
-    /*
-     * ★ P7-N73（2026-10-05）：目录可能还不存在 —— pg_parwal/<oid>/ 要等这个分片第一次落分区 WAL
-     * 才建，而原始 placement 主"首次登记为主"就在那之前。原来直接 open 失败、只打一条 WARNING，
-     * 之后再没人补写：原始主都没有持久的"已升主"记号，分叉自动修复永远判它"不是在册主"
-     * （演示二一轮里每台 worker 600–1300 条告警，原始主上的分叉标记永远修不了）。先建目录。
-     */
-    {
-        char dir[MAXPGPATH];
-
-        snprintf(dir, MAXPGPATH, "%s/%s/%u", DataDir, PARTITION_WAL_DIR, shard_oid);
-        if (pg_mkdir_p(dir, pg_dir_create_mode) != 0 && errno != EEXIST)
-            ereport(WARNING,
-                    (errcode_for_file_access(),
-                     errmsg("pg_partdist: 无法建目录 \"%s\": %m", dir)));
-    }
-    /* 2026-10-12：重新（或首次）当上主 ⇒ 之前记的"他人写过记录"作废 */
+    /* Until foreign has been durably cleared, recovery remains conservative.
+     * Never clear it first: a failed promotion must not expose an old marker. */
+    shard_marker_write(path, "1\n", 2);
     ShardForeignMarkWrite(shard_oid, false);
+}
 
-    fd = OpenTransientFile(path, O_CREAT | O_WRONLY | O_TRUNC | PG_BINARY);
-    if (fd < 0)
-    {
-        ereport(WARNING,
-                (errcode_for_file_access(),
-                 errmsg("pg_partdist: 无法写升主记号 \"%s\": %m", path)));
-        return;
-    }
-    if (write(fd, "1\n", 2) != 2)
-        ereport(WARNING,
-                (errcode_for_file_access(),
-                 errmsg("pg_partdist: 升主记号 \"%s\" 写入不完整: %m", path)));
-    (void) pg_fsync(fd);
-    CloseTransientFile(fd);
+void
+ShardPromotedMarkWrite(Oid shard_oid, bool promoted)
+{
+    volatile bool released = false;
+    if (!OidIsValid(shard_oid)) return;
+    shard_fileset_storage_enter(shard_oid);
+    PG_TRY(); { ShardPromotedMarkWriteUnlocked(shard_oid, promoted); }
+    PG_FINALLY(); { released = ShardStorageReleaseWriteLock(shard_oid); }
+    PG_END_TRY();
+    if (!released) elog(ERROR, "shard storage write lock was lost");
 }
 
 /*
@@ -3728,11 +4938,10 @@ ShardPromotedMarkWrite(Oid shard_oid, bool promoted)
  * "我收到的记录是不是全是自己写的"（ShardReplicaPromotedSelfHeld 的无槽位分支）。
  * 重新当上主（ShardPromotedMarkWrite(true)）时清掉。
  */
-void
-ShardForeignMarkWrite(Oid shard_oid, bool on)
+static void
+ShardForeignMarkWriteUnlocked(Oid shard_oid, bool on)
 {
-    char    path[MAXPGPATH];
-    int     fd;
+    char path[MAXPGPATH];
 
     if (!OidIsValid(shard_oid))
         return;
@@ -3740,56 +4949,47 @@ ShardForeignMarkWrite(Oid shard_oid, bool on)
              DataDir, PARTITION_WAL_DIR, shard_oid, SHARD_FOREIGN_FILENAME);
     if (!on)
     {
-        if (unlink(path) != 0 && errno != ENOENT)
-            ereport(WARNING,
-                    (errcode_for_file_access(),
-                     errmsg("pg_partdist: foreign 记号 \"%s\" 删除失败: %m", path)));
+        shard_marker_remove(path);
         return;
     }
-    if (ShardForeignMarkRead(shard_oid))
-        return;
-    fd = OpenTransientFile(path, O_CREAT | O_WRONLY | O_TRUNC | PG_BINARY);
-    if (fd < 0)
-    {
-        ereport(WARNING,
-                (errcode_for_file_access(),
-                 errmsg("pg_partdist: 无法写 foreign 记号 \"%s\": %m", path)));
-        return;
-    }
-    if (write(fd, "1\n", 2) != 2)
-        ereport(WARNING,
-                (errcode_for_file_access(),
-                 errmsg("pg_partdist: foreign 记号 \"%s\" 写入不完整: %m", path)));
-    (void) pg_fsync(fd);
-    CloseTransientFile(fd);
-    ereport(LOG,
-            (errmsg("pg_partdist: 分片 %u 在本节点仍持「已升主」记号时落下了他人写的数据/提交记录，"
-                    "记 foreign 记号（无回放槽位时据此拒绝跳过追平）", shard_oid)));
+    /* Reinstall even an existing marker.  It may be visible after a prior
+     * rename whose directory fsync failed; existence alone cannot prove that
+     * the requested fence survived the failed operation. */
+    (void) ShardForeignMarkRead(shard_oid); /* reject malformed old state */
+    shard_marker_write(path, "1\n", 2);
+}
+
+void
+ShardForeignMarkWrite(Oid shard_oid, bool on)
+{
+    volatile bool released = false;
+    if (!OidIsValid(shard_oid)) return;
+    shard_fileset_storage_enter(shard_oid);
+    PG_TRY(); { ShardForeignMarkWriteUnlocked(shard_oid, on); }
+    PG_FINALLY(); { released = ShardStorageReleaseWriteLock(shard_oid); }
+    PG_END_TRY();
+    if (!released) elog(ERROR, "shard storage write lock was lost");
 }
 
 bool
 ShardForeignMarkRead(Oid shard_oid)
 {
     char        path[MAXPGPATH];
-    struct stat st;
-
     if (!OidIsValid(shard_oid))
         return false;
     snprintf(path, MAXPGPATH, "%s/%s/%u/%s",
              DataDir, PARTITION_WAL_DIR, shard_oid, SHARD_FOREIGN_FILENAME);
-    return (stat(path, &st) == 0);
+    return shard_marker_read_bool(path);
 }
 
 bool
 ShardPromotedMarkRead(Oid shard_oid)
 {
     char        path[MAXPGPATH];
-    struct stat st;
-
     if (!OidIsValid(shard_oid))
         return false;
     shard_promoted_path(path, MAXPGPATH, shard_oid);
-    return (stat(path, &st) == 0);
+    return shard_marker_read_bool(path);
 }
 
 /*

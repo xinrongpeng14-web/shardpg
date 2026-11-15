@@ -1,0 +1,116 @@
+{
+  "command": [
+    "python3",
+    "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+    "--coordinator-host",
+    "127.0.0.1",
+    "--coordinator-port",
+    "18732",
+    "--user",
+    "postgres",
+    "--psql",
+    "/work/pg-install-r506-legacy/bin/psql",
+    "--timeout",
+    "300",
+    "--connect-timeout",
+    "30",
+    "prepare-node",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "18765",
+    "--node-id",
+    "65",
+    "--node-name",
+    "edge65-retry",
+    "--data-dir",
+    "/work/scale-e2e-v8/node65",
+    "--pg-bin",
+    "/work/pg-install-r506-legacy/bin",
+    "--password-file",
+    "/work/scale-e2e-v8/new-node-password",
+    "--allow-cidr",
+    "127.0.0.1/32",
+    "--listen-address",
+    "127.0.0.1",
+    "--tso-host",
+    "127.0.0.1",
+    "--tso-port",
+    "18732",
+    "--max-prepared-transactions",
+    "100",
+    "--max-worker-processes",
+    "32",
+    "--max-groups",
+    "256"
+  ],
+  "scope": "new node preparation only; no voting admission",
+  "steps": [
+    {
+      "step": "first",
+      "returncode": 0
+    },
+    {
+      "step": "repeat",
+      "returncode": 0
+    }
+  ],
+  "identity": {
+    "state": "not_admitted",
+    "genesis": [
+      {
+        "node_id": 1,
+        "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+        "system_identifier": "7703647012090128673"
+      },
+      {
+        "node_id": 2,
+        "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+        "system_identifier": "7703647070037064057"
+      },
+      {
+        "node_id": 3,
+        "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+        "system_identifier": "7703647113010010516"
+      }
+    ],
+    "node_id": 65,
+    "incarnation": "91c5f552-8150-44d3-95bf-2384bd544a49",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "system_identifier": "7706191891965609833"
+  },
+  "actual_timing": [
+    [
+      "pg_raft.election_timeout_ms",
+      30000
+    ],
+    [
+      "pg_raft.heartbeat_ms",
+      400
+    ],
+    [
+      "shardpg.coordinate_timeout_ms",
+      180000
+    ],
+    [
+      "shardpg.prepare_timeout_ms",
+      120000
+    ]
+  ],
+  "new_node_state": [
+    [
+      "follower",
+      0,
+      0,
+      0,
+      0
+    ]
+  ],
+  "coordinator_registration": [
+    [
+      0,
+      0
+    ]
+  ],
+  "passed": true
+}

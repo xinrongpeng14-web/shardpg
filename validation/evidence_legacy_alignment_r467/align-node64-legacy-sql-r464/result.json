@@ -1,0 +1,60 @@
+{
+  "scope": "Align two legacy function definitions on the new, not-admitted fixture node.\nThis is an explicit SQL upgrade step, not a product add operation or a proof of\ngeneral version compatibility. Citus DDL propagation is disabled locally.\n",
+  "started": 1794229384.0683389,
+  "commit_started": true,
+  "commit_returned": true,
+  "functions": {
+    "partdist.drop_local_replicas(integer,bigint[],text[])": {
+      "previous_sha256": "b41a935b532c3463453b9b0015a7a27bfacdc51b9b56eb7042881c6a04aa0abc",
+      "expected_sha256": "82baa20ee8f1710a4bc028e8c9e7849ba3576094fcae08e20ac909a49e233e0c",
+      "metadata": [
+        "postgres",
+        null,
+        false,
+        "v",
+        "u",
+        null
+      ]
+    },
+    "partdist.prepared_branch_decision(oid,bigint,bigint)": {
+      "previous_sha256": "2d1e1e1e48ffb8bc0c4d50619dc2d8886fb622e360ded0c88af0f536a443d75e",
+      "expected_sha256": "a646184e0b1d9f3de2817b76f54b1b0931b4587ff0ea96580c0779cd95a0a14a",
+      "metadata": [
+        "postgres",
+        "{postgres=X/postgres}",
+        false,
+        "v",
+        "u",
+        [
+          "search_path=pg_catalog, partdist"
+        ]
+      ]
+    }
+  },
+  "identity": {
+    "state": "not_admitted",
+    "genesis": [
+      {
+        "node_id": 1,
+        "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+        "system_identifier": "7703647012090128673"
+      },
+      {
+        "node_id": 2,
+        "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+        "system_identifier": "7703647070037064057"
+      },
+      {
+        "node_id": 3,
+        "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+        "system_identifier": "7703647113010010516"
+      }
+    ],
+    "node_id": 64,
+    "incarnation": "729dc696-79a1-41b7-817f-77edd7c7ce64",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "system_identifier": "7706154274338850373"
+  },
+  "passed": true,
+  "finished": 1794229390.8426669
+}

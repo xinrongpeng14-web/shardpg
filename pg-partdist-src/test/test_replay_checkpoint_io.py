@@ -36,7 +36,14 @@ typedef uint64_t uint64,XLogRecPtr,GlobalTransactionId;
 static char *DataDir;
 static jmp_buf error;
 static int fault, seen_file, seen_dir;
+static bool enableFsync=true;
+#define PG_TRY() ((void)0)
+#define PG_FINALLY() ((void)0)
+#define PG_END_TRY() ((void)0)
 #define ereport(level,args) longjmp(error,1)
+#define elog(level,...) longjmp(error,1)
+static bool ShardStorageTryWriteLock(Oid oid){(void)oid;return true;}
+static bool ShardStorageReleaseWriteLock(Oid oid){(void)oid;return true;}
 static uint32 crc32c(uint32 c,const char *p,size_t n){while(n--){c^=(unsigned char)*p++;for(int b=0;b<8;b++)c=(c>>1)^((c&1)?0x82f63b78:0);}return c;}
 #define INIT_CRC32C(c) ((c)=0xffffffff)
 #define COMP_CRC32C(c,p,n) ((c)=crc32c(c,p,n))

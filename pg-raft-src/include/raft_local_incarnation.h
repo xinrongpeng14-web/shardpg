@@ -60,6 +60,50 @@ int rli_try_get(const char *directory, const RliIdentity *identity,
  * matching witness. Missing/corrupt/foreign components return -1. */
 int rli_validate_store(const char *directory, const RliIdentity *identity);
 
+/* Copy the complete canonical identity-bound history after validating and
+ * synchronizing the local history/witness pair. Caller frees *bytes. This is
+ * a point-in-time observation, NOT a control-quorum proof and NOT a lock:
+ * callers must serialize publication and compare the current history again
+ * before making the observed state effective. */
+int rli_export_history(const char *directory, const RliIdentity *identity,
+                       unsigned char **bytes, size_t *length, uint64_t *sequence);
+/* Reconstruct the canonical complete history at an existing record boundary.
+ * No quorum freshness or permission to publish is implied. */
+int rli_export_history_prefix(const char *directory, const RliIdentity *identity,
+                              uint64_t sequence, unsigned char **bytes,
+                              size_t *length);
+
+/* Prepare one exact canonical history successor while holding the node lock.
+ * The complete predecessor must match disk; all history users are fenced
+ * while this record exists. This ONLY stages; it neither commits a control
+ * anchor nor authorizes publication or any replica side effect. The caller
+ * must prove the active node incarnation and predecessor against a fresh
+ * control majority before invoking the future publication protocol. It must
+ * also establish that all old binaries have stopped: they do not understand
+ * the pending file. No production caller may use this API until the complete
+ * authenticated quorum, upgrade and recovery protocol is implemented. */
+int rli_anchor_stage(const char *directory, const RliIdentity *identity,
+                     const unsigned char node_incarnation[16],
+                     const unsigned char request_id[16],
+                     const unsigned char *previous, size_t previous_len,
+                     const unsigned char *target, size_t target_len);
+
+typedef struct RliAnchorPending
+{
+    unsigned char node_incarnation[16];
+    unsigned char request_id[16];
+    unsigned char *previous, *target;
+    size_t previous_len, target_len;
+} RliAnchorPending;
+
+/* Returns 1 for a synchronized, validated pending image, 0 if locally
+ * absent, -1 on any error. This observes local bytes only; it does not prove
+ * that an absent operation is safe or that a present one was committed by a
+ * fresh control quorum. Caller must free with rli_anchor_pending_free. */
+int rli_anchor_inspect(const char *directory, const RliIdentity *identity,
+                       RliAnchorPending *out);
+void rli_anchor_pending_free(RliAnchorPending *pending);
+
 /* Latest record for every historical group, sorted by group ID, from one
  * validated store image. Includes STAGING, RETIRED and the terminal group-zero
  * NODE_RETIRED seal; none may be rediscovered as ACTIVE. Caller frees *records.

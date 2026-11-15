@@ -17,6 +17,7 @@
 #include "dtx_record.h"
 #include "global_mvcc.h"
 #include "partwal_sync.h"
+#include "partition_wal_header.h"
 #include "tso.h"
 
 #include <dlfcn.h>
@@ -43,6 +44,7 @@
 #include "utils/backend_status.h"
 #include "utils/builtins.h"
 #include "utils/guc.h"
+#include "utils/jsonb.h"
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
 #include "utils/snapmgr.h"
@@ -58,6 +60,136 @@ static bool handing_off = false;
  * function-local GUC this survives its return until the native commit hook,
  * and is cleared at every transaction end. It is never a session switch. */
 static bool metadata_native_commit = false;
+typedef struct DtxDriverSealScope
+{
+    bool active;
+    int64 gxid;
+    char gid[NAMEDATALEN];
+    unsigned char digest[32];
+    Oid shards[DTX_PENDING_MAX_PAIRS];
+    int nshards;
+} DtxDriverSealScope;
+static DtxDriverSealScope driver_seal;
+static void **driver_marker_proof_slot;
+
+/* Parse canonical unsigned decimal without scanf's undefined overflow on a
+ * malformed, but length-valid, transaction identifier. */
+static bool
+driver_gid_number(const char **cursor, uint64 limit, uint64 *value)
+{
+    const unsigned char *p = (const unsigned char *) *cursor;
+    uint64 n = 0;
+
+    if (*p < '0' || *p > '9' || (*p == '0' && p[1] >= '0' && p[1] <= '9'))
+        return false;
+    do
+    {
+        unsigned digit = *p++ - '0';
+        if (n > (limit - digit) / 10)
+            return false;
+        n = n * 10 + digit;
+    } while (*p >= '0' && *p <= '9');
+    *cursor = (const char *) p;
+    *value = n;
+    return true;
+}
+
+bool
+DtxDriverSealEnter(const char *gid, int64 gxid, const unsigned char digest[32],
+                   const Oid *shards, int nshards)
+{
+    typedef bool (*VerifyDriverSealFn)(const char *, int64, const unsigned char *,
+                                       const Oid *, int);
+    void **slot;
+    unsigned nonzero = 0;
+    uint64 connection, parsed_gxid, parsed_coord;
+    const char *cursor;
+    int i;
+
+    if (!gid || !gid[0] || strlen(gid) >= NAMEDATALEN || gxid <= 0 || !digest ||
+        nshards < 0 || nshards > DTX_PENDING_MAX_PAIRS || (nshards && !shards) ||
+        !IsTransactionState() || IsSubTransaction() || gxid != TsoCurrentGxid())
+        return false;
+    if (strncmp(gid, "shardpg_fc_", sizeof("shardpg_fc_") - 1) != 0)
+        return false;
+    cursor = gid + sizeof("shardpg_fc_") - 1;
+    if (!driver_gid_number(&cursor, PG_INT64_MAX, &parsed_gxid) || *cursor++ != '_' ||
+        !driver_gid_number(&cursor, PG_INT64_MAX, &parsed_coord) || *cursor++ != '_' ||
+        !driver_gid_number(&cursor, UINT64_MAX, &connection) || *cursor != '\0' ||
+        parsed_gxid != (uint64) gxid || parsed_coord == 0 || connection == 0)
+        return false;
+    for (i = 0; i < 32; i++) nonzero |= digest[i];
+    if (!nonzero) return false;
+    for (i = 0; i < nshards; i++)
+        if (!OidIsValid(shards[i]) || (i && shards[i] <= shards[i-1])) return false;
+    slot = find_rendezvous_variable("partdist_verified_driver_seal_scope_v1");
+    if (!slot || !*slot || !((VerifyDriverSealFn) *slot)(gid, gxid, digest, shards, nshards))
+        return false;
+    /* Resolve the marker proof slot before any ParWAL LWLock is acquired. */
+    if (!driver_marker_proof_slot)
+        driver_marker_proof_slot = find_rendezvous_variable("partdist_verified_sealed_driver_marker_v1");
+    if (driver_seal.active)
+        return driver_seal.gxid == gxid && !strcmp(driver_seal.gid, gid) &&
+               !memcmp(driver_seal.digest, digest, 32) && driver_seal.nshards == nshards &&
+               (!nshards || !memcmp(driver_seal.shards, shards, sizeof(Oid) * nshards));
+    driver_seal.gxid = gxid;
+    strlcpy(driver_seal.gid, gid, sizeof(driver_seal.gid));
+    memcpy(driver_seal.digest, digest, 32);
+    if (nshards) memcpy(driver_seal.shards, shards, sizeof(Oid) * nshards);
+    driver_seal.nshards = nshards;
+    driver_seal.active = true;
+    return true;
+}
+
+bool
+DtxDriverCaptureAllowed(Oid shard, uint64 plsn, uint64 orig_lsn,
+                        uint8 rmid, uint8 info, uint8 flags,
+                        uint64 record_gxid, const char *bytes, uint32 len)
+{
+    typedef bool (*VerifyMarkerFn)(const char *, int64, const unsigned char *,
+                                   Oid, uint64, uint64, uint8, uint8, uint8,
+                                   uint64, const char *, uint32);
+    if (!driver_seal.active)
+        return true;
+    /* DATA and all unproved records are forbidden after sealing. The future
+     * proof provider must compare the complete exact PREPARE marker and may
+     * only inspect backend-local state: this callback runs under an LWLock. */
+    if ((flags != PARTWAL_FLAG_DTX && flags != PARTWAL_FLAG_MARKER) ||
+        !driver_marker_proof_slot || !*driver_marker_proof_slot)
+        return false;
+    return ((VerifyMarkerFn) *driver_marker_proof_slot)(driver_seal.gid,
+            driver_seal.gxid, driver_seal.digest, shard, plsn, orig_lsn,
+            rmid, info, flags, record_gxid, bytes, len);
+}
+
+void
+DtxDriverGuardPlan(PlannedStmt *plan)
+{
+    if (driver_seal.active && plan &&
+        (plan->commandType != CMD_SELECT || plan->hasModifyingCTE || plan->rowMarks != NIL))
+        ereport(ERROR, (errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
+                        errmsg("VACU driver write set is already sealed"),
+                        errdetail("The original prepared transaction is %s.", driver_seal.gid),
+                        errhint("Retain the original request and resolve its existing coordinator record; do not add writes after sealing.")));
+}
+
+void
+DtxDriverGuardUtility(Node *stmt)
+{
+    (void) stmt;
+    if (driver_seal.active)
+        ereport(ERROR, (errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
+                        errmsg("VACU driver utility cannot run after the write set is sealed"),
+                        errdetail("The original prepared transaction is %s.", driver_seal.gid),
+                        errhint("Retain the original request; no post-seal utility may change the participant set.")));
+}
+/* Citus local PREPARE is never authorized until the future driver path has
+ * a durable, identity-bound participant seal and exact original GID proof. */
+static bool
+router_local_prepare_authorized(void)
+{
+    return false;
+}
 static int prepare_timeout_ms = 30000;
 static int coordinate_timeout_ms = 180000;
 static char branch_gid[NAMEDATALEN];
@@ -428,6 +560,7 @@ void
 DtxEnlistPlan(PlannedStmt *plan)
 {
     ListCell *lc;
+    DtxDriverGuardPlan(plan);
     if (!branch_gid[0] || inside_enlist || plan == NULL) return;
     inside_enlist = true;
     PG_TRY();
@@ -539,6 +672,10 @@ branch_callback(XactEvent event, void *arg)
         event == XACT_EVENT_COMMIT || event == XACT_EVENT_PARALLEL_ABORT ||
         event == XACT_EVENT_PARALLEL_COMMIT)
         metadata_native_commit = false;
+    if (event == XACT_EVENT_PREPARE || event == XACT_EVENT_ABORT ||
+        event == XACT_EVENT_COMMIT || event == XACT_EVENT_PARALLEL_ABORT ||
+        event == XACT_EVENT_PARALLEL_COMMIT)
+        memset(&driver_seal, 0, sizeof(driver_seal));
     if (event != XACT_EVENT_PREPARE && event != XACT_EVENT_ABORT &&
         event != XACT_EVENT_COMMIT) return;
     if (branch_gid[0] && coordinator &&
@@ -581,6 +718,29 @@ Datum
 partdist_dtx_router_hooks_ready(PG_FUNCTION_ARGS)
 {
     PG_RETURN_BOOL(hooks_installed);
+}
+
+/* Observation only: exported hook symbols do not prove a working driver
+ * protocol. Until full local prepare, sealed participant recovery and fault
+ * verification exist, explicitly report that remote commits are blocked. */
+PG_FUNCTION_INFO_V1(partdist_dtx_driver_protocol_status);
+Datum
+partdist_dtx_driver_protocol_status(PG_FUNCTION_ARGS)
+{
+    bool kernel = dlsym(RTLD_DEFAULT, "shardpg_select_driver_hook") != NULL &&
+                  dlsym(RTLD_DEFAULT, "shardpg_prepare_remote_hook") != NULL &&
+                  dlsym(RTLD_DEFAULT, "shardpg_finish_driver_hook") != NULL;
+    bool citus = dlsym(RTLD_DEFAULT, "remote_transaction_local_prepare_hook") != NULL;
+    char *json;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                        errmsg("VACU driver status requires superuser")));
+    json = psprintf("{\"api_version\":1,\"kernel_hook_slots_present\":%s,"
+                    "\"citus_scoped_hook_present\":%s,\"driver_prepare_ready\":false,"
+                    "\"remote_commits_blocked\":true}", kernel ? "true" : "false",
+                    citus ? "true" : "false");
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(json)));
 }
 
 /*
@@ -676,6 +836,7 @@ standalone_add_node_query(const char *query, bool metadata_command)
              strcmp(strVal(lsecond(call->funcname)), "prepare_replica_move") != 0 &&
              strcmp(strVal(lsecond(call->funcname)), "switch_replica_move") != 0 &&
              strcmp(strVal(lsecond(call->funcname)), "cleanup_replica_move") != 0 &&
+             strcmp(strVal(lsecond(call->funcname)), "resume_table_onboarding") != 0 &&
              strcmp(strVal(lsecond(call->funcname)), "activate_table") != 0)) ||
         call->agg_order || call->agg_filter ||
         call->over || call->agg_within_group || call->agg_star ||
@@ -690,6 +851,7 @@ standalone_add_node_query(const char *query, bool metadata_command)
     else if (!strcmp(strVal(lsecond(call->funcname)), "sync_replica_route") ||
              !strcmp(strVal(lsecond(call->funcname)), "switch_replica_move") ||
              !strcmp(strVal(lsecond(call->funcname)), "cleanup_replica_move") ||
+             !strcmp(strVal(lsecond(call->funcname)), "resume_table_onboarding") ||
              !strcmp(strVal(lsecond(call->funcname)), "activate_table"))
         expected_args = 1;
     else
@@ -719,7 +881,7 @@ partdist_dtx_assert_standalone_add(PG_FUNCTION_ARGS)
         ereport(ERROR,
                 (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
                  errmsg("cluster management requires a standalone top-level statement"),
-                 errhint("Use a single SELECT * FROM shardpg.add_node(host, port), shardpg.remove_node(host, port), shardpg.set_node_name(host, port, name), shardpg.sync_node_metadata(host, port), shardpg.sync_replica_route(group_id), shardpg.activate_table(table_name), shardpg.prepare_replica_move(shard, source_host, source_port, target_host, target_port), shardpg.switch_replica_move(operation_key), or shardpg.cleanup_replica_move(operation_key) with literal or bound values, outside any transaction block; do not combine it with other statements or data operations.")));
+                 errhint("Use a single SELECT * FROM shardpg.add_node(host, port), shardpg.remove_node(host, port), shardpg.set_node_name(host, port, name), shardpg.sync_node_metadata(host, port), shardpg.sync_replica_route(group_id), shardpg.resume_table_onboarding(operation_id), shardpg.activate_table(table_name), shardpg.prepare_replica_move(shard, source_host, source_port, target_host, target_port), shardpg.switch_replica_move(operation_key), or shardpg.cleanup_replica_move(operation_key) with literal or bound values, outside any transaction block; do not combine it with other statements or data operations.")));
     PG_RETURN_VOID();
 }
 
@@ -795,6 +957,11 @@ static void
 router_begin(MultiConnection *connection, StringInfo command)
 {
     int64 gxid = TsoCurrentGxid();
+    if (driver_seal.active)
+        ereport(ERROR, (errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
+                        errmsg("VACU cannot open a remote branch after sealing"),
+                        errdetail("The original prepared transaction is %s.", driver_seal.gid),
+                        errhint("Resolve the original request without adding a participant.")));
     if (!shardpg_first_shard_coordinator || MyBackendType != B_BACKEND) return;
     if (gxid <= 0)
         elog(ERROR, "router must allocate gxid and start_ts before opening a shard branch");
@@ -815,6 +982,17 @@ router_commit(void)
     char *result;
     int64 gsid;
     if (!router_started) return false;
+    /* The current delegated path may durably choose COMMIT on a remote shard
+     * while the driver's own PG transaction is still abortable. A later
+     * error or crash can therefore split the global decision from local WAL.
+     * Refuse before parking any socket or requesting a decision until the
+     * durable local PREPARE, sealed participant history and same-decision
+     * recovery protocol have been implemented and verified together. */
+    ereport(ERROR,
+            (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+             errmsg("VACU remote commit requires durable local driver preparation"),
+             errdetail("The local driver cannot yet recover its original prepared transaction from the coordinator's durable decision."),
+             errhint("Preserve the transaction outcome and upgrade only after the local PREPARE and recovery protocol is verified; no remote commit decision was requested by this path.")));
     /* Quiesce task sockets and finish enrolment, including COPY/empty branches.
      * These are execution acknowledgements, not PREPARE votes. */
     dlist_foreach(it, &InProgressTransactions)
@@ -1098,9 +1276,11 @@ DtxCoordinatorInit(void)
 {
     BranchHook *begin = (BranchHook *) dlsym(RTLD_DEFAULT, "remote_transaction_branch_hook");
     DelegateHook *delegate = (DelegateHook *) dlsym(RTLD_DEFAULT, "remote_transaction_delegate_hook");
+    DelegateHook *local_prepare = (DelegateHook *) dlsym(RTLD_DEFAULT, "remote_transaction_local_prepare_hook");
     BackgroundWorker worker;
     void **metadata_rv = find_rendezvous_variable("partdist_metadata_native_commit_v1");
     *metadata_rv = (void *) metadata_native_commit_allowed;
+    *find_rendezvous_variable("partdist_dtx_driver_capture_guard_v1") = (void *) DtxDriverCaptureAllowed;
     DefineCustomBoolVariable("shardpg.first_shard_coordinator",
         "First-arrival shard drives prepare and asynchronous commit.", NULL,
         &shardpg_first_shard_coordinator, true, PGC_SUSET, 0, NULL, NULL, NULL);
@@ -1116,6 +1296,8 @@ DtxCoordinatorInit(void)
         *delegate = router_commit;
         hooks_installed = true;
     }
+    if (local_prepare)
+        *local_prepare = router_local_prepare_authorized;
     RegisterXactCallback(branch_callback, NULL);
     memset(&worker, 0, sizeof(worker));
     worker.bgw_flags = BGWORKER_SHMEM_ACCESS | BGWORKER_BACKEND_DATABASE_CONNECTION;

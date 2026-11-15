@@ -19,6 +19,8 @@ def extract(name, result):
     return match.group(0)
 
 
+from descriptor_fixture import include_descriptor_parser
+extract = include_descriptor_parser(extract, source)
 c = r'''
 #include "raft_membership_replay.h"
 #include "raft_control_membership.h"

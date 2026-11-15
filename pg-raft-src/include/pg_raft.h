@@ -118,6 +118,7 @@ extern void pg_raft_consensus_apply_all_data(void);
 extern void pg_raft_partwal_replicate(Oid partition_id);
 extern bool pg_raft_partwal_maintenance_ready(Oid partition_id);
 extern void pg_raft_partwal_prepare_capture(void);
+extern void pg_raft_partwal_prepare_capture_v2(Oid partition_id);
 extern int pg_raft_partwal_handover_status(Oid partition_id, const char *payload, uint32 length);
 extern void pg_raft_partwal_capture(Oid partition_id, uint64 plsn, uint64 orig_lsn,
                                     uint8 rmid, uint8 info, uint8 flags,

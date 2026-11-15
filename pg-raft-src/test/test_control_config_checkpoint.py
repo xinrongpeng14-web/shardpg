@@ -19,6 +19,8 @@ def extract(name, result):
     return match.group(0)
 
 
+from descriptor_fixture import include_descriptor_parser
+extract = include_descriptor_parser(extract, source)
 c = r'''
 #define _GNU_SOURCE
 #define _FILE_OFFSET_BITS 64
@@ -46,7 +48,7 @@ typedef struct {int64 index,term;char op_type[32],payload[768];} RaftLogEntry;
 /* This fixture exercises CONFIG envelopes only. The decoder's data-payload
  * dependency was added for zero-length CTRL records; never silently accept
  * a data record in a control-checkpoint test. */
-static bool data_entry_size_matches_hex(const char *payload,const char *hex) {
+static bool __attribute__((unused)) data_entry_size_matches_hex(const char *payload,const char *hex) {
     (void)payload;(void)hex;assert(!"unexpected ParWAL in control fixture");return false;
 }
 static int sync_fault,dir_fault;

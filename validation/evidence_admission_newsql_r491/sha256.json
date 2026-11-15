@@ -1,0 +1,17 @@
+{
+  "scope": "Preserve successful repeated admission with the revised real SQL on five nodes.",
+  "directories": [
+    "repeat-admit-node64-r489"
+  ],
+  "redacted": [],
+  "files": {
+    "repeat-admit-node64-r489/repeat.log": {
+      "bytes": 2467,
+      "sha256": "2fc0c0d2c62ae6e343f3d07dcb60d13a99046532f69e948846a7e2000bcd6c0f"
+    },
+    "repeat-admit-node64-r489/result.json": {
+      "bytes": 21417,
+      "sha256": "8beada8fabfb8e712329481cb76cc81e147a445625b3e517b20a3ec105098d18"
+    }
+  }
+}

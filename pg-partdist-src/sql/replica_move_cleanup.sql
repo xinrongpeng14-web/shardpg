@@ -266,6 +266,12 @@ BEGIN
  PERFORM pg_advisory_xact_lock(1936748897,1);
  reply:=partdist.replica_move_completed(p_key);
  IF reply IS NOT NULL THEN step:='complete';detail:=reply;RETURN NEXT;RETURN; END IF;
+ -- A fresh observation cannot prevent another leader from changing a data
+ -- configuration before source storage is dropped. Do not retire the source
+ -- until a durable cross-group fence is implemented and recovery-verified.
+ RAISE EXCEPTION USING ERRCODE='0A000',
+  MESSAGE='replica cleanup requires a durable cross-group cleanup fence',
+  HINT='Keep source storage and the original removal request. Retry after the matching consensus fence and recovery protocol are installed and verified.';
  SELECT * INTO STRICT op FROM partdist.scale_operation WHERE operation_key=p_key;
  SELECT hostname,port INTO STRICT coord FROM partdist.node_map
   WHERE node_id=current_setting('pg_raft.coordinator_node_id')::integer;

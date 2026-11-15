@@ -1,0 +1,179 @@
+{
+  "scope": "Observe node3 active client connections in the marked disposable fixture.\n\nThis diagnostic issues read-only catalog queries and reads /proc; it does not\nkill a process, retry business work, or change preflight protections. An exact\nsource-worker/socket match is only an instantaneous observation, not an\nauthorization to interrupt it or proof of recovery after a failure. Unmatched,\ndisappearing, truncated or ambiguous connections remain unknown. SQL text and\nconnection credentials are not retained; only a small function label and hash.\n",
+  "source_nodes": {
+    "1": {
+      "checked": true,
+      "postmaster_pid": 1111919,
+      "background_workers": [
+        {
+          "node": 1,
+          "pid": 1111927,
+          "backend_type": "pg_raft apply",
+          "backend_start": "2026-11-05 04:02:19.050209+00:00",
+          "role": "apply",
+          "postmaster_pid": 1111919,
+          "uid": 999
+        },
+        {
+          "node": 1,
+          "pid": 1111929,
+          "backend_type": "pg_raft",
+          "backend_start": "2026-11-05 04:02:19.055548+00:00",
+          "role": "topology",
+          "postmaster_pid": 1111919,
+          "uid": 999
+        },
+        {
+          "node": 1,
+          "pid": 1111928,
+          "backend_type": "pg_raft",
+          "backend_start": "2026-11-05 04:02:19.053266+00:00",
+          "role": "maintenance",
+          "postmaster_pid": 1111919,
+          "uid": 999
+        }
+      ]
+    },
+    "2": {
+      "checked": true,
+      "postmaster_pid": 1111944,
+      "background_workers": [
+        {
+          "node": 2,
+          "pid": 1111952,
+          "backend_type": "pg_raft apply",
+          "backend_start": "2026-11-05 04:02:20.346804+00:00",
+          "role": "apply",
+          "postmaster_pid": 1111944,
+          "uid": 999
+        },
+        {
+          "node": 2,
+          "pid": 1111953,
+          "backend_type": "pg_raft",
+          "backend_start": "2026-11-05 04:02:20.354551+00:00",
+          "role": "maintenance",
+          "postmaster_pid": 1111944,
+          "uid": 999
+        },
+        {
+          "node": 2,
+          "pid": 1111954,
+          "backend_type": "pg_raft",
+          "backend_start": "2026-11-05 04:02:20.355503+00:00",
+          "role": "topology",
+          "postmaster_pid": 1111944,
+          "uid": 999
+        }
+      ]
+    },
+    "3": {
+      "checked": true,
+      "postmaster_pid": 1112061,
+      "background_workers": [
+        {
+          "node": 3,
+          "pid": 1112072,
+          "backend_type": "pg_raft",
+          "backend_start": "2026-11-05 04:02:33.068036+00:00",
+          "role": "topology",
+          "postmaster_pid": 1112061,
+          "uid": 999
+        },
+        {
+          "node": 3,
+          "pid": 1112070,
+          "backend_type": "pg_raft apply",
+          "backend_start": "2026-11-05 04:02:33.066115+00:00",
+          "role": "apply",
+          "postmaster_pid": 1112061,
+          "uid": 999
+        },
+        {
+          "node": 3,
+          "pid": 1112071,
+          "backend_type": "pg_raft",
+          "backend_start": "2026-11-05 04:02:33.069952+00:00",
+          "role": "maintenance",
+          "postmaster_pid": 1112061,
+          "uid": 999
+        }
+      ]
+    },
+    "47": {
+      "checked": true,
+      "postmaster_pid": 1118076,
+      "background_workers": [
+        {
+          "node": 47,
+          "pid": 1118089,
+          "backend_type": "pg_raft",
+          "backend_start": "2026-11-05 04:26:50.242022+00:00",
+          "role": "maintenance",
+          "postmaster_pid": 1118076,
+          "uid": 999
+        },
+        {
+          "node": 47,
+          "pid": 1118088,
+          "backend_type": "pg_raft apply",
+          "backend_start": "2026-11-05 04:26:50.241269+00:00",
+          "role": "apply",
+          "postmaster_pid": 1118076,
+          "uid": 999
+        },
+        {
+          "node": 47,
+          "pid": 1118090,
+          "backend_type": "pg_raft",
+          "backend_start": "2026-11-05 04:26:50.249612+00:00",
+          "role": "topology",
+          "postmaster_pid": 1118076,
+          "uid": 999
+        }
+      ]
+    },
+    "51": {
+      "checked": true,
+      "postmaster_pid": 1133336,
+      "background_workers": [
+        {
+          "node": 51,
+          "pid": 1133356,
+          "backend_type": "pg_raft apply",
+          "backend_start": "2026-11-05 05:24:20.587695+00:00",
+          "role": "apply",
+          "postmaster_pid": 1133336,
+          "uid": 999
+        },
+        {
+          "node": 51,
+          "pid": 1133357,
+          "backend_type": "pg_raft",
+          "backend_start": "2026-11-05 05:24:20.738561+00:00",
+          "role": "maintenance",
+          "postmaster_pid": 1133336,
+          "uid": 999
+        },
+        {
+          "node": 51,
+          "pid": 1133358,
+          "backend_type": "pg_raft",
+          "backend_start": "2026-11-05 05:24:20.841111+00:00",
+          "role": "topology",
+          "postmaster_pid": 1133336,
+          "uid": 999
+        }
+      ]
+    }
+  },
+  "observations": [],
+  "errors": [
+    {
+      "type": "ValueError",
+      "message": "invalid literal for int() with base 10: '1kB'",
+      "traceback": "Traceback (most recent call last):\n  File \"/source/validation/observe_internal_connections_r437.py\", line 199, in <module>\n    size = int(pg(3,\"SELECT current_setting('track_activity_query_size')\")[0][0])\nValueError: invalid literal for int() with base 10: '1kB'\n"
+    }
+  ],
+  "limitation": "Each result is a transient correlated observation, never permission to stop a backend."
+}

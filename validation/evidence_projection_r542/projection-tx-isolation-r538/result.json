@@ -1,0 +1,93 @@
+{
+  "scope": "Test production address-projection subtransaction in a private PostgreSQL.\n\nCreates one new PGDATA and a private Unix socket inside the authorized fixture.\nIt never connects to, installs into, stops, or edits an existing PostgreSQL\nnode.  A small temporary C extension embeds the exact production helper and\nSPI wrappers; the real PostgreSQL backend executes its internal subtransaction.\nThis is a transaction-isolation component test, not an admission, Raft,\ndurability, or power-loss test.  Evidence and the test directory are retained.\n",
+  "started": 1794249127.0484679,
+  "steps": [
+    {
+      "label": "compile",
+      "command": [
+        "gcc",
+        "-shared",
+        "-fPIC",
+        "-O0",
+        "-g0",
+        "-I/source/pg-raft-src/include",
+        "-I/work/pg-install-r506-legacy/include",
+        "-I/work/pg-install-r506-legacy/include/postgresql/server",
+        "-I/work/pg-install-r506-legacy/include/postgresql/internal",
+        "/work/scale-e2e-v8/projection-tx-isolation-r538/projection_helper.c",
+        "-o",
+        "/work/scale-e2e-v8/projection-tx-isolation-r538/projection_helper.so"
+      ],
+      "started": 1794249128.767744,
+      "returncode": 0,
+      "finished": 1794249156.817099
+    },
+    {
+      "label": "initdb",
+      "command": [
+        "/work/pg-install-r506-legacy/bin/initdb",
+        "-D",
+        "/work/scale-e2e-v8/projection-tx-isolation-r538/data",
+        "--auth-local=trust",
+        "--auth-host=reject",
+        "--no-locale",
+        "--encoding=UTF8"
+      ],
+      "started": 1794249157.2871242,
+      "returncode": 0,
+      "finished": 1794249280.0996623
+    },
+    {
+      "label": "start",
+      "command": [
+        "/work/pg-install-r506-legacy/bin/pg_ctl",
+        "-D",
+        "/work/scale-e2e-v8/projection-tx-isolation-r538/data",
+        "-l",
+        "/work/scale-e2e-v8/evidence/projection-tx-isolation-r538/postgres.log",
+        "-o",
+        "-c listen_addresses='' -c unix_socket_directories=/work/scale-e2e-v8/projection-tx-isolation-r538/socket -c port=18938",
+        "-w",
+        "start"
+      ],
+      "started": 1794249280.1102462,
+      "returncode": 0,
+      "finished": 1794249285.8102124
+    },
+    {
+      "label": "stop",
+      "command": [
+        "/work/pg-install-r506-legacy/bin/pg_ctl",
+        "-D",
+        "/work/scale-e2e-v8/projection-tx-isolation-r538/data",
+        "-m",
+        "fast",
+        "-w",
+        "stop"
+      ],
+      "started": 1794249299.332824,
+      "returncode": 0,
+      "finished": 1794249300.772078
+    }
+  ],
+  "checks": {
+    "node-conflict": "outer projection committed; child changes rolled back; direct call still fails",
+    "endpoint-conflict": "outer projection committed; child changes rolled back; direct call still fails",
+    "success": "both changes committed",
+    "other-55000": "original error propagated; outer and child changes rolled back",
+    "wrong-code": "original error propagated; outer and child changes rolled back",
+    "invalid-node": "original error propagated; outer and child changes rolled back",
+    "suffix-injection": "original error propagated; outer and child changes rolled back",
+    "cancel": "original error propagated; outer and child changes rolled back",
+    "outer-rollback": "successful child isolation did not commit the caller transaction"
+  },
+  "server_started": true,
+  "server_stopped": true,
+  "source_sha256": "01798fc0f97efa14aa21de31b3b3667d126fc5a62a8ba7fea941bd6dbfbe543b",
+  "production_spi_sha256": "57d55f7cc4fafb9fa919c2a48ae3b9ae6ada793b6851e285e0eb1762c7e99a00",
+  "production_helper_sha256": "b15e47762b1e942f6a46c05dd445f6d9364a8ad445dd8f1ac39203fe8aedf721",
+  "test_extension_sha256": "655a8405e0d9f6a201a689e53a51dff7b629d4bccd4245e4791ac8c32405c1c7",
+  "postmaster_pid": 3227888,
+  "passed": true,
+  "finished": 1794249300.7727864
+}

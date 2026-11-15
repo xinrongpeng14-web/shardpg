@@ -14,9 +14,21 @@
 
 #include "shard_replay.h"
 #include "partition_wal.h"
+#include "shard_storage_guard.h"
 
 #include "miscadmin.h"
 #include "storage/fd.h"
+
+/* A concurrent configuration reload must not turn a proof-bearing sync
+ * into PostgreSQL's fsync=off no-op. Force an OS sync as well. */
+static int
+ApplyCheckpointStrictFsync(int fd)
+{
+    if (!enableFsync) { errno = EPERM; return -1; }
+    if (pg_fsync(fd) != 0 || fsync(fd) != 0) return -1;
+    if (!enableFsync) { errno = EPERM; return -1; }
+    return 0;
+}
 
 static void
 ApplyCheckpointPath(Oid shard_oid, char *path, char *tmp)
@@ -66,7 +78,7 @@ ApplyCheckpointSyncDirectory(Oid shard_oid)
     if (fd < 0)
         ereport(ERROR, (errcode_for_file_access(),
                         errmsg("cannot open replay checkpoint directory \"%s\": %m", dirpath)));
-    if (pg_fsync(fd) != 0)
+    if (ApplyCheckpointStrictFsync(fd) != 0)
     {
         save_errno = errno;
         CloseTransientFile(fd);
@@ -152,7 +164,7 @@ ReadApplyCheckpoint(Oid shard_oid, ShardApplyCheckpoint *out,
         ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
                         errmsg("replay checkpoint length or CRC mismatch \"%s\"", path)));
     }
-    if (pg_fsync(fd) != 0)
+    if (ApplyCheckpointStrictFsync(fd) != 0)
     {
         int save_errno = errno;
         CloseTransientFile(fd);
@@ -175,8 +187,8 @@ ReadApplyCheckpoint(Oid shard_oid, ShardApplyCheckpoint *out,
     return true;
 }
 
-void
-WriteApplyCheckpoint(const ShardApplyCheckpoint *chk, const XidMapEntry *entries)
+static void
+WriteApplyCheckpointUnlocked(const ShardApplyCheckpoint *chk, const XidMapEntry *entries)
 {
     char                 path[MAXPGPATH];
     char                 tmp[MAXPGPATH];
@@ -242,7 +254,7 @@ WriteApplyCheckpoint(const ShardApplyCheckpoint *chk, const XidMapEntry *entries
         }
     }
 
-    if (pg_fsync(fd) != 0)
+    if (ApplyCheckpointStrictFsync(fd) != 0)
     {
         CloseTransientFile(fd);
         (void) unlink(tmp);
@@ -262,4 +274,19 @@ WriteApplyCheckpoint(const ShardApplyCheckpoint *chk, const XidMapEntry *entries
                         path)));
 
     ApplyCheckpointSyncDirectory(chk->shard_oid);
+}
+
+void
+WriteApplyCheckpoint(const ShardApplyCheckpoint *chk, const XidMapEntry *entries)
+{
+    volatile bool released = false;
+    if (chk == NULL || !OidIsValid(chk->shard_oid))
+        ereport(ERROR, (errmsg("invalid replay checkpoint identity")));
+    if (!ShardStorageTryWriteLock(chk->shard_oid))
+        ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                        errmsg("shard %u storage is reserved by an in-flight creation", chk->shard_oid)));
+    PG_TRY(); { WriteApplyCheckpointUnlocked(chk, entries); }
+    PG_FINALLY(); { released = ShardStorageReleaseWriteLock(chk->shard_oid); }
+    PG_END_TRY();
+    if (!released) elog(ERROR, "shard storage write lock was lost");
 }

@@ -1,0 +1,17 @@
+{
+  "scope": "Preserve five-node metadata and transaction checks before and after the same admission retry.",
+  "directories": [
+    "repeat-admit-node64-r482"
+  ],
+  "redacted": [],
+  "files": {
+    "repeat-admit-node64-r482/repeat.log": {
+      "bytes": 2462,
+      "sha256": "86d507bf573a677bebe89b77bdfac5509064f3600b3a0d96d2b237cedf2b3857"
+    },
+    "repeat-admit-node64-r482/result.json": {
+      "bytes": 21417,
+      "sha256": "a4a382717de4403d534b29da086605d19d5662ea8924489c148284649cc3c744"
+    }
+  }
+}

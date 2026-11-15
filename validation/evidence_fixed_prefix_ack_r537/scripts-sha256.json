@@ -1,0 +1,26 @@
+{
+  "test_ack_rpc_diagnostics.py": {
+    "source": "pg-raft-src/test/test_ack_rpc_diagnostics.py",
+    "sha256": "309359f5e871b7fc62e398865cee1b00373ea9b8925f5ca8ece24602b1b6e56a"
+  },
+  "test_rpc_result_boundary.py": {
+    "source": "pg-raft-src/test/test_rpc_result_boundary.py",
+    "sha256": "7d5dfb23a197a995266a4ca235ebbe314888df22d2b21bef8c10e015e953d218"
+  },
+  "test_heartbeat_ack_deadline.py": {
+    "source": "pg-raft-src/test/test_heartbeat_ack_deadline.py",
+    "sha256": "53280d215fa4869461e90b8d32f81388ed3195ab80dcba15ea91b8480b08cfcb"
+  },
+  "compile_ack_diagnostic_r535.py": {
+    "source": "validation/compile_ack_diagnostic_r535.py",
+    "sha256": "d24677e4612802165b5215e941979b5dd24c4beed348193bec379b9ce2feca4f"
+  },
+  "test_ack_diagnostic_r536.py": {
+    "source": "validation/test_ack_diagnostic_r536.py",
+    "sha256": "911f37bce949289e786959a27248f77cfd5cb2be299e7941f8f8ed080050c91f"
+  },
+  "archive_fixed_prefix_ack_r537.py": {
+    "source": "validation/archive_fixed_prefix_ack_r537.py",
+    "sha256": "60d2b645cea8b145714c6c15c4c90ca082d956e3f5c1a4a0bb5e77a468995d51"
+  }
+}

@@ -16,13 +16,16 @@
 #include "port/pg_crc32c.h"
 #include "storage/fd.h"
 #include "storage/lock.h"
+#include "storage/proc.h"
 #include "storage/lwlock.h"
 #include "utils/tuplesort.h"
 
 #include "partwal_conflict.h"
+#include "shard_storage_guard.h"
 #include "partition_wal.h"
 #include "partition_wal_header.h"
 #include "partition_wal_writer.h"
+#include "partwal_pristine.h"
 #include "shard_replay.h"
 
 #define CONFLICT_MAGIC UINT32_C(0x50435449) /* PCTI */
@@ -62,6 +65,40 @@ typedef struct ReplayAttemptMarker
 static bool read_replay_marker(Oid partition_id, ReplayAttemptMarker *out);
 static void clear_replay_marker(Oid partition_id);
 
+static void
+conflict_storage_enter(Oid shard)
+{
+    if (!ShardStorageTryWriteLock(shard))
+        ereport(ERROR,
+                (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                 errmsg("shard %u storage is reserved by an in-flight creation", shard),
+                 errhint("Release any Raft transition and retry the same request.")));
+}
+
+static int
+conflict_strict_fsync(int fd)
+{
+    if (!enableFsync) { errno = EPERM; return -1; }
+    if (pg_fsync(fd) != 0 || fsync(fd) != 0) return -1;
+    if (!enableFsync) { errno = EPERM; return -1; }
+    return 0;
+}
+
+static int
+conflict_strict_fsync_dir(const char *path)
+{
+    int fd, rc, saved;
+    if (!enableFsync) { errno = EPERM; return -1; }
+    fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -1;
+    rc = fsync(fd);
+    saved = errno;
+    if (close(fd) != 0 && rc == 0) { rc = -1; saved = errno; }
+    if (rc == 0 && !enableFsync) { rc = -1; saved = EPERM; }
+    errno = saved;
+    return rc;
+}
+
 /* The replay worker has no database connection (MyDatabaseId is InvalidOid).
  * ParWAL itself is keyed by the cluster-wide partition OID, so use a shared
  * lock namespace independent of the SQL backend's database.  field3 and
@@ -80,11 +117,28 @@ void
 PartWALConflictReplayLock(Oid partition_id, bool exclusive)
 {
     LOCKTAG tag;
+    LOCKMODE mode = exclusive ? ExclusiveLock : ShareLock;
+    bool held_before;
 
     if (!OidIsValid(partition_id))
         ereport(ERROR, (errmsg("partwal conflict: invalid partition lock identity")));
+
     replay_locktag(partition_id, &tag);
-    (void) LockAcquire(&tag, exclusive ? ExclusiveLock : ShareLock, true, false);
+    held_before = LockHeldByMe(&tag, mode);
+    PG_TRY();
+    {
+        (void) LockAcquire(&tag, mode, true, false);
+    }
+    PG_CATCH();
+    {
+        /* A timeout can fire after heavyweight lock grant but before the
+         * caller enters its FINALLY. Never strand a session-scoped lock. */
+        LockErrorCleanup();
+        if (!held_before && LockHeldByMe(&tag, mode))
+            (void) LockRelease(&tag, mode, true);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
 }
 
 void
@@ -98,13 +152,57 @@ PartWALConflictReplayUnlock(Oid partition_id, bool exclusive)
              partition_id);
 }
 
+bool
+PartWALConflictReplayTryShared(Oid partition_id)
+{
+    LOCKTAG tag;
+    volatile LockAcquireResult result = LOCKACQUIRE_NOT_AVAIL;
+
+    if (!OidIsValid(partition_id))
+        ereport(ERROR, (errmsg("partwal conflict: invalid partition lock identity")));
+    replay_locktag(partition_id, &tag);
+    HOLD_INTERRUPTS();
+    PG_TRY();
+    {
+        result = LockAcquire(&tag, ShareLock, true, true);
+    }
+    PG_FINALLY();
+    {
+        RESUME_INTERRUPTS();
+    }
+    PG_END_TRY();
+    return result != LOCKACQUIRE_NOT_AVAIL;
+}
+
+bool
+PartWALConflictReplayTryExclusive(Oid partition_id)
+{
+    LOCKTAG tag;
+    volatile LockAcquireResult result = LOCKACQUIRE_NOT_AVAIL;
+
+    if (!OidIsValid(partition_id))
+        ereport(ERROR, (errmsg("partwal conflict: invalid partition lock identity")));
+    replay_locktag(partition_id, &tag);
+    HOLD_INTERRUPTS();
+    PG_TRY();
+    {
+        result = LockAcquire(&tag, ExclusiveLock, true, true);
+    }
+    PG_FINALLY();
+    {
+        RESUME_INTERRUPTS();
+    }
+    PG_END_TRY();
+    return result != LOCKACQUIRE_NOT_AVAIL;
+}
+
 /* Must be called with the exclusive per-partition lock and before any
  * physical suffix mutation.  The replay worker may have applied heap pages
  * ahead of its durable checkpoint before a caught ERROR, hence check both
  * the durable checkpoint and the live slot.  Missing is allowed for a new
  * learner; an existing but unreadable/corrupt checkpoint is not. */
-void
-PartWALConflictCheckApplyBoundary(Oid partition_id, uint64 keep_plsn)
+static void
+conflict_check_apply_boundary_unlocked(Oid partition_id, uint64 keep_plsn)
 {
     ShardApplyCheckpoint checkpoint;
     ReplayAttemptMarker replay;
@@ -175,6 +273,17 @@ PartWALConflictCheckApplyBoundary(Oid partition_id, uint64 keep_plsn)
                 (errcode_for_file_access(),
                  errmsg("partwal conflict: cannot inspect apply checkpoint \"%s\": %m",
                         path)));
+}
+
+void
+PartWALConflictCheckApplyBoundary(Oid partition_id, uint64 keep_plsn)
+{
+    volatile bool released = false;
+    conflict_storage_enter(partition_id);
+    PG_TRY(); { conflict_check_apply_boundary_unlocked(partition_id, keep_plsn); }
+    PG_FINALLY(); { released = ShardStorageReleaseWriteLock(partition_id); }
+    PG_END_TRY();
+    if (!released) elog(ERROR, "shard storage write lock was lost");
 }
 
 static void
@@ -340,7 +449,7 @@ write_replay_marker(const ReplayAttemptMarker *source)
     PG_TRY();
     {
         write_exact(fd, &marker, sizeof(marker), tmp);
-        if (pg_fsync(fd) != 0)
+        if (conflict_strict_fsync(fd) != 0)
             ereport(ERROR,
                     (errcode_for_file_access(),
                      errmsg("partwal conflict: replay attempt fsync failed: %m")));
@@ -367,22 +476,27 @@ clear_replay_marker(Oid partition_id)
                 (errcode_for_file_access(),
                  errmsg("partwal conflict: cannot clear replay attempt \"%s\": %m",
                         path)));
-    if (fsync_fname_ext(dir, true, false, ERROR) != 0)
+    if (conflict_strict_fsync_dir(dir) != 0)
         ereport(ERROR,
                 (errcode_for_file_access(),
                  errmsg("partwal conflict: replay directory fsync failed: %m")));
 }
 
-void
-PartWALReplayAttemptBegin(Oid partition_id, uint64 applied_plsn,
+static void
+replay_attempt_begin_unlocked(Oid partition_id, uint64 applied_plsn,
                           uint64 target_plsn)
 {
     ReplayAttemptMarker marker;
     ReplayAttemptMarker previous;
+    PartWALCheckpointFile checkpoint;
 
     if (target_plsn <= applied_plsn)
         ereport(ERROR, (errmsg("partwal conflict: invalid replay attempt boundary")));
-    InitPartitionWALDirectory(partition_id);
+    PartWALRequireExistingDirectory(partition_id);
+    if (!ReadPartWALCheckpointDurable(partition_id, &checkpoint))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("partwal replay: historical checkpoint is missing for partition %u", partition_id),
+                        errhint("Preserve the original replica and restore its exact history before retrying.")));
     memset(&marker, 0, sizeof(marker));
     marker.partition_id = partition_id;
     marker.start_plsn = applied_plsn;
@@ -398,7 +512,18 @@ PartWALReplayAttemptBegin(Oid partition_id, uint64 applied_plsn,
 }
 
 void
-PartWALReplayAttemptComplete(Oid partition_id, uint64 applied_plsn)
+PartWALReplayAttemptBegin(Oid partition_id, uint64 applied_plsn, uint64 target_plsn)
+{
+    volatile bool released = false;
+    conflict_storage_enter(partition_id);
+    PG_TRY(); { replay_attempt_begin_unlocked(partition_id, applied_plsn, target_plsn); }
+    PG_FINALLY(); { released = ShardStorageReleaseWriteLock(partition_id); }
+    PG_END_TRY();
+    if (!released) elog(ERROR, "shard storage write lock was lost");
+}
+
+static void
+replay_attempt_complete_unlocked(Oid partition_id, uint64 applied_plsn)
 {
     ReplayAttemptMarker marker;
     ShardApplyCheckpoint checkpoint;
@@ -416,6 +541,17 @@ PartWALReplayAttemptComplete(Oid partition_id, uint64 applied_plsn)
                         partition_id)));
     if (checkpoint.durable_part_lsn >= marker.target_plsn)
         clear_replay_marker(partition_id);
+}
+
+void
+PartWALReplayAttemptComplete(Oid partition_id, uint64 applied_plsn)
+{
+    volatile bool released = false;
+    conflict_storage_enter(partition_id);
+    PG_TRY(); { replay_attempt_complete_unlocked(partition_id, applied_plsn); }
+    PG_FINALLY(); { released = ShardStorageReleaseWriteLock(partition_id); }
+    PG_END_TRY();
+    if (!released) elog(ERROR, "shard storage write lock was lost");
 }
 
 /* An external sort bounds backend memory even for a large physical stream.
@@ -439,7 +575,7 @@ PartWALConflictVerifyPrefix(Oid partition_id, uint64 keep_plsn)
     if (!OidIsValid(partition_id) || keep_plsn > PG_INT64_MAX)
         ereport(ERROR, (errmsg("partwal conflict: invalid prefix inventory boundary")));
     conflict_paths(partition_id, dir, intent_path);
-    segments = PartWALListSegments(partition_id, &nsegments);
+    segments = PartWALListSegmentsStrict(partition_id, &nsegments);
     sort = tuplesort_begin_datum(INT8OID, Int8LessOperator, InvalidOid,
                                  false, work_mem, NULL, TUPLESORT_NONE);
     PG_TRY();
@@ -447,7 +583,7 @@ PartWALConflictVerifyPrefix(Oid partition_id, uint64 keep_plsn)
         for (i = 0; i < nsegments; i++)
         {
             char path[MAXPGPATH];
-            struct stat st;
+            struct stat st, named;
             off_t off = 0;
             volatile int fd = -1;
             int flags = O_RDONLY | PG_BINARY;
@@ -464,7 +600,10 @@ PartWALConflictVerifyPrefix(Oid partition_id, uint64 keep_plsn)
                                 path)));
             PG_TRY();
             {
-                if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode))
+                if (fstat(fd, &st) != 0 || lstat(path, &named) != 0 ||
+                    !S_ISREG(st.st_mode) || !S_ISREG(named.st_mode) ||
+                    st.st_nlink != 1 || named.st_nlink != 1 ||
+                    st.st_dev != named.st_dev || st.st_ino != named.st_ino)
                     ereport(ERROR,
                             (errcode(ERRCODE_DATA_CORRUPTED),
                              errmsg("partwal conflict: invalid physical segment \"%s\"",
@@ -602,6 +741,69 @@ PartWALConflictRead(Oid partition_id, PartWALConflictIntent *out)
     return true;
 }
 
+/* A visible rename is not durable evidence until both inode and directory
+ * have been synchronized. The caller holds the conflict lock throughout. */
+bool
+PartWALConflictReadDurable(Oid partition_id, PartWALConflictIntent *out)
+{
+    char dir[MAXPGPATH], path[MAXPGPATH];
+    struct stat opened_dir, named_dir, opened_file, named_file;
+    volatile int dirfd = -1, fd = -1;
+    bool present = false;
+
+    if (!enableFsync)
+        ereport(ERROR, (errmsg("partwal conflict: durable intent requires fsync=on")));
+    conflict_paths(partition_id, dir, path);
+    PG_TRY();
+    {
+        dirfd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (dirfd < 0 || fstat(dirfd, &opened_dir) != 0 ||
+            !S_ISDIR(opened_dir.st_mode))
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("partwal conflict: cannot open intent directory \"%s\": %m", dir)));
+        fd = openat(dirfd, CONFLICT_FILE, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        if (fd < 0 && errno != ENOENT)
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("partwal conflict: cannot open intent \"%s\": %m", path)));
+        if (fd >= 0)
+        {
+            if (fstat(fd, &opened_file) != 0 || !S_ISREG(opened_file.st_mode) ||
+                fstatat(dirfd, CONFLICT_FILE, &named_file, AT_SYMLINK_NOFOLLOW) != 0 ||
+                opened_file.st_dev != named_file.st_dev || opened_file.st_ino != named_file.st_ino)
+                ereport(ERROR, (errmsg("partwal conflict: intent file identity changed")));
+            present = PartWALConflictRead(partition_id, out);
+            if (!present || conflict_strict_fsync(fd) != 0)
+                ereport(ERROR, (errcode_for_file_access(),
+                                errmsg("partwal conflict: intent file sync failed or identity changed: %m")));
+        }
+        if (fsync(dirfd) != 0)
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("partwal conflict: intent directory sync failed: %m")));
+        if (!enableFsync)
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("partwal conflict: fsync was disabled during intent validation")));
+        if (lstat(dir, &named_dir) != 0 || !S_ISDIR(named_dir.st_mode) ||
+            named_dir.st_dev != opened_dir.st_dev || named_dir.st_ino != opened_dir.st_ino)
+            ereport(ERROR, (errmsg("partwal conflict: intent directory identity changed")));
+        if (present)
+        {
+            if (fstatat(dirfd, CONFLICT_FILE, &named_file, AT_SYMLINK_NOFOLLOW) != 0 ||
+                opened_file.st_dev != named_file.st_dev || opened_file.st_ino != named_file.st_ino)
+                ereport(ERROR, (errmsg("partwal conflict: intent file identity changed after sync")));
+        }
+        else if (fstatat(dirfd, CONFLICT_FILE, &named_file, AT_SYMLINK_NOFOLLOW) == 0 ||
+                 errno != ENOENT)
+            ereport(ERROR, (errmsg("partwal conflict: intent absence changed during sync")));
+    }
+    PG_FINALLY();
+    {
+        if (fd >= 0) (void) close(fd);
+        if (dirfd >= 0) (void) close(dirfd);
+    }
+    PG_END_TRY();
+    return present;
+}
+
 static void
 write_intent(const PartWALConflictIntent *input)
 {
@@ -636,7 +838,7 @@ write_intent(const PartWALConflictIntent *input)
         int rc;
 
         write_exact(fd, &intent, sizeof(intent), tmp);
-        if (pg_fsync(fd) != 0)
+        if (conflict_strict_fsync(fd) != 0)
             ereport(ERROR,
                     (errcode_for_file_access(),
                      errmsg("partwal conflict: intent file fsync failed: %m")));
@@ -657,7 +859,7 @@ write_intent(const PartWALConflictIntent *input)
         ereport(ERROR,
                 (errcode_for_file_access(),
                  errmsg("partwal conflict: intent rename failed: %m")));
-    if (fsync_fname_ext(dir, true, false, ERROR) != 0)
+    if (conflict_strict_fsync_dir(dir) != 0)
         ereport(ERROR,
                 (errcode_for_file_access(),
                  errmsg("partwal conflict: intent directory fsync failed: %m")));
@@ -698,7 +900,7 @@ scan_segment(const char *path, Oid partition_id, uint64 keep_plsn, int copy_fd,
              const char *copy_path)
 {
     SegmentScan scan;
-    struct stat st;
+    struct stat st, named;
     off_t off = 0;
     volatile int fd;
     int flags = O_RDONLY | PG_BINARY;
@@ -714,7 +916,10 @@ scan_segment(const char *path, Oid partition_id, uint64 keep_plsn, int copy_fd,
                  errmsg("partwal conflict: cannot open segment \"%s\": %m", path)));
     PG_TRY();
     {
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode))
+    if (fstat(fd, &st) != 0 || lstat(path, &named) != 0 ||
+        !S_ISREG(st.st_mode) || !S_ISREG(named.st_mode) ||
+        st.st_nlink != 1 || named.st_nlink != 1 ||
+        st.st_dev != named.st_dev || st.st_ino != named.st_ino)
         ereport(ERROR,
                 (errcode(ERRCODE_DATA_CORRUPTED),
                  errmsg("partwal conflict: invalid segment type \"%s\"", path)));
@@ -773,7 +978,7 @@ scan_segment(const char *path, Oid partition_id, uint64 keep_plsn, int copy_fd,
         CHECK_FOR_INTERRUPTS();
     }
     /* The checkpoint is allowed to name these bytes only after this sync. */
-    if (pg_fsync(fd) != 0)
+    if (conflict_strict_fsync(fd) != 0)
         ereport(ERROR,
                 (errcode_for_file_access(),
                  errmsg("partwal conflict: segment fsync failed for \"%s\": %m", path)));
@@ -797,7 +1002,7 @@ scan_all_segments(Oid partition_id, uint64 keep_plsn)
 
     memset(&all, 0, sizeof(all));
     conflict_paths(partition_id, dir, path);
-    segments = PartWALListSegments(partition_id, &nsegments);
+    segments = PartWALListSegmentsStrict(partition_id, &nsegments);
     for (i = 0; i < nsegments; i++)
     {
         SegmentScan one;
@@ -820,7 +1025,7 @@ scan_all_segments(Oid partition_id, uint64 keep_plsn)
     }
     if (segments != NULL)
         pfree(segments);
-    if (fsync_fname_ext(dir, true, false, ERROR) != 0)
+    if (conflict_strict_fsync_dir(dir) != 0)
         ereport(ERROR,
                 (errcode_for_file_access(),
                  errmsg("partwal conflict: segment directory fsync failed: %m")));
@@ -836,7 +1041,7 @@ trim_physical_suffix(Oid partition_id, uint64 keep_plsn)
     int i;
 
     conflict_paths(partition_id, dir, path);
-    segments = PartWALListSegments(partition_id, &nsegments);
+    segments = PartWALListSegmentsStrict(partition_id, &nsegments);
     for (i = 0; i < nsegments; i++)
     {
         SegmentScan one;
@@ -886,7 +1091,7 @@ trim_physical_suffix(Oid partition_id, uint64 keep_plsn)
 
                 (void) scan_segment(segment_path, partition_id, keep_plsn,
                                     out_fd, temp);
-                if (pg_fsync(out_fd) != 0)
+                if (conflict_strict_fsync(out_fd) != 0)
                     ereport(ERROR,
                             (errcode_for_file_access(),
                              errmsg("partwal conflict: segment temp fsync failed: %m")));
@@ -910,7 +1115,7 @@ trim_physical_suffix(Oid partition_id, uint64 keep_plsn)
         }
         /* A crash after any individual mutation leaves the durable intent;
          * repeat stage can finish from whichever complete segment names won. */
-        if (fsync_fname_ext(dir, true, false, ERROR) != 0)
+        if (conflict_strict_fsync_dir(dir) != 0)
             ereport(ERROR,
                     (errcode_for_file_access(),
                      errmsg("partwal conflict: segment directory fsync failed: %m")));
@@ -935,8 +1140,8 @@ same_request(const PartWALConflictIntent *a, const PartWALConflictIntent *b)
            a->replacement_term == b->replacement_term;
 }
 
-void
-PartWALConflictStage(Oid partition_id, uint64 group_id,
+static void
+conflict_stage_unlocked(Oid partition_id, uint64 group_id,
                      uint64 conflict_index, uint64 keep_plsn,
                      uint64 old_term, uint64 replacement_term,
                      PartWALConflictIntent *out)
@@ -945,9 +1150,7 @@ PartWALConflictStage(Oid partition_id, uint64 group_id,
     PartWALConflictIntent previous;
     PartWALCheckpointFile chk;
     SegmentScan scan;
-    char dir[MAXPGPATH], path[MAXPGPATH], chkpath[MAXPGPATH];
     bool existed;
-    bool have_chk;
 
     if (!OidIsValid(partition_id) || group_id == 0 || conflict_index == 0 ||
         old_term == 0 || replacement_term <= old_term)
@@ -961,8 +1164,14 @@ PartWALConflictStage(Oid partition_id, uint64 group_id,
     intent.replacement_term = replacement_term;
     intent.state = PARTWAL_CONFLICT_PENDING;
 
-    InitPartitionWALDirectory(partition_id);
+    PartWALRequireExistingDirectory(partition_id);
+    if (!ReadPartWALCheckpointDurable(partition_id, &chk))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("partwal conflict: historical checkpoint is missing for partition %u", partition_id),
+                        errhint("Preserve the original history and recover the exact replica before retrying.")));
     PartWALDeferSyncPartition(partition_id);
+    if (!ReadPartWALCheckpointDurable(partition_id, &chk))
+        elog(ERROR, "partwal checkpoint disappeared during conflict synchronization");
     /* A max cursor alone can hide an extra/duplicate physical record below
      * keep. Replay would still read it even though RDL has no descriptor.
      * Until compacted prefix proof exists, require the complete 1..keep
@@ -1002,18 +1211,14 @@ PartWALConflictStage(Oid partition_id, uint64 group_id,
                  errmsg("partwal conflict: retained physical prefix stops at %llu, expected %llu",
                         (unsigned long long) scan.max_keep,
                         (unsigned long long) keep_plsn)));
-    conflict_paths(partition_id, dir, path);
-    snprintf(chkpath, sizeof(chkpath), "%s/%s", dir,
-             PARTWAL_CHECKPOINT_FILENAME);
-    have_chk = ReadPartWALCheckpoint(partition_id, &chk);
-    if (!have_chk && access(chkpath, F_OK) == 0)
+    if (!ReadPartWALCheckpointDurable(partition_id, &chk))
         ereport(ERROR,
-                (errcode(ERRCODE_DATA_CORRUPTED),
-                 errmsg("partwal conflict: existing checkpoint is invalid for partition %u",
-                        partition_id)));
+                (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                 errmsg("partwal conflict: historical checkpoint is missing for partition %u",
+                        partition_id),
+                 errhint("Preserve the original history and recover the exact replica before retrying.")));
     WritePartWALCheckpoint(partition_id,
-                           have_chk ? chk.relfilenode :
-                                      (RelFileNumber) partition_id,
+                           chk.relfilenode,
                            scan.max_keep_orig_lsn, keep_plsn);
 #ifdef SHARDPG_FAULT_TESTING
     if (shardpg_test_partwal_conflict_fault == 2)
@@ -1037,7 +1242,22 @@ PartWALConflictStage(Oid partition_id, uint64 group_id,
 }
 
 void
-PartWALConflictResolve(Oid partition_id, uint64 group_id,
+PartWALConflictStage(Oid partition_id, uint64 group_id, uint64 conflict_index,
+                     uint64 keep_plsn, uint64 old_term, uint64 replacement_term,
+                     PartWALConflictIntent *out)
+{
+    volatile bool released = false;
+    conflict_storage_enter(partition_id);
+    PG_TRY();
+    { conflict_stage_unlocked(partition_id, group_id, conflict_index, keep_plsn,
+                              old_term, replacement_term, out); }
+    PG_FINALLY(); { released = ShardStorageReleaseWriteLock(partition_id); }
+    PG_END_TRY();
+    if (!released) elog(ERROR, "shard storage write lock was lost");
+}
+
+static void
+conflict_resolve_unlocked(Oid partition_id, uint64 group_id,
                        uint64 conflict_index,
                        uint64 old_term, uint64 replacement_term,
                        uint32 resolution, uint64 expected_final_plsn,
@@ -1103,4 +1323,19 @@ PartWALConflictResolve(Oid partition_id, uint64 group_id,
     write_intent(&current);
     if (!PartWALConflictRead(partition_id, out))
         ereport(ERROR, (errmsg("partwal conflict: resolved intent disappeared")));
+}
+
+void
+PartWALConflictResolve(Oid partition_id, uint64 group_id, uint64 conflict_index,
+                       uint64 old_term, uint64 replacement_term, uint32 resolution,
+                       uint64 expected_final_plsn, PartWALConflictIntent *out)
+{
+    volatile bool released = false;
+    conflict_storage_enter(partition_id);
+    PG_TRY();
+    { conflict_resolve_unlocked(partition_id, group_id, conflict_index, old_term,
+                                replacement_term, resolution, expected_final_plsn, out); }
+    PG_FINALLY(); { released = ShardStorageReleaseWriteLock(partition_id); }
+    PG_END_TRY();
+    if (!released) elog(ERROR, "shard storage write lock was lost");
 }

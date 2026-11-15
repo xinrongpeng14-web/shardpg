@@ -11,11 +11,21 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 import uuid
 
 
 class ScaleError(Exception):
-    pass
+    def __init__(self, message: str, *, database_error: str | None = None,
+                 database_stdout: str | None = None, database_returncode: int | None = None):
+        super().__init__(message)
+        self.database_error = database_error
+        self.database_stdout = database_stdout
+        self.database_returncode = database_returncode
+
+
+class _QuorumNotObserved(ScaleError):
+    """A well-formed observation reports a leader without a recent quorum."""
 
 
 def host_name(value: str) -> str:
@@ -51,6 +61,12 @@ def canonical_cluster_uuid(value: object, label: str) -> str:
     if value != str(parsed) or parsed.int == 0:
         raise ScaleError(f'{label} 返回的集群 UUID 不是规范格式；保留 PGDATA 并检查身份文件。')
     return value
+
+
+def require_supported_vacu_node(node_id: int, label: str) -> None:
+    if node_id >= 32768:
+        raise ScaleError(f'{label}节点号 {node_id} 暂不支持：当前 VACU 事务协调和恢复尚未完整支持 '
+                         'GXID 的有符号 bigint 位模式。请选择 1～32767，或等待完整兼容升级；不要重置已有节点。')
 
 
 def canonical_bootstrap_voters(value: object, label: str) -> str:
@@ -96,6 +112,20 @@ def explain_failure(err: str) -> str:
         hint = '节点或组身份历史不完整：保留现有 PGDATA 和日志，核对节点号及历史文件；不要按新组重新初始化。'
     elif 'pg_raft_cluster_uuid' in low or 'cluster uuid' in low:
         hint = '集群身份接口或身份文件不可用：安装一致的 pg_raft SQL/二进制，并核对节点的不可变集群 UUID；不要补造新身份覆盖旧目录。'
+    elif 'node admission paused at passive control-prefix catch-up' in low:
+        hint = ('新节点正在追赶控制组历史，尚未获得投票权；检查详情中的提交和应用位置、'
+                '目标节点日志及节点间连接。保留原节点和操作键，恢复或等待追平后以相同参数续做。')
+    elif 'node admission paused at stable membership catch-up' in low:
+        hint = ('控制组最终配置尚未在目标应用，本次调用尚未开始 Citus 元数据登记；'
+                '检查两端配置与应用位置、目标日志和连接，保留原节点及操作键后按相同参数续做。')
+    elif 'node admission target identity changed during stable membership catch-up' in low:
+        hint = ('最终配置确认期间目标身份发生变化；检查地址、端口与原节点身份，'
+                '保留现有数据和原操作键，不能用新节点身份覆盖。')
+    elif 'target has not durably acknowledged the fixed control prefix in the current leader term' in low:
+        hint = ('节点身份激活尚未确认：Leader 没有收到目标对当前任期固定控制日志前缀的持久确认；'
+                '目标提交和应用位置追平本身不足以证明确认已收到。检查 Leader 与目标的连接、任期、'
+                '控制日志和持久化错误；此错误不能单独判定磁盘故障或节点离线。'
+                '远程步骤可能已部分完成，请保留原节点、操作键和请求 UUID，核对实际状态后按原参数续做。')
     elif 'learner' in low or 'joint configuration' in low or 'membership change' in low:
         hint = '成员切换未确认：检查 learner 追平、联合配置、Leader 任期和持久请求 ID；结果未知时查询现状并用同一请求续做。'
     elif 'baseline' in low or 'parwal' in low or 'replay' in low:
@@ -121,24 +151,29 @@ class Psql:
     def __init__(self, args):
         self.args = args
 
-    def run(self, host: str, port: int, sql: str, *, timeout: int | None = None) -> str:
+    def run(self, host: str, port: int, sql: str, *, timeout: float | None = None,
+            verbose: bool = False) -> str:
         env = dict(os.environ)
         env.update(PGHOST=host, PGPORT=str(port), PGDATABASE=self.args.database,
                    PGCONNECT_TIMEOUT=str(self.args.connect_timeout),
                    PGAPPNAME='shardpgctl')
         if self.args.user:
             env['PGUSER'] = self.args.user
-        command = [self.args.psql, '-X', '-qAt', '-v', 'ON_ERROR_STOP=1', '-c', sql]
+        command = [self.args.psql, '-X', '-qAt', '-v', 'ON_ERROR_STOP=1']
+        if verbose:
+            command.extend(['-v', 'VERBOSITY=verbose'])
+        command.extend(['-c', sql])
         try:
             p = subprocess.run(command, env=env, text=True, stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE, timeout=timeout or self.args.timeout,
+                               stderr=subprocess.PIPE, timeout=self.args.timeout if timeout is None else timeout,
                                check=False)
         except FileNotFoundError:
             raise ScaleError(f'找不到 psql：{self.args.psql}；请安装 PostgreSQL 客户端或使用 --psql 指定路径。') from None
         except subprocess.TimeoutExpired:
             raise ScaleError('操作超过等待时间；远程步骤可能已提交，请先检查节点状态，再用相同参数续做。') from None
         if p.returncode:
-            raise ScaleError(explain_failure(p.stderr))
+            raise ScaleError(explain_failure(p.stderr), database_error=p.stderr,
+                             database_stdout=p.stdout, database_returncode=p.returncode)
         return p.stdout.strip()
 
     def json(self, host: str, port: int, sql: str) -> object:
@@ -219,6 +254,95 @@ QUORUM_PROBE = """SELECT json_build_object(
 HOOK_PROBE = "SELECT json_build_object('ready',partdist.dtx_router_hooks_ready())::text"
 CITUS_ROLE_PROBE = "SELECT json_build_object('coordinator',pg_catalog.citus_is_coordinator())::text"
 SERVICE_PROBE = "SELECT partdist.pg_raft_service_connectivity()::text"
+# The identity inventory comes from a verified committed Raft prefix, not the
+# mutable node_map projection. Reading it can trigger recovery/file sync.
+ADD_ADDRESS_INVENTORY_PROBE = """
+SELECT pg_catalog.jsonb_build_object(
+  'identities', partdist.pg_raft_registered_node_identities(),
+  'projection', (SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+       'node_id', node_id, 'hostname', hostname, 'port', port, 'status', status)
+       ORDER BY node_id), '[]'::jsonb) FROM partdist.node_map))::text
+"""
+# These are interfaces used on ordinary members, rather than coordinator-only
+# entry points. Version this manifest when its membership or semantics change.
+# Catalog agreement does not establish the ABI or identity of a loaded DSO.
+ADD_SQL_CONTRACT_VERSION = 4
+ADD_SQL_CONTRACT = (
+    'partdist.prepared_branch_decision(oid,bigint,bigint)',
+    'partdist.drop_local_replicas(integer,bigint[],text[])',
+    'partdist.dtx_coordinate(bigint)',
+    'partdist.dtx_wait_votes(bigint,integer)',
+    'partdist.dtx_refresh_required(bigint)',
+    'partdist.dtx_deliver_terminal(bigint,bigint,integer,bigint)',
+    'partdist.dtx_router_hooks_ready()',
+    'partdist.dtx_driver_protocol_status()',
+    'partdist.pg_raft_membership_status(bigint)',
+    'partdist.pg_raft_node_identity_status()',
+    'partdist.node_admission_observation()',
+    'partdist.reconcile_node_address_inventory()',
+    'partdist.replica_physical_status(bigint)',
+    'partdist.partwal_conflict_durable_intent(oid)',
+    'partdist.shard_storage_fence(oid)',
+    'partdist.partwal_verify_foreign_and_sync_record(oid,bigint,pg_lsn,integer,integer,integer,bigint,bytea)',
+    'partdist.partwal_verify_and_sync_record(oid,bigint,pg_lsn,integer,integer,integer,bigint,bytea)',
+    'partdist.pg_raft_verify_committed_parwal(oid,bigint,pg_lsn,integer,integer,integer,bigint,bytea)',
+    'partdist.pg_raft_group_cleanup_fence_status(bigint,text)',
+    'partdist.pg_raft_group_cleanup_fence_capability(bigint,bigint,bigint,bigint,timestamp with time zone,boolean)',
+    'partdist.pg_raft_group_cleanup_fence_voters(bigint)',
+    'partdist.pg_raft_replication_protocol()',
+    'partdist.pg_partdist_replication_protocol()',
+    'partdist.worker_create_capabilities()',
+)
+ADD_SQL_CONTRACT_PROBE = """
+SELECT pg_catalog.jsonb_build_object('manifest_version', 4, 'functions',
+  pg_catalog.jsonb_object_agg(expected.signature,
+    CASE WHEN p.oid IS NULL THEN NULL ELSE pg_catalog.jsonb_build_object(
+      'definition_sha256', pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.pg_get_functiondef(p.oid), 'UTF8')), 'hex'),
+      'owner', pg_catalog.pg_get_userbyid(p.proowner),
+      'acl', (SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+                    'grantor', pg_catalog.pg_get_userbyid(a.grantor),
+                    'grantee', CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee) END,
+                    'privilege', a.privilege_type, 'grantable', a.is_grantable)
+                  ORDER BY pg_catalog.pg_get_userbyid(a.grantor),
+                    CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee) END,
+                    a.privilege_type, a.is_grantable), '[]'::jsonb)
+              FROM pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) a),
+      'security_definer', p.prosecdef, 'volatility', p.provolatile::text,
+      'parallel', p.proparallel::text, 'configuration', pg_catalog.to_jsonb(p.proconfig)) END
+    ORDER BY expected.signature))::text
+FROM (VALUES %s) AS expected(signature)
+LEFT JOIN pg_catalog.pg_proc p ON p.oid = pg_catalog.to_regprocedure(expected.signature)
+""" % ','.join('(' + sql_literal(signature) + ')' for signature in ADD_SQL_CONTRACT)
+ADD_BINARY_PROTOCOL_PROBE = """SELECT pg_catalog.jsonb_build_object(
+ 'raft',partdist.pg_raft_replication_protocol(),
+ 'partdist',partdist.pg_partdist_replication_protocol(),
+ 'driver',partdist.dtx_driver_protocol_status(),
+ 'worker_create',partdist.worker_create_capabilities())::text"""
+ADD_BINARY_PROTOCOL_REQUIRED = {
+    'raft': {'protocol': 1, 'rdl_data_format': 4, 'follower_ingress': 1,
+             'exact_parwal_callback': 1, 'foreign_callback': 1,
+             'conflict_callback': 1, 'primary_switch_callback': 1, 'capture_required': True},
+    'partdist': {'api_version': 1, 'exact_record_scoped_proof': 1,
+                 'foreign_verifier': 1, 'durable_conflict_intent': 1,
+                 'primary_switch_scoped_proof': 1, 'recovery_demote_scoped_proof': 1,
+                 'partwal_sql_storage_fence': 1, 'prepare_capture_version': 2,
+                 'storage_try_hook_installed': True, 'storage_held_hook_installed': True,
+                 'capture_hook_required': True, 'replicate_hook_required_for_touched': True,
+                 'prepare_hook_installed': True, 'capture_hook_installed': True,
+                 'replicate_hook_installed': True},
+    'driver': {'api_version': 1, 'kernel_hook_slots_present': True,
+               'citus_scoped_hook_present': True, 'driver_prepare_ready': True,
+               'remote_commits_blocked': False},
+    'worker_create': {'pg_symbol_present': True, 'pg_version': 1, 'pg_bound': True,
+                      'scram_plus_probe_present': True, 'scram_plus_probe_version': 1,
+                      'citus_symbol_present': True, 'citus_version': 2,
+                      'citus_slot_nonnull': True, 'citus_consumer_installed': True,
+                      'provider_version': 2, 'provider_callbacks_complete': True,
+                      'branch_verifier_present': True, 'branch_set_verifier_present': True,
+                      'citus_task_provider_present': True, 'citus_database_state_provider_present': True,
+                      'db_bind_provider_present': True,
+                      'recovery_database_provider_present': True, 'recovery_fileset_provider_present': True},
+}
 GROUP0_CAPABILITY_EXISTS = """SELECT json_build_object('present',
  to_regprocedure('partdist.pg_raft_group_membership_change_supported(bigint)') IS NOT NULL)::text"""
 GROUP0_CAPABILITY = """SELECT json_build_object('supported',
@@ -548,6 +672,12 @@ def basic_check(info: dict, label: str) -> None:
 
 
 def check_add(coord: dict, target: dict, members: dict, host: str, port: int) -> tuple[int, bool]:
+    for info, label in ((coord, '协调者'), (target, '目标')):
+        try:
+            candidate = int(info.get('node_id'))
+        except (TypeError, ValueError):
+            continue  # basic_check reports the missing or malformed identity
+        require_supported_vacu_node(candidate, label)
     basic_check(coord, '协调者')
     basic_check(target, '目标节点')
     if coord['cluster_uuid'] != target['cluster_uuid']:
@@ -575,6 +705,12 @@ def check_add(coord: dict, target: dict, members: dict, host: str, port: int) ->
         raise ScaleError('无法读取节点号；请确认扩展已预加载、pg_raft.node_id 已设置。') from None
     if not 1 <= nid <= 65534:
         raise ScaleError(f'目标节点号 {nid} 不在允许范围 1～65534。')
+    require_supported_vacu_node(nid, '目标')
+    require_supported_vacu_node(coord_id, '协调者')
+    for existing in members['nodes']:
+        if (isinstance(existing, dict) and existing.get('status') != 'removed' and
+                type(existing.get('id')) is int):
+            require_supported_vacu_node(existing['id'], '现有')
     if nid in {int(x) for x in coord['bootstrap_voters'].split(',')} and not any(
             row['id'] == nid for row in members['nodes']):
         raise ScaleError(f'节点号 {nid} 属于不可变初始投票成员集；不能把新的 PGDATA 当成原成员重新加入。')
@@ -613,8 +749,241 @@ def check_add(coord: dict, target: dict, members: dict, host: str, port: int) ->
     return nid, already
 
 
+def _add_sql_contract(psql: Psql, host: str, port: int, label: str) -> dict:
+    """Read a narrowly scoped catalog contract, not executable library bytes."""
+    try:
+        value = psql.json(host, port, ADD_SQL_CONTRACT_PROBE)
+    except ScaleError as exc:
+        raise ScaleError(f'{label} ({host}:{port}) 无法读取版本化 SQL 接口清单：{exc}；'
+                         '检查 PostgreSQL/扩展 SQL 安装及管理用户权限。') from None
+    if (not isinstance(value, dict) or type(value.get('manifest_version')) is not int or
+            value['manifest_version'] != ADD_SQL_CONTRACT_VERSION or
+            not isinstance(value.get('functions'), dict) or
+            set(value['functions']) != set(ADD_SQL_CONTRACT)):
+        raise ScaleError(f'{label} ({host}:{port}) 返回的 SQL 接口清单版本或签名无效；停止扩容。')
+    required = {'definition_sha256', 'owner', 'acl', 'security_definer',
+                'volatility', 'parallel', 'configuration'}
+    for signature in ADD_SQL_CONTRACT:
+        item = value['functions'][signature]
+        if item is None:
+            raise ScaleError(f'{label} ({host}:{port}) 缺少必要 SQL 函数 {signature}；'
+                             '请安装与现有节点匹配的完整扩展 SQL 和二进制后复检。')
+        if (not isinstance(item, dict) or set(item) != required or
+                not isinstance(item['definition_sha256'], str) or
+                not re.fullmatch(r'[0-9a-f]{64}', item['definition_sha256']) or
+                not isinstance(item['owner'], str) or not item['owner'] or
+                type(item['security_definer']) is not bool or
+                item['volatility'] not in ('i', 's', 'v') or item['parallel'] not in ('s', 'r', 'u') or
+                (item['configuration'] is not None and
+                 (not isinstance(item['configuration'], list) or
+                  any(not isinstance(x, str) for x in item['configuration']))) or
+                not isinstance(item['acl'], list)):
+            raise ScaleError(f'{label} ({host}:{port}) 的 SQL 函数 {signature} 指纹或安全属性无效；停止扩容。')
+        for acl in item['acl']:
+            if (not isinstance(acl, dict) or set(acl) != {'grantor', 'grantee', 'privilege', 'grantable'} or
+                    any(not isinstance(acl[k], str) or not acl[k] for k in ('grantor', 'grantee', 'privilege')) or
+                    type(acl['grantable']) is not bool):
+                raise ScaleError(f'{label} ({host}:{port}) 的 SQL 函数 {signature} 权限信息无效；停止扩容。')
+    return value['functions']
+
+
+def _add_binary_protocol(psql: Psql, host: str, port: int, label: str) -> dict:
+    """Read actual loaded C-library ABI markers and this backend's hooks.
+
+    This is an interface/version check, not proof of identical binaries or
+    successful member change, recovery, migration or source cleanup.
+    """
+    try:
+        value = psql.json(host, port, ADD_BINARY_PROTOCOL_PROBE)
+    except ScaleError as exc:
+        raise ScaleError(f'{label} ({host}:{port}) 无法读取加载中扩展的复制协议：{exc}；'
+                         '请安装与集群配套的 pg_raft、pg_partdist 二进制和 SQL，'
+                         '并检查 shared_preload_libraries、服务重启和管理权限。') from None
+    if not isinstance(value, dict):
+        raise ScaleError(f'{label} ({host}:{port}) 返回的二进制复制协议格式无效。')
+    for component, required in ADD_BINARY_PROTOCOL_REQUIRED.items():
+        actual = value.get(component)
+        if not isinstance(actual, dict):
+            raise ScaleError(f'{label} ({host}:{port}) 缺少 {component} 二进制协议报告；请检查匹配扩展和 SQL 安装。')
+        for field, expected in required.items():
+            observed = actual.get(field)
+            if type(observed) is not type(expected) or observed != expected:
+                raise ScaleError(f'{label} ({host}:{port}) 的 {component} 二进制协议 {field} '
+                                 f'为 {observed!r}，要求 {expected!r}；'
+                                 '请检查 PG 0018、PG 0020 SCRAM-PLUS 认证探针、Citus 0005、worker provider、配套二进制、扩展 SQL、'
+                                 '预加载及实际连接后端的钩子；这些接口的存在仍不证明创建授权已通过。')
+    return value
+
+
+def _check_add_sql_contract(psql: Psql, coord: dict, nodes: list[dict], identities: dict,
+                            target_host: str, target_port: int) -> None:
+    own = next((n for n in nodes if str(n['id']) == str(coord['node_id'])), None)
+    if own is None:
+        raise ScaleError('找不到已验证的协调者地址；无法比较 SQL 兼容性。')
+    reference = _add_sql_contract(psql, own['host'], own['port'], '协调者')
+    reference_binary = _add_binary_protocol(psql, own['host'], own['port'], '协调者')
+    endpoints = {(own['host'], own['port'])}
+    candidates = [(n['host'], n['port'], f"控制组节点 {n['id']}")
+                  for n in nodes if n['id'] in identities]
+    candidates.append((target_host, target_port, '目标节点'))
+    for host, port, label in candidates:
+        if (host, port) in endpoints:
+            continue
+        endpoints.add((host, port))
+        other = _add_sql_contract(psql, host, port, label)
+        other_binary = _add_binary_protocol(psql, host, port, label)
+        for signature in ADD_SQL_CONTRACT:
+            changed = [field for field in reference[signature] if reference[signature][field] != other[signature][field]]
+            if changed:
+                raise ScaleError(f'{label} ({host}:{port}) 的 SQL 函数 {signature} 与协调者不一致：'
+                                 f'{", ".join(changed)}；请核对配套扩展 SQL、权限与发布/升级记录，'
+                                 '不要仅凭相同版本号加入节点。')
+        if other_binary != reference_binary:
+            raise ScaleError(f'{label} ({host}:{port}) 的加载中复制协议与协调者不一致；'
+                             '请核对扩展二进制、服务预加载与一致的升级记录。')
+
+
+def _local_address_inventory(psql: Psql, host: str, port: int, label: str,
+                             cluster_uuid: str) -> list[str]:
+    """Diagnose only conflicts proven by this node's committed identity ledger.
+
+    The SQL projection and RDL are observations, not one atomic cluster-wide
+    snapshot. Reading the ledger can run recovery and sync files. Nothing here
+    updates the projection, adds a node, or decides a previous request outcome.
+    """
+    endpoint_label = f'{label} ({host}:{port})'
+    try:
+        sample = psql.json(host, port, ADD_ADDRESS_INVENTORY_PROBE)
+    except ScaleError as exc:
+        raise ScaleError(f'{endpoint_label} 无法读取本地已提交身份账本及 node_map：{exc}') from None
+    if (not isinstance(sample, dict) or not isinstance(sample.get('identities'), list) or
+            not sample['identities'] or not isinstance(sample.get('projection'), list)):
+        raise ScaleError(f'{endpoint_label} 返回的本地身份账本或 node_map 格式无效。')
+
+    ledger, mapping, commit_index, bound_endpoints = {}, {}, None, set()
+    for identity in sample['identities']:
+        if not isinstance(identity, dict):
+            raise ScaleError(f'{endpoint_label} 返回的已提交节点身份不是有效对象。')
+        nid, state = identity.get('node_id'), identity.get('state')
+        name, endpoint_port = identity.get('hostname'), identity.get('port')
+        sid, incarnation = identity.get('system_identifier'), identity.get('incarnation')
+        index, term, committed = (identity.get('last_index'), identity.get('last_term'),
+                                  identity.get('ledger_commit_index'))
+        if (type(nid) is not int or not 1 <= nid <= 65534 or nid in ledger or
+                state not in ('active', 'staging', 'retired') or
+                identity.get('cluster_uuid') != cluster_uuid or
+                not isinstance(sid, str) or not re.fullmatch(r'[1-9][0-9]{0,19}', sid) or int(sid) > 2**64-1 or
+                type(index) is not int or type(term) is not int or type(committed) is not int or
+                min(index, term, committed) < 0 or index > committed or (index == 0) != (term == 0)):
+            raise ScaleError(f'{endpoint_label} 返回的已提交身份 {nid!r} 无效、重复或不属于当前集群。')
+        canonical_cluster_uuid(incarnation, f'{endpoint_label} 节点 {nid} incarnation')
+        if commit_index is not None and commit_index != committed:
+            raise ScaleError(f'{endpoint_label} 返回的身份账本提交位置不一致。')
+        commit_index = committed
+        no_name = name is None or name == ''
+        no_port = endpoint_port is None or (type(endpoint_port) is int and endpoint_port == 0)
+        if no_name != no_port or (not no_name and
+                (not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,126}', name) or
+                 type(endpoint_port) is not int or not 1 <= endpoint_port <= 65535)):
+            raise ScaleError(f'{endpoint_label} 的已提交身份 {nid} 地址信息不完整或无效。')
+        if not no_name:
+            if (name, endpoint_port) in bound_endpoints:
+                raise ScaleError(f'{endpoint_label} 的已提交身份账本包含重复端点（节点号 {nid}）。')
+            bound_endpoints.add((name, endpoint_port))
+        ledger[nid] = identity
+    for row in sample['projection']:
+        if not isinstance(row, dict):
+            raise ScaleError(f'{endpoint_label} 返回的 node_map 条目无效。')
+        nid, name, endpoint_port, state = (row.get('node_id'), row.get('hostname'),
+                                           row.get('port'), row.get('status'))
+        if (type(nid) is not int or not 1 <= nid <= 65534 or nid in mapping or
+                not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,126}', name) or
+                type(endpoint_port) is not int or
+                not 1 <= endpoint_port <= 65535 or state not in ('active', 'down', 'syncing')):
+            node_label = str(nid) if type(nid) is int else '无效'
+            raise ScaleError(f'{endpoint_label} 的 node_map 条目（节点号 {node_label}）格式无效或节点号重复；'
+                             '检查受支持的主机名、端口及节点状态。')
+        mapping[nid] = row
+
+    issues = []
+    for nid, identity in ledger.items():
+        row = mapping.get(nid)
+        if row is None:
+            continue  # A removed or not-yet-projected address can be legitimate.
+        state, trusted_name, trusted_port = (identity['state'], identity.get('hostname'), identity.get('port'))
+        # A staged identity may be replacing a retired incarnation while its
+        # old row still exists. node_map has no incarnation; don't infer that
+        # row belongs to the staged identity or require it to be active.
+        if state == 'staging':
+            continue
+        reasons = []
+        address_conflict = bool(trusted_name and trusted_port and
+                                (row['hostname'], row['port']) != (trusted_name, trusted_port))
+        if address_conflict:
+            reasons.append('地址不一致')
+        if state == 'retired' and row['status'] != 'down':
+            if address_conflict:
+                detail = '地址不一致会阻止后台自动标记为 down'
+            elif trusted_name and trusted_port:
+                detail = '后台可能自动标记为 down'
+            else:
+                detail = '身份尚无已提交地址，当前后台恢复会跳过该身份'
+            reasons.append(f"退休状态投影尚未收敛（当前 {row['status']}，{detail}）")
+        if reasons:
+            trusted = f'{trusted_name!r}:{trusted_port}' if trusted_name and trusted_port else '尚无已提交地址'
+            issues.append(f"{endpoint_label} 节点 {nid} 的本地投影与已提交身份暂不一致（{', '.join(reasons)}）："
+                          f"node_map={row['hostname']!r}:{row['port']} status={row['status']}；"
+                          f'已提交身份={trusted} state={state}。')
+
+    for nid, identity in ledger.items():
+        if identity['state'] not in ('active', 'staging') or not identity.get('hostname') or not identity.get('port'):
+            continue
+        endpoint = (identity['hostname'], identity['port'])
+        for other_id, row in mapping.items():
+            if other_id == nid or (row['hostname'], row['port']) != endpoint:
+                continue
+            # The production reconciler rejects any other node_map row using
+            # an ACTIVE identity's endpoint, even a retired/down row.  A
+            # staging identity is skipped by the reconciler for now, but its
+            # activation would expose the same unresolved projection collision.
+            consequence = ('后台地址投影恢复会拒绝不同节点号占用同一端点。'
+                           if identity['state'] == 'active' else
+                           '该身份仍为 staging；若占用未先收敛，激活后的后台地址投影恢复可能拒绝。')
+            issues.append(f"{endpoint_label} 的节点 {nid} 已提交地址 {endpoint[0]!r}:{endpoint[1]} "
+                          f"被本地 node_map 节点 {other_id} 占用（status={row['status']}）；"
+                          + consequence)
+    return issues
+
+
+def _check_add_address_inventory(psql: Psql, coord: dict, nodes: list[dict], identities: dict,
+                                 target_host: str, target_port: int) -> None:
+    own = next((n for n in nodes if str(n['id']) == str(coord['node_id'])), None)
+    if own is None:
+        raise ScaleError('找不到已验证的协调者地址；无法核对本地地址投影。')
+    candidates = [(own['host'], own['port'], '协调者')]
+    candidates.extend((n['host'], n['port'], f"控制组节点 {n['id']}")
+                      for n in nodes if n['id'] in identities)
+    candidates.append((target_host, target_port, '目标节点'))
+    seen, issues = set(), []
+    for host, port, label in candidates:
+        if (host, port) in seen:
+            continue
+        seen.add((host, port))
+        try:
+            issues.extend(_local_address_inventory(psql, host, port, label, coord['cluster_uuid']))
+        except ScaleError as exc:
+            # Continue sampling other endpoints so the caller can diagnose all
+            # observed conflicts. Preserve the original database error text.
+            issues.append(str(exc))
+    if issues:
+        raise ScaleError('扩容前本地地址投影核对未通过：\n' + '\n'.join(issues) +
+                         '\n请检查各节点已提交身份、控制日志与后台投影恢复，保留 PGDATA 和原操作键；'
+                         '不要手工覆盖或删除映射。此处是一次非原子状态观察，不能判断此前请求结果；'
+                         '身份查询可能触发恢复和文件同步，本检查未主动更改 node_map 或发起加入。')
+
+
 def check_existing(psql: Psql, coord: dict, members: dict, target_host: str, target_port: int, nid: int, already: bool,
-                   *, allow_resume: bool = True) -> None:
+                   *, allow_resume: bool = True, verify_add_sql: bool = False) -> None:
     """Verify authoritative voters, including a committed join not yet in Citus."""
     expected, identities, nodes = control_members(psql, coord, members, allow_resume)
     leaders = []
@@ -634,6 +1003,10 @@ def check_existing(psql: Psql, coord: dict, members: dict, target_host: str, tar
             raise ScaleError(f"已有节点 {row['host']}:{row['port']} 的初始投票成员清单与协调者不一致；停止扩容。")
         if node['node_identity']['genesis'] != coord['node_identity']['genesis']:
             raise ScaleError(f"已有节点 {row['host']}:{row['port']} 的共同初始证书与协调者不一致。")
+        if verify_add_sql and str(row['id']) == str(coord['node_id']) and any(
+                node['node_identity'].get(k) != coord['node_identity'].get(k)
+                for k in ('node_id', 'cluster_uuid', 'system_identifier', 'incarnation')):
+            raise ScaleError('node_map 的协调者地址与管理连接的持久身份不一致；停止扩容。')
         check_discovery_bindings(node['peers'], identities, f"已有节点 {row['host']}:{row['port']}")
         registered = identities.get(row['id'])
         if registered and any(node['node_identity'].get(k) != registered.get(k)
@@ -667,13 +1040,19 @@ def check_existing(psql: Psql, coord: dict, members: dict, target_host: str, tar
         raise ScaleError(f"阶段 control_quorum：节点 {leader['id']} ({leader['host']}:{leader['port']}) "
                          '返回了无效的 Leader/多数派观测，未发起成员变更；核对服务端接口版本与日志后按原参数重试。')
     if quorum['leader'] is not True or quorum['quorum'] is not True:
-        raise ScaleError('控制组 Leader 不稳定或近期没有观察到多数派应答；'
-                         f"阶段 control_quorum，节点 {leader['id']} ({leader['host']}:{leader['port']})，"
-                         f"leader={quorum['leader']}，quorum={quorum['quorum']}，"
-                         f"配置 index={expected.get('config_index')}、phase={expected.get('phase')}，"
-                         f"投票集={expected.get('committed_voters')}，联合新集={expected.get('effective_new_voters')}。"
-                         '这不是某个节点离线的确定结论；检查该 Leader 的任期、复制/持久化错误、'
-                         '节点间连接及负载，等当前配置的持久应答恢复后按原参数重试。未发起新的成员变更。')
+        detail = ('控制组 Leader 不稳定或近期没有观察到多数派应答；'
+                  f"阶段 control_quorum，节点 {leader['id']} ({leader['host']}:{leader['port']})，"
+                  f"leader={quorum['leader']}，quorum={quorum['quorum']}，"
+                  f"配置 index={expected.get('config_index')}、phase={expected.get('phase')}，"
+                  f"投票集={expected.get('committed_voters')}，联合新集={expected.get('effective_new_voters')}。"
+                  '这不是某个节点离线的确定结论；检查该 Leader 的任期、复制/持久化错误、'
+                  '节点间连接及负载，等当前配置的持久应答恢复后按原参数重试。未发起新的成员变更。')
+        if quorum['leader'] is True and quorum['quorum'] is False:
+            raise _QuorumNotObserved(detail)
+        raise ScaleError(detail)
+    if verify_add_sql:
+        _check_add_sql_contract(psql, coord, nodes, identities, target_host, target_port)
+        _check_add_address_inventory(psql, coord, nodes, identities, target_host, target_port)
 
 
 def coordinator(psql: Psql, args) -> tuple[dict, dict]:
@@ -721,6 +1100,199 @@ def coordinator(psql: Psql, args) -> tuple[dict, dict]:
     if not any(item['id'] == own_id and item['status'] == 'active' for item in members['nodes']):
         raise ScaleError('管理入口的节点号在 node_map 中没有唯一活跃登记；停止管理操作并核对协调者身份。')
     return info, members
+
+
+_ADD_PENDING_MESSAGES = frozenset({
+    'node admission paused at passive control-prefix catch-up',
+    'node admission paused at learner catch-up',
+    'node admission paused at stable membership catch-up',
+})
+
+# Apply this bound only after the server has explicitly paused the original
+# operation. A false observation can represent a persistent failure as well as
+# a short gap, so neither this limit nor the overall deadline is optional.
+_ADD_QUORUM_RECHECK_LIMIT = 30
+_ADD_QUORUM_RECHECK_INTERVAL = 2
+
+
+def _confirmed_add_pause(raw: object, operation_key: str, stdout: object,
+                         returncode: object) -> str | None:
+    """Recognize only one unambiguous top-level server pause for this identity."""
+    if (not isinstance(raw, str) or not isinstance(stdout, str) or stdout != ''
+            or type(returncode) is not int or returncode not in (1, 3)):
+        return None
+    # The expected verbose psql output consists solely of PostgreSQL's
+    # single-line diagnostic fields in their normal order. Refuse unknown or
+    # continuation lines: they could be transport diagnostics following the
+    # server error, so the client cannot safely decide to send the request again.
+    lines = raw.splitlines()
+    if not lines:
+        return None
+    fields = []
+    for line in lines:
+        match = re.fullmatch(r'(ERROR|DETAIL|HINT|CONTEXT|LOCATION):[ \t]+([^\r\n]+)', line)
+        if not match:
+            return None
+        fields.append((match.group(1), match.group(2).strip()))
+    names = [name for name, _ in fields]
+    if (names[:2] != ['ERROR', 'DETAIL'] or len(set(names)) != len(names)
+            or names[2:] != [n for n in ('HINT', 'CONTEXT', 'LOCATION') if n in names]):
+        return None
+    transport = re.compile(r'(?:server closed the connection|connection (?:to server )?was lost|'
+                           r'connection reset by peer|could not (?:send|receive) data|'
+                           r'terminating connection|ssl syscall error|timeout expired|'
+                           r'canceling statement due to)', re.I)
+    if any(transport.search(value) for _, value in fields):
+        return None
+    match = re.fullmatch(r'55000:[ \t]+(.+)', fields[0][1])
+    if not match or match.group(1) not in _ADD_PENDING_MESSAGES:
+        return None
+    if (len(re.findall(r'(?i)operation\s*=', fields[1][1])) != 1
+            or not re.match(r'^operation=' + re.escape(operation_key) + r'(?:\s|$)', fields[1][1])):
+        return None
+    return match.group(1)
+
+
+class _DeadlinePsql:
+    """Limit each call, including retry preflight, to the same add budget."""
+    def __init__(self, inner: Psql, deadline: float):
+        self.inner = inner
+        self.deadline = deadline
+
+    def remaining(self) -> float:
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise ScaleError('扩容等待预算已耗尽；保留原操作键并检查当前状态后按相同参数续做。')
+        return remaining
+
+    def run(self, host: str, port: int, sql: str, *, verbose: bool = False) -> str:
+        return self.inner.run(host, port, sql, timeout=self.remaining(), verbose=verbose)
+
+    def json(self, host: str, port: int, sql: str) -> object:
+        raw = self.run(host, port, sql)
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            raise ScaleError('节点返回了非预期结果，无法可靠完成检查；请检查客户端输出与服务端日志。') from None
+
+
+def _admission_identity(info: dict, label: str) -> tuple:
+    identity = info.get('node_identity')
+    if not isinstance(identity, dict):
+        raise ScaleError(f'{label} 无法核对原节点身份；停止自动续做。')
+    keys = ('cluster_uuid', 'node_id', 'system_identifier', 'incarnation', 'genesis')
+    if any(k not in identity or identity[k] is None for k in keys):
+        raise ScaleError(f'{label} 原节点身份不完整；停止自动续做。')
+    return tuple(identity[k] for k in keys)
+
+
+_ADD_PREFLIGHT_QUORUM_WAIT_SECONDS = 60
+_ADD_PREFLIGHT_QUORUM_RECHECK_LIMIT = 30
+_ADD_PREFLIGHT_QUORUM_RECHECK_INTERVAL = 2
+
+
+def recheck_add_preflight_quorum(psql: Psql, args, coord: dict, target: dict,
+                                 nid: int, already: bool, first_error: _QuorumNotObserved):
+    """Recheck only an explicit no-quorum observation before the first add SQL."""
+    coord_identity = _admission_identity(coord, '协调者')
+    target_identity = _admission_identity(target, '目标节点')
+    bounded = _DeadlinePsql(psql, time.monotonic() + min(args.timeout, _ADD_PREFLIGHT_QUORUM_WAIT_SECONDS))
+    last_error = first_error
+    try:
+        for attempt in range(_ADD_PREFLIGHT_QUORUM_RECHECK_LIMIT):
+            if bounded.remaining() <= _ADD_PREFLIGHT_QUORUM_RECHECK_INTERVAL:
+                raise ScaleError('初次预检的多数派重验等待预算不足。')
+            print(f'初次预检尚未观察到控制组多数派；本次尚未发出 add SQL，'
+                  f'将重新核对身份和配置（第 {attempt + 1} 次等待）。', file=sys.stderr, flush=True)
+            time.sleep(_ADD_PREFLIGHT_QUORUM_RECHECK_INTERVAL)
+            bounded.remaining()
+            current_coord, members = coordinator(bounded, args)
+            current_target = probe(bounded, args.host, args.port, '目标节点')
+            if (_admission_identity(current_coord, '协调者') != coord_identity or
+                    _admission_identity(current_target, '目标节点') != target_identity):
+                raise ScaleError('节点或协调者持久身份与初次预检不一致。')
+            if args.node_name and not current_coord.get('set_name_fn'):
+                raise ScaleError('协调者缺少 shardpg.set_node_name(text,integer,text)；请先安装配套扩容 SQL。')
+            current_nid, current_already = check_add(current_coord, current_target, members,
+                                                     args.host, args.port)
+            if current_nid != nid or current_already != already:
+                raise ScaleError('目标节点号或登记状态与初次预检不一致；请检查并发管理操作。')
+            try:
+                check_existing(bounded, current_coord, members, args.host, args.port, nid, already,
+                               verify_add_sql=True)
+            except _QuorumNotObserved as exc:
+                last_error = exc
+                continue
+            bounded.remaining()
+            return current_coord, members, current_target, current_nid, current_already
+        raise ScaleError('初次预检的多数派重验次数已耗尽。')
+    except ScaleError as exc:
+        raise ScaleError('初次扩容预检未通过；本次尚未发出 add SQL。'
+                         '此前的原扩容请求可能已经部分完成，请保留原身份和操作键并检查状态。'
+                         f'{exc}\n最近一次多数派观测：{last_error}') from None
+
+
+def run_add_with_retry(psql: Psql, args, sql: str, coord: dict, target: dict, nid: int) -> str:
+    """Retry only an explicit server pause, never a lost or ambiguous reply."""
+    coord_identity = _admission_identity(coord, '协调者')
+    target_identity = _admission_identity(target, '目标节点')
+    operation_key = f'add:{target_identity[0]}:{nid}:{target_identity[3]}'
+    print(f'本次原操作键：{operation_key}；该键由目标持久身份推导，'
+          '不代表服务端已登记。结果未知时先查询状态；未观察到记录也不能证明远程未执行。',
+          file=sys.stderr, flush=True)
+    bounded = _DeadlinePsql(psql, time.monotonic() + args.timeout)
+    attempts = 0
+    while True:
+        attempts += 1
+        try:
+            return bounded.run(args.coordinator_host, args.coordinator_port, sql, verbose=True)
+        except ScaleError as exc:
+            phase = _confirmed_add_pause(exc.database_error, operation_key,
+                                         exc.database_stdout, exc.database_returncode)
+            if phase is None:
+                raise
+            print(f'服务端确认原扩容操作 {operation_key} 暂停于 {phase}；'
+                  f'正在核对原身份和集群状态后续做（第 {attempts} 次调用）。',
+                  file=sys.stderr, flush=True)
+            try:
+                for rechecks in range(_ADD_QUORUM_RECHECK_LIMIT + 1):
+                    # Re-read all identities and membership on every attempt;
+                    # the previous quorum sample isn't an atomic lease.
+                    current_coord, members = coordinator(bounded, args)
+                    current_target = probe(bounded, args.host, args.port, '目标节点')
+                    if (_admission_identity(current_coord, '协调者') != coord_identity or
+                            _admission_identity(current_target, '目标节点') != target_identity):
+                        raise ScaleError('节点或协调者持久身份与原请求不一致；停止自动续做。')
+                    current_nid, already = check_add(current_coord, current_target, members,
+                                                     args.host, args.port)
+                    if current_nid != nid:
+                        raise ScaleError('目标节点号与原请求不一致；停止自动续做。')
+                    try:
+                        check_existing(bounded, current_coord, members, args.host, args.port, nid, already,
+                                       verify_add_sql=True)
+                    except _QuorumNotObserved as quorum_error:
+                        if rechecks >= _ADD_QUORUM_RECHECK_LIMIT:
+                            raise ScaleError(f'控制组多数派重验次数已耗尽；{quorum_error}') from None
+                        if bounded.remaining() <= _ADD_QUORUM_RECHECK_INTERVAL:
+                            raise ScaleError(f'扩容等待预算不足以重验多数派；{quorum_error}') from None
+                        print(f'原扩容操作 {operation_key} 暂停后尚未观察到控制组多数派；'
+                              f'未发出续做，将重新核对身份和状态（第 {rechecks + 1} 次等待）。',
+                              file=sys.stderr, flush=True)
+                        time.sleep(_ADD_QUORUM_RECHECK_INTERVAL)
+                        bounded.remaining()
+                        continue
+                    check_group0_change_supported(bounded, args.coordinator_host, args.coordinator_port,
+                                                  already=already)
+                    check_citus_links(bounded, members, args.host, args.port)
+                    break
+                remaining = bounded.remaining()
+                if remaining <= 2:
+                    raise ScaleError('扩容等待预算不足以再次调用；保留原操作键并检查状态后续做。')
+                time.sleep(2)
+                bounded.remaining()
+            except ScaleError as recheck_error:
+                raise ScaleError(f'原扩容操作 {operation_key} 已报告暂停；自动续做未发出，'
+                                 f'请保留身份和操作键并检查状态：{recheck_error}\n原暂停详情：{exc}') from None
 
 
 def run_local(command: list[str], timeout: int, env: dict | None = None) -> str:
@@ -967,6 +1539,14 @@ def prepare_local(psql: Psql, args, coord: dict, members: dict) -> None:
     bootstrap_voters = canonical_bootstrap_voters(coord.get('bootstrap_voters'), '协调者')
     if args.node_id < 1 or args.node_id > 65534:
         raise ScaleError('节点号必须在 1～65534 之间。')
+    require_supported_vacu_node(args.node_id, '准备的')
+    require_supported_vacu_node(int(coord['node_id']), '协调者')
+    for voter in bootstrap_voters.split(','):
+        require_supported_vacu_node(int(voter), '初始投票成员')
+    for existing in members['nodes']:
+        if (isinstance(existing, dict) and existing.get('status') != 'removed' and
+                type(existing.get('id')) is int):
+            require_supported_vacu_node(existing['id'], '现有')
     if args.node_id == int(coord['node_id']):
         raise ScaleError('新节点号与协调者相同。')
     if args.node_id in {int(x) for x in bootstrap_voters.split(',')}:
@@ -1214,6 +1794,10 @@ def staged_replica_command(db: Psql, args) -> int:
         raw = db.run(args.coordinator_host, args.coordinator_port,
                      f'SELECT * FROM shardpg.{function}({values});')
     except ScaleError as exc:
+        if args.action in ('prepare-replica', 'switch-replica') and 'replica activation preflight:' in str(exc):
+            raise ScaleError(f'失败阶段：{args.action} 的表激活兼容性预检。'
+                             '本次调用在新的副本成员切换之前退出；此前请求可能已有进度，'
+                             f'请保留原操作记录和现有副本。{retry}\n{exc}') from None
         raise ScaleError(f'失败阶段：{args.action}。远程结果可能已持久化；保留现有副本和请求记录。'
                          f'{retry}\n{exc}') from None
     step, separator, payload = raw.partition('|')
@@ -1266,7 +1850,8 @@ def main(argv=None) -> int:
     parser.add_argument('--database', default='postgres')
     parser.add_argument('--psql', default='psql', help='兼容的 psql 客户端路径')
     parser.add_argument('--connect-timeout', type=int, default=5)
-    parser.add_argument('--timeout', type=int, default=300, help='一次 SQL 操作的超时时间，秒')
+    parser.add_argument('--timeout', type=int, default=300,
+                        help='单次 SQL 的超时秒数；add-node 调用及自动续做共用预算，初始预检和命名独立计时')
     sub = parser.add_subparsers(dest='action', required=True)
     status = sub.add_parser('operation-status', help='只读查看原操作的阶段、请求 UUID 和最近错误；不发起重试')
     status.add_argument('--operation-key', required=True, help='原管理命令返回的完整操作键')
@@ -1369,7 +1954,7 @@ def main(argv=None) -> int:
                           if (match := re.fullmatch(r'shard_([0-9]+)_route', row['check_name']))}
                 for sid in shards:
                     required.update(f'shard_{sid}_{check}' for check in
-                                    ('route', 'raft', 'baseline_lock_budget', 'target_identity',
+                                    ('route', 'raft', 'activation_compat', 'baseline_lock_budget', 'target_identity',
                                      'target_baseline', 'source_identity', 'membership'))
                 if not shards or not required <= {row['check_name'] for row in rows}:
                     raise ScaleError('迁移预检缺少分片、事务或副本恢复检查项；未发起迁移。'
@@ -1394,7 +1979,13 @@ def main(argv=None) -> int:
                 raise ScaleError('协调者缺少 shardpg.set_node_name(text,integer,text)；请先在所有节点安装包含显示名的扩容 SQL。')
             target = probe(db, args.host, args.port, '目标节点')
             nid, already = check_add(info, target, members, args.host, args.port)
-            check_existing(db, info, members, args.host, args.port, nid, already)
+            try:
+                check_existing(db, info, members, args.host, args.port, nid, already, verify_add_sql=True)
+            except _QuorumNotObserved as exc:
+                if args.action != 'add-node':
+                    raise
+                info, members, target, nid, already = recheck_add_preflight_quorum(
+                    db, args, info, target, nid, already, exc)
             print(join_state(info, members, args.host, args.port, nid, already), flush=True)
             check_group0_change_supported(db, args.coordinator_host, args.coordinator_port, already=already)
             check_citus_links(db, members, args.host, args.port)
@@ -1412,7 +2003,8 @@ def main(argv=None) -> int:
             print(f'基础连接和配置预检通过：目标 {args.host}:{args.port}，节点号 {nid}' + ('（协调者视图已登记，成员结果仍需核验）' if already else ''))
             print('已检查控制组存在唯一 Leader 且近期多数派有应答；该结果只是当前观测，不保证后续期间没有故障。')
             print('已检查当前 Citus 节点间双向连接；无法保证未来角色同步、凭据或网络变化后仍可连接。')
-            print('版本号与 SQL 对象检查通过；相同版本号不证明各节点二进制和内核补丁逐字节相同，仍需核对构建产物。')
+            print(f'版本号与 {len(ADD_SQL_CONTRACT)} 项关键 SQL 定义及安全属性检查通过；'
+                  '已加载扩展的复制协议和钩子接口一致。其余 SQL、二进制文件及内核补丁仍需核对构建产物。')
             print('TSO 已配置，但以上检查不证明 TSO 可用，也不证明当前有足够空闲后台工作进程。')
             if args.action == 'check-node' or args.check:
                 return 0
@@ -1422,7 +2014,7 @@ def main(argv=None) -> int:
                   '重复请求会核验并续做原持久意图；peers 只用于发现地址。', file=sys.stderr, flush=True)
             sql = f'SELECT * FROM shardpg.add_node({sql_literal(args.host)}, {args.port});'
             print('正在执行入簇；如失败，远程变更可能已提交，可检查实际状态后以相同参数续做。', flush=True)
-            output = db.run(args.coordinator_host, args.coordinator_port, sql)
+            output = run_add_with_retry(db, args, sql, info, target, nid)
             print(output)
             if name_sql:
                 try:

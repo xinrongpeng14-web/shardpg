@@ -33,12 +33,18 @@ typedef struct PartWALPrefixInventory
 } PartWALPrefixInventory;
 
 extern bool PartWALConflictRead(Oid partition_id, PartWALConflictIntent *out);
+/* Caller holds the partition conflict lock; absent is not historical proof. */
+extern bool PartWALConflictReadDurable(Oid partition_id, PartWALConflictIntent *out);
 extern void PartWALConflictEnsureAppendAllowed(Oid partition_id);
 /* Session-scoped per-partition lock: replay holds ShareLock through its
  * checkpoint; conflict mutation holds ExclusiveLock through intent/trim.
  * Callers MUST release it in PG_FINALLY, including after a caught ERROR. */
 extern void PartWALConflictReplayLock(Oid partition_id, bool exclusive);
 extern void PartWALConflictReplayUnlock(Oid partition_id, bool exclusive);
+/* Never wait while a caller holds a Raft transition lock. On false no lock is
+ * held; the original operation must release transition and retry. */
+extern bool PartWALConflictReplayTryExclusive(Oid partition_id);
+extern bool PartWALConflictReplayTryShared(Oid partition_id);
 extern void PartWALReplayAttemptBegin(Oid partition_id, uint64 applied_plsn,
                                       uint64 target_plsn);
 extern void PartWALReplayAttemptComplete(Oid partition_id,

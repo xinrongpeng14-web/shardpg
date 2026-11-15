@@ -1,0 +1,46 @@
+{
+  "scope": "Exercise production status history and SPI validation with a real private RDL.\n\nThe PostgreSQL wrapper supplies a fake journal guard over a disposable RDL;\nit does not exercise the real Raft apply dispatcher, multi-node consensus,\nsnapshot recovery, transport, or existing SQL address projections.\n",
+  "started": 1794579307.0096574,
+  "steps": [
+    {
+      "label": "compile_fixture",
+      "command": [
+        "gcc",
+        "-std=c11",
+        "-O0",
+        "-I/source/pg-raft-src/include",
+        "/work/scale-e2e-v8/status-history-spi-r546/fixture.c",
+        "/source/pg-raft-src/src/raft_node_identity.c",
+        "/source/pg-raft-src/src/raft_node_identity_rdl.c",
+        "/source/pg-raft-src/src/raft_durable_log.c",
+        "/source/pg-raft-src/src/raft_membership.c",
+        "/source/pg-raft-src/src/raft_membership_replay.c",
+        "/source/pg-raft-src/src/raft_control_membership.c",
+        "-o",
+        "/work/scale-e2e-v8/status-history-spi-r546/fixture"
+      ],
+      "started": 1794579307.6110032,
+      "returncode": 0,
+      "finished": 1794579330.6092734
+    },
+    {
+      "label": "create_real_rdl",
+      "command": [
+        "/work/scale-e2e-v8/status-history-spi-r546/fixture",
+        "/work/scale-e2e-v8/status-history-spi-r546/journals"
+      ],
+      "started": 1794579330.6099312,
+      "returncode": 0,
+      "finished": 1794579331.2770877
+    }
+  ],
+  "checks": {},
+  "server_started": false,
+  "server_stopped": false,
+  "passed": false,
+  "source_sha256": "bf7e578d7e7ec27046f14928ac4d0e97a1df85103f69a0f96a13cda17022e087",
+  "helpers_sha256": "8bd0fd5e93b6ecebb758b389676853361d8708882a12b07656e5335950a2a551",
+  "error": "AssertionError()",
+  "traceback": "Traceback (most recent call last):\n  File \"/source/validation/test_status_history_spi_r546.py\", line 88, in <module>\n    assert (JOURNALS / 'main').is_dir()\nAssertionError\n",
+  "finished": 1794579331.3075886
+}

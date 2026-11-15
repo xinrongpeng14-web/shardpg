@@ -1,0 +1,138 @@
+{
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_coord_tx t ORDER BY dtxid",
+      "at": 1794223926.0908906,
+      "rows": [],
+      "seconds": 0.4341239929199219
+    },
+    {
+      "node": 1,
+      "sql": "SELECT gid,transaction::text FROM pg_prepared_xacts WHERE database=current_database() ORDER BY gid",
+      "at": 1794223926.525492,
+      "rows": [],
+      "seconds": 0.20370244979858398
+    },
+    {
+      "node": 1,
+      "sql": "SELECT pid,application_name,state,wait_event_type,wait_event,left(query,180) FROM pg_stat_activity WHERE application_name IN ('r154-migration-closure','r414-commit-observe') ORDER BY pid",
+      "at": 1794223926.7303495,
+      "rows": [
+        [
+          3110166,
+          "r154-migration-closure",
+          "active",
+          "Extension",
+          "Extension",
+          "COMMIT"
+        ],
+        [
+          3111853,
+          "r414-commit-observe",
+          "active",
+          null,
+          null,
+          "SELECT pid,application_name,state,wait_event_type,wait_event,left(query,180) FROM pg_stat_activity WHERE application_name IN ('r154-migration-closure','r414-commit-observe') ORDER "
+        ]
+      ],
+      "seconds": 0.04108452796936035
+    },
+    {
+      "node": 3,
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_coord_tx t ORDER BY dtxid",
+      "at": 1794223927.7750707,
+      "rows": [
+        [
+          {
+            "dtxid": 155652,
+            "phase": "PREPARE",
+            "coord_gsid": 102012,
+            "created_at": "2026-11-09T11:30:33.573146+00:00"
+          }
+        ]
+      ],
+      "seconds": 0.47112274169921875
+    },
+    {
+      "node": 3,
+      "sql": "SELECT gid,transaction::text FROM pg_prepared_xacts WHERE database=current_database() ORDER BY gid",
+      "at": 1794223928.2469044,
+      "rows": [
+        [
+          "shardpg_fc_155652_102012_35",
+          "271040"
+        ]
+      ],
+      "seconds": 0.013235807418823242
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state,wait_event_type,wait_event,left(query,180) FROM pg_stat_activity WHERE application_name IN ('r154-migration-closure','r414-commit-observe') ORDER BY pid",
+      "at": 1794223928.2611144,
+      "rows": [
+        [
+          3110179,
+          "r154-migration-closure",
+          "idle",
+          "Client",
+          "ClientRead",
+          "SELECT current_setting('shardpg.first_shard_coordinator')"
+        ],
+        [
+          3111863,
+          "r414-commit-observe",
+          "active",
+          null,
+          null,
+          "SELECT pid,application_name,state,wait_event_type,wait_event,left(query,180) FROM pg_stat_activity WHERE application_name IN ('r154-migration-closure','r414-commit-observe') ORDER "
+        ]
+      ],
+      "seconds": 0.029426097869873047
+    },
+    {
+      "node": 47,
+      "sql": "SELECT to_jsonb(t) FROM partdist.dtx_coord_tx t ORDER BY dtxid",
+      "at": 1794223930.0240455,
+      "rows": [],
+      "seconds": 0.29255080223083496
+    },
+    {
+      "node": 47,
+      "sql": "SELECT gid,transaction::text FROM pg_prepared_xacts WHERE database=current_database() ORDER BY gid",
+      "at": 1794223930.318485,
+      "rows": [
+        [
+          "shardpg_fc_155652_102012_36",
+          "233002"
+        ]
+      ],
+      "seconds": 0.010342836380004883
+    },
+    {
+      "node": 47,
+      "sql": "SELECT pid,application_name,state,wait_event_type,wait_event,left(query,180) FROM pg_stat_activity WHERE application_name IN ('r154-migration-closure','r414-commit-observe') ORDER BY pid",
+      "at": 1794223930.3295274,
+      "rows": [
+        [
+          3110184,
+          "r154-migration-closure",
+          "idle",
+          "Client",
+          "ClientRead",
+          "SELECT current_setting('shardpg.first_shard_coordinator')"
+        ],
+        [
+          3111872,
+          "r414-commit-observe",
+          "active",
+          null,
+          null,
+          "SELECT pid,application_name,state,wait_event_type,wait_event,left(query,180) FROM pg_stat_activity WHERE application_name IN ('r154-migration-closure','r414-commit-observe') ORDER "
+        ]
+      ],
+      "seconds": 0.4509141445159912
+    }
+  ],
+  "complete": true
+}

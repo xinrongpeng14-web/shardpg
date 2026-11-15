@@ -1,0 +1,265 @@
+{
+  "scope": "Observe the original r349 commit and unresolved read branches after its terminal result.\nNo repeated INSERT/COMMIT, manual PREPARED close, cleanup, membership change or\nprocess signal. Canonical outcome is read through the independent RDL API.\n",
+  "original_error": "SerializationFailure('\u5206\u7247 27054 \u4e0a\u6709\u4e00\u7b14\u5206\u5e03\u5f0f\u4e8b\u52a1\uff08gxid 155652\uff09\u7684\u5224\u51b3\u6682\u65f6\u65e0\u6cd5\u786e\u5b9a\uff0c\u672c\u6b21\u8bfb\u53d6\u7ed9\u4e0d\u51fa\u4e00\u81f4\u7684\u7ed3\u679c\\nDETAIL:  \u5206\u7247 xid 81920\u3001\u5f00\u59cb\u65f6\u95f4\u6233 4400023\uff1a\u95ee\u8be2\u539f\u534f\u8c03\u7ec4\u6ca1\u6709\u53d6\u5f97\u51b3\u8bae\u3002\u8282\u70b9\u53ef\u8fde\u63a5\u4e0d\u7b49\u4e8e\u4e8b\u52a1\u5c1a\u672a\u63d0\u4ea4\u3002\\nHINT:  \u4fdd\u7559\u539f\u4e8b\u52a1\u548c\u526f\u672c\uff1b\u6062\u590d\u539f\u534f\u8c03\u7ec4\u53ca\u5206\u652f\u540e\u91cd\u8bd5\u8bfb\u53d6\uff0c\u4e0d\u8981\u91cd\u590d\u4e1a\u52a1\u5199\u5165\u3002\\nCONTEXT:  while executing command on 127.0.0.1:18747\\n')",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT gid,transaction::text,prepared FROM pg_prepared_xacts ORDER BY gid",
+      "at": 1794224185.0016234,
+      "rows": [],
+      "seconds": 0.03862357139587402
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.dtx_pending_count()",
+      "at": 1794224185.0422032,
+      "rows": [
+        [
+          0
+        ]
+      ],
+      "seconds": 0.018226146697998047
+    },
+    {
+      "node": 1,
+      "sql": "SELECT dtxid,coord_gsid,phase,created_at FROM partdist.dtx_coord_tx ORDER BY dtxid",
+      "at": 1794224185.0610018,
+      "rows": [],
+      "seconds": 0.0044710636138916016
+    },
+    {
+      "node": 1,
+      "sql": "SELECT dtxid,gid,gsids,vote FROM partdist.dtx_coord_branch ORDER BY dtxid,gid",
+      "at": 1794224185.0678382,
+      "rows": [],
+      "seconds": 0.017354726791381836
+    },
+    {
+      "node": 1,
+      "sql": "SELECT group_id,state,current_term,commit_index,last_applied FROM partdist.pg_raft_group_status() WHERE group_id IN (0,102012,102013)",
+      "at": 1794224185.0860748,
+      "rows": [
+        [
+          0,
+          "follower",
+          392,
+          921,
+          921
+        ]
+      ],
+      "seconds": 1.9674320220947266
+    },
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,155652)",
+      "at": 1794224187.5355933,
+      "rows": [
+        [
+          1,
+          4400024
+        ]
+      ],
+      "seconds": 2.5289759635925293
+    },
+    {
+      "node": 3,
+      "sql": "SELECT gid,transaction::text,prepared FROM pg_prepared_xacts ORDER BY gid",
+      "at": 1794224190.0654135,
+      "rows": [],
+      "seconds": 0.009940147399902344
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.dtx_pending_count()",
+      "at": 1794224190.0760224,
+      "rows": [
+        [
+          0
+        ]
+      ],
+      "seconds": 0.008640050888061523
+    },
+    {
+      "node": 3,
+      "sql": "SELECT dtxid,coord_gsid,phase,created_at FROM partdist.dtx_coord_tx ORDER BY dtxid",
+      "at": 1794224190.085237,
+      "rows": [],
+      "seconds": 0.15624046325683594
+    },
+    {
+      "node": 3,
+      "sql": "SELECT dtxid,gid,gsids,vote FROM partdist.dtx_coord_branch ORDER BY dtxid,gid",
+      "at": 1794224190.2435408,
+      "rows": [],
+      "seconds": 0.04031729698181152
+    },
+    {
+      "node": 3,
+      "sql": "SELECT group_id,state,current_term,commit_index,last_applied FROM partdist.pg_raft_group_status() WHERE group_id IN (0,102012,102013)",
+      "at": 1794224190.2846282,
+      "rows": [
+        [
+          0,
+          "leader",
+          392,
+          921,
+          921
+        ],
+        [
+          102012,
+          "leader",
+          140,
+          1409,
+          1409
+        ],
+        [
+          102013,
+          "follower",
+          152,
+          1534,
+          1534
+        ]
+      ],
+      "seconds": 0.23847603797912598
+    },
+    {
+      "node": 47,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,155652)",
+      "at": 1794224191.5136185,
+      "rows": [
+        [
+          1,
+          4400024
+        ]
+      ],
+      "seconds": 1.052147626876831
+    },
+    {
+      "node": 47,
+      "sql": "SELECT gid,transaction::text,prepared FROM pg_prepared_xacts ORDER BY gid",
+      "at": 1794224192.566663,
+      "rows": [],
+      "seconds": 0.1788158416748047
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.dtx_pending_count()",
+      "at": 1794224192.7564597,
+      "rows": [
+        [
+          0
+        ]
+      ],
+      "seconds": 0.038701534271240234
+    },
+    {
+      "node": 47,
+      "sql": "SELECT dtxid,coord_gsid,phase,created_at FROM partdist.dtx_coord_tx ORDER BY dtxid",
+      "at": 1794224192.797224,
+      "rows": [],
+      "seconds": 0.012971162796020508
+    },
+    {
+      "node": 47,
+      "sql": "SELECT dtxid,gid,gsids,vote FROM partdist.dtx_coord_branch ORDER BY dtxid,gid",
+      "at": 1794224192.8208406,
+      "rows": [],
+      "seconds": 0.16741561889648438
+    },
+    {
+      "node": 47,
+      "sql": "SELECT group_id,state,current_term,commit_index,last_applied FROM partdist.pg_raft_group_status() WHERE group_id IN (0,102012,102013)",
+      "at": 1794224192.9895566,
+      "rows": [
+        [
+          0,
+          "follower",
+          392,
+          921,
+          921
+        ],
+        [
+          102012,
+          "follower",
+          140,
+          1409,
+          1409
+        ],
+        [
+          102013,
+          "leader",
+          152,
+          1534,
+          1534
+        ]
+      ],
+      "seconds": 0.029245615005493164
+    },
+    {
+      "node": 51,
+      "sql": "SELECT gid,transaction::text,prepared FROM pg_prepared_xacts ORDER BY gid",
+      "at": 1794224193.8067932,
+      "rows": [],
+      "seconds": 0.22398734092712402
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.dtx_pending_count()",
+      "at": 1794224194.03183,
+      "rows": [
+        [
+          0
+        ]
+      ],
+      "seconds": 0.00559234619140625
+    },
+    {
+      "node": 51,
+      "sql": "SELECT dtxid,coord_gsid,phase,created_at FROM partdist.dtx_coord_tx ORDER BY dtxid",
+      "at": 1794224194.042594,
+      "rows": [],
+      "seconds": 0.011474370956420898
+    },
+    {
+      "node": 51,
+      "sql": "SELECT dtxid,gid,gsids,vote FROM partdist.dtx_coord_branch ORDER BY dtxid,gid",
+      "at": 1794224194.0551786,
+      "rows": [],
+      "seconds": 0.012713432312011719
+    },
+    {
+      "node": 51,
+      "sql": "SELECT group_id,state,current_term,commit_index,last_applied FROM partdist.pg_raft_group_status() WHERE group_id IN (0,102012,102013)",
+      "at": 1794224194.0700912,
+      "rows": [
+        [
+          0,
+          "hardstate_error",
+          392,
+          913,
+          913
+        ]
+      ],
+      "seconds": 0.01932358741760254
+    }
+  ],
+  "original_write_dtxid": 155652,
+  "original_coordinator_group": 102012,
+  "chosen": {
+    "102012": 1710003,
+    "102013": 1710001
+  },
+  "expected": [
+    [
+      1710001,
+      256,
+      "fd1067e1046ff1fbeb94209a3d2a952f"
+    ],
+    [
+      1710003,
+      256,
+      "73c7784bc51f1d0427969631211b729e"
+    ]
+  ],
+  "complete": true
+}

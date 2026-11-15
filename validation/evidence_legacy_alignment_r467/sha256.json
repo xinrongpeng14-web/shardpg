@@ -1,0 +1,43 @@
+{
+  "scope": "Preserve product precheck and explicit legacy SQL alignment and follow-up comparison.",
+  "directories": [
+    "precheck-node64-r463",
+    "align-node64-legacy-sql-r464",
+    "compare-newnode-sql-r465"
+  ],
+  "redacted": [],
+  "files": {
+    "align-node64-legacy-sql-r464/drop_local_replicas-before.sql": {
+      "bytes": 3689,
+      "sha256": "b41a935b532c3463453b9b0015a7a27bfacdc51b9b56eb7042881c6a04aa0abc"
+    },
+    "align-node64-legacy-sql-r464/drop_local_replicas-upgrade.sql": {
+      "bytes": 468,
+      "sha256": "82baa20ee8f1710a4bc028e8c9e7849ba3576094fcae08e20ac909a49e233e0c"
+    },
+    "align-node64-legacy-sql-r464/prepared_branch_decision-before.sql": {
+      "bytes": 4041,
+      "sha256": "2d1e1e1e48ffb8bc0c4d50619dc2d8886fb622e360ded0c88af0f536a443d75e"
+    },
+    "align-node64-legacy-sql-r464/prepared_branch_decision-upgrade.sql": {
+      "bytes": 4371,
+      "sha256": "a646184e0b1d9f3de2817b76f54b1b0931b4587ff0ea96580c0779cd95a0a14a"
+    },
+    "align-node64-legacy-sql-r464/result.json": {
+      "bytes": 1941,
+      "sha256": "0e1272408dd8be53679d2109984a1f7f8976002ea4a1561d1a4045f3999d716d"
+    },
+    "compare-newnode-sql-r465/result.json": {
+      "bytes": 317844,
+      "sha256": "dcb3b8169e0c43f59a4b5315bfce30fdba183a5cffa892f5a98504d1b9aa5234"
+    },
+    "precheck-node64-r463/precheck.log": {
+      "bytes": 985,
+      "sha256": "c1914e248766993643c85aaf493e324a577ec46285bc6b5b770cf0f4c5cc4667"
+    },
+    "precheck-node64-r463/result.json": {
+      "bytes": 720,
+      "sha256": "a7e387b7682558639f203643a4ec93adbf1b5ddbc0f35f92636deb7a62d12c12"
+    }
+  }
+}

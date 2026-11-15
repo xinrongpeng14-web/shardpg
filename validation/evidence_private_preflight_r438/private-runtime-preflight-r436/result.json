@@ -1,0 +1,3267 @@
+{
+  "scope": "Preflight-only validation: no PostgreSQL stop, start, install or SQL DDL.\nPreserve node identities, committed CRC-verified prefixes and original dtx\noutcome. Never modify /work/pg-install or stop node48 or other environments.\n",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('pg_raft.node_id')::integer,current_setting('data_directory'),current_setting('port')::integer",
+      "args": [],
+      "at": 1794226626.0570054,
+      "rows": [
+        [
+          1,
+          "/work/scale-e2e-v8/node1",
+          18732
+        ]
+      ],
+      "seconds": 1.0036323070526123
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s)",
+      "args": [
+        "config_file",
+        "hba_file",
+        "ident_file",
+        "external_pid_file",
+        "log_directory",
+        "log_filename",
+        "unix_socket_directories",
+        "archive_mode",
+        "log_destination",
+        "ssl",
+        "ssl_cert_file",
+        "ssl_key_file",
+        "ssl_ca_file",
+        "ssl_crl_file",
+        "ssl_crl_dir"
+      ],
+      "at": 1794226627.0616684,
+      "rows": [
+        [
+          "/work/scale-e2e-v8/node1/postgresql.conf",
+          "/work/scale-e2e-v8/node1/pg_hba.conf",
+          "/work/scale-e2e-v8/node1/pg_ident.conf",
+          "",
+          "log",
+          "postgresql-%Y-%m-%d_%H%M%S.log",
+          "/work/scale-e2e-v8/socket",
+          "off",
+          "stderr",
+          "on",
+          "server.crt",
+          "server.key",
+          "",
+          "",
+          ""
+        ]
+      ],
+      "seconds": 0.03823113441467285
+    },
+    {
+      "node": 1,
+      "sql": "SELECT count(*) FROM pg_file_settings WHERE error IS NOT NULL",
+      "args": [],
+      "at": 1794226627.1011028,
+      "rows": [
+        [
+          0
+        ]
+      ],
+      "seconds": 0.16875934600830078
+    },
+    {
+      "node": 1,
+      "sql": "SELECT name,pending_restart FROM pg_settings WHERE name=ANY(%s) ORDER BY name",
+      "args": [
+        [
+          "data_directory",
+          "config_file",
+          "hba_file",
+          "ident_file",
+          "external_pid_file",
+          "unix_socket_directories",
+          "unix_socket_group",
+          "unix_socket_permissions",
+          "port",
+          "listen_addresses",
+          "log_directory",
+          "log_filename",
+          "log_destination",
+          "logging_collector",
+          "archive_mode",
+          "archive_command",
+          "restore_command",
+          "archive_cleanup_command",
+          "recovery_end_command",
+          "ssl_passphrase_command",
+          "ssl_passphrase_command_supports_reload",
+          "ssl",
+          "ssl_cert_file",
+          "ssl_key_file",
+          "ssl_ca_file",
+          "ssl_crl_file",
+          "ssl_crl_dir",
+          "dynamic_library_path",
+          "shared_preload_libraries"
+        ]
+      ],
+      "at": 1794226627.3012638,
+      "rows": [
+        [
+          "archive_cleanup_command",
+          false
+        ],
+        [
+          "archive_command",
+          false
+        ],
+        [
+          "archive_mode",
+          false
+        ],
+        [
+          "config_file",
+          false
+        ],
+        [
+          "data_directory",
+          false
+        ],
+        [
+          "dynamic_library_path",
+          false
+        ],
+        [
+          "external_pid_file",
+          false
+        ],
+        [
+          "hba_file",
+          false
+        ],
+        [
+          "ident_file",
+          false
+        ],
+        [
+          "listen_addresses",
+          false
+        ],
+        [
+          "log_destination",
+          false
+        ],
+        [
+          "log_directory",
+          false
+        ],
+        [
+          "log_filename",
+          false
+        ],
+        [
+          "logging_collector",
+          false
+        ],
+        [
+          "port",
+          false
+        ],
+        [
+          "recovery_end_command",
+          false
+        ],
+        [
+          "restore_command",
+          false
+        ],
+        [
+          "shared_preload_libraries",
+          false
+        ],
+        [
+          "ssl",
+          false
+        ],
+        [
+          "ssl_ca_file",
+          false
+        ],
+        [
+          "ssl_cert_file",
+          false
+        ],
+        [
+          "ssl_crl_dir",
+          false
+        ],
+        [
+          "ssl_crl_file",
+          false
+        ],
+        [
+          "ssl_key_file",
+          false
+        ],
+        [
+          "ssl_passphrase_command",
+          false
+        ],
+        [
+          "ssl_passphrase_command_supports_reload",
+          false
+        ],
+        [
+          "unix_socket_directories",
+          false
+        ],
+        [
+          "unix_socket_group",
+          false
+        ],
+        [
+          "unix_socket_permissions",
+          false
+        ]
+      ],
+      "seconds": 0.2372884750366211
+    },
+    {
+      "node": 1,
+      "sql": "SELECT f.name,f.applied,\n CASE WHEN s.vartype='bool' THEN\n        CASE WHEN lower(f.setting) IN ('on','true','yes','1') THEN s.setting='on'\n             WHEN lower(f.setting) IN ('off','false','no','0') THEN s.setting='off' ELSE false END\n      WHEN s.vartype='integer' THEN\n        CASE WHEN f.setting ~ '^[0-9]+$' AND s.setting ~ '^[0-9]+$'\n             THEN f.setting::numeric=s.setting::numeric ELSE false END\n      WHEN s.vartype='enum' THEN lower(f.setting)=lower(s.setting)\n      ELSE f.setting=s.setting END AS matches_running\n FROM pg_file_settings f JOIN pg_settings s USING(name)\n WHERE f.name=ANY(%s) ORDER BY f.name,f.seqno",
+      "args": [
+        [
+          "data_directory",
+          "config_file",
+          "hba_file",
+          "ident_file",
+          "external_pid_file",
+          "unix_socket_directories",
+          "unix_socket_group",
+          "unix_socket_permissions",
+          "port",
+          "listen_addresses",
+          "log_directory",
+          "log_filename",
+          "log_destination",
+          "logging_collector",
+          "archive_mode",
+          "archive_command",
+          "restore_command",
+          "archive_cleanup_command",
+          "recovery_end_command",
+          "ssl_passphrase_command",
+          "ssl_passphrase_command_supports_reload",
+          "ssl",
+          "ssl_cert_file",
+          "ssl_key_file",
+          "ssl_ca_file",
+          "ssl_crl_file",
+          "ssl_crl_dir",
+          "dynamic_library_path",
+          "shared_preload_libraries"
+        ]
+      ],
+      "at": 1794226627.5455928,
+      "rows": [
+        [
+          "listen_addresses",
+          true,
+          true
+        ],
+        [
+          "port",
+          true,
+          true
+        ],
+        [
+          "shared_preload_libraries",
+          true,
+          true
+        ],
+        [
+          "ssl",
+          true,
+          true
+        ],
+        [
+          "unix_socket_directories",
+          true,
+          true
+        ]
+      ],
+      "seconds": 0.028066158294677734
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting(%s) IN ('','(disabled)')",
+      "args": [
+        "archive_command"
+      ],
+      "at": 1794226627.5827236,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.17804455757141113
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting(%s) IN ('','(disabled)')",
+      "args": [
+        "restore_command"
+      ],
+      "at": 1794226627.7715843,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.02801203727722168
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting(%s) IN ('','(disabled)')",
+      "args": [
+        "archive_cleanup_command"
+      ],
+      "at": 1794226627.801209,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.025232553482055664
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting(%s) IN ('','(disabled)')",
+      "args": [
+        "recovery_end_command"
+      ],
+      "at": 1794226627.8279598,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.16417503356933594
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting(%s) IN ('','(disabled)')",
+      "args": [
+        "ssl_passphrase_command"
+      ],
+      "at": 1794226628.022156,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.08236336708068848
+    },
+    {
+      "node": 1,
+      "sql": "SELECT DISTINCT sourcefile FROM pg_file_settings WHERE sourcefile IS NOT NULL",
+      "args": [],
+      "at": 1794226628.3286233,
+      "rows": [
+        [
+          "/work/scale-e2e-v8/node1/postgresql.auto.conf"
+        ],
+        [
+          "/work/scale-e2e-v8/node1/postgresql.conf"
+        ]
+      ],
+      "seconds": 0.16759037971496582
+    },
+    {
+      "node": 1,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226629.0685384,
+      "rows": [
+        [
+          2923753,
+          "",
+          "active"
+        ],
+        [
+          3124484,
+          "pg_raft_rpc",
+          "active"
+        ]
+      ],
+      "seconds": 0.2116682529449463
+    },
+    {
+      "node": 1,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226631.3001273,
+      "rows": [
+        [
+          2923753,
+          "",
+          "active"
+        ],
+        [
+          3124484,
+          "pg_raft_rpc",
+          "active"
+        ]
+      ],
+      "seconds": 0.01561880111694336
+    },
+    {
+      "node": 1,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226633.3328466,
+      "rows": [
+        [
+          2923753,
+          "",
+          "active"
+        ],
+        [
+          1111965,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.015598535537719727
+    },
+    {
+      "node": 1,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226635.5727005,
+      "rows": [],
+      "seconds": 0.1819150447845459
+    },
+    {
+      "node": 1,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx),current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "at": 1794226635.7631495,
+      "rows": [
+        [
+          0,
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.023375511169433594
+    },
+    {
+      "node": 1,
+      "sql": "SELECT to_jsonb(i) FROM partdist.shard_identity i ORDER BY global_shard_id",
+      "args": [],
+      "at": 1794226635.7950807,
+      "rows": [],
+      "seconds": 0.03743386268615723
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.pg_raft_node_identity_status()",
+      "args": [],
+      "at": 1794226635.856827,
+      "rows": [
+        [
+          {
+            "state": "active",
+            "genesis": [
+              {
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "system_identifier": "7703647012090128673"
+              },
+              {
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "system_identifier": "7703647070037064057"
+              },
+              {
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "system_identifier": "7703647113010010516"
+              }
+            ],
+            "node_id": 1,
+            "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703647012090128673"
+          }
+        ]
+      ],
+      "seconds": 0.23994040489196777
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        0
+      ],
+      "at": 1794226636.1065497,
+      "rows": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 0,
+            "learners": [],
+            "generation": 1,
+            "local_node": 1,
+            "config_term": 392,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 913,
+            "current_term": 392,
+            "last_applied": 921,
+            "last_log_index": 921,
+            "committed_voters": [
+              1,
+              2,
+              3,
+              47
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              1,
+              2,
+              3,
+              47
+            ],
+            "journal_commit_index": 921,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 392,
+            "membership_change_supported": true,
+            "configuration_snapshot_index": 913
+          }
+        ]
+      ],
+      "seconds": 1.1522719860076904
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting('pg_raft.node_id')::integer,current_setting('data_directory'),current_setting('port')::integer",
+      "args": [],
+      "at": 1794226637.277941,
+      "rows": [
+        [
+          2,
+          "/work/scale-e2e-v8/node2",
+          18733
+        ]
+      ],
+      "seconds": 0.48595166206359863
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s)",
+      "args": [
+        "config_file",
+        "hba_file",
+        "ident_file",
+        "external_pid_file",
+        "log_directory",
+        "log_filename",
+        "unix_socket_directories",
+        "archive_mode",
+        "log_destination",
+        "ssl",
+        "ssl_cert_file",
+        "ssl_key_file",
+        "ssl_ca_file",
+        "ssl_crl_file",
+        "ssl_crl_dir"
+      ],
+      "at": 1794226637.784044,
+      "rows": [
+        [
+          "/work/scale-e2e-v8/node2/postgresql.conf",
+          "/work/scale-e2e-v8/node2/pg_hba.conf",
+          "/work/scale-e2e-v8/node2/pg_ident.conf",
+          "",
+          "log",
+          "postgresql-%Y-%m-%d_%H%M%S.log",
+          "/work/scale-e2e-v8/socket",
+          "off",
+          "stderr",
+          "on",
+          "server.crt",
+          "server.key",
+          "",
+          "",
+          ""
+        ]
+      ],
+      "seconds": 0.060433387756347656
+    },
+    {
+      "node": 2,
+      "sql": "SELECT count(*) FROM pg_file_settings WHERE error IS NOT NULL",
+      "args": [],
+      "at": 1794226637.995687,
+      "rows": [
+        [
+          0
+        ]
+      ],
+      "seconds": 0.062073707580566406
+    },
+    {
+      "node": 2,
+      "sql": "SELECT name,pending_restart FROM pg_settings WHERE name=ANY(%s) ORDER BY name",
+      "args": [
+        [
+          "data_directory",
+          "config_file",
+          "hba_file",
+          "ident_file",
+          "external_pid_file",
+          "unix_socket_directories",
+          "unix_socket_group",
+          "unix_socket_permissions",
+          "port",
+          "listen_addresses",
+          "log_directory",
+          "log_filename",
+          "log_destination",
+          "logging_collector",
+          "archive_mode",
+          "archive_command",
+          "restore_command",
+          "archive_cleanup_command",
+          "recovery_end_command",
+          "ssl_passphrase_command",
+          "ssl_passphrase_command_supports_reload",
+          "ssl",
+          "ssl_cert_file",
+          "ssl_key_file",
+          "ssl_ca_file",
+          "ssl_crl_file",
+          "ssl_crl_dir",
+          "dynamic_library_path",
+          "shared_preload_libraries"
+        ]
+      ],
+      "at": 1794226638.066359,
+      "rows": [
+        [
+          "archive_cleanup_command",
+          false
+        ],
+        [
+          "archive_command",
+          false
+        ],
+        [
+          "archive_mode",
+          false
+        ],
+        [
+          "config_file",
+          false
+        ],
+        [
+          "data_directory",
+          false
+        ],
+        [
+          "dynamic_library_path",
+          false
+        ],
+        [
+          "external_pid_file",
+          false
+        ],
+        [
+          "hba_file",
+          false
+        ],
+        [
+          "ident_file",
+          false
+        ],
+        [
+          "listen_addresses",
+          false
+        ],
+        [
+          "log_destination",
+          false
+        ],
+        [
+          "log_directory",
+          false
+        ],
+        [
+          "log_filename",
+          false
+        ],
+        [
+          "logging_collector",
+          false
+        ],
+        [
+          "port",
+          false
+        ],
+        [
+          "recovery_end_command",
+          false
+        ],
+        [
+          "restore_command",
+          false
+        ],
+        [
+          "shared_preload_libraries",
+          false
+        ],
+        [
+          "ssl",
+          false
+        ],
+        [
+          "ssl_ca_file",
+          false
+        ],
+        [
+          "ssl_cert_file",
+          false
+        ],
+        [
+          "ssl_crl_dir",
+          false
+        ],
+        [
+          "ssl_crl_file",
+          false
+        ],
+        [
+          "ssl_key_file",
+          false
+        ],
+        [
+          "ssl_passphrase_command",
+          false
+        ],
+        [
+          "ssl_passphrase_command_supports_reload",
+          false
+        ],
+        [
+          "unix_socket_directories",
+          false
+        ],
+        [
+          "unix_socket_group",
+          false
+        ],
+        [
+          "unix_socket_permissions",
+          false
+        ]
+      ],
+      "seconds": 0.01723933219909668
+    },
+    {
+      "node": 2,
+      "sql": "SELECT f.name,f.applied,\n CASE WHEN s.vartype='bool' THEN\n        CASE WHEN lower(f.setting) IN ('on','true','yes','1') THEN s.setting='on'\n             WHEN lower(f.setting) IN ('off','false','no','0') THEN s.setting='off' ELSE false END\n      WHEN s.vartype='integer' THEN\n        CASE WHEN f.setting ~ '^[0-9]+$' AND s.setting ~ '^[0-9]+$'\n             THEN f.setting::numeric=s.setting::numeric ELSE false END\n      WHEN s.vartype='enum' THEN lower(f.setting)=lower(s.setting)\n      ELSE f.setting=s.setting END AS matches_running\n FROM pg_file_settings f JOIN pg_settings s USING(name)\n WHERE f.name=ANY(%s) ORDER BY f.name,f.seqno",
+      "args": [
+        [
+          "data_directory",
+          "config_file",
+          "hba_file",
+          "ident_file",
+          "external_pid_file",
+          "unix_socket_directories",
+          "unix_socket_group",
+          "unix_socket_permissions",
+          "port",
+          "listen_addresses",
+          "log_directory",
+          "log_filename",
+          "log_destination",
+          "logging_collector",
+          "archive_mode",
+          "archive_command",
+          "restore_command",
+          "archive_cleanup_command",
+          "recovery_end_command",
+          "ssl_passphrase_command",
+          "ssl_passphrase_command_supports_reload",
+          "ssl",
+          "ssl_cert_file",
+          "ssl_key_file",
+          "ssl_ca_file",
+          "ssl_crl_file",
+          "ssl_crl_dir",
+          "dynamic_library_path",
+          "shared_preload_libraries"
+        ]
+      ],
+      "at": 1794226638.087778,
+      "rows": [
+        [
+          "listen_addresses",
+          true,
+          true
+        ],
+        [
+          "port",
+          true,
+          true
+        ],
+        [
+          "shared_preload_libraries",
+          true,
+          true
+        ],
+        [
+          "ssl",
+          true,
+          true
+        ],
+        [
+          "unix_socket_directories",
+          true,
+          true
+        ]
+      ],
+      "seconds": 0.27336955070495605
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting(%s) IN ('','(disabled)')",
+      "args": [
+        "archive_command"
+      ],
+      "at": 1794226638.5145702,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.03006601333618164
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting(%s) IN ('','(disabled)')",
+      "args": [
+        "restore_command"
+      ],
+      "at": 1794226638.8391829,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.24325251579284668
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting(%s) IN ('','(disabled)')",
+      "args": [
+        "archive_cleanup_command"
+      ],
+      "at": 1794226639.3069263,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.18542885780334473
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting(%s) IN ('','(disabled)')",
+      "args": [
+        "recovery_end_command"
+      ],
+      "at": 1794226639.529518,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.021651506423950195
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting(%s) IN ('','(disabled)')",
+      "args": [
+        "ssl_passphrase_command"
+      ],
+      "at": 1794226639.591055,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.16235947608947754
+    },
+    {
+      "node": 2,
+      "sql": "SELECT DISTINCT sourcefile FROM pg_file_settings WHERE sourcefile IS NOT NULL",
+      "args": [],
+      "at": 1794226639.7660189,
+      "rows": [
+        [
+          "/work/scale-e2e-v8/node2/postgresql.auto.conf"
+        ],
+        [
+          "/work/scale-e2e-v8/node2/postgresql.conf"
+        ]
+      ],
+      "seconds": 0.053730010986328125
+    },
+    {
+      "node": 2,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226640.5618932,
+      "rows": [
+        [
+          3124590,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          2705870,
+          "",
+          "active"
+        ],
+        [
+          3124190,
+          "pg_raft_rpc",
+          "active"
+        ]
+      ],
+      "seconds": 0.2584874629974365
+    },
+    {
+      "node": 2,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226643.0705702,
+      "rows": [
+        [
+          3124590,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          2705870,
+          "",
+          "active"
+        ],
+        [
+          3124649,
+          "shardpg_dtx_internal",
+          "active"
+        ],
+        [
+          3124650,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.03391075134277344
+    },
+    {
+      "node": 2,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226645.265363,
+      "rows": [
+        [
+          1111970,
+          "",
+          "active"
+        ],
+        [
+          2705870,
+          "",
+          "active"
+        ],
+        [
+          3124190,
+          "pg_raft_rpc",
+          "active"
+        ]
+      ],
+      "seconds": 0.03141450881958008
+    },
+    {
+      "node": 2,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226647.6044936,
+      "rows": [
+        [
+          1112171,
+          "",
+          "active"
+        ],
+        [
+          3124675,
+          "shardpg_dtx_internal",
+          "active"
+        ]
+      ],
+      "seconds": 0.21378636360168457
+    },
+    {
+      "node": 2,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226650.035348,
+      "rows": [
+        [
+          2705870,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.0658574104309082
+    },
+    {
+      "node": 2,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226652.348353,
+      "rows": [
+        [
+          1111970,
+          "",
+          "active"
+        ],
+        [
+          3124699,
+          "shardpg_dtx_internal",
+          "active"
+        ],
+        [
+          3124190,
+          "pg_raft_rpc",
+          "active"
+        ]
+      ],
+      "seconds": 0.1647655963897705
+    },
+    {
+      "node": 2,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226654.5242624,
+      "rows": [
+        [
+          3124190,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3124711,
+          "pg_partdist_reprovision",
+          "active"
+        ]
+      ],
+      "seconds": 0.05684709548950195
+    },
+    {
+      "node": 2,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226656.7612042,
+      "rows": [
+        [
+          3124721,
+          "shardpg_dtx_internal",
+          "active"
+        ]
+      ],
+      "seconds": 0.24187493324279785
+    },
+    {
+      "node": 2,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226659.09177,
+      "rows": [
+        [
+          3124190,
+          "pg_raft_rpc",
+          "active"
+        ]
+      ],
+      "seconds": 0.015635967254638672
+    },
+    {
+      "node": 2,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226661.2816675,
+      "rows": [
+        [
+          2705870,
+          "",
+          "active"
+        ],
+        [
+          3124751,
+          "shardpg_dtx_internal",
+          "active"
+        ]
+      ],
+      "seconds": 0.5794994831085205
+    },
+    {
+      "node": 2,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226664.2585807,
+      "rows": [
+        [
+          3124731,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          2705870,
+          "",
+          "active"
+        ],
+        [
+          3124751,
+          "shardpg_dtx_internal",
+          "active"
+        ],
+        [
+          3124190,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3124759,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.020548582077026367
+    },
+    {
+      "node": 2,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226666.3200233,
+      "rows": [
+        [
+          3124731,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          2705870,
+          "",
+          "active"
+        ],
+        [
+          3124190,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3124759,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.03218412399291992
+    },
+    {
+      "node": 2,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226668.7692523,
+      "rows": [
+        [
+          1111970,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.2916398048400879
+    },
+    {
+      "node": 2,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226671.307424,
+      "rows": [
+        [
+          3124781,
+          "shardpg_dtx_internal",
+          "active"
+        ],
+        [
+          2705870,
+          "",
+          "active"
+        ],
+        [
+          3124785,
+          "",
+          "active"
+        ],
+        [
+          3124190,
+          "pg_raft_rpc",
+          "active"
+        ]
+      ],
+      "seconds": 0.4410545825958252
+    },
+    {
+      "node": 2,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226674.3020232,
+      "rows": [
+        [
+          3124793,
+          "shardpg_dtx_internal",
+          "active"
+        ],
+        [
+          2705870,
+          "",
+          "active"
+        ],
+        [
+          3124190,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3124790,
+          "pg_raft_rpc",
+          "active"
+        ]
+      ],
+      "seconds": 0.016045093536376953
+    },
+    {
+      "node": 2,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226676.363351,
+      "rows": [
+        [
+          3124801,
+          "",
+          "active"
+        ],
+        [
+          2705870,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.40813493728637695
+    },
+    {
+      "node": 2,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226679.0265446,
+      "rows": [
+        [
+          2705870,
+          "",
+          "active"
+        ],
+        [
+          3124190,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3124790,
+          "pg_raft_rpc",
+          "active"
+        ]
+      ],
+      "seconds": 0.4669489860534668
+    },
+    {
+      "node": 2,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226681.5183856,
+      "rows": [
+        [
+          2705870,
+          "",
+          "active"
+        ],
+        [
+          3124828,
+          "shardpg_dtx_internal",
+          "active"
+        ],
+        [
+          3124190,
+          "pg_raft_rpc",
+          "active"
+        ]
+      ],
+      "seconds": 0.07131409645080566
+    },
+    {
+      "node": 2,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226683.8520887,
+      "rows": [
+        [
+          3124836,
+          "",
+          "active"
+        ],
+        [
+          2705870,
+          "",
+          "active"
+        ],
+        [
+          3124190,
+          "pg_raft_rpc",
+          "active"
+        ]
+      ],
+      "seconds": 0.2384016513824463
+    },
+    {
+      "node": 2,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226686.30236,
+      "rows": [
+        [
+          2705870,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.3123891353607178
+    },
+    {
+      "node": 2,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226689.2577822,
+      "rows": [
+        [
+          2705870,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.04980301856994629
+    },
+    {
+      "node": 2,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226691.511853,
+      "rows": [],
+      "seconds": 0.03676104545593262
+    },
+    {
+      "node": 2,
+      "sql": "SELECT (SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx),current_setting('shardpg.first_shard_coordinator')",
+      "args": [],
+      "at": 1794226691.570141,
+      "rows": [
+        [
+          0,
+          0,
+          0,
+          "on"
+        ]
+      ],
+      "seconds": 0.26429176330566406
+    },
+    {
+      "node": 2,
+      "sql": "SELECT to_jsonb(i) FROM partdist.shard_identity i ORDER BY global_shard_id",
+      "args": [],
+      "at": 1794226691.8459878,
+      "rows": [
+        [
+          {
+            "local_oid": "18038",
+            "relfilenode": "18038",
+            "local_relname": "r23_recovery_probe_102010",
+            "logical_relid": "18046",
+            "registered_at": "2026-11-03T10:07:11.615603+00:00",
+            "global_shard_id": 102010
+          }
+        ],
+        [
+          {
+            "local_oid": "18060",
+            "relfilenode": "18060",
+            "local_relname": "r29_witness_probe_102012",
+            "logical_relid": "18068",
+            "registered_at": "2026-11-03T10:07:41.568431+00:00",
+            "global_shard_id": 102012
+          }
+        ]
+      ],
+      "seconds": 0.017824411392211914
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_node_identity_status()",
+      "args": [],
+      "at": 1794226692.0022082,
+      "rows": [
+        [
+          {
+            "state": "active",
+            "genesis": [
+              {
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "system_identifier": "7703647012090128673"
+              },
+              {
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "system_identifier": "7703647070037064057"
+              },
+              {
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "system_identifier": "7703647113010010516"
+              }
+            ],
+            "node_id": 2,
+            "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703647070037064057"
+          }
+        ]
+      ],
+      "seconds": 0.24688076972961426
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_membership_status(%s)",
+      "args": [
+        0
+      ],
+      "at": 1794226692.2559388,
+      "rows": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 0,
+            "learners": [],
+            "generation": 1,
+            "local_node": 2,
+            "config_term": 392,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 913,
+            "current_term": 392,
+            "last_applied": 921,
+            "last_log_index": 921,
+            "committed_voters": [
+              1,
+              2,
+              3,
+              47
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              1,
+              2,
+              3,
+              47
+            ],
+            "journal_commit_index": 921,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 392,
+            "membership_change_supported": true,
+            "configuration_snapshot_index": 913
+          }
+        ]
+      ],
+      "seconds": 1.2758171558380127
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('pg_raft.node_id')::integer,current_setting('data_directory'),current_setting('port')::integer",
+      "args": [],
+      "at": 1794226693.7947612,
+      "rows": [
+        [
+          3,
+          "/work/scale-e2e-v8/node3",
+          18734
+        ]
+      ],
+      "seconds": 0.2613496780395508
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s)",
+      "args": [
+        "config_file",
+        "hba_file",
+        "ident_file",
+        "external_pid_file",
+        "log_directory",
+        "log_filename",
+        "unix_socket_directories",
+        "archive_mode",
+        "log_destination",
+        "ssl",
+        "ssl_cert_file",
+        "ssl_key_file",
+        "ssl_ca_file",
+        "ssl_crl_file",
+        "ssl_crl_dir"
+      ],
+      "at": 1794226694.0902462,
+      "rows": [
+        [
+          "/work/scale-e2e-v8/node3/postgresql.conf",
+          "/work/scale-e2e-v8/node3/pg_hba.conf",
+          "/work/scale-e2e-v8/node3/pg_ident.conf",
+          "",
+          "log",
+          "postgresql-%Y-%m-%d_%H%M%S.log",
+          "/work/scale-e2e-v8/socket",
+          "off",
+          "stderr",
+          "on",
+          "server.crt",
+          "server.key",
+          "",
+          "",
+          ""
+        ]
+      ],
+      "seconds": 0.21361780166625977
+    },
+    {
+      "node": 3,
+      "sql": "SELECT count(*) FROM pg_file_settings WHERE error IS NOT NULL",
+      "args": [],
+      "at": 1794226694.3523896,
+      "rows": [
+        [
+          0
+        ]
+      ],
+      "seconds": 0.2130129337310791
+    },
+    {
+      "node": 3,
+      "sql": "SELECT name,pending_restart FROM pg_settings WHERE name=ANY(%s) ORDER BY name",
+      "args": [
+        [
+          "data_directory",
+          "config_file",
+          "hba_file",
+          "ident_file",
+          "external_pid_file",
+          "unix_socket_directories",
+          "unix_socket_group",
+          "unix_socket_permissions",
+          "port",
+          "listen_addresses",
+          "log_directory",
+          "log_filename",
+          "log_destination",
+          "logging_collector",
+          "archive_mode",
+          "archive_command",
+          "restore_command",
+          "archive_cleanup_command",
+          "recovery_end_command",
+          "ssl_passphrase_command",
+          "ssl_passphrase_command_supports_reload",
+          "ssl",
+          "ssl_cert_file",
+          "ssl_key_file",
+          "ssl_ca_file",
+          "ssl_crl_file",
+          "ssl_crl_dir",
+          "dynamic_library_path",
+          "shared_preload_libraries"
+        ]
+      ],
+      "at": 1794226694.7560344,
+      "rows": [
+        [
+          "archive_cleanup_command",
+          false
+        ],
+        [
+          "archive_command",
+          false
+        ],
+        [
+          "archive_mode",
+          false
+        ],
+        [
+          "config_file",
+          false
+        ],
+        [
+          "data_directory",
+          false
+        ],
+        [
+          "dynamic_library_path",
+          false
+        ],
+        [
+          "external_pid_file",
+          false
+        ],
+        [
+          "hba_file",
+          false
+        ],
+        [
+          "ident_file",
+          false
+        ],
+        [
+          "listen_addresses",
+          false
+        ],
+        [
+          "log_destination",
+          false
+        ],
+        [
+          "log_directory",
+          false
+        ],
+        [
+          "log_filename",
+          false
+        ],
+        [
+          "logging_collector",
+          false
+        ],
+        [
+          "port",
+          false
+        ],
+        [
+          "recovery_end_command",
+          false
+        ],
+        [
+          "restore_command",
+          false
+        ],
+        [
+          "shared_preload_libraries",
+          false
+        ],
+        [
+          "ssl",
+          false
+        ],
+        [
+          "ssl_ca_file",
+          false
+        ],
+        [
+          "ssl_cert_file",
+          false
+        ],
+        [
+          "ssl_crl_dir",
+          false
+        ],
+        [
+          "ssl_crl_file",
+          false
+        ],
+        [
+          "ssl_key_file",
+          false
+        ],
+        [
+          "ssl_passphrase_command",
+          false
+        ],
+        [
+          "ssl_passphrase_command_supports_reload",
+          false
+        ],
+        [
+          "unix_socket_directories",
+          false
+        ],
+        [
+          "unix_socket_group",
+          false
+        ],
+        [
+          "unix_socket_permissions",
+          false
+        ]
+      ],
+      "seconds": 0.2537209987640381
+    },
+    {
+      "node": 3,
+      "sql": "SELECT f.name,f.applied,\n CASE WHEN s.vartype='bool' THEN\n        CASE WHEN lower(f.setting) IN ('on','true','yes','1') THEN s.setting='on'\n             WHEN lower(f.setting) IN ('off','false','no','0') THEN s.setting='off' ELSE false END\n      WHEN s.vartype='integer' THEN\n        CASE WHEN f.setting ~ '^[0-9]+$' AND s.setting ~ '^[0-9]+$'\n             THEN f.setting::numeric=s.setting::numeric ELSE false END\n      WHEN s.vartype='enum' THEN lower(f.setting)=lower(s.setting)\n      ELSE f.setting=s.setting END AS matches_running\n FROM pg_file_settings f JOIN pg_settings s USING(name)\n WHERE f.name=ANY(%s) ORDER BY f.name,f.seqno",
+      "args": [
+        [
+          "data_directory",
+          "config_file",
+          "hba_file",
+          "ident_file",
+          "external_pid_file",
+          "unix_socket_directories",
+          "unix_socket_group",
+          "unix_socket_permissions",
+          "port",
+          "listen_addresses",
+          "log_directory",
+          "log_filename",
+          "log_destination",
+          "logging_collector",
+          "archive_mode",
+          "archive_command",
+          "restore_command",
+          "archive_cleanup_command",
+          "recovery_end_command",
+          "ssl_passphrase_command",
+          "ssl_passphrase_command_supports_reload",
+          "ssl",
+          "ssl_cert_file",
+          "ssl_key_file",
+          "ssl_ca_file",
+          "ssl_crl_file",
+          "ssl_crl_dir",
+          "dynamic_library_path",
+          "shared_preload_libraries"
+        ]
+      ],
+      "at": 1794226695.042748,
+      "rows": [
+        [
+          "listen_addresses",
+          true,
+          true
+        ],
+        [
+          "port",
+          true,
+          true
+        ],
+        [
+          "shared_preload_libraries",
+          true,
+          true
+        ],
+        [
+          "ssl",
+          true,
+          true
+        ],
+        [
+          "unix_socket_directories",
+          true,
+          true
+        ]
+      ],
+      "seconds": 0.26189422607421875
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting(%s) IN ('','(disabled)')",
+      "args": [
+        "archive_command"
+      ],
+      "at": 1794226695.33573,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.22381377220153809
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting(%s) IN ('','(disabled)')",
+      "args": [
+        "restore_command"
+      ],
+      "at": 1794226695.748216,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.024447917938232422
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting(%s) IN ('','(disabled)')",
+      "args": [
+        "archive_cleanup_command"
+      ],
+      "at": 1794226695.7794328,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.04203081130981445
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting(%s) IN ('','(disabled)')",
+      "args": [
+        "recovery_end_command"
+      ],
+      "at": 1794226695.998169,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.03150177001953125
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting(%s) IN ('','(disabled)')",
+      "args": [
+        "ssl_passphrase_command"
+      ],
+      "at": 1794226696.0929167,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.18847036361694336
+    },
+    {
+      "node": 3,
+      "sql": "SELECT DISTINCT sourcefile FROM pg_file_settings WHERE sourcefile IS NOT NULL",
+      "args": [],
+      "at": 1794226696.53261,
+      "rows": [
+        [
+          "/work/scale-e2e-v8/node3/postgresql.auto.conf"
+        ],
+        [
+          "/work/scale-e2e-v8/node3/postgresql.conf"
+        ]
+      ],
+      "seconds": 0.3162412643432617
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226697.797714,
+      "rows": [
+        [
+          3124868,
+          "",
+          "active"
+        ],
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.2501180171966553
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226700.059358,
+      "rows": [
+        [
+          3124868,
+          "",
+          "active"
+        ],
+        [
+          3124929,
+          "shardpg_dtx_internal",
+          "active"
+        ]
+      ],
+      "seconds": 0.20573186874389648
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226702.5632544,
+      "rows": [
+        [
+          3124868,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.03303217887878418
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226704.6094089,
+      "rows": [
+        [
+          3124868,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.16582465171813965
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226706.844498,
+      "rows": [
+        [
+          3124868,
+          "",
+          "active"
+        ],
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.4169483184814453
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226709.2732458,
+      "rows": [
+        [
+          3124868,
+          "",
+          "active"
+        ],
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ]
+      ],
+      "seconds": 0.039549827575683594
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226711.357974,
+      "rows": [
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ],
+        [
+          3124904,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3124986,
+          "shardpg_dtx_internal",
+          "active"
+        ]
+      ],
+      "seconds": 0.39757513999938965
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226713.815074,
+      "rows": [
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.2851402759552002
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226716.2573652,
+      "rows": [
+        [
+          3125004,
+          "",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.5579001903533936
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226719.1141903,
+      "rows": [
+        [
+          3125020,
+          "",
+          "active"
+        ],
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ]
+      ],
+      "seconds": 0.6381909847259521
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226721.8273625,
+      "rows": [
+        [
+          3125020,
+          "",
+          "active"
+        ],
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ],
+        [
+          3125042,
+          "pg_raft_rpc",
+          "active"
+        ]
+      ],
+      "seconds": 0.4376091957092285
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226724.542142,
+      "rows": [
+        [
+          3125020,
+          "",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ],
+        [
+          3125042,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3125045,
+          "shardpg_dtx_internal",
+          "active"
+        ]
+      ],
+      "seconds": 0.31710195541381836
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226727.2524235,
+      "rows": [
+        [
+          3125020,
+          "",
+          "active"
+        ],
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ],
+        [
+          3125060,
+          "shardpg_dtx_internal",
+          "active"
+        ]
+      ],
+      "seconds": 0.3304939270019531
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226729.5980668,
+      "rows": [
+        [
+          3125020,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.7513840198516846
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226732.830459,
+      "rows": [
+        [
+          3125020,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.1991279125213623
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226735.0626798,
+      "rows": [
+        [
+          3125020,
+          "",
+          "active"
+        ],
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.26649999618530273
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226737.5605803,
+      "rows": [
+        [
+          3125020,
+          "",
+          "active"
+        ],
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ]
+      ],
+      "seconds": 0.29888033866882324
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226740.0433424,
+      "rows": [
+        [
+          3125020,
+          "",
+          "active"
+        ],
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.05215954780578613
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226742.263633,
+      "rows": [
+        [
+          3125020,
+          "",
+          "active"
+        ],
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ],
+        [
+          3125118,
+          "shardpg_dtx_internal",
+          "active"
+        ]
+      ],
+      "seconds": 0.05453157424926758
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226744.3393524,
+      "rows": [
+        [
+          3125020,
+          "",
+          "active"
+        ],
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ]
+      ],
+      "seconds": 0.024356842041015625
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226746.5514054,
+      "rows": [
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          1112297,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.4476957321166992
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226749.0988967,
+      "rows": [
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ]
+      ],
+      "seconds": 0.17237377166748047
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226751.502381,
+      "rows": [
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.2541849613189697
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226754.0573857,
+      "rows": [
+        [
+          3125180,
+          "",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ],
+        [
+          3125172,
+          "pg_partdist_reprovision",
+          "active"
+        ],
+        [
+          3125175,
+          "shardpg_dtx_internal",
+          "active"
+        ]
+      ],
+      "seconds": 0.2533149719238281
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226756.4987192,
+      "rows": [
+        [
+          3125180,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.08480024337768555
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226758.7963507,
+      "rows": [
+        [
+          3125197,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.2532682418823242
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226761.1143584,
+      "rows": [
+        [
+          3125197,
+          "",
+          "active"
+        ],
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3125216,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3125218,
+          "shardpg_dtx_internal",
+          "active"
+        ]
+      ],
+      "seconds": 0.9026541709899902
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226764.511663,
+      "rows": [
+        [
+          3125197,
+          "",
+          "active"
+        ],
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ]
+      ],
+      "seconds": 0.039797306060791016
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226766.8474903,
+      "rows": [
+        [
+          3125197,
+          "",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ],
+        [
+          3125242,
+          "shardpg_dtx_internal",
+          "active"
+        ]
+      ],
+      "seconds": 0.4086945056915283
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226769.5173647,
+      "rows": [
+        [
+          3125197,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.06510043144226074
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226771.5943704,
+      "rows": [
+        [
+          3125197,
+          "",
+          "active"
+        ],
+        [
+          3125266,
+          "shardpg_dtx_internal",
+          "active"
+        ]
+      ],
+      "seconds": 0.26404285430908203
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226774.0424573,
+      "rows": [
+        [
+          3125197,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.3034698963165283
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226776.54114,
+      "rows": [
+        [
+          3125289,
+          "shardpg_dtx_internal",
+          "active"
+        ],
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          1112092,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.24736881256103516
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226779.0313513,
+      "rows": [
+        [
+          3125301,
+          "",
+          "active"
+        ],
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.07116103172302246
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226781.2573462,
+      "rows": [
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ],
+        [
+          3125316,
+          "pg_raft_rpc",
+          "active"
+        ]
+      ],
+      "seconds": 0.32483744621276855
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226784.0780742,
+      "rows": [
+        [
+          3125324,
+          "",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ],
+        [
+          3125316,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3125329,
+          "shardpg_dtx_internal",
+          "active"
+        ]
+      ],
+      "seconds": 0.5057528018951416
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226786.787367,
+      "rows": [
+        [
+          3125324,
+          "",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ],
+        [
+          3125339,
+          "shardpg_dtx_internal",
+          "active"
+        ]
+      ],
+      "seconds": 0.5508458614349365
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226789.609099,
+      "rows": [
+        [
+          3125324,
+          "",
+          "active"
+        ],
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ],
+        [
+          3125339,
+          "shardpg_dtx_internal",
+          "active"
+        ]
+      ],
+      "seconds": 1.4218063354492188
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226793.301602,
+      "rows": [
+        [
+          3125324,
+          "",
+          "active"
+        ],
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.48013782501220703
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226796.303708,
+      "rows": [
+        [
+          3125324,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.21682286262512207
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226798.6095567,
+      "rows": [
+        [
+          3125324,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.2096257209777832
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226801.1017725,
+      "rows": [
+        [
+          3125324,
+          "",
+          "active"
+        ],
+        [
+          3125396,
+          "pg_raft_rpc",
+          "active"
+        ]
+      ],
+      "seconds": 0.41359400749206543
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226803.5874321,
+      "rows": [
+        [
+          3125324,
+          "",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ],
+        [
+          3125402,
+          "shardpg_dtx_internal",
+          "active"
+        ],
+        [
+          3125411,
+          "shardpg_dtx_internal",
+          "active"
+        ]
+      ],
+      "seconds": 0.23526859283447266
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226806.085371,
+      "rows": [
+        [
+          3125324,
+          "",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.4973866939544678
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226808.8106027,
+      "rows": [
+        [
+          3125324,
+          "",
+          "active"
+        ],
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.26793432235717773
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226811.31694,
+      "rows": [
+        [
+          3125447,
+          "",
+          "active"
+        ],
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ]
+      ],
+      "seconds": 0.19021010398864746
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226813.5683317,
+      "rows": [
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3125462,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.4330320358276367
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226816.262445,
+      "rows": [
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ],
+        [
+          3125475,
+          "",
+          "active"
+        ],
+        [
+          3125464,
+          "shardpg_dtx_internal",
+          "active"
+        ]
+      ],
+      "seconds": 0.5597889423370361
+    },
+    {
+      "node": 3,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226819.2433448,
+      "rows": [
+        [
+          3125463,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3123905,
+          "pg_raft_rpc",
+          "active"
+        ],
+        [
+          3114018,
+          "",
+          "active"
+        ],
+        [
+          3125475,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.2587466239929199
+    }
+  ],
+  "commands": [],
+  "inventory": {
+    "1": {
+      "shards": [],
+      "identity": {
+        "state": "active",
+        "genesis": [
+          {
+            "node_id": 1,
+            "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+            "system_identifier": "7703647012090128673"
+          },
+          {
+            "node_id": 2,
+            "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+            "system_identifier": "7703647070037064057"
+          },
+          {
+            "node_id": 3,
+            "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+            "system_identifier": "7703647113010010516"
+          }
+        ],
+        "node_id": 1,
+        "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "system_identifier": "7703647012090128673"
+      },
+      "memberships": {
+        "0": {
+          "role": "follower",
+          "phase": "stable",
+          "source": "durable_config_journal",
+          "group_id": 0,
+          "learners": [],
+          "generation": 1,
+          "local_node": 1,
+          "config_term": 392,
+          "leader_node": 3,
+          "local_voter": true,
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "config_index": 913,
+          "current_term": 392,
+          "last_applied": 921,
+          "last_log_index": 921,
+          "committed_voters": [
+            1,
+            2,
+            3,
+            47
+          ],
+          "effective_learners": [],
+          "committed_new_voters": [],
+          "effective_new_voters": [],
+          "effective_old_voters": [
+            1,
+            2,
+            3,
+            47
+          ],
+          "journal_commit_index": 921,
+          "target_progress_available": false,
+          "configuration_snapshot_kind": "retained_prefix_checkpoint",
+          "configuration_snapshot_term": 392,
+          "membership_change_supported": true,
+          "configuration_snapshot_index": 913
+        }
+      }
+    },
+    "2": {
+      "shards": [
+        [
+          {
+            "local_oid": "18038",
+            "relfilenode": "18038",
+            "local_relname": "r23_recovery_probe_102010",
+            "logical_relid": "18046",
+            "registered_at": "2026-11-03T10:07:11.615603+00:00",
+            "global_shard_id": 102010
+          }
+        ],
+        [
+          {
+            "local_oid": "18060",
+            "relfilenode": "18060",
+            "local_relname": "r29_witness_probe_102012",
+            "logical_relid": "18068",
+            "registered_at": "2026-11-03T10:07:41.568431+00:00",
+            "global_shard_id": 102012
+          }
+        ]
+      ],
+      "identity": {
+        "state": "active",
+        "genesis": [
+          {
+            "node_id": 1,
+            "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+            "system_identifier": "7703647012090128673"
+          },
+          {
+            "node_id": 2,
+            "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+            "system_identifier": "7703647070037064057"
+          },
+          {
+            "node_id": 3,
+            "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+            "system_identifier": "7703647113010010516"
+          }
+        ],
+        "node_id": 2,
+        "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "system_identifier": "7703647070037064057"
+      },
+      "memberships": {
+        "0": {
+          "role": "follower",
+          "phase": "stable",
+          "source": "durable_config_journal",
+          "group_id": 0,
+          "learners": [],
+          "generation": 1,
+          "local_node": 2,
+          "config_term": 392,
+          "leader_node": 3,
+          "local_voter": true,
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "config_index": 913,
+          "current_term": 392,
+          "last_applied": 921,
+          "last_log_index": 921,
+          "committed_voters": [
+            1,
+            2,
+            3,
+            47
+          ],
+          "effective_learners": [],
+          "committed_new_voters": [],
+          "effective_new_voters": [],
+          "effective_old_voters": [
+            1,
+            2,
+            3,
+            47
+          ],
+          "journal_commit_index": 921,
+          "target_progress_available": false,
+          "configuration_snapshot_kind": "retained_prefix_checkpoint",
+          "configuration_snapshot_term": 392,
+          "membership_change_supported": true,
+          "configuration_snapshot_index": 913
+        }
+      }
+    }
+  },
+  "restores": [],
+  "sql_install": {},
+  "runtime_maps": {
+    "1 old": [
+      "/work/pg-install/lib/postgresql/pg_partdist.so",
+      "/work/pg-install/lib/postgresql/pg_raft.so"
+    ],
+    "2 old": [
+      "/work/pg-install/lib/postgresql/pg_partdist.so",
+      "/work/pg-install/lib/postgresql/pg_raft.so"
+    ],
+    "3 old": [
+      "/work/pg-install/lib/postgresql/pg_partdist.so",
+      "/work/pg-install/lib/postgresql/pg_raft.so"
+    ]
+  },
+  "attempted_stops": [],
+  "uncertain_starts": [],
+  "uncertain_stops": [],
+  "directory_checks": {
+    "1": {
+      "device": 47,
+      "inode": 2899266,
+      "wal": {
+        "path": "/work/scale-e2e-v8/node1/pg_wal",
+        "device": 47,
+        "inode": 2899410
+      },
+      "tablespaces": []
+    },
+    "2": {
+      "device": 47,
+      "inode": 2900774,
+      "wal": {
+        "path": "/work/scale-e2e-v8/node2/pg_wal",
+        "device": 47,
+        "inode": 2900785
+      },
+      "tablespaces": []
+    },
+    "3": {
+      "device": 47,
+      "inode": 2901787,
+      "wal": {
+        "path": "/work/scale-e2e-v8/node3/pg_wal",
+        "device": 47,
+        "inode": 2901788
+      },
+      "tablespaces": []
+    },
+    "47": {
+      "device": 47,
+      "inode": 2904297,
+      "wal": {
+        "path": "/work/scale-e2e-v8/node47/pg_wal",
+        "device": 47,
+        "inode": 2904298
+      },
+      "tablespaces": []
+    },
+    "51": {
+      "device": 47,
+      "inode": 3116788,
+      "wal": {
+        "path": "/work/scale-e2e-v8/node51/pg_wal",
+        "device": 47,
+        "inode": 3116789
+      },
+      "tablespaces": []
+    }
+  },
+  "old_shared_sha256": {
+    "lib/postgresql/pg_raft.so": "36bc3e33be60a92162b35844291c8b0aea128c777f1813e984e97fe4b81573e2",
+    "lib/postgresql/pg_partdist.so": "638f52adf1c43d65879c27187cc9c58f11ac9c52d8f48911954e426c5b033807",
+    "share/postgresql/extension/pg_raft--1.0.sql": "6d229ac9e979c015cd810cf76aa9cff62ce12cdc2bf3314381f4b98b3aada04a",
+    "share/postgresql/extension/pg_partdist--1.0.sql": "0cb3e9ea969b78d211691f9f8e08899f9c229ea3e1f1f5b6c7db2bbac7ab784e"
+  },
+  "sql_sha256": {
+    "pg-raft-src/sql/committed_data.sql": "d65e42a70f82eadc6966c0f39fcb99c2887c4c466957cfd1d72ddf11cbff7c3a",
+    "pg-partdist-src/sql/replayed_verdict.sql": "7ba69915cacc8534ad8bf03f754a0d2e70ba6a008192ddd9c4acb31058ade690"
+  },
+  "build_revalidated": {
+    "source_files": 251,
+    "artifacts": 4
+  },
+  "configuration_hashes": {
+    "1": {
+      "/work/scale-e2e-v8/node1/postgresql.conf": "9968eb6a53655cd5ba7f0a40e5d89cf82f15f68b4c8f34b2a748f6ef072ecbbe",
+      "/work/scale-e2e-v8/node1/pg_hba.conf": "6f500d6097d20077ddb539025901610d27ffde0a210b7fb95bc807f32f8816a7",
+      "/work/scale-e2e-v8/node1/pg_ident.conf": "b4dfef08731a7d20a3bb724ad4cf3e1cd91ec01fbe51349c6a3acc5704072965",
+      "/work/scale-e2e-v8/node1/postgresql.auto.conf": "5b3075e9b9cc55ba588314daaad33770abf03a19e8bbac9c2dfb717ef384bdce"
+    },
+    "2": {
+      "/work/scale-e2e-v8/node2/postgresql.conf": "0f6a40b4dd8bfea7387a59c2ce9af7799812d2b146223c68caaca8fd306e71c7",
+      "/work/scale-e2e-v8/node2/pg_hba.conf": "6f500d6097d20077ddb539025901610d27ffde0a210b7fb95bc807f32f8816a7",
+      "/work/scale-e2e-v8/node2/pg_ident.conf": "b4dfef08731a7d20a3bb724ad4cf3e1cd91ec01fbe51349c6a3acc5704072965",
+      "/work/scale-e2e-v8/node2/postgresql.auto.conf": "5b3075e9b9cc55ba588314daaad33770abf03a19e8bbac9c2dfb717ef384bdce"
+    },
+    "3": {
+      "/work/scale-e2e-v8/node3/postgresql.conf": "105d1b28cc9009939c5b39d5bffedda29c5fec71b7d3239be514a98d7f2a5d33",
+      "/work/scale-e2e-v8/node3/pg_hba.conf": "6f500d6097d20077ddb539025901610d27ffde0a210b7fb95bc807f32f8816a7",
+      "/work/scale-e2e-v8/node3/pg_ident.conf": "b4dfef08731a7d20a3bb724ad4cf3e1cd91ec01fbe51349c6a3acc5704072965",
+      "/work/scale-e2e-v8/node3/postgresql.auto.conf": "5b3075e9b9cc55ba588314daaad33770abf03a19e8bbac9c2dfb717ef384bdce"
+    }
+  },
+  "settings_checks": {
+    "1": {
+      "config_file": "/work/scale-e2e-v8/node1/postgresql.conf",
+      "hba_file": "/work/scale-e2e-v8/node1/pg_hba.conf",
+      "ident_file": "/work/scale-e2e-v8/node1/pg_ident.conf",
+      "external_pid_file": "",
+      "log_directory": "log",
+      "log_filename": "postgresql-%Y-%m-%d_%H%M%S.log",
+      "unix_socket_directories": "/work/scale-e2e-v8/socket",
+      "archive_mode": "off",
+      "log_destination": "stderr",
+      "ssl": "on",
+      "ssl_cert_file": "server.crt",
+      "ssl_key_file": "server.key",
+      "ssl_ca_file": "",
+      "ssl_crl_file": "",
+      "ssl_crl_dir": ""
+    },
+    "2": {
+      "config_file": "/work/scale-e2e-v8/node2/postgresql.conf",
+      "hba_file": "/work/scale-e2e-v8/node2/pg_hba.conf",
+      "ident_file": "/work/scale-e2e-v8/node2/pg_ident.conf",
+      "external_pid_file": "",
+      "log_directory": "log",
+      "log_filename": "postgresql-%Y-%m-%d_%H%M%S.log",
+      "unix_socket_directories": "/work/scale-e2e-v8/socket",
+      "archive_mode": "off",
+      "log_destination": "stderr",
+      "ssl": "on",
+      "ssl_cert_file": "server.crt",
+      "ssl_key_file": "server.key",
+      "ssl_ca_file": "",
+      "ssl_crl_file": "",
+      "ssl_crl_dir": ""
+    },
+    "3": {
+      "config_file": "/work/scale-e2e-v8/node3/postgresql.conf",
+      "hba_file": "/work/scale-e2e-v8/node3/pg_hba.conf",
+      "ident_file": "/work/scale-e2e-v8/node3/pg_ident.conf",
+      "external_pid_file": "",
+      "log_directory": "log",
+      "log_filename": "postgresql-%Y-%m-%d_%H%M%S.log",
+      "unix_socket_directories": "/work/scale-e2e-v8/socket",
+      "archive_mode": "off",
+      "log_destination": "stderr",
+      "ssl": "on",
+      "ssl_cert_file": "server.crt",
+      "ssl_key_file": "server.key",
+      "ssl_ca_file": "",
+      "ssl_crl_file": "",
+      "ssl_crl_dir": ""
+    }
+  },
+  "error": "AssertionError((3, 'client transaction or request still in flight', [(3125463, 'pg_raft_rpc', 'active'), (3123905, 'pg_raft_rpc', 'active'), (3114018, '', 'active'), (3125475, '', 'active')]))"
+}

@@ -11,6 +11,8 @@ def extract(name,kind):
     m=re.search(r'static '+kind+r'\s+'+name+r'\([^)]*\)\s*\{.*?\n\}',source,re.S)
     assert m,name
     return m.group()
+from descriptor_fixture import include_descriptor_parser
+extract = include_descriptor_parser(extract, source)
 code=r'''
 #define _GNU_SOURCE
 #include "raft_durable_log.h"

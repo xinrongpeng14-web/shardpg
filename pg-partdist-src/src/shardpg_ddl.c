@@ -38,8 +38,10 @@
  *-------------------------------------------------------------------------
  */
 #include "postgres.h"
+#include "shard_durable_io.h"
 
 #include "access/xact.h"
+#include "access/htup_details.h"
 #include "access/table.h"
 #include "access/tableam.h"
 #include "catalog/index.h"
@@ -60,6 +62,7 @@
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
 #include "utils/snapmgr.h"
+#include "utils/syscache.h"
 #include "utils/uuid.h"
 
 #include "shardpg_ddl.h"
@@ -73,9 +76,31 @@ static bool shardpg_drop_cleanup = true;
 /* Only the validated C activation endpoint sets this scope. There is no GUC
  * or caller-provided SQL that can relax the pending-table utility guard. */
 static Oid shardpg_activation_relation = InvalidOid;
+/* Backend-local scope: only the utility hook which just created this exact
+ * relation can install its first onboarding fence. This is not a durable
+ * worker-side creation receipt or a data-group admission proof. */
+static Oid shardpg_initial_fence_relation = InvalidOid;
 #ifdef SHARDPG_FAULT_TESTING
 static int shardpg_test_activation_fault = 0;
 #endif
+
+PG_FUNCTION_INFO_V1(partdist_shardpg_fence_context_valid);
+Datum
+partdist_shardpg_fence_context_valid(PG_FUNCTION_ARGS)
+{
+	Oid relation_id = PG_GETARG_OID(0);
+	HeapTuple tuple;
+	TransactionId xmin;
+
+	if (!superuser() || relation_id != shardpg_initial_fence_relation)
+		PG_RETURN_BOOL(false);
+	tuple = SearchSysCache1(RELOID, ObjectIdGetDatum(relation_id));
+	if (!HeapTupleIsValid(tuple))
+		PG_RETURN_BOOL(false);
+	xmin = HeapTupleHeaderGetXmin(tuple->t_data);
+	ReleaseSysCache(tuple);
+	PG_RETURN_BOOL(TransactionIdIsValid(xmin) && TransactionIdIsCurrentTransactionId(xmin));
+}
 
 void
 ShardpgDdlDefineGucs(void)
@@ -761,12 +786,12 @@ shardpg_create(PlannedStmt *pstmt, const char *queryString,
 	/* ---- 事务 1：建表 + 分布 ---- */
 	/*
 	 * A new SHARD KEY table has no user rows or managed shard yet. Citus
-	 * creates its schema and empty placements in this first transaction.
-	 * The VACU first-shard handoff would reject those remote DDL branches
-	 * because none can name a managed shard. Keep this exception inside the
-	 * validated top-level CREATE path and only for this empty setup
-	 * transaction. SET LOCAL expires at commit_and_restart() below, before
-	 * Raft onboarding or any business transaction can begin.
+	 * currently creates its schema and empty physical placements together.
+	 * This is not the narrowly authorised pure-node-metadata exception:
+	 * keep VACU enabled even for this transaction. The protocol capability
+	 * remains closed until physical staging, group admission and Citus
+	 * publication can be completed without a circular dependency or a
+	 * native distributed commit.
 	 */
 	if (!shardpg_first_shard_coordinator || PartWALTouchedCount() != 0 ||
 		OidIsValid(RangeVarGetRelid(orig->relation, NoLock, true)))
@@ -774,11 +799,22 @@ shardpg_create(PlannedStmt *pstmt, const char *queryString,
 				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
 				 errmsg("SHARD KEY schema setup requires a new empty table and VACU transaction mode"),
 				 errhint("Use a standalone CREATE TABLE ... SHARD KEY statement with first-shard coordination enabled.")));
+	if (strcmp(GetConfigOption("fsync", false, false), "on") != 0 ||
+		strcmp(GetConfigOption("full_page_writes", false, false), "on") != 0)
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("SHARD KEY creation receipt requires fsync and full_page_writes"),
+				 errhint("Enable both settings before retrying the unchanged creation request.")));
+	if (set_config_option("synchronous_commit", "on",
+						  PGC_SUSET, PGC_S_SESSION, GUC_ACTION_LOCAL,
+						  true, ERROR, false) <= 0)
+		elog(ERROR, "could not require durable PostgreSQL commit for SHARD KEY creation receipt");
 	extract_shard_opts(orig, &dummy, &rest);
 	stmt = copyObject(orig);
 	stmt->options = rest;
 	p2 = copyObject(pstmt);
 	p2->utilityStmt = (Node *) stmt;
+	ShardDurablePinTransaction();
 	run_chain(p2, queryString, false, context, params, queryEnv, dest, qc);
 	CommandCounterIncrement();
 
@@ -797,12 +833,16 @@ shardpg_create(PlannedStmt *pstmt, const char *queryString,
 	initStringInfo(&sql);
 	appendStringInfo(&sql,
 					 "SELECT partdist.shardpg_install_onboarding_fence(%u::oid)", relid);
-	(void) spi_value(sql.data, caller);
-	if (set_config_option("shardpg.first_shard_coordinator", "off",
-						  PGC_SUSET, PGC_S_SESSION, GUC_ACTION_LOCAL,
-						  true, ERROR, false) <= 0)
-		elog(ERROR, "could not scope native Citus commit to empty SHARD KEY schema setup");
-
+	shardpg_initial_fence_relation = relid;
+	PG_TRY();
+	{
+		(void) spi_value(sql.data, caller);
+	}
+	PG_FINALLY();
+	{
+		shardpg_initial_fence_relation = InvalidOid;
+	}
+	PG_END_TRY();
 	SPI_connect();
 	SPI_execute("SELECT pg_catalog.set_config('citus.shard_replication_factor', '1', true)", false, 0);
 	initStringInfo(&sql);
@@ -823,7 +863,7 @@ shardpg_create(PlannedStmt *pstmt, const char *queryString,
 		ereport(ERROR,
 				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
 				 errmsg("SHARD KEY schema setup produced business rows or ParWAL work"),
-				 errhint("The Citus-native setup exception is only for an empty table's schema and placements.")));
+				 errhint("Schema setup must not include business rows or ParWAL work.")));
 
 	initStringInfo(&sql);
 	appendStringInfo(&sql,
@@ -840,7 +880,16 @@ shardpg_create(PlannedStmt *pstmt, const char *queryString,
 	appendStringInfo(&sql,
 					 "SELECT partdist.shardpg_onboarding_begin(%s::pg_catalog.regclass,%d)::text",
 					 quote_literal_cstr(relname), o.replicas);
-	operation_id = spi_value(sql.data, caller);
+	shardpg_initial_fence_relation = relid;
+	PG_TRY();
+	{
+		operation_id = spi_value(sql.data, caller);
+	}
+	PG_FINALLY();
+	{
+		shardpg_initial_fence_relation = InvalidOid;
+	}
+	PG_END_TRY();
 	if (operation_id == NULL)
 		ereport(ERROR,
 				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
@@ -850,31 +899,21 @@ shardpg_create(PlannedStmt *pstmt, const char *queryString,
 	if (!shardpg_first_shard_coordinator)
 		elog(ERROR, "VACU first-shard coordination was not restored after SHARD KEY setup");
 
-	/* ---- 事务 2：以已提交的同一操作号续做非投票放置准备 ---- */
-	initStringInfo(&sql);
-	appendStringInfo(&sql,
-					 "SELECT partdist.shardpg_onboarding_resume(%s::pg_catalog.regclass)::text",
-					 quote_literal_cstr(relname));
-	v = spi_value(sql.data, caller);
-
 	/*
-	 * Onboarding may already have committed a control allocation, a Raft
-	 * configuration, or a remote physical baseline.  A local DROP cannot
-	 * atomically undo those facts and can make the original group ID look
-	 * reusable while an old replica is still alive.  Preserve the empty
-	 * Citus placement and its history for an exact, proof-bearing retry.
+	 * Do not send autonomous admission RPCs from this CREATE transaction.
+	 * Only the fixed standalone management entry is allowed to advance
+	 * remote effects after the operation UUID has committed. This path is
+	 * still behind the closed capability gate until the initial Citus
+	 * physical-publication protocol supports VACU and CREATE semantics.
 	 */
-	commit_and_restart(caller);
 	{
-		char	   *why = v ? v : "unknown";
-
 		ereport(ERROR,
 				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
 				 errmsg("SHARD KEY table %s is awaiting replica onboarding (operation %s)",
 						 relname, operation_id),
-				 errdetail("The empty Citus placements, write fence, allocation request IDs and any durable remote results are retained. Current step: %s", why),
-				 errhint("Inspect partdist.shardpg_onboarding_status(%s::regclass) and retry partdist.shardpg_onboarding_resume with the same table; do not DROP, recreate or route business writes.",
-						 relname)));
+				 errdetail("The empty Citus placements, write fence and allocation request IDs are retained. No initial-voter admission RPC was sent from this CREATE statement."),
+				 errhint("From the coordinator, run SELECT * FROM shardpg.resume_table_onboarding(%s) outside a transaction block, using the same operation ID; do not DROP, recreate or route business writes.",
+						 quote_literal_cstr(operation_id))));
 	}
 }
 

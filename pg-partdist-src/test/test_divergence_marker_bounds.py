@@ -30,9 +30,11 @@ typedef unsigned Oid;
 static const char *path;
 static int notified;
 static void shard_diverged_path(char *p,size_t n,Oid oid){assert(oid==42);snprintf(p,n,"%s",path);}
-static int OpenTransientFile(const char *p,int flags){return open(p,flags,0600);}
-static int CloseTransientFile(int fd){return close(fd);}
-static int pg_fsync(int fd){return fsync(fd);}
+/* This test covers only the bounded formatter; real durability is exercised separately. */
+static void shard_marker_write(const char *p,const char *buf,size_t n){
+ int fd=open(p,O_CREAT|O_WRONLY|O_TRUNC,0600);assert(fd>=0);
+ assert(write(fd,buf,n)==(ssize_t)n);assert(close(fd)==0);
+}
 static long GetCurrentTimestamp(void){return 0;}
 static const char *timestamptz_to_str(long x){(void)x;return "2026-11-05 00:00:00+00";}
 static void PartWALNoteDivergedPending(void){notified++;}

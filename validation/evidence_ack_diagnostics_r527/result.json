@@ -1,0 +1,27 @@
+{
+  "scope": "Compile the current Raft RPC diagnostics in a private disposable directory.\n\nThis compiles only raft_consensus.c against the private legacy-compatible test\nheaders. It does not link, install, start, stop, or modify any database node.\n",
+  "started": 1794244960.3328757,
+  "source_sha256": "c5b034a0d9c2d49d22ab520141c46b09a0768796f4a200d9c2a1bd21c8b46564",
+  "passed": true,
+  "command": [
+    "gcc",
+    "-O0",
+    "-g0",
+    "-fPIC",
+    "-fvisibility=hidden",
+    "-D_GNU_SOURCE",
+    "-DSHARDPG_FAULT_TESTING",
+    "-Werror=vla",
+    "-I/source/pg-raft-src/include",
+    "-I/work/pg-install-r506-legacy/include",
+    "-I/work/pg-install-r506-legacy/include/postgresql/server",
+    "-I/work/pg-install-r506-legacy/include/postgresql/internal",
+    "-c",
+    "/source/pg-raft-src/src/raft_consensus.c",
+    "-o",
+    "/work/scale-e2e-v8/evidence/compile-ack-diagnostic-r527/raft_consensus.o"
+  ],
+  "returncode": 0,
+  "object_sha256": "e79cbd2e7d3b3419e989fc1f6c56802fcd61108456fd575a6ffefc962267de8e",
+  "finished": 1794245071.0098372
+}

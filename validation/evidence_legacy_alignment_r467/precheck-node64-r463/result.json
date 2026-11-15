@@ -1,0 +1,32 @@
+{
+  "scope": "Run the product add-node precheck only; no admission request is sent.",
+  "command": [
+    "python3",
+    "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+    "--coordinator-host",
+    "127.0.0.1",
+    "--coordinator-port",
+    "18732",
+    "--user",
+    "postgres",
+    "--psql",
+    "/work/pg-install-r458-legacy/bin/psql",
+    "--timeout",
+    "600",
+    "--connect-timeout",
+    "30",
+    "add-node",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "18764",
+    "--node-name",
+    "edge64-legacy",
+    "--check"
+  ],
+  "known_sql_difference": "r461 recorded and not yet resolved",
+  "started": 1794229215.0355976,
+  "returncode": 0,
+  "passed": true,
+  "elapsed_seconds": 103.78972315788269
+}

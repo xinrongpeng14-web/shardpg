@@ -1,6 +1,12 @@
 MODULE_big = pg_partdist
 OBJS = \
 	src/pg_partdist.o \
+	src/shard_worker_create.o \
+	src/shard_storage_guard.o \
+	src/shard_recovery_fence.o \
+	src/shard_writer_lease.o \
+	src/shard_durable_io.o \
+	src/shard_managed_database.o \
 	src/metadata_cache.o \
 	src/router/write_router.o \
 	src/wal/global_mvcc.o \
@@ -20,6 +26,7 @@ OBJS = \
 	src/replay/replay_worker.o \
 	src/dtx/dtx_participant.o \
 	src/dtx/dtx_coordinator.o \
+	src/dtx/dtx_driver_wire.o \
 	src/dtx/shard_twophase.o \
 	src/dtx_pending.o \
 	src/shard_guard.o \
@@ -38,6 +45,7 @@ DATA = sql/node_address_inventory.sql sql/pg_partdist--1.0.sql sql/original_repl
 DATA += sql/node_retirement.sql sql/node_removal.sql sql/replica_log_image.sql
 DATA += sql/handover_reconciliation.sql
 DATA += sql/first_shard_coordinator.sql sql/dtx_outcomes.sql
+DATA += sql/dtx_driver_wire.sql
 DATA += sql/dtx_scoped_poll.sql sql/repair_branch_terminal.sql
 DATA += sql/onboarding_prepare.sql
 DATA += sql/node_metadata_sync.sql sql/replica_route.sql sql/onboarding_readiness.sql
@@ -46,7 +54,7 @@ DATA += sql/replica_recovery.sql
 DATA += sql/replay_recovery_catalog.sql
 DATA += sql/replica_move_prepare.sql sql/replica_move_switch.sql
 DATA += sql/replica_move_cleanup.sql
-DATA += sql/parwal_batch_verification.sql
+DATA += sql/parwal_batch_verification.sql sql/parwal_foreign_verification.sql
 DATA += sql/table_activation.sql sql/node_admission.sql
 DATA += sql/replica_schema.sql
 DATA += sql/scale_operation_status.sql

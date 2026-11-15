@@ -1,0 +1,64 @@
+{
+  "scope": "Preserve the matching old-build private runtime, new node preparation and SQL definition comparisons.",
+  "directories": [
+    "prepare-node64-r459",
+    "isolated-runtime-r458",
+    "diff-newnode-sql-r461",
+    "compare-newnode-sql-r460"
+  ],
+  "redacted": [],
+  "files": {
+    "compare-newnode-sql-r460/result.json": {
+      "bytes": 318024,
+      "sha256": "dd29b3e41682480c6d7d529f03d5dbc9ea97d858f5631ddf4066dcab747a6d00"
+    },
+    "diff-newnode-sql-r461/drop_local_replicas-node64.sql": {
+      "bytes": 3689,
+      "sha256": "b41a935b532c3463453b9b0015a7a27bfacdc51b9b56eb7042881c6a04aa0abc"
+    },
+    "diff-newnode-sql-r461/drop_local_replicas-voter.sql": {
+      "bytes": 468,
+      "sha256": "82baa20ee8f1710a4bc028e8c9e7849ba3576094fcae08e20ac909a49e233e0c"
+    },
+    "diff-newnode-sql-r461/drop_local_replicas.diff": {
+      "bytes": 3678,
+      "sha256": "e9ed0b7f2e55c36ac4da5ba471c5be3aa5cee385c59a4973dc57f540a707a19e"
+    },
+    "diff-newnode-sql-r461/prepared_branch_decision-node64.sql": {
+      "bytes": 4041,
+      "sha256": "2d1e1e1e48ffb8bc0c4d50619dc2d8886fb622e360ded0c88af0f536a443d75e"
+    },
+    "diff-newnode-sql-r461/prepared_branch_decision-voter.sql": {
+      "bytes": 4371,
+      "sha256": "a646184e0b1d9f3de2817b76f54b1b0931b4587ff0ea96580c0779cd95a0a14a"
+    },
+    "diff-newnode-sql-r461/prepared_branch_decision.diff": {
+      "bytes": 2631,
+      "sha256": "013679a4f41ff8a5a39a3007c867d9c17dec913743c393d8b4707a6665e5e0d9"
+    },
+    "diff-newnode-sql-r461/result.json": {
+      "bytes": 495,
+      "sha256": "6c67e3422bff5292b1e580af96aa0976ac739ce1d65a9e11c88d54bc806bdd57"
+    },
+    "isolated-runtime-r458/copy.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "isolated-runtime-r458/result.json": {
+      "bytes": 964,
+      "sha256": "b351113a1bc7a43a732eb09b74ffba8ac709f1ec07e04f7ac2beb69c3697d8e9"
+    },
+    "prepare-node64-r459/first.log": {
+      "bytes": 956,
+      "sha256": "a54f297415f36d6b669b68d9aa32766fd528fc7ef04dd94d0cbbb29805d599cc"
+    },
+    "prepare-node64-r459/repeat.log": {
+      "bytes": 167,
+      "sha256": "7648535a22d0a8358f1a9ed8c7cf0225f56499e4ec5337ad2f037868ba060309"
+    },
+    "prepare-node64-r459/result.json": {
+      "bytes": 2270,
+      "sha256": "49f1367174f023cdb9966206640f553d9ae83cb7a9384f14b1fd170f67c90294"
+    }
+  }
+}

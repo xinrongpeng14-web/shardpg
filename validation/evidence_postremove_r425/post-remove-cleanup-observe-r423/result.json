@@ -1,0 +1,47 @@
+{
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT gid,transaction::text,prepared FROM pg_prepared_xacts ORDER BY gid",
+      "at": 1794224529.5822568,
+      "rows": [],
+      "seconds": 0.030330181121826172
+    },
+    {
+      "node": 3,
+      "sql": "SELECT dtxid,coord_gsid,phase FROM partdist.dtx_coord_tx ORDER BY dtxid",
+      "at": 1794224529.6130338,
+      "rows": [],
+      "seconds": 0.011519670486450195
+    },
+    {
+      "node": 3,
+      "sql": "SELECT dtxid,gid,gsids,vote FROM partdist.dtx_coord_branch ORDER BY dtxid,gid",
+      "at": 1794224529.624988,
+      "rows": [],
+      "seconds": 0.006585836410522461
+    },
+    {
+      "node": 47,
+      "sql": "SELECT gid,transaction::text,prepared FROM pg_prepared_xacts ORDER BY gid",
+      "at": 1794224529.7585752,
+      "rows": [],
+      "seconds": 0.027378559112548828
+    },
+    {
+      "node": 47,
+      "sql": "SELECT dtxid,coord_gsid,phase FROM partdist.dtx_coord_tx ORDER BY dtxid",
+      "at": 1794224529.7865393,
+      "rows": [],
+      "seconds": 0.00634765625
+    },
+    {
+      "node": 47,
+      "sql": "SELECT dtxid,gid,gsids,vote FROM partdist.dtx_coord_branch ORDER BY dtxid,gid",
+      "at": 1794224529.7940986,
+      "rows": [],
+      "seconds": 0.0030677318572998047
+    }
+  ],
+  "complete": true
+}

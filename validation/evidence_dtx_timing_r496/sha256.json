@@ -1,0 +1,13 @@
+{
+  "scope": "Preserve sequential committed-bound and decision-refresh timing, including its timeout.",
+  "directories": [
+    "measure-dtx-refresh-r495"
+  ],
+  "redacted": [],
+  "files": {
+    "measure-dtx-refresh-r495/result.json": {
+      "bytes": 1996,
+      "sha256": "1db3556f60bbfe985a94c6cafda3e168af54f258deb7b2541ecec4ef44a42672"
+    }
+  }
+}

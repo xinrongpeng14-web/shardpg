@@ -1,0 +1,228 @@
+{
+  "scope": "Resume the original prepared node64 once through shardpgctl add-node after passive catch-up.\nA timeout, disconnect, or nonzero exit is not proof of nonexecution. Preserve\nthis request and investigate its deterministic operation key before retry.\nThe legacy SQL definitions were explicitly aligned by r464, outside the CLI.\n",
+  "request_started": true,
+  "request_returned": true,
+  "request_status": "nonzero_requires_status_check",
+  "commands": [
+    [
+      "python3",
+      "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+      "--coordinator-host",
+      "127.0.0.1",
+      "--coordinator-port",
+      "18732",
+      "--user",
+      "postgres",
+      "--psql",
+      "/work/pg-install-r458-legacy/bin/psql",
+      "--timeout",
+      "600",
+      "--connect-timeout",
+      "30",
+      "add-node",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "18764",
+      "--node-name",
+      "edge64-legacy"
+    ]
+  ],
+  "observations": {
+    "1": {
+      "membership_before": {
+        "role": "leader",
+        "phase": "stable",
+        "source": "durable_config_journal",
+        "group_id": 0,
+        "learners": [],
+        "generation": 1,
+        "local_node": 1,
+        "config_term": 392,
+        "leader_node": 1,
+        "local_voter": true,
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "config_index": 913,
+        "current_term": 393,
+        "last_applied": 924,
+        "last_log_index": 924,
+        "committed_voters": [
+          1,
+          2,
+          3,
+          47
+        ],
+        "effective_learners": [],
+        "committed_new_voters": [],
+        "effective_new_voters": [],
+        "effective_old_voters": [
+          1,
+          2,
+          3,
+          47
+        ],
+        "journal_commit_index": 924,
+        "target_progress_available": false,
+        "configuration_snapshot_kind": "retained_prefix_checkpoint",
+        "configuration_snapshot_term": 392,
+        "membership_change_supported": true,
+        "configuration_snapshot_index": 913
+      }
+    },
+    "2": {
+      "membership_before": {
+        "role": "follower",
+        "phase": "stable",
+        "source": "durable_config_journal",
+        "group_id": 0,
+        "learners": [],
+        "generation": 1,
+        "local_node": 2,
+        "config_term": 392,
+        "leader_node": 1,
+        "local_voter": true,
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "config_index": 913,
+        "current_term": 393,
+        "last_applied": 924,
+        "last_log_index": 924,
+        "committed_voters": [
+          1,
+          2,
+          3,
+          47
+        ],
+        "effective_learners": [],
+        "committed_new_voters": [],
+        "effective_new_voters": [],
+        "effective_old_voters": [
+          1,
+          2,
+          3,
+          47
+        ],
+        "journal_commit_index": 924,
+        "target_progress_available": false,
+        "configuration_snapshot_kind": "retained_prefix_checkpoint",
+        "configuration_snapshot_term": 392,
+        "membership_change_supported": true,
+        "configuration_snapshot_index": 913
+      }
+    },
+    "3": {
+      "membership_before": {
+        "role": "follower",
+        "phase": "stable",
+        "source": "durable_config_journal",
+        "group_id": 0,
+        "learners": [],
+        "generation": 1,
+        "local_node": 3,
+        "config_term": 392,
+        "leader_node": 1,
+        "local_voter": true,
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "config_index": 913,
+        "current_term": 393,
+        "last_applied": 924,
+        "last_log_index": 924,
+        "committed_voters": [
+          1,
+          2,
+          3,
+          47
+        ],
+        "effective_learners": [],
+        "committed_new_voters": [],
+        "effective_new_voters": [],
+        "effective_old_voters": [
+          1,
+          2,
+          3,
+          47
+        ],
+        "journal_commit_index": 924,
+        "target_progress_available": false,
+        "configuration_snapshot_kind": "retained_prefix_checkpoint",
+        "configuration_snapshot_term": 392,
+        "membership_change_supported": true,
+        "configuration_snapshot_index": 913
+      }
+    },
+    "47": {
+      "membership_before": {
+        "role": "follower",
+        "phase": "stable",
+        "source": "durable_config_journal",
+        "group_id": 0,
+        "learners": [],
+        "generation": 1,
+        "local_node": 47,
+        "config_term": 392,
+        "leader_node": 1,
+        "local_voter": true,
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "config_index": 913,
+        "current_term": 393,
+        "last_applied": 924,
+        "last_log_index": 924,
+        "committed_voters": [
+          1,
+          2,
+          3,
+          47
+        ],
+        "effective_learners": [],
+        "committed_new_voters": [],
+        "effective_new_voters": [],
+        "effective_old_voters": [
+          1,
+          2,
+          3,
+          47
+        ],
+        "journal_commit_index": 924,
+        "target_progress_available": false,
+        "configuration_snapshot_kind": "retained_prefix_checkpoint",
+        "configuration_snapshot_term": 392,
+        "membership_change_supported": true,
+        "configuration_snapshot_index": 913
+      }
+    }
+  },
+  "operation_key": "add:1dd4d518-2667-43e5-848c-a9fed74262ae:64:729dc696-79a1-41b7-817f-77edd7c7ce64",
+  "identity": {
+    "state": "staging",
+    "genesis": [
+      {
+        "node_id": 1,
+        "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+        "system_identifier": "7703647012090128673"
+      },
+      {
+        "node_id": 2,
+        "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+        "system_identifier": "7703647070037064057"
+      },
+      {
+        "node_id": 3,
+        "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+        "system_identifier": "7703647113010010516"
+      }
+    ],
+    "node_id": 64,
+    "incarnation": "729dc696-79a1-41b7-817f-77edd7c7ce64",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "system_identifier": "7706154274338850373"
+  },
+  "registration_before": [
+    [
+      0,
+      0
+    ]
+  ],
+  "returncode": 1,
+  "error": "RuntimeError('add-node returned nonzero; inspect original operation and actual control membership before retry')",
+  "traceback": "Traceback (most recent call last):\n  File \"/source/validation/resume_admit_node64_r472.py\", line 46, in <module>\n    if p.returncode!=0:raise RuntimeError('add-node returned nonzero; inspect original operation and actual control membership before retry')\nRuntimeError: add-node returned nonzero; inspect original operation and actual control membership before retry\n",
+  "finished": 1794232058.5302365
+}

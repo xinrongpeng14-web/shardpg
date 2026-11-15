@@ -1,0 +1,85 @@
+{
+  "scope": "Exercise the production status-payload validator in a private PostgreSQL.\n\nThis checks the actual SPI expression, not Raft ordering or an integrated node.\nThe only server is a newly created fixture instance with a private Unix socket.\n",
+  "started": 1794578962.0936332,
+  "steps": [
+    {
+      "label": "compile",
+      "command": [
+        "gcc",
+        "-shared",
+        "-fPIC",
+        "-O0",
+        "-g0",
+        "-I/source/pg-raft-src/include",
+        "-I/work/pg-install-r506-legacy/include",
+        "-I/work/pg-install-r506-legacy/include/postgresql/server",
+        "-I/work/pg-install-r506-legacy/include/postgresql/internal",
+        "/work/scale-e2e-v8/control-status-payload-r543/validator.c",
+        "-o",
+        "/work/scale-e2e-v8/control-status-payload-r543/validator.so"
+      ],
+      "started": 1794578962.7820375,
+      "returncode": 0,
+      "finished": 1794578969.2970612
+    },
+    {
+      "label": "initdb",
+      "command": [
+        "/work/pg-install-r506-legacy/bin/initdb",
+        "-D",
+        "/work/scale-e2e-v8/control-status-payload-r543/data",
+        "--auth-local=trust",
+        "--auth-host=reject",
+        "--no-locale",
+        "--encoding=UTF8"
+      ],
+      "started": 1794578969.297688,
+      "returncode": 0,
+      "finished": 1794579050.5808156
+    },
+    {
+      "label": "start",
+      "command": [
+        "/work/pg-install-r506-legacy/bin/pg_ctl",
+        "-D",
+        "/work/scale-e2e-v8/control-status-payload-r543/data",
+        "-l",
+        "/work/scale-e2e-v8/evidence/control-status-payload-r543/postgres.log",
+        "-o",
+        "-c listen_addresses='' -c unix_socket_directories=/work/scale-e2e-v8/control-status-payload-r543/socket -c port=18943",
+        "-w",
+        "start"
+      ],
+      "started": 1794579050.5907967,
+      "returncode": 0,
+      "finished": 1794579055.3098905
+    },
+    {
+      "label": "stop",
+      "command": [
+        "/work/pg-install-r506-legacy/bin/pg_ctl",
+        "-D",
+        "/work/scale-e2e-v8/control-status-payload-r543/data",
+        "-m",
+        "fast",
+        "-w",
+        "stop"
+      ],
+      "started": 1794579056.5785499,
+      "returncode": 0,
+      "finished": 1794579057.322968
+    }
+  ],
+  "checks": {
+    "valid_and_invalid_cases": 12,
+    "malformed_casts_rejected": 3
+  },
+  "server_started": true,
+  "server_stopped": true,
+  "source_sha256": "bf7e578d7e7ec27046f14928ac4d0e97a1df85103f69a0f96a13cda17022e087",
+  "validator_sha256": "38a9ab0b9566eced0a86d0692c992efc201660f1a115126633b45dd43ba214c5",
+  "postmaster_pid": 450756,
+  "passed": true,
+  "postmaster_pid_before_stop": 450756,
+  "finished": 1794579057.3236809
+}

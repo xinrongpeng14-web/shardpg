@@ -1,0 +1,484 @@
+{
+  "scope": "Observe the original admission's control status and bounded node logs.\nNormal Raft status routines may validate or recover durable state.\n",
+  "operation_key": "add:1dd4d518-2667-43e5-848c-a9fed74262ae:64:729dc696-79a1-41b7-817f-77edd7c7ce64",
+  "nodes": {
+    "1": {
+      "group": [
+        [
+          "follower",
+          392,
+          3,
+          923,
+          923
+        ]
+      ],
+      "membership": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 0,
+            "learners": [],
+            "generation": 1,
+            "local_node": 1,
+            "config_term": 392,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 913,
+            "current_term": 392,
+            "last_applied": 923,
+            "last_log_index": 923,
+            "committed_voters": [
+              1,
+              2,
+              3,
+              47
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              1,
+              2,
+              3,
+              47
+            ],
+            "journal_commit_index": 923,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 392,
+            "membership_change_supported": true,
+            "configuration_snapshot_index": 913
+          }
+        ]
+      ],
+      "target_identity": [
+        [
+          {
+            "port": 18764,
+            "state": "staging",
+            "node_id": 64,
+            "hostname": "127.0.0.1",
+            "last_term": 392,
+            "last_index": 923,
+            "incarnation": "729dc696-79a1-41b7-817f-77edd7c7ce64",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7706154274338850373",
+            "ledger_commit_index": 923
+          }
+        ]
+      ],
+      "local_identity": [
+        [
+          {
+            "state": "active",
+            "genesis": [
+              {
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "system_identifier": "7703647012090128673"
+              },
+              {
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "system_identifier": "7703647070037064057"
+              },
+              {
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "system_identifier": "7703647113010010516"
+              }
+            ],
+            "node_id": 1,
+            "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703647012090128673"
+          }
+        ]
+      ],
+      "log_candidates": []
+    },
+    "2": {
+      "group": [
+        [
+          "follower",
+          392,
+          3,
+          923,
+          923
+        ]
+      ],
+      "membership": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 0,
+            "learners": [],
+            "generation": 1,
+            "local_node": 2,
+            "config_term": 392,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 913,
+            "current_term": 392,
+            "last_applied": 923,
+            "last_log_index": 923,
+            "committed_voters": [
+              1,
+              2,
+              3,
+              47
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              1,
+              2,
+              3,
+              47
+            ],
+            "journal_commit_index": 923,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 392,
+            "membership_change_supported": true,
+            "configuration_snapshot_index": 913
+          }
+        ]
+      ],
+      "target_identity": [
+        [
+          {
+            "port": 18764,
+            "state": "staging",
+            "node_id": 64,
+            "hostname": "127.0.0.1",
+            "last_term": 392,
+            "last_index": 923,
+            "incarnation": "729dc696-79a1-41b7-817f-77edd7c7ce64",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7706154274338850373",
+            "ledger_commit_index": 923
+          }
+        ]
+      ],
+      "local_identity": [
+        [
+          {
+            "state": "active",
+            "genesis": [
+              {
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "system_identifier": "7703647012090128673"
+              },
+              {
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "system_identifier": "7703647070037064057"
+              },
+              {
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "system_identifier": "7703647113010010516"
+              }
+            ],
+            "node_id": 2,
+            "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703647070037064057"
+          }
+        ]
+      ],
+      "log_candidates": []
+    },
+    "3": {
+      "group": [
+        [
+          "leader",
+          392,
+          3,
+          923,
+          923
+        ]
+      ],
+      "membership": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 0,
+            "learners": [],
+            "generation": 1,
+            "local_node": 3,
+            "config_term": 392,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 913,
+            "current_term": 392,
+            "last_applied": 923,
+            "last_log_index": 923,
+            "committed_voters": [
+              1,
+              2,
+              3,
+              47
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              1,
+              2,
+              3,
+              47
+            ],
+            "journal_commit_index": 923,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 392,
+            "membership_change_supported": true,
+            "configuration_snapshot_index": 913
+          }
+        ]
+      ],
+      "target_identity": [
+        [
+          {
+            "port": 18764,
+            "state": "staging",
+            "node_id": 64,
+            "hostname": "127.0.0.1",
+            "last_term": 392,
+            "last_index": 923,
+            "incarnation": "729dc696-79a1-41b7-817f-77edd7c7ce64",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7706154274338850373",
+            "ledger_commit_index": 923
+          }
+        ]
+      ],
+      "local_identity": [
+        [
+          {
+            "state": "active",
+            "genesis": [
+              {
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "system_identifier": "7703647012090128673"
+              },
+              {
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "system_identifier": "7703647070037064057"
+              },
+              {
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "system_identifier": "7703647113010010516"
+              }
+            ],
+            "node_id": 3,
+            "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703647113010010516"
+          }
+        ]
+      ],
+      "log_candidates": []
+    },
+    "47": {
+      "group": [
+        [
+          "follower",
+          392,
+          3,
+          923,
+          923
+        ]
+      ],
+      "membership": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 0,
+            "learners": [],
+            "generation": 1,
+            "local_node": 47,
+            "config_term": 392,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 913,
+            "current_term": 392,
+            "last_applied": 923,
+            "last_log_index": 923,
+            "committed_voters": [
+              1,
+              2,
+              3,
+              47
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              1,
+              2,
+              3,
+              47
+            ],
+            "journal_commit_index": 923,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 392,
+            "membership_change_supported": true,
+            "configuration_snapshot_index": 913
+          }
+        ]
+      ],
+      "target_identity": [
+        [
+          {
+            "port": 18764,
+            "state": "staging",
+            "node_id": 64,
+            "hostname": "127.0.0.1",
+            "last_term": 392,
+            "last_index": 923,
+            "incarnation": "729dc696-79a1-41b7-817f-77edd7c7ce64",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7706154274338850373",
+            "ledger_commit_index": 923
+          }
+        ]
+      ],
+      "local_identity": [
+        [
+          {
+            "state": "active",
+            "genesis": [
+              {
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "system_identifier": "7703647012090128673"
+              },
+              {
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "system_identifier": "7703647070037064057"
+              },
+              {
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "system_identifier": "7703647113010010516"
+              }
+            ],
+            "node_id": 47,
+            "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703653417874925446"
+          }
+        ]
+      ],
+      "log_candidates": []
+    },
+    "64": {
+      "group": [
+        [
+          "follower",
+          392,
+          3,
+          123,
+          122
+        ]
+      ],
+      "membership": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 0,
+            "learners": [],
+            "generation": 1,
+            "local_node": 64,
+            "config_term": 121,
+            "leader_node": 3,
+            "local_voter": false,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 124,
+            "current_term": 392,
+            "last_applied": 123,
+            "last_log_index": 124,
+            "committed_voters": [
+              1,
+              2,
+              3
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              1,
+              2,
+              3
+            ],
+            "journal_commit_index": 124,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 121,
+            "membership_change_supported": true,
+            "configuration_snapshot_index": 124
+          }
+        ]
+      ],
+      "target_identity": [
+        [
+          null
+        ]
+      ],
+      "local_identity": [
+        [
+          {
+            "state": "not_admitted",
+            "genesis": [
+              {
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "system_identifier": "7703647012090128673"
+              },
+              {
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "system_identifier": "7703647070037064057"
+              },
+              {
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "system_identifier": "7703647113010010516"
+              }
+            ],
+            "node_id": 64,
+            "incarnation": "729dc696-79a1-41b7-817f-77edd7c7ce64",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7706154274338850373"
+          }
+        ]
+      ],
+      "log_candidates": []
+    }
+  },
+  "complete": true
+}

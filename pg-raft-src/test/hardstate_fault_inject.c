@@ -12,7 +12,7 @@
  *   SHARDPG_FAULT_TARGET=/absolute/test/PGDATA/pg_raft_hardstate[.GROUP]
  *   SHARDPG_FAULT_TRIGGER=/absolute/test/fault.trigger
  *   SHARDPG_FAULT_HIT=/absolute/test/fault.hit
- *   SHARDPG_FAULT_MODE=open_write|open_read|write|short_write|fsync|dirty_fsync|dir_fsync|dir_fsync_existing|rename|close|read|hold_rename
+ *   SHARDPG_FAULT_MODE=open_write|open_read|write|short_write|pwrite|fsync|dirty_fsync|dir_fsync|dir_fsync_existing|rename|close|read|hold_rename
  *   SHARDPG_FAULT_RELEASE=/absolute/test/fault.release  (hold_rename only)
  *   SHARDPG_FAULT_PID_FILE=/absolute/test/request.pid  (optional PID filter)
  *
@@ -376,6 +376,12 @@ read(int fd, void *buf, size_t count)
 ssize_t
 pwrite(int fd, const void *buf, size_t count, off_t offset)
 {
+    if (target_fd(fd) && fault_enabled("pwrite"))
+    {
+        record_hit("pwrite");
+        errno = ENOSPC;
+        return -1;
+    }
     if (target_fd(fd) && fault_enabled("dirty_fsync"))
         dirty_target_fd = fd;
     return syscall(SYS_pwrite64, fd, buf, count, offset);
@@ -384,6 +390,12 @@ pwrite(int fd, const void *buf, size_t count, off_t offset)
 ssize_t
 pwrite64(int fd, const void *buf, size_t count, off64_t offset)
 {
+    if (target_fd(fd) && fault_enabled("pwrite"))
+    {
+        record_hit("pwrite");
+        errno = ENOSPC;
+        return -1;
+    }
     if (target_fd(fd) && fault_enabled("dirty_fsync"))
         dirty_target_fd = fd;
     return syscall(SYS_pwrite64, fd, buf, count, offset);

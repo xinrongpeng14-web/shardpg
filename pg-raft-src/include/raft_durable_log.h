@@ -25,6 +25,7 @@
 #include <stdint.h>
 
 typedef struct RaftDurableLog RaftDurableLog;
+typedef struct RdlInitReservation RdlInitReservation;
 
 /* Immutable local admission context for a data journal. Caller must validate
  * its physical baseline/allocation/identity before installing it in a pristine
@@ -54,6 +55,69 @@ int rdl_get_ingress(RaftDurableLog *log, uint64_t plsn, uint64_t *origin_term,
 int rdl_first_ingress(RaftDurableLog *log, uint64_t *plsn);
 int rdl_ingress_count(RaftDurableLog *log, size_t *count);
 int rdl_resolve_ingress(RaftDurableLog *log, uint64_t plsn, uint64_t origin_term);
+/* A follower append carries the complete descriptor and physical PLSN in one
+ * independently synced event. Recovery exposes both the Raft entry and an
+ * FGI1 ingress, or neither; it must reconcile the exact RDL entry and ParWAL
+ * before resolving it. Identity is the validated v4 journal header. */
+int rdl_append_follower_ingress(RaftDurableLog *log, uint64_t index,
+                                uint64_t term, uint64_t plsn,
+                                const void *descriptor, size_t descriptor_len);
+int rdl_get_follower_ingress(RaftDurableLog *log, uint64_t plsn,
+                             uint64_t *index, uint64_t *term,
+                             const void **descriptor, size_t *descriptor_len);
+/* Caller holds the group transition lock and has independently verified and
+ * synced the exact physical record and any needed foreign fence. This storage
+ * check alone is not a physical-durability proof. ENOENT means there is no
+ * pending intent (never staged or already resolved); after a lost reply the
+ * caller must revalidate exact RDL and physical state rather than assume. */
+int rdl_resolve_follower_ingress(RaftDurableLog *log, uint64_t plsn,
+                                 uint64_t index, uint64_t term,
+                                 const void *descriptor, size_t descriptor_len);
+
+/* This is a copy of an independently validated, durable PENDING physical
+ * conflict stage, not authorization derived from an RPC. The caller holds
+ * the group transition, verifies the physical prefix and that its tail was
+ * durably trimmed, and prevents another stage replacing that proof until all
+ * affected FGI records are reconciled. RDL verifies the identity/boundaries
+ * below and persists the entire tuple with its abandon event. */
+typedef struct RdlFollowerConflictProof
+{
+    unsigned char cluster_uuid[16];
+    uint64_t group;
+    uint64_t generation;
+    uint64_t local_incarnation;
+    uint64_t system_identifier;
+    uint32_t node_id;
+    uint32_t partition_oid;
+    uint64_t conflict_index;
+    uint64_t keep_plsn;
+    uint64_t old_term;
+    uint64_t replacement_term;
+    uint64_t entry_index;
+    uint64_t entry_term;
+    uint32_t stage; /* exactly 1: independently verified PENDING */
+} RdlFollowerConflictProof;
+
+/* Only after the external PENDING stage is proven durable and fully trimmed.
+ * This does not itself open or validate the PartWAL conflict file. */
+int rdl_abandon_follower_ingress(RaftDurableLog *log, uint64_t plsn,
+                                 const void *descriptor, size_t descriptor_len,
+                                 const RdlFollowerConflictProof *proof);
+/* A durable abandon leaves an explicit unresolved conflict fence. While it
+ * exists, checkpoint/snapshot and commits at the conflict boundary fail.
+ * ENOENT means no pending conflict; no return value proves physical state. */
+int rdl_first_follower_conflict(RaftDurableLog *log, uint64_t *plsn,
+                                 RdlFollowerConflictProof *proof);
+/* Caller must revalidate the matching durable RESOLVED/COMMIT_NEW PartWAL
+ * intent, every replacement RDL/physical byte, and final checkpoint under
+ * the same transition lock. Storage only verifies its own identities and
+ * the replacement index/term or an exact empty cut at keep; final_plsn is
+ * persisted as audit evidence. No pending record returns ENOENT: retry must
+ * independently revalidate the resolved physical/RDL state. */
+int rdl_complete_follower_conflict(RaftDurableLog *log, uint64_t plsn,
+                                    const RdlFollowerConflictProof *proof,
+                                    uint64_t final_plsn);
+
 typedef struct RdlIdentity
 {
     unsigned char cluster_uuid[16];
@@ -65,6 +129,21 @@ typedef struct RdlIdentity
     uint32_t node_id;
     uint64_t local_incarnation;
 } RdlIdentity;
+
+/* Reserve both the permanent identity-bound manifest and the empty/short
+ * data inode with exclusive OS locks. No RDL header or event is written.
+ * The caller must have independent, durable first-initialization authority;
+ * resume_short is allowed only for an exact, separately verified STAGING
+ * request, and never for a control group. A reservation is durable evidence,
+ * not proof that any existing historical state is pristine. A failure may
+ * leave either file and must never be cleaned automatically. `lock_busy` is
+ * set only for a real nonblocking lock conflict. */
+RdlInitReservation *rdl_reserve_initial(const char *path, const RdlIdentity *identity,
+                                        int resume_short, int *lock_busy);
+/* On success consumes reservation and returns an ordinary journal handle;
+ * on failure leaves reservation owned by caller, poisoned, for release only. */
+RaftDurableLog *rdl_finish_initial(RdlInitReservation *reservation);
+void rdl_release_initial(RdlInitReservation *reservation);
 
 /* A caller must separately establish a genuinely new group before create;
  * A persistent manifest survives a failed or completed create. EEXIST is
@@ -112,6 +191,22 @@ int rdl_append(RaftDurableLog *log, uint64_t index, uint64_t term,
 int rdl_commit(RaftDurableLog *log, uint64_t index);
 int rdl_truncate(RaftDurableLog *log, uint64_t last_index);
 
+/* Persisted protocol capability. It is monotonic and bound to the journal
+ * identity: v4 data voters or v3 control group, respectively. Older readers
+ * reject the capability event. This API does not negotiate with peers or
+ * grant voting. */
+#define RDL_CAP_CLEANUP_FENCE UINT64_C(1)
+/* Control-group capability only; it is not proof of a quorum upgrade. */
+#define RDL_CAP_CONTROL_ANCHOR UINT64_C(2)
+/* Separate control capability for authenticated managed-database binding. */
+#define RDL_CAP_CONTROL_DB_BIND UINT64_C(4)
+/* Data-group wire-format gate for durable driver participant/seal records. */
+#define RDL_CAP_DTX_DRIVER UINT64_C(8)
+/* Control-group protocol marker for authenticated node identities. */
+#define RDL_CAP_CONTROL_AUTH UINT64_C(16)
+int rdl_enable_capabilities(RaftDurableLog *log, uint64_t required);
+int rdl_get_capabilities(RaftDurableLog *log, uint64_t *out);
+
 /* Atomically replace the event stream with an equivalent compact image:
  * retained snapshot bytes, every retained suffix entry (including ParWAL
  * bytes), committed cursor, and a checkpoint marker. The new file is synced
@@ -132,7 +227,14 @@ int rdl_checkpoint(RaftDurableLog *log);
 /* A completed snapshot can advance the retained base. keep_tail requires an
  * existing entry at (index,term), or the current base. A replacement snapshot
  * discards an incompatible uncommitted suffix. The snapshot event and payload
- * are fsynced before the in-memory base changes. Index zero is invalid. */
+ * are fsynced before the in-memory base changes. Index zero is invalid.
+ * At the existing base, different payload bytes fail with EEXIST. An exact
+ * retry preserves the suffix when keep_tail is set; keep_tail=0 may still
+ * explicitly discard an uncommitted suffix. A matching retry that does not
+ * discard a suffix returns without appending another event. Exact retries
+ * preserve a later configuration checkpoint even when discarding a suffix;
+ * the latter is persisted as a truncation. Older streams remain readable
+ * under their original replay rules. */
 int rdl_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
                  const void *payload, size_t payload_len, int keep_tail);
 int rdl_get_snapshot(RaftDurableLog *log, uint64_t *index, uint64_t *term,
@@ -144,7 +246,8 @@ int rdl_get_snapshot(RaftDurableLog *log, uint64_t *index, uint64_t *term,
  * The caller must encode the committed configuration, prove its provenance
  * against the retained prefix on recovery, and retain identity/request history.
  * Repeating identical bytes at the same boundary is idempotent; a conflicting
- * value or regression is rejected. A full state snapshot clears this cache.
+ * value or regression is rejected. Installing a new full state snapshot clears
+ * this cache; an exact retry of the current snapshot preserves it.
  * Old readers reject the new event type rather than ignoring configuration.
  * Getter returns zero boundary/length when absent. Returned bytes are borrowed.
  */

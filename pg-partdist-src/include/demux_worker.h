@@ -60,6 +60,9 @@ typedef struct DemuxSharedState
 
     bool        worker_active;          /* true while the BGW is running */
     bool        recovery_complete;      /* set to true once crash recovery BGW has finished */
+    /* Node-wide admission: only an independently verified all-phase atomic
+     * recovery publisher may ever set this; demux completion alone cannot. */
+    bool        node_recovery_ready;
     Latch      *demux_latch;            /* set at startup; backends call SetLatch to wake demux */
 
     /*

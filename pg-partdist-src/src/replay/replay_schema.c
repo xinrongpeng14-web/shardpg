@@ -28,8 +28,10 @@
 #include "port/pg_crc32c.h"
 #include "storage/bufmgr.h"
 #include "storage/fd.h"
+#include "storage/lmgr.h"
 #include "utils/builtins.h"
 #include "utils/datum.h"
+#include "utils/fmgrprotos.h"
 #include "utils/guc.h"
 #include "utils/jsonb.h"
 #include "utils/rel.h"
@@ -47,6 +49,8 @@
 #include "shard_replay.h"
 #include "shard_clog.h"
 #include "partwal_sync.h"
+#include "shard_storage_guard.h"
+#include "shard_durable_io.h"
 
 #define REPLAY_SCHEMA_MAGIC 0x52534331U
 #define REPLAY_SCHEMA_VERSION 1U
@@ -159,7 +163,7 @@ retired_storage_write(Oid relation, Oid filenode, int64 group, const pg_uuid_t *
     snprintf(tmp,sizeof(tmp),"%s.tmp",path);
     fd=OpenTransientFile(tmp,O_WRONLY|O_CREAT|O_TRUNC|PG_BINARY);
     if(fd<0)ereport(ERROR,(errcode_for_file_access(),errmsg("cannot create retired storage marker: %m")));
-    if(write(fd,&marker,sizeof(marker))!=sizeof(marker) || pg_fsync(fd)!=0)
+    if(write(fd,&marker,sizeof(marker))!=sizeof(marker) || ShardDurableSyncFd(fd)!=0)
     {
         int saved=errno;CloseTransientFile(fd);errno=saved;
         ereport(ERROR,(errcode_for_file_access(),errmsg("cannot persist retired storage marker: %m")));
@@ -167,6 +171,12 @@ retired_storage_write(Oid relation, Oid filenode, int64 group, const pg_uuid_t *
     if(CloseTransientFile(fd)!=0)
         ereport(ERROR,(errcode_for_file_access(),errmsg("cannot close retired storage marker: %m")));
     durable_rename(tmp,path,ERROR);
+    {
+        char dir[MAXPGPATH];
+        snprintf(dir,sizeof(dir),"%s/%s/%u",DataDir,PARTITION_WAL_DIR,relation);
+        if (ShardDurableSyncDirectory(dir)!=0)
+            ereport(ERROR,(errcode_for_file_access(),errmsg("cannot sync retired storage directory: %m")));
+    }
 }
 
 typedef struct ReplayAttribute
@@ -330,7 +340,7 @@ schema_sync(Oid relation)
     {
         fd=OpenTransientFile(paths[i],O_RDONLY|PG_BINARY);
         if (fd<0) ereport(ERROR,(errcode_for_file_access(),errmsg("cannot open replay schema persistence path: %m")));
-        if (pg_fsync(fd)!=0)
+        if (ShardDurableSyncFd(fd)!=0)
         {
             int save_errno=errno; CloseTransientFile(fd); errno=save_errno;
             ereport(ERROR,(errcode_for_file_access(),errmsg("cannot synchronize replay schema persistence path: %m")));
@@ -340,8 +350,8 @@ schema_sync(Oid relation)
     }
 }
 
-bool
-PartDistReplaySchemaPresent(Oid shard)
+static bool
+replay_schema_present_unlocked(Oid shard)
 {
     ReplaySchema schema;
     if (!schema_read(shard,&schema)) return false;
@@ -349,6 +359,21 @@ PartDistReplaySchemaPresent(Oid shard)
      * have failed. This is immutable local recovery metadata, never a vote. */
     schema_sync(shard);
     return true;
+}
+
+bool
+PartDistReplaySchemaPresent(Oid shard)
+{
+    volatile bool released = false;
+    volatile bool present = false;
+    if (!ShardStorageTryWriteLock(shard))
+        ereport(ERROR,(errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                       errmsg("replay schema storage is reserved by an in-flight creation")));
+    PG_TRY(); { present = replay_schema_present_unlocked(shard); }
+    PG_FINALLY(); { released = ShardStorageReleaseWriteLock(shard); }
+    PG_END_TRY();
+    if (!released) elog(ERROR, "shard storage write lock was lost");
+    return present;
 }
 
 PG_FUNCTION_INFO_V1(pg_partdist_replay_schema_ready);
@@ -439,6 +464,14 @@ pg_partdist_cleanup_retired_replica(PG_FUNCTION_ARGS)
         TransactionIdIsValid(GetTopTransactionIdIfAny()) || PartWALTouchedCount() != 0)
         ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
             errmsg("retired replica cleanup requires a fresh standalone administrative transaction")));
+    /* The current coordinator observation is not a distributed fence: a
+     * different data-group leader can commit a configuration change after
+     * that observation and before this backend drops the source. Until a
+     * recovery-safe consensus fence is enforced by every member, do not
+     * turn that observation into authority to delete a physical copy. */
+    ereport(ERROR, (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+        errmsg("retired replica cleanup requires a durable cross-group cleanup fence"),
+        errhint("Retain the source relation, original removal UUID and all recovery history. Resume cleanup only after the matching consensus fence and recovery protocol are installed and verified.")));
     if (SPI_connect() != SPI_OK_CONNECT)
         elog(ERROR, "cannot open replica cleanup policy");
     if (SPI_execute_with_args("SELECT * FROM partdist.replica_cleanup_local_check($1,$2,$3)",
@@ -454,6 +487,34 @@ pg_partdist_cleanup_retired_replica(PG_FUNCTION_ARGS)
     if (isnull) elog(ERROR, "cleanup recovery evidence is missing");
     MemoryContextSwitchTo(caller);
     args[3] = datumCopy(evidence, false, -1);
+    SPI_finish();
+    if (!ShardStorageTryTransactionWriteLock(relation))
+        ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                        errmsg("retired replica storage is reserved by a concurrent creation"),
+                        errhint("Retry the original cleanup request after that transaction ends.")));
+    /* The initial observation preceded both fences. Re-read the exact
+     * request, physical identity and evidence after acquiring them. */
+    LockRelationOid(relation, AccessExclusiveLock);
+    if (SPI_connect() != SPI_OK_CONNECT)
+        elog(ERROR, "cannot recheck replica cleanup policy");
+    if (SPI_execute_with_args("SELECT * FROM partdist.replica_cleanup_local_check($1,$2,$3)",
+                              3, types, args, NULL, false, 1) != SPI_OK_SELECT || SPI_processed != 1)
+        elog(ERROR, "replica cleanup policy returned no verified identity after locking");
+    {
+        Datum value;
+        value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
+        if (isnull || DatumGetObjectId(value) != relation)
+            ereport(ERROR, (errmsg("retired replica identity changed during cleanup")));
+        value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 2, &isnull);
+        if (isnull || DatumGetObjectId(value) != filenode)
+            ereport(ERROR, (errmsg("retired replica physical identity changed during cleanup")));
+        value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 3, &isnull);
+        if (isnull || DatumGetBool(value) != already)
+            ereport(ERROR, (errmsg("retired replica cleanup state changed; retry the original request")));
+        value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 4, &isnull);
+        if (isnull || !DatumGetBool(DirectFunctionCall2(jsonb_eq, args[3], value)))
+            ereport(ERROR, (errmsg("retired replica cleanup evidence changed; retry the original request")));
+    }
     SPI_finish();
     if (!already)
     {
@@ -642,6 +703,9 @@ pg_partdist_prepare_replay_schema(PG_FUNCTION_ARGS)
     if (!superuser() || IsTransactionBlock() || IsSubTransaction() ||
         TransactionIdIsValid(GetTopTransactionIdIfAny()))
         ereport(ERROR,(errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),errmsg("replay schema preparation requires standalone committed catalog state")));
+    if (!ShardStorageTryTransactionWriteLock(relation))
+        ereport(ERROR,(errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                       errmsg("replay schema storage is reserved by an in-flight creation")));
     rel=table_open(relation,ShareLock);
     if (rel->rd_rel->relkind!=RELKIND_RELATION || rel->rd_rel->relpersistence!=RELPERSISTENCE_PERMANENT)
         ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),errmsg("replay schema requires a permanent ordinary heap")));
@@ -692,7 +756,7 @@ pg_partdist_prepare_replay_schema(PG_FUNCTION_ARGS)
     snprintf(tmp,sizeof(tmp),"%s.tmp.%d.%lld",path,MyProcPid,(long long)GetCurrentTimestamp());
     fd=OpenTransientFile(tmp,O_WRONLY|O_CREAT|O_EXCL|PG_BINARY);
     if (fd<0) ereport(ERROR,(errcode_for_file_access(),errmsg("cannot create replay tuple schema: %m")));
-    if (write(fd,&wanted,sizeof(wanted))!=sizeof(wanted) || pg_fsync(fd)!=0)
+    if (write(fd,&wanted,sizeof(wanted))!=sizeof(wanted) || ShardDurableSyncFd(fd)!=0)
     {
         int save_errno=errno; CloseTransientFile(fd); errno=save_errno;
         ereport(ERROR,(errcode_for_file_access(),errmsg("cannot persist replay tuple schema: %m")));

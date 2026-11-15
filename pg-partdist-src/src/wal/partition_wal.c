@@ -34,6 +34,8 @@
 #include "metadata_cache.h"
 #include "demux_worker.h"
 #include "shard_fileset.h"
+#include "shard_worker_create.h"
+#include "shard_durable_io.h"
 
 #include "access/table.h"
 #include "access/xact.h"
@@ -127,6 +129,8 @@ InitPartitionWALDirectory(Oid partition_id)
     bool root_created = false;
     bool part_created = false;
 
+    ShardWorkerCreateRegisterGuard();
+
     /* Create pg_parwal/ root (ignore EEXIST) */
     snprintf(root, MAXPGPATH, "%s/%s", DataDir, PARTITION_WAL_DIR);
     if (MakePGDirectory(root) == 0)
@@ -138,8 +142,8 @@ InitPartitionWALDirectory(Oid partition_id)
 
     if (root_created)
     {
-        if (fsync_fname_ext(root, true, false, ERROR) != 0 ||
-            fsync_fname_ext(DataDir, true, false, ERROR) != 0)
+        if (ShardDurableSyncDirectory(root) != 0 ||
+            ShardDurableSyncDirectory(DataDir) != 0)
             ereport(ERROR,
                     (errcode_for_file_access(),
                      errmsg("could not durably create partition WAL root directory: %m")));
@@ -157,8 +161,8 @@ InitPartitionWALDirectory(Oid partition_id)
                         path)));
     if (part_created)
     {
-        if (fsync_fname_ext(path, true, false, ERROR) != 0 ||
-            fsync_fname_ext(root, true, false, ERROR) != 0)
+        if (ShardDurableSyncDirectory(path) != 0 ||
+            ShardDurableSyncDirectory(root) != 0)
             ereport(ERROR,
                     (errcode_for_file_access(),
                      errmsg("could not durably create partition WAL directory \"%s\": %m",
@@ -234,8 +238,8 @@ partwal_segname_cmp(const void *a, const void *b)
     return strcmp((const char *) a, (const char *) b);
 }
 
-PartWALSegName *
-PartWALListSegments(Oid partition_id, int *nfiles)
+static PartWALSegName *
+partwal_list_segments(Oid partition_id, int *nfiles, bool strict)
 {
     char            dirpath[MAXPGPATH];
     DIR            *dir;
@@ -243,13 +247,40 @@ PartWALListSegments(Oid partition_id, int *nfiles)
     PartWALSegName *segs = NULL;
     int             n = 0;
     int             cap = 0;
+    struct stat     before, opened;
 
+    if (!OidIsValid(partition_id) || nfiles == NULL)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("invalid partition WAL inventory request")));
     *nfiles = 0;
     snprintf(dirpath, MAXPGPATH, "%s/%s/%u",
              DataDir, PARTITION_WAL_DIR, partition_id);
+    if (strict && lstat(dirpath, &before) != 0)
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("could not inspect partition WAL directory \"%s\": %m", dirpath),
+                        errhint("Preserve the original files and reconcile the shard against its durable history.")));
+    if (strict && !S_ISDIR(before.st_mode))
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("partition WAL path \"%s\" is not a directory", dirpath)));
     dir = AllocateDir(dirpath);
     if (dir == NULL)
+    {
+        if (strict)
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("could not open partition WAL directory \"%s\": %m", dirpath)));
         return NULL;
+    }
+    if (strict && (fstat(dirfd(dir), &opened) != 0 ||
+                   opened.st_dev != before.st_dev || opened.st_ino != before.st_ino ||
+                   !S_ISDIR(opened.st_mode)))
+    {
+        int save_errno = errno;
+        FreeDir(dir);
+        errno = save_errno;
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("partition WAL directory \"%s\" changed during inventory", dirpath),
+                        errhint("Retry after resolving the storage change; do not recreate the directory.")));
+    }
     while ((de = ReadDir(dir, dirpath)) != NULL)
     {
         if (!IsXLogFileName(de->d_name))
@@ -263,11 +294,31 @@ PartWALListSegments(Oid partition_id, int *nfiles)
         strlcpy(segs[n], de->d_name, PARTWAL_SEGNAME_LEN);
         n++;
     }
+    if (strict && (lstat(dirpath, &before) != 0 || !S_ISDIR(before.st_mode) ||
+                   before.st_dev != opened.st_dev || before.st_ino != opened.st_ino))
+    {
+        FreeDir(dir);
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("partition WAL directory \"%s\" changed during inventory", dirpath),
+                        errhint("Preserve the original directory and retry after storage operations finish.")));
+    }
     FreeDir(dir);
     if (n > 1)
         qsort(segs, n, sizeof(PartWALSegName), partwal_segname_cmp);
     *nfiles = n;
     return segs;
+}
+
+PartWALSegName *
+PartWALListSegments(Oid partition_id, int *nfiles)
+{
+    return partwal_list_segments(partition_id, nfiles, false);
+}
+
+PartWALSegName *
+PartWALListSegmentsStrict(Oid partition_id, int *nfiles)
+{
+    return partwal_list_segments(partition_id, nfiles, true);
 }
 
 void
@@ -505,6 +556,14 @@ EnsurePartWALRegistered(Oid relid)
     if (!ShouldWritePartWAL(relid, get_rel_name(relid)))
         return;
 
+    /* Pin the configuration before the executor/COPY can emit this shard's
+     * PG WAL, not only later when the ParWAL bytes are synchronized. */
+    ShardDurablePinTransaction();
+
+    /* Outside the legacy best-effort catch: an unfinished creation intent
+     * must not be silently bypassed by a DML or COPY registration. */
+    ShardWorkerCreateRegisterGuard();
+
     PG_TRY();
     {
         InitPartitionWALAndRegister(relid);
@@ -611,6 +670,7 @@ ResetPartitionWALState(Oid partition_id)
     char           dirpath[MAXPGPATH];
     DIR           *dir;
     struct dirent *de;
+
 
     /* Delete all segment files and the checkpoint file */
     snprintf(dirpath, MAXPGPATH, "%s/%s/%u",
@@ -799,9 +859,7 @@ pg_partdist_write_partition_wal_record(PG_FUNCTION_ARGS)
     if (XLogRecPtrIsInvalid(lsn))
         PG_RETURN_NULL();
 
-    PartWALPrepareCaptureContext();
-    InitPartitionWALDirectory(partition_id);
-
+    PartWALPrepareCaptureContext(partition_id);
     PG_TRY();
     {
         writer = CreatePartitionWALWriter(partition_id,

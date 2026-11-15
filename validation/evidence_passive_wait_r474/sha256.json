@@ -1,0 +1,13 @@
+{
+  "scope": "Preserve the first bounded passive control-prefix catch-up observation, including its timeout.",
+  "directories": [
+    "wait-passive64-r470"
+  ],
+  "redacted": [],
+  "files": {
+    "wait-passive64-r470/result.json": {
+      "bytes": 230066,
+      "sha256": "d2e7d5386164760fd69bd8bb3c5e56a2a22f4825746960c804a007fa5a347e68"
+    }
+  }
+}

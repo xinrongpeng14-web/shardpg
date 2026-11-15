@@ -1,0 +1,28 @@
+{
+  "scope": "Compile the current Raft RPC diagnostics in a private disposable directory.\n\nThis compiles only raft_consensus.c against the private legacy-compatible test\nheaders. It does not link, install, start, stop, or modify any database node.\n",
+  "started": 1794244799.8243794,
+  "source_sha256": "931b2b7040ee1641bd4da3cb46cdd84193ac81d250540d671add1f2125024222",
+  "passed": false,
+  "command": [
+    "gcc",
+    "-O0",
+    "-g0",
+    "-fPIC",
+    "-fvisibility=hidden",
+    "-D_GNU_SOURCE",
+    "-DSHARDPG_FAULT_TESTING",
+    "-Werror=vla",
+    "-I/source/pg-raft-src/include",
+    "-I/work/pg-install-r506-legacy/include",
+    "-I/work/pg-install-r506-legacy/include/postgresql/server",
+    "-I/work/pg-install-r506-legacy/include/postgresql/internal",
+    "-c",
+    "/source/pg-raft-src/src/raft_consensus.c",
+    "-o",
+    "/work/scale-e2e-v8/evidence/compile-ack-diagnostic-r526/raft_consensus.o"
+  ],
+  "returncode": 1,
+  "error": "AssertionError('private object compilation failed; inspect compile.log')",
+  "traceback": "Traceback (most recent call last):\n  File \"/source/validation/compile_ack_diagnostic_r526.py\", line 48, in <module>\n    assert proc.returncode == 0, 'private object compilation failed; inspect compile.log'\nAssertionError: private object compilation failed; inspect compile.log\n",
+  "finished": 1794244886.7972174
+}

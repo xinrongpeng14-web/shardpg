@@ -1,0 +1,9 @@
+{
+  "scope": "Test psql's real verbose error format and the safe pause parser.\nThe RAISE is synthetic and has no membership, decision or business effects;\nthis is a parser test, not verification of automatic admission retry.\n",
+  "started": 1794236381.1026,
+  "returncode": 1,
+  "stdout": "",
+  "stderr": "ERROR:  55000: node admission paused at passive control-prefix catch-up\nDETAIL:  operation=add:1dd4d518-2667-43e5-848c-a9fed74262ae:64:729dc696-79a1-41b7-817f-77edd7c7ce64 target_commit=12\nHINT:  retry original request\nCONTEXT:  PL/pgSQL function inline_code_block line 1 at RAISE\nLOCATION:  exec_stmt_raise, pl_exec.c:3897\n",
+  "passed": true,
+  "finished": 1794236391.8596284
+}

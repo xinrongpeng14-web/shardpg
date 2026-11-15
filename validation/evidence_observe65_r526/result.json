@@ -1,0 +1,1332 @@
+{
+  "scope": "Observe the original node65 operation and six fixture nodes once.\n\nNo scaling, migration, manual metadata update, process control or retry is\nissued. Status and DTX routines may perform normal recovery/repair and need not\nbe physically read-only. Password contents are neither read nor copied.\n",
+  "started": 1794245170.0579097,
+  "operation_key": "add:1dd4d518-2667-43e5-848c-a9fed74262ae:65:91c5f552-8150-44d3-95bf-2384bd544a49",
+  "original_identity": {
+    "state": "not_admitted",
+    "genesis": [
+      {
+        "node_id": 1,
+        "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+        "system_identifier": "7703647012090128673"
+      },
+      {
+        "node_id": 2,
+        "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+        "system_identifier": "7703647070037064057"
+      },
+      {
+        "node_id": 3,
+        "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+        "system_identifier": "7703647113010010516"
+      }
+    ],
+    "node_id": 65,
+    "incarnation": "91c5f552-8150-44d3-95bf-2384bd544a49",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "system_identifier": "7706191891965609833"
+  },
+  "original_intent": [
+    {
+      "node_id": 65,
+      "incarnation": "91c5f552-8150-44d3-95bf-2384bd544a49",
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "system_identifier": "7706191891965609833"
+    },
+    "127.0.0.1",
+    18765,
+    "14f28ea1-99a0-4aae-ba13-b8119a541a14",
+    "0166290a-b3b8-43ae-a91a-695dc7b63ffb",
+    "8abb7c3a-9e42-41cf-a75e-2e7cc28de6c9"
+  ],
+  "nodes": {
+    "1": {
+      "port": 18732,
+      "queries": {
+        "local": {
+          "rows": [
+            [
+              1,
+              "/work/scale-e2e-v8/node1",
+              {
+                "state": "active",
+                "genesis": [
+                  {
+                    "node_id": 1,
+                    "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                    "system_identifier": "7703647012090128673"
+                  },
+                  {
+                    "node_id": 2,
+                    "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                    "system_identifier": "7703647070037064057"
+                  },
+                  {
+                    "node_id": 3,
+                    "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                    "system_identifier": "7703647113010010516"
+                  }
+                ],
+                "node_id": 1,
+                "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "system_identifier": "7703647012090128673"
+              },
+              "on"
+            ]
+          ]
+        },
+        "group": {
+          "rows": [
+            [
+              "leader",
+              393,
+              1,
+              931,
+              931
+            ]
+          ]
+        },
+        "membership": {
+          "rows": [
+            [
+              {
+                "role": "leader",
+                "phase": "stable",
+                "source": "durable_config_journal",
+                "group_id": 0,
+                "learners": [],
+                "generation": 1,
+                "local_node": 1,
+                "config_term": 393,
+                "leader_node": 1,
+                "local_voter": true,
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "config_index": 928,
+                "current_term": 393,
+                "last_applied": 931,
+                "last_log_index": 931,
+                "committed_voters": [
+                  1,
+                  2,
+                  3,
+                  47,
+                  64
+                ],
+                "effective_learners": [],
+                "committed_new_voters": [],
+                "effective_new_voters": [],
+                "effective_old_voters": [
+                  1,
+                  2,
+                  3,
+                  47,
+                  64
+                ],
+                "journal_commit_index": 931,
+                "target_progress_available": false,
+                "configuration_snapshot_kind": "retained_prefix_checkpoint",
+                "configuration_snapshot_term": 393,
+                "membership_change_supported": true,
+                "configuration_snapshot_index": 928
+              }
+            ]
+          ]
+        },
+        "registered65": {
+          "rows": [
+            [
+              {
+                "port": 18765,
+                "state": "staging",
+                "node_id": 65,
+                "hostname": "127.0.0.1",
+                "last_term": 393,
+                "last_index": 931,
+                "incarnation": "91c5f552-8150-44d3-95bf-2384bd544a49",
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "system_identifier": "7706191891965609833",
+                "ledger_commit_index": 931
+              }
+            ]
+          ]
+        },
+        "node_map": {
+          "rows": [
+            [
+              1,
+              "127.0.0.1",
+              18732,
+              "active",
+              null
+            ],
+            [
+              2,
+              "127.0.0.1",
+              18733,
+              "active",
+              null
+            ],
+            [
+              3,
+              "127.0.0.1",
+              18734,
+              "active",
+              null
+            ],
+            [
+              47,
+              "127.0.0.1",
+              18747,
+              "active",
+              "edge47"
+            ],
+            [
+              64,
+              "127.0.0.1",
+              18764,
+              "active",
+              "edge64-legacy"
+            ]
+          ]
+        },
+        "citus": {
+          "rows": [
+            [
+              "127.0.0.1",
+              18732,
+              true,
+              "primary"
+            ],
+            [
+              "127.0.0.1",
+              18733,
+              true,
+              "primary"
+            ],
+            [
+              "127.0.0.1",
+              18734,
+              true,
+              "primary"
+            ],
+            [
+              "127.0.0.1",
+              18747,
+              true,
+              "primary"
+            ],
+            [
+              "127.0.0.1",
+              18764,
+              true,
+              "primary"
+            ]
+          ]
+        },
+        "transactions": {
+          "rows": [
+            [
+              0,
+              0,
+              0
+            ]
+          ]
+        },
+        "prepared": {
+          "rows": []
+        }
+      }
+    },
+    "2": {
+      "port": 18733,
+      "queries": {
+        "local": {
+          "rows": [
+            [
+              2,
+              "/work/scale-e2e-v8/node2",
+              {
+                "state": "active",
+                "genesis": [
+                  {
+                    "node_id": 1,
+                    "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                    "system_identifier": "7703647012090128673"
+                  },
+                  {
+                    "node_id": 2,
+                    "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                    "system_identifier": "7703647070037064057"
+                  },
+                  {
+                    "node_id": 3,
+                    "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                    "system_identifier": "7703647113010010516"
+                  }
+                ],
+                "node_id": 2,
+                "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "system_identifier": "7703647070037064057"
+              },
+              "on"
+            ]
+          ]
+        },
+        "group": {
+          "rows": [
+            [
+              "follower",
+              393,
+              1,
+              931,
+              931
+            ]
+          ]
+        },
+        "membership": {
+          "rows": [
+            [
+              {
+                "role": "follower",
+                "phase": "stable",
+                "source": "durable_config_journal",
+                "group_id": 0,
+                "learners": [],
+                "generation": 1,
+                "local_node": 2,
+                "config_term": 393,
+                "leader_node": 1,
+                "local_voter": true,
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "config_index": 928,
+                "current_term": 393,
+                "last_applied": 931,
+                "last_log_index": 931,
+                "committed_voters": [
+                  1,
+                  2,
+                  3,
+                  47,
+                  64
+                ],
+                "effective_learners": [],
+                "committed_new_voters": [],
+                "effective_new_voters": [],
+                "effective_old_voters": [
+                  1,
+                  2,
+                  3,
+                  47,
+                  64
+                ],
+                "journal_commit_index": 931,
+                "target_progress_available": false,
+                "configuration_snapshot_kind": "retained_prefix_checkpoint",
+                "configuration_snapshot_term": 393,
+                "membership_change_supported": true,
+                "configuration_snapshot_index": 928
+              }
+            ]
+          ]
+        },
+        "registered65": {
+          "rows": [
+            [
+              {
+                "port": 18765,
+                "state": "staging",
+                "node_id": 65,
+                "hostname": "127.0.0.1",
+                "last_term": 393,
+                "last_index": 931,
+                "incarnation": "91c5f552-8150-44d3-95bf-2384bd544a49",
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "system_identifier": "7706191891965609833",
+                "ledger_commit_index": 931
+              }
+            ]
+          ]
+        },
+        "node_map": {
+          "rows": [
+            [
+              1,
+              "127.0.0.1",
+              18732,
+              "active",
+              null
+            ],
+            [
+              2,
+              "127.0.0.1",
+              18733,
+              "active",
+              null
+            ],
+            [
+              3,
+              "127.0.0.1",
+              18734,
+              "active",
+              null
+            ],
+            [
+              47,
+              "127.0.0.1",
+              18747,
+              "active",
+              "edge47"
+            ],
+            [
+              64,
+              "127.0.0.1",
+              18764,
+              "active",
+              "edge64-legacy"
+            ]
+          ]
+        },
+        "citus": {
+          "rows": [
+            [
+              "127.0.0.1",
+              18732,
+              true,
+              "primary"
+            ],
+            [
+              "127.0.0.1",
+              18733,
+              true,
+              "primary"
+            ],
+            [
+              "127.0.0.1",
+              18734,
+              true,
+              "primary"
+            ],
+            [
+              "127.0.0.1",
+              18747,
+              true,
+              "primary"
+            ],
+            [
+              "127.0.0.1",
+              18764,
+              true,
+              "primary"
+            ]
+          ]
+        },
+        "transactions": {
+          "rows": [
+            [
+              0,
+              0,
+              0
+            ]
+          ]
+        },
+        "prepared": {
+          "rows": []
+        }
+      }
+    },
+    "3": {
+      "port": 18734,
+      "queries": {
+        "local": {
+          "rows": [
+            [
+              3,
+              "/work/scale-e2e-v8/node3",
+              {
+                "state": "active",
+                "genesis": [
+                  {
+                    "node_id": 1,
+                    "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                    "system_identifier": "7703647012090128673"
+                  },
+                  {
+                    "node_id": 2,
+                    "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                    "system_identifier": "7703647070037064057"
+                  },
+                  {
+                    "node_id": 3,
+                    "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                    "system_identifier": "7703647113010010516"
+                  }
+                ],
+                "node_id": 3,
+                "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "system_identifier": "7703647113010010516"
+              },
+              "on"
+            ]
+          ]
+        },
+        "group": {
+          "rows": [
+            [
+              "follower",
+              393,
+              1,
+              931,
+              931
+            ]
+          ]
+        },
+        "membership": {
+          "rows": [
+            [
+              {
+                "role": "follower",
+                "phase": "stable",
+                "source": "durable_config_journal",
+                "group_id": 0,
+                "learners": [],
+                "generation": 1,
+                "local_node": 3,
+                "config_term": 393,
+                "leader_node": 1,
+                "local_voter": true,
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "config_index": 928,
+                "current_term": 393,
+                "last_applied": 931,
+                "last_log_index": 931,
+                "committed_voters": [
+                  1,
+                  2,
+                  3,
+                  47,
+                  64
+                ],
+                "effective_learners": [],
+                "committed_new_voters": [],
+                "effective_new_voters": [],
+                "effective_old_voters": [
+                  1,
+                  2,
+                  3,
+                  47,
+                  64
+                ],
+                "journal_commit_index": 931,
+                "target_progress_available": false,
+                "configuration_snapshot_kind": "retained_prefix_checkpoint",
+                "configuration_snapshot_term": 393,
+                "membership_change_supported": true,
+                "configuration_snapshot_index": 928
+              }
+            ]
+          ]
+        },
+        "registered65": {
+          "rows": [
+            [
+              {
+                "port": 18765,
+                "state": "staging",
+                "node_id": 65,
+                "hostname": "127.0.0.1",
+                "last_term": 393,
+                "last_index": 931,
+                "incarnation": "91c5f552-8150-44d3-95bf-2384bd544a49",
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "system_identifier": "7706191891965609833",
+                "ledger_commit_index": 931
+              }
+            ]
+          ]
+        },
+        "node_map": {
+          "rows": [
+            [
+              1,
+              "127.0.0.1",
+              18732,
+              "active",
+              null
+            ],
+            [
+              2,
+              "127.0.0.1",
+              18733,
+              "active",
+              null
+            ],
+            [
+              3,
+              "127.0.0.1",
+              18734,
+              "active",
+              null
+            ],
+            [
+              47,
+              "127.0.0.1",
+              18747,
+              "active",
+              "edge47"
+            ],
+            [
+              64,
+              "127.0.0.1",
+              18764,
+              "active",
+              "edge64-legacy"
+            ]
+          ]
+        },
+        "citus": {
+          "rows": [
+            [
+              "127.0.0.1",
+              18732,
+              true,
+              "primary"
+            ],
+            [
+              "127.0.0.1",
+              18733,
+              true,
+              "primary"
+            ],
+            [
+              "127.0.0.1",
+              18734,
+              true,
+              "primary"
+            ],
+            [
+              "127.0.0.1",
+              18747,
+              true,
+              "primary"
+            ],
+            [
+              "127.0.0.1",
+              18764,
+              true,
+              "primary"
+            ]
+          ]
+        },
+        "transactions": {
+          "rows": [
+            [
+              0,
+              0,
+              0
+            ]
+          ]
+        },
+        "prepared": {
+          "rows": []
+        }
+      }
+    },
+    "47": {
+      "port": 18747,
+      "queries": {
+        "local": {
+          "rows": [
+            [
+              47,
+              "/work/scale-e2e-v8/node47",
+              {
+                "state": "active",
+                "genesis": [
+                  {
+                    "node_id": 1,
+                    "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                    "system_identifier": "7703647012090128673"
+                  },
+                  {
+                    "node_id": 2,
+                    "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                    "system_identifier": "7703647070037064057"
+                  },
+                  {
+                    "node_id": 3,
+                    "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                    "system_identifier": "7703647113010010516"
+                  }
+                ],
+                "node_id": 47,
+                "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "system_identifier": "7703653417874925446"
+              },
+              "on"
+            ]
+          ]
+        },
+        "group": {
+          "rows": [
+            [
+              "follower",
+              393,
+              1,
+              931,
+              931
+            ]
+          ]
+        },
+        "membership": {
+          "rows": [
+            [
+              {
+                "role": "follower",
+                "phase": "stable",
+                "source": "durable_config_journal",
+                "group_id": 0,
+                "learners": [],
+                "generation": 1,
+                "local_node": 47,
+                "config_term": 393,
+                "leader_node": 1,
+                "local_voter": true,
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "config_index": 928,
+                "current_term": 393,
+                "last_applied": 931,
+                "last_log_index": 931,
+                "committed_voters": [
+                  1,
+                  2,
+                  3,
+                  47,
+                  64
+                ],
+                "effective_learners": [],
+                "committed_new_voters": [],
+                "effective_new_voters": [],
+                "effective_old_voters": [
+                  1,
+                  2,
+                  3,
+                  47,
+                  64
+                ],
+                "journal_commit_index": 931,
+                "target_progress_available": false,
+                "configuration_snapshot_kind": "retained_prefix_checkpoint",
+                "configuration_snapshot_term": 393,
+                "membership_change_supported": true,
+                "configuration_snapshot_index": 928
+              }
+            ]
+          ]
+        },
+        "registered65": {
+          "rows": [
+            [
+              {
+                "port": 18765,
+                "state": "staging",
+                "node_id": 65,
+                "hostname": "127.0.0.1",
+                "last_term": 393,
+                "last_index": 931,
+                "incarnation": "91c5f552-8150-44d3-95bf-2384bd544a49",
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "system_identifier": "7706191891965609833",
+                "ledger_commit_index": 931
+              }
+            ]
+          ]
+        },
+        "node_map": {
+          "rows": [
+            [
+              1,
+              "127.0.0.1",
+              18732,
+              "active",
+              null
+            ],
+            [
+              2,
+              "127.0.0.1",
+              18733,
+              "active",
+              null
+            ],
+            [
+              3,
+              "127.0.0.1",
+              18734,
+              "active",
+              null
+            ],
+            [
+              47,
+              "127.0.0.1",
+              18747,
+              "active",
+              "edge47"
+            ],
+            [
+              64,
+              "127.0.0.1",
+              18764,
+              "active",
+              "edge64-legacy"
+            ]
+          ]
+        },
+        "citus": {
+          "rows": [
+            [
+              "127.0.0.1",
+              18732,
+              true,
+              "primary"
+            ],
+            [
+              "127.0.0.1",
+              18733,
+              true,
+              "primary"
+            ],
+            [
+              "127.0.0.1",
+              18734,
+              true,
+              "primary"
+            ],
+            [
+              "127.0.0.1",
+              18747,
+              true,
+              "primary"
+            ],
+            [
+              "127.0.0.1",
+              18764,
+              true,
+              "primary"
+            ]
+          ]
+        },
+        "transactions": {
+          "rows": [
+            [
+              0,
+              0,
+              0
+            ]
+          ]
+        },
+        "prepared": {
+          "rows": []
+        }
+      }
+    },
+    "64": {
+      "port": 18764,
+      "queries": {
+        "local": {
+          "rows": [
+            [
+              64,
+              "/work/scale-e2e-v8/node64",
+              {
+                "state": "active",
+                "genesis": [
+                  {
+                    "node_id": 1,
+                    "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                    "system_identifier": "7703647012090128673"
+                  },
+                  {
+                    "node_id": 2,
+                    "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                    "system_identifier": "7703647070037064057"
+                  },
+                  {
+                    "node_id": 3,
+                    "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                    "system_identifier": "7703647113010010516"
+                  }
+                ],
+                "node_id": 64,
+                "incarnation": "729dc696-79a1-41b7-817f-77edd7c7ce64",
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "system_identifier": "7706154274338850373"
+              },
+              "on"
+            ]
+          ]
+        },
+        "group": {
+          "rows": [
+            [
+              "follower",
+              393,
+              1,
+              931,
+              931
+            ]
+          ]
+        },
+        "membership": {
+          "rows": [
+            [
+              {
+                "role": "follower",
+                "phase": "stable",
+                "source": "durable_config_journal",
+                "group_id": 0,
+                "learners": [],
+                "generation": 1,
+                "local_node": 64,
+                "config_term": 393,
+                "leader_node": 1,
+                "local_voter": true,
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "config_index": 928,
+                "current_term": 393,
+                "last_applied": 931,
+                "last_log_index": 931,
+                "committed_voters": [
+                  1,
+                  2,
+                  3,
+                  47,
+                  64
+                ],
+                "effective_learners": [],
+                "committed_new_voters": [],
+                "effective_new_voters": [],
+                "effective_old_voters": [
+                  1,
+                  2,
+                  3,
+                  47,
+                  64
+                ],
+                "journal_commit_index": 931,
+                "target_progress_available": false,
+                "configuration_snapshot_kind": "retained_prefix_checkpoint",
+                "configuration_snapshot_term": 393,
+                "membership_change_supported": true,
+                "configuration_snapshot_index": 928
+              }
+            ]
+          ]
+        },
+        "registered65": {
+          "rows": [
+            [
+              {
+                "port": 18765,
+                "state": "staging",
+                "node_id": 65,
+                "hostname": "127.0.0.1",
+                "last_term": 393,
+                "last_index": 931,
+                "incarnation": "91c5f552-8150-44d3-95bf-2384bd544a49",
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "system_identifier": "7706191891965609833",
+                "ledger_commit_index": 931
+              }
+            ]
+          ]
+        },
+        "node_map": {
+          "rows": [
+            [
+              1,
+              "127.0.0.1",
+              18732,
+              "active",
+              null
+            ],
+            [
+              2,
+              "127.0.0.1",
+              18733,
+              "active",
+              null
+            ],
+            [
+              3,
+              "127.0.0.1",
+              18734,
+              "active",
+              null
+            ],
+            [
+              47,
+              "127.0.0.1",
+              18747,
+              "active",
+              "edge47"
+            ],
+            [
+              51,
+              "node51",
+              5432,
+              "active",
+              null
+            ],
+            [
+              64,
+              "127.0.0.1",
+              18764,
+              "active",
+              "edge64-legacy"
+            ]
+          ]
+        },
+        "citus": {
+          "rows": [
+            [
+              "127.0.0.1",
+              18732,
+              true,
+              "primary"
+            ],
+            [
+              "127.0.0.1",
+              18733,
+              true,
+              "primary"
+            ],
+            [
+              "127.0.0.1",
+              18734,
+              true,
+              "primary"
+            ],
+            [
+              "127.0.0.1",
+              18747,
+              true,
+              "primary"
+            ],
+            [
+              "127.0.0.1",
+              18764,
+              true,
+              "primary"
+            ]
+          ]
+        },
+        "transactions": {
+          "rows": [
+            [
+              0,
+              0,
+              0
+            ]
+          ]
+        },
+        "prepared": {
+          "rows": []
+        }
+      }
+    },
+    "65": {
+      "port": 18765,
+      "queries": {
+        "local": {
+          "rows": [
+            [
+              65,
+              "/work/scale-e2e-v8/node65",
+              {
+                "state": "staging",
+                "genesis": [
+                  {
+                    "node_id": 1,
+                    "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+                    "system_identifier": "7703647012090128673"
+                  },
+                  {
+                    "node_id": 2,
+                    "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+                    "system_identifier": "7703647070037064057"
+                  },
+                  {
+                    "node_id": 3,
+                    "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+                    "system_identifier": "7703647113010010516"
+                  }
+                ],
+                "node_id": 65,
+                "incarnation": "91c5f552-8150-44d3-95bf-2384bd544a49",
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "system_identifier": "7706191891965609833"
+              },
+              "on"
+            ]
+          ]
+        },
+        "group": {
+          "rows": [
+            [
+              "follower",
+              393,
+              1,
+              931,
+              931
+            ]
+          ]
+        },
+        "membership": {
+          "rows": [
+            [
+              {
+                "role": "follower",
+                "phase": "stable",
+                "source": "durable_config_journal",
+                "group_id": 0,
+                "learners": [],
+                "generation": 1,
+                "local_node": 65,
+                "config_term": 393,
+                "leader_node": 1,
+                "local_voter": false,
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "config_index": 928,
+                "current_term": 393,
+                "last_applied": 931,
+                "last_log_index": 931,
+                "committed_voters": [
+                  1,
+                  2,
+                  3,
+                  47,
+                  64
+                ],
+                "effective_learners": [],
+                "committed_new_voters": [],
+                "effective_new_voters": [],
+                "effective_old_voters": [
+                  1,
+                  2,
+                  3,
+                  47,
+                  64
+                ],
+                "journal_commit_index": 931,
+                "target_progress_available": false,
+                "configuration_snapshot_kind": "retained_prefix_checkpoint",
+                "configuration_snapshot_term": 393,
+                "membership_change_supported": true,
+                "configuration_snapshot_index": 928
+              }
+            ]
+          ]
+        },
+        "registered65": {
+          "rows": [
+            [
+              {
+                "port": 18765,
+                "state": "staging",
+                "node_id": 65,
+                "hostname": "127.0.0.1",
+                "last_term": 393,
+                "last_index": 931,
+                "incarnation": "91c5f552-8150-44d3-95bf-2384bd544a49",
+                "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                "system_identifier": "7706191891965609833",
+                "ledger_commit_index": 931
+              }
+            ]
+          ]
+        },
+        "node_map": {
+          "rows": [
+            [
+              1,
+              "127.0.0.1",
+              18732,
+              "active",
+              null
+            ],
+            [
+              2,
+              "127.0.0.1",
+              18733,
+              "active",
+              null
+            ],
+            [
+              3,
+              "127.0.0.1",
+              18734,
+              "active",
+              null
+            ],
+            [
+              47,
+              "127.0.0.1",
+              18747,
+              "active",
+              "edge47"
+            ],
+            [
+              51,
+              "node51",
+              5432,
+              "active",
+              null
+            ],
+            [
+              64,
+              "127.0.0.1",
+              18764,
+              "active",
+              "edge64-legacy"
+            ],
+            [
+              65,
+              "127.0.0.1",
+              18765,
+              "active",
+              null
+            ]
+          ]
+        },
+        "citus": {
+          "rows": []
+        },
+        "transactions": {
+          "rows": [
+            [
+              0,
+              0,
+              0
+            ]
+          ]
+        },
+        "prepared": {
+          "rows": []
+        }
+      }
+    }
+  },
+  "complete": true,
+  "operation": {
+    "status": {
+      "rows": [
+        [
+          {
+            "scope": "coordinator_management_journal",
+            "state": "recorded",
+            "changes": [],
+            "version": 1,
+            "operation": {
+              "outcome": "unknown",
+              "attempts": 4,
+              "evidence": {
+                "action": "activate",
+                "request_id": "8abb7c3a-9e42-41cf-a75e-2e7cc28de6c9"
+              },
+              "shard_ids": [],
+              "created_at": "2026-11-09T15:37:50.755499+00:00",
+              "updated_at": "2026-11-09T16:51:27.107805+00:00",
+              "source_node": null,
+              "target_node": 65,
+              "operation_key": "add:1dd4d518-2667-43e5-848c-a9fed74262ae:65:91c5f552-8150-44d3-95bf-2384bd544a49",
+              "operation_kind": "add_node",
+              "attempted_stage": "address_registered",
+              "confirmed_stage": "intent"
+            },
+            "operation_key": "add:1dd4d518-2667-43e5-848c-a9fed74262ae:65:91c5f552-8150-44d3-95bf-2384bd544a49",
+            "recent_events": [
+              {
+                "outcome": "unknown",
+                "event_id": 197,
+                "evidence": {
+                  "action": "activate",
+                  "request_id": "8abb7c3a-9e42-41cf-a75e-2e7cc28de6c9"
+                },
+                "recorded_at": "2026-11-09T16:51:27.54036+00:00",
+                "operation_key": "add:1dd4d518-2667-43e5-848c-a9fed74262ae:65:91c5f552-8150-44d3-95bf-2384bd544a49",
+                "attempted_stage": "address_registered"
+              },
+              {
+                "outcome": "unknown",
+                "event_id": 196,
+                "evidence": {
+                  "action": "address",
+                  "request_id": "0166290a-b3b8-43ae-a91a-695dc7b63ffb"
+                },
+                "recorded_at": "2026-11-09T15:38:17.53345+00:00",
+                "operation_key": "add:1dd4d518-2667-43e5-848c-a9fed74262ae:65:91c5f552-8150-44d3-95bf-2384bd544a49",
+                "attempted_stage": "address_registered"
+              },
+              {
+                "outcome": "unknown",
+                "event_id": 195,
+                "evidence": {
+                  "action": "stage",
+                  "request_id": "14f28ea1-99a0-4aae-ba13-b8119a541a14"
+                },
+                "recorded_at": "2026-11-09T15:37:55.101017+00:00",
+                "operation_key": "add:1dd4d518-2667-43e5-848c-a9fed74262ae:65:91c5f552-8150-44d3-95bf-2384bd544a49",
+                "attempted_stage": "address_registered"
+              },
+              {
+                "outcome": "confirmed",
+                "event_id": 194,
+                "evidence": {
+                  "host": "127.0.0.1",
+                  "port": 18765,
+                  "identity": {
+                    "node_id": 65,
+                    "incarnation": "91c5f552-8150-44d3-95bf-2384bd544a49",
+                    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+                    "system_identifier": "7706191891965609833"
+                  }
+                },
+                "recorded_at": "2026-11-09T15:37:51.323156+00:00",
+                "operation_key": "add:1dd4d518-2667-43e5-848c-a9fed74262ae:65:91c5f552-8150-44d3-95bf-2384bd544a49",
+                "attempted_stage": "intent"
+              }
+            ],
+            "restart_observations": [],
+            "current_consensus_checked": false,
+            "source_cleanup_authorized": false
+          }
+        ]
+      ]
+    },
+    "intent": {
+      "rows": [
+        [
+          {
+            "node_id": 65,
+            "incarnation": "91c5f552-8150-44d3-95bf-2384bd544a49",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7706191891965609833"
+          },
+          "127.0.0.1",
+          18765,
+          "14f28ea1-99a0-4aae-ba13-b8119a541a14",
+          "0166290a-b3b8-43ae-a91a-695dc7b63ffb",
+          "8abb7c3a-9e42-41cf-a75e-2e7cc28de6c9"
+        ]
+      ]
+    },
+    "changes": {
+      "rows": []
+    }
+  },
+  "all_queries_succeeded": true,
+  "finished": 1794245247.574954
+}

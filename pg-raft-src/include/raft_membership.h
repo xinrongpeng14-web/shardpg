@@ -165,6 +165,21 @@ typedef enum RaftMembershipEvent
     RAFT_MEMBERSHIP_EVENT_FINAL = 4
 } RaftMembershipEvent;
 
+/* Cleanup BEGIN and RELEASE are journal records, not SQL row locks. The
+ * identity captures the exact migration and configuration being protected.
+ * A pending BEGIN fences immediately; a pending RELEASE keeps the fence until
+ * it commits. Full integration must also prove the control route and source
+ * cleanup receipt before permitting a RELEASE. */
+typedef struct RaftCleanupFence
+{
+    unsigned char request[16];
+    unsigned char source_incarnation[16];
+    unsigned char target_incarnation[16];
+    uint32_t source_node, target_node;
+    uint64_t group_generation, config_index, config_term;
+    uint64_t route_index, route_term;
+} RaftCleanupFence;
+
 typedef struct RaftMembershipMachine
 {
     RaftMembershipConfig committed;
@@ -173,6 +188,10 @@ typedef struct RaftMembershipMachine
     uint8_t has_pending;
     uint8_t pending_event;
     uint32_t pending_target;
+    RaftCleanupFence cleanup;
+    uint64_t cleanup_pending_index;
+    uint8_t cleanup_active;
+    uint8_t cleanup_pending; /* 0 none, 1 BEGIN, 2 RELEASE */
 } RaftMembershipMachine;
 
 int raft_membership_machine_init(RaftMembershipMachine *machine,
@@ -185,6 +204,9 @@ int raft_membership_machine_commit(RaftMembershipMachine *machine,
                                    uint64_t commit_index, uint64_t last_log_index);
 int raft_membership_machine_truncate(RaftMembershipMachine *machine,
                                      uint64_t new_last_index);
+int raft_membership_cleanup_append(RaftMembershipMachine *machine,
+                                   int release, uint64_t index,
+                                   const RaftCleanupFence *fence);
 int raft_membership_machine_quorum(const RaftMembershipMachine *machine,
                                    const uint32_t *acked, size_t count);
 

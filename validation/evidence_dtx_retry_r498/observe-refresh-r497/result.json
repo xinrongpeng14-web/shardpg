@@ -1,0 +1,23 @@
+{
+  "scope": "Observe one real coordinator-index refresh with a 90-second SQL limit.\nThe production refresh may rebuild projections and sync/repair physical state;\nit does not propose a decision or write business data. This is not read-only.\n",
+  "started": 1794235655.2811618,
+  "query_started": true,
+  "query_returned": true,
+  "before": [
+    [
+      47,
+      "/work/scale-e2e-v8/node47",
+      "leader",
+      152
+    ]
+  ],
+  "query_at": 1794235656.5932055,
+  "rows": [
+    [
+      true
+    ]
+  ],
+  "query_seconds": 3.968799591064453,
+  "complete": true,
+  "finished": 1794235660.5739243
+}

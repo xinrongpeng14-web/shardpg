@@ -22,6 +22,7 @@ typedef struct RcpProof
     uint32_t leader;
     uint64_t term;
     uint64_t committed;
+    uint64_t capabilities; /* must exactly match the receiver's durable RDL */
     RniNodeIdentity identity;
     RaftMembershipConfig config;
     RcpEntry *entries;

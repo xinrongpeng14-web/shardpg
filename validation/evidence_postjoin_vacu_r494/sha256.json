@@ -1,0 +1,18 @@
+{
+  "scope": "Preserve post-join business reads, rollback, cleanup and the original read transaction outcome.",
+  "directories": [
+    "observe-read-outcome-r493",
+    "verify-postjoin-vacu-r492"
+  ],
+  "redacted": [],
+  "files": {
+    "observe-read-outcome-r493/result.json": {
+      "bytes": 2027,
+      "sha256": "bd750f7604eeef5270a891ccc5ff9b824f4282d5571d2c173d24ebab2d625310"
+    },
+    "verify-postjoin-vacu-r492/result.json": {
+      "bytes": 30166,
+      "sha256": "958e0885255337c42f744b863c36382d78ff68cecba885abc8f9ee59c280a551"
+    }
+  }
+}

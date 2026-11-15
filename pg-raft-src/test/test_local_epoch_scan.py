@@ -10,6 +10,8 @@ def extract(name,ret):
     m=re.search(r'static '+ret+r'\s+'+name+r'\([^)]*\)\s*\{.*?\n\}',source,re.S)
     assert m,name
     return m.group()
+from descriptor_fixture import include_descriptor_parser
+extract = include_descriptor_parser(extract, source)
 c=r'''
 #include "raft_durable_log.h"
 #include "raft_membership_replay.h"
@@ -50,7 +52,7 @@ static void append(RaftDurableLog*l,uint64 i,uint64 t,const char*op,const char*b
  assert(!rdl_append(l,i,t,b,16+a+n)&&!rdl_commit(l,i));
 }
 static void data(RaftDurableLog*l,uint64 i,uint64 t,int p){
- char b[128];snprintf(b,sizeof(b),"{\"partition_lsn\":%d,\"nbytes\":0}",p);append(l,i,t,RAFT_OP_PARWAL,b);
+ char b[128];snprintf(b,sizeof(b),"{\"partition_lsn\":%d,\"orig_lsn\":\"0/1\",\"rmid\":1,\"info\":0,\"flags\":1,\"gxid\":0,\"nbytes\":0}",p);append(l,i,t,RAFT_OP_PARWAL,b);
 }
 static void config(RaftDurableLog*l,RaftMembershipConfig*c,RaftMembershipEvent e,uint32 target){
  char b[768];assert(!raft_membership_record_encode(e,target,c,b,sizeof(b)));

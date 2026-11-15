@@ -1,0 +1,25 @@
+{
+  "scope": "Observe the original add-node request while it is in progress; no retry.",
+  "command": [
+    "python3",
+    "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+    "--coordinator-host",
+    "127.0.0.1",
+    "--coordinator-port",
+    "18732",
+    "--user",
+    "postgres",
+    "--psql",
+    "/work/pg-install-r458-legacy/bin/psql",
+    "--timeout",
+    "90",
+    "--connect-timeout",
+    "20",
+    "operation-status",
+    "--operation-key",
+    "add:1dd4d518-2667-43e5-848c-a9fed74262ae:64:729dc696-79a1-41b7-817f-77edd7c7ce64"
+  ],
+  "started": 1794231958.3618863,
+  "returncode": 0,
+  "elapsed": 5.172671794891357
+}

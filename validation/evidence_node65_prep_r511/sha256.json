@@ -1,0 +1,41 @@
+{
+  "scope": "Preserve node65 preparation and the first compatibility failure and diagnosis.",
+  "directories": [
+    "prepare-runtime65-r506",
+    "prepare-node65-r507",
+    "preflight-node65-r508",
+    "compare-node65-compat-r509",
+    "diagnose-node65-schema-r510"
+  ],
+  "redacted": [],
+  "files": {
+    "prepare-runtime65-r506/result.json": {
+      "bytes": 1882,
+      "sha256": "8f7b21558451203ab959338e98381e371043efb9e364d4ba459bec6bd40ccb5c"
+    },
+    "prepare-node65-r507/first.log": {
+      "bytes": 955,
+      "sha256": "96d1a1316149a98499104f935a731206576dd93897ce8bfa5fd1d8639254e7a5"
+    },
+    "prepare-node65-r507/repeat.log": {
+      "bytes": 167,
+      "sha256": "2e57ad1d2a9c057412a1a6ceafc25a54ccdc1d4c4a622d02cf78d1c37cc7ca58"
+    },
+    "prepare-node65-r507/result.json": {
+      "bytes": 2269,
+      "sha256": "395ee766ec8975ab1b49552ac385cd6253e3006351d6bf22b93504f65046128c"
+    },
+    "preflight-node65-r508/result.json": {
+      "bytes": 10964,
+      "sha256": "e2058844c6011d99b661a76cbc8de8fb73457ce0d896e65d90cff590cc39754a"
+    },
+    "compare-node65-compat-r509/result.json": {
+      "bytes": 395210,
+      "sha256": "d23b8fc48273f81b517f6408f78ce244870710e9bbb5152415ed46e70707a183"
+    },
+    "diagnose-node65-schema-r510/result.json": {
+      "bytes": 14153,
+      "sha256": "071374cf159b66d944b4ed1be9f825526004fbfa05f2cbcca5af855be7ee8244"
+    }
+  }
+}

@@ -4,6 +4,8 @@ import re,subprocess,tempfile
 root=Path(__file__).resolve().parents[1];s=(root/'src/raft_consensus.c').read_text()
 def extract(name,ret):
  m=re.search(r'static '+ret+r'\s+'+name+r'\([^)]*\)\s*\{.*?\n\}',s,re.S);assert m,name;return m.group(0)
+from descriptor_fixture import include_descriptor_parser
+extract = include_descriptor_parser(extract, s)
 c=r'''
 #include "raft_durable_log.h"
 #include <assert.h>
@@ -36,7 +38,7 @@ static void append(RaftDurableLog*l,uint64 i,uint64 t,const char*op,const char*b
 int main(int argc,char**argv){
  assert(argc==2);RdlIdentity id={.group=42,.generation=43,.node_id=7,.local_incarnation=1};id.cluster_uuid[0]=9;
  RaftDurableLog*l=rdl_create(argv[1],&id);assert(l);
- const char*epoch="local epoch7",*body="{\"flags\":4,\"info\":1,\"nbytes\":2}";
+ const char*epoch="local epoch7",*body="{\"partition_lsn\":1,\"orig_lsn\":\"0/1\",\"rmid\":1,\"flags\":4,\"info\":1,\"gxid\":0,\"nbytes\":2}";
  assert(data_handover_lookup(l,7,epoch,"aabb")==-2);
  append(l,1,7,"OP_NOOP",epoch,"");assert(data_handover_lookup(l,7,epoch,"aabb")==-2);assert(!rdl_commit(l,1));
  assert(data_handover_lookup(l,7,epoch,"aabb")==0);
@@ -50,7 +52,7 @@ int main(int argc,char**argv){
  assert(!rdl_commit(l,3));assert(data_handover_lookup(l,7,epoch,"aabb")==0);assert(data_handover_lookup(l,7,epoch,"bbcc")==1);
  /* Other commands retain an exact already committed fileset only once their
   * pending tail is resolved. Captured but unmaterialized bytes also block. */
- append(l,4,7,"OP_PARWAL","{\"flags\":4,\"info\":2,\"nbytes\":2}","aaaa");assert(data_handover_lookup(l,7,epoch,"bbcc")==-1);
+ append(l,4,7,"OP_PARWAL","{\"partition_lsn\":2,\"orig_lsn\":\"0/1\",\"rmid\":1,\"flags\":4,\"info\":2,\"gxid\":0,\"nbytes\":2}","aaaa");assert(data_handover_lookup(l,7,epoch,"bbcc")==-1);
  assert(!rdl_truncate(l,3));assert(data_handover_lookup(l,7,epoch,"bbcc")==1);
  assert(!rdl_stage_ingress(l,10,7,"opaque pending",14));assert(data_handover_lookup(l,7,epoch,"bbcc")==-1);assert(!rdl_resolve_ingress(l,10,7));
  append(l,4,8,"OP_NOOP","new epoch","");assert(!rdl_commit(l,4));assert(data_handover_lookup(l,8,"new epoch","bbcc")==0);

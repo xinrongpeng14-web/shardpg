@@ -1,0 +1,26 @@
+{
+  "scope": "Stage validated extension build only into the new private install tree.\nNever write the original /work/pg-install; do not restart or connect nodes.\nA partial private stage is not usable until this exact result is passed.\n",
+  "files": {
+    "lib/postgresql/pg_raft.so": {
+      "source": "/work/pg-raft-src-r426-candidates/pg_raft.so",
+      "previous_sha256": "36bc3e33be60a92162b35844291c8b0aea128c777f1813e984e97fe4b81573e2",
+      "sha256": "7ee03e5946f6cc15161305d0bbffccba8e93f53fc6ef0cdf44d6340294729baa"
+    },
+    "lib/postgresql/pg_partdist.so": {
+      "source": "/work/pg-partdist-src-r426-candidates/pg_partdist.so",
+      "previous_sha256": "638f52adf1c43d65879c27187cc9c58f11ac9c52d8f48911954e426c5b033807",
+      "sha256": "aa70fc37debbd895c73c8bc5df0acd964169410deb9119f69a5f5c39a89309ca"
+    },
+    "share/postgresql/extension/pg_raft--1.0.sql": {
+      "source": "/work/pg-raft-src-r426-candidates/sql/pg_raft--1.0.sql",
+      "previous_sha256": "6d229ac9e979c015cd810cf76aa9cff62ce12cdc2bf3314381f4b98b3aada04a",
+      "sha256": "8e1bf54cf444f03555cd218ab1b9a84b556a533ce856fecc41ee448dca304073"
+    },
+    "share/postgresql/extension/pg_partdist--1.0.sql": {
+      "source": "/work/pg-partdist-src-r426-candidates/sql/pg_partdist--1.0.sql",
+      "previous_sha256": "0cb3e9ea969b78d211691f9f8e08899f9c229ea3e1f1f5b6c7db2bbac7ab784e",
+      "sha256": "9221157ca00296b824ce1b36085b6e8d1fce7e197a9237a25bb4e90a246547f2"
+    }
+  },
+  "passed": true
+}

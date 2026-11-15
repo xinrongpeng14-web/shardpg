@@ -1,0 +1,59 @@
+{
+  "scope": "Preserve original post-removal COMMIT, its read failure and independently observed canonical outcome. No retry of the business write is implied.",
+  "directories": [
+    "post-remove-outcome-r415",
+    "post-remove-business-resume-r412",
+    "post-remove-commit-observe-r414"
+  ],
+  "redacted": [],
+  "files": {
+    "post-remove-business-resume-r412/node1.log": {
+      "bytes": 180105,
+      "sha256": "8434147ce8dd61198e3f5299d5f48064cdc728b3d1550fbc676608530505f676"
+    },
+    "post-remove-business-resume-r412/node2.log": {
+      "bytes": 180000,
+      "sha256": "b41afae08f90727512cfc06397c07321b4df2bd2368048984b50080c87137a31"
+    },
+    "post-remove-business-resume-r412/node3.log": {
+      "bytes": 180000,
+      "sha256": "4368a4809f25a85ef80d0520104a5e096938e7761fef61bf906b5a44c47d2104"
+    },
+    "post-remove-business-resume-r412/node47.log": {
+      "bytes": 180000,
+      "sha256": "2ba7057acaf41f0b457dec7c776c40896ab96f3ef73e87160a0865419c1736d3"
+    },
+    "post-remove-business-resume-r412/node51.log": {
+      "bytes": 180000,
+      "sha256": "204ea446b5e4515132c440f2827cb3b9a014b0af248c0bcfb8ece4731f6bb64e"
+    },
+    "post-remove-business-resume-r412/result.json": {
+      "bytes": 39720,
+      "sha256": "b5b662c5bafb571ec04b2dbeaf226f93589dc53237a8e90f365c6501f7be9233"
+    },
+    "post-remove-commit-observe-r414/result.json": {
+      "bytes": 4215,
+      "sha256": "a4fda2167e3bbe77fdd7f71eecd43f7108504a8af2705e53e27f83ab52005c04"
+    },
+    "post-remove-outcome-r415/node1.log": {
+      "bytes": 350000,
+      "sha256": "e8db7b503e0fb42939e3d06cf4435ae000b2437016502e97d34927b83416ab92"
+    },
+    "post-remove-outcome-r415/node3.log": {
+      "bytes": 350000,
+      "sha256": "9eb815a8c9ef4f6aa7664e5e4356559888bcd6bd345c7e4bebb5193faac510cc"
+    },
+    "post-remove-outcome-r415/node47.log": {
+      "bytes": 350000,
+      "sha256": "94c5e467f2b1036d9d982bb03f40b923313e0e77e1bbe9c714582812c2eaaa0d"
+    },
+    "post-remove-outcome-r415/node51.log": {
+      "bytes": 350000,
+      "sha256": "6f2a2dae9dbfce3583d1e7eba4747ad7e50db7e3c94e162e6556e27543ab036b"
+    },
+    "post-remove-outcome-r415/result.json": {
+      "bytes": 8172,
+      "sha256": "8045dadd8bfb89965caaa008c81c3d14d6207ecd235bb8cd4422267cddbacc04"
+    }
+  }
+}

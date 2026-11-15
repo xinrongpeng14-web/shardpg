@@ -1,0 +1,24 @@
+{
+  "scope": "Prepare a relocatable private PostgreSQL installation for this fixture.\nRead and copy the original install tree without modifying it or any node.\nNo extension install and no PostgreSQL process restart is performed here.\n",
+  "source": "/work/pg-install",
+  "target": "/work/pg-install-r458-legacy",
+  "steps": [
+    {
+      "label": "private-copy",
+      "code": 0,
+      "seconds": 60.58099115639925
+    }
+  ],
+  "paths": {
+    "--bindir": "/work/pg-install-r458-legacy/bin",
+    "--pkglibdir": "/work/pg-install-r458-legacy/lib/postgresql",
+    "--sharedir": "/work/pg-install-r458-legacy/share/postgresql",
+    "--pgxs": "/work/pg-install-r458-legacy/lib/postgresql/pgxs/src/makefiles/pgxs.mk"
+  },
+  "symlinks_to_original": [],
+  "libraries": {
+    "pg_raft.so": "36bc3e33be60a92162b35844291c8b0aea128c777f1813e984e97fe4b81573e2",
+    "pg_partdist.so": "638f52adf1c43d65879c27187cc9c58f11ac9c52d8f48911954e426c5b033807"
+  },
+  "passed": true
+}

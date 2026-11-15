@@ -1,0 +1,32 @@
+{
+  "scope": "Archive private component checks for the fixed-prefix ACK change.\n\nThis does not connect to, start, stop, install, or modify database nodes. The\ntests use local C doubles and do not prove multi-node or durable ACK safety.\n",
+  "started": 1794248456.3086379,
+  "source_sha256": "0f6b6cd4a636318c2aa2663f1a0e6177fac160c9c54957273b314e83c1ac9c88",
+  "test_sha256": {
+    "test_ack_rpc_diagnostics.py": "309359f5e871b7fc62e398865cee1b00373ea9b8925f5ca8ece24602b1b6e56a",
+    "test_rpc_result_boundary.py": "7d5dfb23a197a995266a4ca235ebbe314888df22d2b21bef8c10e015e953d218",
+    "test_heartbeat_ack_deadline.py": "53280d215fa4869461e90b8d32f81388ed3195ab80dcba15ea91b8480b08cfcb"
+  },
+  "steps": [
+    {
+      "test": "test_ack_rpc_diagnostics.py",
+      "started": 1794248456.7800941,
+      "finished": 1794248472.319715,
+      "returncode": 0
+    },
+    {
+      "test": "test_rpc_result_boundary.py",
+      "started": 1794248472.5061045,
+      "finished": 1794248479.0530055,
+      "returncode": 0
+    },
+    {
+      "test": "test_heartbeat_ack_deadline.py",
+      "started": 1794248479.2887194,
+      "finished": 1794248485.0889728,
+      "returncode": 0
+    }
+  ],
+  "passed": true,
+  "finished": 1794248485.2856824
+}

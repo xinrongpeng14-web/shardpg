@@ -1,3 +1,148 @@
+-- Check the immutable table authorization before any migration membership
+-- change. This is an eligibility check only: the physical target and current
+-- routing are still verified independently by the activation/cleanup paths.
+CREATE OR REPLACE FUNCTION partdist.replica_move_protocol_preflight(p_group bigint,p_target integer)
+RETURNS void LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
+DECLARE leader integer; status jsonb; own jsonb; remote jsonb; node integer;
+ query text := $q$SELECT jsonb_build_object(
+  'raft',partdist.pg_raft_replication_protocol(),
+  'partdist',partdist.pg_partdist_replication_protocol(),
+  'driver',partdist.dtx_driver_protocol_status(),
+  'worker_create',partdist.worker_create_capabilities(),
+  'interfaces',jsonb_build_array(
+   to_regprocedure('partdist.dtx_driver_protocol_status()') IS NOT NULL,
+   to_regprocedure('partdist.partwal_conflict_durable_intent(oid)') IS NOT NULL,
+   to_regprocedure('partdist.shard_storage_fence(oid)') IS NOT NULL,
+   to_regprocedure('partdist.partwal_verify_foreign_and_sync_record(oid,bigint,pg_lsn,integer,integer,integer,bigint,bytea)') IS NOT NULL,
+   to_regprocedure('partdist.partwal_verify_and_sync_record(oid,bigint,pg_lsn,integer,integer,integer,bigint,bytea)') IS NOT NULL,
+   to_regprocedure('partdist.pg_raft_verify_committed_parwal(oid,bigint,pg_lsn,integer,integer,integer,bigint,bytea)') IS NOT NULL,
+   to_regprocedure('partdist.pg_raft_group_cleanup_fence_capability(bigint,bigint,bigint,bigint,timestamp with time zone,boolean)') IS NOT NULL))::text$q$;
+ expected_raft jsonb := '{"protocol":1,"rdl_data_format":4,"follower_ingress":1,"exact_parwal_callback":1,"foreign_callback":1,"conflict_callback":1,"primary_switch_callback":1,"capture_required":true}'::jsonb;
+ expected_partdist jsonb := '{"api_version":1,"exact_record_scoped_proof":1,"foreign_verifier":1,"durable_conflict_intent":1,"primary_switch_scoped_proof":1,"recovery_demote_scoped_proof":1,"partwal_sql_storage_fence":1,"prepare_capture_version":2,"storage_try_hook_installed":true,"storage_held_hook_installed":true,"capture_hook_required":true,"replicate_hook_required_for_touched":true,"prepare_hook_installed":true,"capture_hook_installed":true,"replicate_hook_installed":true}'::jsonb;
+ expected_driver jsonb := '{"api_version":1,"kernel_hook_slots_present":true,"citus_scoped_hook_present":true,"driver_prepare_ready":true,"remote_commits_blocked":false}'::jsonb;
+ expected_worker jsonb := '{"pg_symbol_present":true,"pg_version":1,"pg_bound":true,"scram_plus_probe_present":true,"scram_plus_probe_version":1,"citus_symbol_present":true,"citus_version":2,"citus_slot_nonnull":true,"citus_consumer_installed":true,"provider_version":2,"provider_callbacks_complete":true,"branch_verifier_present":true,"branch_set_verifier_present":true,"citus_task_provider_present":true,"citus_database_state_provider_present":true,"db_bind_provider_present":true,"recovery_database_provider_present":true,"recovery_fileset_provider_present":true}'::jsonb;
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)
+    OR NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id')
+    OR p_group IS NULL OR p_group<=0 OR p_target IS NULL OR p_target NOT BETWEEN 1 AND 65534 THEN
+  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='replica protocol preflight requires the coordinator superuser and valid group/target';
+ END IF;
+ BEGIN
+  EXECUTE query INTO own;
+  leader:=partdist.group_leader_now(p_group,ARRAY[p_target]);
+  IF leader IS NULL THEN RAISE EXCEPTION 'no reachable data-group leader'; END IF;
+  status:=partdist.node_exec(leader,format('SELECT partdist.pg_raft_membership_status(%s)::text',p_group))::jsonb;
+ EXCEPTION WHEN OTHERS THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: group %s cannot inspect loaded protocol or leader: %s',p_group,SQLERRM),
+   HINT='Check matching installed extension binaries, SQL, management authentication and data-group quorum; retry the original operation.';
+ END;
+ IF NOT(coalesce(own->'driver','{}'::jsonb) @> expected_driver) THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: group %s VACU local driver PREPARE and decision recovery are unavailable',p_group),
+   DETAIL=left(coalesce((own->'driver')::text,'no driver capability observation'),2000),
+   HINT='Keep the source replica and operation state; install and validate the complete driver PREPARE, participant seal and same-decision recovery protocol before retrying.';
+ END IF;
+ IF NOT(coalesce(own->'worker_create','{}'::jsonb) @> expected_worker) THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: group %s worker creation prerequisites are incomplete',p_group),
+   DETAIL=left(coalesce((own->'worker_create')::text,'no worker capability observation'),2000),
+   HINT='Verify PG 0018 hook binding, PG 0020 SCRAM-PLUS probe, Citus 0005 hook/version and the trusted worker provider; retain all replicas. Symbol presence alone does not prove authorization.';
+ END IF;
+ IF NOT(coalesce(own->'raft','{}'::jsonb) @> expected_raft)
+    OR NOT(coalesce(own->'partdist','{}'::jsonb) @> expected_partdist)
+    OR NOT(coalesce(own->'driver','{}'::jsonb) @> expected_driver)
+    OR own->'interfaces' IS DISTINCT FROM '[true,true,true,true,true,true,true]'::jsonb
+    OR status->>'role' IS DISTINCT FROM 'leader' OR status->>'phase' IS DISTINCT FROM 'stable'
+    OR jsonb_typeof(status->'committed_voters') IS DISTINCT FROM 'array' THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: group %s coordinator protocol or committed voter configuration is incompatible',p_group),
+   DETAIL=left(coalesce(jsonb_build_object('local_protocol',own,'leader_status',status)::text,'no observation'),2000),
+   HINT='Install matching binary and SQL interfaces, enable all capture/replication hooks and restore a stable data leader before retrying.';
+ END IF;
+ IF jsonb_array_length(status->'committed_voters')=0 THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: group %s has an empty committed voter set',p_group),
+   HINT='Recover the verified data-group membership before retrying.';
+ END IF;
+ FOR node IN SELECT DISTINCT n FROM (
+  SELECT (value #>> '{}')::integer AS n FROM jsonb_array_elements(status->'committed_voters')
+  UNION ALL SELECT p_target) nodes ORDER BY n LOOP
+  BEGIN
+   remote:=partdist.node_exec(node,query)::jsonb;
+  EXCEPTION WHEN OTHERS THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: node %s loaded protocol check failed: %s',node,SQLERRM),
+    HINT='Check this node''s installed extensions, preloaded modules, authentication and connectivity; retain the source replica.';
+  END;
+  IF remote IS DISTINCT FROM own THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: node %s loaded protocol or required SQL interfaces differ from coordinator',node),
+    DETAIL=left(coalesce(remote::text,'no observation'),2000),
+    HINT='Install matching binary and SQL interfaces and restart this node in a controlled maintenance window before retrying.';
+  END IF;
+ END LOOP;
+END $fn$;
+REVOKE ALL ON FUNCTION partdist.replica_move_protocol_preflight(bigint,integer) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.replica_move_activation_preflight(p_group bigint,p_target integer)
+RETURNS void LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
+DECLARE logical_id oid; onboarding partdist.shardpg_onboarding_operation%ROWTYPE;
+ auth partdist.table_activation_authorization%ROWTYPE; manifest jsonb; remote jsonb;
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)
+    OR NOT citus_is_coordinator()
+    OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id')
+    OR p_group IS NULL OR p_group<=0 OR p_target IS NULL OR p_target NOT BETWEEN 1 AND 65534 THEN
+  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='replica activation preflight requires the coordinator superuser and valid group/target';
+ END IF;
+ SELECT logicalrelid INTO logical_id FROM pg_dist_shard WHERE shardid=p_group;
+ IF logical_id IS NULL THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: shard %s has no logical table',p_group),
+   HINT='Preserve the replicas and reconcile the original Citus shard identity before retrying.';
+ END IF;
+ SELECT * INTO onboarding FROM partdist.shardpg_onboarding_operation WHERE table_oid=logical_id;
+ IF NOT FOUND OR onboarding.state IS DISTINCT FROM 'active' THEN
+  RAISE EXCEPTION USING ERRCODE='55000',
+   MESSAGE=format('replica activation preflight: shard %s table lacks an active original onboarding record',p_group),
+   HINT='Legacy tables need a verified activation-history upgrade before migration. Do not switch members, alter routes, or create authorization rows manually.';
+ END IF;
+ SELECT * INTO auth FROM partdist.table_activation_authorization WHERE operation_id=onboarding.operation_id;
+ IF NOT FOUND THEN
+  RAISE EXCEPTION USING ERRCODE='55000',
+   MESSAGE=format('replica activation preflight: shard %s has no committed original table activation authorization',p_group),
+   HINT='Preserve the existing replicas and recover the original authorization; do not manufacture a replacement.';
+ END IF;
+ manifest:=partdist.table_activation_manifest(onboarding.operation_id);
+ IF auth.payload IS DISTINCT FROM manifest OR auth.control_index<=0 OR auth.control_term<=0
+    OR NOT(auth.payload->'shards' @> jsonb_build_array(jsonb_build_array(p_group,p_group+1))) THEN
+  RAISE EXCEPTION USING ERRCODE='55000',
+   MESSAGE=format('replica activation preflight: shard %s authorization differs from its current immutable table manifest',p_group),
+   HINT='Preserve the original table, authorization and replicas; reconcile their recorded identities before retrying.';
+ END IF;
+ PERFORM partdist.replica_move_protocol_preflight(p_group,p_target);
+ BEGIN
+  remote:=partdist.node_exec(p_target,format(
+   'SELECT jsonb_build_object(''authorization'',(SELECT to_jsonb(a)-''created_at'' FROM partdist.table_activation_authorization a WHERE operation_id=%L::uuid),''control'',partdist.pg_raft_membership_status(0),''release_interface'',to_regprocedure(''partdist.release_activation_fences(oid,uuid)'') IS NOT NULL,''local_check_interface'',to_regprocedure(''partdist.table_activation_local_check(oid,uuid)'') IS NOT NULL,''local_record_interface'',to_regprocedure(''partdist.table_activation_local_record(oid,uuid)'') IS NOT NULL,''physical_interface'',to_regprocedure(''partdist.replica_physical_status(bigint)'') IS NOT NULL)::text',
+   onboarding.operation_id))::jsonb;
+ EXCEPTION WHEN OTHERS THEN
+  RAISE EXCEPTION USING ERRCODE='55000',
+   MESSAGE=format('replica activation preflight: cannot read shard %s target authorization: %s',p_group,SQLERRM),
+   HINT='Check target authentication, matching extension SQL/binaries and control-log recovery before switching members.';
+ END;
+ IF remote->>'release_interface' IS DISTINCT FROM 'true'
+    OR remote->>'local_check_interface' IS DISTINCT FROM 'true'
+    OR remote->>'local_record_interface' IS DISTINCT FROM 'true'
+    OR remote->>'physical_interface' IS DISTINCT FROM 'true' THEN
+  RAISE EXCEPTION USING ERRCODE='55000',
+   MESSAGE=format('replica activation preflight: shard %s target is missing a required activation or physical verification interface',p_group),
+   DETAIL=left(coalesce(remote::text,'no observation'),2000),
+   HINT='Install matching verified SQL and binaries on the target before switching members; interface presence alone is not physical recovery proof.';
+ END IF;
+ IF remote->'authorization' IS DISTINCT FROM (to_jsonb(auth)-'created_at')
+    OR remote->'control'->>'cluster_uuid' IS DISTINCT FROM manifest->>'cluster_uuid'
+    OR coalesce((remote->'control'->>'last_applied')::bigint,-1)<auth.control_index THEN
+  RAISE EXCEPTION USING ERRCODE='55000',
+   MESSAGE=format('replica activation preflight: shard %s target has not applied the exact original table authorization',p_group),
+   DETAIL=left(coalesce(remote::text,'no observation'),2000),
+   HINT='Restore target control-log recovery and matching activation metadata; retain all replicas and retry.';
+ END IF;
+END $fn$;
+REVOKE ALL ON FUNCTION partdist.replica_move_activation_preflight(bigint,integer) FROM PUBLIC;
+
 -- Resume the real JOINT/FINAL protocol using the operation's immutable UUIDs.
 -- No SQL observation grants voting rights; C validates the independent log,
 -- target recovery proof, identity and both majorities at each transition.
@@ -178,6 +323,12 @@ BEGIN
    HINT='Use the same endpoints with shardpg.prepare_replica_move first. A cleaned or retired operation requires its cleanup status endpoint.';
  END IF;
  SELECT hostname,port INTO STRICT coord FROM partdist.node_map WHERE node_id=current_setting('pg_raft.coordinator_node_id')::integer;
+ -- Validate every colocated table before making even the first membership
+ -- proposal. A later group's missing authorization must not strand earlier
+ -- groups after their source voters have been removed.
+ FOREACH g IN ARRAY op.shard_ids LOOP
+  PERFORM partdist.replica_move_activation_preflight(g,op.target_node);
+ END LOOP;
  FOREACH g IN ARRAY op.shard_ids LOOP
   SELECT * INTO STRICT intent FROM partdist.replica_move_intent WHERE operation_key=p_key AND group_id=g;
   registered:=partdist.pg_raft_registered_node_identity(op.target_node);

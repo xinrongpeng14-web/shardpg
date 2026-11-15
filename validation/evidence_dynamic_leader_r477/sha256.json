@@ -1,0 +1,27 @@
+{
+  "scope": "Preserve the interrupted fixed-leader observer, current-leader validation, and original admission status.",
+  "directories": [
+    "wait-passive64-r473",
+    "verify-passive64-r475",
+    "observe-add64-r476"
+  ],
+  "redacted": [],
+  "files": {
+    "observe-add64-r476/result.json": {
+      "bytes": 637,
+      "sha256": "7a9028d0723c16158839d0fdca65f9fcb009ffbe6e295c9d4ebda0345a7ab27f"
+    },
+    "observe-add64-r476/status.log": {
+      "bytes": 3791,
+      "sha256": "18333fc8f3592fa7d5b40b3a257f1e4481b23360b17d0d39e1f7c71313e1985e"
+    },
+    "verify-passive64-r475/result.json": {
+      "bytes": 5298,
+      "sha256": "c2fd3a5f05f3ffe70276eb35c872338fa4122be133fd62a7964c29eab174aa89"
+    },
+    "wait-passive64-r473/result.json": {
+      "bytes": 88965,
+      "sha256": "9fc857236b9fb0cc7c4f47d2cd7d1a4f96b7503ade660ac96126fac1ce131619"
+    }
+  }
+}

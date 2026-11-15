@@ -1497,6 +1497,13 @@ BEGIN
  local_obs:=partdist.node_admission_observation();
  PERFORM partdist.node_admission_check_observation(local_obs,local_obs,'coordinator');
  target:=partdist.addr_exec(p_host,p_port,'SELECT partdist.node_admission_observation()::text')::jsonb;
+ IF (target->'identity'->>'node_id')::integer > 32767 OR
+    current_setting('pg_raft.node_id')::integer > 32767 OR
+    EXISTS (SELECT 1 FROM partdist.node_map WHERE node_id > 32767 AND status <> 'removed') THEN
+  RAISE EXCEPTION USING ERRCODE='0A000',
+   MESSAGE='node IDs above 32767 are not supported by the current VACU transaction and recovery protocol',
+   HINT='Choose a new node ID in 1..32767. Preserve existing high-ID nodes and their data until a complete signed-GXID compatibility upgrade is available.';
+ END IF;
  PERFORM partdist.node_admission_check_observation(local_obs,target,format('%s:%s',p_host,p_port));
  node:=(target->'identity'->>'node_id')::integer;
  ident:=jsonb_build_object('cluster_uuid',target->'identity'->>'cluster_uuid','node_id',node,
@@ -1547,8 +1554,27 @@ BEGIN
  deadline:=clock_timestamp()+interval '120 seconds';
  LOOP
   target:=partdist.addr_exec(p_host,p_port,'SELECT partdist.pg_raft_node_identity_status()::text')::jsonb;
-  EXIT WHEN target->>'state' IN ('staging','active');
-  IF clock_timestamp()>deadline THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='node admission paused at passive identity catch-up',HINT='Check authentication, control prefix transfer and target history; repeat the same endpoint.'; END IF;
+  -- RNI can be learned from the authenticated passive-prefix proof before
+  -- this node has durably appended/applied the same control prefix. Identity
+  -- discovery alone is not activation readiness. Observe real progress here;
+  -- the C activation path still verifies the exact current boundary itself.
+  members:=partdist.pg_raft_membership_status(0);
+  remote_members:=partdist.addr_exec(p_host,p_port,'SELECT partdist.pg_raft_membership_status(0)::text')::jsonb;
+  EXIT WHEN target->>'state' IN ('staging','active')
+    AND remote_members->>'phase'='stable'
+    AND remote_members->'config_index'=members->'config_index'
+    AND remote_members->'config_term'=members->'config_term'
+    AND remote_members->'committed_voters'=members->'committed_voters'
+    AND remote_members->'learners'=members->'learners'
+    AND (remote_members->>'last_applied')::bigint>=(members->>'journal_commit_index')::bigint
+    AND (remote_members->>'journal_commit_index')::bigint>=(members->>'journal_commit_index')::bigint;
+  IF clock_timestamp()>deadline THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='node admission paused at passive control-prefix catch-up',
+    DETAIL=format('operation=%s identity=%s target_commit=%s target_applied=%s required_commit=%s target_config=%s required_config=%s',
+     key,target->>'state',remote_members->>'journal_commit_index',remote_members->>'last_applied',
+     members->>'journal_commit_index',remote_members->>'config_index',members->>'config_index'),
+    HINT='Preserve the original node and request IDs. Check target apply/storage and control replication logs, then repeat add-node with the same endpoint; identity discovery has not granted a vote.';
+  END IF;
   PERFORM pg_sleep(1);
  END LOOP;
  IF registered IS NULL OR registered->>'state'<>'active' THEN
@@ -1576,8 +1602,42 @@ BEGIN
   idx:=partdist.node_admission_request(key,'promote',ident,p_host,p_port,promote);
   idx:=partdist.node_admission_request(key,'finalize',ident,p_host,p_port,promote);
  END IF;
- -- sync_node_metadata independently proves stable FINAL and target apply;
- -- only its fixed pure metadata RPCs use Citus native commit.
+ -- FINAL may be committed on the leader before the target has applied it.
+ -- Wait until the target has applied the coordinator's committed FINAL configuration;
+ -- sync_node_metadata performs its own independent checks immediately after.
+ deadline:=clock_timestamp()+interval '120 seconds';
+ LOOP
+  members:=partdist.pg_raft_membership_status(0);
+  remote_members:=partdist.addr_exec(p_host,p_port,'SELECT partdist.pg_raft_membership_status(0)::text')::jsonb;
+  target:=partdist.addr_exec(p_host,p_port,'SELECT partdist.pg_raft_node_identity_status()::text')::jsonb;
+  IF target->>'cluster_uuid' IS DISTINCT FROM ident->>'cluster_uuid'
+     OR target->>'incarnation' IS DISTINCT FROM ident->>'incarnation'
+     OR target->>'system_identifier' IS DISTINCT FROM ident->>'system_identifier'
+     OR target->>'node_id' IS DISTINCT FROM node::text THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='node admission target identity changed during stable membership catch-up',
+    DETAIL='operation='||key,
+    HINT='Preserve the original node and request IDs. Check the target endpoint and durable node identity; do not create a replacement identity.';
+  END IF;
+  EXIT WHEN target->>'state'='active'
+   AND members->>'phase'='stable' AND remote_members->>'phase'='stable'
+   AND remote_members->'local_voter'='true'::jsonb
+   AND members->'committed_voters' @> to_jsonb(ARRAY[node])
+   AND remote_members->'config_index'=members->'config_index'
+   AND remote_members->'config_term'=members->'config_term'
+   AND remote_members->'committed_voters'=members->'committed_voters'
+   AND remote_members->'learners'=members->'learners'
+   AND (remote_members->>'last_applied')::bigint>=(members->>'config_index')::bigint
+   AND (remote_members->>'journal_commit_index')::bigint>=(members->>'config_index')::bigint;
+  IF clock_timestamp()>deadline THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='node admission paused at stable membership catch-up',
+    DETAIL=format('operation=%s target_commit=%s target_applied=%s target_config=%s required_config=%s',
+     key,remote_members->>'journal_commit_index',remote_members->>'last_applied',
+     remote_members->>'config_index',members->>'config_index'),
+    HINT='Preserve the original node and request IDs. Check target apply and connectivity, then repeat add-node with the same endpoint.';
+  END IF;
+  PERFORM pg_sleep(1);
+ END LOOP;
+ -- Only the fixed pure metadata RPCs use Citus native commit.
  FOR metadata IN SELECT * FROM shardpg.sync_node_metadata(p_host,p_port) LOOP
   step:=metadata.step;detail:=metadata.detail::text;secs:=extract(epoch FROM clock_timestamp()-started)::integer;RETURN NEXT;
  END LOOP;
@@ -1821,6 +1881,14 @@ BEGIN
         CASE WHEN v_raw IS NULL THEN 'cannot inspect target Raft group capacity'
              ELSE format('target data groups|missing bucket groups|max_groups = %s; includes one control group', v_raw) END;
     FOREACH sid IN ARRAY b.sids LOOP
+        BEGIN
+            PERFORM partdist.replica_move_activation_preflight(sid, v_to);
+            RETURN QUERY SELECT format('shard_%s_activation_compat', sid), true,
+                'original table authorization and target control application match; physical recovery remains separately required'::text;
+        EXCEPTION WHEN OTHERS THEN
+            RETURN QUERY SELECT format('shard_%s_activation_compat', sid), false,
+                format('activation preflight failed (%s): %s; preserve replicas and reconcile the reported authorization, target extension or control recovery', SQLSTATE, SQLERRM);
+        END;
         SELECT ARRAY[primary_node] || secondary_nodes INTO v_registered
           FROM partdist.partition_map WHERE partition_id = sid::oid;
         RETURN QUERY SELECT format('shard_%s_route', sid),
@@ -2535,6 +2603,22 @@ CREATE OR REPLACE FUNCTION partdist.partwal_conflict_truncate_status(
 ) RETURNS JSONB LANGUAGE c STRICT VOLATILE
     AS '$libdir/pg_partdist', 'pg_partdist_partwal_conflict_truncate_status';
 
+CREATE OR REPLACE FUNCTION partdist.partwal_conflict_durable_intent(p_partition_id OID)
+RETURNS JSONB LANGUAGE c STRICT VOLATILE
+    AS '$libdir/pg_partdist', 'pg_partdist_partwal_conflict_durable_intent';
+
+CREATE OR REPLACE FUNCTION partdist.partwal_recovery_demote(oid,bigint,bigint,bigint,bigint,bigint,uuid)
+RETURNS boolean LANGUAGE c STRICT VOLATILE
+    AS '$libdir/pg_partdist', 'pg_partdist_partwal_recovery_demote';
+
+CREATE OR REPLACE FUNCTION partdist.shard_storage_fence(oid)
+RETURNS boolean LANGUAGE c STRICT VOLATILE
+    AS '$libdir/pg_partdist', 'pg_partdist_shard_storage_fence';
+
+CREATE OR REPLACE FUNCTION partdist.pg_partdist_replication_protocol()
+RETURNS JSONB LANGUAGE c VOLATILE
+    AS '$libdir/pg_partdist', 'pg_partdist_replication_protocol';
+
 CREATE OR REPLACE FUNCTION partdist.partwal_verify_prefix_inventory(
     p_partition_id OID, p_keep_plsn BIGINT
 ) RETURNS JSONB LANGUAGE c STRICT VOLATILE
@@ -2554,6 +2638,9 @@ REVOKE ALL ON FUNCTION partdist.partwal_verify_and_sync_record(
     partdist.partwal_truncate_to(OID, BIGINT),
     partdist.partwal_stage_conflict_truncate(OID, BIGINT, BIGINT, BIGINT, BIGINT, BIGINT),
     partdist.partwal_conflict_truncate_status(OID),
+    partdist.partwal_conflict_durable_intent(OID),
+    partdist.partwal_recovery_demote(OID,BIGINT,BIGINT,BIGINT,BIGINT,BIGINT,UUID),
+    partdist.shard_storage_fence(OID),
     partdist.partwal_verify_prefix_inventory(OID, BIGINT),
     partdist.partwal_resolve_conflict_truncate(OID, BIGINT, BIGINT, BIGINT, BIGINT, TEXT, BIGINT)
     FROM PUBLIC;

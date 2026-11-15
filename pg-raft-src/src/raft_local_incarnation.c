@@ -3,6 +3,7 @@
 #include "raft_local_incarnation.h"
 
 #include <errno.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <stdbool.h>
@@ -25,6 +26,8 @@
 #define RLI_LOCK "pg_raft_local_incarnation.lock"
 #define RLI_HISTORY "pg_raft_local_incarnation.history"
 #define RLI_WITNESS "pg_raft_local_incarnation.witness"
+#define RLI_PENDING "pg_raft_local_incarnation.pending"
+#define RLI_PENDING_HEADER 88U
 #define RLI_VERSION 2U
 #define RLI_HEADER 64U
 #define RLI_RECORD 88U
@@ -35,6 +38,7 @@
 static const unsigned char lock_magic[8] = {'R','L','I','L','0','0','0','1'};
 static const unsigned char history_magic[8] = {'R','L','I','H','0','0','0','1'};
 static const unsigned char witness_magic[8] = {'R','L','I','W','0','0','0','1'};
+static const unsigned char pending_magic[8] = {'R','L','I','P','0','0','0','1'};
 static unsigned temp_counter;
 
 #ifdef RLI_TESTING
@@ -164,16 +168,21 @@ static int read_all(int fd, void *buf, size_t size)
     return 0;
 }
 
-static bool same_file_state(const struct stat *a, const struct stat *b)
+static bool same_inode_state(const struct stat *a, const struct stat *b)
 {
     return S_ISREG(a->st_mode) && S_ISREG(b->st_mode) &&
-           a->st_nlink == 1 && b->st_nlink == 1 &&
+           a->st_nlink == b->st_nlink &&
            a->st_dev == b->st_dev && a->st_ino == b->st_ino &&
            a->st_size == b->st_size &&
            a->st_mtim.tv_sec == b->st_mtim.tv_sec &&
            a->st_mtim.tv_nsec == b->st_mtim.tv_nsec &&
            a->st_ctim.tv_sec == b->st_ctim.tv_sec &&
            a->st_ctim.tv_nsec == b->st_ctim.tv_nsec;
+}
+
+static bool same_file_state(const struct stat *a, const struct stat *b)
+{
+    return a->st_nlink == 1 && same_inode_state(a, b);
 }
 
 /* A valid image can be visible after rename even when the writer's final
@@ -463,7 +472,7 @@ static bool records_valid(const unsigned char *history, uint32_t count)
     return valid;
 }
 
-static int load_locked(int dirfd, const RliIdentity *id,
+static int load_locked_unchecked(int dirfd, const RliIdentity *id,
                        unsigned char **history_out, uint32_t *count_out,
                        struct stat *history_stat_out,
                        struct stat *witness_stat_out, bool repair_witness)
@@ -547,6 +556,27 @@ error:
     return -1;
 }
 
+/* All ordinary readers and writers take the same node lock before this
+ * check. A present, malformed or uncertain pending file fences the store;
+ * ENOENT alone does not prove freshness against the control quorum. */
+static int pending_absent(int dirfd)
+{
+    struct stat st;
+    if (fstatat(dirfd, RLI_PENDING, &st, AT_SYMLINK_NOFOLLOW) == 0)
+    { errno = EBUSY; return -1; }
+    return errno == ENOENT ? 0 : -1;
+}
+
+static int load_locked(int dirfd, const RliIdentity *id,
+                       unsigned char **history_out, uint32_t *count_out,
+                       struct stat *history_stat_out,
+                       struct stat *witness_stat_out, bool repair_witness)
+{
+    if (pending_absent(dirfd) < 0) return -1;
+    return load_locked_unchecked(dirfd, id, history_out, count_out,
+                                 history_stat_out, witness_stat_out, repair_witness);
+}
+
 static int lock_open_mode(int dirfd, const RliIdentity *id,
                           bool wait, bool exclusive)
 {
@@ -605,6 +635,67 @@ static int lock_path_current(int dirfd, int lockfd)
     return 0;
 }
 
+static int install_missing_component(int dirfd, const char *name,
+                                     const unsigned char *data, size_t len);
+
+/* linkat publishes a fully synced inode before removing its temporary name.
+ * If a process exits between those steps, an exact retry may finish unlinking
+ * the sole matching temporary hard link. Never touch another inode or an
+ * unexpected name; ambiguous situations stay fenced for controlled repair. */
+static int pending_finish_link(int dirfd, const unsigned char *expected, size_t len)
+{
+    const char prefix[] = RLI_PENDING ".repair.";
+    int fd = -1, scanfd = -1, e, matches = 0, result = -1;
+    DIR *dir = NULL;
+    struct dirent *entry;
+    struct stat st, named, temp;
+    unsigned char *bytes = NULL;
+    char match[NAME_MAX + 1];
+    fd = openat(dirfd, RLI_PENDING, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -1;
+    if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size < 0 ||
+        (uint64_t) st.st_size != len || (st.st_nlink != 1 && st.st_nlink != 2))
+    { errno = EILSEQ; goto done; }
+    bytes = malloc(len ? len : 1);
+    if (!bytes || read_all(fd, bytes, len) < 0) goto done;
+    if (memcmp(bytes, expected, len)) { errno = EEXIST; goto done; }
+    if (fstatat(dirfd, RLI_PENDING, &named, AT_SYMLINK_NOFOLLOW) < 0 ||
+        !same_inode_state(&st, &named)) { errno = EILSEQ; goto done; }
+    if (st.st_nlink == 1) { result = 0; goto done; }
+    scanfd = dup(dirfd);
+    if (scanfd < 0) goto done;
+    dir = fdopendir(scanfd);
+    if (!dir) goto done;
+    scanfd = -1;
+    for (;;)
+    {
+        errno = 0;
+        entry = readdir(dir);
+        if (!entry) { if (errno) goto done; break; }
+        if (strncmp(entry->d_name, prefix, sizeof(prefix) - 1)) continue;
+        if (fstatat(dirfd, entry->d_name, &temp, AT_SYMLINK_NOFOLLOW) < 0)
+            goto done;
+        if (S_ISREG(temp.st_mode) && temp.st_dev == st.st_dev && temp.st_ino == st.st_ino)
+        {
+            if (++matches > 1) { errno = EILSEQ; goto done; }
+            if (strlen(entry->d_name) >= sizeof(match)) { errno = ENAMETOOLONG; goto done; }
+            strcpy(match, entry->d_name);
+        }
+    }
+    if (matches != 1 || fstatat(dirfd, match, &temp, AT_SYMLINK_NOFOLLOW) < 0 ||
+        temp.st_dev != st.st_dev || temp.st_ino != st.st_ino ||
+        fstatat(dirfd, RLI_PENDING, &named, AT_SYMLINK_NOFOLLOW) < 0 ||
+        !same_inode_state(&st, &named)) { errno = EILSEQ; goto done; }
+    if (unlinkat(dirfd, match, 0) < 0 || fsync(dirfd) < 0) goto done;
+    result = 0;
+done:
+    e = errno;
+    if (dir) closedir(dir);
+    if (scanfd >= 0) close(scanfd);
+    if (fd >= 0) close(fd);
+    free(bytes); errno = e; return result;
+}
+
 int rli_create(const char *directory, const RliIdentity *id)
 {
     int dirfd, e;
@@ -615,7 +706,7 @@ int rli_create(const char *directory, const RliIdentity *id)
     dirfd = open_directory(directory);
     if (dirfd < 0) return -1;
     {
-        const char *names[] = {"postmaster.pid", RLI_LOCK, RLI_HISTORY, RLI_WITNESS};
+        const char *names[] = {"postmaster.pid", RLI_LOCK, RLI_HISTORY, RLI_WITNESS, RLI_PENDING};
         unsigned i;
         for (i = 0; i < sizeof(names) / sizeof(names[0]); i++)
         {
@@ -637,6 +728,179 @@ int rli_create(const char *directory, const RliIdentity *id)
     { e = errno; close(dirfd); errno = e; return -1; }
     if (close(dirfd) < 0) return -1;
     return 0;
+}
+
+int rli_anchor_stage(const char *directory, const RliIdentity *id,
+                     const unsigned char incarnation[16],
+                     const unsigned char request[16],
+                     const unsigned char *previous, size_t previous_len,
+                     const unsigned char *target, size_t target_len)
+{
+    int dirfd = -1, lockfd = -1, e, result = -1;
+    unsigned char *current = NULL, *pending = NULL, *existing = NULL;
+    size_t current_len, total, existing_len = 0;
+    uint32_t count, i, target_count;
+    struct stat pending_stat;
+    bool pending_exists;
+    const size_t max_history = RLI_HEADER + (size_t) RLI_MAX_RECORDS * RLI_RECORD + RLI_TRAILER;
+    if (!valid_identity(id) || !incarnation || !nonzero_uuid(incarnation) ||
+        !request || !nonzero_uuid(request) || !previous || !target ||
+        previous_len < RLI_HEADER + RLI_TRAILER || previous_len > max_history ||
+        target_len < RLI_HEADER + RLI_TRAILER || target_len > max_history)
+    { errno = EINVAL; return -1; }
+    dirfd = open_directory(directory);
+    if (dirfd < 0) return -1;
+    lockfd = lock_open_mode(dirfd, id, false, true);
+    if (lockfd < 0) goto done;
+    if (fstatat(dirfd, RLI_PENDING, &pending_stat, AT_SYMLINK_NOFOLLOW) == 0)
+        pending_exists = true;
+    else if (errno == ENOENT)
+        pending_exists = false;
+    else
+        goto done;
+    /* The only unchecked reader is this staging protocol. It cannot make
+     * the history authoritative or clear a previously staged operation.
+     * A pending publication may have stopped between history and witness;
+     * never repair that pair without the exact control proof. */
+    if (load_locked_unchecked(dirfd, id, &current, &count, NULL, NULL, !pending_exists) < 0)
+        goto done;
+    current_len = RLI_HEADER + (size_t) count * RLI_RECORD + RLI_TRAILER;
+    if (previous_len != current_len || memcmp(previous, current, current_len) ||
+        count == RLI_MAX_RECORDS || target_len != current_len + RLI_RECORD ||
+        !common_valid(target, history_magic, id, (uint32_t) target_len))
+    { errno = ESTALE; goto done; }
+    target_count = get32(target + 28);
+    if (target_count != count + 1 || get64(target + 48) != target_count ||
+        get64(target + 56) != 0 ||
+        memcmp(target + RLI_HEADER, current + RLI_HEADER, (size_t) count * RLI_RECORD) ||
+        get32(target + target_len - RLI_TRAILER) != crc32(target, target_len - RLI_TRAILER) ||
+        memcmp(target + RLI_HEADER + (size_t) count * RLI_RECORD + 64, request, 16) ||
+        !records_valid(target, target_count))
+    { errno = EILSEQ; goto done; }
+    for (i = 0; i < count; i++)
+        if (!memcmp(current + RLI_HEADER + (size_t) i * RLI_RECORD + 64, request, 16))
+        { errno = EEXIST; goto done; }
+    total = RLI_PENDING_HEADER + previous_len + target_len + RLI_TRAILER;
+    pending = calloc(1, total);
+    if (!pending) goto done;
+    memcpy(pending, pending_magic, 8); put32(pending + 8, 1);
+    put32(pending + 12, (uint32_t) total); put64(pending + 16, id->system_identifier);
+    put32(pending + 24, id->node_id); put32(pending + 28, count);
+    memcpy(pending + 32, id->cluster_uuid, 16); memcpy(pending + 48, incarnation, 16);
+    memcpy(pending + 64, request, 16); put32(pending + 80, (uint32_t) previous_len);
+    put32(pending + 84, (uint32_t) target_len);
+    memcpy(pending + RLI_PENDING_HEADER, previous, previous_len);
+    memcpy(pending + RLI_PENDING_HEADER + previous_len, target, target_len);
+    put32(pending + total - RLI_TRAILER, crc32(pending, total - RLI_TRAILER));
+    /* A crash during initial write must not publish a truncated pending
+     * record: install_missing_component fsyncs an exclusive temporary file
+     * before linking its complete inode to the final name. */
+    if (install_missing_component(dirfd, RLI_PENDING, pending, total) < 0)
+    {
+        if (errno != EEXIST || pending_finish_link(dirfd, pending, total) < 0 ||
+            read_component(dirfd, RLI_PENDING,
+             RLI_PENDING_HEADER + 2 * max_history + RLI_TRAILER,
+             &existing, &existing_len, &pending_stat) < 0)
+            goto done;
+        if (existing_len != total || memcmp(existing, pending, total))
+        { errno = EEXIST; goto done; }
+        if (sync_component(dirfd, RLI_PENDING, &pending_stat) < 0 || fsync(dirfd) < 0)
+            goto done;
+    }
+    if (lock_path_current(dirfd, lockfd) < 0) goto done;
+    result = 0;
+done:
+    e = errno; free(current); free(pending); free(existing);
+    if (lockfd >= 0) close(lockfd);
+    if (dirfd >= 0) close(dirfd);
+    errno = e;
+    return result;
+}
+
+void rli_anchor_pending_free(RliAnchorPending *pending)
+{
+    if (!pending) return;
+    free(pending->previous); free(pending->target);
+    memset(pending, 0, sizeof(*pending));
+}
+
+int rli_anchor_inspect(const char *directory, const RliIdentity *id,
+                       RliAnchorPending *out)
+{
+    int dirfd = -1, lockfd = -1, fd = -1, e, result = -1;
+    unsigned char *raw = NULL, *check = NULL, *previous, *target;
+    size_t len, check_len = 0, previous_len, target_len;
+    uint32_t count, i;
+    struct stat st, checked;
+    RliAnchorPending pending = {0};
+    const size_t max_history = RLI_HEADER + (size_t) RLI_MAX_RECORDS * RLI_RECORD + RLI_TRAILER;
+
+    if (!valid_identity(id) || !out) { errno = EINVAL; return -1; }
+    memset(out, 0, sizeof(*out));
+    dirfd = open_directory(directory);
+    if (dirfd < 0) return -1;
+    lockfd = lock_open_mode(dirfd, id, false, true);
+    if (lockfd < 0) goto done;
+    fd = openat(dirfd, RLI_PENDING, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+    {
+        if (errno == ENOENT && fsync(dirfd) == 0 && lock_path_current(dirfd, lockfd) == 0)
+            result = 0;
+        goto done;
+    }
+    if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size < 0 ||
+        (st.st_nlink != 1 && st.st_nlink != 2) ||
+        (uint64_t) st.st_size > RLI_PENDING_HEADER + 2 * max_history + RLI_TRAILER ||
+        (uint64_t) st.st_size < RLI_PENDING_HEADER + 2 * (RLI_HEADER + RLI_TRAILER) + RLI_TRAILER)
+    { errno = EILSEQ; goto done; }
+    len = (size_t) st.st_size;
+    raw = malloc(len);
+    if (!raw || read_all(fd, raw, len) < 0) goto done;
+    count = get32(raw + 28); previous_len = get32(raw + 80); target_len = get32(raw + 84);
+    if (memcmp(raw, pending_magic, 8) || get32(raw + 8) != 1 || get32(raw + 12) != len ||
+        get64(raw + 16) != id->system_identifier || get32(raw + 24) != id->node_id ||
+        memcmp(raw + 32, id->cluster_uuid, 16) || !nonzero_uuid(raw + 48) ||
+        !nonzero_uuid(raw + 64) || count >= RLI_MAX_RECORDS ||
+        previous_len != RLI_HEADER + (size_t) count * RLI_RECORD + RLI_TRAILER ||
+        target_len != previous_len + RLI_RECORD ||
+        len != RLI_PENDING_HEADER + previous_len + target_len + RLI_TRAILER ||
+        get32(raw + len - RLI_TRAILER) != crc32(raw, len - RLI_TRAILER))
+    { errno = EILSEQ; goto done; }
+    previous = raw + RLI_PENDING_HEADER; target = previous + previous_len;
+    if (!common_valid(previous, history_magic, id, (uint32_t) previous_len) ||
+        !common_valid(target, history_magic, id, (uint32_t) target_len) ||
+        get32(previous + 28) != count || get64(previous + 48) != count ||
+        get64(previous + 56) != 0 || get32(target + 28) != count + 1 ||
+        get64(target + 48) != count + 1 || get64(target + 56) != 0 ||
+        get32(previous + previous_len - RLI_TRAILER) != crc32(previous, previous_len - RLI_TRAILER) ||
+        get32(target + target_len - RLI_TRAILER) != crc32(target, target_len - RLI_TRAILER) ||
+        memcmp(previous + RLI_HEADER, target + RLI_HEADER, (size_t) count * RLI_RECORD) ||
+        memcmp(target + RLI_HEADER + (size_t) count * RLI_RECORD + 64, raw + 64, 16) ||
+        !records_valid(previous, count) || !records_valid(target, count + 1))
+    { errno = EILSEQ; goto done; }
+    for (i = 0; i < count; i++)
+        if (!memcmp(previous + RLI_HEADER + (size_t) i * RLI_RECORD + 64, raw + 64, 16))
+        { errno = EILSEQ; goto done; }
+    if (pending_finish_link(dirfd, raw, len) < 0 ||
+        read_component(dirfd, RLI_PENDING, RLI_PENDING_HEADER + 2 * max_history + RLI_TRAILER,
+                       &check, &check_len, &checked) < 0 ||
+        check_len != len || memcmp(check, raw, len) ||
+        sync_component(dirfd, RLI_PENDING, &checked) < 0 || fsync(dirfd) < 0 ||
+        lock_path_current(dirfd, lockfd) < 0)
+    { if (!errno) errno = EILSEQ; goto done; }
+    pending.previous = malloc(previous_len); pending.target = malloc(target_len);
+    if (!pending.previous || !pending.target) goto done;
+    memcpy(pending.previous, previous, previous_len); memcpy(pending.target, target, target_len);
+    pending.previous_len = previous_len; pending.target_len = target_len;
+    memcpy(pending.node_incarnation, raw + 48, 16); memcpy(pending.request_id, raw + 64, 16);
+    *out = pending; memset(&pending, 0, sizeof(pending)); result = 1;
+done:
+    e = errno;
+    rli_anchor_pending_free(&pending); free(raw); free(check);
+    if (fd >= 0) close(fd);
+    if (lockfd >= 0) close(lockfd);
+    if (dirfd >= 0) close(dirfd);
+    errno = e; return result;
 }
 
 int rli_get(const char *directory, const RliIdentity *id,
@@ -740,6 +1004,70 @@ static int compare_latest(const void *a, const void *b)
         return left->group_id < right->group_id ? -1 : 1;
     if (left->sequence == right->sequence) return 0;
     return left->sequence > right->sequence ? -1 : 1;
+}
+
+int rli_export_history(const char *directory, const RliIdentity *id,
+                       unsigned char **bytes, size_t *length, uint64_t *sequence)
+{
+    int dirfd, lockfd, e;
+    unsigned char *history = NULL;
+    uint32_t count;
+
+    if (!bytes || !length || !sequence || !valid_identity(id))
+    { errno = EINVAL; return -1; }
+    *bytes = NULL;
+    *length = 0;
+    *sequence = 0;
+    dirfd = open_directory(directory);
+    if (dirfd < 0) return -1;
+    lockfd = lock_open_mode(dirfd, id, false, true);
+    if (lockfd < 0) { e = errno; close(dirfd); errno = e; return -1; }
+    if (load_locked(dirfd, id, &history, &count, NULL, NULL, true) < 0 ||
+        lock_path_current(dirfd, lockfd) < 0)
+    {
+        e = errno;
+        free(history);
+        close(lockfd);
+        close(dirfd);
+        errno = e;
+        return -1;
+    }
+    close(lockfd);
+    close(dirfd);
+    *bytes = history;
+    *length = RLI_HEADER + (size_t) count * RLI_RECORD + RLI_TRAILER;
+    *sequence = count;
+    return 0;
+}
+
+int rli_export_history_prefix(const char *directory, const RliIdentity *id,
+                              uint64_t sequence, unsigned char **bytes,
+                              size_t *length)
+{
+    unsigned char *history;
+    size_t full_len, prefix_len;
+    uint64_t current;
+
+    if (!bytes || !length) { errno = EINVAL; return -1; }
+    *bytes = NULL;
+    *length = 0;
+    if (rli_export_history(directory, id, &history, &full_len, &current) < 0)
+        return -1;
+    if (sequence > current)
+    { free(history); errno = ESTALE; return -1; }
+    /* A future multi-record event may only be anchored at a complete event
+     * boundary; keep the historical validator authoritative for this too. */
+    if (!records_valid(history, (uint32_t) sequence))
+    { int e = errno; free(history); errno = e; return -1; }
+    prefix_len = RLI_HEADER + (size_t) sequence * RLI_RECORD + RLI_TRAILER;
+    put32(history + 12, (uint32_t) prefix_len);
+    put32(history + 28, (uint32_t) sequence);
+    put64(history + 48, sequence);
+    put32(history + prefix_len - RLI_TRAILER,
+          crc32(history, prefix_len - RLI_TRAILER));
+    *bytes = history;
+    *length = prefix_len;
+    return 0;
 }
 
 int rli_list(const char *directory, const RliIdentity *id,
@@ -1118,6 +1446,7 @@ static int offline_read_complete(int dirfd, const RliIdentity *id,
 static int refuse_running(int dirfd)
 {
     struct stat st;
+    if (pending_absent(dirfd) < 0) return -1;
     if (fstatat(dirfd, "postmaster.pid", &st, AT_SYMLINK_NOFOLLOW) == 0)
     { errno = EBUSY; return -1; }
     return errno == ENOENT ? 0 : -1;

@@ -1,0 +1,86 @@
+--- a/src/include/distributed/coordinator_protocol.h
++++ b/src/include/distributed/coordinator_protocol.h
+@@ -251,6 +251,24 @@
+ extern void CreateAppendDistributedShardPlacements(Oid relationId, int64 shardId,
+ 												   List *workerNodeList, int
+ 												   replicationFactor);
++/*
++ * Optional extension hook for a single fixed worker-shard creation task.
++ * The hook itself grants no authorization, vote, or transaction exception.
++ * A consumer must authenticate its own request and preserve Citus/VACU
++ * transaction semantics before adding any command.
++ */
++typedef void (*shardpg_worker_create_task_hook_type)(Oid relationId,
++													 uint64 shardId, uint32 groupId,
++													 List **commandList);
++/* Only a committed provider may prove disabled/enabled database history. */
++typedef struct ShardpgWorkerCreatePolicyV1
++{
++    uint32 version;
++    int (*database_state)(void);
++    shardpg_worker_create_task_hook_type expected_hook;
++} ShardpgWorkerCreatePolicyV1;
++extern PGDLLEXPORT shardpg_worker_create_task_hook_type shardpg_worker_create_task_hook;
++extern PGDLLEXPORT const uint32 shardpg_worker_create_task_hook_version;
+ extern void CreateShardsOnWorkers(Oid distributedRelationId, List *shardPlacements,
+ 								  bool useExclusiveConnection);
+ extern void InsertShardPlacementRows(Oid relationId, int64 shardId,
+--- a/src/backend/distributed/operations/stage_protocol.c
++++ b/src/backend/distributed/operations/stage_protocol.c
+@@ -16,6 +16,7 @@
+ 
+ #include "postgres.h"
+ 
++#include "fmgr.h"
+ #include "funcapi.h"
+ #include "libpq-fe.h"
+ #include "miscadmin.h"
+@@ -76,6 +77,11 @@
+ static bool ProcessShardStatisticsRow(PGresult *result, int64 rowIndex, uint64 *shardId,
+ 									  uint64 *shardSize);
+ 
++/* NULL preserves the original Citus path. This callback conveys identity
++ * only; authorization and durable worker receipts belong to its consumer. */
++PGDLLEXPORT shardpg_worker_create_task_hook_type shardpg_worker_create_task_hook = NULL;
++PGDLLEXPORT const uint32 shardpg_worker_create_task_hook_version = 2;
++
+ /* exports for SQL callable functions */
+ PG_FUNCTION_INFO_V1(master_create_empty_shard);
+ PG_FUNCTION_INFO_V1(master_append_table_to_shard);
+@@ -440,6 +446,36 @@
+ 		List *commandList = WorkerCreateShardCommandList(distributedRelationId,
+ 														 shardId, ddlCommandList);
+ 
++		{
++			void **legacy = find_rendezvous_variable("partdist_require_worker_create_task_v1");
++			void **slot = find_rendezvous_variable("partdist_worker_create_policy_v2");
++			ShardpgWorkerCreatePolicyV1 *policy = *slot;
++			bool invoke = shardpg_worker_create_task_hook != NULL;
++
++			if (policy == NULL && *legacy != NULL)
++				ereport(ERROR, (errmsg("ShardPG worker task policy version is incompatible")));
++			if (policy != NULL)
++			{
++				int state;
++
++				if (policy->version != 1 || policy->database_state == NULL ||
++					policy->expected_hook == NULL)
++					ereport(ERROR, (errmsg("ShardPG worker task policy is incompatible")));
++				state = policy->database_state();
++				if (state < 0 || state > 1)
++					ereport(ERROR, (errmsg("ShardPG managed database history is unavailable"),
++									errhint("Verify the committed database identity and node history before retrying.")));
++				if (state == 1 && shardpg_worker_create_task_hook != policy->expected_hook)
++					ereport(ERROR, (errmsg("ShardPG worker creation task hook is unavailable"),
++									errhint("Load matching ShardPG and Citus versions before retrying.")));
++				if (state == 0 && shardpg_worker_create_task_hook == policy->expected_hook)
++					invoke = false;
++			}
++			if (invoke)
++				shardpg_worker_create_task_hook(distributedRelationId, shardId,
++											shardPlacement->groupId, &commandList);
++		}
++
+ 		Task *task = CitusMakeNode(Task);
+ 		task->jobId = INVALID_JOB_ID;
+ 		task->taskId = taskId++;

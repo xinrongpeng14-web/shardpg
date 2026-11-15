@@ -1,0 +1,16 @@
+{
+  "functions": {
+    "partdist.drop_local_replicas(integer,bigint[],text[])": {
+      "all_voters_agree": true,
+      "node64_equal": false,
+      "diff_file": "drop_local_replicas.diff"
+    },
+    "partdist.prepared_branch_decision(oid,bigint,bigint)": {
+      "all_voters_agree": true,
+      "node64_equal": false,
+      "diff_file": "prepared_branch_decision.diff"
+    }
+  },
+  "scope": "Record function-definition differences before considering new-node SQL updates.",
+  "complete": true
+}

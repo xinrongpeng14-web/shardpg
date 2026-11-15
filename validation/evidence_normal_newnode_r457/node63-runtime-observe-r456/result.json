@@ -1,0 +1,15 @@
+{
+  "at": 1794228329.8628085,
+  "pid": 3132105,
+  "executable": "/work/pg-install-r428-isolated/bin/postgres",
+  "maps": {
+    "pg_raft.so": [
+      "/work/pg-install-r428-isolated/lib/postgresql/pg_raft.so"
+    ],
+    "pg_partdist.so": [
+      "/work/pg-install-r428-isolated/lib/postgresql/pg_partdist.so"
+    ]
+  },
+  "scope": "actual postmaster executable and shared mappings only; not voting admission or business acceptance",
+  "complete": true
+}

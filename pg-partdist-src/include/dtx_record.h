@@ -49,6 +49,69 @@ typedef enum DtxRecordKind
 #define DTX_VERDICT_COMMIT  UINT32_C(1)
 #define DTX_VERDICT_ABORT   UINT32_C(2)
 
+/* Versioned driver records use their own canonical network-order payload,
+ * not DtxRecordPayload. They are permitted only after every voter has the
+ * durable driver capability and the current Raft scope authorizes the exact
+ * bytes. An older reader must not be allowed to apply these kinds. */
+#define DTX_DRIVER_PREPARE_SET 7
+#define DTX_DRIVER_PREPARED_VOTE 8
+#define DTX_DRIVER_COMMIT_CHOICE 9
+#define DTX_DRIVER_FINAL 10
+#define DTX_DRIVER_WIRE_MAX (1024 * 1024)
+#define DTX_DRIVER_MAX_BRANCHES 256
+#define DTX_DRIVER_MAX_SHARDS 256
+#define DTX_DRIVER_MAX_GID 63
+
+typedef struct DtxDriverBranch
+{
+    uint32 node;
+    uint64 system_id;
+    unsigned char incarnation[16];
+    uint32 database_oid;
+    uint8 kind;
+    bool is_driver;
+    bool local_nonshard_writes;
+    uint16 gid_len;
+    char gid[DTX_DRIVER_MAX_GID + 1];
+    uint16 shard_offset;
+    uint16 shard_count;
+} DtxDriverBranch;
+
+typedef struct DtxDriverWireInfo
+{
+    uint8 kind;
+    unsigned char cluster_uuid[16];
+    unsigned char database_uuid[16];
+    unsigned char request_uuid[16];
+    uint64 gxid;
+    uint64 coord_group;
+    uint64 coord_generation;
+    uint32 driver_node;
+    uint64 driver_system_id;
+    unsigned char driver_incarnation[16];
+    uint32 driver_database_oid;
+    char driver_gid[DTX_DRIVER_MAX_GID + 1];
+    uint16 branch_count;
+    uint16 shard_count;
+    uint64 native_xid;
+    unsigned char prepare_evidence[32];
+    uint8 verdict;
+    uint64 commit_ts;
+    DtxDriverBranch branches[DTX_DRIVER_MAX_BRANCHES];
+    uint64 shards[DTX_DRIVER_MAX_SHARDS];
+    unsigned char digest[32]; /* SHA-256 of the complete canonical record */
+    unsigned char seal[32];   /* kind 7: digest; later kinds: recorded seal */
+} DtxDriverWireInfo;
+
+/* Validation is strict and side-effect free. The decoder throws ERROR for
+ * malformed input, including unknown versions, non-canonical ordering and
+ * failed CRC. It never certifies identity or authority. */
+extern void DtxDriverWireValidate(const unsigned char *data, size_t len,
+                                  DtxDriverWireInfo *info);
+extern unsigned char *DtxDriverWireEncode(const DtxDriverWireInfo *info,
+                                          size_t *out_len);
+extern void DtxDriverWireInit(void);
+
 /*
  * 定长部分 32 字节；participants[] 紧随其后，由 DECISION / COMMIT_DECISION 记录携带。
  * PREPARE 记录**不带**参与者清单——那正是 §2.2 用推定中止换掉"协调者续跑"

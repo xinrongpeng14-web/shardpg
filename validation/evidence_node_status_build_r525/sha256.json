@@ -1,0 +1,17 @@
+{
+  "scope": "Archive the entire node-status rejected candidate r523 evidence directory, redacting credentials.\n\nDoes not open a password file or contact any database; source files stay intact.\nThe manifest records hashes both before redaction and for exported bytes.\n",
+  "files": {
+    "result.json": {
+      "source_sha256": "1c06ff2cd0d808ce2903fdb0741f3c3d7845c8ff410f4979432ccdb8c70163f7",
+      "export_sha256": "c58a1d7b53e033dcee50374fbfeee0e8279c13b1f62e8b12096a1b5f250fe009",
+      "export_bytes": 1598,
+      "redactions": 0
+    },
+    "build.log": {
+      "source_sha256": "46958ec1a6e4c25afc092aa361c573b4e9944312675d2816815fe19ccc050d74",
+      "export_sha256": "46958ec1a6e4c25afc092aa361c573b4e9944312675d2816815fe19ccc050d74",
+      "export_bytes": 3420,
+      "redactions": 0
+    }
+  }
+}

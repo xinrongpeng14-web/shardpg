@@ -1,0 +1,85 @@
+{
+  "scope": "Observe live control quorum hints after the original retry precheck failed.\nStatus readers may perform normal recovery; no membership operation is issued.\n",
+  "samples": [
+    {
+      "at": 1794233959.8322613,
+      "rows": [
+        [
+          true,
+          "leader",
+          393,
+          1,
+          929,
+          929
+        ]
+      ]
+    },
+    {
+      "at": 1794233965.5303583,
+      "rows": [
+        [
+          true,
+          "leader",
+          393,
+          1,
+          929,
+          929
+        ]
+      ]
+    },
+    {
+      "at": 1794233972.0553882,
+      "rows": [
+        [
+          true,
+          "leader",
+          393,
+          1,
+          929,
+          929
+        ]
+      ]
+    },
+    {
+      "at": 1794233977.3443384,
+      "rows": [
+        [
+          true,
+          "leader",
+          393,
+          1,
+          929,
+          929
+        ]
+      ]
+    },
+    {
+      "at": 1794233983.3196275,
+      "rows": [
+        [
+          true,
+          "leader",
+          393,
+          1,
+          929,
+          929
+        ]
+      ]
+    },
+    {
+      "at": 1794233992.1003532,
+      "rows": [
+        [
+          true,
+          "leader",
+          393,
+          1,
+          929,
+          929
+        ]
+      ]
+    }
+  ],
+  "complete": true,
+  "finished": 1794234000.0735252
+}

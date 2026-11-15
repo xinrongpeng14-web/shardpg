@@ -1,0 +1,56 @@
+{
+  "scope": "Read the exact branch evidence after r367's node47 unknown result. No\nbusiness transaction, marker repair, replay toggle or decision write. Retain\nserver errors and SQL timings to distinguish bounded lookup from missing data.\n",
+  "calls": [
+    {
+      "node": 47,
+      "sql": "SELECT partdist.shard_clog_recovery_identity(%s::oid,81920)",
+      "args": [
+        27054
+      ],
+      "at": 1794224145.5610511,
+      "rows": [
+        [
+          {
+            "gxid": 155652,
+            "status": 2,
+            "start_ts": 4400023,
+            "commit_ts": 4400024
+          }
+        ]
+      ],
+      "seconds": 0.7474768161773682
+    },
+    {
+      "node": 47,
+      "sql": "SELECT * FROM partdist.prepared_branch_decision(%s::oid,81920,4400023)",
+      "args": [
+        27054
+      ],
+      "at": 1794224146.309334,
+      "rows": [
+        [
+          155652,
+          102012,
+          1970324837207594,
+          1,
+          4400024
+        ]
+      ],
+      "seconds": 13.006169080734253
+    },
+    {
+      "node": 47,
+      "sql": "SELECT * FROM partdist.dtx_peek(102012,155652)",
+      "args": [],
+      "at": 1794224159.316461,
+      "rows": [
+        [
+          1,
+          4400024
+        ]
+      ],
+      "seconds": 1.176009178161621
+    }
+  ],
+  "complete": true
+}

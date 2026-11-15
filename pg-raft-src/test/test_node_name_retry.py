@@ -4,6 +4,8 @@ import re,subprocess,tempfile
 root=Path(__file__).resolve().parents[1];s=(root/'src/raft_consensus.c').read_text()
 def extract(name,ret):
  m=re.search(r'static '+ret+r'\s+'+name+r'\([^)]*\)\s*\{.*?\n\}',s,re.S);assert m,name;return m.group()+'\n'
+from descriptor_fixture import include_descriptor_parser
+extract = include_descriptor_parser(extract, s)
 c=r'''
 #include "raft_durable_log.h"
 #include <assert.h>

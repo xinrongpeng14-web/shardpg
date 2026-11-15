@@ -24,7 +24,15 @@ int main(int argc, char **argv)
     sid = strtoull(argv[2], &end, 10);
     if (errno || argv[2][0] < '0' || argv[2][0] > '9' || *end || !sid) return 2;
     node = strtoull(argv[3], &end, 10);
-    if (errno || argv[3][0] < '0' || argv[3][0] > '9' || *end || !node || node >= 65535) return 2;
+    if (errno || argv[3][0] < '0' || argv[3][0] > '9' || *end || !node || node > 32767) {
+        fprintf(stderr, "node ID must be 1..32767: VACU high-bit GXID recovery is not yet supported\n");
+        return 2;
+    }
+    for (i = 0; i < (int)n_voters; i++)
+        if (bootstrap_voters[i] > 32767) {
+            fprintf(stderr, "bootstrap voter ID exceeds 32767: VACU high-bit GXID recovery is not yet supported\n");
+            return 2;
+        }
     for (i = 0; i < 8; i++)
     {
         incarnation[i] = (unsigned char) (sid >> (8 * i));

@@ -1171,6 +1171,8 @@ _PG_init(void)
         *rv = (void *) pg_raft_partwal_capture;
         rv = find_rendezvous_variable("partdist_partwal_prepare_capture_v1");
         *rv = (void *) pg_raft_partwal_prepare_capture;
+        rv = find_rendezvous_variable("partdist_partwal_prepare_capture_v2");
+        *rv = (void *) pg_raft_partwal_prepare_capture_v2;
     }
 
     DefineCustomBoolVariable("pg_raft.dtx_2pc_enabled",

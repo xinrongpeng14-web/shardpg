@@ -1,0 +1,22 @@
+{
+  "scope": "Preserve normal real-cluster repeat and final parser check on real captured psql text.",
+  "directories": [
+    "check-error-output-r504",
+    "repeat-admit-node64-r502"
+  ],
+  "redacted": [],
+  "files": {
+    "check-error-output-r504/result.json": {
+      "bytes": 587,
+      "sha256": "748b7607e1fcc90e0fb3afd1bac678264b6e45e55c6aa1863578096062bd6ec5"
+    },
+    "repeat-admit-node64-r502/repeat.log": {
+      "bytes": 2722,
+      "sha256": "4c60f6dc1874183e01e90f2a12c8346c8b1debbf8495204c57fe319b915e9fc7"
+    },
+    "repeat-admit-node64-r502/result.json": {
+      "bytes": 21417,
+      "sha256": "5f3cce1e062def804e6648bd5706d4ab4321357273c52cb601b2d3725b52b68b"
+    }
+  }
+}

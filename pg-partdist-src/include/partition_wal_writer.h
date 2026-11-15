@@ -14,6 +14,7 @@
 #include "access/xlogdefs.h"
 #include "common/relpath.h"
 #include "utils/timestamp.h"
+#include "utils/uuid.h"
 
 /* 256 KB write buffer per partition */
 #define PARWAL_WRITER_BUFFER_SIZE   (256 * 1024)
@@ -36,6 +37,7 @@ typedef struct PartitionWALWriter
 
     bool            enospc_stalled;      /* true while disk is full */
     TimestampTz     last_stall_time;     /* when enospc_stalled was last set */
+    struct ShardWriterLease *lease;      /* backend-local lifetime authority */
 } PartitionWALWriter;
 
 /*
@@ -50,6 +52,13 @@ extern PartitionWALWriter *CreatePartitionWALWriter(Oid partition_id,
  * close fd, pfree.
  */
 extern void DestroyPartitionWALWriter(PartitionWALWriter *writer);
+/* Only after the original IGC/FGI/RDL reconciliation provider proves and
+ * synchronizes the full result. Must be called outside PartWALCtl. */
+extern bool RecoverPartitionWALWriter(PartitionWALWriter *writer);
+/* Backend-private lookup by the original exact authenticated request. */
+extern PartitionWALWriter *FindPartitionWALWriterForRecovery(Oid partition_id,
+                                                           RelFileNumber relfilenode,
+                                                           const pg_uuid_t *request);
 
 /*
  * AppendPartWALRecord — buffer one PartWALRecord (header + raw_data bytes)
@@ -63,7 +72,7 @@ extern void DestroyPartitionWALWriter(PartitionWALWriter *writer);
  */
 /* Verify backend-local capture credentials before acquiring PartWALCtl->lock.
  * This grants neither a log confirmation nor a local majority vote. */
-extern void PartWALPrepareCaptureContext(void);
+extern void PartWALPrepareCaptureContext(Oid partition_id);
 
 extern void AppendPartWALRecord(PartitionWALWriter *writer,
                                 XLogRecPtr orig_lsn,
@@ -128,18 +137,31 @@ extern void WritePartWALCheckpoint(Oid partition_id,
                                    RelFileNumber relfilenode,
                                    XLogRecPtr last_wal_lsn,
                                    uint64 last_part_lsn);
+/* Only the authenticated pristine helper may call this, while its exact
+ * backend-private scope and exclusive ParWAL lock are held. */
+extern void WritePartWALCheckpointPristine(Oid partition_id,
+                                           RelFileNumber relfilenode);
 
 /*
  * ReadPartWALCheckpoint — read the checkpoint file for a partition.
- * Returns false if the file does not exist or has invalid magic.
+ * Returns false only if the file does not exist; unreadable/corrupt is ERROR.
  */
 extern bool ReadPartWALCheckpoint(Oid partition_id,
                                   PartWALCheckpointFile *out);
+/* Read only the on-disk file, never the backend's deferred in-memory entry.
+ * This legacy format has no checksum and is not independent authority. */
+extern bool ReadPartWALCheckpointOnDisk(Oid partition_id,
+                                        PartWALCheckpointFile *out);
+/* The caller must serialize same-shard checkpoint replacement for the full
+ * call. Syncs file and directory, but proves neither identity nor history. */
+extern bool ReadPartWALCheckpointDurable(Oid partition_id,
+                                         PartWALCheckpointFile *out);
 
 #ifdef SHARDPG_FAULT_TESTING
 /* Disposable-container fault build only: 0=off, 1=write, 2=file fsync,
- * 3=directory fsync. A production build has no corresponding GUC. */
+ * 3=directory fsync, 4=SIGKILL after rename. No production GUC. */
 extern int shardpg_test_partwal_checkpoint_fault;
+extern bool shardpg_test_partwal_zero_write;
 extern int shardpg_test_partwal_after_capture;
 extern bool shardpg_test_partwal_segment_switch_sync_fail;
 #endif

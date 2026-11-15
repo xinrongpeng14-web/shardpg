@@ -60,6 +60,9 @@ extern void  CleanupPartitionWAL(Oid partition_id, XLogRecPtr keepPtr);
 #define PARTWAL_SEGNAME_LEN 32
 typedef char PartWALSegName[PARTWAL_SEGNAME_LEN];
 extern PartWALSegName *PartWALListSegments(Oid partition_id, int *nfiles);
+/* Strict directory inventory: missing, inaccessible, or symlink is ERROR.
+ * An empty result is not by itself evidence of an authorized empty history. */
+extern PartWALSegName *PartWALListSegmentsStrict(Oid partition_id, int *nfiles);
 
 /* ------------------------------------------------------------------ */
 /* Citus shard detection                                               */

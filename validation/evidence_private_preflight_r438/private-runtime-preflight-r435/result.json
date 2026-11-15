@@ -1,0 +1,507 @@
+{
+  "scope": "Preflight-only validation: no PostgreSQL stop, start, install or SQL DDL.\nPreserve node identities, committed CRC-verified prefixes and original dtx\noutcome. Never modify /work/pg-install or stop node48 or other environments.\n",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('pg_raft.node_id')::integer,current_setting('data_directory'),current_setting('port')::integer",
+      "args": [],
+      "at": 1794226562.089643,
+      "rows": [
+        [
+          1,
+          "/work/scale-e2e-v8/node1",
+          18732
+        ]
+      ],
+      "seconds": 0.40759730339050293
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s),current_setting(%s)",
+      "args": [
+        "config_file",
+        "hba_file",
+        "ident_file",
+        "external_pid_file",
+        "log_directory",
+        "log_filename",
+        "unix_socket_directories",
+        "archive_mode",
+        "log_destination",
+        "ssl",
+        "ssl_cert_file",
+        "ssl_key_file",
+        "ssl_ca_file",
+        "ssl_crl_file",
+        "ssl_crl_dir"
+      ],
+      "at": 1794226562.5013947,
+      "rows": [
+        [
+          "/work/scale-e2e-v8/node1/postgresql.conf",
+          "/work/scale-e2e-v8/node1/pg_hba.conf",
+          "/work/scale-e2e-v8/node1/pg_ident.conf",
+          "",
+          "log",
+          "postgresql-%Y-%m-%d_%H%M%S.log",
+          "/work/scale-e2e-v8/socket",
+          "off",
+          "stderr",
+          "on",
+          "server.crt",
+          "server.key",
+          "",
+          "",
+          ""
+        ]
+      ],
+      "seconds": 0.017189741134643555
+    },
+    {
+      "node": 1,
+      "sql": "SELECT count(*) FROM pg_file_settings WHERE error IS NOT NULL",
+      "args": [],
+      "at": 1794226562.523728,
+      "rows": [
+        [
+          0
+        ]
+      ],
+      "seconds": 0.327775239944458
+    },
+    {
+      "node": 1,
+      "sql": "SELECT name,pending_restart FROM pg_settings WHERE name=ANY(%s) ORDER BY name",
+      "args": [
+        [
+          "data_directory",
+          "config_file",
+          "hba_file",
+          "ident_file",
+          "external_pid_file",
+          "unix_socket_directories",
+          "unix_socket_group",
+          "unix_socket_permissions",
+          "port",
+          "listen_addresses",
+          "log_directory",
+          "log_filename",
+          "log_destination",
+          "logging_collector",
+          "archive_mode",
+          "archive_command",
+          "restore_command",
+          "archive_cleanup_command",
+          "recovery_end_command",
+          "ssl_passphrase_command",
+          "ssl_passphrase_command_supports_reload",
+          "ssl",
+          "ssl_cert_file",
+          "ssl_key_file",
+          "ssl_ca_file",
+          "ssl_crl_file",
+          "ssl_crl_dir",
+          "dynamic_library_path",
+          "shared_preload_libraries"
+        ]
+      ],
+      "at": 1794226562.85257,
+      "rows": [
+        [
+          "archive_cleanup_command",
+          false
+        ],
+        [
+          "archive_command",
+          false
+        ],
+        [
+          "archive_mode",
+          false
+        ],
+        [
+          "config_file",
+          false
+        ],
+        [
+          "data_directory",
+          false
+        ],
+        [
+          "dynamic_library_path",
+          false
+        ],
+        [
+          "external_pid_file",
+          false
+        ],
+        [
+          "hba_file",
+          false
+        ],
+        [
+          "ident_file",
+          false
+        ],
+        [
+          "listen_addresses",
+          false
+        ],
+        [
+          "log_destination",
+          false
+        ],
+        [
+          "log_directory",
+          false
+        ],
+        [
+          "log_filename",
+          false
+        ],
+        [
+          "logging_collector",
+          false
+        ],
+        [
+          "port",
+          false
+        ],
+        [
+          "recovery_end_command",
+          false
+        ],
+        [
+          "restore_command",
+          false
+        ],
+        [
+          "shared_preload_libraries",
+          false
+        ],
+        [
+          "ssl",
+          false
+        ],
+        [
+          "ssl_ca_file",
+          false
+        ],
+        [
+          "ssl_cert_file",
+          false
+        ],
+        [
+          "ssl_crl_dir",
+          false
+        ],
+        [
+          "ssl_crl_file",
+          false
+        ],
+        [
+          "ssl_key_file",
+          false
+        ],
+        [
+          "ssl_passphrase_command",
+          false
+        ],
+        [
+          "ssl_passphrase_command_supports_reload",
+          false
+        ],
+        [
+          "unix_socket_directories",
+          false
+        ],
+        [
+          "unix_socket_group",
+          false
+        ],
+        [
+          "unix_socket_permissions",
+          false
+        ]
+      ],
+      "seconds": 0.4678373336791992
+    },
+    {
+      "node": 1,
+      "sql": "SELECT f.name,f.applied,\n CASE WHEN s.vartype='bool' THEN\n        CASE WHEN lower(f.setting) IN ('on','true','yes','1') THEN s.setting='on'\n             WHEN lower(f.setting) IN ('off','false','no','0') THEN s.setting='off' ELSE false END\n      WHEN s.vartype='integer' THEN\n        CASE WHEN f.setting ~ '^[0-9]+$' AND s.setting ~ '^[0-9]+$'\n             THEN f.setting::numeric=s.setting::numeric ELSE false END\n      WHEN s.vartype='enum' THEN lower(f.setting)=lower(s.setting)\n      ELSE f.setting=s.setting END AS matches_running\n FROM pg_file_settings f JOIN pg_settings s USING(name)\n WHERE f.name=ANY(%s) ORDER BY f.name,f.seqno",
+      "args": [
+        [
+          "data_directory",
+          "config_file",
+          "hba_file",
+          "ident_file",
+          "external_pid_file",
+          "unix_socket_directories",
+          "unix_socket_group",
+          "unix_socket_permissions",
+          "port",
+          "listen_addresses",
+          "log_directory",
+          "log_filename",
+          "log_destination",
+          "logging_collector",
+          "archive_mode",
+          "archive_command",
+          "restore_command",
+          "archive_cleanup_command",
+          "recovery_end_command",
+          "ssl_passphrase_command",
+          "ssl_passphrase_command_supports_reload",
+          "ssl",
+          "ssl_cert_file",
+          "ssl_key_file",
+          "ssl_ca_file",
+          "ssl_crl_file",
+          "ssl_crl_dir",
+          "dynamic_library_path",
+          "shared_preload_libraries"
+        ]
+      ],
+      "at": 1794226563.325875,
+      "rows": [
+        [
+          "listen_addresses",
+          true,
+          true
+        ],
+        [
+          "port",
+          true,
+          true
+        ],
+        [
+          "shared_preload_libraries",
+          true,
+          true
+        ],
+        [
+          "ssl",
+          true,
+          true
+        ],
+        [
+          "unix_socket_directories",
+          true,
+          true
+        ]
+      ],
+      "seconds": 0.43175411224365234
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting(%s) IN ('','(disabled)')",
+      "args": [
+        "archive_command"
+      ],
+      "at": 1794226563.772351,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.053496360778808594
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting(%s) IN ('','(disabled)')",
+      "args": [
+        "restore_command"
+      ],
+      "at": 1794226563.8283565,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.005366086959838867
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting(%s) IN ('','(disabled)')",
+      "args": [
+        "archive_cleanup_command"
+      ],
+      "at": 1794226563.8391807,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.010219097137451172
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting(%s) IN ('','(disabled)')",
+      "args": [
+        "recovery_end_command"
+      ],
+      "at": 1794226563.8529758,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.002657651901245117
+    },
+    {
+      "node": 1,
+      "sql": "SELECT current_setting(%s) IN ('','(disabled)')",
+      "args": [
+        "ssl_passphrase_command"
+      ],
+      "at": 1794226563.860325,
+      "rows": [
+        [
+          true
+        ]
+      ],
+      "seconds": 0.14244794845581055
+    },
+    {
+      "node": 1,
+      "sql": "SELECT DISTINCT sourcefile FROM pg_file_settings WHERE sourcefile IS NOT NULL",
+      "args": [],
+      "at": 1794226564.0186827,
+      "rows": [
+        [
+          "/work/scale-e2e-v8/node1/postgresql.auto.conf"
+        ],
+        [
+          "/work/scale-e2e-v8/node1/postgresql.conf"
+        ]
+      ],
+      "seconds": 0.046504974365234375
+    },
+    {
+      "node": 1,
+      "sql": "SELECT pid,application_name,state FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)",
+      "args": [],
+      "at": 1794226565.0284855,
+      "rows": [
+        [
+          2923753,
+          "",
+          "active"
+        ],
+        [
+          3124240,
+          "",
+          "active"
+        ]
+      ],
+      "seconds": 0.008838653564453125
+    }
+  ],
+  "commands": [],
+  "inventory": {},
+  "restores": [],
+  "sql_install": {},
+  "runtime_maps": {
+    "1 old": [
+      "/work/pg-install/lib/postgresql/pg_partdist.so",
+      "/work/pg-install/lib/postgresql/pg_raft.so"
+    ]
+  },
+  "attempted_stops": [],
+  "uncertain_starts": [],
+  "uncertain_stops": [],
+  "directory_checks": {
+    "1": {
+      "device": 47,
+      "inode": 2899266,
+      "wal": {
+        "path": "/work/scale-e2e-v8/node1/pg_wal",
+        "device": 47,
+        "inode": 2899410
+      },
+      "tablespaces": []
+    },
+    "2": {
+      "device": 47,
+      "inode": 2900774,
+      "wal": {
+        "path": "/work/scale-e2e-v8/node2/pg_wal",
+        "device": 47,
+        "inode": 2900785
+      },
+      "tablespaces": []
+    },
+    "3": {
+      "device": 47,
+      "inode": 2901787,
+      "wal": {
+        "path": "/work/scale-e2e-v8/node3/pg_wal",
+        "device": 47,
+        "inode": 2901788
+      },
+      "tablespaces": []
+    },
+    "47": {
+      "device": 47,
+      "inode": 2904297,
+      "wal": {
+        "path": "/work/scale-e2e-v8/node47/pg_wal",
+        "device": 47,
+        "inode": 2904298
+      },
+      "tablespaces": []
+    },
+    "51": {
+      "device": 47,
+      "inode": 3116788,
+      "wal": {
+        "path": "/work/scale-e2e-v8/node51/pg_wal",
+        "device": 47,
+        "inode": 3116789
+      },
+      "tablespaces": []
+    }
+  },
+  "old_shared_sha256": {
+    "lib/postgresql/pg_raft.so": "36bc3e33be60a92162b35844291c8b0aea128c777f1813e984e97fe4b81573e2",
+    "lib/postgresql/pg_partdist.so": "638f52adf1c43d65879c27187cc9c58f11ac9c52d8f48911954e426c5b033807",
+    "share/postgresql/extension/pg_raft--1.0.sql": "6d229ac9e979c015cd810cf76aa9cff62ce12cdc2bf3314381f4b98b3aada04a",
+    "share/postgresql/extension/pg_partdist--1.0.sql": "0cb3e9ea969b78d211691f9f8e08899f9c229ea3e1f1f5b6c7db2bbac7ab784e"
+  },
+  "sql_sha256": {
+    "pg-raft-src/sql/committed_data.sql": "d65e42a70f82eadc6966c0f39fcb99c2887c4c466957cfd1d72ddf11cbff7c3a",
+    "pg-partdist-src/sql/replayed_verdict.sql": "7ba69915cacc8534ad8bf03f754a0d2e70ba6a008192ddd9c4acb31058ade690"
+  },
+  "build_revalidated": {
+    "source_files": 251,
+    "artifacts": 4
+  },
+  "configuration_hashes": {
+    "1": {
+      "/work/scale-e2e-v8/node1/postgresql.conf": "9968eb6a53655cd5ba7f0a40e5d89cf82f15f68b4c8f34b2a748f6ef072ecbbe",
+      "/work/scale-e2e-v8/node1/pg_hba.conf": "6f500d6097d20077ddb539025901610d27ffde0a210b7fb95bc807f32f8816a7",
+      "/work/scale-e2e-v8/node1/pg_ident.conf": "b4dfef08731a7d20a3bb724ad4cf3e1cd91ec01fbe51349c6a3acc5704072965",
+      "/work/scale-e2e-v8/node1/postgresql.auto.conf": "5b3075e9b9cc55ba588314daaad33770abf03a19e8bbac9c2dfb717ef384bdce"
+    }
+  },
+  "settings_checks": {
+    "1": {
+      "config_file": "/work/scale-e2e-v8/node1/postgresql.conf",
+      "hba_file": "/work/scale-e2e-v8/node1/pg_hba.conf",
+      "ident_file": "/work/scale-e2e-v8/node1/pg_ident.conf",
+      "external_pid_file": "",
+      "log_directory": "log",
+      "log_filename": "postgresql-%Y-%m-%d_%H%M%S.log",
+      "unix_socket_directories": "/work/scale-e2e-v8/socket",
+      "archive_mode": "off",
+      "log_destination": "stderr",
+      "ssl": "on",
+      "ssl_cert_file": "server.crt",
+      "ssl_key_file": "server.key",
+      "ssl_ca_file": "",
+      "ssl_crl_file": "",
+      "ssl_crl_dir": ""
+    }
+  },
+  "error": "AssertionError((1, 'client transaction or request still in flight', [(2923753, '', 'active'), (3124240, '', 'active')]))"
+}

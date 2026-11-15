@@ -17,3 +17,11 @@ RETURNS TABLE(plsn bigint,info integer,flags integer,record_hex text,descriptor 
 AS '$libdir/pg_raft','pg_raft_group_committed_writer_records'
 LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
 REVOKE ALL ON FUNCTION partdist.pg_raft_group_committed_writer_records(bigint,bigint,bigint,bigint) FROM PUBLIC;
+
+-- Only a post-validation output filter; selected records still require
+-- exact physical ParWAL and canonical transaction decision verification.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_committed_prepare_candidates(bigint,bigint,bigint)
+RETURNS TABLE(plsn bigint,info integer,flags integer,record_hex text,descriptor jsonb)
+AS '$libdir/pg_raft','pg_raft_group_committed_prepare_candidates'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_committed_prepare_candidates(bigint,bigint,bigint) FROM PUBLIC;

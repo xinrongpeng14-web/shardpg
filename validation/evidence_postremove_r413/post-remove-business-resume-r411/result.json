@@ -1,0 +1,554 @@
+{
+  "scope": "Verify actual VACU business after previously completed migration/removal.\nOnly the dedicated disposable fixture; never repeat an uncertain COMMIT.\n",
+  "calls": [
+    {
+      "node": 1,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1794223501.5840216,
+      "rows": [
+        [
+          "on",
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.7519676685333252
+    },
+    {
+      "node": 2,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1794223502.494257,
+      "rows": [
+        [
+          "on",
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.5064361095428467
+    },
+    {
+      "node": 3,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1794223503.002735,
+      "rows": [
+        [
+          "on",
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.5327053070068359
+    },
+    {
+      "node": 47,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1794223503.5408278,
+      "rows": [
+        [
+          "on",
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.468766450881958
+    },
+    {
+      "node": 51,
+      "sql": "SELECT current_setting('shardpg.first_shard_coordinator'),(SELECT count(*) FROM pg_prepared_xacts),partdist.dtx_pending_count(),(SELECT count(*) FROM partdist.dtx_coord_tx)",
+      "args": [],
+      "at": 1794223504.0118995,
+      "rows": [
+        [
+          "on",
+          0,
+          0,
+          0
+        ]
+      ],
+      "seconds": 0.5469434261322021
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.pg_raft_membership_status(0)",
+      "args": [],
+      "at": 1794223504.5617514,
+      "rows": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 0,
+            "learners": [],
+            "generation": 1,
+            "local_node": 1,
+            "config_term": 392,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 913,
+            "current_term": 392,
+            "last_applied": 919,
+            "last_log_index": 919,
+            "committed_voters": [
+              1,
+              2,
+              3,
+              47
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              1,
+              2,
+              3,
+              47
+            ],
+            "journal_commit_index": 919,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 392,
+            "membership_change_supported": true,
+            "configuration_snapshot_index": 913
+          }
+        ]
+      ],
+      "seconds": 0.4930591583251953
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.pg_raft_registered_node_identity(51)",
+      "args": [],
+      "at": 1794223505.0670123,
+      "rows": [
+        [
+          {
+            "port": 18751,
+            "state": "retired",
+            "node_id": 51,
+            "hostname": "127.0.0.1",
+            "last_term": 392,
+            "last_index": 914,
+            "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703775174982876909",
+            "ledger_commit_index": 914
+          }
+        ]
+      ],
+      "seconds": 0.400831937789917
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_membership_status(0)",
+      "args": [],
+      "at": 1794223505.4691765,
+      "rows": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 0,
+            "learners": [],
+            "generation": 1,
+            "local_node": 2,
+            "config_term": 392,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 913,
+            "current_term": 392,
+            "last_applied": 919,
+            "last_log_index": 919,
+            "committed_voters": [
+              1,
+              2,
+              3,
+              47
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              1,
+              2,
+              3,
+              47
+            ],
+            "journal_commit_index": 919,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 392,
+            "membership_change_supported": true,
+            "configuration_snapshot_index": 913
+          }
+        ]
+      ],
+      "seconds": 1.596142292022705
+    },
+    {
+      "node": 2,
+      "sql": "SELECT partdist.pg_raft_registered_node_identity(51)",
+      "args": [],
+      "at": 1794223507.0744238,
+      "rows": [
+        [
+          {
+            "port": 18751,
+            "state": "retired",
+            "node_id": 51,
+            "hostname": "127.0.0.1",
+            "last_term": 392,
+            "last_index": 914,
+            "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703775174982876909",
+            "ledger_commit_index": 914
+          }
+        ]
+      ],
+      "seconds": 0.1907343864440918
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_membership_status(0)",
+      "args": [],
+      "at": 1794223507.301629,
+      "rows": [
+        [
+          {
+            "role": "leader",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 0,
+            "learners": [],
+            "generation": 1,
+            "local_node": 3,
+            "config_term": 392,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 913,
+            "current_term": 392,
+            "last_applied": 919,
+            "last_log_index": 919,
+            "committed_voters": [
+              1,
+              2,
+              3,
+              47
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              1,
+              2,
+              3,
+              47
+            ],
+            "journal_commit_index": 919,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 392,
+            "membership_change_supported": true,
+            "configuration_snapshot_index": 913
+          }
+        ]
+      ],
+      "seconds": 0.47429347038269043
+    },
+    {
+      "node": 3,
+      "sql": "SELECT partdist.pg_raft_registered_node_identity(51)",
+      "args": [],
+      "at": 1794223507.777969,
+      "rows": [
+        [
+          {
+            "port": 18751,
+            "state": "retired",
+            "node_id": 51,
+            "hostname": "127.0.0.1",
+            "last_term": 392,
+            "last_index": 914,
+            "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703775174982876909",
+            "ledger_commit_index": 914
+          }
+        ]
+      ],
+      "seconds": 0.051955223083496094
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_membership_status(0)",
+      "args": [],
+      "at": 1794223507.8342402,
+      "rows": [
+        [
+          {
+            "role": "follower",
+            "phase": "stable",
+            "source": "durable_config_journal",
+            "group_id": 0,
+            "learners": [],
+            "generation": 1,
+            "local_node": 47,
+            "config_term": 392,
+            "leader_node": 3,
+            "local_voter": true,
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "config_index": 913,
+            "current_term": 392,
+            "last_applied": 919,
+            "last_log_index": 919,
+            "committed_voters": [
+              1,
+              2,
+              3,
+              47
+            ],
+            "effective_learners": [],
+            "committed_new_voters": [],
+            "effective_new_voters": [],
+            "effective_old_voters": [
+              1,
+              2,
+              3,
+              47
+            ],
+            "journal_commit_index": 919,
+            "target_progress_available": false,
+            "configuration_snapshot_kind": "retained_prefix_checkpoint",
+            "configuration_snapshot_term": 392,
+            "membership_change_supported": true,
+            "configuration_snapshot_index": 913
+          }
+        ]
+      ],
+      "seconds": 0.9192728996276855
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_registered_node_identity(51)",
+      "args": [],
+      "at": 1794223508.7555258,
+      "rows": [
+        [
+          {
+            "port": 18751,
+            "state": "retired",
+            "node_id": 51,
+            "hostname": "127.0.0.1",
+            "last_term": 392,
+            "last_index": 914,
+            "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": "7703775174982876909",
+            "ledger_commit_index": 914
+          }
+        ]
+      ],
+      "seconds": 0.2217252254486084
+    },
+    {
+      "node": 51,
+      "sql": "SELECT partdist.pg_raft_node_retirement_status()",
+      "args": [],
+      "at": 1794223508.99511,
+      "rows": [
+        [
+          {
+            "state": "retired",
+            "node_id": 51,
+            "final_term": 392,
+            "final_index": 913,
+            "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "removal_request": "b2a9906a-9f31-4cef-b996-c4b18eea3987",
+            "history_retained": true,
+            "history_sequence": 7,
+            "system_identifier": "7703775174982876909"
+          }
+        ]
+      ],
+      "seconds": 0.06640362739562988
+    },
+    {
+      "node": 1,
+      "sql": "SELECT partdist.group_leader_now(%s,ARRAY[3,47,51])",
+      "args": [
+        102012
+      ],
+      "at": 1794223509.0849116,
+      "rows": [
+        [
+          3
+        ]
+      ],
+      "seconds": 2.1690661907196045
+    },
+    {
+      "node": 3,
+      "sql": "SELECT id,length(payload),md5(payload) FROM public.r29_witness_probe_102012 ORDER BY id",
+      "args": [],
+      "at": 1794223511.2597458,
+      "error": {
+        "code": "0A000",
+        "message": "\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 26300\uff09\u6267\u884c\u67e5\u8be2",
+        "detail": "\u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002",
+        "hint": "\u8981\u770b\u526f\u672c\u5185\u5bb9\u8bf7\u5728**\u6587\u4ef6\u7ea7**\u6bd4\u5bf9\uff08\u89c1 tests/pagecmp.py\uff09\uff0c\u6216\u5347\u4e3b\u540e\u518d\u8bfb\u3002\u786e\u9700\u5c31\u5730\u53d6\u8bc1\u65f6\u7531\u8d85\u7ea7\u7528\u6237\u663e\u5f0f\u6253\u5f00 pg_partdist.allow_replica_access \u2014\u2014 \u90a3\u610f\u5473\u7740\u4f60\u63a5\u53d7\u4e0a\u8ff0\u540e\u679c\u3002",
+        "context": null
+      },
+      "seconds": 0.07048177719116211
+    }
+  ],
+  "before_business": {
+    "102012": [
+      [
+        1160005,
+        256,
+        "b5c41c5619dc395038dd79abc789087d"
+      ],
+      [
+        1290001,
+        256,
+        "36d891cf528510148a57ef01241bd076"
+      ],
+      [
+        1430003,
+        256,
+        "7cf19aae04ec0a2b6e58866a48abe791"
+      ],
+      [
+        1510001,
+        256,
+        "5053dda5c781dc2c1e14bf309fce566d"
+      ],
+      [
+        1600001,
+        256,
+        "52a12ff044c05bbaf585b517f3556c80"
+      ],
+      [
+        1610007,
+        256,
+        "540d190aa8c97e6fadd5005e9b26c244"
+      ],
+      [
+        3160003,
+        256,
+        "464e49eb5c4bddb1fcd9ded3a8ace3c8"
+      ]
+    ],
+    "102013": [
+      [
+        1160001,
+        256,
+        "574dad855b32bfa22524df8afdc57097"
+      ],
+      [
+        1290004,
+        256,
+        "cf310cf464f3c031ddd0649a615dffd4"
+      ],
+      [
+        1430001,
+        256,
+        "e87cafa4f064fcc14ab478d7d10a0c63"
+      ],
+      [
+        1510003,
+        256,
+        "c6c0ba32559689eefa2104dd91c52428"
+      ],
+      [
+        1600003,
+        256,
+        "d5d7d3e3220ed5244ea421ff19621459"
+      ],
+      [
+        1610001,
+        256,
+        "c450560647725c882fbed447aceda450"
+      ],
+      [
+        3160001,
+        256,
+        "afc438ce3a90f2a740192c5c2560bf5f"
+      ]
+    ]
+  },
+  "retained_data_history": {
+    "pg_raft_learner_baseline.102012": "4fd58653b388ee110782de1ced50f4fa1f7d54d756a637cb46f6df36d6222789",
+    "pg_raft_durable_log.102012": "e4205fd64b080eb76d8c4952589624d015726b55bb7407275c51b99aa79c77d6",
+    "pg_raft_seen.102012": "5c3ffa6692801f4aa7b2333a0110ee0ca78d49b8493cc7870f027bf64badf8b1",
+    "pg_raft_learner_stage.102012": "1ffce983c335e22bd3d472f5c27fd43422111cdbf3395be57e7c8cae2754aa83",
+    "pg_raft_hardstate.102012": "84911e7776d2c4d0b88d8d792a61af82485176a686b4e8646be99ba47018a90b",
+    "pg_raft_durable_log.102013": "940818cb310496129326afec6798c9cffcfc3259b6195ca3a52c40c6ce36e88c",
+    "pg_raft_learner_stage.102013": "f601b8540b13974f1f03086a4c048c2152834412f40fc07e7be5e1d2919335b5",
+    "pg_raft_learner_baseline.102013": "6f0cb2514037a40963abea4e0cf542c532c81ff21d3fab02251ead2ecc473dde",
+    "pg_raft_hardstate.102013": "b40926a768c240a73f73bc18d80855d140d540dbe73704c694c9a6649bcdaa5e",
+    "pg_raft_seen.102013": "860cd21c8f5d2a599fb5bebadea9a890a56f6f9d9d7a9d394ad26065cafcc451"
+  },
+  "seal": {
+    "state": "retired",
+    "node_id": 51,
+    "final_term": 392,
+    "final_index": 913,
+    "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+    "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+    "removal_request": "b2a9906a-9f31-4cef-b996-c4b18eea3987",
+    "history_retained": true,
+    "history_sequence": 7,
+    "system_identifier": "7703775174982876909"
+  },
+  "prior_migration": "/work/scale-e2e-v8/evidence/finish-migrations-resume-r395/result.json",
+  "prior_removal": "/work/scale-e2e-v8/evidence/finish-remove-only-r405/result.json",
+  "initial": {
+    "1": [
+      "on",
+      0,
+      0,
+      0
+    ],
+    "2": [
+      "on",
+      0,
+      0,
+      0
+    ],
+    "3": [
+      "on",
+      0,
+      0,
+      0
+    ],
+    "47": [
+      "on",
+      0,
+      0,
+      0
+    ],
+    "51": [
+      "on",
+      0,
+      0,
+      0
+    ]
+  },
+  "error": "FeatureNotSupported('\u4e0d\u5141\u8bb8\u5728\u672c\u8282\u70b9\u4e0a\u5bf9\u526f\u672c\u58f3\u8868\uff08OID 26300\uff09\u6267\u884c\u67e5\u8be2\\nDETAIL:  \u8fd9\u5f20\u8868\u662f\u522b\u7684\u8282\u70b9\u90a3\u4efd\u5206\u7247\u7684\u7269\u7406\u526f\u672c\uff0c\u5185\u5bb9\u7531 pg_parwal \u6d41\u9010\u5b57\u8282\u56de\u653e\u800c\u6765\uff0c\u5143\u7ec4\u5e26\u7684\u662f**\u5916\u6765\u7684\u5206\u7247 xid**\u3002\u672c\u5730\u8bbf\u95ee\u6709\u4e24\u91cd\u4e0d\u53ef\u9006\u540e\u679c\uff1aon-access \u526a\u679d\u4f1a\u6309\u539f\u751f clog \u628a\u5b83\u4eec\u5f53\u5783\u573e\u6e05\u6389\uff08\u5c31\u5730\u635f\u6bc1\u526f\u672c\uff09\uff1b\u800c\u4efb\u4f55\u5199\u672c\u5730 WAL \u7684\u52a8\u4f5c\u90fd\u4f1a\u628a \u00a713 \u7ea6\u675f 12 \u7684\u6d1e\u91cd\u65b0\u6253\u5f00\u2014\u2014\u672c\u5730\u5d29\u6e83\u6062\u590d\u7684\u65e0\u6761\u4ef6 FPI \u4f1a\u62ff\u65e7\u955c\u50cf\u76d6\u6389\u56de\u653e\u597d\u7684\u9875\uff08R-P4-20 \u7684\u75c5\u7076\uff09\u3002\\nHINT:  \u8981\u770b\u526f\u672c\u5185\u5bb9\u8bf7\u5728**\u6587\u4ef6\u7ea7**\u6bd4\u5bf9\uff08\u89c1 tests/pagecmp.py\uff09\uff0c\u6216\u5347\u4e3b\u540e\u518d\u8bfb\u3002\u786e\u9700\u5c31\u5730\u53d6\u8bc1\u65f6\u7531\u8d85\u7ea7\u7528\u6237\u663e\u5f0f\u6253\u5f00 pg_partdist.allow_replica_access \u2014\u2014 \u90a3\u610f\u5473\u7740\u4f60\u63a5\u53d7\u4e0a\u8ff0\u540e\u679c\u3002\\n')"
+}

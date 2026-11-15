@@ -1,0 +1,111 @@
+{
+  "scope": "Batch-sample node3 client activity and correlate verified BGW sockets.\n\nRead-only SQL and /proc inspection only; no process signals, business retries,\nor preflight changes. All results are transient observations, never permission\nto interrupt a connection. Query text is retained only as a recognized function\nlabel and SHA-256. A changed or unverifiable source remains unknown.\n",
+  "started_unix": 1794227569.500632,
+  "phases": [
+    {
+      "name": "source_inventory_begin",
+      "at_unix": 1794227569.5006523
+    },
+    {
+      "name": "initial_clients_begin",
+      "at_unix": 1794227576.5981634
+    },
+    {
+      "name": "first_socket_and_fd_scan_begin",
+      "at_unix": 1794227576.7476578
+    },
+    {
+      "name": "source_recheck_begin",
+      "at_unix": 1794227581.35126
+    },
+    {
+      "name": "second_socket_and_fd_scan_begin",
+      "at_unix": 1794227582.1059606
+    },
+    {
+      "name": "final_clients_begin",
+      "at_unix": 1794227585.0627835
+    }
+  ],
+  "source_nodes": {
+    "1": {
+      "checked": true,
+      "worker_count": 3
+    },
+    "2": {
+      "checked": true,
+      "worker_count": 3
+    },
+    "3": {
+      "checked": true,
+      "worker_count": 3
+    },
+    "47": {
+      "checked": true,
+      "worker_count": 3
+    },
+    "51": {
+      "checked": true,
+      "worker_count": 3
+    }
+  },
+  "observations": [
+    {
+      "initial": {
+        "pid": 3128717,
+        "backend_start": "2026-11-09 12:32:08.816957+00:00",
+        "state": "active",
+        "client_addr": "127.0.0.1",
+        "client_port": 33758,
+        "xact_start": "2026-11-09 12:32:10.811258+00:00",
+        "query_start": "2026-11-09 12:32:10.811258+00:00",
+        "function": "catchup",
+        "query_sha256": "1c92f0d2ba67f126e4d6c5377d772fbb0b98bb1975c93de122dc517afbe0382d"
+      },
+      "classification": "original_backend_absent_at_recheck",
+      "reason": "backend identity not present in final all-client snapshot; resample complete activity"
+    },
+    {
+      "initial": {
+        "pid": 3128868,
+        "backend_start": "2026-11-09 12:32:54.602663+00:00",
+        "state": "active",
+        "client_addr": "127.0.0.1",
+        "client_port": 34910,
+        "xact_start": "2026-11-09 12:32:55.786389+00:00",
+        "query_start": "2026-11-09 12:32:55.786389+00:00",
+        "function": null,
+        "query_sha256": "192ac5184adc7b5ce8a76eb8c0cfc6ea06bdeb7973361077bc0456ff59b3a2fc"
+      },
+      "classification": "original_backend_absent_at_recheck",
+      "reason": "backend identity not present in final all-client snapshot; resample complete activity"
+    },
+    {
+      "final": {
+        "pid": 3128914,
+        "backend_start": "2026-11-09 12:33:04.771833+00:00",
+        "state": "active",
+        "client_addr": "127.0.0.1",
+        "client_port": 35630,
+        "xact_start": "2026-11-09 12:33:04.836744+00:00",
+        "query_start": "2026-11-09 12:33:04.836744+00:00",
+        "function": null,
+        "query_sha256": "192ac5184adc7b5ce8a76eb8c0cfc6ea06bdeb7973361077bc0456ff59b3a2fc"
+      },
+      "classification": "unknown",
+      "reason": "new active session or new operation appeared; resample"
+    }
+  ],
+  "errors": [],
+  "limitation": "Finite snapshots are not atomic or a gate, and cannot prove later inactivity or fault safety.",
+  "initial_active_count": 2,
+  "final_active_count": 1,
+  "same_uid_scan_incomplete": {
+    "first": false,
+    "second": false
+  },
+  "active_set_stable": false,
+  "source_endpoint_count": 1,
+  "complete": true,
+  "ended_unix": 1794227585.0744731
+}

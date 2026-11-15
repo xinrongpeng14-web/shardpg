@@ -16,15 +16,23 @@
 #include "demux_worker.h"
 #include "shard_replay.h"
 #include "shard_fileset.h"   /* P7-N25：auto_reprovision_demoted GUC */
+#include "shard_fileset_intent.h"
 #include "shard_vacuum.h"
 #include "global_mvcc.h"
 #include "dtx_participant.h"
 #include "dtx_coordinator.h"
+#include "dtx_record.h"
 #include "shard_xid.h"
 #include "shard_visibility.h"
 #include "tso.h"
 #include "shardpg_ddl.h"     /* P7-N87/N88：SHARD KEY 建表、分片表 DROP */
 #include "replay_schema.h"
+#include "shard_worker_create.h"
+#include "shard_storage_guard.h"
+#include "shard_recovery_fence.h"
+#include "shard_writer_lease.h"
+#include "partwal_pristine.h"
+#include "shard_durable_io.h"
 
 #include "storage/bufmgr.h"
 
@@ -305,12 +313,16 @@ partdist_planner(Query *parse, const char *query_string, int cursorOptions,
 static void
 partdist_executor_start(QueryDesc *queryDesc, int eflags)
 {
+    ShardWorkerCreateEnsureCitusHook();
+    /* The driver's vote set is immutable once it has been sealed. */
+    DtxDriverGuardPlan(queryDesc->plannedstmt);
     ShardFreezeNoteUserActivity();
     DtxEnlistPlan(queryDesc->plannedstmt);
 
     if (queryDesc->operation == CMD_INSERT ||
         queryDesc->operation == CMD_UPDATE ||
-        queryDesc->operation == CMD_DELETE)
+        queryDesc->operation == CMD_DELETE ||
+        queryDesc->operation == CMD_MERGE)
     {
         if (queryDesc->plannedstmt != NULL &&
             queryDesc->plannedstmt->resultRelations != NIL)
@@ -362,18 +374,25 @@ partdist_object_access(ObjectAccessType access,
     if (access == OAT_DROP && classId == RelationRelationId)
         PartDistReplaySchemaDropGuard(objectId);
 
+    /* A verified creation scope persists its complete physical intent before
+     * any nontransactional ParWAL/fileset registration. Failures must escape. */
+    if (access == OAT_POST_CREATE && classId == RelationRelationId &&
+        subId == 0 && XLogInsertAllowed() &&
+        get_rel_relkind(objectId) == RELKIND_RELATION &&
+        ShardWorkerCreateBeforeCapture(objectId))
+    {
+        if (prev_object_access_hook)
+            prev_object_access_hook(access, classId, objectId, subId, arg);
+        InitPartitionWALAndRegister(objectId);
+        ShardWorkerCreateCaptured(objectId);
+        return;
+    }
+
     if (prev_object_access_hook)
         prev_object_access_hook(access, classId, objectId, subId, arg);
 
-    if (access != OAT_POST_CREATE ||
-        classId != RelationRelationId ||
-        subId != 0)
-        return;
-
-    if (!XLogInsertAllowed())
-        return;
-
-    if (get_rel_relkind(objectId) != RELKIND_RELATION)
+    if (access != OAT_POST_CREATE || classId != RelationRelationId || subId != 0 ||
+        !XLogInsertAllowed() || get_rel_relkind(objectId) != RELKIND_RELATION)
         return;
 
     if (!IsCitusShardTable(objectId))
@@ -480,8 +499,20 @@ partdist_process_utility(PlannedStmt *pstmt,
                           DestReceiver *dest,
                           QueryCompletion *qc)
 {
+    DtxDriverGuardUtility(pstmt->utilityStmt);
     ShardFreezeNoteUserActivity();
     PartDistMaybeInstallUsr2Backtrace();     /* P7-N21 取证，GUC 默认 off */
+
+    /* Cover early-return utility handlers as well as COPY registration. */
+    if (pstmt->utilityStmt != NULL)
+        ShardWorkerCreateUtilityGuard(pstmt->utilityStmt);
+
+    if (pstmt->utilityStmt != NULL && UtilityMayChangeRelfilenode(pstmt->utilityStmt))
+    {
+        Oid any_shard;
+        if (PartWALSyncListPartitions(&any_shard, 1) > 0)
+            ShardDurablePinTransaction();
+    }
 
     if (DtxHandoffUtility(pstmt->utilityStmt, context, qc))
         return;
@@ -935,9 +966,19 @@ _PG_init(void)
     DefineCustomIntVariable(
         "shardpg.test_partwal_checkpoint_fault",
         "Simulate a ParWAL checkpoint durability failure in a disposable test build.",
-        "1=write, 2=file sync, 3=directory sync; all fail before a caller may acknowledge.",
+        "1=write, 2=file sync, 3=directory sync, 4=backend crash after rename; test builds only.",
         &shardpg_test_partwal_checkpoint_fault,
-        0, 0, 3,
+        0, 0, 4,
+        PGC_SUSET,
+        GUC_NOT_IN_SAMPLE,
+        NULL, NULL, NULL
+    );
+    DefineCustomBoolVariable(
+        "shardpg.test_partwal_zero_write",
+        "Simulate a zero-byte segment write in a disposable test build.",
+        NULL,
+        &shardpg_test_partwal_zero_write,
+        false,
         PGC_SUSET,
         GUC_NOT_IN_SAMPLE,
         NULL, NULL, NULL
@@ -1105,7 +1146,17 @@ _PG_init(void)
     TsoRegisterHeartbeatWorker();   /* T3.5：GlobalSafeTs 心跳/续租 */
 
     /* Transaction callback: write PartWAL at PRE_COMMIT, discard on ABORT */
+    /* Registered first so its final pre-commit check follows our later
+     * PartWAL callbacks (PostgreSQL invokes these in reverse order). */
+    ShardDurableIoInit();
     RegisterXactCallback(PartWALXactCallback, NULL);
+    ShardStorageGuardInit();
+    ShardRecoveryFenceInit();
+    ShardWriterLeaseInit();
+    PartWALPristineInit();
+    ShardWorkerCreateInit();
+    ShardFileSetIntentInit();
+    DtxDriverWireInit();
 
     /*
      * TX-TSO-MVCC P1：分片 xid 打标钩子 + 事务回调。**必须在

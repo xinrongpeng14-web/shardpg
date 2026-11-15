@@ -68,10 +68,48 @@ ShardClogDirExists(Oid shard)
 
 static void ShardClogEnsureDir(Oid shard);
 
+/*
+ * A just-created directory being visible to stat() does not mean its parent
+ * directory entry has reached stable storage. Registration and replay use
+ * this evidence across restarts, so persist every level of the new path.
+ * This is a necessary storage prerequisite, not an admission receipt.
+ */
+static void
+ShardClogSyncDirectory(const char *path)
+{
+	int fd = OpenTransientFile(path, O_RDONLY | PG_BINARY);
+
+	if (fd < 0)
+		ereport(ERROR,
+				(errcode_for_file_access(),
+				 errmsg("pg_partdist: cannot open evidence directory \"%s\": %m", path)));
+	if (pg_fsync(fd) != 0)
+	{
+		int save_errno = errno;
+
+		CloseTransientFile(fd);
+		errno = save_errno;
+		ereport(ERROR,
+				(errcode_for_file_access(),
+				 errmsg("pg_partdist: cannot fsync evidence directory \"%s\": %m", path)));
+	}
+	if (CloseTransientFile(fd) != 0)
+		ereport(ERROR,
+				(errcode_for_file_access(),
+				 errmsg("pg_partdist: cannot close evidence directory \"%s\": %m", path)));
+}
+
 void
 ShardClogEnsureEvidence(Oid shard)
 {
+	char path[MAXPGPATH];
+
 	ShardClogEnsureDir(shard);
+	ShardClogDirPath(path, sizeof(path), shard);
+	ShardClogSyncDirectory(path);
+	snprintf(path, sizeof(path), "%s/%s", DataDir, SHARD_CLOG_DIR);
+	ShardClogSyncDirectory(path);
+	ShardClogSyncDirectory(DataDir);
 }
 
 /* EEXIST 是常态 —— 多后端并发建同一个目录 */

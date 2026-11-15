@@ -1,0 +1,82 @@
+{
+  "scope": "Inspect local SQL projections on fixture nodes64/65 in read-only snapshots.\n\nNo Raft/status/recovery functions or management requests are called. The two\nsnapshots are non-atomic across nodes. SQL projections are not proof of the\ncomplete independently durable Raft identity or membership state. Password\ncontents are neither read nor copied.\n",
+  "started": 1794247815.073875,
+  "nodes": {
+    "64": {
+      "local": [
+        [
+          64,
+          "/work/scale-e2e-v8/node64"
+        ]
+      ],
+      "node_map": [
+        [
+          51,
+          "node51",
+          5432,
+          "active",
+          null
+        ]
+      ],
+      "identity_projection": [
+        [
+          {
+            "port": 18751,
+            "state": "retired",
+            "node_id": 51,
+            "hostname": "127.0.0.1",
+            "last_term": 392,
+            "last_index": 914,
+            "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": 7703775174982876909
+          }
+        ]
+      ],
+      "routes": [],
+      "citus_nodes": [],
+      "citus_placements": [],
+      "raft_group_projection": [],
+      "allocation_projection": []
+    },
+    "65": {
+      "local": [
+        [
+          65,
+          "/work/scale-e2e-v8/node65"
+        ]
+      ],
+      "node_map": [
+        [
+          51,
+          "node51",
+          5432,
+          "active",
+          null
+        ]
+      ],
+      "identity_projection": [
+        [
+          {
+            "port": 18751,
+            "state": "retired",
+            "node_id": 51,
+            "hostname": "127.0.0.1",
+            "last_term": 392,
+            "last_index": 914,
+            "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+            "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+            "system_identifier": 7703775174982876909
+          }
+        ]
+      ],
+      "routes": [],
+      "citus_nodes": [],
+      "citus_placements": [],
+      "raft_group_projection": [],
+      "allocation_projection": []
+    }
+  },
+  "complete": true,
+  "finished": 1794247819.5900142
+}

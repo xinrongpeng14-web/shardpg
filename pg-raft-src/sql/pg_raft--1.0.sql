@@ -1382,6 +1382,50 @@ CREATE OR REPLACE FUNCTION partdist.pg_raft_group_membership_request_status(p_gr
 RETURNS jsonb AS 'MODULE_PATHNAME', 'pg_raft_group_membership_request_status'
 LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
 REVOKE ALL ON FUNCTION partdist.pg_raft_group_membership_request_status(bigint,uuid) FROM PUBLIC;
+-- Diagnostic only: a committed data fence does not authorize source deletion
+-- until the cross-group routing and source receipt protocol is established.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_cleanup_fence_status(p_group_id bigint, p_request text)
+RETURNS jsonb AS 'MODULE_PATHNAME', 'pg_raft_group_cleanup_fence_status'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_cleanup_fence_status(bigint,text) FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.pg_raft_replication_protocol()
+RETURNS jsonb AS 'MODULE_PATHNAME', 'pg_raft_replication_protocol'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_replication_protocol() FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.pg_raft_local_history_observation(p_sequence bigint DEFAULT NULL)
+RETURNS jsonb AS 'MODULE_PATHNAME', 'pg_raft_local_history_observation'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_local_history_observation(bigint) FROM PUBLIC;
+-- The caller must first stop all old postmasters and business traffic. This
+-- node-local marker does not itself prove that the group was quiescent.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_cleanup_fence_capability(
+ p_group_id bigint, p_generation bigint, p_config_index bigint,
+ p_config_term bigint, p_postmaster_start timestamptz, p_enable boolean)
+RETURNS jsonb AS 'MODULE_PATHNAME', 'pg_raft_group_cleanup_fence_capability'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_cleanup_fence_capability(bigint,bigint,bigint,bigint,timestamptz,boolean) FROM PUBLIC;
+-- Local durable format marker only; it does not authorize a DTX driver.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_dtx_driver_capability(
+ p_group_id bigint, p_generation bigint, p_config_index bigint,
+ p_config_term bigint, p_postmaster_start timestamptz)
+RETURNS jsonb AS '$libdir/pg_raft', 'pg_raft_group_dtx_driver_capability'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_dtx_driver_capability(bigint,bigint,bigint,bigint,timestamptz) FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.pg_raft_control_anchor_capability(
+ p_config_index bigint, p_config_term bigint, p_postmaster_start timestamptz, p_enable boolean)
+RETURNS jsonb AS 'MODULE_PATHNAME', 'pg_raft_control_anchor_capability'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_control_anchor_capability(bigint,bigint,timestamptz,boolean) FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_cleanup_fence_voters(p_group_id bigint)
+RETURNS jsonb AS 'MODULE_PATHNAME', 'pg_raft_group_cleanup_fence_voters'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_cleanup_fence_voters(bigint) FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.pg_raft_verify_committed_parwal(
+ p_partition oid, p_plsn bigint, p_orig_lsn pg_lsn, p_rmid integer, p_info integer,
+ p_flags integer, p_gxid bigint, p_data bytea)
+RETURNS bigint AS 'MODULE_PATHNAME', 'pg_raft_verify_committed_parwal'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_verify_committed_parwal(oid,bigint,pg_lsn,integer,integer,integer,bigint,bytea) FROM PUBLIC;
 CREATE OR REPLACE FUNCTION partdist.pg_raft_group_add_learner(p_group_id bigint, p_node integer, p_request uuid)
 RETURNS bigint AS 'MODULE_PATHNAME', 'pg_raft_group_add_learner'
 LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
@@ -1584,6 +1628,14 @@ AS '$libdir/pg_raft','pg_raft_group_committed_writer_records'
 LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
 REVOKE ALL ON FUNCTION partdist.pg_raft_group_committed_writer_records(bigint,bigint,bigint,bigint) FROM PUBLIC;
 
+-- Only a post-validation output filter; selected records still require
+-- exact physical ParWAL and canonical transaction decision verification.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_committed_prepare_candidates(bigint,bigint,bigint)
+RETURNS TABLE(plsn bigint,info integer,flags integer,record_hex text,descriptor jsonb)
+AS '$libdir/pg_raft','pg_raft_group_committed_prepare_candidates'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_committed_prepare_candidates(bigint,bigint,bigint) FROM PUBLIC;
+
 -- Read-only observation or proof-bearing warning archival; never grants membership.
 CREATE OR REPLACE FUNCTION partdist.pg_raft_group_reconcile_handover_warning_from_peer(bigint)
 RETURNS jsonb AS '$libdir/pg_raft','pg_raft_group_reconcile_handover_warning_from_peer'
@@ -1612,3 +1664,10 @@ CREATE OR REPLACE FUNCTION partdist.pg_raft_group_resume_verified_replay(bigint)
 RETURNS jsonb AS '$libdir/pg_raft','pg_raft_group_resume_verified_replay'
 LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
 REVOKE ALL ON FUNCTION partdist.pg_raft_group_resume_verified_replay(bigint) FROM PUBLIC;
+
+-- Connection authentication facts alone never prove a node's current
+-- authorization or freshness of the local control-group prefix.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_connection_auth_observation()
+RETURNS jsonb AS '$libdir/pg_raft','pg_raft_connection_auth_observation'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_connection_auth_observation() FROM PUBLIC;

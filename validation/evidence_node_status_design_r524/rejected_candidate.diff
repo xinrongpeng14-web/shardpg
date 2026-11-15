@@ -1,0 +1,50 @@
+diff --git a/pg-raft-src/src/raft_apply.c b/pg-raft-src/src/raft_apply.c
+index 0bc64bf..2603d69 100644
+--- a/pg-raft-src/src/raft_apply.c
++++ b/pg-raft-src/src/raft_apply.c
+@@ -540,24 +540,33 @@ pg_raft_apply_payload_sql_at(const char *op_type, const char *payload_json,
+     {
+         initStringInfo(&sql);
+         /*
+-         * ★ P7-N102：条目可以带 hostname/port（加节点时 shardpg.add_node 登记真实地址，各节点
+-         * 按日志序同一时刻学到）；display_name 是独立于 Raft 节点号的操作员名称。
+-         * 不带的（探测器的状态更新）照旧只改 status，新行用占位地址。
++         * A liveness event without a complete address may update an existing
++         * projection, but must never create node<ID>:5432.  In particular, a
++         * new learner can replay old liveness events before the actual node
++         * address is registered.  Use an UPDATE for incomplete addresses and
++         * a separate INSERT branch for complete addresses: checking EXISTS
++         * before an upsert could race a concurrent DELETE and still insert a
++         * fabricated address.  This does not establish identity authority or
++         * fence stale events for a retired or reused node ID.
+          */
+         appendStringInfo(&sql,
++                         "WITH payload AS (SELECT %s::jsonb AS j), "
++                         "updated AS (UPDATE partdist.node_map AS m SET "
++                         "status = j->>'status', last_heartbeat = now(), "
++                         "hostname = CASE WHEN j->>'hostname' IS NOT NULL THEN j->>'hostname' ELSE m.hostname END, "
++                         "port = CASE WHEN j->>'port' IS NOT NULL THEN (j->>'port')::int ELSE m.port END, "
++                         "display_name = CASE WHEN j ? 'display_name' THEN j->>'display_name' ELSE m.display_name END "
++                         "FROM payload WHERE m.node_id = (j->>'node_id')::int "
++                         "AND (j->>'hostname' IS NULL OR j->>'port' IS NULL) RETURNING 1) "
+                          "INSERT INTO partdist.node_map (node_id, hostname, port, status, last_heartbeat, display_name) "
+-                         "SELECT (j->>'node_id')::int, COALESCE(j->>'hostname', 'node' || (j->>'node_id')), "
+-                         "       COALESCE((j->>'port')::int, 5432), j->>'status', now(), j->>'display_name' "
+-                         "FROM (SELECT %s::jsonb AS j) s "
++                         "SELECT (j->>'node_id')::int, j->>'hostname', (j->>'port')::int, "
++                         "       j->>'status', now(), j->>'display_name' FROM payload "
++                         "WHERE j->>'hostname' IS NOT NULL AND j->>'port' IS NOT NULL "
+                          "ON CONFLICT (node_id) DO UPDATE SET "
+                          "status = EXCLUDED.status, last_heartbeat = now(), "
+-                         "hostname = CASE WHEN %s::jsonb ? 'hostname' THEN EXCLUDED.hostname ELSE node_map.hostname END, "
+-                         "port = CASE WHEN %s::jsonb ? 'port' THEN EXCLUDED.port ELSE node_map.port END, "
+-                         "display_name = CASE WHEN %s::jsonb ? 'display_name' "
++                         "hostname = EXCLUDED.hostname, port = EXCLUDED.port, "
++                         "display_name = CASE WHEN (SELECT j ? 'display_name' FROM payload) "
+                          "THEN EXCLUDED.display_name ELSE node_map.display_name END",
+-                         quote_literal_cstr(payload_json),
+-                         quote_literal_cstr(payload_json),
+-                         quote_literal_cstr(payload_json),
+                          quote_literal_cstr(payload_json));
+         ret = SPI_execute(sql.data, false, 0);
+         ok = (ret == SPI_OK_INSERT || ret == SPI_OK_UPDATE);

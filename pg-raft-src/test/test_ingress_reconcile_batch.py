@@ -10,6 +10,8 @@ source = (root / 'src/raft_consensus.c').read_text()
 def extract(name, result):
     return re.search(r'static '+result+r'\s+'+name+r'\([^)]*\)\s*\{.*?\n\}', source, re.S).group()
 body = source[source.index('#define RAFT_INGRESS_BATCH 32'):source.index('\n/*\n * Load durable log state into shared memory')]
+from descriptor_fixture import include_descriptor_parser
+extract = include_descriptor_parser(extract, source)
 code = r'''
 #define _GNU_SOURCE
 #include "raft_durable_log.h"
@@ -80,7 +82,7 @@ static size_t encode(unsigned char*b,const char*op,const char*payload,const char
  memcpy(b+16,op,a);memcpy(b+16+a,payload,n);memcpy(b+16+a+n,hex,h);return 16+a+n+h;
 }
 static void capture(RaftDurableLog*j,uint64 plsn,const char*hex){
- unsigned char b[1024]={0};char p[128];snprintf(p,sizeof p,"{\"partition_lsn\":%llu,\"nbytes\":2}",(unsigned long long)plsn);
+ unsigned char b[1024]={0};char p[128];snprintf(p,sizeof p,"{\"partition_lsn\":%llu,\"orig_lsn\":\"0/1\",\"rmid\":1,\"info\":0,\"flags\":1,\"gxid\":0,\"nbytes\":2}",(unsigned long long)plsn);
  memcpy(b,"IGC1",4);put32(b+4,99);put64(b+8,1);put64(b+16,1);size_t n=encode(b+24,RAFT_OP_PARWAL,p,hex);
  assert(!rdl_stage_ingress(j,plsn,7,b,24+n));
 }

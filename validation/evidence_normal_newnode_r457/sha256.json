@@ -1,0 +1,45 @@
+{
+  "scope": "Preserve the initial failed precheck, successful new node preparation and actual private runtime mappings.",
+  "directories": [
+    "prepare-node63-r452",
+    "control-quorum-sample-r454",
+    "node63-runtime-observe-r456",
+    "control-quorum-observe-r453",
+    "prepare-node63-r455"
+  ],
+  "redacted": [],
+  "files": {
+    "control-quorum-observe-r453/result.json": {
+      "bytes": 7898,
+      "sha256": "3de36129b17229cbfc6195719fc3fdfba7af1f19ae06c63717bea0127effdeb9"
+    },
+    "control-quorum-sample-r454/result.json": {
+      "bytes": 1362,
+      "sha256": "140d0f108602678381b6d3a6102aea4091e4d9dc832f936cb584fa6eaa7ca85e"
+    },
+    "node63-runtime-observe-r456/result.json": {
+      "bytes": 452,
+      "sha256": "32968fe31f34ab7b28b4112ad1f3579ae3c2ee01886a80ae7c3e47586433fbfd"
+    },
+    "prepare-node63-r452/first.log": {
+      "bytes": 650,
+      "sha256": "9fc9459cbe60e7252142ebc5cddb2e889f2d33092c479e41f6d730b52b0cc291"
+    },
+    "prepare-node63-r452/result.json": {
+      "bytes": 1759,
+      "sha256": "431d4dba8c277505e7504317c4913cfe30406549b8cf492db9ea7e331c1225a8"
+    },
+    "prepare-node63-r455/first.log": {
+      "bytes": 960,
+      "sha256": "33d1c9661c616bd13933e3d32b3c3cb4e4db7ee668a7ef951dcd616729d72f4f"
+    },
+    "prepare-node63-r455/repeat.log": {
+      "bytes": 167,
+      "sha256": "d86b08174bd622cbb68915d90c04e28865cbda965fb0d33b02d19af91af2a12b"
+    },
+    "prepare-node63-r455/result.json": {
+      "bytes": 2276,
+      "sha256": "5aa6a03f86b987d9aad77c9078965de6f7c33fbb59822c16700f8e72c2cd5a30"
+    }
+  }
+}

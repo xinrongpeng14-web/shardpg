@@ -1,6 +1,6 @@
-"""Production follower batch append over the actual durable journal.
-PG locks, memory and physical ParWAL verification are stubs. This tests the
-integration ordering/identity checks, not actual PG crash or power loss.
+"""Data-group fast-batch refusal over an actual durable journal.
+PG locks and physical ParWAL are stubs. Per-entry FGI reconciliation,
+actual PG crash and power loss are outside this test.
 """
 from pathlib import Path
 import re, subprocess, tempfile
@@ -10,6 +10,8 @@ source = (root / 'src/raft_consensus.c').read_text()
 def extract(name, result):
     return re.search(r'static '+result+r'\s+'+name+r'\([^)]*\)\s*\{.*?\n\}', source, re.S).group()
 body = extract('append_data_batch_locked', 'int')
+from descriptor_fixture import include_descriptor_parser
+extract = include_descriptor_parser(extract, source)
 code = r'''
 #define _GNU_SOURCE
 #include "raft_durable_log.h"
@@ -47,7 +49,8 @@ static int geterrcode(void){return EIO;}
 typedef struct{int64 index,term;char op_type[32],payload[768];} RaftLogEntry;
 typedef struct{int mutex;int64 last_log_index,commit_index;uint64 mutation_epoch;} Log;
 typedef struct{uint64 membership_replayed_epoch;} Group;
-typedef struct{Log*log;Group*g;int fenced;} RaftGroupCtx;
+typedef struct{Log*log;Group*g;int fenced;int64 group_id;} RaftGroupCtx;
+#define RAFT_CONTROL_GROUP 0
 typedef struct{int unused;} RaftMembershipMachine;
 typedef struct{RaftDurableLog*journal;} RaftJournalGuard;
 static RdlIdentity identity;static char path[1024];static RaftDurableLog*current;
@@ -58,7 +61,8 @@ static void raft_journal_close(RaftJournalGuard*g){if(g->journal){assert(current
 static int64 entry_partition_lsn(const char*p){const char*k=strstr(p,"\"partition_lsn\":");return k?strtoll(k+16,NULL,10):0;}
 static bool payload_json_equal(const char*a,const char*b){return !strcmp(a,b);}
 static int64 data_local_flush_plsn(RaftGroupCtx*c){assert(c);return physical;}
-static bool data_entries_verify_and_fence_on_error(RaftGroupCtx*c,const RaftLogEntry*e,char*const*h,int n){
+static bool data_entries_verify_and_fence_on_error(RaftGroupCtx*c,const RaftLogEntry*e,char*const*h,int n,bool proven){
+ (void)proven;
  assert(c&&!current&&n>0&&n<=32);physical_calls++;physical_count+=n;
  for(int i=0;i<n;i++)assert(!strcmp(e[i].op_type,RAFT_OP_PARWAL)&&h[i]);
  if(!physical_error)physical=entry_partition_lsn(e[n-1].payload);
@@ -84,7 +88,7 @@ static int append(RaftDurableLog*j,uint64 i,uint64 t,const void*b,size_t n){if((
 #define rdl_append append
 ''' + '\n'.join(extract(n,t) for n,t in [('data_entry_size_matches_hex','bool'),('raft_journal_put32','void'),('raft_journal_get32','uint32'),('raft_journal_encode',r'unsigned char \*'),('raft_journal_decode','bool'),('raft_journal_command_matches','bool')]) + '\n' + body + r'''
 #undef rdl_append
-static Log logstate;static Group group;static RaftGroupCtx ctx={&logstate,&group,0};
+static Log logstate;static Group group;static RaftGroupCtx ctx={&logstate,&group,0,42};
 static Datum indexes[32],payloads[32],hexes[32];static bool nil[32];static char payload[32][128];
 static void setup(const char*dir,int which,int prefix,int term){
  char sub[1024];snprintf(sub,sizeof sub,"%s/%d",dir,which);assert(!mkdir(sub,0700));snprintf(path,sizeof path,"%s/%d/log",dir,which);
@@ -93,7 +97,7 @@ static void setup(const char*dir,int which,int prefix,int term){
  opens=physical_calls=physical_count=physical_error=fail_append=0;physical=prefix;
  RaftDurableLog*j=rdl_create(path,&identity);assert(j);size_t l;unsigned char*b=raft_journal_encode("OP_NOOP","epoch:7","",&l);assert(!rdl_append(j,1,5,b,l)&&!rdl_commit(j,1));free(b);
  for(int i=0;i<32;i++){
-  snprintf(payload[i],sizeof(payload[i]),"{\"partition_lsn\":%d,\"nbytes\":2}",i+1);indexes[i]=i+2;payloads[i]=(Datum)payload[i];hexes[i]=(Datum)"1234";
+  snprintf(payload[i],sizeof(payload[i]),"{\"partition_lsn\":%d,\"orig_lsn\":\"0/1\",\"rmid\":1,\"info\":0,\"flags\":1,\"gxid\":0,\"nbytes\":2}",i+1);indexes[i]=i+2;payloads[i]=(Datum)payload[i];hexes[i]=(Datum)"1234";
   if(i<prefix){b=raft_journal_encode(RAFT_OP_PARWAL,payload[i],"1234",&l);assert(!rdl_append(j,i+2,term,b,l));free(b);}
  }
  rdl_close(j);
@@ -101,20 +105,10 @@ static void setup(const char*dir,int which,int prefix,int term){
 static int run(void){int64 term=0;return append_data_batch_locked(&ctx,7,49,1,5,7,32,indexes,payloads,hexes,nil,nil,nil,&term);}
 static void verify(uint64 last){RaftDurableLog*j=rdl_open(path,&identity,1);assert(j);uint64 a,b;assert(!rdl_last_index(j,&a)&&a==last);assert(!rdl_commit_index(j,&b)&&b==1);rdl_close(j);assert(!current&&!logstate.mutex);}
 int main(int argc,char**argv){assert(argc==2);
- setup(argv[1],1,0,7);assert(run()==1&&!ctx.fenced&&opens==1&&physical_calls==1&&physical_count==32);verify(33);
- opens=physical_calls=0;assert(run()==1&&opens==1&&physical_calls==1&&logstate.last_log_index==33);verify(33);
- setup(argv[1],2,17,7);assert(run()==1&&opens==1&&physical_calls==1);verify(33);
- setup(argv[1],3,2,6);assert(run()==-1&&!physical_calls&&!ctx.fenced);verify(3);
- setup(argv[1],4,2,7);hexes[1]=(Datum)"ffff";assert(run()==0&&!physical_calls);verify(3);
- setup(argv[1],5,0,7);physical_error=1;assert(run()==0&&ctx.fenced&&physical_calls==1);verify(33);
- ctx.fenced=physical_error=0;assert(run()==1);verify(33);
- setup(argv[1],6,0,7);fail_append=3;assert(run()==0&&ctx.fenced&&!physical_calls&&logstate.last_log_index==2);verify(3);
- /* Reopening recovers the fully-written event with unknown sync result.
-  * The actual runtime reloads this cache under its recovery protocol. */
- logstate.last_log_index=3;ctx.fenced=0;assert(run()==1);verify(33);
- setup(argv[1],7,0,7);indexes[1]=5;assert(run()==-1&&!opens&&!physical_calls);verify(1);
- setup(argv[1],8,0,7);logstate.mutation_epoch=UINT64_MAX-1;assert(run()==-1&&!physical_calls);verify(1);
- puts("PASS production follower batch with real RDL: durable-before-cache publication, one open/physical batch, exact lost-reply retry, suffix extension, term-conflict fallback, byte-conflict refusal, physical failure, append sync EIO/reopen, index gaps and epoch overflow. PG/ParWAL boundaries instrumented; not power-loss proof.");return 0;
+ /* The optimized batch cannot persist follower ingress provenance yet.
+  * Actual data groups must decline it before opening or mutating RDL. */
+ setup(argv[1],1,0,7);assert(run()==-1&&!ctx.fenced&&!opens&&!physical_calls);verify(1);
+ puts("PASS data-group fast batch refuses before RDL/physical mutation; per-entry FGI recovery is tested separately.");return 0;
 }
 '''
 with tempfile.TemporaryDirectory() as d:

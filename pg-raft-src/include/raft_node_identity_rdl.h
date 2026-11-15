@@ -30,6 +30,22 @@ int rni_ledger_recover_all(const char *journal_path, const RdlIdentity *rdl_iden
                            const RniGenesis *genesis, const uint32_t *expected_voters,
                            size_t voter_count, uint64_t required_commit_floor,
                            RniNodeLedger *out, uint64_t *commit_out, uint64_t *last_out);
+/* Verify a committed OP_NODE_STATUS descriptor at its exact independent RDL
+ * index, term and payload and reconstruct the identity ledger immediately
+ * BEFORE that descriptor.  All preceding descriptors, including the control
+ * membership proof required by each RETIRE, are checked in order.  The caller
+ * must open the group-0/generation-1 RDL using an independently verified
+ * cluster identity and genesis, serialize access to its journal handle, and
+ * validate the JSON payload (including node_id/status) before using the
+ * returned ledger to decide an application.  This function neither parses nor
+ * assigns an incarnation to the status event, and a later active incarnation
+ * cannot prove the origin of a legacy status event.  Base > 0 and incomplete,
+ * mismatched or uncommitted history fail closed.  Output is untouched on any
+ * failure.  This scan is O(index) plus retirement proofs and is not a cache or
+ * an authorization, vote, physical-data or snapshot proof. */
+int rni_ledger_before_status(RaftDurableLog *log, const RniGenesis *genesis,
+                             uint64_t index, uint64_t term, const char *payload,
+                             RniNodeLedger *out);
 /* Actual append-path precondition for STAGING/address/activation. Activation
  * requires a prior durable address; the leader separately proves catch-up.
  * The caller has already
@@ -39,4 +55,23 @@ int rni_management_validate_append(RaftDurableLog *log, const RniGenesis *genesi
 /* Exact request deduplication against independent RDL; 0/1/2 = absent/
  * committed/uncommitted, -1 = invalid or conflicting request reuse. */
 int rni_management_request_lookup(RaftDurableLog *log, const char *payload, uint64_t *found);
+/* Auth events use their own canonical payload but the same globally unique
+ * request namespace. These functions validate/replay the complete durable
+ * prefix, including uncommitted records; they do not prove SCRAM identity,
+ * capability compatibility, or a stage-specific activation probe. */
+int rni_auth_management_validate_append(RaftDurableLog *log, const RniGenesis *genesis,
+                                        uint64_t index, uint64_t term, const char *payload);
+int rni_auth_management_request_lookup(RaftDurableLog *log, const char *payload,
+                                       uint64_t *found);
+/* Deterministic journal checks only: pristine bootstrap, authenticated
+ * pending origin, all-voter upgrade and fresh quorum remain caller duties. */
+int rni_rli_anchor_validate_append(RaftDurableLog *log,const RniGenesis *genesis,
+                                   uint64_t index,uint64_t term,const char *payload);
+int rni_rli_anchor_request_lookup(RaftDurableLog *log,const char *payload,uint64_t *found);
+int rni_database_bind_validate_append(RaftDurableLog *log,const RniGenesis *genesis,
+                                      uint64_t index,uint64_t term,const char *payload);
+int rni_database_bind_request_lookup(RaftDurableLog *log,const char *payload,uint64_t *found);
+int rni_feature_disabled_validate_append(RaftDurableLog *log,const RniGenesis *genesis,
+                                          uint64_t index,uint64_t term,const char *payload);
+int rni_feature_disabled_request_lookup(RaftDurableLog *log,const char *payload,uint64_t *found);
 #endif

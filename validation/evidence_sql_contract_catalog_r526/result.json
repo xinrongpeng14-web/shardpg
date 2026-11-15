@@ -1,0 +1,1355 @@
+{
+  "scope": "Read-only SQL-contract check for the explicitly marked disposable fixture.\n\nThis is a manually invoked integration check, not part of unittest discovery.\nIt performs no membership or business operation.  Real catalog snapshots are\ncompared across six fixture nodes; r461's recorded pre-alignment function\ndefinitions are used only as captured-input regression cases, not installed.\nAgreement does not establish the ABI of already loaded libraries.\n",
+  "started": 1794245134.7711797,
+  "nodes": {
+    "1": {
+      "functions": {
+        "partdist.dtx_coordinate(bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "cc32975bcb4df47ce69eafc5898f4f060e49ddddc74d4e8b79f95cfcea950629"
+        },
+        "partdist.dtx_router_hooks_ready()": {
+          "acl": [
+            {
+              "grantee": "PUBLIC",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            },
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "s",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "2919cc20f942847667bf50a604048fc075ce64b0795e2af90b1fd36d96988e43"
+        },
+        "partdist.dtx_refresh_required(bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "c40376631bff69be5a65e38e2ecdf0d13aca8797a276bf33dda48c3095a9114a"
+        },
+        "partdist.node_admission_observation()": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "7556e06eed39ff1407cb99140acec6832472551fc704a1c78cea482dfe7c26ec"
+        },
+        "partdist.dtx_wait_votes(bigint,integer)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "6802cef69ff8b1bdaf3def8c4fccd22382fdf78fe62b6b42f1fb4d552c4d7144"
+        },
+        "partdist.pg_raft_node_identity_status()": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "90a656460a7c82483e7d40cf5fd14e54b5dbdf68721e8364b19a8b8afd26ac82"
+        },
+        "partdist.replica_physical_status(bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist",
+            "citus.override_table_visibility=false"
+          ],
+          "security_definer": false,
+          "definition_sha256": "9e20da2384a55f773207c15403dc619b9b43924aae93c77945e3d79e24eeef66"
+        },
+        "partdist.pg_raft_membership_status(bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "6ae3247caa0c79d2d81cc0071abad227c7c0a27a70ad779a19bfaa06081a7065"
+        },
+        "partdist.reconcile_node_address_inventory()": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "282860c8555368ac4007f823822d4a8804a5c51baf5250eea6a90036daf21854"
+        },
+        "partdist.prepared_branch_decision(oid,bigint,bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "a646184e0b1d9f3de2817b76f54b1b0931b4587ff0ea96580c0779cd95a0a14a"
+        },
+        "partdist.drop_local_replicas(integer,bigint[],text[])": {
+          "acl": [
+            {
+              "grantee": "PUBLIC",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            },
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "82baa20ee8f1710a4bc028e8c9e7849ba3576094fcae08e20ac909a49e233e0c"
+        },
+        "partdist.dtx_deliver_terminal(bigint,bigint,integer,bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "2dd9b11d9ac119875148b7424dab80a71ba7fe7467b4f371a1ff11946c9cfa89"
+        }
+      },
+      "manifest_version": 1
+    },
+    "2": {
+      "functions": {
+        "partdist.dtx_coordinate(bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "cc32975bcb4df47ce69eafc5898f4f060e49ddddc74d4e8b79f95cfcea950629"
+        },
+        "partdist.dtx_router_hooks_ready()": {
+          "acl": [
+            {
+              "grantee": "PUBLIC",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            },
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "s",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "2919cc20f942847667bf50a604048fc075ce64b0795e2af90b1fd36d96988e43"
+        },
+        "partdist.dtx_refresh_required(bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "c40376631bff69be5a65e38e2ecdf0d13aca8797a276bf33dda48c3095a9114a"
+        },
+        "partdist.node_admission_observation()": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "7556e06eed39ff1407cb99140acec6832472551fc704a1c78cea482dfe7c26ec"
+        },
+        "partdist.dtx_wait_votes(bigint,integer)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "6802cef69ff8b1bdaf3def8c4fccd22382fdf78fe62b6b42f1fb4d552c4d7144"
+        },
+        "partdist.pg_raft_node_identity_status()": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "90a656460a7c82483e7d40cf5fd14e54b5dbdf68721e8364b19a8b8afd26ac82"
+        },
+        "partdist.replica_physical_status(bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist",
+            "citus.override_table_visibility=false"
+          ],
+          "security_definer": false,
+          "definition_sha256": "9e20da2384a55f773207c15403dc619b9b43924aae93c77945e3d79e24eeef66"
+        },
+        "partdist.pg_raft_membership_status(bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "6ae3247caa0c79d2d81cc0071abad227c7c0a27a70ad779a19bfaa06081a7065"
+        },
+        "partdist.reconcile_node_address_inventory()": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "282860c8555368ac4007f823822d4a8804a5c51baf5250eea6a90036daf21854"
+        },
+        "partdist.prepared_branch_decision(oid,bigint,bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "a646184e0b1d9f3de2817b76f54b1b0931b4587ff0ea96580c0779cd95a0a14a"
+        },
+        "partdist.drop_local_replicas(integer,bigint[],text[])": {
+          "acl": [
+            {
+              "grantee": "PUBLIC",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            },
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "82baa20ee8f1710a4bc028e8c9e7849ba3576094fcae08e20ac909a49e233e0c"
+        },
+        "partdist.dtx_deliver_terminal(bigint,bigint,integer,bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "2dd9b11d9ac119875148b7424dab80a71ba7fe7467b4f371a1ff11946c9cfa89"
+        }
+      },
+      "manifest_version": 1
+    },
+    "3": {
+      "functions": {
+        "partdist.dtx_coordinate(bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "cc32975bcb4df47ce69eafc5898f4f060e49ddddc74d4e8b79f95cfcea950629"
+        },
+        "partdist.dtx_router_hooks_ready()": {
+          "acl": [
+            {
+              "grantee": "PUBLIC",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            },
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "s",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "2919cc20f942847667bf50a604048fc075ce64b0795e2af90b1fd36d96988e43"
+        },
+        "partdist.dtx_refresh_required(bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "c40376631bff69be5a65e38e2ecdf0d13aca8797a276bf33dda48c3095a9114a"
+        },
+        "partdist.node_admission_observation()": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "7556e06eed39ff1407cb99140acec6832472551fc704a1c78cea482dfe7c26ec"
+        },
+        "partdist.dtx_wait_votes(bigint,integer)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "6802cef69ff8b1bdaf3def8c4fccd22382fdf78fe62b6b42f1fb4d552c4d7144"
+        },
+        "partdist.pg_raft_node_identity_status()": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "90a656460a7c82483e7d40cf5fd14e54b5dbdf68721e8364b19a8b8afd26ac82"
+        },
+        "partdist.replica_physical_status(bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist",
+            "citus.override_table_visibility=false"
+          ],
+          "security_definer": false,
+          "definition_sha256": "9e20da2384a55f773207c15403dc619b9b43924aae93c77945e3d79e24eeef66"
+        },
+        "partdist.pg_raft_membership_status(bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "6ae3247caa0c79d2d81cc0071abad227c7c0a27a70ad779a19bfaa06081a7065"
+        },
+        "partdist.reconcile_node_address_inventory()": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "282860c8555368ac4007f823822d4a8804a5c51baf5250eea6a90036daf21854"
+        },
+        "partdist.prepared_branch_decision(oid,bigint,bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "a646184e0b1d9f3de2817b76f54b1b0931b4587ff0ea96580c0779cd95a0a14a"
+        },
+        "partdist.drop_local_replicas(integer,bigint[],text[])": {
+          "acl": [
+            {
+              "grantee": "PUBLIC",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            },
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "82baa20ee8f1710a4bc028e8c9e7849ba3576094fcae08e20ac909a49e233e0c"
+        },
+        "partdist.dtx_deliver_terminal(bigint,bigint,integer,bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "2dd9b11d9ac119875148b7424dab80a71ba7fe7467b4f371a1ff11946c9cfa89"
+        }
+      },
+      "manifest_version": 1
+    },
+    "47": {
+      "functions": {
+        "partdist.dtx_coordinate(bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "cc32975bcb4df47ce69eafc5898f4f060e49ddddc74d4e8b79f95cfcea950629"
+        },
+        "partdist.dtx_router_hooks_ready()": {
+          "acl": [
+            {
+              "grantee": "PUBLIC",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            },
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "s",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "2919cc20f942847667bf50a604048fc075ce64b0795e2af90b1fd36d96988e43"
+        },
+        "partdist.dtx_refresh_required(bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "c40376631bff69be5a65e38e2ecdf0d13aca8797a276bf33dda48c3095a9114a"
+        },
+        "partdist.node_admission_observation()": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "7556e06eed39ff1407cb99140acec6832472551fc704a1c78cea482dfe7c26ec"
+        },
+        "partdist.dtx_wait_votes(bigint,integer)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "6802cef69ff8b1bdaf3def8c4fccd22382fdf78fe62b6b42f1fb4d552c4d7144"
+        },
+        "partdist.pg_raft_node_identity_status()": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "90a656460a7c82483e7d40cf5fd14e54b5dbdf68721e8364b19a8b8afd26ac82"
+        },
+        "partdist.replica_physical_status(bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist",
+            "citus.override_table_visibility=false"
+          ],
+          "security_definer": false,
+          "definition_sha256": "9e20da2384a55f773207c15403dc619b9b43924aae93c77945e3d79e24eeef66"
+        },
+        "partdist.pg_raft_membership_status(bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "6ae3247caa0c79d2d81cc0071abad227c7c0a27a70ad779a19bfaa06081a7065"
+        },
+        "partdist.reconcile_node_address_inventory()": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "282860c8555368ac4007f823822d4a8804a5c51baf5250eea6a90036daf21854"
+        },
+        "partdist.prepared_branch_decision(oid,bigint,bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "a646184e0b1d9f3de2817b76f54b1b0931b4587ff0ea96580c0779cd95a0a14a"
+        },
+        "partdist.drop_local_replicas(integer,bigint[],text[])": {
+          "acl": [
+            {
+              "grantee": "PUBLIC",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            },
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "82baa20ee8f1710a4bc028e8c9e7849ba3576094fcae08e20ac909a49e233e0c"
+        },
+        "partdist.dtx_deliver_terminal(bigint,bigint,integer,bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "2dd9b11d9ac119875148b7424dab80a71ba7fe7467b4f371a1ff11946c9cfa89"
+        }
+      },
+      "manifest_version": 1
+    },
+    "64": {
+      "functions": {
+        "partdist.dtx_coordinate(bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "cc32975bcb4df47ce69eafc5898f4f060e49ddddc74d4e8b79f95cfcea950629"
+        },
+        "partdist.dtx_router_hooks_ready()": {
+          "acl": [
+            {
+              "grantee": "PUBLIC",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            },
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "s",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "2919cc20f942847667bf50a604048fc075ce64b0795e2af90b1fd36d96988e43"
+        },
+        "partdist.dtx_refresh_required(bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "c40376631bff69be5a65e38e2ecdf0d13aca8797a276bf33dda48c3095a9114a"
+        },
+        "partdist.node_admission_observation()": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "7556e06eed39ff1407cb99140acec6832472551fc704a1c78cea482dfe7c26ec"
+        },
+        "partdist.dtx_wait_votes(bigint,integer)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "6802cef69ff8b1bdaf3def8c4fccd22382fdf78fe62b6b42f1fb4d552c4d7144"
+        },
+        "partdist.pg_raft_node_identity_status()": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "90a656460a7c82483e7d40cf5fd14e54b5dbdf68721e8364b19a8b8afd26ac82"
+        },
+        "partdist.replica_physical_status(bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist",
+            "citus.override_table_visibility=false"
+          ],
+          "security_definer": false,
+          "definition_sha256": "9e20da2384a55f773207c15403dc619b9b43924aae93c77945e3d79e24eeef66"
+        },
+        "partdist.pg_raft_membership_status(bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "6ae3247caa0c79d2d81cc0071abad227c7c0a27a70ad779a19bfaa06081a7065"
+        },
+        "partdist.reconcile_node_address_inventory()": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "282860c8555368ac4007f823822d4a8804a5c51baf5250eea6a90036daf21854"
+        },
+        "partdist.prepared_branch_decision(oid,bigint,bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "a646184e0b1d9f3de2817b76f54b1b0931b4587ff0ea96580c0779cd95a0a14a"
+        },
+        "partdist.drop_local_replicas(integer,bigint[],text[])": {
+          "acl": [
+            {
+              "grantee": "PUBLIC",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            },
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "82baa20ee8f1710a4bc028e8c9e7849ba3576094fcae08e20ac909a49e233e0c"
+        },
+        "partdist.dtx_deliver_terminal(bigint,bigint,integer,bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "2dd9b11d9ac119875148b7424dab80a71ba7fe7467b4f371a1ff11946c9cfa89"
+        }
+      },
+      "manifest_version": 1
+    },
+    "65": {
+      "functions": {
+        "partdist.dtx_coordinate(bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "cc32975bcb4df47ce69eafc5898f4f060e49ddddc74d4e8b79f95cfcea950629"
+        },
+        "partdist.dtx_router_hooks_ready()": {
+          "acl": [
+            {
+              "grantee": "PUBLIC",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            },
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "s",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "2919cc20f942847667bf50a604048fc075ce64b0795e2af90b1fd36d96988e43"
+        },
+        "partdist.dtx_refresh_required(bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "c40376631bff69be5a65e38e2ecdf0d13aca8797a276bf33dda48c3095a9114a"
+        },
+        "partdist.node_admission_observation()": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "7556e06eed39ff1407cb99140acec6832472551fc704a1c78cea482dfe7c26ec"
+        },
+        "partdist.dtx_wait_votes(bigint,integer)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "6802cef69ff8b1bdaf3def8c4fccd22382fdf78fe62b6b42f1fb4d552c4d7144"
+        },
+        "partdist.pg_raft_node_identity_status()": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "90a656460a7c82483e7d40cf5fd14e54b5dbdf68721e8364b19a8b8afd26ac82"
+        },
+        "partdist.replica_physical_status(bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist",
+            "citus.override_table_visibility=false"
+          ],
+          "security_definer": false,
+          "definition_sha256": "9e20da2384a55f773207c15403dc619b9b43924aae93c77945e3d79e24eeef66"
+        },
+        "partdist.pg_raft_membership_status(bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "6ae3247caa0c79d2d81cc0071abad227c7c0a27a70ad779a19bfaa06081a7065"
+        },
+        "partdist.reconcile_node_address_inventory()": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "282860c8555368ac4007f823822d4a8804a5c51baf5250eea6a90036daf21854"
+        },
+        "partdist.prepared_branch_decision(oid,bigint,bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "a646184e0b1d9f3de2817b76f54b1b0931b4587ff0ea96580c0779cd95a0a14a"
+        },
+        "partdist.drop_local_replicas(integer,bigint[],text[])": {
+          "acl": [
+            {
+              "grantee": "PUBLIC",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            },
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": null,
+          "security_definer": false,
+          "definition_sha256": "82baa20ee8f1710a4bc028e8c9e7849ba3576094fcae08e20ac909a49e233e0c"
+        },
+        "partdist.dtx_deliver_terminal(bigint,bigint,integer,bigint)": {
+          "acl": [
+            {
+              "grantee": "postgres",
+              "grantor": "postgres",
+              "grantable": false,
+              "privilege": "EXECUTE"
+            }
+          ],
+          "owner": "postgres",
+          "parallel": "u",
+          "volatility": "v",
+          "configuration": [
+            "search_path=pg_catalog, partdist"
+          ],
+          "security_definer": false,
+          "definition_sha256": "2dd9b11d9ac119875148b7424dab80a71ba7fe7467b4f371a1ff11946c9cfa89"
+        }
+      },
+      "manifest_version": 1
+    }
+  },
+  "regression": {
+    "partdist.prepared_branch_decision(oid,bigint,bigint)": {
+      "reference_sha256": "a646184e0b1d9f3de2817b76f54b1b0931b4587ff0ea96580c0779cd95a0a14a",
+      "historical_target_sha256": "2d1e1e1e48ffb8bc0c4d50619dc2d8886fb622e360ded0c88af0f536a443d75e",
+      "detected_using_captured_input": true
+    },
+    "partdist.drop_local_replicas(integer,bigint[],text[])": {
+      "reference_sha256": "82baa20ee8f1710a4bc028e8c9e7849ba3576094fcae08e20ac909a49e233e0c",
+      "historical_target_sha256": "b41a935b532c3463453b9b0015a7a27bfacdc51b9b56eb7042881c6a04aa0abc",
+      "detected_using_captured_input": true
+    }
+  },
+  "cli_sha256": "96f9dd4a4cfd1b272cb0c889a07cba55ea81313889b7d886fbf042b1620ce9e8",
+  "probe_sha256": "f5372e2dcba187092737a3481220d444c7f6cd4c34e2bfa8bd6190eb2406e4c4",
+  "all_actual_catalogs_equal": true,
+  "passed": true,
+  "finished": 1794245152.2610903
+}

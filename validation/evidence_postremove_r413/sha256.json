@@ -1,0 +1,63 @@
+{
+  "scope": "Preserve two pre-write normal business verification errors and actual data leader/route observations; no business COMMIT is implied.",
+  "directories": [
+    "post-remove-business-resume-r411",
+    "post-remove-business-r407",
+    "post-remove-route-observe-r410"
+  ],
+  "redacted": [],
+  "files": {
+    "post-remove-business-r407/node1.log": {
+      "bytes": 180000,
+      "sha256": "e09cda4bc436ceadb20dd2fcf79939a70e7989e591de3ae6c8a0a9c589f08788"
+    },
+    "post-remove-business-r407/node2.log": {
+      "bytes": 180000,
+      "sha256": "9160607694ead194b7a93bc078603295f56e26de174e9608d86f87e8e4311caf"
+    },
+    "post-remove-business-r407/node3.log": {
+      "bytes": 180000,
+      "sha256": "060a554f59128a5cd1782c57dfef26dc17fe0558c22d86a5e58ce62194066fde"
+    },
+    "post-remove-business-r407/node47.log": {
+      "bytes": 180000,
+      "sha256": "3b776baf8be003b117563b2b8cb2e0e0478bdf6309df9efc3122a503b065d6c1"
+    },
+    "post-remove-business-r407/node51.log": {
+      "bytes": 180000,
+      "sha256": "204ea446b5e4515132c440f2827cb3b9a014b0af248c0bcfb8ece4731f6bb64e"
+    },
+    "post-remove-business-r407/result.json": {
+      "bytes": 20720,
+      "sha256": "c1e9fdd3deade9b73143c09875b3b23cde37b23c2b89e5f518795bec24a69177"
+    },
+    "post-remove-business-resume-r411/node1.log": {
+      "bytes": 180000,
+      "sha256": "cb3db02c35d91106f38e236bd4cea47160a98a47f73cb309d626f4e2b6970eb2"
+    },
+    "post-remove-business-resume-r411/node2.log": {
+      "bytes": 180000,
+      "sha256": "f9f4ea48ca842ef1822bac008b49e335f70293bdd454ab1b54644843964a40c1"
+    },
+    "post-remove-business-resume-r411/node3.log": {
+      "bytes": 180000,
+      "sha256": "83bec7f26dc8ae33e4426c2bb08ae6a3fffbc7900fed7bf96c90ba66bb113cb1"
+    },
+    "post-remove-business-resume-r411/node47.log": {
+      "bytes": 180000,
+      "sha256": "50a40684a6caf47f391fde47257d0a340c367a2df52b92360a2e4916360f1887"
+    },
+    "post-remove-business-resume-r411/node51.log": {
+      "bytes": 180000,
+      "sha256": "204ea446b5e4515132c440f2827cb3b9a014b0af248c0bcfb8ece4731f6bb64e"
+    },
+    "post-remove-business-resume-r411/result.json": {
+      "bytes": 17905,
+      "sha256": "68d72828a98b08b883489425872f44f73661c06657ef074c61c9aaebd32bb87d"
+    },
+    "post-remove-route-observe-r410/result.json": {
+      "bytes": 8189,
+      "sha256": "01a96e8f3ab6d86d9939d5bbb6c9cf7964d06eaeff736a7b68c52aab631e23b4"
+    }
+  }
+}

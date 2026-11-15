@@ -1,0 +1,70 @@
+{
+  "scope": "Archive the completed isolated projection and RDL component evidence.",
+  "files": {
+    "projection-tx-isolation-r538/compile.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "projection-tx-isolation-r538/initdb.log": {
+      "bytes": 887,
+      "sha256": "e32fa71ff4f79f7f1895284ae31d35535f0fa4479c2055cef8ff7c38b31bfa82"
+    },
+    "projection-tx-isolation-r538/postgres.log": {
+      "bytes": 4182,
+      "sha256": "357380dab5b6add9d7dece42f9c1b9269f4ef23c43957aa1d07d0226df631091"
+    },
+    "projection-tx-isolation-r538/result.json": {
+      "bytes": 3858,
+      "sha256": "bc38af61f413d2700b795d703a0fea3eae9f8e9ef9ba8c39b14cd00a707494e1"
+    },
+    "projection-tx-isolation-r538/start.log": {
+      "bytes": 55,
+      "sha256": "bc228c1ba1a32b12ccae408c67850f0f5ff2f8f26dc9010ab00350feb68007bf"
+    },
+    "projection-tx-isolation-r538/stop.log": {
+      "bytes": 56,
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d"
+    },
+    "projection-tx-isolation-r539/compile.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "projection-tx-isolation-r539/initdb.log": {
+      "bytes": 887,
+      "sha256": "5c284e26bd417b8d558a512d0277e98fa0e85a93ed7106babdb05ba7899c6598"
+    },
+    "projection-tx-isolation-r539/postgres.log": {
+      "bytes": 4686,
+      "sha256": "f8d2718114abb9cff55dd625581f4823459fd580b5eda39296195cb3bbb812e2"
+    },
+    "projection-tx-isolation-r539/result.json": {
+      "bytes": 3862,
+      "sha256": "f6d1494af2d230cd324d02db3a77305df17cc7e158276331e43522c129042241"
+    },
+    "projection-tx-isolation-r539/start.log": {
+      "bytes": 52,
+      "sha256": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad"
+    },
+    "projection-tx-isolation-r539/stop.log": {
+      "bytes": 56,
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d"
+    },
+    "compile-projection-isolation-r540/compile.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "compile-projection-isolation-r540/result.json": {
+      "bytes": 1088,
+      "sha256": "0290160b2e2bd8bb0a852696655fe0be861e1f4a48215da0bbbde36682519eca"
+    },
+    "node-status-history-r541/result.json": {
+      "bytes": 688,
+      "sha256": "480256cf5780f26136da50db39d48d59b8c83734dde82cbc133b020c414e664b"
+    },
+    "node-status-history-r541/test.log": {
+      "bytes": 68,
+      "sha256": "8887cf9f22c8284eb6ef57ce264e8c2dc9910a6db23c1d181d708d1d8dd78dd9"
+    }
+  },
+  "redacted": []
+}

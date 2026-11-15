@@ -41,6 +41,7 @@
 #include "demux_worker.h"
 #include "shard_fileset.h"
 #include "shard_xid.h"		/* U-P5-1：MARKER 携带分片 xid */
+#include "shard_worker_create.h"
 #include "global_mvcc.h"		/* T7.32：中止路径禁读 catalog 取节点号 */
 
 #include "access/heapam_xlog.h"
@@ -92,7 +93,17 @@ typedef struct PartWALRelEntry
 {
     RelFileLocator locator;    /* complete physical identity: tablespace, database, file */
     Oid           partition_id;
+    ShardWorkerCreateOwner owner; /* pid=0 means no active create reservation */
 } PartWALRelEntry;
+
+static bool
+partwal_same_owner(const ShardWorkerCreateOwner *a, const ShardWorkerCreateOwner *b)
+{
+    return a->pid != 0 && a->pid == b->pid &&
+        memcmp(&a->operation, &b->operation, sizeof(a->operation)) == 0 &&
+        memcmp(&a->cluster, &b->cluster, sizeof(a->cluster)) == 0 &&
+        memcmp(&a->target_incarnation, &b->target_incarnation, sizeof(a->target_incarnation)) == 0;
+}
 
 /* Shared control block (ring buffer + flushed_upto + lock) */
 PartWALCtlData *PartWALCtl    = NULL;
@@ -409,18 +420,130 @@ PartWALInjectCaptureLossForTest(void)
 /* Registration                                                        */
 /* ================================================================== */
 
+/*
+ * Publish all new members under one lock.  The caller must separately prove
+ * that the durable fileset is complete and belongs to this incarnation; a
+ * shared-memory mapping is not such a proof.  Existing members are retained:
+ * removing stale mappings requires a separately authenticated retirement.
+ */
+void
+PartWALSyncRegisterBatch(Oid partition_id, const RelFileLocator *locators,
+                         size_t count)
+{
+    PartWALRelEntry *entry;
+    HASH_SEQ_STATUS seq;
+    ShardWorkerCreateOwner owner, reserved;
+    bool have_owner, have_reservation = false, found;
+    bool *inserted;
+    size_t i, j;
+    Oid db;
+
+    ShardWorkerCreateRegisterGuard();
+    if (PartWALRelHash == NULL || PartWALCtl == NULL)
+        ereport(ERROR, (errmsg("ParWAL registration shared memory is unavailable")));
+    if (!OidIsValid(partition_id) || locators == NULL || count == 0 ||
+        count > MaxAllocSize / sizeof(bool))
+        ereport(ERROR, (errmsg("ParWAL registration requires a nonempty valid fileset")));
+    db = locators[0].dbOid;
+    for (i = 0; i < count; ++i)
+    {
+        if (!OidIsValid(locators[i].spcOid) || !OidIsValid(locators[i].dbOid) ||
+            !RelFileNumberIsValid(locators[i].relNumber) || locators[i].dbOid != db)
+            ereport(ERROR, (errmsg("ParWAL registration requires complete locators in one database")));
+        for (j = 0; j < i; ++j)
+            if (RelFileLocatorEquals(locators[i], locators[j]))
+                ereport(ERROR, (errmsg("ParWAL fileset contains duplicate relation locators")));
+    }
+    inserted = palloc0(count * sizeof(bool));
+    have_owner = ShardWorkerCreateGetOwner(partition_id, &owner);
+    LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+    hash_seq_init(&seq, PartWALRelHash);
+    while ((entry = hash_seq_search(&seq)) != NULL)
+    {
+        if (entry->partition_id != partition_id)
+            continue;
+        if (entry->locator.dbOid != db)
+        {
+            hash_seq_term(&seq);
+            LWLockRelease(PartWALCtl->lock);
+            pfree(inserted);
+            ereport(ERROR, (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                           errmsg("managed shard OID belongs to another database")));
+        }
+        if (entry->owner.pid != 0)
+        {
+            if (!have_owner || !partwal_same_owner(&entry->owner, &owner) ||
+                (have_reservation && !partwal_same_owner(&entry->owner, &reserved)))
+            {
+                hash_seq_term(&seq);
+                LWLockRelease(PartWALCtl->lock);
+                pfree(inserted);
+                ereport(ERROR, (errmsg("ParWAL shard registration is reserved by another creation request")));
+            }
+            reserved = entry->owner;
+            have_reservation = true;
+        }
+    }
+    /* Validate all existing entries before adding any. */
+    for (i = 0; i < count; ++i)
+    {
+        entry = hash_search(PartWALRelHash, &locators[i], HASH_FIND, &found);
+        if (found && entry->partition_id != partition_id)
+        {
+            LWLockRelease(PartWALCtl->lock);
+            pfree(inserted);
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                           errmsg("physical relation locator is already owned by another shard")));
+        }
+    }
+    for (i = 0; i < count; ++i)
+    {
+        entry = hash_search(PartWALRelHash, &locators[i], HASH_ENTER_NULL, &found);
+        if (entry == NULL)
+        {
+            for (j = 0; j < i; ++j)
+                if (inserted[j])
+                    (void) hash_search(PartWALRelHash, &locators[j], HASH_REMOVE, NULL);
+            LWLockRelease(PartWALCtl->lock);
+            pfree(inserted);
+            ereport(ERROR, (errcode(ERRCODE_OUT_OF_MEMORY),
+                           errmsg("cannot atomically publish ParWAL fileset: shared hash is full")));
+        }
+        inserted[i] = !found;
+        if (!found)
+        {
+            entry->partition_id = partition_id;
+            memset(&entry->owner, 0, sizeof(entry->owner));
+        }
+    }
+    if (have_reservation)
+        for (i = 0; i < count; ++i)
+        {
+            entry = hash_search(PartWALRelHash, &locators[i], HASH_FIND, NULL);
+            entry->owner = reserved;
+        }
+    LWLockRelease(PartWALCtl->lock);
+    pfree(inserted);
+}
+
 void
 PartWALSyncRegister(Oid partition_id, const RelFileLocator *locator)
 {
     PartWALRelEntry *entry;
     HASH_SEQ_STATUS seq;
     bool found;
+    ShardWorkerCreateOwner owner, reserved;
+    bool have_owner;
+    bool have_reservation = false;
+
+    ShardWorkerCreateRegisterGuard();
 
     if (PartWALRelHash == NULL || PartWALCtl == NULL)
         return;
     if (locator == NULL || !RelFileNumberIsValid(locator->relNumber) ||
         !OidIsValid(locator->dbOid) || !OidIsValid(partition_id))
         ereport(ERROR, (errmsg("ParWAL registration requires a complete relation locator")));
+    have_owner = ShardWorkerCreateGetOwner(partition_id, &owner);
     LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
     /* Storage remains keyed by shard OID in this architecture. Reject a
      * second managed database reusing that namespace instead of overwriting
@@ -428,6 +551,19 @@ PartWALSyncRegister(Oid partition_id, const RelFileLocator *locator)
      * ignored by the complete locator lookup below. */
     hash_seq_init(&seq, PartWALRelHash);
     while ((entry = hash_seq_search(&seq)) != NULL)
+    {
+        if (entry->partition_id == partition_id && entry->owner.pid != 0)
+        {
+            if (!have_owner || !partwal_same_owner(&entry->owner, &owner) ||
+                (have_reservation && !partwal_same_owner(&entry->owner, &reserved)))
+            {
+                hash_seq_term(&seq);
+                LWLockRelease(PartWALCtl->lock);
+                ereport(ERROR, (errmsg("ParWAL shard registration is reserved by another creation request")));
+            }
+            reserved = entry->owner;
+            have_reservation = true;
+        }
         if (entry->partition_id == partition_id && entry->locator.dbOid != locator->dbOid)
         {
             hash_seq_term(&seq);
@@ -436,6 +572,7 @@ PartWALSyncRegister(Oid partition_id, const RelFileLocator *locator)
                            errmsg("managed shard OID belongs to another database"),
                            errhint("Use one ShardPG managed database per PostgreSQL instance; preserve the existing shard files.")));
         }
+    }
     entry = hash_search(PartWALRelHash, locator, HASH_ENTER, &found);
     if (found && entry->partition_id != partition_id)
     {
@@ -443,6 +580,10 @@ PartWALSyncRegister(Oid partition_id, const RelFileLocator *locator)
         ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
                        errmsg("physical relation locator is already owned by another shard")));
     }
+    if (!found)
+        memset(&entry->owner, 0, sizeof(entry->owner));
+    if (have_reservation)
+        entry->owner = reserved;
     entry->partition_id = partition_id;
     LWLockRelease(PartWALCtl->lock);
 }
@@ -458,6 +599,120 @@ PartWALSyncIsRegistered(const RelFileLocator *locator)
     (void) hash_search(PartWALRelHash, locator, HASH_FIND, &found);
     LWLockRelease(PartWALCtl->lock);
     return found;
+}
+
+/* Reserve before SMGR_CREATE. An existing mapping, even one with the same
+ * shard OID, is not proof of this new physical incarnation. */
+bool
+PartWALSyncReserveFresh(Oid partition_id, const RelFileLocator *locator,
+                        const ShardWorkerCreateOwner *owner)
+{
+    PartWALRelEntry *entry;
+    HASH_SEQ_STATUS seq;
+    bool found;
+
+    if (PartWALCtl == NULL || PartWALRelHash == NULL || locator == NULL ||
+        !OidIsValid(partition_id) || owner == NULL || owner->pid == 0 ||
+        !OidIsValid(locator->spcOid) || !OidIsValid(locator->dbOid) ||
+        !RelFileNumberIsValid(locator->relNumber))
+        return false;
+    LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+    hash_seq_init(&seq, PartWALRelHash);
+    while ((entry = hash_seq_search(&seq)) != NULL)
+        if (entry->partition_id == partition_id)
+        {
+            hash_seq_term(&seq);
+            LWLockRelease(PartWALCtl->lock);
+            return false;
+        }
+    entry = hash_search(PartWALRelHash, locator, HASH_FIND, &found);
+    if (!found)
+    {
+        entry = hash_search(PartWALRelHash, locator, HASH_ENTER, &found);
+        entry->partition_id = partition_id;
+        entry->owner = *owner;
+    }
+    LWLockRelease(PartWALCtl->lock);
+    return !found;
+}
+
+void
+PartWALSyncFinishFresh(Oid partition_id, const ShardWorkerCreateOwner *owner,
+                       bool committed)
+{
+    PartWALRelEntry *entry;
+    HASH_SEQ_STATUS seq;
+    RelFileLocator locator;
+    bool removed;
+
+    if (PartWALCtl == NULL || PartWALRelHash == NULL || owner == NULL || owner->pid == 0)
+        return;
+    LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+    do
+    {
+        removed = false;
+        hash_seq_init(&seq, PartWALRelHash);
+        while ((entry = hash_seq_search(&seq)) != NULL)
+            if (entry->partition_id == partition_id && partwal_same_owner(&entry->owner, owner))
+            {
+                if (committed)
+                    memset(&entry->owner, 0, sizeof(entry->owner));
+                else
+                {
+                    locator = entry->locator;
+                    hash_seq_term(&seq);
+                    (void) hash_search(PartWALRelHash, &locator, HASH_REMOVE, NULL);
+                    removed = true;
+                    break;
+                }
+            }
+    } while (removed);
+    LWLockRelease(PartWALCtl->lock);
+}
+
+/* Check the entire caller-supplied fileset in one protected hash view.  The
+ * caller must establish the fileset's completeness and protect its identity;
+ * this observation alone says nothing about persistence across restart. */
+bool
+PartWALSyncLocatorsBelongTo(Oid partition_id, const RelFileLocator *locators,
+                            size_t count)
+{
+    size_t i, j;
+    bool result = true;
+    ShardWorkerCreateOwner owner;
+    bool require_owner;
+
+    if (PartWALCtl == NULL || PartWALRelHash == NULL ||
+        !OidIsValid(partition_id) || locators == NULL || count == 0)
+        return false;
+
+    for (i = 0; i < count; i++)
+        for (j = 0; j < i; j++)
+            if (memcmp(&locators[i], &locators[j], sizeof(RelFileLocator)) == 0)
+                return false;
+
+    require_owner = ShardWorkerCreateGetOwner(partition_id, &owner);
+    LWLockAcquire(PartWALCtl->lock, LW_SHARED);
+    for (i = 0; i < count; i++)
+    {
+        PartWALRelEntry *entry;
+
+        if (!OidIsValid(locators[i].spcOid) || !OidIsValid(locators[i].dbOid) ||
+            !RelFileNumberIsValid(locators[i].relNumber))
+        {
+            result = false;
+            break;
+        }
+        entry = hash_search(PartWALRelHash, &locators[i], HASH_FIND, NULL);
+        if (entry == NULL || entry->partition_id != partition_id ||
+            (require_owner && !partwal_same_owner(&entry->owner, &owner)))
+        {
+            result = false;
+            break;
+        }
+    }
+    LWLockRelease(PartWALCtl->lock);
+    return result;
 }
 
 /* ================================================================== */
@@ -1159,12 +1414,11 @@ PartWALAppendMarkerForOriginShardXid(Oid partition_id, uint64 origin_gxid, uint8
     if (!GlobalXidIsValid(origin_gxid))
         return;                 /* 无 xid 可标记：无账可记 */
 
-    PartWALPrepareCaptureContext();
+    PartWALPrepareCaptureContext(partition_id);
     if (PartWALCtl != NULL)
         LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
     PG_TRY();
     {
-        InitPartitionWALDirectory(partition_id);
         w = CreatePartitionWALWriter(partition_id, InvalidRelFileNumber);
         if (w == NULL)
             ereport(ERROR,
@@ -1333,13 +1587,12 @@ PartWALAppendCtrlInternal(Oid partition_id, uint8 opcode,
     TransactionId my_xid   = GetCurrentTransactionIdIfAny();
     uint64        assigned_plsn = 0;
 
-    PartWALPrepareCaptureContext();
+    PartWALPrepareCaptureContext(partition_id);
     LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
     PG_TRY();
     {
         PartitionWALWriter *w;
 
-        InitPartitionWALDirectory(partition_id);
         w = CreatePartitionWALWriter(partition_id, InvalidRelFileNumber);
         if (w == NULL)
             ereport(ERROR,
@@ -1426,7 +1679,20 @@ PartWALReplicateTouched(void)
             find_rendezvous_variable("partdist_partwal_replicate_hook");
     fn = (PartWALReplicateHook) *partwal_replicate_hook_rv;
     if (fn == NULL)
-        return;
+    {
+        /* A failed transaction may already have made nontransactional page
+         * changes. Preserve the same repair signal used for a failed hook. */
+        for (i = 0; i < partwal_my_ntouched; i++)
+            if (partwal_my_may_modify[i] && !partwal_ctrl_best_effort &&
+                !(partwal_no_diverge_from >= 0 && i >= partwal_no_diverge_from))
+                ShardMarkDiverged(partwal_my_touched[i],
+                                  "ParWAL replication hook is unavailable; "
+                                  "physical changes may require replica repair");
+        ereport(ERROR,
+                (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                 errmsg("ParWAL replication hook is unavailable for touched shards"),
+                 errhint("Check that the compatible pg_raft extension is loaded and its replication hook is installed.")));
+    }
 
     for (i = 0; i < partwal_my_ntouched; i++)
     {
@@ -1746,6 +2012,71 @@ PartWALFlushPrepareData(void)
  * 多数派、可能访问 catalog，都不适合放在事务中止路径上。挂钩是区间式的，这些记录由
  * 同分区的下一次写入顺带送出（与既有 ABORT 标记同一条路）。
  */
+static int
+PartWALOidCmp(const void *a, const void *b)
+{
+    Oid left = *(const Oid *) a;
+    Oid right = *(const Oid *) b;
+    return left < right ? -1 : left > right ? 1 : 0;
+}
+
+/* The ring can contain peer backends' records. Prepare every candidate shard
+ * without the LWLock, then verify the ring again while acquiring exclusive
+ * ownership. A newly appeared shard makes the caller retry before any append. */
+static void
+PartWALLockPreparedCaptureGroups(XLogRecPtr upto_lsn, bool write_marker)
+{
+    size_t capacity = (size_t) PARTWAL_BUFFER_SLOTS +
+                      (write_marker ? (size_t) partwal_my_ntouched : 0);
+    Oid *groups = palloc(sizeof(Oid) * capacity);
+    size_t n = 0, unique = 0, i;
+    bool changed = false;
+
+    LWLockAcquire(PartWALCtl->lock, LW_SHARED);
+    for (i = 0; i < PARTWAL_BUFFER_SLOTS; i++)
+        if (PartWALCtl->slots[i].valid && PartWALCtl->slots[i].orig_lsn <= upto_lsn)
+            groups[n++] = PartWALCtl->slots[i].partition_id;
+    LWLockRelease(PartWALCtl->lock);
+    if (write_marker)
+        for (i = 0; i < (size_t) partwal_my_ntouched; i++)
+            groups[n++] = partwal_my_touched[i];
+    if (n > 1)
+        qsort(groups, n, sizeof(Oid), PartWALOidCmp);
+    for (i = 0; i < n; i++)
+        if (i == 0 || groups[i] != groups[i - 1])
+            groups[unique++] = groups[i];
+    for (i = 0; i < unique; i++)
+        PartWALPrepareCaptureContext(groups[i]);
+
+    LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+    for (i = 0; i < PARTWAL_BUFFER_SLOTS; i++)
+    {
+        PartWALSlot *slot = &PartWALCtl->slots[i];
+        if (slot->valid && slot->orig_lsn <= upto_lsn &&
+            bsearch(&slot->partition_id, groups, unique, sizeof(Oid), PartWALOidCmp) == NULL)
+        {
+            changed = true;
+            break;
+        }
+    }
+    if (write_marker)
+        for (i = 0; i < (size_t) partwal_my_ntouched; i++)
+            if (bsearch(&partwal_my_touched[i], groups, unique,
+                        sizeof(Oid), PartWALOidCmp) == NULL)
+            {
+                changed = true;
+                break;
+            }
+    pfree(groups);
+    if (changed)
+    {
+        LWLockRelease(PartWALCtl->lock);
+        ereport(ERROR, (errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
+                        errmsg("ParWAL capture groups changed during preparation"),
+                        errhint("Retry the transaction; no unprepared group was appended.")));
+    }
+}
+
 static void
 PartWALFlushImpl(XLogRecPtr upto_lsn, bool write_marker, bool replicate)
 {
@@ -1802,8 +2133,7 @@ PartWALFlushImpl(XLogRecPtr upto_lsn, bool write_marker, bool replicate)
     if (write_marker && partwal_my_ntouched > 0 && TransactionIdIsValid(my_xid))
         marker_payload = PartWALBuildTxnMarker(true, &marker_len);
 
-    PartWALPrepareCaptureContext();
-    LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+    PartWALLockPreparedCaptureGroups(upto_lsn, write_marker);
 
     /*
      * Group commit: another backend already wrote our records to pg_parwal.
@@ -1877,7 +2207,6 @@ PartWALFlushImpl(XLogRecPtr upto_lsn, bool write_marker, bool replicate)
 
             if (writer == NULL)
             {
-                InitPartitionWALDirectory(slot->partition_id);
                 writer = CreatePartitionWALWriter(slot->partition_id,
                                                   slot->relfilenode);
                 if (writer == NULL)
@@ -2105,7 +2434,6 @@ PartWALFlushImpl(XLogRecPtr upto_lsn, bool write_marker, bool replicate)
             {
                 PartitionWALWriter *w;
 
-                InitPartitionWALDirectory(partwal_my_touched[t]);
                 w = CreatePartitionWALWriter(partwal_my_touched[t],
                                              InvalidRelFileNumber);
                 if (w == NULL)
@@ -2303,7 +2631,6 @@ PartWALAbort(void)
             {
                 PartitionWALWriter *w;
 
-                InitPartitionWALDirectory(partwal_my_touched[t]);
                 w = CreatePartitionWALWriter(partwal_my_touched[t],
                                              InvalidRelFileNumber);
                 if (w == NULL)
@@ -2587,7 +2914,7 @@ ScanWALRangeForPartition(PartitionWALWriter *writer,
     if (start_lsn >= end_lsn)
         return last_read;
 
-    PartWALPrepareCaptureContext();
+    PartWALPrepareCaptureContext(writer->partition_id);
     reader = XLogReaderAllocate(wal_segment_size, NULL,
                                 XL_ROUTINE(.page_read     = PartWALReadPage,
                                            .segment_open  = PartWALOpenSegment,

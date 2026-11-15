@@ -1,0 +1,20 @@
+{
+  "scope": "Export only specified completed CLI check artifacts, redact credentials, preserve source and export hashes",
+  "started": 1794247666.5888312,
+  "files": {
+    "result.json": {
+      "source_bytes": 4298,
+      "source_sha256": "379d69df7b88b78b940cb8420d36057d95b1c8332ab4cd4b805c641b9d41d2e3",
+      "export_bytes": 4299,
+      "export_sha256": "5c2d825d73b229d61eff9224d69590b3525b988ad87e8636bdf1bf3f5a8358ef"
+    },
+    "check.log": {
+      "source_bytes": 1178,
+      "source_sha256": "3c117b94e6fa8070438d110e902f159417d0548db2d699333506742be8bd80d5",
+      "export_bytes": 1178,
+      "export_sha256": "3c117b94e6fa8070438d110e902f159417d0548db2d699333506742be8bd80d5"
+    }
+  },
+  "redacted": [],
+  "finished": 1794247667.0706956
+}

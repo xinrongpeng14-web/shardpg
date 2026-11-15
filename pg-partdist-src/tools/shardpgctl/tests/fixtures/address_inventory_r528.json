@@ -1,0 +1,167 @@
+{
+  "scope": "Subset of actual r528 observations, for deterministic regression; see validation/evidence_address_inventory_r528/result.json",
+  "nodes": {
+    "1": {
+      "identities": [
+        {
+          "port": 18732,
+          "state": "active",
+          "node_id": 1,
+          "hostname": "127.0.0.1",
+          "last_term": 123,
+          "last_index": 137,
+          "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "system_identifier": "7703647012090128673",
+          "ledger_commit_index": 931
+        },
+        {
+          "port": 18751,
+          "state": "retired",
+          "node_id": 51,
+          "hostname": "127.0.0.1",
+          "last_term": 392,
+          "last_index": 914,
+          "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "system_identifier": "7703775174982876909",
+          "ledger_commit_index": 931
+        },
+        {
+          "port": 18765,
+          "state": "staging",
+          "node_id": 65,
+          "hostname": "127.0.0.1",
+          "last_term": 393,
+          "last_index": 931,
+          "incarnation": "91c5f552-8150-44d3-95bf-2384bd544a49",
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "system_identifier": "7706191891965609833",
+          "ledger_commit_index": 931
+        }
+      ],
+      "projection": [
+        {
+          "port": 18732,
+          "status": "active",
+          "node_id": 1,
+          "hostname": "127.0.0.1"
+        }
+      ]
+    },
+    "64": {
+      "identities": [
+        {
+          "port": 18732,
+          "state": "active",
+          "node_id": 1,
+          "hostname": "127.0.0.1",
+          "last_term": 123,
+          "last_index": 137,
+          "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "system_identifier": "7703647012090128673",
+          "ledger_commit_index": 931
+        },
+        {
+          "port": 18751,
+          "state": "retired",
+          "node_id": 51,
+          "hostname": "127.0.0.1",
+          "last_term": 392,
+          "last_index": 914,
+          "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "system_identifier": "7703775174982876909",
+          "ledger_commit_index": 931
+        },
+        {
+          "port": 18765,
+          "state": "staging",
+          "node_id": 65,
+          "hostname": "127.0.0.1",
+          "last_term": 393,
+          "last_index": 931,
+          "incarnation": "91c5f552-8150-44d3-95bf-2384bd544a49",
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "system_identifier": "7706191891965609833",
+          "ledger_commit_index": 931
+        }
+      ],
+      "projection": [
+        {
+          "port": 18732,
+          "status": "active",
+          "node_id": 1,
+          "hostname": "127.0.0.1"
+        },
+        {
+          "port": 5432,
+          "status": "active",
+          "node_id": 51,
+          "hostname": "node51"
+        }
+      ]
+    },
+    "65": {
+      "identities": [
+        {
+          "port": 18732,
+          "state": "active",
+          "node_id": 1,
+          "hostname": "127.0.0.1",
+          "last_term": 123,
+          "last_index": 137,
+          "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "system_identifier": "7703647012090128673",
+          "ledger_commit_index": 931
+        },
+        {
+          "port": 18751,
+          "state": "retired",
+          "node_id": 51,
+          "hostname": "127.0.0.1",
+          "last_term": 392,
+          "last_index": 914,
+          "incarnation": "39aae49a-dd9e-481b-8102-b5184bac7823",
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "system_identifier": "7703775174982876909",
+          "ledger_commit_index": 931
+        },
+        {
+          "port": 18765,
+          "state": "staging",
+          "node_id": 65,
+          "hostname": "127.0.0.1",
+          "last_term": 393,
+          "last_index": 931,
+          "incarnation": "91c5f552-8150-44d3-95bf-2384bd544a49",
+          "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+          "system_identifier": "7706191891965609833",
+          "ledger_commit_index": 931
+        }
+      ],
+      "projection": [
+        {
+          "port": 18732,
+          "status": "active",
+          "node_id": 1,
+          "hostname": "127.0.0.1"
+        },
+        {
+          "port": 5432,
+          "status": "active",
+          "node_id": 51,
+          "hostname": "node51"
+        },
+        {
+          "port": 18765,
+          "status": "active",
+          "node_id": 65,
+          "hostname": "127.0.0.1"
+        }
+      ]
+    }
+  }
+}

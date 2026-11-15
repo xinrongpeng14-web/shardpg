@@ -1,0 +1,7 @@
+First execution of pg-raft-src/test/test_node_status_history.py in the
+authorized disposable container returned exit 1. The C test reached line 91
+and asserted that rdl_create() returned a handle for the second journal.
+The two synthetic journals had been created in the same directory, which is
+incompatible with the RDL manifest's group-scoped ownership. This was a test
+fixture issue, not evidence of a product failure. No running PostgreSQL node
+was modified. The fixture was corrected to use separate journal directories.

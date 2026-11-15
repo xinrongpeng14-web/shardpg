@@ -1,0 +1,38 @@
+{
+  "scope": "Preserve exact committed branch lookup timing and normal background completion observations.",
+  "directories": [
+    "post-remove-orphan-diagnostic-r417",
+    "post-remove-outcome-r418"
+  ],
+  "redacted": [],
+  "files": {
+    "post-remove-orphan-diagnostic-r417/node47.log": {
+      "bytes": 150000,
+      "sha256": "e4e1e0a75a9dc2809ca191795165e99a46c7f6c6fc0ab5e1a68432eb6823a2a6"
+    },
+    "post-remove-orphan-diagnostic-r417/result.json": {
+      "bytes": 1303,
+      "sha256": "228691a6eecd2bb5c0b7d6e5a24cb420a3cca4afb2b2d0f0f5afdb31108ac0f5"
+    },
+    "post-remove-outcome-r418/node1.log": {
+      "bytes": 350000,
+      "sha256": "113f0d5e7482f9b457543aeb225d3357a96d787391b83fda91280400769ad0ef"
+    },
+    "post-remove-outcome-r418/node3.log": {
+      "bytes": 350000,
+      "sha256": "65d8592cc771a23e876d3291cddb25c9ead7445588198b47b79ca7687a13d34e"
+    },
+    "post-remove-outcome-r418/node47.log": {
+      "bytes": 350000,
+      "sha256": "bf697cc71d773ee39ac96ebdaf984caae7aac40a5bf6746af3d60d050a7de241"
+    },
+    "post-remove-outcome-r418/node51.log": {
+      "bytes": 350000,
+      "sha256": "6f2a2dae9dbfce3583d1e7eba4747ad7e50db7e3c94e162e6556e27543ab036b"
+    },
+    "post-remove-outcome-r418/result.json": {
+      "bytes": 7189,
+      "sha256": "435587752713bf1cd852ee5caa42b7d2d2cf5c88062c8b25ee5ccabb9200369e"
+    }
+  }
+}

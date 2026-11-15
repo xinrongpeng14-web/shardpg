@@ -58,6 +58,16 @@ class LocalIncarnationTest(unittest.TestCase):
         lib.rli_try_get.restype = ctypes.c_int
         lib.rli_validate_store.argtypes = [ctypes.c_char_p, ctypes.POINTER(Identity)]
         lib.rli_validate_store.restype = ctypes.c_int
+        lib.rli_export_history.argtypes = [ctypes.c_char_p, ctypes.POINTER(Identity),
+                                           ctypes.POINTER(ctypes.c_void_p),
+                                           ctypes.POINTER(ctypes.c_size_t),
+                                           ctypes.POINTER(ctypes.c_uint64)]
+        lib.rli_export_history.restype = ctypes.c_int
+        lib.rli_export_history_prefix.argtypes = [ctypes.c_char_p, ctypes.POINTER(Identity),
+                                                  ctypes.c_uint64,
+                                                  ctypes.POINTER(ctypes.c_void_p),
+                                                  ctypes.POINTER(ctypes.c_size_t)]
+        lib.rli_export_history_prefix.restype = ctypes.c_int
         lib.rli_list.argtypes = [ctypes.c_char_p, ctypes.POINTER(Identity),
                                  ctypes.POINTER(ctypes.POINTER(Record)),
                                  ctypes.POINTER(ctypes.c_size_t)]
@@ -148,6 +158,38 @@ class LocalIncarnationTest(unittest.TestCase):
         row = Record()
         rc = self.lib.rli_node_retirement(self.dirname, ctypes.byref(self.id), ctypes.byref(row))
         return rc, row
+
+    def test_export_canonical_historical_prefix(self):
+        ptr, size, seq = ctypes.c_void_p(), ctypes.c_size_t(), ctypes.c_uint64()
+        libc = ctypes.CDLL(None)
+        libc.free.argtypes = [ctypes.c_void_p]
+        rc = self.lib.rli_export_history(self.dirname, ctypes.byref(self.id),
+                                         ctypes.byref(ptr), ctypes.byref(size), ctypes.byref(seq))
+        self.assertEqual(rc, 0)
+        self.assertEqual(seq.value, 0)
+        initial = ctypes.string_at(ptr, size.value)
+        libc.free(ptr)
+        self.assertEqual(self.transition(123, 1, 0, 1, 7, 2,
+                                         'f31cb508-4fee-43e9-93cb-0abe1ec288db')[0], 0)
+        previous = (self.path / 'pg_raft_local_incarnation.history').read_bytes()
+        self.assertEqual(self.transition(124, 1, 0, 1, 8, 2,
+                                         'dd211d6a-7b9f-41b6-b49a-f6d01eff5182')[0], 0)
+        for boundary, expected in ((0, initial), (1, previous)):
+            ptr, size = ctypes.c_void_p(), ctypes.c_size_t()
+            rc = self.lib.rli_export_history_prefix(self.dirname, ctypes.byref(self.id),
+                                                     boundary, ctypes.byref(ptr), ctypes.byref(size))
+            self.assertEqual(rc, 0)
+            self.assertEqual(ctypes.string_at(ptr, size.value), expected)
+            libc.free(ptr)
+        ptr, size = ctypes.c_void_p(), ctypes.c_size_t()
+        self.assertEqual(self.lib.rli_export_history_prefix(self.dirname, ctypes.byref(self.id),
+                                                             3, ctypes.byref(ptr), ctypes.byref(size)), -1)
+        self.assertEqual(ctypes.get_errno(), errno.ESTALE)
+        self.assertFalse(ptr.value)
+        history = self.path / 'pg_raft_local_incarnation.history'
+        history.write_bytes(history.read_bytes()[:-1])
+        self.assertEqual(self.lib.rli_export_history_prefix(self.dirname, ctypes.byref(self.id),
+                                                             1, ctypes.byref(ptr), ctypes.byref(size)), -1)
 
     def test_node_seal_is_terminal_idempotent_and_does_not_invent_identity(self):
         request = str(uuid.uuid4())

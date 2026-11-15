@@ -15,6 +15,7 @@
  * 补丁 0002 的豁免钩子也在本文件：判据 = 槽位里登记的本地副本文件号。
  */
 #include "postgres.h"
+#include "catalog/pg_namespace_d.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -29,6 +30,7 @@
 #include "partition_wal.h"
 #include "partition_wal_writer.h"
 #include "partwal_conflict.h"
+#include "shard_storage_guard.h"
 #include "enhanced_clog.h"
 #include "shard_xid.h"                 /* T5.4b-2：vacuum 水位落盘 */
 #include "shard_clog.h"                /* P7-N61：ShardClogDirExists */
@@ -197,6 +199,7 @@ ShardReplayProtectedRel(Oid relid)
 {
     static uint64 cached_gen = PG_UINT64_MAX;
     static int    ncached = 0;
+    static bool   unknown_toast = false;
     static Oid    cached[2 * REPLAY_MAX_SHARDS];
     int           i;
 
@@ -208,20 +211,29 @@ ShardReplayProtectedRel(Oid relid)
     {
         LWLockAcquire(ReplayCtl->lock, LW_SHARED);
         ncached = 0;
+        unknown_toast = false;
         for (i = 0; i < REPLAY_MAX_SHARDS; i++)
         {
             ReplayShardSlot *s = &ReplayCtl->slots[i];
 
-            if (s->shard_oid == InvalidOid || s->nlocs == 0)
+            if (s->shard_oid == InvalidOid ||
+                (s->nlocs == 0 && !s->mapping_invalid))
                 continue;
             cached[ncached++] = s->shard_oid;
             if (OidIsValid(s->toast_oid))
                 cached[ncached++] = s->toast_oid;
+            else if (s->mapping_invalid)
+                unknown_toast = true;
         }
         cached_gen = ReplayCtl->protect_gen;
         LWLockRelease(ReplayCtl->lock);
     }
 
+    /* A lost mapping plus unknown TOAST OID cannot safely identify which
+     * other relation needs the pruning exemption. Preserve all until the
+     * verified replica mapping is recovered. */
+    if (unknown_toast)
+        return true;
     for (i = 0; i < ncached; i++)
         if (cached[i] == relid)
             return true;
@@ -237,16 +249,20 @@ ShardReplicaIsLocal(Oid relid)
 {
     int  i;
     bool hit = false;
+    bool unknown_toast = false;
 
-    if (!OidIsValid(relid) || ReplayCtl == NULL || ReplayCtl->nreplicas == 0)
-        return false;           /* 无副本：零成本快速返回 */
+    if (!OidIsValid(relid) || ReplayCtl == NULL)
+        return false;
 
     LWLockAcquire(ReplayCtl->lock, LW_SHARED);
     for (i = 0; i < REPLAY_MAX_SHARDS; i++)
     {
         ReplayShardSlot *s = &ReplayCtl->slots[i];
 
-        if (s->shard_oid == relid && s->nlocs > 0)
+        if (s->mapping_invalid && !OidIsValid(s->toast_oid))
+            unknown_toast = true;
+        if ((s->shard_oid == relid || s->toast_oid == relid) &&
+            (s->nlocs > 0 || s->mapping_invalid || s->promoted))
         {
             /*
              * ★ T6.8：已升主的分片不再是副本。
@@ -256,11 +272,14 @@ ShardReplicaIsLocal(Oid relid)
              * 的「新主壳表读到切主前写入的全部 40 行」当场判红。这与闸门自己
              * 给出的 HINT（"或升主后再读"）直接矛盾：**禁令有入口没出口**。
              */
-            hit = !s->promoted;
+            hit = s->mapping_invalid || s->nlocs == 0 ||
+                  !s->promoted || !s->promoted_clean;
             break;
         }
     }
     LWLockRelease(ReplayCtl->lock);
+    if (!hit && unknown_toast && get_rel_namespace(relid) == PG_TOAST_NAMESPACE)
+        hit = true;
     return hit;
 }
 
@@ -307,28 +326,48 @@ void
 ShardReplicaSetPromoted(Oid relid, bool promoted)
 {
     int i;
+    bool invalid_mapping = false;
 
     if (!OidIsValid(relid) || ReplayCtl == NULL)
         return;
-
-    LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
-    for (i = 0; i < REPLAY_MAX_SHARDS; i++)
-        if (ReplayCtl->slots[i].shard_oid == relid)
-        {
-            ReplayCtl->slots[i].promoted = promoted;
-            ReplayCtl->slots[i].promoted_clean = promoted;   /* P7-N23 */
-            ReplayCtl->slots[i].promotion_pending_until = 0; /* P7-N31：交接已落地 */
-            ReplayCtl->slots[i].demoted_read_until = 0;      /* P7-N33：角色又变了，宽限作废 */
-            break;
-        }
-    LWLockRelease(ReplayCtl->lock);
-
-    /*
-     * ★ 批次 #9：同步落盘。只放共享内存的话，一次重启就把"我已经是主了"这件事
-     * 忘掉，而交接不会再触发一次（主权没再变） —— 注册在案的主会被自己的副本
-     * 闸门永久拦住（dtx_tso_p4 的 M5/S1 就是这么红的）。
-     */
-    ShardPromotedMarkWrite(relid, promoted);
+    /* Same partition lock orders replay, conflict repair, foreign physical
+     * verification and role publication. It is acquired before ReplayCtl. */
+    PartWALConflictReplayLock(relid, true);
+    PG_TRY();
+    {
+        /* A failed/unknown durable transition cannot leave a positive live
+         * role. Demotion is also fenced before removing its disk marker. */
+        LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
+        for (i = 0; i < REPLAY_MAX_SHARDS; i++)
+            if (ReplayCtl->slots[i].shard_oid == relid)
+            {
+                invalid_mapping = ReplayCtl->slots[i].mapping_invalid ||
+                                  ReplayCtl->slots[i].nlocs == 0;
+                ReplayCtl->slots[i].promoted = false;
+                ReplayCtl->slots[i].promoted_clean = false;
+                break;
+            }
+        LWLockRelease(ReplayCtl->lock);
+        if (promoted && invalid_mapping)
+            ereport(ERROR,
+                    (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                     errmsg("shard %u cannot be promoted with an invalid replay mapping", relid),
+                     errhint("Restore the verified mapping and complete replay and normal promotion before retrying.")));
+        ShardPromotedMarkWrite(relid, promoted);
+        LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
+        for (i = 0; i < REPLAY_MAX_SHARDS; i++)
+            if (ReplayCtl->slots[i].shard_oid == relid)
+            {
+                ReplayCtl->slots[i].promoted = promoted;
+                ReplayCtl->slots[i].promoted_clean = promoted;
+                ReplayCtl->slots[i].promotion_pending_until = 0;
+                ReplayCtl->slots[i].demoted_read_until = 0;
+                break;
+            }
+        LWLockRelease(ReplayCtl->lock);
+    }
+    PG_FINALLY(); { PartWALConflictReplayUnlock(relid, true); }
+    PG_END_TRY();
 }
 
 /*
@@ -338,6 +377,32 @@ ShardReplicaSetPromoted(Oid relid, bool promoted)
  * replay_catchup 就会拿别人的流去盖自己的表。撤 armed 而不是拆槽位 ——
  * 槽位还留着 locmap，降级归队时不必从头再配一遍。
  */
+void
+ShardReplicaRecoveryDemote(Oid relid)
+{
+    int i;
+    bool valid = false;
+
+    if (!OidIsValid(relid) || ReplayCtl == NULL)
+        ereport(ERROR, (errmsg("recovery demotion has no replay state")));
+    LWLockAcquire(ReplayCtl->lock, LW_SHARED);
+    for (i = 0; i < REPLAY_MAX_SHARDS; i++)
+        if (ReplayCtl->slots[i].shard_oid == relid)
+        {
+            valid = !ReplayCtl->slots[i].mapping_invalid &&
+                    ReplayCtl->slots[i].nlocs > 0;
+            break;
+        }
+    LWLockRelease(ReplayCtl->lock);
+    if (!valid)
+        ereport(ERROR,
+                (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                 errmsg("shard %u has no verified replay mapping for recovery demotion", relid)));
+    /* This operation is idempotent: write the conservative foreign fence
+     * before removing the promoted marker, then publish the shared role. */
+    ShardReplicaSetPromoted(relid, false);
+}
+
 void
 ShardReplaySetArmed(Oid relid, bool armed)
 {
@@ -552,44 +617,32 @@ pg_partdist_replay_recovery_catalog(PG_FUNCTION_ARGS)
 void
 ShardReplicaNoteForeignAppend(Oid relid)
 {
-    bool need = false;
-    int  i;
+    int i;
+    bool changed = false;
 
     if (!OidIsValid(relid) || ReplayCtl == NULL)
         return;
-
-    /*
-     * ★ 2026-10-12：盘上也记一笔（没有回放槽位的原始 placement 主只能靠它）。
-     * 下面那个 promoted_clean 在槽位里、只活在本进程生命期；原始主压根没有槽位，
-     * 升主前置对它只能按 R-P4-15 一刀切拒绝 —— 即便它从没交出主权、收到的全是自己写的记录。
-     * 有了这个记号，"仍持已升主记号且没有 foreign 记号"在无槽位时也能判（见 ShardReplicaPromotedSelfHeld）。
-     */
-    if (ShardPromotedMarkRead(relid))
-        ShardForeignMarkWrite(relid, true);
-
-    LWLockAcquire(ReplayCtl->lock, LW_SHARED);
-    for (i = 0; i < REPLAY_MAX_SHARDS; i++)
-        if (ReplayCtl->slots[i].shard_oid == relid)
-        {
-            need = ReplayCtl->slots[i].promoted_clean;
-            break;
-        }
-    LWLockRelease(ReplayCtl->lock);
-    if (!need)
-        return;
-
-    LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
-    for (i = 0; i < REPLAY_MAX_SHARDS; i++)
-        if (ReplayCtl->slots[i].shard_oid == relid)
-        {
-            ReplayCtl->slots[i].promoted_clean = false;
-            break;
-        }
-    LWLockRelease(ReplayCtl->lock);
-
-    ereport(LOG,
-            (errmsg("pg_partdist: 分片 %u 在本节点仍持「已升主」身份时收到了他人写的"
-                    "数据/提交记录，本节点再次当选时须照常追平", relid)));
+    PartWALConflictReplayLock(relid, true);
+    PG_TRY();
+    {
+        /* Conservative live invalidation precedes fallible marker I/O.
+         * A failed foreign marker must never leave a clean shared slot. */
+        LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
+        for (i = 0; i < REPLAY_MAX_SHARDS; i++)
+            if (ReplayCtl->slots[i].shard_oid == relid)
+            {
+                changed = ReplayCtl->slots[i].promoted_clean;
+                ReplayCtl->slots[i].promoted_clean = false;
+                break;
+            }
+        LWLockRelease(ReplayCtl->lock);
+        if (ShardPromotedMarkRead(relid))
+            ShardForeignMarkWrite(relid, true);
+    }
+    PG_FINALLY(); { PartWALConflictReplayUnlock(relid, true); }
+    PG_END_TRY();
+    if (changed)
+        ereport(LOG, (errmsg("pg_partdist: shard %u received foreign data; local-only promotion proof is invalid", relid)));
 }
 
 /*
@@ -606,12 +659,17 @@ ShardReplicaPromotedSelfHeld(Oid relid)
     if (!OidIsValid(relid) || ReplayCtl == NULL)
         return false;
 
+    PartWALConflictReplayLock(relid, true);
+    PG_TRY();
+    {
     LWLockAcquire(ReplayCtl->lock, LW_SHARED);
     for (i = 0; i < REPLAY_MAX_SHARDS; i++)
         if (ReplayCtl->slots[i].shard_oid == relid)
         {
             found = true;
-            held = ReplayCtl->slots[i].promoted &&
+            held = !ReplayCtl->slots[i].mapping_invalid &&
+                   ReplayCtl->slots[i].nlocs > 0 &&
+                   ReplayCtl->slots[i].promoted &&
                    ReplayCtl->slots[i].promoted_clean;
             break;
         }
@@ -625,6 +683,9 @@ ShardReplicaPromotedSelfHeld(Oid relid)
      */
     if (!found)
         held = ShardPromotedMarkRead(relid) && !ShardForeignMarkRead(relid);
+    }
+    PG_FINALLY(); { PartWALConflictReplayUnlock(relid, true); }
+    PG_END_TRY();
     return held;
 }
 
@@ -774,9 +835,54 @@ ShardLeaderGate(Oid relid, const char *what)
              errhint("稍后重试本事务：路由会在新主登记后切过去（P7-N62）。")));
 }
 
+static void
+ReplaySlotAccessState(Oid relid, bool *invalid, bool *dirty)
+{
+    int i;
+    bool unknown_toast = false;
+
+    *invalid = false;
+    *dirty = false;
+    /* A not-yet-mapped slot is not included in nreplicas, but a stale role
+     * in that slot still must not bypass this gate. */
+    if (ReplayCtl == NULL || !OidIsValid(relid))
+        return;
+    LWLockAcquire(ReplayCtl->lock, LW_SHARED);
+    for (i = 0; i < REPLAY_MAX_SHARDS; i++)
+    {
+        ReplayShardSlot *slot = &ReplayCtl->slots[i];
+        if (slot->mapping_invalid && !OidIsValid(slot->toast_oid))
+            unknown_toast = true;
+        if (slot->shard_oid == relid || slot->toast_oid == relid)
+        {
+            *invalid = slot->mapping_invalid;
+            *dirty = slot->promoted &&
+                     (!slot->promoted_clean || slot->nlocs == 0);
+            break;
+        }
+    }
+    LWLockRelease(ReplayCtl->lock);
+    if (!*invalid && !*dirty && unknown_toast &&
+        get_rel_namespace(relid) == PG_TOAST_NAMESPACE)
+        *invalid = true;
+}
+
 void
 ShardReplicaAccessGate(Oid relid, const char *what)
 {
+    bool invalid_mapping, dirty_promoted;
+
+    ReplaySlotAccessState(relid, &invalid_mapping, &dirty_promoted);
+    if (invalid_mapping)
+        ereport(ERROR,
+                (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                 errmsg("shard %u replay mapping or role evidence is unavailable", relid),
+                 errhint("Preserve the old files. Restore a verified mapping and explicitly re-enable replay.")));
+    if (dirty_promoted)
+        ereport(ERROR,
+                (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                 errmsg("shard %u has an unverified promoted role", relid),
+                 errhint("Complete verified catch-up and normal Raft promotion before accessing this shard.")));
     if (allow_replica_access)
         return;
     if (!ShardReplicaIsLocal(relid))
@@ -912,6 +1018,7 @@ ReplaySlotFindLocked(Oid shard_oid, bool create)
 
 static void ReplaySlotLoadLocsLocked(ReplayShardSlot *s);
 static ReplayShardSlot *ReplaySlotFindLocked(Oid shard_oid, bool create);
+static void ReplayRecountReplicasLocked(void);
 
 /*
  * 把 worker 发布在槽位里的冻结账目写进本地 pg_class（§13 约束 5，D2）。
@@ -1052,11 +1159,26 @@ ReplaySlotRefreshLocs(Oid shard_oid)
 {
     ReplayShardSlot *s;
 
+    PartWALConflictReplayLock(shard_oid, true);
+    PG_TRY();
+    {
     LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
-    s = ReplaySlotFindLocked(shard_oid, false);
-    if (s != NULL)
-        ReplaySlotLoadLocsLocked(s);
-    LWLockRelease(ReplayCtl->lock);
+    PG_TRY();
+    {
+        s = ReplaySlotFindLocked(shard_oid, false);
+        if (s != NULL)
+            ReplaySlotLoadLocsLocked(s);
+    }
+    PG_FINALLY();
+    {
+        /* The replay worker catches ERROR and continues.  In particular a
+         * corrupt/unreadable role marker must not strand this global lock. */
+        LWLockRelease(ReplayCtl->lock);
+    }
+    PG_END_TRY();
+    }
+    PG_FINALLY(); { PartWALConflictReplayUnlock(shard_oid, true); }
+    PG_END_TRY();
 }
 
 /* 从 locmap 文件把本地文件号灌进槽位（豁免钩子的数据源） */
@@ -1065,46 +1187,105 @@ ReplaySlotLoadLocsLocked(ReplayShardSlot *s)
 {
     ReplayLocMapFile lm;
     int              i, j;
+    bool             was_clean;
+    bool             promoted;
+    bool             foreign;
+    const char      *reason = NULL;
+    RelFileNumber    new_locs[SHARD_FILESET_MAX_RELS];
+    int              new_nlocs = 0;
+    Oid              new_toast = InvalidOid;
 
-    if (!ShardReplayReadLocMap(s->shard_oid, &lm, NULL))
-        return;
+    /* Keep old physical locators for pruning protection, but fence service
+     * and replay before touching recovery files which may raise ERROR. */
+    was_clean = s->promoted_clean;
+    s->promoted = false;
+    s->promoted_clean = false;
+    PG_TRY();
+    {
+    if (!ShardReplayReadLocMap(s->shard_oid, &lm, &reason))
+        ereport(ERROR,
+                (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                 errmsg("pg_partdist: shard %u replay mapping is unavailable", s->shard_oid),
+                 errdetail("%s", reason ? reason : "mapping failed validation"),
+                 errhint("Preserve the old replica and restore or reprovision its verified mapping, then explicitly enable replay.")));
 
     /*
      * ★ 批次 #9：槽位（重）载入时把持久记号读回来。槽位是重启后重建的，
      * 不读盘就等于把升主这件事忘了。
      */
-    s->promoted = ShardPromotedMarkRead(s->shard_oid);
-    if (!s->promoted)
-        s->promoted_clean = false;      /* P7-N23：盘上读回的"已升主"不算干净 */
+    /* An unreadable marker must leave the live slot fenced, including when
+     * the worker catches ERROR and continues using the same slot. */
+    promoted = ShardPromotedMarkRead(s->shard_oid);
+    foreign = ShardForeignMarkRead(s->shard_oid);
+    s->promoted = promoted;
+    /* Refresh can reuse an existing slot rather than a freshly zeroed one.
+     * Never retain its old clean bit when the durable foreign fence exists.
+     * This does not replace the Raft/local-epoch recovery proof. */
+    s->promoted_clean = promoted && !foreign && was_clean;
 
-    s->nlocs = 0;
+    /* Build the replacement off-slot; an ERROR must preserve every old
+     * protected locator and TOAST identity until a verified map is ready. */
     for (i = 0; i < lm.npairs; i++)
     {
-        for (j = 0; j < s->nlocs; j++)
-            if (s->locs[j] == lm.pairs[i].local_loc.relNumber)
+        for (j = 0; j < new_nlocs; j++)
+            if (new_locs[j] == lm.pairs[i].local_loc.relNumber)
                 break;
-        if (j == s->nlocs && s->nlocs < SHARD_FILESET_MAX_RELS)
-            s->locs[s->nlocs++] = lm.pairs[i].local_loc.relNumber;
+        if (j == new_nlocs && new_nlocs < SHARD_FILESET_MAX_RELS)
+            new_locs[new_nlocs++] = lm.pairs[i].local_loc.relNumber;
     }
-
-    /* T7.26：TOAST OID（旁路文件由 replay_set_locmap 写；没有即无 TOAST 或旧副本） */
     {
-        char    path[MAXPGPATH];
-        int     fd;
-        Oid     toast = InvalidOid;
+        char path[MAXPGPATH];
+        int fd;
+        ssize_t n, extra;
+        char byte;
 
         snprintf(path, MAXPGPATH, "%s/%s/%u/%s", DataDir, PARTITION_WAL_DIR,
                  s->shard_oid, REPLAY_PROTECT_TOAST_FILENAME);
         fd = OpenTransientFile(path, O_RDONLY | PG_BINARY);
-        if (fd >= 0)
+        if (fd < 0)
         {
-            if (read(fd, &toast, sizeof(toast)) != sizeof(toast))
-                toast = InvalidOid;
-            CloseTransientFile(fd);
+            if (errno != ENOENT)
+                ereport(ERROR, (errcode_for_file_access(),
+                                errmsg("pg_partdist: cannot open replay TOAST identity \"%s\": %m", path)));
+            if (OidIsValid(s->toast_oid))
+                ereport(ERROR, (errmsg("pg_partdist: replay TOAST identity is missing for shard %u", s->shard_oid)));
         }
-        s->toast_oid = toast;
+        else
+        {
+            do { n = read(fd, &new_toast, sizeof(new_toast)); } while (n < 0 && errno == EINTR);
+            do { extra = read(fd, &byte, 1); } while (extra < 0 && errno == EINTR);
+            if (n != sizeof(new_toast) || extra != 0)
+            {
+                int saved = errno;
+                CloseTransientFile(fd);
+                errno = saved;
+                ereport(ERROR, (errmsg("pg_partdist: replay TOAST identity \"%s\" is unreadable or malformed", path)));
+            }
+            if (CloseTransientFile(fd) != 0)
+                ereport(ERROR, (errcode_for_file_access(),
+                                errmsg("pg_partdist: cannot close replay TOAST identity \"%s\": %m", path)));
+        }
     }
-    ReplayCtl->protect_gen++;
+    memcpy(s->locs, new_locs, (size_t) new_nlocs * sizeof(new_locs[0]));
+    s->nlocs = new_nlocs;
+    s->toast_oid = new_toast;
+    s->mapping_invalid = false;
+    ReplayRecountReplicasLocked();
+    }
+    PG_CATCH();
+    {
+        /* The worker may catch and continue; never advertise this old slot
+         * as replayable after a missing, corrupt, or unreadable mapping. */
+        s->promoted = false;
+        s->promoted_clean = false;
+        s->mapping_invalid = true;
+        s->armed = false;
+        s->state = REPLAY_FAILED;
+        strlcpy(s->errmsg, "replay mapping or role marker is unavailable; restore verified state and re-enable replay", sizeof(s->errmsg));
+        ReplayRecountReplicasLocked();
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
 }
 
 static void
@@ -1114,7 +1295,7 @@ ReplayRecountReplicasLocked(void)
 
     for (i = 0; i < REPLAY_MAX_SHARDS; i++)
         if (ReplayCtl->slots[i].shard_oid != InvalidOid &&
-            ReplayCtl->slots[i].nlocs > 0)
+            (ReplayCtl->slots[i].nlocs > 0 || ReplayCtl->slots[i].mapping_invalid))
             n++;
     ReplayCtl->nreplicas = n;
     ReplayCtl->protect_gen++;
@@ -1339,6 +1520,7 @@ LauncherRecoverSlots(void)
         char  path[MAXPGPATH];
         struct stat st;
         ReplayShardSlot *s;
+        volatile bool failed = false;
 
         if (de->d_name[0] == '.')
             continue;
@@ -1351,22 +1533,69 @@ LauncherRecoverSlots(void)
         snprintf(path, MAXPGPATH, "%s/%s/%u/%s",
                  DataDir, PARTITION_WAL_DIR, shard_oid,
                  REPLAY_LOCMAP_FILENAME);
-        if (stat(path, &st) != 0)
-            continue;
+        if (stat(path, &st) != 0 && errno == ENOENT)
+        {
+            /* An enabled marker is historical evidence that this was a
+             * replay replica. Missing its map is an error, not a native
+             * placement with no replay slot. */
+            snprintf(path, MAXPGPATH, "%s/%s/%u/%s",
+                     DataDir, PARTITION_WAL_DIR, shard_oid,
+                     REPLAY_ENABLED_FILENAME);
+            if (stat(path, &st) != 0 && errno == ENOENT)
+                continue;
+        }
 
+        PartWALConflictReplayLock(shard_oid, true);
+        PG_TRY();
+        {
         LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
-        s = ReplaySlotFindLocked(shard_oid, true);
-        if (s->nlocs == 0)
-            ReplaySlotLoadLocsLocked(s);
+        PG_TRY();
+        {
+            s = ReplaySlotFindLocked(shard_oid, true);
+            if (s->nlocs == 0)
+                ReplaySlotLoadLocsLocked(s);
+            snprintf(path, MAXPGPATH, "%s/%s/%u/%s",
+                     DataDir, PARTITION_WAL_DIR, shard_oid,
+                     REPLAY_ENABLED_FILENAME);
+            if (stat(path, &st) == 0)
+            {
+                if (!S_ISREG(st.st_mode))
+                    ereport(ERROR, (errmsg("pg_partdist: invalid replay enabled marker \"%s\"", path)));
+                s->armed = true;
+            }
+            else if (errno != ENOENT)
+                ereport(ERROR, (errcode_for_file_access(),
+                                errmsg("pg_partdist: cannot inspect replay enabled marker \"%s\": %m", path)));
+            ReplayRecountReplicasLocked();
+        }
+        PG_CATCH();
+        {
+            ErrorData *ed;
 
-        snprintf(path, MAXPGPATH, "%s/%s/%u/%s",
-                 DataDir, PARTITION_WAL_DIR, shard_oid,
-                 REPLAY_ENABLED_FILENAME);
-        if (stat(path, &st) == 0)
-            s->armed = true;    /* 只是"允许触发"，重启后不会自行回放 */
-
-        ReplayRecountReplicasLocked();
-        LWLockRelease(ReplayCtl->lock);
+            s = ReplaySlotFindLocked(shard_oid, false);
+            if (s != NULL)
+            {
+                s->promoted = false;
+                s->promoted_clean = false;
+                s->mapping_invalid = true;
+                s->armed = false;
+                s->state = REPLAY_FAILED;
+                strlcpy(s->errmsg, "replay recovery state is unavailable; restore verified state and re-enable replay", sizeof(s->errmsg));
+                ReplayRecountReplicasLocked();
+            }
+            LWLockRelease(ReplayCtl->lock);
+            ed = CopyErrorData();
+            FlushErrorState();
+            ereport(WARNING, (errmsg("pg_partdist: shard %u replay startup fenced: %s", shard_oid, ed->message)));
+            FreeErrorData(ed);
+            failed = true;
+        }
+        PG_END_TRY();
+        if (!failed)
+            LWLockRelease(ReplayCtl->lock);
+        }
+        PG_FINALLY(); { PartWALConflictReplayUnlock(shard_oid, true); }
+        PG_END_TRY();
     }
     FreeDir(dir);
 }
@@ -2007,189 +2236,79 @@ PG_FUNCTION_INFO_V1(pg_partdist_replay_status);
 void
 ReplayReclaimStale(int grace_secs, int *slots_freed, int *dirs_removed)
 {
-    char           dirpath[MAXPGPATH];
-    DIR           *dir;
+    Oid candidates[REPLAY_MAX_SHARDS];
+    int n = 0, retained_slots = 0, retained_dirs = 0, busy = 0;
+    int i;
+    char dirpath[MAXPGPATH];
+    DIR *dir;
     struct dirent *de;
-    time_t         now = time(NULL);
-    int            nslots = 0;
-    int            ndirs = 0;
-    int            i;
 
+    (void) grace_secs;
     if (ReplayCtl == NULL)
-        ereport(ERROR, (errmsg("replay_reclaim_stale: 回放共享内存未初始化")));
+        ereport(ERROR, (errmsg("replay_reclaim_stale: replay shared state is unavailable")));
 
-    /*
-     * ---- 1) 释放槽位：关系已不存在、且无人认领 ----
-     *
-     * ★ P7-N55（2026-10-03）：**不许持着 ReplayCtl->lock 查 pg_class**。
-     * 原来在排他锁里逐个 SearchSysCacheExists1(RELOID)：syscache 不命中就要读 pg_class 的页
-     * （buffer 内容锁）；而任何正在扫 pg_class 的后端是**持着 buffer 内容锁**进可见性挂钩
-     * ShardReplayProtectedRel 去拿 ReplayCtl->lock 共享锁的（那边的锁序是"buffer → ReplayCtl"，
-     * 见该函数注释）—— 两边各持一把、各等一把，LWLock 不做死锁检测，整台节点冻死：
-     * 128 分区组建组时实测 w4 上 300 个后端全卡在 LWLockAcquire、SIGTERM 都杀不掉、连接打满。
-     * 改成：共享锁下抄出候选 → 放锁查目录 → 排他锁下按"槽位没变"复核后释放。
-     *
-     * ★ 2026-10-12：**被活着的回放进程认领着的陈旧槽位也要能收回来**。
-     * 回放进程一圈就把所有 armed 槽位认领下来、空闲时也不放（惰性：认领≠在回放），
-     * 只有 armed=false 才释放。原来这里把"有活人认领"一律跳过 ⇒ 回放进程不重启，
-     * 已 DROP 的副本壳表的槽位就永远收不回：演示二每跑一遍 start 每台涨 ~64 个，
-     * 第三遍把 256 个占满，建组卡在 provision_shard_replica"回放槽位已满"里重试一个半小时。
-     * 不能直接 memset 别人认领的槽位（回放进程失败路径分两次持锁回写槽位，夹在中间清掉
-     * 会写进换了主人的槽位），所以走回放进程自己的释放路径：关系已不存在的 → 先撤 armed，
-     * 等它下一圈放掉认领（最多等两个 naptime 再加 1 s），放掉了再清；没等到的下次再收。
-     */
+    /* A missing catalog row and the age of a directory cannot distinguish a
+     * committed retirement from an aborted/in-flight creation, OID reuse or
+     * missing history. Snapshot only for diagnostics; never recycle this slot
+     * or delete its durable files without the exact retirement proof. */
+    LWLockAcquire(ReplayCtl->lock, LW_SHARED);
+    for (i = 0; i < REPLAY_MAX_SHARDS; i++)
+        if (OidIsValid(ReplayCtl->slots[i].shard_oid))
+            candidates[n++] = ReplayCtl->slots[i].shard_oid;
+    LWLockRelease(ReplayCtl->lock);
+    for (i = 0; i < n; i++)
     {
-        Oid     cand[REPLAY_MAX_SHARDS];
-        int     cslot[REPLAY_MAX_SHARDS];
-        bool    gone[REPLAY_MAX_SHARDS];
-        bool    pending[REPLAY_MAX_SHARDS];
-        int     nc = 0;
-        int     npending = 0;
-        int     k;
-
-        LWLockAcquire(ReplayCtl->lock, LW_SHARED);
-        for (i = 0; i < REPLAY_MAX_SHARDS; i++)
+        volatile bool released = false;
+        if (!ShardStorageTryWriteLock(candidates[i]))
         {
-            ReplayShardSlot *s = &ReplayCtl->slots[i];
-
-            if (s->shard_oid == InvalidOid)
-                continue;
-            cand[nc] = s->shard_oid;
-            cslot[nc] = i;
-            nc++;
+            busy++;
+            continue;
         }
-        LWLockRelease(ReplayCtl->lock);
-
-        for (k = 0; k < nc; k++)        /* 锁外查目录 */
+        PG_TRY();
         {
-            gone[k] = !SearchSysCacheExists1(RELOID, ObjectIdGetDatum(cand[k]));
-            pending[k] = false;
+            if (!SearchSysCacheExists1(RELOID, ObjectIdGetDatum(candidates[i])))
+                retained_slots++;
         }
-
-        LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
-        for (k = 0; k < nc; k++)
-        {
-            ReplayShardSlot *s = &ReplayCtl->slots[cslot[k]];
-
-            if (!gone[k] || s->shard_oid != cand[k])
-                continue;               /* 关系还在 / 槽位已换人 */
-            if (s->claimed_by != 0 && kill(s->claimed_by, 0) == 0)
-            {
-                s->armed = false;       /* 让认领它的回放进程下一圈自己放手 */
-                pending[k] = true;
-                npending++;
-                continue;
-            }
-
-            ereport(LOG,
-                    (errmsg("pg_partdist replay: 回收陈旧槽位 shard %u（关系已不存在）",
-                            s->shard_oid)));
-            memset(s, 0, sizeof(ReplayShardSlot));
-            nslots++;
-        }
-        if (nslots > 0)
-            ReplayRecountReplicasLocked();
-        LWLockRelease(ReplayCtl->lock);
-
-        if (npending > 0)
-        {
-            long waited = 0;
-            long limit = 2L * replay_naptime_ms + 1000;
-
-            while (npending > 0 && waited <= limit)
-            {
-                int freed_now = 0;
-
-                pg_usleep(100 * 1000L);
-                waited += 100;
-                CHECK_FOR_INTERRUPTS();
-
-                LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
-                for (k = 0; k < nc; k++)
-                {
-                    ReplayShardSlot *s = &ReplayCtl->slots[cslot[k]];
-
-                    if (!pending[k])
-                        continue;
-                    if (s->shard_oid != cand[k])
-                    {
-                        pending[k] = false;     /* 槽位已换人（不该发生，保守放过） */
-                        npending--;
-                        continue;
-                    }
-                    if (s->claimed_by != 0 && kill(s->claimed_by, 0) == 0)
-                        continue;               /* 还没放手 */
-
-                    ereport(LOG,
-                            (errmsg("pg_partdist replay: 回收陈旧槽位 shard %u（关系已不存在，"
-                                    "回放进程已放手）", s->shard_oid)));
-                    memset(s, 0, sizeof(ReplayShardSlot));
-                    pending[k] = false;
-                    npending--;
-                    freed_now++;
-                }
-                if (freed_now > 0)
-                    ReplayRecountReplicasLocked();
-                LWLockRelease(ReplayCtl->lock);
-                nslots += freed_now;
-            }
-            if (npending > 0)
-                ereport(LOG,
-                        (errmsg("pg_partdist replay: %d 个陈旧槽位的回放进程还没放手，下次回收再清",
-                                npending)));
-        }
+        PG_FINALLY(); { released = ShardStorageReleaseWriteLock(candidates[i]); }
+        PG_END_TRY();
+        if (!released) elog(ERROR, "shard storage write lock was lost");
     }
 
-    /* ---- 2) 删目录：关系已不存在、且过了宽限期 ---- */
     snprintf(dirpath, MAXPGPATH, "%s/%s", DataDir, PARTITION_WAL_DIR);
     dir = AllocateDir(dirpath);
     if (dir != NULL)
     {
-        while ((de = ReadDir(dir, dirpath)) != NULL)
+        PG_TRY();
         {
-            char        sub[MAXPGPATH];
-            char       *endptr;
-            Oid         oid;
-            struct stat st;
-
-            if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)
-                continue;
-
-            oid = (Oid) strtoul(de->d_name, &endptr, 10);
-            if (*endptr != '\0' || oid == InvalidOid)
-                continue;               /* 不是 OID 命名的目录，不碰 */
-            /* Retired history belongs to the original durable removal. It
-             * must not disappear through the old orphan-directory sweeper. */
-            if (PartDistReplayRetiredStoragePresent(oid))
-                continue;
-
-            if (SearchSysCacheExists1(RELOID, ObjectIdGetDatum(oid)))
-                continue;               /* ★ 关系还在 —— 这份流仍有主，绝不能删 */
-
-            snprintf(sub, MAXPGPATH, "%s/%s", dirpath, de->d_name);
-            if (stat(sub, &st) != 0 || !S_ISDIR(st.st_mode))
-                continue;
-            if (grace_secs > 0 && (now - st.st_mtime) < grace_secs)
-                continue;               /* 还在宽限期内 */
-
-            if (!rmtree(sub, true))
+            while ((de = ReadDir(dir, dirpath)) != NULL)
             {
-                ereport(WARNING,
-                        (errmsg("pg_partdist replay: 删除陈旧目录 %s 失败", sub)));
-                continue;
+                Oid oid;
+                char *endptr;
+                volatile bool released = false;
+                if (de->d_name[0] == '.') continue;
+                oid = (Oid) strtoul(de->d_name, &endptr, 10);
+                if (*endptr != '\0' || !OidIsValid(oid)) continue;
+                if (!ShardStorageTryWriteLock(oid)) { busy++; continue; }
+                PG_TRY();
+                {
+                    if (!SearchSysCacheExists1(RELOID, ObjectIdGetDatum(oid)))
+                        retained_dirs++;
+                }
+                PG_FINALLY(); { released = ShardStorageReleaseWriteLock(oid); }
+                PG_END_TRY();
+                if (!released) elog(ERROR, "shard storage write lock was lost");
             }
-            ereport(LOG,
-                    (errmsg("pg_partdist replay: 回收陈旧目录 pg_parwal/%s"
-                            "（关系已不存在）", de->d_name)));
-            ndirs++;
         }
-        FreeDir(dir);
+        PG_FINALLY(); { FreeDir(dir); }
+        PG_END_TRY();
     }
-
-    if (slots_freed != NULL)
-        *slots_freed = nslots;
-    if (dirs_removed != NULL)
-        *dirs_removed = ndirs;
+    if (slots_freed) *slots_freed = 0;
+    if (dirs_removed) *dirs_removed = 0;
+    if (retained_slots || retained_dirs || busy)
+        ereport(WARNING,
+                (errmsg("replay reclamation preserved %d unverified slots and %d storage directories (%d busy)",
+                        retained_slots, retained_dirs, busy),
+                 errhint("Preserve their identity history. For a retired replica, retry its original verified cleanup request; unresolved creation orphans require controlled reconciliation.")));
 }
 
 PG_FUNCTION_INFO_V1(pg_partdist_replay_reclaim_stale);
@@ -2423,8 +2542,27 @@ pg_partdist_replay_locmap(PG_FUNCTION_ARGS)
  * （leader 那半边这里看不到），但能**当场否掉一眼假的那一类**，且把这句话从
  * 隐含变成写进文件的显式声明。
  */
-Datum
-pg_partdist_replay_set_locmap(PG_FUNCTION_ARGS)
+static Datum
+ReplayGuardedStorageCall(FunctionCallInfo fcinfo, PGFunction operation)
+{
+    Oid shard = PG_GETARG_OID(0);
+    volatile bool released = false;
+    Datum result;
+
+    if (!ShardStorageTryWriteLock(shard))
+        ereport(ERROR,
+                (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                 errmsg("shard %u storage is reserved by an in-flight creation", shard),
+                 errhint("Retry after the creation transaction completes.")));
+    PG_TRY(); { result = operation(fcinfo); }
+    PG_FINALLY(); { released = ShardStorageReleaseWriteLock(shard); }
+    PG_END_TRY();
+    if (!released) elog(ERROR, "shard storage write lock was lost");
+    return result;
+}
+
+static Datum
+replay_set_locmap_impl(PG_FUNCTION_ARGS)
 {
     Oid        local_relid = PG_GETARG_OID(0);
     ArrayType *roles_a  = PG_GETARG_ARRAYTYPE_P(1);
@@ -2617,7 +2755,11 @@ pg_partdist_replay_set_locmap(PG_FUNCTION_ARGS)
     }
 
     /* 槽位登记（豁免钩子即刻生效；enabled 仍需 replay_enable） */
+    PartWALConflictReplayLock(local_relid, true);
+    PG_TRY();
+    {
     LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
+    PG_TRY();
     {
         ReplayShardSlot *s = ReplaySlotFindLocked(local_relid, true);
 
@@ -2636,7 +2778,11 @@ pg_partdist_replay_set_locmap(PG_FUNCTION_ARGS)
             s->errmsg[0] = '\0';
         }
     }
-    LWLockRelease(ReplayCtl->lock);
+    PG_FINALLY(); { LWLockRelease(ReplayCtl->lock); }
+    PG_END_TRY();
+    }
+    PG_FINALLY(); { PartWALConflictReplayUnlock(local_relid, true); }
+    PG_END_TRY();
 
     PG_RETURN_INT32(lm.npairs);
 }
@@ -2645,7 +2791,13 @@ pg_partdist_replay_set_locmap(PG_FUNCTION_ARGS)
  * replay_enable(regclass) / replay_disable(regclass)
  */
 Datum
-pg_partdist_replay_enable(PG_FUNCTION_ARGS)
+pg_partdist_replay_set_locmap(PG_FUNCTION_ARGS)
+{
+    return ReplayGuardedStorageCall(fcinfo, replay_set_locmap_impl);
+}
+
+static Datum
+replay_enable_impl(PG_FUNCTION_ARGS)
 {
     Oid  relid = PG_GETARG_OID(0);
     char path[MAXPGPATH];
@@ -2661,16 +2813,23 @@ pg_partdist_replay_enable(PG_FUNCTION_ARGS)
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
             errmsg("cannot enable replay on retired relation %u",relid),
             errhint("Keep the original history and use a verified new replica incarnation; replay_enable cannot undo retirement.")));
-    LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
-    s = ReplaySlotFindLocked(relid, false);
-    if (s == NULL || s->nlocs == 0)
+    PartWALConflictReplayLock(relid, true);
+    PG_TRY();
     {
-        LWLockRelease(ReplayCtl->lock);
-        ereport(ERROR,
-                (errmsg("replay_enable: shard %u 尚未 replay_set_locmap",
-                        relid)));
+    LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
+    PG_TRY();
+    {
+        s = ReplaySlotFindLocked(relid, false);
+        if (s == NULL)
+            ereport(ERROR, (errmsg("replay_enable: shard %u has no replay slot", relid)));
+        /* An old nlocs value only preserves the physical access protection;
+         * it cannot certify that today's locmap/role markers are usable. */
+        ReplaySlotLoadLocsLocked(s);
+        if (s->nlocs == 0)
+            ereport(ERROR, (errmsg("replay_enable: shard %u has no verified mapping", relid)));
     }
-    LWLockRelease(ReplayCtl->lock);
+    PG_FINALLY(); { LWLockRelease(ReplayCtl->lock); }
+    PG_END_TRY();
 
     /* Persist the empty compatibility marker with the same temp/fsync/
      * durable-rename ordering as locmap and apply_checkpoint.  A prior
@@ -2697,25 +2856,37 @@ pg_partdist_replay_enable(PG_FUNCTION_ARGS)
     durable_rename(tmp, path, ERROR);
 
     LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
-    s = ReplaySlotFindLocked(relid, false);
-    if (s == NULL || s->nlocs == 0)
+    PG_TRY();
     {
-        LWLockRelease(ReplayCtl->lock);
-        durable_unlink(path, ERROR);
-        ereport(ERROR,
-                (errmsg("replay_enable: shard %u lost its replay slot while enabling", relid)));
+        s = ReplaySlotFindLocked(relid, false);
+        if (s == NULL)
+            ereport(ERROR, (errmsg("replay_enable: shard %u lost its replay slot while enabling", relid)));
+        /* Validate again after marker I/O before publishing armed=true. */
+        ReplaySlotLoadLocsLocked(s);
+        if (s->nlocs == 0)
+            ereport(ERROR, (errmsg("replay_enable: shard %u lost its verified mapping", relid)));
+        s->armed = true;
+        s->state = REPLAY_IDLE;
+        s->errmsg[0] = '\0';
     }
-    /* Armed permits a later explicit replay_catchup; it does not start one. */
-    s->armed = true;
-    s->state = REPLAY_IDLE;
-    s->errmsg[0] = '\0';
-    LWLockRelease(ReplayCtl->lock);
+    PG_FINALLY(); { LWLockRelease(ReplayCtl->lock); }
+    PG_END_TRY();
+
+    }
+    PG_FINALLY(); { PartWALConflictReplayUnlock(relid, true); }
+    PG_END_TRY();
 
     PG_RETURN_BOOL(true);
 }
 
 Datum
-pg_partdist_replay_disable(PG_FUNCTION_ARGS)
+pg_partdist_replay_enable(PG_FUNCTION_ARGS)
+{
+    return ReplayGuardedStorageCall(fcinfo, replay_enable_impl);
+}
+
+static Datum
+replay_disable_impl(PG_FUNCTION_ARGS)
 {
     Oid  relid = PG_GETARG_OID(0);
     char path[MAXPGPATH];
@@ -2743,6 +2914,12 @@ pg_partdist_replay_disable(PG_FUNCTION_ARGS)
         s->armed = false;
     LWLockRelease(ReplayCtl->lock);
     PG_RETURN_BOOL(existed);
+}
+
+Datum
+pg_partdist_replay_disable(PG_FUNCTION_ARGS)
+{
+    return ReplayGuardedStorageCall(fcinfo, replay_disable_impl);
 }
 
 bool
@@ -3064,8 +3241,8 @@ partdist_replay_pending_base(PG_FUNCTION_ARGS)
 
 /* 自动跟随完成后清掉待办 */
 PG_FUNCTION_INFO_V1(partdist_replay_pending_follow_clear);
-Datum
-partdist_replay_pending_follow_clear(PG_FUNCTION_ARGS)
+static Datum
+replay_pending_follow_clear_impl(PG_FUNCTION_ARGS)
 {
     Oid     shard = PG_GETARG_OID(0);
     char    path[MAXPGPATH];
@@ -3080,6 +3257,12 @@ partdist_replay_pending_follow_clear(PG_FUNCTION_ARGS)
     snprintf(path, MAXPGPATH, "%s/%s/%u/pending_base", DataDir, PARTITION_WAL_DIR, shard);
     (void) unlink(path);
     PG_RETURN_INT32(n);
+}
+
+Datum
+partdist_replay_pending_follow_clear(PG_FUNCTION_ARGS)
+{
+    return ReplayGuardedStorageCall(fcinfo, replay_pending_follow_clear_impl);
 }
 
 /*

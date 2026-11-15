@@ -199,6 +199,11 @@ BEGIN
     OR target_obs->'identity'->>'system_identifier' IS DISTINCT FROM target_ident->>'system_identifier' THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica target endpoint identity is not the committed active node';
  END IF;
+ -- Fail before reserving an invitation or creating any target storage when
+ -- an existing table cannot later satisfy the required activation protocol.
+ FOREACH g IN ARRAY bucket.sids LOOP
+  PERFORM partdist.replica_move_activation_preflight(g,dst);
+ END LOOP;
  key:=format('move:%s:%s:%s:%s',bucket.colocationid,bucket.minv,src,dst);
  PERFORM partdist.scale_operation_note_remote(key,'move_replica',src,dst,bucket.sids,'intent','confirmed',
   jsonb_build_object('source_node',src,'target_node',dst,'shards',bucket.sids));

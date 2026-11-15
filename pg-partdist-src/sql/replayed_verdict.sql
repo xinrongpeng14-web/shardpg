@@ -67,7 +67,7 @@ BEGIN
      RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='prepared branch changes its original physical writer';
     END IF;
     transport_xid:=record_xid;
-    IF partdist.partwal_verify_and_sync_record(p_oid,(prep->>'plsn')::bigint,
+    IF partdist.pg_raft_verify_committed_parwal(p_oid,(prep->>'plsn')::bigint,
          (prep->'descriptor'->>'orig_lsn')::pg_lsn,1,1,8,transport_xid,
          decode(prep->>'record_hex','hex')) IS DISTINCT FROM (prep->>'plsn')::bigint THEN
      RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='pending branch PREPARE differs from committed physical history';
@@ -83,7 +83,7 @@ BEGIN
   IF NOT candidate THEN CONTINUE; END IF;
   -- This fixed function compares all header fields and payload and syncs
   -- before returning. It does not publish a peer match or change membership.
-  IF partdist.partwal_verify_and_sync_record(p_oid,r.plsn,
+  IF partdist.pg_raft_verify_committed_parwal(p_oid,r.plsn,
        (r.descriptor->>'orig_lsn')::pg_lsn,1,r.info,r.flags,
        (r.descriptor->>'gxid')::bigint,data) IS DISTINCT FROM r.plsn THEN
    RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='terminal marker ParWAL verification did not confirm its committed position';
@@ -129,7 +129,7 @@ BEGIN
  IF g IS NULL OR g<=0 THEN RETURN; END IF;
  upto:=partdist.pg_raft_group_committed_plsn(g);
  IF upto IS NULL OR upto<=0 THEN RETURN; END IF;
- FOR r IN SELECT * FROM partdist.pg_raft_group_committed_records(g,0,upto)
+ FOR r IN SELECT * FROM partdist.pg_raft_group_committed_prepare_candidates(g,0,upto)
            WHERE (flags=8 AND info=1) OR (flags=2 AND (info & 112)=16) ORDER BY plsn LOOP
   IF (r.descriptor->>'partition_lsn')::bigint IS DISTINCT FROM r.plsn
      OR (r.descriptor->>'info')::integer IS DISTINCT FROM r.info
@@ -163,12 +163,12 @@ BEGIN
     RETURN;
    END IF;
    tx:=d.dtxid;coord:=d.coord_gsid;
-   IF partdist.partwal_verify_and_sync_record(p_oid,(prep->>'plsn')::bigint,
+   IF partdist.pg_raft_verify_committed_parwal(p_oid,(prep->>'plsn')::bigint,
        (prep->'descriptor'->>'orig_lsn')::pg_lsn,1,1,8,transport,
        decode(prep->>'record_hex','hex')) IS DISTINCT FROM (prep->>'plsn')::bigint THEN
     RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='prepared branch ParWAL did not match committed history';
    END IF;
-   IF partdist.partwal_verify_and_sync_record(p_oid,r.plsn,
+   IF partdist.pg_raft_verify_committed_parwal(p_oid,r.plsn,
        (r.descriptor->>'orig_lsn')::pg_lsn,1,r.info,r.flags,transport,data) IS DISTINCT FROM r.plsn THEN
     RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='prepared marker ParWAL did not match committed history';
    END IF;

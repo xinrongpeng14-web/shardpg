@@ -1,0 +1,18 @@
+{
+  "scope": "Preserve two preflight refusals caused by active clients; no database stop or private runtime activation is implied.",
+  "directories": [
+    "private-runtime-preflight-r436",
+    "private-runtime-preflight-r435"
+  ],
+  "redacted": [],
+  "files": {
+    "private-runtime-preflight-r435/result.json": {
+      "bytes": 13008,
+      "sha256": "94f68f18737074093731a79b5d73465dd628e5bdcd2565252013c0cca731db46"
+    },
+    "private-runtime-preflight-r436/result.json": {
+      "bytes": 83891,
+      "sha256": "536d7bd49253f8205569aa1588bd9ce8f8aeedbb784d18b921680bd8e39c2837"
+    }
+  }
+}

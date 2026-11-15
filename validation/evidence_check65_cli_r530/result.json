@@ -1,0 +1,98 @@
+{
+  "scope": "Run one reviewed shardpgctl add-node --check against fixture node65.\n\nThis script never invokes add, migration, or cleanup SQL.  Before starting,\nit checks r526 completed, confirms the same six PostgreSQL process identities\nand the original admission intent, and rejects concurrent admission processes\nor active backend admission calls.  This is a momentary observation, not a\ncross-process lock.  ShardPG preflight may trigger normal Raft recovery and\nfile writes; it is not guaranteed to be physically read-only.  A zero exit\ncode is preflight success only, not evidence that node65 joined the cluster.\nThe earlier r527 check returned 0 despite the r528 observed conflicts.  This\ntest preserves that record and expects the updated check to diagnose both\nnode64 and node65; a different result remains recorded as inconclusive rather\nthan being rewritten into an expected result.  Do not read password contents.\n",
+  "started": 1794246701.3142304,
+  "reviewed_cli_sha256": "6fe1f9b615e81147933c26f64f6738ecb3124e74d3bce3cac43da7b5284d06e4",
+  "check_started": true,
+  "check_returned": true,
+  "nodes": {
+    "1": {
+      "node_id": 1,
+      "data_directory": "/work/scale-e2e-v8/node1",
+      "system_identifier": "7703647012090128673",
+      "matching_active_backends": 0
+    },
+    "2": {
+      "node_id": 2,
+      "data_directory": "/work/scale-e2e-v8/node2",
+      "system_identifier": "7703647070037064057",
+      "matching_active_backends": 0
+    },
+    "3": {
+      "node_id": 3,
+      "data_directory": "/work/scale-e2e-v8/node3",
+      "system_identifier": "7703647113010010516",
+      "matching_active_backends": 0
+    },
+    "47": {
+      "node_id": 47,
+      "data_directory": "/work/scale-e2e-v8/node47",
+      "system_identifier": "7703653417874925446",
+      "matching_active_backends": 0
+    },
+    "64": {
+      "node_id": 64,
+      "data_directory": "/work/scale-e2e-v8/node64",
+      "system_identifier": "7706154274338850373",
+      "matching_active_backends": 0
+    },
+    "65": {
+      "node_id": 65,
+      "data_directory": "/work/scale-e2e-v8/node65",
+      "system_identifier": "7706191891965609833",
+      "matching_active_backends": 0
+    }
+  },
+  "original_operation_key": "add:1dd4d518-2667-43e5-848c-a9fed74262ae:65:91c5f552-8150-44d3-95bf-2384bd544a49",
+  "r526_evidence_sha256": "1366b4d7bdd71ad283208ee7dc0193f45023c86b013f775040da6f8fe0816d70",
+  "r527_evidence_sha256": "e0d744943e17d856e5ad32c525ca972005d6e65a7782d7f0e4362a891e53158f",
+  "r528_evidence_sha256": "982212715febb9695e68d9462f9266cd5f7cc7bb34cf08c02292c579f3701e40",
+  "r529_evidence_sha256": "7e70ee4b1beb598b9808d96229f3709ead354d974d229d0aeb54cec85b9fea7d",
+  "old_false_negative_cli_sha256": "392c694243f1f0aef30b21a68dec20cb835f0c22fe661970a8cd1251a62f247d",
+  "original_intent": [
+    {
+      "node_id": 65,
+      "incarnation": "91c5f552-8150-44d3-95bf-2384bd544a49",
+      "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+      "system_identifier": "7706191891965609833"
+    },
+    "127.0.0.1",
+    18765,
+    "14f28ea1-99a0-4aae-ba13-b8119a541a14",
+    "0166290a-b3b8-43ae-a91a-695dc7b63ffb",
+    "8abb7c3a-9e42-41cf-a75e-2e7cc28de6c9"
+  ],
+  "command": [
+    "python3",
+    "/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py",
+    "--coordinator-host",
+    "127.0.0.1",
+    "--coordinator-port",
+    "18732",
+    "--user",
+    "postgres",
+    "--psql",
+    "/work/pg-install-r506-legacy/bin/psql",
+    "--timeout",
+    "300",
+    "--connect-timeout",
+    "20",
+    "add-node",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "18765",
+    "--node-name",
+    "edge65-retry",
+    "--check"
+  ],
+  "cli_pid": 3217039,
+  "returncode": 1,
+  "product_precheck_passed": false,
+  "failure_reason": "错误：扩容前本地地址投影核对未通过：",
+  "expected_conflicts_observed": {
+    "node64": true,
+    "node65": true
+  },
+  "verification_passed": true,
+  "finished": 1794246897.8439472
+}

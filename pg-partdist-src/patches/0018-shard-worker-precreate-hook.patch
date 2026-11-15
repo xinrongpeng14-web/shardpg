@@ -1,0 +1,37 @@
+--- a/src/include/catalog/heap.h
++++ b/src/include/catalog/heap.h
+@@ -45,6 +45,11 @@
+ 	bool		is_no_inherit;	/* constraint has local def and cannot be
+ 								 * inherited */
+ } CookedConstraint;
++
++/* Optional extension callback before physical storage and its WAL. */
++typedef void (*shardpg_relation_precreate_hook_type)(Relation relation);
++extern PGDLLIMPORT shardpg_relation_precreate_hook_type shardpg_relation_precreate_hook;
++extern PGDLLIMPORT const uint32 shardpg_relation_precreate_hook_version;
+ 
+ extern Relation heap_create(const char *relname,
+ 							Oid relnamespace,
+--- a/src/backend/catalog/heap.c
++++ b/src/backend/catalog/heap.c
+@@ -76,6 +76,10 @@
+ #include "utils/syscache.h"
+ 
+ 
++/* Optional extension callback; NULL preserves PostgreSQL behavior. */
++shardpg_relation_precreate_hook_type shardpg_relation_precreate_hook = NULL;
++const uint32 shardpg_relation_precreate_hook_version = 1;
++
+ /* Potentially set by pg_upgrade_support functions */
+ Oid			binary_upgrade_next_heap_pg_class_oid = InvalidOid;
+ Oid			binary_upgrade_next_toast_pg_class_oid = InvalidOid;
+@@ -385,6 +389,9 @@
+ 	 */
+ 	if (create_storage)
+ 	{
++		/* Before RelationCreateStorage, including its SMGR WAL record. */
++		if (shardpg_relation_precreate_hook != NULL)
++			shardpg_relation_precreate_hook(rel);
+ 		if (RELKIND_HAS_TABLE_AM(rel->rd_rel->relkind))
+ 			table_relation_set_new_filelocator(rel, &rel->rd_locator,
+ 											   relpersistence,

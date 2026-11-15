@@ -1,0 +1,43 @@
+{
+  "scope": "Build an isolated legacy-compatible node65 test installation.\nCopy the previously validated private runtime; replace only the copied extension\ninstall SQL's three functions with the exact compatible definitions already\npresent on the live disposable test cluster. No node or shared install is changed.\nThis builds a legacy test package, not the current full source/DSO release.\n",
+  "source": "/work/pg-install-r458-legacy",
+  "target": "/work/pg-install-r506-legacy",
+  "started": 1794237352.582507,
+  "steps": [
+    {
+      "step": "private_copy",
+      "returncode": 0,
+      "stderr": ""
+    }
+  ],
+  "mapped_voters_match": [
+    1,
+    2,
+    3,
+    47,
+    64
+  ],
+  "libraries": {
+    "pg_raft.so": "36bc3e33be60a92162b35844291c8b0aea128c777f1813e984e97fe4b81573e2",
+    "pg_partdist.so": "638f52adf1c43d65879c27187cc9c58f11ac9c52d8f48911954e426c5b033807",
+    "citus.so": "3bcd1a7e305f2fa70a7afd2176deab99124677e9d6957b52de9aea916ea50e61"
+  },
+  "functions": {
+    "partdist.drop_local_replicas": {
+      "old_sha256": "b82d4471bed8b0dd369f015adbf75098d41cd78fe44fa217da633083cecd3154",
+      "new_sha256": "a77b637281b0b67d878e12620737c81fb21d1ba7be22cb14dc70d5ec5fff394f"
+    },
+    "partdist.prepared_branch_decision": {
+      "old_sha256": "49b06895aad279f1e8b46043af51793e9d210c7f51d59f0e02307eb97cfbe501",
+      "new_sha256": "50292d20672e96247ed75be78d1477a0b99210787e8f9d04bdeb3f1ef3022f0a"
+    },
+    "shardpg.add_node": {
+      "old_sha256": "3e2b885c163f32a76b9d400235f1cc7845ddd175a4a72add36d3c9229da275aa",
+      "new_sha256": "46e79ba166825f34fb4a91e896abe7fc61b760b24003759f86e9c6836a00d1ad"
+    }
+  },
+  "original_sql_sha256": "0cb3e9ea969b78d211691f9f8e08899f9c229ea3e1f1f5b6c7db2bbac7ab784e",
+  "private_sql_sha256": "36af053e0da8f5e38042e9246c4bcc3253ca99bffe2335115eeac599b541dc07",
+  "passed": true,
+  "finished": 1794237398.7515557
+}

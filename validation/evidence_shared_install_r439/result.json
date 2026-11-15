@@ -1,0 +1,38 @@
+{
+  "scope": "read-only inventory; earlier install attribution and actual effects beyond observed paths are not inferred",
+  "at": 1794227028.2494051,
+  "node48_pid": 43124,
+  "node48_maps": [
+    "71bce2dda000-71bce2de0000 r--p 00000000 00:2f 2905920                    /work/pg-install/lib/postgresql/pg_raft.so (deleted)",
+    "71bce2de0000-71bce2e1c000 r-xp 00006000 00:2f 2905920                    /work/pg-install/lib/postgresql/pg_raft.so (deleted)",
+    "71bce2e1c000-71bce2e32000 r--p 00042000 00:2f 2905920                    /work/pg-install/lib/postgresql/pg_raft.so (deleted)",
+    "71bce2e32000-71bce2e33000 r--p 00057000 00:2f 2905920                    /work/pg-install/lib/postgresql/pg_raft.so (deleted)",
+    "71bce2e33000-71bce2e34000 rw-p 00058000 00:2f 2905920                    /work/pg-install/lib/postgresql/pg_raft.so (deleted)",
+    "71bce2e38000-71bce2e43000 r--p 00000000 00:2f 2857578                    /work/pg-install/lib/postgresql/pg_partdist.so (deleted)",
+    "71bce2e43000-71bce2e82000 r-xp 0000b000 00:2f 2857578                    /work/pg-install/lib/postgresql/pg_partdist.so (deleted)",
+    "71bce2e82000-71bce2ea6000 r--p 0004a000 00:2f 2857578                    /work/pg-install/lib/postgresql/pg_partdist.so (deleted)",
+    "71bce2ea6000-71bce2ea7000 r--p 0006d000 00:2f 2857578                    /work/pg-install/lib/postgresql/pg_partdist.so (deleted)",
+    "71bce2ea7000-71bce2ea8000 rw-p 0006e000 00:2f 2857578                    /work/pg-install/lib/postgresql/pg_partdist.so (deleted)"
+  ],
+  "current_inodes": {
+    "pg_raft.so": 2852469,
+    "pg_partdist.so": 2911062
+  },
+  "r359_make_commands": [
+    [
+      "make",
+      "-C",
+      "/work/pg-raft-src-r357-orphan-proof",
+      "install",
+      "PG_CONFIG=/work/pg-install/bin/pg_config"
+    ],
+    [
+      "make",
+      "-C",
+      "/work/pg-partdist-src-r357-orphan-proof",
+      "install",
+      "PG_CONFIG=/work/pg-install/bin/pg_config"
+    ]
+  ],
+  "not_stopped_or_restarted": true
+}

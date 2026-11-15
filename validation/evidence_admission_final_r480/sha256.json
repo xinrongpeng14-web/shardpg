@@ -1,0 +1,22 @@
+{
+  "scope": "Preserve the metadata-sync pause and observed committed FINAL before same-request resumption.",
+  "directories": [
+    "resume-admit-node64-r472",
+    "observe-admission64-r478"
+  ],
+  "redacted": [],
+  "files": {
+    "observe-admission64-r478/result.json": {
+      "bytes": 20808,
+      "sha256": "4e27471aed22b313ec91c4d59f14ead8653f422b91f286becc7d7a47688b6899"
+    },
+    "resume-admit-node64-r472/add-resume.log": {
+      "bytes": 1647,
+      "sha256": "cdbff0cd8260806ed1cb94242c3abd904e7d602a7997e2d3594ba3746ec79463"
+    },
+    "resume-admit-node64-r472/result.json": {
+      "bytes": 6802,
+      "sha256": "e9405d1ebaa87183875c5d7d00d6065bbb0924e82f6a4cc19ed13bc97797e871"
+    }
+  }
+}

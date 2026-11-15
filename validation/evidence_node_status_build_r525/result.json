@@ -1,0 +1,27 @@
+{
+  "scope": "Build and test OP_NODE_STATUS SQL in a dedicated standalone PGDATA.\n\nNever uses the running multi-node PGDATA or shared installation; creates one\nprivate PostgreSQL instance listening only on a private Unix socket. The\nfixture and logs are retained. It is a SQL component/build check, not a Raft\nreplay, retirement, restart, concurrency-protocol or product acceptance test.\n",
+  "started": 1794243907.2605178,
+  "steps": [
+    {
+      "label": "build",
+      "command": [
+        "make",
+        "-C",
+        "/work/scale-e2e-v8/node-status-test-r523/build",
+        "-j1",
+        "PG_CONFIG=/work/pg-install-r506-legacy/bin/pg_config",
+        "SHARDPG_FAULT_TESTING=1"
+      ],
+      "started": 1794243909.9931405,
+      "returned": 1794244266.5881124,
+      "returncode": 2
+    }
+  ],
+  "server_started": false,
+  "server_stopped": false,
+  "source_sha256": "c40a55667cd819f9ff721ae303e6cbc62598869da35f48e0cca03338ee946a35",
+  "test_sha256": "028c3da36b326c5851e3699c682a25c28ecf839aac72b3cdd0f76b200ef18717",
+  "error": "AssertionError('build failed, inspect its retained log')",
+  "traceback": "Traceback (most recent call last):\n  File \"/source/validation/run_node_status_component_r523.py\", line 66, in <module>\n    run('build', ['make', '-C', str(build), '-j1', 'PG_CONFIG=' + str(install / 'bin/pg_config'),\n  File \"/source/validation/run_node_status_component_r523.py\", line 52, in run\n    assert proc.returncode == 0, f'{label} failed, inspect its retained log'\nAssertionError: build failed, inspect its retained log\n",
+  "finished": 1794244266.615096
+}

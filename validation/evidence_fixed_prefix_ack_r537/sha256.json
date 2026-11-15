@@ -1,0 +1,44 @@
+{
+  "scope": "Archive r535 private compile and r536 component tests, not the object file.",
+  "created": 1794248524.034508,
+  "source_sha256": "0f6b6cd4a636318c2aa2663f1a0e6177fac160c9c54957273b314e83c1ac9c88",
+  "redacted": [],
+  "files": {
+    "compile-ack-diagnostic-r535/result.json": {
+      "source_sha256": "c059d54112a8b94fc9b7a5c6f1685469190847df3008c92bade6fbfcbb15a098",
+      "export_sha256": "c059d54112a8b94fc9b7a5c6f1685469190847df3008c92bade6fbfcbb15a098",
+      "source_bytes": 1056,
+      "export_bytes": 1056
+    },
+    "compile-ack-diagnostic-r535/compile.log": {
+      "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "export_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "source_bytes": 0,
+      "export_bytes": 0
+    },
+    "test-ack-diagnostic-r536/result.json": {
+      "source_sha256": "20e0548f801703775e7c49975cbc14d2cc41da299bea2ae155d3db05cbf19978",
+      "export_sha256": "20e0548f801703775e7c49975cbc14d2cc41da299bea2ae155d3db05cbf19978",
+      "source_bytes": 1234,
+      "export_bytes": 1234
+    },
+    "test-ack-diagnostic-r536/test_ack_rpc_diagnostics.py.log": {
+      "source_sha256": "ace04c1ff46c55f9f3e4150116f8538d2a894351a7830c964f3add0d976c1d00",
+      "export_sha256": "ace04c1ff46c55f9f3e4150116f8538d2a894351a7830c964f3add0d976c1d00",
+      "source_bytes": 202,
+      "export_bytes": 202
+    },
+    "test-ack-diagnostic-r536/test_rpc_result_boundary.py.log": {
+      "source_sha256": "cb163f3478dc05d05ff9c9b9616cc9aea03f92bac96a4311ce22fdee120ecc08",
+      "export_sha256": "cb163f3478dc05d05ff9c9b9616cc9aea03f92bac96a4311ce22fdee120ecc08",
+      "source_bytes": 170,
+      "export_bytes": 170
+    },
+    "test-ack-diagnostic-r536/test_heartbeat_ack_deadline.py.log": {
+      "source_sha256": "61cc0019c86cb8fc0e076e85d0e90026de65d6c80947831de9e7ae323bf6a376",
+      "export_sha256": "61cc0019c86cb8fc0e076e85d0e90026de65d6c80947831de9e7ae323bf6a376",
+      "source_bytes": 172,
+      "export_bytes": 172
+    }
+  }
+}

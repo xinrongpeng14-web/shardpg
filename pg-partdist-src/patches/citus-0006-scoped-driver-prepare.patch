@@ -1,0 +1,44 @@
+--- a/src/backend/distributed/transaction/remote_transaction.c
++++ b/src/backend/distributed/transaction/remote_transaction.c
+@@ -97,6 +97,7 @@
+ /* ShardPG: delegate distributed commit to a participant shard. */
+ PGDLLEXPORT remote_transaction_branch_hook_type remote_transaction_branch_hook = NULL;
+ PGDLLEXPORT remote_transaction_delegate_hook_type remote_transaction_delegate_hook = NULL;
++PGDLLEXPORT remote_transaction_local_prepare_hook_type remote_transaction_local_prepare_hook = NULL;
+ 
+ /*
+  * IsMainDBCommand is true if this is a query in the Citus main database that is started
+--- a/src/include/distributed/remote_transaction.h
++++ b/src/include/distributed/remote_transaction.h
+@@ -172,6 +172,8 @@
+ typedef void (*remote_transaction_branch_hook_type)(struct MultiConnection *, StringInfo);
+ typedef bool (*remote_transaction_delegate_hook_type)(void);
++typedef bool (*remote_transaction_local_prepare_hook_type)(void);
+ extern PGDLLEXPORT remote_transaction_branch_hook_type remote_transaction_branch_hook;
+ extern PGDLLEXPORT remote_transaction_delegate_hook_type remote_transaction_delegate_hook;
++extern PGDLLEXPORT remote_transaction_local_prepare_hook_type remote_transaction_local_prepare_hook;
+ 
+ #endif /* REMOTE_TRANSACTION_H */
+--- a/src/backend/distributed/transaction/transaction_management.c
++++ b/src/backend/distributed/transaction/transaction_management.c
+@@ -591,8 +591,19 @@
+ 		}
+ 
+ 		case XACT_EVENT_PARALLEL_PRE_COMMIT:
++		{
++			EnsurePrepareTransactionIsAllowed();
++			break;
++		}
++
+ 		case XACT_EVENT_PRE_PREPARE:
+ 		{
+-			EnsurePrepareTransactionIsAllowed();
++			/* A VACU driver may prepare locally only while the extension has
++			 * established the exact backend-local, durable prepare context.
++			 * No SQL flag, application_name or generic PREPARE is sufficient.
++			 * Missing/negative provider preserves the ordinary Citus rejection. */
++			if (remote_transaction_local_prepare_hook == NULL ||
++				!remote_transaction_local_prepare_hook())
++				EnsurePrepareTransactionIsAllowed();
+ 			break;
+ 		}

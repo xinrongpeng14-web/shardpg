@@ -33,10 +33,10 @@ BEGIN
     OR old_decision.verdict<>projection.verdict OR old_decision.commit_ts<>projection.commit_ts
     OR old_decision.participants IS DISTINCT FROM projection.participants THEN RETURN false; END IF;
  -- Both records' complete headers/bodies must still be present and durable.
- IF partdist.partwal_verify_and_sync_record(p_oid,p_plsn,
+ IF partdist.pg_raft_verify_committed_parwal(p_oid,p_plsn,
      (cur_record.descriptor->>'orig_lsn')::pg_lsn,1,2,8,
      (cur_record.descriptor->>'gxid')::bigint,decode(cur_record.record_hex,'hex')) IS DISTINCT FROM p_plsn
-    OR partdist.partwal_verify_and_sync_record(p_oid,projection.decided_plsn,
+    OR partdist.pg_raft_verify_committed_parwal(p_oid,projection.decided_plsn,
      (old_record.descriptor->>'orig_lsn')::pg_lsn,1,2,8,
      (old_record.descriptor->>'gxid')::bigint,decode(old_record.record_hex,'hex')) IS DISTINCT FROM projection.decided_plsn THEN
   RETURN false;

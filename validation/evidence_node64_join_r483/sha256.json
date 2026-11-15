@@ -1,0 +1,26 @@
+{
+  "scope": "Preserve successful original node admission and the management journal status.",
+  "directories": [
+    "resume-admit-node64-r479",
+    "observe-add64-r481"
+  ],
+  "redacted": [],
+  "files": {
+    "observe-add64-r481/result.json": {
+      "bytes": 637,
+      "sha256": "683327787a7c3df1458ddde1508ff848ca953db101968d665755b4462ae0cfe2"
+    },
+    "observe-add64-r481/status.log": {
+      "bytes": 10504,
+      "sha256": "7a97eb139d9c9c8fda92e58ecff59144146cac571fc28db68a0429e91f9a877f"
+    },
+    "resume-admit-node64-r479/add-resume.log": {
+      "bytes": 2426,
+      "sha256": "db7cc04ed169b993315fc43f8722f979b72255143bb614c4f677fb51e8cda132"
+    },
+    "resume-admit-node64-r479/result.json": {
+      "bytes": 14514,
+      "sha256": "de607b3679c9711f9aa3ae3170dee41e9a1090e3089160dad5b3a319e3377d88"
+    }
+  }
+}

@@ -778,6 +778,11 @@ CREATE OR REPLACE FUNCTION partwal_follower_append_fresh(
 -- RDL crash recovery: verify every descriptor against the exact ParWAL
 -- header (including gxid) and payload, fsync its segment and checkpoint,
 -- or repair only a missing physical tail. Conflicts and gaps fail closed.
+CREATE OR REPLACE FUNCTION partwal_initialize_pristine(OID)
+RETURNS BOOLEAN LANGUAGE c STRICT VOLATILE PARALLEL UNSAFE
+    AS 'MODULE_PATHNAME', 'pg_partdist_partwal_initialize_pristine';
+REVOKE ALL ON FUNCTION partwal_initialize_pristine(OID) FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION partwal_verify_and_sync_record(
     p_partition_id OID,
     p_partition_lsn BIGINT,
@@ -790,12 +795,26 @@ CREATE OR REPLACE FUNCTION partwal_verify_and_sync_record(
 ) RETURNS BIGINT LANGUAGE c STRICT VOLATILE
     AS 'MODULE_PATHNAME', 'pg_partdist_partwal_verify_and_sync_record';
 
+-- Restricted to the in-backend Raft proof callback; SQL identity alone is
+-- not sufficient authority to classify a replicated record as foreign.
+CREATE OR REPLACE FUNCTION partwal_verify_foreign_and_sync_record(
+    OID, BIGINT, PG_LSN, INTEGER, INTEGER, INTEGER, BIGINT, BYTEA
+) RETURNS BIGINT LANGUAGE c STRICT VOLATILE
+    AS 'MODULE_PATHNAME', 'pg_partdist_partwal_verify_foreign_and_sync_record';
+CREATE OR REPLACE FUNCTION partwal_foreign_marker_state(OID)
+RETURNS BOOLEAN LANGUAGE c STRICT VOLATILE
+    AS 'MODULE_PATHNAME', 'pg_partdist_partwal_foreign_marker_state';
+REVOKE ALL ON FUNCTION partwal_verify_foreign_and_sync_record(
+    OID, BIGINT, PG_LSN, INTEGER, INTEGER, INTEGER, BIGINT, BYTEA),
+    partwal_foreign_marker_state(OID) FROM PUBLIC;
+
 -- P7-N41（2026-10-03）：group commit —— follower 收一批 AppendEntries 时批内只写不 fsync，
 -- 批尾 end 一次 fsync 碰过的段并持久化 checkpoint（失败报错 ⇒ 不 ack）。
 CREATE OR REPLACE FUNCTION partwal_defer_sync_begin() RETURNS boolean
     LANGUAGE c VOLATILE AS 'MODULE_PATHNAME', 'pg_partdist_partwal_defer_sync_begin';
 CREATE OR REPLACE FUNCTION partwal_defer_sync_end() RETURNS integer
     LANGUAGE c VOLATILE AS 'MODULE_PATHNAME', 'pg_partdist_partwal_defer_sync_end';
+REVOKE ALL ON FUNCTION partwal_defer_sync_begin(), partwal_defer_sync_end() FROM PUBLIC;
 
 -- Legacy direct truncation is kept for SQL signature compatibility and now
 -- fails 0A000. A physical conflict requires a durable intent and RDL recovery.
@@ -816,6 +835,22 @@ CREATE OR REPLACE FUNCTION partwal_conflict_truncate_status(
 ) RETURNS JSONB LANGUAGE c STRICT VOLATILE
     AS 'MODULE_PATHNAME', 'pg_partdist_partwal_conflict_truncate_status';
 
+CREATE OR REPLACE FUNCTION partwal_conflict_durable_intent(p_partition_id OID)
+RETURNS JSONB LANGUAGE c STRICT VOLATILE
+    AS 'MODULE_PATHNAME', 'pg_partdist_partwal_conflict_durable_intent';
+
+CREATE OR REPLACE FUNCTION partwal_recovery_demote(oid,bigint,bigint,bigint,bigint,bigint,uuid)
+RETURNS boolean LANGUAGE c STRICT VOLATILE
+    AS 'MODULE_PATHNAME', 'pg_partdist_partwal_recovery_demote';
+
+CREATE OR REPLACE FUNCTION shard_storage_fence(oid)
+RETURNS boolean LANGUAGE c STRICT VOLATILE
+    AS 'MODULE_PATHNAME', 'pg_partdist_shard_storage_fence';
+
+CREATE OR REPLACE FUNCTION pg_partdist_replication_protocol()
+RETURNS JSONB LANGUAGE c VOLATILE
+    AS 'MODULE_PATHNAME', 'pg_partdist_replication_protocol';
+
 CREATE OR REPLACE FUNCTION partwal_verify_prefix_inventory(
     p_partition_id OID, p_keep_plsn BIGINT
 ) RETURNS JSONB LANGUAGE c STRICT VOLATILE
@@ -835,8 +870,17 @@ REVOKE ALL ON FUNCTION partwal_verify_and_sync_record(
     partwal_truncate_to(OID, BIGINT),
     partwal_stage_conflict_truncate(OID, BIGINT, BIGINT, BIGINT, BIGINT, BIGINT),
     partwal_conflict_truncate_status(OID),
+    partwal_conflict_durable_intent(OID),
+    partwal_recovery_demote(OID,BIGINT,BIGINT,BIGINT,BIGINT,BIGINT,UUID),
+    shard_storage_fence(OID),
     partwal_verify_prefix_inventory(OID, BIGINT),
     partwal_resolve_conflict_truncate(OID, BIGINT, BIGINT, BIGINT, BIGINT, TEXT, BIGINT)
+    FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION
+    partwal_notify_primary_switch(OID, INTEGER, INTEGER, PG_LSN),
+    partwal_follower_append(OID, BIGINT, PG_LSN, INTEGER, INTEGER, INTEGER, BIGINT, BYTEA),
+    partwal_follower_append_fresh(OID, BIGINT, PG_LSN, INTEGER, INTEGER, INTEGER, BIGINT, BYTEA)
     FROM PUBLIC;
 
 COMMENT ON FUNCTION partwal_follower_append(OID, BIGINT, PG_LSN, INTEGER, INTEGER, INTEGER, BIGINT, BYTEA) IS
@@ -1733,7 +1777,7 @@ CREATE OR REPLACE FUNCTION replay_reclaim_stale(
     AS 'MODULE_PATHNAME', 'pg_partdist_replay_reclaim_stale';
 
 COMMENT ON FUNCTION replay_reclaim_stale(INTEGER) IS
-    '回收关系已不存在的回放槽位与 pg_parwal 目录。判据=OID 不在 pg_class；被活着的 worker 认领的槽位不动。replay_set_locmap 建槽前会自动调用。';
+    '检查可能遗留的回放槽位和 pg_parwal 目录；缺少身份和清理证明时保留现场并给出诊断。已退休副本应重试原有已验证清理请求。';
 
 -- TX-TSO-MVCC（T2.7）：把既有 partition_map 分区登记为分片打标表。
 -- P2 只支持登记不支持撤销（DROP TABLE 即全清）；需超级用户、建议自动提交。
@@ -4750,6 +4794,13 @@ BEGIN
  local_obs:=partdist.node_admission_observation();
  PERFORM partdist.node_admission_check_observation(local_obs,local_obs,'coordinator');
  target:=partdist.addr_exec(p_host,p_port,'SELECT partdist.node_admission_observation()::text')::jsonb;
+ IF (target->'identity'->>'node_id')::integer > 32767 OR
+    current_setting('pg_raft.node_id')::integer > 32767 OR
+    EXISTS (SELECT 1 FROM partdist.node_map WHERE node_id > 32767 AND status <> 'removed') THEN
+  RAISE EXCEPTION USING ERRCODE='0A000',
+   MESSAGE='node IDs above 32767 are not supported by the current VACU transaction and recovery protocol',
+   HINT='Choose a new node ID in 1..32767. Preserve existing high-ID nodes and their data until a complete signed-GXID compatibility upgrade is available.';
+ END IF;
  PERFORM partdist.node_admission_check_observation(local_obs,target,format('%s:%s',p_host,p_port));
  node:=(target->'identity'->>'node_id')::integer;
  ident:=jsonb_build_object('cluster_uuid',target->'identity'->>'cluster_uuid','node_id',node,
@@ -4848,8 +4899,42 @@ BEGIN
   idx:=partdist.node_admission_request(key,'promote',ident,p_host,p_port,promote);
   idx:=partdist.node_admission_request(key,'finalize',ident,p_host,p_port,promote);
  END IF;
- -- sync_node_metadata independently proves stable FINAL and target apply;
- -- only its fixed pure metadata RPCs use Citus native commit.
+ -- FINAL may be committed on the leader before the target has applied it.
+ -- Wait until the target has applied the coordinator's committed FINAL configuration;
+ -- sync_node_metadata performs its own independent checks immediately after.
+ deadline:=clock_timestamp()+interval '120 seconds';
+ LOOP
+  members:=partdist.pg_raft_membership_status(0);
+  remote_members:=partdist.addr_exec(p_host,p_port,'SELECT partdist.pg_raft_membership_status(0)::text')::jsonb;
+  target:=partdist.addr_exec(p_host,p_port,'SELECT partdist.pg_raft_node_identity_status()::text')::jsonb;
+  IF target->>'cluster_uuid' IS DISTINCT FROM ident->>'cluster_uuid'
+     OR target->>'incarnation' IS DISTINCT FROM ident->>'incarnation'
+     OR target->>'system_identifier' IS DISTINCT FROM ident->>'system_identifier'
+     OR target->>'node_id' IS DISTINCT FROM node::text THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='node admission target identity changed during stable membership catch-up',
+    DETAIL='operation='||key,
+    HINT='Preserve the original node and request IDs. Check the target endpoint and durable node identity; do not create a replacement identity.';
+  END IF;
+  EXIT WHEN target->>'state'='active'
+   AND members->>'phase'='stable' AND remote_members->>'phase'='stable'
+   AND remote_members->'local_voter'='true'::jsonb
+   AND members->'committed_voters' @> to_jsonb(ARRAY[node])
+   AND remote_members->'config_index'=members->'config_index'
+   AND remote_members->'config_term'=members->'config_term'
+   AND remote_members->'committed_voters'=members->'committed_voters'
+   AND remote_members->'learners'=members->'learners'
+   AND (remote_members->>'last_applied')::bigint>=(members->>'config_index')::bigint
+   AND (remote_members->>'journal_commit_index')::bigint>=(members->>'config_index')::bigint;
+  IF clock_timestamp()>deadline THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='node admission paused at stable membership catch-up',
+    DETAIL=format('operation=%s target_commit=%s target_applied=%s target_config=%s required_config=%s',
+     key,remote_members->>'journal_commit_index',remote_members->>'last_applied',
+     remote_members->>'config_index',members->>'config_index'),
+    HINT='Preserve the original node and request IDs. Check target apply and connectivity, then repeat add-node with the same endpoint.';
+  END IF;
+  PERFORM pg_sleep(1);
+ END LOOP;
+ -- Only the fixed pure metadata RPCs use Citus native commit.
  FOR metadata IN SELECT * FROM shardpg.sync_node_metadata(p_host,p_port) LOOP
   step:=metadata.step;detail:=metadata.detail::text;secs:=extract(epoch FROM clock_timestamp()-started)::integer;RETURN NEXT;
  END LOOP;
@@ -5095,6 +5180,14 @@ BEGIN
         CASE WHEN v_raw IS NULL THEN 'cannot inspect target Raft group capacity'
              ELSE format('target data groups|missing bucket groups|max_groups = %s; includes one control group', v_raw) END;
     FOREACH sid IN ARRAY b.sids LOOP
+        BEGIN
+            PERFORM partdist.replica_move_activation_preflight(sid, v_to);
+            RETURN QUERY SELECT format('shard_%s_activation_compat', sid), true,
+                'original table authorization and target control application match; physical recovery remains separately required'::text;
+        EXCEPTION WHEN OTHERS THEN
+            RETURN QUERY SELECT format('shard_%s_activation_compat', sid), false,
+                format('activation preflight failed (%s): %s; preserve replicas and reconcile the reported authorization, target extension or control recovery', SQLSTATE, SQLERRM);
+        END;
         SELECT ARRAY[primary_node] || secondary_nodes INTO v_registered
           FROM partdist.partition_map WHERE partition_id = sid::oid;
         RETURN QUERY SELECT format('shard_%s_route', sid),
@@ -5724,8 +5817,20 @@ ALTER TABLE partdist.shardpg_onboarding_shard
                     'admission_unknown','placement_admitted'));
 CREATE INDEX IF NOT EXISTS shardpg_onboarding_shard_operation_idx
     ON partdist.shardpg_onboarding_shard(operation_id,shard_id);
+-- PG WAL commits this logical creation receipt in the same transaction as
+-- CREATE, the original fence, the immutable operation and the Citus schema.
+-- It says nothing about worker physical creation or a data-group history.
+CREATE TABLE IF NOT EXISTS partdist.shardpg_table_creation_receipt (
+    operation_id uuid PRIMARY KEY REFERENCES partdist.shardpg_onboarding_operation(operation_id),
+    table_oid oid NOT NULL,
+    table_relfilenode oid NOT NULL CHECK(table_relfilenode<>0),
+    cluster_uuid uuid NOT NULL,
+    creation_xid xid8 NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
 REVOKE ALL ON partdist.shardpg_onboarding_operation,
-              partdist.shardpg_onboarding_shard FROM PUBLIC;
+              partdist.shardpg_onboarding_shard,
+              partdist.shardpg_table_creation_receipt FROM PUBLIC;
 
 -- Citus rejects triggers on distributed tables. A NOT VALID CHECK(false) is
 -- still enforced for every new tuple and Citus copies it to the physical
@@ -5736,11 +5841,24 @@ REVOKE ALL ON partdist.shardpg_onboarding_operation,
 -- shard access and less common DDL still need a durable admission guard.
 -- Protocol version 0 therefore stays closed.
 
+-- Backend-local proof only: the exact logical relation was just created by
+-- the SHARD KEY utility hook in this transaction. This is not physical
+-- worker history and does not grant activation or voting rights.
+CREATE OR REPLACE FUNCTION partdist.shardpg_fence_context_valid(oid)
+RETURNS boolean AS '$libdir/pg_partdist','partdist_shardpg_fence_context_valid'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.shardpg_fence_context_valid(oid) FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION partdist.shardpg_install_onboarding_fence(p_tbl oid)
 RETURNS void LANGUAGE plpgsql VOLATILE AS $fn$
 DECLARE
     v_name text;
 BEGIN
+    IF partdist.shardpg_fence_context_valid(p_tbl) IS DISTINCT FROM true THEN
+        RAISE EXCEPTION USING ERRCODE='55000',
+            MESSAGE='onboarding fence requires the original same-transaction CREATE context',
+            HINT='Do not attach an onboarding fence to an existing table. Existing data requires a separately verified upgrade or logical rebuild.';
+    END IF;
     SELECT format('%I.%I',n.nspname,c.relname) INTO v_name
       FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
      WHERE c.oid=p_tbl AND c.relkind='r' AND c.relpersistence='p';
@@ -5770,6 +5888,11 @@ DECLARE
     v_node integer;
     r record;
 BEGIN
+    IF partdist.shardpg_fence_context_valid(p_tbl::oid) IS DISTINCT FROM true THEN
+        RAISE EXCEPTION USING ERRCODE='55000',
+            MESSAGE='onboarding begin requires the original same-transaction CREATE context',
+            HINT='Do not manufacture a creation receipt for an existing table. Use a separately verified legacy upgrade or logical rebuild.';
+    END IF;
     IF NOT pg_catalog.citus_is_coordinator() OR p_replicas NOT BETWEEN 1 AND 16 THEN
         RAISE EXCEPTION USING ERRCODE='22023',
             MESSAGE='onboarding begin requires coordinator and 1..16 followers';
@@ -5831,6 +5954,9 @@ BEGIN
     IF v_shards=0 THEN
         RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='distributed table has no shards';
     END IF;
+    INSERT INTO partdist.shardpg_table_creation_receipt
+        (operation_id,table_oid,table_relfilenode,cluster_uuid,creation_xid)
+    VALUES(v_operation,p_tbl,v_table.relfilenode,v_cluster,pg_catalog.pg_current_xact_id());
     RETURN v_operation;
 END $fn$;
 REVOKE ALL ON FUNCTION partdist.shardpg_onboarding_begin(regclass,integer) FROM PUBLIC;
@@ -5921,6 +6047,10 @@ DECLARE
     v_bootstrap_oid oid;
     v_command text;
 BEGIN
+    -- Autonomous remote calls may only follow the one fixed, fresh public
+    -- management statement. Direct calls and user transactions must not
+    -- leave remote effects behind when their surrounding work rolls back.
+    PERFORM partdist.dtx_assert_standalone_add();
     IF NOT pg_catalog.citus_is_coordinator() THEN
         RAISE EXCEPTION USING ERRCODE='55000',
             MESSAGE='SHARD KEY onboarding resume must use the Citus coordinator';
@@ -5938,6 +6068,13 @@ BEGIN
     END IF;
     IF op.state IN ('activation_authorized','active') THEN
         RETURN partdist.shardpg_onboarding_status(p_tbl);
+    END IF;
+    IF NOT EXISTS(SELECT 1 FROM partdist.shardpg_table_creation_receipt r
+                   WHERE r.operation_id=op.operation_id AND r.table_oid=op.table_oid
+                     AND r.table_relfilenode=op.table_relfilenode AND r.cluster_uuid=op.cluster_uuid) THEN
+        RAISE EXCEPTION USING ERRCODE='55000',
+            MESSAGE='onboarding operation lacks its original committed logical-table creation receipt',
+            HINT='Keep the table and original history. Legacy tables require a separately verified upgrade or logical rebuild.';
     END IF;
     SELECT c.relfilenode,n.nspname,c.relname
       INTO v_relfilenode,v_schema,v_table_name
@@ -6540,6 +6677,9 @@ CREATE OR REPLACE FUNCTION partdist.dtx_branch_ready() RETURNS boolean
 AS '$libdir/pg_partdist', 'partdist_dtx_branch_ready' LANGUAGE c VOLATILE;
 CREATE OR REPLACE FUNCTION partdist.dtx_router_hooks_ready() RETURNS boolean
 AS '$libdir/pg_partdist', 'partdist_dtx_router_hooks_ready' LANGUAGE c STABLE;
+CREATE OR REPLACE FUNCTION partdist.dtx_driver_protocol_status() RETURNS jsonb
+AS '$libdir/pg_partdist', 'partdist_dtx_driver_protocol_status' LANGUAGE c STABLE;
+REVOKE ALL ON FUNCTION partdist.dtx_driver_protocol_status() FROM PUBLIC;
 CREATE OR REPLACE FUNCTION partdist.dtx_assert_standalone_add() RETURNS void
 AS '$libdir/pg_partdist', 'partdist_dtx_assert_standalone_add' LANGUAGE c VOLATILE;
 REVOKE ALL ON FUNCTION partdist.dtx_assert_standalone_add() FROM PUBLIC;
@@ -8792,6 +8932,11 @@ BEGIN
     OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN
   RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='node admission request requires the coordinator superuser';
  END IF;
+ IF node > 32767 AND p_action IN ('stage','activate','learner','promote') THEN
+  RAISE EXCEPTION USING ERRCODE='0A000',
+   MESSAGE='node IDs above 32767 require a signed-GXID VACU transaction and recovery upgrade',
+   HINT='Choose a node ID in 1..32767; preserve existing high-ID node data and pending requests.';
+ END IF;
  CASE p_action
  WHEN 'stage' THEN command:=format('SELECT partdist.pg_raft_stage_node_identity(%s,%L,%L::uuid,%L::uuid)::text',node,p_identity->>'system_identifier',p_identity->>'incarnation',p_request);
  WHEN 'address' THEN command:=format('SELECT partdist.pg_raft_register_node_address(%s,%L,%L::uuid,%L,%s,%L::uuid)::text',node,p_identity->>'system_identifier',p_identity->>'incarnation',p_host,p_port,p_request);
@@ -9029,6 +9174,11 @@ BEGIN
     OR target_obs->'identity'->>'system_identifier' IS DISTINCT FROM target_ident->>'system_identifier' THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica target endpoint identity is not the committed active node';
  END IF;
+ -- Fail before reserving an invitation or creating any target storage when
+ -- an existing table cannot later satisfy the required activation protocol.
+ FOREACH g IN ARRAY bucket.sids LOOP
+  PERFORM partdist.replica_move_activation_preflight(g,dst);
+ END LOOP;
  key:=format('move:%s:%s:%s:%s',bucket.colocationid,bucket.minv,src,dst);
  PERFORM partdist.scale_operation_note_remote(key,'move_replica',src,dst,bucket.sids,'intent','confirmed',
   jsonb_build_object('source_node',src,'target_node',dst,'shards',bucket.sids));
@@ -9118,6 +9268,151 @@ BEGIN
   'voting_granted',false,'source_cleanup_allowed',false);RETURN NEXT;
 END $fn$;
 REVOKE ALL ON FUNCTION shardpg.prepare_replica_move(text,text,integer,text,integer) FROM PUBLIC;
+
+-- Check the immutable table authorization before any migration membership
+-- change. This is an eligibility check only: the physical target and current
+-- routing are still verified independently by the activation/cleanup paths.
+CREATE OR REPLACE FUNCTION partdist.replica_move_protocol_preflight(p_group bigint,p_target integer)
+RETURNS void LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
+DECLARE leader integer; status jsonb; own jsonb; remote jsonb; node integer;
+ query text := $q$SELECT jsonb_build_object(
+  'raft',partdist.pg_raft_replication_protocol(),
+  'partdist',partdist.pg_partdist_replication_protocol(),
+  'driver',partdist.dtx_driver_protocol_status(),
+  'worker_create',partdist.worker_create_capabilities(),
+  'interfaces',jsonb_build_array(
+   to_regprocedure('partdist.dtx_driver_protocol_status()') IS NOT NULL,
+   to_regprocedure('partdist.partwal_conflict_durable_intent(oid)') IS NOT NULL,
+   to_regprocedure('partdist.shard_storage_fence(oid)') IS NOT NULL,
+   to_regprocedure('partdist.partwal_verify_foreign_and_sync_record(oid,bigint,pg_lsn,integer,integer,integer,bigint,bytea)') IS NOT NULL,
+   to_regprocedure('partdist.partwal_verify_and_sync_record(oid,bigint,pg_lsn,integer,integer,integer,bigint,bytea)') IS NOT NULL,
+   to_regprocedure('partdist.pg_raft_verify_committed_parwal(oid,bigint,pg_lsn,integer,integer,integer,bigint,bytea)') IS NOT NULL,
+   to_regprocedure('partdist.pg_raft_group_cleanup_fence_capability(bigint,bigint,bigint,bigint,timestamp with time zone,boolean)') IS NOT NULL))::text$q$;
+ expected_raft jsonb := '{"protocol":1,"rdl_data_format":4,"follower_ingress":1,"exact_parwal_callback":1,"foreign_callback":1,"conflict_callback":1,"primary_switch_callback":1,"capture_required":true}'::jsonb;
+ expected_partdist jsonb := '{"api_version":1,"exact_record_scoped_proof":1,"foreign_verifier":1,"durable_conflict_intent":1,"primary_switch_scoped_proof":1,"recovery_demote_scoped_proof":1,"partwal_sql_storage_fence":1,"prepare_capture_version":2,"storage_try_hook_installed":true,"storage_held_hook_installed":true,"capture_hook_required":true,"replicate_hook_required_for_touched":true,"prepare_hook_installed":true,"capture_hook_installed":true,"replicate_hook_installed":true}'::jsonb;
+ expected_driver jsonb := '{"api_version":1,"kernel_hook_slots_present":true,"citus_scoped_hook_present":true,"driver_prepare_ready":true,"remote_commits_blocked":false}'::jsonb;
+ expected_worker jsonb := '{"pg_symbol_present":true,"pg_version":1,"pg_bound":true,"scram_plus_probe_present":true,"scram_plus_probe_version":1,"citus_symbol_present":true,"citus_version":2,"citus_slot_nonnull":true,"citus_consumer_installed":true,"provider_version":2,"provider_callbacks_complete":true,"branch_verifier_present":true,"branch_set_verifier_present":true,"citus_task_provider_present":true,"citus_database_state_provider_present":true,"db_bind_provider_present":true,"recovery_database_provider_present":true,"recovery_fileset_provider_present":true}'::jsonb;
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)
+    OR NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id')
+    OR p_group IS NULL OR p_group<=0 OR p_target IS NULL OR p_target NOT BETWEEN 1 AND 65534 THEN
+  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='replica protocol preflight requires the coordinator superuser and valid group/target';
+ END IF;
+ BEGIN
+  EXECUTE query INTO own;
+  leader:=partdist.group_leader_now(p_group,ARRAY[p_target]);
+  IF leader IS NULL THEN RAISE EXCEPTION 'no reachable data-group leader'; END IF;
+  status:=partdist.node_exec(leader,format('SELECT partdist.pg_raft_membership_status(%s)::text',p_group))::jsonb;
+ EXCEPTION WHEN OTHERS THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: group %s cannot inspect loaded protocol or leader: %s',p_group,SQLERRM),
+   HINT='Check matching installed extension binaries, SQL, management authentication and data-group quorum; retry the original operation.';
+ END;
+ IF NOT(coalesce(own->'driver','{}'::jsonb) @> expected_driver) THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: group %s VACU local driver PREPARE and decision recovery are unavailable',p_group),
+   DETAIL=left(coalesce((own->'driver')::text,'no driver capability observation'),2000),
+   HINT='Keep the source replica and operation state; install and validate the complete driver PREPARE, participant seal and same-decision recovery protocol before retrying.';
+ END IF;
+ IF NOT(coalesce(own->'worker_create','{}'::jsonb) @> expected_worker) THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: group %s worker creation prerequisites are incomplete',p_group),
+   DETAIL=left(coalesce((own->'worker_create')::text,'no worker capability observation'),2000),
+   HINT='Verify PG 0018 hook binding, PG 0020 SCRAM-PLUS probe, Citus 0005 hook/version and the trusted worker provider; retain all replicas. Symbol presence alone does not prove authorization.';
+ END IF;
+ IF NOT(coalesce(own->'raft','{}'::jsonb) @> expected_raft)
+    OR NOT(coalesce(own->'partdist','{}'::jsonb) @> expected_partdist)
+    OR NOT(coalesce(own->'driver','{}'::jsonb) @> expected_driver)
+    OR own->'interfaces' IS DISTINCT FROM '[true,true,true,true,true,true,true]'::jsonb
+    OR status->>'role' IS DISTINCT FROM 'leader' OR status->>'phase' IS DISTINCT FROM 'stable'
+    OR jsonb_typeof(status->'committed_voters') IS DISTINCT FROM 'array' THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: group %s coordinator protocol or committed voter configuration is incompatible',p_group),
+   DETAIL=left(coalesce(jsonb_build_object('local_protocol',own,'leader_status',status)::text,'no observation'),2000),
+   HINT='Install matching binary and SQL interfaces, enable all capture/replication hooks and restore a stable data leader before retrying.';
+ END IF;
+ IF jsonb_array_length(status->'committed_voters')=0 THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: group %s has an empty committed voter set',p_group),
+   HINT='Recover the verified data-group membership before retrying.';
+ END IF;
+ FOR node IN SELECT DISTINCT n FROM (
+  SELECT (value #>> '{}')::integer AS n FROM jsonb_array_elements(status->'committed_voters')
+  UNION ALL SELECT p_target) nodes ORDER BY n LOOP
+  BEGIN
+   remote:=partdist.node_exec(node,query)::jsonb;
+  EXCEPTION WHEN OTHERS THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: node %s loaded protocol check failed: %s',node,SQLERRM),
+    HINT='Check this node''s installed extensions, preloaded modules, authentication and connectivity; retain the source replica.';
+  END;
+  IF remote IS DISTINCT FROM own THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: node %s loaded protocol or required SQL interfaces differ from coordinator',node),
+    DETAIL=left(coalesce(remote::text,'no observation'),2000),
+    HINT='Install matching binary and SQL interfaces and restart this node in a controlled maintenance window before retrying.';
+  END IF;
+ END LOOP;
+END $fn$;
+REVOKE ALL ON FUNCTION partdist.replica_move_protocol_preflight(bigint,integer) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.replica_move_activation_preflight(p_group bigint,p_target integer)
+RETURNS void LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
+DECLARE logical_id oid; onboarding partdist.shardpg_onboarding_operation%ROWTYPE;
+ auth partdist.table_activation_authorization%ROWTYPE; manifest jsonb; remote jsonb;
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)
+    OR NOT citus_is_coordinator()
+    OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id')
+    OR p_group IS NULL OR p_group<=0 OR p_target IS NULL OR p_target NOT BETWEEN 1 AND 65534 THEN
+  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='replica activation preflight requires the coordinator superuser and valid group/target';
+ END IF;
+ SELECT logicalrelid INTO logical_id FROM pg_dist_shard WHERE shardid=p_group;
+ IF logical_id IS NULL THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: shard %s has no logical table',p_group),
+   HINT='Preserve the replicas and reconcile the original Citus shard identity before retrying.';
+ END IF;
+ SELECT * INTO onboarding FROM partdist.shardpg_onboarding_operation WHERE table_oid=logical_id;
+ IF NOT FOUND OR onboarding.state IS DISTINCT FROM 'active' THEN
+  RAISE EXCEPTION USING ERRCODE='55000',
+   MESSAGE=format('replica activation preflight: shard %s table lacks an active original onboarding record',p_group),
+   HINT='Legacy tables need a verified activation-history upgrade before migration. Do not switch members, alter routes, or create authorization rows manually.';
+ END IF;
+ SELECT * INTO auth FROM partdist.table_activation_authorization WHERE operation_id=onboarding.operation_id;
+ IF NOT FOUND THEN
+  RAISE EXCEPTION USING ERRCODE='55000',
+   MESSAGE=format('replica activation preflight: shard %s has no committed original table activation authorization',p_group),
+   HINT='Preserve the existing replicas and recover the original authorization; do not manufacture a replacement.';
+ END IF;
+ manifest:=partdist.table_activation_manifest(onboarding.operation_id);
+ IF auth.payload IS DISTINCT FROM manifest OR auth.control_index<=0 OR auth.control_term<=0
+    OR NOT(auth.payload->'shards' @> jsonb_build_array(jsonb_build_array(p_group,p_group+1))) THEN
+  RAISE EXCEPTION USING ERRCODE='55000',
+   MESSAGE=format('replica activation preflight: shard %s authorization differs from its current immutable table manifest',p_group),
+   HINT='Preserve the original table, authorization and replicas; reconcile their recorded identities before retrying.';
+ END IF;
+ PERFORM partdist.replica_move_protocol_preflight(p_group,p_target);
+ BEGIN
+  remote:=partdist.node_exec(p_target,format(
+   'SELECT jsonb_build_object(''authorization'',(SELECT to_jsonb(a)-''created_at'' FROM partdist.table_activation_authorization a WHERE operation_id=%L::uuid),''control'',partdist.pg_raft_membership_status(0),''release_interface'',to_regprocedure(''partdist.release_activation_fences(oid,uuid)'') IS NOT NULL,''local_check_interface'',to_regprocedure(''partdist.table_activation_local_check(oid,uuid)'') IS NOT NULL,''local_record_interface'',to_regprocedure(''partdist.table_activation_local_record(oid,uuid)'') IS NOT NULL,''physical_interface'',to_regprocedure(''partdist.replica_physical_status(bigint)'') IS NOT NULL)::text',
+   onboarding.operation_id))::jsonb;
+ EXCEPTION WHEN OTHERS THEN
+  RAISE EXCEPTION USING ERRCODE='55000',
+   MESSAGE=format('replica activation preflight: cannot read shard %s target authorization: %s',p_group,SQLERRM),
+   HINT='Check target authentication, matching extension SQL/binaries and control-log recovery before switching members.';
+ END;
+ IF remote->>'release_interface' IS DISTINCT FROM 'true'
+    OR remote->>'local_check_interface' IS DISTINCT FROM 'true'
+    OR remote->>'local_record_interface' IS DISTINCT FROM 'true'
+    OR remote->>'physical_interface' IS DISTINCT FROM 'true' THEN
+  RAISE EXCEPTION USING ERRCODE='55000',
+   MESSAGE=format('replica activation preflight: shard %s target is missing a required activation or physical verification interface',p_group),
+   DETAIL=left(coalesce(remote::text,'no observation'),2000),
+   HINT='Install matching verified SQL and binaries on the target before switching members; interface presence alone is not physical recovery proof.';
+ END IF;
+ IF remote->'authorization' IS DISTINCT FROM (to_jsonb(auth)-'created_at')
+    OR remote->'control'->>'cluster_uuid' IS DISTINCT FROM manifest->>'cluster_uuid'
+    OR coalesce((remote->'control'->>'last_applied')::bigint,-1)<auth.control_index THEN
+  RAISE EXCEPTION USING ERRCODE='55000',
+   MESSAGE=format('replica activation preflight: shard %s target has not applied the exact original table authorization',p_group),
+   DETAIL=left(coalesce(remote::text,'no observation'),2000),
+   HINT='Restore target control-log recovery and matching activation metadata; retain all replicas and retry.';
+ END IF;
+END $fn$;
+REVOKE ALL ON FUNCTION partdist.replica_move_activation_preflight(bigint,integer) FROM PUBLIC;
 
 -- Resume the real JOINT/FINAL protocol using the operation's immutable UUIDs.
 -- No SQL observation grants voting rights; C validates the independent log,
@@ -9299,6 +9594,12 @@ BEGIN
    HINT='Use the same endpoints with shardpg.prepare_replica_move first. A cleaned or retired operation requires its cleanup status endpoint.';
  END IF;
  SELECT hostname,port INTO STRICT coord FROM partdist.node_map WHERE node_id=current_setting('pg_raft.coordinator_node_id')::integer;
+ -- Validate every colocated table before making even the first membership
+ -- proposal. A later group's missing authorization must not strand earlier
+ -- groups after their source voters have been removed.
+ FOREACH g IN ARRAY op.shard_ids LOOP
+  PERFORM partdist.replica_move_activation_preflight(g,op.target_node);
+ END LOOP;
  FOREACH g IN ARRAY op.shard_ids LOOP
   SELECT * INTO STRICT intent FROM partdist.replica_move_intent WHERE operation_key=p_key AND group_id=g;
   registered:=partdist.pg_raft_registered_node_identity(op.target_node);
@@ -9687,6 +9988,12 @@ BEGIN
  PERFORM pg_advisory_xact_lock(1936748897,1);
  reply:=partdist.replica_move_completed(p_key);
  IF reply IS NOT NULL THEN step:='complete';detail:=reply;RETURN NEXT;RETURN; END IF;
+ -- A fresh observation cannot prevent another leader from changing a data
+ -- configuration before source storage is dropped. Do not retire the source
+ -- until a durable cross-group fence is implemented and recovery-verified.
+ RAISE EXCEPTION USING ERRCODE='0A000',
+  MESSAGE='replica cleanup requires a durable cross-group cleanup fence',
+  HINT='Keep source storage and the original removal request. Retry after the matching consensus fence and recovery protocol are installed and verified.';
  SELECT * INTO STRICT op FROM partdist.scale_operation WHERE operation_key=p_key;
  SELECT hostname,port INTO STRICT coord FROM partdist.node_map
   WHERE node_id=current_setting('pg_raft.coordinator_node_id')::integer;
@@ -10589,7 +10896,7 @@ BEGIN
      RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='prepared branch changes its original physical writer';
     END IF;
     transport_xid:=record_xid;
-    IF partdist.partwal_verify_and_sync_record(p_oid,(prep->>'plsn')::bigint,
+    IF partdist.pg_raft_verify_committed_parwal(p_oid,(prep->>'plsn')::bigint,
          (prep->'descriptor'->>'orig_lsn')::pg_lsn,1,1,8,transport_xid,
          decode(prep->>'record_hex','hex')) IS DISTINCT FROM (prep->>'plsn')::bigint THEN
      RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='pending branch PREPARE differs from committed physical history';
@@ -10605,7 +10912,7 @@ BEGIN
   IF NOT candidate THEN CONTINUE; END IF;
   -- This fixed function compares all header fields and payload and syncs
   -- before returning. It does not publish a peer match or change membership.
-  IF partdist.partwal_verify_and_sync_record(p_oid,r.plsn,
+  IF partdist.pg_raft_verify_committed_parwal(p_oid,r.plsn,
        (r.descriptor->>'orig_lsn')::pg_lsn,1,r.info,r.flags,
        (r.descriptor->>'gxid')::bigint,data) IS DISTINCT FROM r.plsn THEN
    RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='terminal marker ParWAL verification did not confirm its committed position';
@@ -10651,7 +10958,7 @@ BEGIN
  IF g IS NULL OR g<=0 THEN RETURN; END IF;
  upto:=partdist.pg_raft_group_committed_plsn(g);
  IF upto IS NULL OR upto<=0 THEN RETURN; END IF;
- FOR r IN SELECT * FROM partdist.pg_raft_group_committed_records(g,0,upto)
+ FOR r IN SELECT * FROM partdist.pg_raft_group_committed_prepare_candidates(g,0,upto)
            WHERE (flags=8 AND info=1) OR (flags=2 AND (info & 112)=16) ORDER BY plsn LOOP
   IF (r.descriptor->>'partition_lsn')::bigint IS DISTINCT FROM r.plsn
      OR (r.descriptor->>'info')::integer IS DISTINCT FROM r.info
@@ -10685,12 +10992,12 @@ BEGIN
     RETURN;
    END IF;
    tx:=d.dtxid;coord:=d.coord_gsid;
-   IF partdist.partwal_verify_and_sync_record(p_oid,(prep->>'plsn')::bigint,
+   IF partdist.pg_raft_verify_committed_parwal(p_oid,(prep->>'plsn')::bigint,
        (prep->'descriptor'->>'orig_lsn')::pg_lsn,1,1,8,transport,
        decode(prep->>'record_hex','hex')) IS DISTINCT FROM (prep->>'plsn')::bigint THEN
     RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='prepared branch ParWAL did not match committed history';
    END IF;
-   IF partdist.partwal_verify_and_sync_record(p_oid,r.plsn,
+   IF partdist.pg_raft_verify_committed_parwal(p_oid,r.plsn,
        (r.descriptor->>'orig_lsn')::pg_lsn,1,r.info,r.flags,transport,data) IS DISTINCT FROM r.plsn THEN
     RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='prepared marker ParWAL did not match committed history';
    END IF;
@@ -10798,7 +11105,7 @@ BEGIN
    END IF;
    found_terminal:=true;
   END IF;
-  IF partdist.partwal_verify_and_sync_record(p_oid,r.plsn,
+  IF partdist.pg_raft_verify_committed_parwal(p_oid,r.plsn,
       (r.descriptor->>'orig_lsn')::pg_lsn,1,r.info,r.flags,p_transport,data) IS DISTINCT FROM r.plsn THEN
    RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='native branch ParWAL differs from its committed descriptor';
   END IF;
@@ -10881,7 +11188,7 @@ BEGIN
    END IF;
    marker:=data;
   END IF;
-  IF partdist.partwal_verify_and_sync_record(p_oid,r.plsn,
+  IF partdist.pg_raft_verify_committed_parwal(p_oid,r.plsn,
       (r.descriptor->>'orig_lsn')::pg_lsn,1,r.info,r.flags,p_transport,data) IS DISTINCT FROM r.plsn THEN RETURN NULL; END IF;
  END LOOP;
  RETURN marker;
@@ -10982,10 +11289,10 @@ BEGIN
     OR old_decision.verdict<>projection.verdict OR old_decision.commit_ts<>projection.commit_ts
     OR old_decision.participants IS DISTINCT FROM projection.participants THEN RETURN false; END IF;
  -- Both records' complete headers/bodies must still be present and durable.
- IF partdist.partwal_verify_and_sync_record(p_oid,p_plsn,
+ IF partdist.pg_raft_verify_committed_parwal(p_oid,p_plsn,
      (cur_record.descriptor->>'orig_lsn')::pg_lsn,1,2,8,
      (cur_record.descriptor->>'gxid')::bigint,decode(cur_record.record_hex,'hex')) IS DISTINCT FROM p_plsn
-    OR partdist.partwal_verify_and_sync_record(p_oid,projection.decided_plsn,
+    OR partdist.pg_raft_verify_committed_parwal(p_oid,projection.decided_plsn,
      (old_record.descriptor->>'orig_lsn')::pg_lsn,1,2,8,
      (old_record.descriptor->>'gxid')::bigint,decode(old_record.record_hex,'hex')) IS DISTINCT FROM projection.decided_plsn THEN
   RETURN false;
@@ -11120,3 +11427,512 @@ CREATE OR REPLACE FUNCTION partdist.replay_recovery_catalog(oid)
 RETURNS jsonb AS '$libdir/pg_partdist','pg_partdist_replay_recovery_catalog'
 LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
 REVOKE ALL ON FUNCTION partdist.replay_recovery_catalog(oid) FROM PUBLIC;
+
+-- Each follower has one durable original invitation and one durable membership
+-- change request. A call which creates this row MUST return before making any
+-- remote side effect; retries always reuse it after the caller commits.
+CREATE OR REPLACE FUNCTION partdist.shard_mvcc_onboarding_register(bigint,uuid)
+RETURNS jsonb AS '$libdir/pg_partdist','partdist_shard_mvcc_onboarding_register'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.shard_mvcc_onboarding_register(bigint,uuid) FROM PUBLIC;
+
+CREATE TABLE IF NOT EXISTS partdist.shardpg_onboarding_follower (
+ operation_id uuid NOT NULL REFERENCES partdist.shardpg_onboarding_operation(operation_id),
+ shard_id bigint NOT NULL REFERENCES partdist.shardpg_onboarding_shard(shard_id),
+ source_node integer NOT NULL CHECK(source_node BETWEEN 1 AND 65534),
+ target_node integer NOT NULL CHECK(target_node BETWEEN 1 AND 65534 AND target_node<>source_node),
+ source_identity jsonb NOT NULL,
+ target_identity jsonb NOT NULL,
+ invitation uuid NOT NULL DEFAULT pg_catalog.gen_random_uuid() UNIQUE,
+ promotion uuid NOT NULL DEFAULT pg_catalog.gen_random_uuid() UNIQUE,
+ stage text NOT NULL DEFAULT 'planned' CHECK(stage IN
+  ('planned','mvcc_registered','invited','storage_prepared','baseline_committed',
+   'baseline_restored','admitted','verified','joint_committed','final_committed')),
+ last_result jsonb,
+ updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(operation_id,shard_id,target_node),
+ CHECK(invitation<>'00000000-0000-0000-0000-000000000000'::uuid),
+ CHECK(promotion<>'00000000-0000-0000-0000-000000000000'::uuid)
+);
+REVOKE ALL ON partdist.shardpg_onboarding_follower FROM PUBLIC;
+
+-- During initial admission there need not be any partition_map route yet.
+-- Probe only nodes named by the durable initial placement and its follower
+-- requests. An address or an SQL row by itself does not confer leadership.
+CREATE OR REPLACE FUNCTION partdist.shardpg_onboarding_leader(p_operation uuid,p_shard bigint)
+RETURNS integer LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
+DECLARE node integer;
+BEGIN
+ FOR node IN
+  SELECT candidate FROM (
+   SELECT placement_node AS candidate FROM partdist.shardpg_onboarding_shard
+    WHERE operation_id=p_operation AND shard_id=p_shard
+   UNION SELECT source_node FROM partdist.shardpg_onboarding_follower
+    WHERE operation_id=p_operation AND shard_id=p_shard
+   UNION SELECT target_node FROM partdist.shardpg_onboarding_follower
+    WHERE operation_id=p_operation AND shard_id=p_shard
+  ) candidates ORDER BY candidate
+ LOOP
+  IF partdist.node_group_status(node,p_shard,'state')='leader' THEN RETURN node; END IF;
+ END LOOP;
+ RETURN NULL;
+END $fn$;
+REVOKE ALL ON FUNCTION partdist.shardpg_onboarding_leader(uuid,bigint) FROM PUBLIC;
+
+-- Advance one independently committed stage. Only the original request UUIDs
+-- authorize retries; stage rows are progress hints, never consensus evidence.
+CREATE OR REPLACE FUNCTION shardpg.resume_table_onboarding(p_request text)
+RETURNS TABLE(step text,detail jsonb) LANGUAGE plpgsql VOLATILE
+SET search_path=pg_catalog,partdist AS $fn$
+DECLARE
+ op partdist.shardpg_onboarding_operation%ROWTYPE;
+ f partdist.shardpg_onboarding_follower%ROWTYPE;
+ s partdist.shardpg_onboarding_shard%ROWTYPE;
+ leader integer; target integer; status jsonb; target_status jsonb; answer jsonb;
+ allocation jsonb; route jsonb;
+ local_obs jsonb; source_obs jsonb; target_obs jsonb; source_ident jsonb; target_ident jsonb;
+ raw text; command text; next_stage text; error_code text; error_message text;
+ error_detail text; error_hint text; n integer; voters integer[];
+BEGIN
+ PERFORM partdist.dtx_assert_standalone_add();
+ IF NOT citus_is_coordinator() OR
+    current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN
+  RAISE EXCEPTION USING ERRCODE='42501',
+   MESSAGE='table onboarding must connect to the Citus coordinator as superuser';
+ END IF;
+ IF current_setting('fsync')<>'on' THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='onboarding request journal requires fsync=on';
+ END IF;
+ PERFORM set_config('synchronous_commit','on',true);
+ PERFORM pg_advisory_xact_lock(1936748897,1);
+ SELECT * INTO op FROM partdist.shardpg_onboarding_operation WHERE operation_id=p_request::uuid;
+ IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='unknown onboarding operation UUID'; END IF;
+ IF op.cluster_uuid::text IS DISTINCT FROM partdist.pg_raft_cluster_uuid() THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='onboarding operation belongs to another durable cluster';
+ END IF;
+ IF op.state='active' THEN
+  step:='table_active';detail:=partdist.shardpg_onboarding_status(op.table_oid::regclass);RETURN NEXT;RETURN;
+ END IF;
+ IF op.state='activation_authorized' THEN
+  step:='activation_pending';detail:=jsonb_build_object('operation_id',op.operation_id,
+   'hint','Retry shardpg.activate_table using this original table.');RETURN NEXT;RETURN;
+ END IF;
+ IF NOT EXISTS(SELECT 1 FROM partdist.shardpg_table_creation_receipt r
+                WHERE r.operation_id=op.operation_id AND r.table_oid=op.table_oid
+                  AND r.table_relfilenode=op.table_relfilenode AND r.cluster_uuid=op.cluster_uuid) THEN
+  RAISE EXCEPTION USING ERRCODE='55000',
+   MESSAGE='onboarding operation lacks its original committed logical-table creation receipt',
+   HINT='Keep the table and original history. Legacy tables require a separately verified upgrade or logical rebuild.';
+ END IF;
+ -- This also checks the table OID/relfilenode, shard set, fence and original
+ -- initial-placement identities before any follower work starts.
+ IF op.state<>'awaiting_membership' THEN
+  detail:=partdist.shardpg_onboarding_resume(op.operation_id);
+  step:=coalesce(detail->>'state','initial_placement_pending');RETURN NEXT;RETURN;
+ END IF;
+ -- Only acquire a row lock after the initial-placement helper's standalone
+ -- guard. A FOR UPDATE before that check would assign a top transaction XID.
+ SELECT * INTO STRICT op FROM partdist.shardpg_onboarding_operation
+  WHERE operation_id=p_request::uuid FOR UPDATE;
+ PERFORM partdist.table_activation_manifest(op.operation_id);
+ IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=op.table_oid AND contype='c'
+   AND NOT convalidated AND conname='shardpg_onboarding_write_fence'
+   AND pg_get_expr(conbin,conrelid)='false')
+    OR EXISTS(SELECT 1 FROM partdist.shardpg_onboarding_shard
+              WHERE operation_id=op.operation_id AND stage<>'placement_admitted') THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='onboarding initial admission or write fence is missing';
+ END IF;
+
+ SELECT * INTO f FROM partdist.shardpg_onboarding_follower
+  WHERE operation_id=op.operation_id AND stage<>'final_committed'
+  ORDER BY shard_id,target_node LIMIT 1 FOR UPDATE;
+ IF NOT FOUND THEN
+  -- Decide from the committed Raft membership, not address registration or
+  -- the number of journal rows. Never silently accept extra voters/learners.
+  FOR s IN SELECT * FROM partdist.shardpg_onboarding_shard
+             WHERE operation_id=op.operation_id ORDER BY shard_id LOOP
+   leader:=partdist.shardpg_onboarding_leader(op.operation_id,s.shard_id);
+   IF leader IS NULL THEN
+    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('shard %s has no reachable leader',s.shard_id),
+     HINT='Restore its committed quorum and resume the original operation.';
+   END IF;
+   status:=partdist.node_exec(leader,format('SELECT partdist.pg_raft_membership_status(%s)::text',s.shard_id))::jsonb;
+   allocation:=partdist.node_exec(s.placement_node,format(
+    'SELECT partdist.pg_raft_group_allocation_status(%s,%s,%L::uuid)::text',
+    s.shard_id,s.placement_node,s.allocation_request))::jsonb;
+   IF allocation->>'state' IS DISTINCT FROM 'committed_projected'
+      OR (allocation->>'control_index')::bigint IS DISTINCT FROM s.control_index
+      OR status->>'generation' IS DISTINCT FROM (s.shard_id+1)::text THEN
+    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='the original committed data-group allocation is unavailable or changed',
+     DETAIL=jsonb_build_object('shard',s.shard_id,'allocation',allocation,'membership',status)::text,
+     HINT='Retain the original group allocation and replicas; restore their matching committed control history.';
+   END IF;
+   SELECT to_jsonb(m) INTO route FROM partdist.partition_map m WHERE m.partition_id=s.shard_id::oid;
+   IF status->>'role' IS DISTINCT FROM 'leader'
+      OR status->>'leader_node' IS DISTINCT FROM leader::text
+      OR route->>'primary_node' IS DISTINCT FROM leader::text
+      OR route->>'primary_term' IS DISTINCT FROM status->>'current_term' THEN
+    -- Data leaders report through their committed control log after the
+    -- current-term and physical recovery barrier. Never synthesize a route
+    -- from the original Citus placement or a stale SQL progress row.
+    step:='initial_route_pending';detail:=jsonb_build_object('operation_id',op.operation_id,
+     'shard_id',s.shard_id,'allocation',allocation,'leader',leader,'membership',status,
+     'route',route,'hint','Wait for the current verified data leader to report through the control quorum, then retry the same operation.');
+    RETURN NEXT;RETURN;
+   END IF;
+   IF jsonb_typeof(status->'committed_voters') IS DISTINCT FROM 'array'
+      OR jsonb_typeof(status->'learners') IS DISTINCT FROM 'array' THEN
+    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='shard membership response is incomplete';
+   END IF;
+   n:=jsonb_array_length(status->'committed_voters');
+   voters:=ARRAY(SELECT value::integer FROM jsonb_array_elements_text(status->'committed_voters'));
+   IF status->>'role' IS DISTINCT FROM 'leader' OR status->>'phase' IS DISTINCT FROM 'stable'
+      OR status->'learners' IS DISTINCT FROM '[]'::jsonb OR n>op.requested_replicas+1
+      OR NOT(status->'committed_voters' @> to_jsonb(ARRAY[s.placement_node])) THEN
+    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='unexpected shard membership during onboarding',
+     DETAIL=jsonb_build_object('shard',s.shard_id,'membership',status)::text,
+     HINT='Keep the existing operation and replicas; reconcile the actual committed membership before retrying.';
+   END IF;
+   IF n-1<>(SELECT count(*) FROM partdist.shardpg_onboarding_follower x
+               WHERE x.operation_id=op.operation_id AND x.shard_id=s.shard_id AND x.stage='final_committed')
+      OR EXISTS(SELECT 1 FROM jsonb_array_elements_text(status->'committed_voters') v
+        WHERE v.value::integer<>s.placement_node AND NOT EXISTS(
+         SELECT 1 FROM partdist.shardpg_onboarding_follower x
+          WHERE x.operation_id=op.operation_id AND x.shard_id=s.shard_id
+            AND x.target_node=v.value::integer AND x.stage='final_committed')) THEN
+    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='committed voters do not match the original onboarding requests',
+     DETAIL=jsonb_build_object('shard',s.shard_id,'membership',status)::text,
+     HINT='Preserve all copies and reconcile their original membership request history.';
+   END IF;
+   IF n<op.requested_replicas+1 THEN
+    SELECT m.node_id INTO target FROM partdist.node_map m
+     JOIN pg_dist_node d ON d.nodename=m.hostname AND d.nodeport=m.port
+      AND d.isactive AND d.hasmetadata AND d.metadatasynced AND d.noderole='primary'
+     WHERE m.status='active' AND m.node_id<>current_setting('pg_raft.coordinator_node_id')::integer
+       AND NOT(m.node_id=ANY(voters))
+       AND NOT EXISTS(SELECT 1 FROM partdist.shardpg_onboarding_follower x
+         WHERE x.operation_id=op.operation_id AND x.shard_id=s.shard_id AND x.target_node=m.node_id)
+     ORDER BY m.node_id LIMIT 1;
+    IF target IS NULL THEN
+     RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('no eligible target worker for shard %s',s.shard_id),
+      HINT='Register and synchronize enough distinct workers, then retry this same onboarding operation.';
+    END IF;
+    source_ident:=partdist.pg_raft_registered_node_identity(leader);
+    target_ident:=partdist.pg_raft_registered_node_identity(target);
+    local_obs:=partdist.node_admission_observation();
+    PERFORM partdist.node_admission_check_observation(local_obs,local_obs,'coordinator');
+    source_obs:=partdist.node_exec(leader,'SELECT partdist.node_admission_observation()::text')::jsonb;
+    PERFORM partdist.node_admission_check_observation(local_obs,source_obs,'onboarding source');
+    target_obs:=partdist.node_exec(target,'SELECT partdist.node_admission_observation()::text')::jsonb;
+    PERFORM partdist.node_admission_check_observation(local_obs,target_obs,'onboarding target');
+    IF source_ident->>'state' IS DISTINCT FROM 'active'
+       OR source_obs->'identity'->>'node_id' IS DISTINCT FROM leader::text
+       OR source_obs->'identity'->>'incarnation' IS DISTINCT FROM source_ident->>'incarnation'
+       OR source_obs->'identity'->>'system_identifier' IS DISTINCT FROM source_ident->>'system_identifier'
+       OR source_obs->'nodes' IS DISTINCT FROM local_obs->'nodes'
+       OR source_obs->'shards' IS DISTINCT FROM local_obs->'shards'
+       OR target_ident->>'state' IS DISTINCT FROM 'active'
+       OR target_obs->'identity'->>'node_id' IS DISTINCT FROM target::text
+       OR target_obs->'identity'->>'incarnation' IS DISTINCT FROM target_ident->>'incarnation'
+       OR target_obs->'identity'->>'system_identifier' IS DISTINCT FROM target_ident->>'system_identifier'
+       OR target_obs->'nodes' IS DISTINCT FROM local_obs->'nodes'
+       OR target_obs->'shards' IS DISTINCT FROM local_obs->'shards'
+       OR ((target_obs->>'groups')::integer+
+         CASE WHEN target_obs->'group_ids' @> jsonb_build_array(s.shard_id) THEN 0 ELSE 1 END)
+          > (target_obs->>'max_groups')::integer THEN
+     RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='onboarding target identity, metadata or capacity is not ready',
+      DETAIL=jsonb_build_object('shard',s.shard_id,'target',target)::text,
+      HINT='Repair the reported node identity, metadata synchronization or group capacity without replacing existing data.';
+    END IF;
+    INSERT INTO partdist.shardpg_onboarding_follower
+      (operation_id,shard_id,source_node,target_node,source_identity,target_identity)
+     VALUES(op.operation_id,s.shard_id,leader,target,source_ident,target_ident)
+     RETURNING * INTO f;
+    step:='follower_request_recorded';detail:=jsonb_build_object('operation_id',op.operation_id,
+     'shard_id',s.shard_id,'source_node',leader,'target_node',target,
+     'invitation',f.invitation,'promotion',f.promotion,
+     'hint','Commit this standalone statement, then retry the same operation UUID.');
+    RETURN NEXT;RETURN;
+   END IF;
+  END LOOP;
+  step:='membership_ready';detail:=jsonb_build_object('operation_id',op.operation_id,
+   'hint','Run shardpg.activate_table for the original table; activation rechecks routing, membership and every physical replica.');
+  RETURN NEXT;RETURN;
+ END IF;
+
+ -- Reject identity changes even if an address is reused. The original source
+ -- stays the baseline origin; a newer leader may drive verification/FINAL only.
+ IF (partdist.pg_raft_registered_node_identity(f.source_node)-'ledger_commit_index')
+       IS DISTINCT FROM (f.source_identity-'ledger_commit_index')
+    OR (partdist.pg_raft_registered_node_identity(f.target_node)-'ledger_commit_index')
+       IS DISTINCT FROM (f.target_identity-'ledger_commit_index') THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='onboarding source or target registered identity changed',
+   DETAIL=jsonb_build_object('shard',f.shard_id,'source',f.source_node,'target',f.target_node)::text,
+   HINT='Keep both copies and the original invitation; reconcile the node incarnation before retrying.';
+ END IF;
+ leader:=partdist.shardpg_onboarding_leader(op.operation_id,f.shard_id);
+ IF leader IS NULL THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='onboarding data group has no reachable leader'; END IF;
+ IF f.stage IN ('planned','mvcc_registered','invited','storage_prepared','baseline_committed','baseline_restored')
+    AND leader<>f.source_node THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='original baseline source is no longer leader',
+   HINT='Preserve the invitation and staged copy; restore the original source leadership before admission.';
+ END IF;
+ IF f.stage IN ('admitted','verified','joint_committed') THEN
+  answer:=partdist.node_exec(f.target_node,format(
+   'SELECT partdist.pg_raft_group_learner_admission_status(%s,%s,%L::uuid)::text',
+   f.shard_id,f.source_node,f.invitation))::jsonb;
+  IF answer->>'state' IS DISTINCT FROM 'admission_recorded' THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='original learner admission receipt is unavailable';
+  END IF;
+ END IF;
+
+ IF f.stage='planned' THEN
+  SELECT * INTO STRICT s FROM partdist.shardpg_onboarding_shard
+   WHERE operation_id=f.operation_id AND shard_id=f.shard_id;
+  BEGIN
+   raw:=partdist.node_exec(f.source_node,format(
+    'SELECT partdist.pg_raft_mvcc_install_initial_receipt(%s,%L::uuid)::text',
+    f.shard_id,s.allocation_request));
+   answer:=raw::jsonb;
+  EXCEPTION WHEN OTHERS THEN
+   GET STACKED DIAGNOSTICS error_code=RETURNED_SQLSTATE,error_message=MESSAGE_TEXT,
+    error_detail=PG_EXCEPTION_DETAIL,error_hint=PG_EXCEPTION_HINT;
+   answer:=NULL;
+  END;
+  IF answer->>'state' IS DISTINCT FROM 'registration_durable'
+     OR answer->>'group_id' IS DISTINCT FROM f.shard_id::text THEN
+   step:='mvcc_registration_pending';detail:=jsonb_build_object('operation_id',op.operation_id,
+    'shard_id',f.shard_id,'source_node',f.source_node,'target_node',f.target_node,
+    'allocation_request',s.allocation_request,'invitation',f.invitation,
+    'observation',answer,'sqlstate',error_code,'message',error_message,
+    'detail',error_detail,'hint',error_hint,'retry_same_operation',true,'source_cleanup_allowed',false);
+   RETURN NEXT;RETURN;
+  END IF;
+  UPDATE partdist.shardpg_onboarding_follower SET stage='mvcc_registered',
+   last_result=answer,updated_at=clock_timestamp()
+   WHERE operation_id=f.operation_id AND shard_id=f.shard_id AND target_node=f.target_node;
+  step:='mvcc_registered';detail:=jsonb_build_object('operation_id',op.operation_id,
+   'shard_id',f.shard_id,'source_node',f.source_node,'target_node',f.target_node,
+   'allocation_request',s.allocation_request,'invitation',f.invitation,'result',answer,
+   'retry_same_operation',true,'source_cleanup_allowed',false);
+  RETURN NEXT;RETURN;
+ END IF;
+ CASE f.stage
+ WHEN 'mvcc_registered' THEN
+  target:=f.source_node;
+  command:=format('SELECT to_jsonb(partdist.pg_raft_group_add_learner(%s,%s,%L::uuid))::text',
+   f.shard_id,f.target_node,f.invitation);
+  next_stage:='invited';
+ WHEN 'invited' THEN
+  target:=f.target_node;
+  command:=format('SELECT partdist.prepare_learner_storage(%s,%s,%L::uuid)::text',
+   f.shard_id,f.source_node,f.invitation);
+  next_stage:='storage_prepared';
+ WHEN 'storage_prepared' THEN
+  target:=f.source_node;
+  command:=format('SELECT partdist.pg_raft_group_prepare_learner_baseline(%s,%s,%L::uuid)::text',
+   f.shard_id,f.target_node,f.invitation);
+  next_stage:='baseline_committed';
+ WHEN 'baseline_committed' THEN
+  target:=f.target_node;
+  command:=format('SELECT partdist.restore_learner_baseline(%s,%s,%L::uuid,120000)::text',
+   f.shard_id,f.source_node,f.invitation);
+  next_stage:='baseline_restored';
+ WHEN 'baseline_restored' THEN
+  target:=f.target_node;
+  command:=format('SELECT partdist.pg_raft_group_admit_learner(%s,%s,%L::uuid)::text',
+   f.shard_id,f.source_node,f.invitation);
+  next_stage:='admitted';
+ WHEN 'admitted' THEN
+  target:=leader;
+  command:=format('SELECT partdist.pg_raft_group_verify_learner(%s,%s)::text',f.shard_id,f.target_node);
+  next_stage:='verified';
+ WHEN 'verified' THEN
+  target:=leader;
+  command:=format('SELECT partdist.pg_raft_group_promote_learner(%s,%s,%L::uuid)::text',
+   f.shard_id,f.target_node,f.promotion);
+  next_stage:='joint_committed';
+ WHEN 'joint_committed' THEN
+  target:=leader;
+  command:=format('SELECT partdist.pg_raft_group_finalize(%s,%L::uuid)::text',f.shard_id,f.promotion);
+  next_stage:='final_committed';
+ ELSE RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='invalid follower onboarding stage';
+ END CASE;
+ BEGIN
+  raw:=partdist.node_exec(target,command);
+ EXCEPTION WHEN OTHERS THEN
+  GET STACKED DIAGNOSTICS error_code=RETURNED_SQLSTATE,error_message=MESSAGE_TEXT,
+   error_detail=PG_EXCEPTION_DETAIL,error_hint=PG_EXCEPTION_HINT;
+ END;
+ -- A lost membership reply is resolved by observing the exact original
+ -- request. A positive SQL return alone is not a committed configuration.
+ IF f.stage IN ('verified','joint_committed') THEN
+  BEGIN
+   answer:=partdist.node_exec(leader,format(
+    'SELECT partdist.pg_raft_group_membership_request_status(%s,%L::uuid)::text',
+    f.shard_id,f.promotion))::jsonb;
+  EXCEPTION WHEN OTHERS THEN
+   GET STACKED DIAGNOSTICS error_code=RETURNED_SQLSTATE,error_message=MESSAGE_TEXT,
+    error_detail=PG_EXCEPTION_DETAIL,error_hint=PG_EXCEPTION_HINT;
+  END;
+  IF answer->>'target_node' IS DISTINCT FROM f.target_node::text OR answer->>'origin_event' IS DISTINCT FROM '2'
+     OR (f.stage='verified' AND coalesce(answer->>'state','') NOT IN ('joint_committed','final_committed'))
+     OR (f.stage='joint_committed' AND answer->>'state' IS DISTINCT FROM 'final_committed') THEN
+   answer:=NULL;
+  END IF;
+ ELSIF f.stage='mvcc_registered' THEN
+  IF raw ~ '^[1-9][0-9]*$' THEN answer:=jsonb_build_object('invitation_index',raw::bigint); END IF;
+ ELSE
+  BEGIN answer:=raw::jsonb; EXCEPTION WHEN OTHERS THEN answer:=NULL; END;
+  IF (f.stage='invited' AND coalesce(answer->>'state','') NOT IN ('empty_schema_prepared','previously_admitted_storage'))
+     OR (f.stage='storage_prepared' AND answer->>'state' IS DISTINCT FROM 'baseline_committed')
+     OR (f.stage='baseline_committed' AND answer->>'state' IS DISTINCT FROM 'baseline_restored_nonvoting')
+     OR (f.stage='baseline_restored' AND answer->>'state' IS DISTINCT FROM 'learner_admitted')
+     OR (f.stage='admitted' AND answer->>'state' IS DISTINCT FROM 'learner_verified') THEN answer:=NULL; END IF;
+ END IF;
+ IF answer IS NULL THEN
+  step:='pending';detail:=jsonb_build_object('operation_id',op.operation_id,'shard_id',f.shard_id,
+   'source_node',f.source_node,'target_node',f.target_node,'stage',f.stage,
+   'invitation',f.invitation,'promotion',f.promotion,'remote_reply',raw,
+   'sqlstate',error_code,'message',error_message,'detail',error_detail,'hint',error_hint,
+   'retry_same_operation',true,'source_cleanup_allowed',false);
+  RETURN NEXT;RETURN;
+ END IF;
+ IF next_stage='final_committed' THEN
+  status:=partdist.node_exec(leader,format('SELECT partdist.pg_raft_membership_status(%s)::text',f.shard_id))::jsonb;
+  target_status:=partdist.node_exec(f.target_node,format('SELECT partdist.pg_raft_membership_status(%s)::text',f.shard_id))::jsonb;
+  IF status->>'role' IS DISTINCT FROM 'leader' OR status->>'phase' IS DISTINCT FROM 'stable'
+     OR target_status->>'phase' IS DISTINCT FROM 'stable'
+     OR status->'committed_voters' IS DISTINCT FROM target_status->'committed_voters'
+     OR NOT(status->'committed_voters' @> to_jsonb(ARRAY[f.target_node]))
+     OR target_status->>'local_voter' IS DISTINCT FROM 'true' THEN
+   step:='final_configuration_pending';detail:=jsonb_build_object('operation_id',op.operation_id,
+    'shard_id',f.shard_id,'leader_status',status,'target_status',target_status,'request',answer,
+    'hint','The final record may already be committed. Retry this same operation after the target catches up.');
+   RETURN NEXT;RETURN;
+  END IF;
+  -- This independent RPC verifies the leader's committed/applied prefix and
+  -- every current voter's physical replay position, not only membership.
+  BEGIN
+   target_status:=partdist.node_exec(leader,format(
+    'SELECT partdist.pg_raft_group_verify_replicas(%s)::text',f.shard_id))::jsonb;
+  EXCEPTION WHEN OTHERS THEN
+   GET STACKED DIAGNOSTICS error_code=RETURNED_SQLSTATE,error_message=MESSAGE_TEXT,
+    error_detail=PG_EXCEPTION_DETAIL,error_hint=PG_EXCEPTION_HINT;
+   target_status:=NULL;
+  END;
+  IF target_status->>'state' IS DISTINCT FROM 'voting_replicas_verified'
+     OR target_status->'committed_voters' IS DISTINCT FROM status->'committed_voters' THEN
+   step:='replica_recovery_pending';detail:=jsonb_build_object('operation_id',op.operation_id,
+    'shard_id',f.shard_id,'request',answer,'proof',target_status,'sqlstate',error_code,
+    'message',error_message,'detail',error_detail,'hint',error_hint,
+    'retry_same_operation',true,'source_cleanup_allowed',false);
+   RETURN NEXT;RETURN;
+  END IF;
+  answer:=answer||jsonb_build_object('replica_proof',target_status);
+ END IF;
+ UPDATE partdist.shardpg_onboarding_follower SET stage=next_stage,last_result=answer,updated_at=clock_timestamp()
+  WHERE operation_id=f.operation_id AND shard_id=f.shard_id AND target_node=f.target_node;
+ step:=next_stage;detail:=jsonb_build_object('operation_id',op.operation_id,'shard_id',f.shard_id,
+  'source_node',f.source_node,'target_node',f.target_node,'invitation',f.invitation,
+  'promotion',f.promotion,'result',answer,'retry_same_operation',true,'source_cleanup_allowed',false);
+ RETURN NEXT;
+END $fn$;
+REVOKE ALL ON FUNCTION shardpg.resume_table_onboarding(text) FROM PUBLIC;
+
+-- Internal worker protocol endpoints. The C implementation refuses operation
+-- until a compatible, authenticated and durable admission provider is loaded.
+CREATE OR REPLACE FUNCTION partdist.worker_create_begin(uuid) RETURNS void
+AS '$libdir/pg_partdist', 'partdist_worker_create_begin' LANGUAGE C STRICT VOLATILE;
+CREATE OR REPLACE FUNCTION partdist.worker_create_finish(uuid) RETURNS void
+AS '$libdir/pg_partdist', 'partdist_worker_create_finish' LANGUAGE C STRICT VOLATILE;
+REVOKE ALL ON FUNCTION partdist.worker_create_begin(uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION partdist.worker_create_finish(uuid) FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.worker_create_capabilities() RETURNS jsonb
+AS '$libdir/pg_partdist', 'partdist_worker_create_capabilities' LANGUAGE C VOLATILE;
+REVOKE ALL ON FUNCTION partdist.worker_create_capabilities() FROM PUBLIC;
+
+-- PG-transactional half of an authenticated, committed DB_BIND. The control
+-- provider is mandatory; old filesets cannot synthesize this identity.
+CREATE TABLE IF NOT EXISTS partdist.managed_database_identity (
+ singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+ database_uuid uuid NOT NULL, cluster_uuid uuid NOT NULL,
+ database_oid oid NOT NULL, database_name name NOT NULL,
+ node_id integer NOT NULL CHECK (node_id BETWEEN 1 AND 65534),
+ system_identifier numeric(20,0) NOT NULL CHECK (system_identifier > 0),
+ node_incarnation uuid NOT NULL, bind_request uuid NOT NULL,
+ control_index bigint NOT NULL CHECK (control_index > 0),
+ control_term bigint NOT NULL CHECK (control_term > 0)
+);
+REVOKE ALL ON TABLE partdist.managed_database_identity FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.verified_managed_database_binding(uuid)
+RETURNS jsonb AS '$libdir/pg_partdist','partdist_verified_managed_database_binding'
+LANGUAGE C STRICT VOLATILE;
+REVOKE ALL ON FUNCTION partdist.verified_managed_database_binding(uuid) FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.install_managed_database_binding(request uuid)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $dbbind$
+DECLARE proof jsonb;
+BEGIN
+ proof := partdist.verified_managed_database_binding(request);
+ INSERT INTO partdist.managed_database_identity(singleton,database_uuid,cluster_uuid,
+   database_oid,database_name,node_id,system_identifier,node_incarnation,
+   bind_request,control_index,control_term)
+ VALUES (true,(proof->>'database')::uuid,(proof->>'cluster')::uuid,
+   (proof->>'database_oid')::oid,current_database(),(proof->>'node_id')::integer,
+   (proof->>'system_identifier')::numeric,(proof->>'node_incarnation')::uuid,
+   request,(proof->>'control_index')::bigint,(proof->>'control_term')::bigint)
+ ON CONFLICT (singleton) DO NOTHING;
+ IF NOT EXISTS (SELECT 1 FROM partdist.managed_database_identity i WHERE i.singleton
+   AND i.database_uuid=(proof->>'database')::uuid AND i.cluster_uuid=(proof->>'cluster')::uuid
+   AND i.database_oid=(proof->>'database_oid')::oid AND i.database_name=current_database()
+   AND i.node_id=(proof->>'node_id')::integer AND i.system_identifier=(proof->>'system_identifier')::numeric
+   AND i.node_incarnation=(proof->>'node_incarnation')::uuid AND i.bind_request=request
+   AND i.control_index=(proof->>'control_index')::bigint AND i.control_term=(proof->>'control_term')::bigint) THEN
+  RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='managed database identity conflicts with existing history',
+   HINT='Preserve this database and its original binding; use the verified recovery or retirement process.';
+ END IF;
+ RETURN proof;
+END $dbbind$;
+REVOKE ALL ON FUNCTION partdist.install_managed_database_binding(uuid) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.dtx_driver_wire_decode(bytea)
+RETURNS jsonb LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE
+AS 'MODULE_PATHNAME', 'pg_partdist_dtx_driver_wire_decode';
+CREATE OR REPLACE FUNCTION partdist.partwal_append_dtx_driver(oid, bytea)
+RETURNS bigint LANGUAGE C VOLATILE STRICT PARALLEL UNSAFE
+AS 'MODULE_PATHNAME', 'pg_partdist_partwal_append_dtx_driver';
+REVOKE ALL ON FUNCTION partdist.partwal_append_dtx_driver(oid, bytea) FROM PUBLIC;
+
+-- This row is inserted only inside the worker's original physical CREATE
+-- transaction. It proves neither current authorization nor complete history.
+CREATE TABLE IF NOT EXISTS partdist.shardpg_worker_creation_receipt (
+    operation uuid PRIMARY KEY,
+    cluster uuid NOT NULL,
+    database_uuid uuid NOT NULL,
+    allocation uuid NOT NULL,
+    source_incarnation uuid NOT NULL,
+    target_incarnation uuid NOT NULL,
+    shard_id bigint NOT NULL,
+    data_group bigint NOT NULL,
+    group_generation bigint NOT NULL,
+    local_incarnation bigint NOT NULL,
+    source_system_identifier bigint NOT NULL,
+    target_system_identifier bigint NOT NULL,
+    control_index bigint NOT NULL,
+    control_term bigint NOT NULL,
+    -- high 32 bits: source node; low 32 bits: target node
+    node_pair bigint NOT NULL,
+    database_oid oid NOT NULL,
+    relation_oid oid NOT NULL,
+    tablespace_oid oid NOT NULL,
+    locator_database_oid oid NOT NULL,
+    relfilenumber oid NOT NULL,
+    control_digest bytea NOT NULL CHECK (octet_length(control_digest) = 32),
+    source_principal text NOT NULL,
+    source_session_role text NOT NULL,
+    creation_xid xid NOT NULL,
+    source_auth_method integer NOT NULL CHECK (source_auth_method IN (1,2)),
+    schema_name text NOT NULL,
+    relation_name text NOT NULL
+);
+REVOKE ALL ON partdist.shardpg_worker_creation_receipt FROM PUBLIC;

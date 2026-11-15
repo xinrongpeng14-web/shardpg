@@ -1,0 +1,18 @@
+{
+  "scope": "Preserve batched internal-client observations; changed or unknown sessions do not authorize node shutdown.",
+  "directories": [
+    "observe-internal-connections-r447",
+    "observe-internal-connections-r446"
+  ],
+  "redacted": [],
+  "files": {
+    "observe-internal-connections-r446/result.json": {
+      "bytes": 3555,
+      "sha256": "07fbed799bca7cca68a73ee07eb8aa914e5e20fac98d748aba3ae5d2a98fe539"
+    },
+    "observe-internal-connections-r447/result.json": {
+      "bytes": 5543,
+      "sha256": "fd547babee1b6635cd6650c5cbcdc9b1293fbc85621f8b50ec4a88457516249a"
+    }
+  }
+}

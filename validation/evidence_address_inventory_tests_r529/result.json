@@ -1,0 +1,23 @@
+{
+  "scope": "Run CLI component tests in the marked disposable fixture, retaining logs.\n\nThe suite mocks initdb and pg_ctl; it does not launch PostgreSQL or invoke\nadmission. It is not a substitute for the separately recorded live check.\n",
+  "started": 1794246400.323474,
+  "completed": true,
+  "sha256": {
+    "shardpgctl.py": "6fe1f9b615e81147933c26f64f6738ecb3124e74d3bce3cac43da7b5284d06e4",
+    "tests/test_shardpgctl.py": "9150da072f374bc8c1ce5c30a40a3c7a6288e0fd67e9e80c6c86b2c08d21f323",
+    "tests/fixtures/address_inventory_r528.json": "e380f34b109cc826a3a8ed5abfaa70f899ff5c68ae1b2ae366f5abfaa5c3b6f0"
+  },
+  "command": [
+    "python3",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "/source/pg-partdist-src/tools/shardpgctl/tests",
+    "-p",
+    "test_shardpgctl.py"
+  ],
+  "returncode": 0,
+  "passed": true,
+  "finished": 1794246429.3576024
+}

@@ -1,0 +1,44 @@
+{
+  "scope": "Preserve node63 compilation rollback, five-node SQL update, failed precheck and quorum observations.",
+  "directories": [
+    "repeat-admit-node64-r487",
+    "compile-admission-r485",
+    "install-admission-r486",
+    "observe-quorum-r488"
+  ],
+  "redacted": [],
+  "files": {
+    "compile-admission-r485/function.sql": {
+      "bytes": 12890,
+      "sha256": "46e79ba166825f34fb4a91e896abe7fc61b760b24003759f86e9c6836a00d1ad"
+    },
+    "compile-admission-r485/result.json": {
+      "bytes": 467,
+      "sha256": "a57df104a6d98a053d62cc0b84be4821f59b2b953ab0c4b190a48a7383d7ec10"
+    },
+    "install-admission-r486/new-function.sql": {
+      "bytes": 12890,
+      "sha256": "46e79ba166825f34fb4a91e896abe7fc61b760b24003759f86e9c6836a00d1ad"
+    },
+    "install-admission-r486/previous-function.sql": {
+      "bytes": 10608,
+      "sha256": "dcd84d732561ed1f9e7637294d00951d1c6f18f2448a45b71f74da4d03f96cf8"
+    },
+    "install-admission-r486/result.json": {
+      "bytes": 7211,
+      "sha256": "ea4a203ec95576ee2b917e77b458a8708ce2ef00a41bdc538f66661a92f1e0fc"
+    },
+    "observe-quorum-r488/result.json": {
+      "bytes": 1339,
+      "sha256": "64dde722668e9ab3de8f64b65a0252bb0f9d3ba656d4b535ec1146857a9b9b1a"
+    },
+    "repeat-admit-node64-r487/repeat.log": {
+      "bytes": 654,
+      "sha256": "33125b337c34391dab6eed251a262ef22a55010c82617d18e0a234e42c7b9d34"
+    },
+    "repeat-admit-node64-r487/result.json": {
+      "bytes": 11594,
+      "sha256": "e0516ba1ddd7b3b0d56fcca3fa7d1c3cda537301057cd96aceb12b7d2d3781c8"
+    }
+  }
+}

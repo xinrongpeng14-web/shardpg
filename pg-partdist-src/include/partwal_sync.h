@@ -25,6 +25,7 @@
 #define PARTWAL_SYNC_H
 
 #include "postgres.h"
+#include "shard_worker_create.h"
 #include "access/rmgr.h"
 #include "access/xlogdefs.h"
 #include "access/xloginsert.h"
@@ -154,9 +155,21 @@ extern void PartWALInjectCaptureLossForTest(void);
 /* ------------------------------------------------------------------ */
 
 extern void  PartWALSyncRegister(Oid partition_id, const RelFileLocator *locator);
+/* Atomically add a complete caller-validated set; never removes old entries. */
+extern void  PartWALSyncRegisterBatch(Oid partition_id,
+                                      const RelFileLocator *locators,
+                                      size_t count);
 
 /* Full physical identity probe; file numbers alone are not cluster-unique. */
 extern bool  PartWALSyncIsRegistered(const RelFileLocator *locator);
+/* Atomic in-memory ownership observation, not a durable capture receipt. */
+extern bool  PartWALSyncLocatorsBelongTo(Oid partition_id,
+                                        const RelFileLocator *locators,
+                                        size_t count);
+extern bool PartWALSyncReserveFresh(Oid partition_id, const RelFileLocator *locator,
+                                   const ShardWorkerCreateOwner *owner);
+extern void PartWALSyncFinishFresh(Oid partition_id, const ShardWorkerCreateOwner *owner,
+                                   bool committed);
 
 /*
  * 枚举本节点当前捕获的全部分区 OID（去重）。DDL 之后的 fileset diff 用；

@@ -1,0 +1,404 @@
+{
+  "scope": "Decompose function-definition, ACL and extension-dependency differences.\nThis observes only pg catalogs; no node or metadata modification is issued.\n",
+  "started": 1794237958.5228772,
+  "nodes": {
+    "1": {
+      "partdist.partwal_verify_and_sync_record(oid,bigint,pg_lsn,integer,integer,integer,bigint,bytea)": {
+        "definition_sha256": "e4f6d4c48d5c3571151efe6af4f13868d16444158b3a9d3ebd09648a6672fb11",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": null,
+        "returns": "bigint",
+        "extension": []
+      },
+      "partdist.append_readonly_terminal(oid,bigint,bytea,bigint,boolean)": {
+        "definition_sha256": "6e040c4293e4665c1f76e237b1bef6806d134dacc20de197ffe5df1c2ce8fae5",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": null,
+        "returns": "void",
+        "extension": []
+      },
+      "partdist.dtx_refresh_required(bigint)": {
+        "definition_sha256": "c40376631bff69be5a65e38e2ecdf0d13aca8797a276bf33dda48c3095a9114a",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": null,
+        "returns": "boolean",
+        "extension": []
+      },
+      "partdist.prepared_branch_decision(oid,bigint,bigint)": {
+        "definition_sha256": "a646184e0b1d9f3de2817b76f54b1b0931b4587ff0ea96580c0779cd95a0a14a",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": [
+          "search_path=pg_catalog, partdist"
+        ],
+        "returns": "TABLE(dtxid bigint, coord_gsid bigint, transport_gxid bigint, verdict integer, commit_ts bigint)",
+        "extension": []
+      },
+      "shardpg.add_node(text,integer)": {
+        "definition_sha256": "7031f2302a373a33dd875b68a283b65985af390bab68c718b0389c89e5a04893",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": [
+          "search_path=pg_catalog, partdist"
+        ],
+        "returns": "TABLE(step text, detail text, secs integer)",
+        "extension": [
+          "pg_partdist"
+        ]
+      }
+    },
+    "2": {
+      "partdist.partwal_verify_and_sync_record(oid,bigint,pg_lsn,integer,integer,integer,bigint,bytea)": {
+        "definition_sha256": "e4f6d4c48d5c3571151efe6af4f13868d16444158b3a9d3ebd09648a6672fb11",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": null,
+        "returns": "bigint",
+        "extension": []
+      },
+      "partdist.append_readonly_terminal(oid,bigint,bytea,bigint,boolean)": {
+        "definition_sha256": "6e040c4293e4665c1f76e237b1bef6806d134dacc20de197ffe5df1c2ce8fae5",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": null,
+        "returns": "void",
+        "extension": []
+      },
+      "partdist.dtx_refresh_required(bigint)": {
+        "definition_sha256": "c40376631bff69be5a65e38e2ecdf0d13aca8797a276bf33dda48c3095a9114a",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": null,
+        "returns": "boolean",
+        "extension": []
+      },
+      "partdist.prepared_branch_decision(oid,bigint,bigint)": {
+        "definition_sha256": "a646184e0b1d9f3de2817b76f54b1b0931b4587ff0ea96580c0779cd95a0a14a",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": [
+          "search_path=pg_catalog, partdist"
+        ],
+        "returns": "TABLE(dtxid bigint, coord_gsid bigint, transport_gxid bigint, verdict integer, commit_ts bigint)",
+        "extension": []
+      },
+      "shardpg.add_node(text,integer)": {
+        "definition_sha256": "7031f2302a373a33dd875b68a283b65985af390bab68c718b0389c89e5a04893",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": [
+          "search_path=pg_catalog, partdist"
+        ],
+        "returns": "TABLE(step text, detail text, secs integer)",
+        "extension": [
+          "pg_partdist"
+        ]
+      }
+    },
+    "3": {
+      "partdist.partwal_verify_and_sync_record(oid,bigint,pg_lsn,integer,integer,integer,bigint,bytea)": {
+        "definition_sha256": "e4f6d4c48d5c3571151efe6af4f13868d16444158b3a9d3ebd09648a6672fb11",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": null,
+        "returns": "bigint",
+        "extension": []
+      },
+      "partdist.append_readonly_terminal(oid,bigint,bytea,bigint,boolean)": {
+        "definition_sha256": "6e040c4293e4665c1f76e237b1bef6806d134dacc20de197ffe5df1c2ce8fae5",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": null,
+        "returns": "void",
+        "extension": []
+      },
+      "partdist.dtx_refresh_required(bigint)": {
+        "definition_sha256": "c40376631bff69be5a65e38e2ecdf0d13aca8797a276bf33dda48c3095a9114a",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": null,
+        "returns": "boolean",
+        "extension": []
+      },
+      "partdist.prepared_branch_decision(oid,bigint,bigint)": {
+        "definition_sha256": "a646184e0b1d9f3de2817b76f54b1b0931b4587ff0ea96580c0779cd95a0a14a",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": [
+          "search_path=pg_catalog, partdist"
+        ],
+        "returns": "TABLE(dtxid bigint, coord_gsid bigint, transport_gxid bigint, verdict integer, commit_ts bigint)",
+        "extension": []
+      },
+      "shardpg.add_node(text,integer)": {
+        "definition_sha256": "7031f2302a373a33dd875b68a283b65985af390bab68c718b0389c89e5a04893",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": [
+          "search_path=pg_catalog, partdist"
+        ],
+        "returns": "TABLE(step text, detail text, secs integer)",
+        "extension": [
+          "pg_partdist"
+        ]
+      }
+    },
+    "47": {
+      "partdist.partwal_verify_and_sync_record(oid,bigint,pg_lsn,integer,integer,integer,bigint,bytea)": {
+        "definition_sha256": "e4f6d4c48d5c3571151efe6af4f13868d16444158b3a9d3ebd09648a6672fb11",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": null,
+        "returns": "bigint",
+        "extension": [
+          "pg_partdist"
+        ]
+      },
+      "partdist.append_readonly_terminal(oid,bigint,bytea,bigint,boolean)": {
+        "definition_sha256": "6e040c4293e4665c1f76e237b1bef6806d134dacc20de197ffe5df1c2ce8fae5",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": null,
+        "returns": "void",
+        "extension": []
+      },
+      "partdist.dtx_refresh_required(bigint)": {
+        "definition_sha256": "c40376631bff69be5a65e38e2ecdf0d13aca8797a276bf33dda48c3095a9114a",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": null,
+        "returns": "boolean",
+        "extension": []
+      },
+      "partdist.prepared_branch_decision(oid,bigint,bigint)": {
+        "definition_sha256": "a646184e0b1d9f3de2817b76f54b1b0931b4587ff0ea96580c0779cd95a0a14a",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": [
+          "search_path=pg_catalog, partdist"
+        ],
+        "returns": "TABLE(dtxid bigint, coord_gsid bigint, transport_gxid bigint, verdict integer, commit_ts bigint)",
+        "extension": []
+      },
+      "shardpg.add_node(text,integer)": {
+        "definition_sha256": "7031f2302a373a33dd875b68a283b65985af390bab68c718b0389c89e5a04893",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": [
+          "search_path=pg_catalog, partdist"
+        ],
+        "returns": "TABLE(step text, detail text, secs integer)",
+        "extension": [
+          "pg_partdist"
+        ]
+      }
+    },
+    "64": {
+      "partdist.partwal_verify_and_sync_record(oid,bigint,pg_lsn,integer,integer,integer,bigint,bytea)": {
+        "definition_sha256": "e4f6d4c48d5c3571151efe6af4f13868d16444158b3a9d3ebd09648a6672fb11",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": null,
+        "returns": "bigint",
+        "extension": [
+          "pg_partdist"
+        ]
+      },
+      "partdist.append_readonly_terminal(oid,bigint,bytea,bigint,boolean)": {
+        "definition_sha256": "6e040c4293e4665c1f76e237b1bef6806d134dacc20de197ffe5df1c2ce8fae5",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": null,
+        "returns": "void",
+        "extension": [
+          "pg_partdist"
+        ]
+      },
+      "partdist.dtx_refresh_required(bigint)": {
+        "definition_sha256": "c40376631bff69be5a65e38e2ecdf0d13aca8797a276bf33dda48c3095a9114a",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": null,
+        "returns": "boolean",
+        "extension": [
+          "pg_raft"
+        ]
+      },
+      "partdist.prepared_branch_decision(oid,bigint,bigint)": {
+        "definition_sha256": "a646184e0b1d9f3de2817b76f54b1b0931b4587ff0ea96580c0779cd95a0a14a",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": [
+          "search_path=pg_catalog, partdist"
+        ],
+        "returns": "TABLE(dtxid bigint, coord_gsid bigint, transport_gxid bigint, verdict integer, commit_ts bigint)",
+        "extension": [
+          "pg_partdist"
+        ]
+      },
+      "shardpg.add_node(text,integer)": {
+        "definition_sha256": "7031f2302a373a33dd875b68a283b65985af390bab68c718b0389c89e5a04893",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": [
+          "search_path=pg_catalog, partdist"
+        ],
+        "returns": "TABLE(step text, detail text, secs integer)",
+        "extension": [
+          "pg_partdist"
+        ]
+      }
+    },
+    "65": {
+      "partdist.partwal_verify_and_sync_record(oid,bigint,pg_lsn,integer,integer,integer,bigint,bytea)": {
+        "definition_sha256": "e4f6d4c48d5c3571151efe6af4f13868d16444158b3a9d3ebd09648a6672fb11",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": null,
+        "returns": "bigint",
+        "extension": [
+          "pg_partdist"
+        ]
+      },
+      "partdist.append_readonly_terminal(oid,bigint,bytea,bigint,boolean)": {
+        "definition_sha256": "6e040c4293e4665c1f76e237b1bef6806d134dacc20de197ffe5df1c2ce8fae5",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": null,
+        "returns": "void",
+        "extension": [
+          "pg_partdist"
+        ]
+      },
+      "partdist.dtx_refresh_required(bigint)": {
+        "definition_sha256": "c40376631bff69be5a65e38e2ecdf0d13aca8797a276bf33dda48c3095a9114a",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": null,
+        "returns": "boolean",
+        "extension": [
+          "pg_raft"
+        ]
+      },
+      "partdist.prepared_branch_decision(oid,bigint,bigint)": {
+        "definition_sha256": "a646184e0b1d9f3de2817b76f54b1b0931b4587ff0ea96580c0779cd95a0a14a",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": [
+          "search_path=pg_catalog, partdist"
+        ],
+        "returns": "TABLE(dtxid bigint, coord_gsid bigint, transport_gxid bigint, verdict integer, commit_ts bigint)",
+        "extension": [
+          "pg_partdist"
+        ]
+      },
+      "shardpg.add_node(text,integer)": {
+        "definition_sha256": "7031f2302a373a33dd875b68a283b65985af390bab68c718b0389c89e5a04893",
+        "owner": "postgres",
+        "acl": "{postgres=X/postgres}",
+        "secdef": false,
+        "volatility": "v",
+        "parallel": "u",
+        "config": [
+          "search_path=pg_catalog, partdist"
+        ],
+        "returns": "TABLE(step text, detail text, secs integer)",
+        "extension": [
+          "pg_partdist"
+        ]
+      }
+    }
+  },
+  "complete": true,
+  "finished": 1794237966.582244
+}

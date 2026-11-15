@@ -42,6 +42,8 @@
 #include "utils/rel.h"
 #include "partition_wal.h"
 #include "partwal_conflict.h"
+#include "shard_storage_guard.h"
+#include "shard_durable_io.h"
 #include "replica_fingerprint.h"
 #include "replay_schema.h"
 #include "shard_clog.h"
@@ -594,6 +596,11 @@ partdist_shard_log_image_status(PG_FUNCTION_ARGS)
     if(!superuser() || IsTransactionBlock() || IsSubTransaction() ||
        (TransactionIdIsValid(GetTopTransactionIdIfAny()) && !*permit && !PartDistReplicaObservationActive()) || !enableFsync || boundary<=0)
         ereport(ERROR,(errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),errmsg("logged-image comparison requires durable standalone superuser autocommit")));
+    ShardDurablePinTransaction();
+    if (!ShardStorageTryTransactionWriteLock(shard))
+        ereport(ERROR,(errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                       errmsg("logged-image storage is reserved by an in-flight creation"),
+                       errhint("Release the Raft transition and retry the original request.")));
     proof=palloc0(sizeof(*proof));proof->shard=shard;
     proof->limit=Min((uint64)fileset_exclusive_baseline_max_blocks,(uint64)work_mem*1024/256);
     if(!ConditionalLockRelationOid(shard,AccessExclusiveLock))
@@ -609,7 +616,9 @@ partdist_shard_log_image_status(PG_FUNCTION_ARGS)
     proof->outcomes=hash_create("replica logged outcomes",128,&ctl,HASH_ELEM|HASH_BLOBS);
     proof->reader=XLogReaderAllocate(wal_segment_size,NULL,XL_ROUTINE(),NULL);
     if(!proof->reader)elog(ERROR,"cannot allocate logged-image reader");
-    PartWALConflictReplayLock(shard,true);
+    if (!PartWALConflictReplayTryExclusive(shard))
+        ereport(ERROR,(errcode(ERRCODE_LOCK_NOT_AVAILABLE),errmsg("logged-image comparison storage is busy"),
+                       errhint("Release the Raft transition and retry the original request.")));
     PG_TRY();
     {
         /* Choose the final complete baseline while holding the stream lock.

@@ -1,0 +1,47 @@
+{
+  "scope": "Preserve candidate filter private build, component checks and independently staged runtime evidence. No database restart or real query acceptance is implied.",
+  "directories": [
+    "build-prepare-candidates-r426",
+    "isolated-runtime-r428",
+    "stage-private-runtime-r429"
+  ],
+  "redacted": [],
+  "files": {
+    "build-prepare-candidates-r426/pg-partdist-src.log": {
+      "bytes": 36734,
+      "sha256": "322dbd9843d39216e323a9f17fff6e9474e8e9b0b0aa0f10c743b552d70bc2e0"
+    },
+    "build-prepare-candidates-r426/pg-raft-src.log": {
+      "bytes": 17450,
+      "sha256": "1b035efceb9be4c98af00e109dd0a1e6ba47bec03fea2cdc6093ce81c2d16311"
+    },
+    "build-prepare-candidates-r426/result.json": {
+      "bytes": 31078,
+      "sha256": "1c0dc7e827b5614905a8d9a528d6010820f22067bce34a3c4be5be8bbeffd00f"
+    },
+    "build-prepare-candidates-r426/test_committed_writer_filter.log": {
+      "bytes": 161,
+      "sha256": "92bcca67c9997bea59b00c558cbba59dd937144aa7d3079b6a3adbcc803a097a"
+    },
+    "build-prepare-candidates-r426/test_divergence_marker_bounds.log": {
+      "bytes": 130,
+      "sha256": "9b61356240380d5df4551cd0eb616a7bf000a70be8b9e9a5ca207a885e4716b7"
+    },
+    "build-prepare-candidates-r426/test_orphan_read_evidence.log": {
+      "bytes": 229,
+      "sha256": "761d4c8b0d34ce0715b18e06da9358a829f3a094ab3c55ae4718408f3fca3a5e"
+    },
+    "isolated-runtime-r428/copy.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "isolated-runtime-r428/result.json": {
+      "bytes": 974,
+      "sha256": "b36a66b9c75be92431e39ac41a7c1ead51482a42c611bc8d068e3ce6e774dd88"
+    },
+    "stage-private-runtime-r429/result.json": {
+      "bytes": 1484,
+      "sha256": "dfb6371b4f231ccecda546a471c8c1947f5e60d31aa31aeed12dc6bd785cc6e3"
+    }
+  }
+}

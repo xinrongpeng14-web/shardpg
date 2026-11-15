@@ -1,0 +1,27 @@
+{
+  "scope": "Compile the current Raft projection isolation and RPC diagnostics in a private disposable directory.\n\nThis compiles only raft_consensus.c against the private legacy-compatible test\nheaders. It does not link, install, start, stop, or modify any database node.\n",
+  "started": 1794578358.2678382,
+  "source_sha256": "01798fc0f97efa14aa21de31b3b3667d126fc5a62a8ba7fea941bd6dbfbe543b",
+  "passed": true,
+  "command": [
+    "gcc",
+    "-O0",
+    "-g0",
+    "-fPIC",
+    "-fvisibility=hidden",
+    "-D_GNU_SOURCE",
+    "-DSHARDPG_FAULT_TESTING",
+    "-Werror=vla",
+    "-I/source/pg-raft-src/include",
+    "-I/work/pg-install-r506-legacy/include",
+    "-I/work/pg-install-r506-legacy/include/postgresql/server",
+    "-I/work/pg-install-r506-legacy/include/postgresql/internal",
+    "-c",
+    "/source/pg-raft-src/src/raft_consensus.c",
+    "-o",
+    "/work/scale-e2e-v8/evidence/compile-projection-isolation-r540/raft_consensus.o"
+  ],
+  "returncode": 0,
+  "object_sha256": "b8e52197884e14ff4ee51b1d82e904c1b8d2741859b2770608c84519e02b7f35",
+  "finished": 1794578465.2627625
+}

@@ -1,0 +1,324 @@
+{
+  "scope": "Observe node3 active client connections in the marked disposable fixture.\n\nThis diagnostic issues read-only catalog queries and reads /proc; it does not\nkill a process, retry business work, or change preflight protections. An exact\nsource-worker/socket match is only an instantaneous observation, not an\nauthorization to interrupt it or proof of recovery after a failure. Unmatched,\ndisappearing, truncated or ambiguous connections remain unknown. SQL text and\nconnection credentials are not retained; only a small function label and hash.\n",
+  "source_nodes": {
+    "1": {
+      "checked": true,
+      "postmaster_pid": 1111919,
+      "background_workers": [
+        {
+          "node": 1,
+          "pid": 1111927,
+          "backend_type": "pg_raft apply",
+          "backend_start": "2026-11-05 04:02:19.050209+00:00",
+          "role": "apply",
+          "postmaster_pid": 1111919,
+          "uid": 999
+        },
+        {
+          "node": 1,
+          "pid": 1111929,
+          "backend_type": "pg_raft",
+          "backend_start": "2026-11-05 04:02:19.055548+00:00",
+          "role": "topology",
+          "postmaster_pid": 1111919,
+          "uid": 999
+        },
+        {
+          "node": 1,
+          "pid": 1111928,
+          "backend_type": "pg_raft",
+          "backend_start": "2026-11-05 04:02:19.053266+00:00",
+          "role": "maintenance",
+          "postmaster_pid": 1111919,
+          "uid": 999
+        }
+      ]
+    },
+    "2": {
+      "checked": true,
+      "postmaster_pid": 1111944,
+      "background_workers": [
+        {
+          "node": 2,
+          "pid": 1111952,
+          "backend_type": "pg_raft apply",
+          "backend_start": "2026-11-05 04:02:20.346804+00:00",
+          "role": "apply",
+          "postmaster_pid": 1111944,
+          "uid": 999
+        },
+        {
+          "node": 2,
+          "pid": 1111953,
+          "backend_type": "pg_raft",
+          "backend_start": "2026-11-05 04:02:20.354551+00:00",
+          "role": "maintenance",
+          "postmaster_pid": 1111944,
+          "uid": 999
+        },
+        {
+          "node": 2,
+          "pid": 1111954,
+          "backend_type": "pg_raft",
+          "backend_start": "2026-11-05 04:02:20.355503+00:00",
+          "role": "topology",
+          "postmaster_pid": 1111944,
+          "uid": 999
+        }
+      ]
+    },
+    "3": {
+      "checked": true,
+      "postmaster_pid": 1112061,
+      "background_workers": [
+        {
+          "node": 3,
+          "pid": 1112072,
+          "backend_type": "pg_raft",
+          "backend_start": "2026-11-05 04:02:33.068036+00:00",
+          "role": "topology",
+          "postmaster_pid": 1112061,
+          "uid": 999
+        },
+        {
+          "node": 3,
+          "pid": 1112070,
+          "backend_type": "pg_raft apply",
+          "backend_start": "2026-11-05 04:02:33.066115+00:00",
+          "role": "apply",
+          "postmaster_pid": 1112061,
+          "uid": 999
+        },
+        {
+          "node": 3,
+          "pid": 1112071,
+          "backend_type": "pg_raft",
+          "backend_start": "2026-11-05 04:02:33.069952+00:00",
+          "role": "maintenance",
+          "postmaster_pid": 1112061,
+          "uid": 999
+        }
+      ]
+    },
+    "47": {
+      "checked": true,
+      "postmaster_pid": 1118076,
+      "background_workers": [
+        {
+          "node": 47,
+          "pid": 1118089,
+          "backend_type": "pg_raft",
+          "backend_start": "2026-11-05 04:26:50.242022+00:00",
+          "role": "maintenance",
+          "postmaster_pid": 1118076,
+          "uid": 999
+        },
+        {
+          "node": 47,
+          "pid": 1118088,
+          "backend_type": "pg_raft apply",
+          "backend_start": "2026-11-05 04:26:50.241269+00:00",
+          "role": "apply",
+          "postmaster_pid": 1118076,
+          "uid": 999
+        },
+        {
+          "node": 47,
+          "pid": 1118090,
+          "backend_type": "pg_raft",
+          "backend_start": "2026-11-05 04:26:50.249612+00:00",
+          "role": "topology",
+          "postmaster_pid": 1118076,
+          "uid": 999
+        }
+      ]
+    },
+    "51": {
+      "checked": true,
+      "postmaster_pid": 1133336,
+      "background_workers": [
+        {
+          "node": 51,
+          "pid": 1133356,
+          "backend_type": "pg_raft apply",
+          "backend_start": "2026-11-05 05:24:20.587695+00:00",
+          "role": "apply",
+          "postmaster_pid": 1133336,
+          "uid": 999
+        },
+        {
+          "node": 51,
+          "pid": 1133357,
+          "backend_type": "pg_raft",
+          "backend_start": "2026-11-05 05:24:20.738561+00:00",
+          "role": "maintenance",
+          "postmaster_pid": 1133336,
+          "uid": 999
+        },
+        {
+          "node": 51,
+          "pid": 1133358,
+          "backend_type": "pg_raft",
+          "backend_start": "2026-11-05 05:24:20.841111+00:00",
+          "role": "topology",
+          "postmaster_pid": 1133336,
+          "uid": 999
+        }
+      ]
+    }
+  },
+  "observations": [
+    {
+      "pid": 3114018,
+      "backend_start": "2026-11-09 11:40:08.496671+00:00",
+      "state": "active",
+      "client_addr": "127.0.0.1",
+      "client_port": 51622,
+      "query_sha256": "8d40bb2f10d95ca06e7ecc5a1679c3c0d2d422b13d9fb535ea60c6e117bfbe4b",
+      "function": "apply_committed",
+      "classification": "unknown",
+      "source_endpoint_inode_count": 1,
+      "visible_holder_count": 1,
+      "same_uid_scan_incomplete": true,
+      "denied_pid_sample": [
+        464,
+        480,
+        498,
+        717,
+        741,
+        760,
+        1094,
+        1111,
+        1130,
+        1197,
+        1221,
+        1242,
+        1857,
+        1874,
+        1891,
+        2029,
+        2054,
+        2074,
+        2610,
+        2626,
+        2642,
+        3790,
+        3812,
+        3832,
+        5037,
+        5346,
+        5766,
+        5786,
+        5808,
+        5831
+      ],
+      "reason": "socket/source worker is absent, ambiguous, or not the expected role"
+    },
+    {
+      "pid": 3126957,
+      "backend_start": "2026-11-09 12:25:55.287677+00:00",
+      "state": "active",
+      "client_addr": "127.0.0.1",
+      "client_port": 46340,
+      "query_sha256": "3f7fd1b2a4bd3fd2659eeb6146f39c005ee0efbf314727fd98e2dc46ed1cb45b",
+      "function": "heartbeat_multi",
+      "classification": "unknown",
+      "source_endpoint_inode_count": 1,
+      "visible_holder_count": 1,
+      "same_uid_scan_incomplete": true,
+      "denied_pid_sample": [
+        464,
+        480,
+        498,
+        717,
+        741,
+        760,
+        1094,
+        1111,
+        1130,
+        1197,
+        1221,
+        1242,
+        1857,
+        1874,
+        1891,
+        2029,
+        2054,
+        2074,
+        2610,
+        2626,
+        2642,
+        3790,
+        3812,
+        3832,
+        5037,
+        5346,
+        5766,
+        5786,
+        5808,
+        5831
+      ],
+      "reason": "socket/source worker is absent, ambiguous, or not the expected role"
+    },
+    {
+      "pid": 3127432,
+      "backend_start": "2026-11-09 12:27:26.596929+00:00",
+      "state": "active",
+      "client_addr": "127.0.0.1",
+      "client_port": 49410,
+      "query_sha256": "1c92f0d2ba67f126e4d6c5377d772fbb0b98bb1975c93de122dc517afbe0382d",
+      "function": "catchup",
+      "classification": "unknown",
+      "source_endpoint_inode_count": 1,
+      "visible_holder_count": 1,
+      "same_uid_scan_incomplete": true,
+      "denied_pid_sample": [
+        464,
+        480,
+        498,
+        717,
+        741,
+        760,
+        1094,
+        1111,
+        1130,
+        1197,
+        1221,
+        1242,
+        1857,
+        1874,
+        1891,
+        2029,
+        2054,
+        2074,
+        2610,
+        2626,
+        2642,
+        3790,
+        3812,
+        3832,
+        5037,
+        5346,
+        5766,
+        5786,
+        5808,
+        5831
+      ],
+      "reason": "socket/source worker is absent, ambiguous, or not the expected role"
+    },
+    {
+      "pid": 3127491,
+      "backend_start": "2026-11-09 12:27:36.540651+00:00",
+      "state": "active",
+      "client_addr": "127.0.0.1",
+      "client_port": 36438,
+      "query_sha256": "cb0ddf682a6ddfdf05ab623cef3456d09dc6291fbec8ab5dc133890169120871",
+      "function": null,
+      "classification": "unknown",
+      "reason": "statement is not an exact recognized internal call"
+    }
+  ],
+  "errors": [],
+  "limitation": "Each result is a transient correlated observation, never permission to stop a backend.",
+  "complete": true
+}

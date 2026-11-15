@@ -1,0 +1,13 @@
+{
+  "scope": "Preserve the later successful sequential coordinator index refresh timing.",
+  "directories": [
+    "observe-refresh-r497"
+  ],
+  "redacted": [],
+  "files": {
+    "observe-refresh-r497/result.json": {
+      "bytes": 600,
+      "sha256": "405fa0a0ba234846e3b9d2cf6bdf1506f503ed480074590036067c7fbd5ba088"
+    }
+  }
+}

@@ -19,6 +19,7 @@
 #include "global_mvcc.h"
 #include "tso.h"
 #include "shard_visibility.h"
+#include "shard_mvcc_onboarding.h"
 #include "funcapi.h"			/* T5.1 SQL 包装：复合类型返回 */
 
 #include <dirent.h>
@@ -40,12 +41,16 @@
 #include "access/xlog.h"			/* T7.22：GetXLogInsertRecPtr */
 #include "storage/ipc.h"
 #include "storage/lwlock.h"
+#include "storage/lmgr.h"
 #include "storage/shmem.h"
 #include "utils/guc.h"
 #include "utils/rel.h"
 #include "access/relation.h"		/* T7.30：relation_open */
 #include "storage/bufmgr.h"			/* T7.30：RelationGetNumberOfBlocks */
 #include "utils/builtins.h"			/* T7.30：cstring_to_text */
+#include "catalog/pg_type_d.h"
+#include "utils/uuid.h"
+#include "utils/jsonb.h"
 
 /* The live 32-bit interval must stay strictly inside half the circle. */
 #define SHARD_XID_MAX_STOP_AGE ((int) (SHARD_XID_HALF - ((SHARD_XID_TEST_BITS == 32) ? 1000000 : 8)))
@@ -2484,8 +2489,8 @@ shard_replica_guard_rv(RangeVar *rv, const char *what)
 static void
 shard_replica_utility_guard(Node *parsetree)
 {
-	if (ReplayCtl == NULL || ReplayCtl->nreplicas == 0)
-		return;					/* 无副本：零成本返回 */
+	if (ReplayCtl == NULL)
+		return;
 
 	if (IsA(parsetree, VacuumStmt))
 	{
@@ -2494,7 +2499,8 @@ shard_replica_utility_guard(Node *parsetree)
 		const char *what = stmt->is_vacuumcmd ? "VACUUM" : "ANALYZE";
 
 		/*
-		 * ★ 整库形态只拦 VACUUM，**不拦 ANALYZE**。
+		 * 正常映射的副本只拦整库 VACUUM；映射无效或升主未验证时，
+		 * 整库 ANALYZE 也不能绕过逐表访问闸门。
 		 *
 		 * 与打标表那一支的处置逐条对齐：那边同样"白名单非空时不许整库 VACUUM"，
 		 * 而 ANALYZE 早在 T2.6 就已解禁（读侧走补丁 0008 分叉，只判不收）。
@@ -2504,14 +2510,40 @@ shard_replica_utility_guard(Node *parsetree)
 		 */
 		if (stmt->rels == NIL)
 		{
-			if (stmt->is_vacuumcmd)
+			bool unsafe_slot = false;
+			bool replicas;
+			int i;
+
+			/* nreplicas counts only mapped slots; an invalid or dirty
+			 * promoted slot can exist even when that count is zero. */
+			LWLockAcquire(ReplayCtl->lock, LW_SHARED);
+			replicas = ReplayCtl->nreplicas > 0;
+			for (i = 0; i < REPLAY_MAX_SHARDS; i++)
+			{
+				ReplayShardSlot *slot = &ReplayCtl->slots[i];
+
+				if (OidIsValid(slot->shard_oid) &&
+					(slot->mapping_invalid ||
+					 (slot->promoted && (!slot->promoted_clean || slot->nlocs == 0))))
+				{
+					unsafe_slot = true;
+					break;
+				}
+			}
+			LWLockRelease(ReplayCtl->lock);
+			if (unsafe_slot)
+				ereport(ERROR,
+						(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+						 errmsg("整库 %s 遇到未验证的分片副本状态", what),
+						 errhint("保留原有文件，恢复并验证副本映射和角色后重试。")));
+			if (stmt->is_vacuumcmd && replicas)
 				ereport(ERROR,
 						(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
 						 errmsg("本节点持有副本壳表时不允许整库 VACUUM"),
 						 errdetail("副本元组带外来分片 xid，原生回收路径会误判；"
 								   "且回收动作写本地 WAL，会重新打开 §13 约束 12 的洞。"),
 						 errhint("请点名不含副本壳表的目标表。")));
-			return;				/* 整库 ANALYZE 放行 */
+			return;				/* 无不安全槽位时允许整库 ANALYZE */
 		}
 
 		foreach(lc, stmt->rels)
@@ -2691,6 +2723,9 @@ partdist_set_shard_mvcc(PG_FUNCTION_ARGS)
 				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
 				 errmsg("P2 不支持撤销打标登记"),
 				 errhint("DROP TABLE 会连同水位/clog 文件一并清理。")));
+
+	/* Serialize this legacy registration with onboarding's exclusive lock. */
+	LockRelationOid(relid, AccessShareLock);
 
 	if (SPI_connect() != SPI_OK_CONNECT)
 		ereport(ERROR,
@@ -2894,7 +2929,9 @@ partdist_shard_mvcc_register(PG_FUNCTION_ARGS)
 	rel = relation_open(relid, AccessShareLock);
 	relkind = rel->rd_rel->relkind;
 	nblocks = RelationGetNumberOfBlocks(rel);
-	relation_close(rel, AccessShareLock);
+	/* Retain the relation lock to transaction end so a concurrent durable
+	 * onboarding request cannot observe partially registered legacy state. */
+	relation_close(rel, NoLock);
 	if (relkind != RELKIND_RELATION)
 		ereport(ERROR,
 				(errmsg("分片 %lld 的本地关系 %u 不是普通表（relkind=%c）",
@@ -2972,6 +3009,336 @@ partdist_shard_mvcc_register(PG_FUNCTION_ARGS)
  *   replica    = 是不是副本壳表
  */
 PG_FUNCTION_INFO_V1(partdist_shard_mvcc_status);
+
+/*
+ * A data-group bootstrap may retry after a lost reply. The old
+ * shard_mvcc_register appends an unkeyed SHARD_MVCC record on every call, and
+ * its shared-memory/status observations do not prove a durable registration.
+ * This receipt is independent of the caller's PG transaction: the durable
+ * INTENT precedes all file creation, and DONE follows the watermark and all
+ * evidence-directory fsyncs. It grants no vote, route or transaction decision.
+ * The separately authenticated learner baseline emits SHARD_MVCC itself.
+ */
+#define SHARD_MVCC_ADMIT_DIR "pg_shard_mvcc_admission"
+#define SHARD_MVCC_ADMIT_MAGIC UINT32_C(0x534d4131)
+#define SHARD_MVCC_ADMIT_VERSION 1
+#define SHARD_MVCC_ADMIT_INTENT 1
+#define SHARD_MVCC_ADMIT_DONE 2
+
+PGDLLEXPORT ShardpgVerifiedInitialMvccProofHook
+    partdist_verified_initial_mvcc_onboarding_v1 = NULL;
+
+typedef struct ShardMvccAdmission
+{
+    uint32 magic, version;
+    uint64 group_id, generation, local_incarnation;
+    Oid database_id, relation_id, relfilenode;
+    int32 node_id;
+    unsigned char allocation[UUID_LEN];
+    char cluster_uuid[37];
+    char node_incarnation[37];
+    char system_identifier[32];
+    uint32 phase;
+    pg_crc32c crc;
+} ShardMvccAdmission;
+
+static void
+shard_mvcc_sync_path(const char *path)
+{
+    int fd = OpenTransientFile(path, O_RDONLY | PG_BINARY);
+
+    if (fd < 0)
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("cannot open MVCC admission path \"%s\": %m", path)));
+    if (pg_fsync(fd) != 0)
+    {
+        int saved = errno;
+        CloseTransientFile(fd);
+        errno = saved;
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("cannot fsync MVCC admission path \"%s\": %m", path)));
+    }
+    if (CloseTransientFile(fd) != 0)
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("cannot close MVCC admission path \"%s\": %m", path)));
+}
+
+static void
+shard_mvcc_admission_write(const char *path, const char *tmp,
+                           ShardMvccAdmission *record)
+{
+    int fd;
+
+    INIT_CRC32C(record->crc);
+    COMP_CRC32C(record->crc, record, offsetof(ShardMvccAdmission, crc));
+    FIN_CRC32C(record->crc);
+    fd = OpenTransientFile(tmp, O_CREAT | O_TRUNC | O_WRONLY | PG_BINARY);
+    if (fd < 0)
+        ereport(ERROR, (errcode_for_file_access(), errmsg("cannot create MVCC admission intent \"%s\": %m", tmp)));
+    if (write(fd, record, sizeof(*record)) != sizeof(*record) || pg_fsync(fd) != 0)
+    {
+        int saved = errno;
+        CloseTransientFile(fd);
+        errno = saved;
+        ereport(ERROR, (errcode_for_file_access(), errmsg("cannot persist MVCC admission intent \"%s\": %m", tmp)));
+    }
+    if (CloseTransientFile(fd) != 0)
+        ereport(ERROR, (errcode_for_file_access(), errmsg("cannot close MVCC admission intent \"%s\": %m", tmp)));
+    durable_rename(tmp, path, ERROR);
+}
+
+static bool
+shard_mvcc_admission_read(const char *path, ShardMvccAdmission *record)
+{
+    int fd, n, extra;
+    char byte;
+    pg_crc32c crc;
+
+    fd = OpenTransientFile(path, O_RDONLY | PG_BINARY);
+    if (fd < 0)
+    {
+        if (errno == ENOENT)
+            return false;
+        ereport(ERROR, (errcode_for_file_access(), errmsg("cannot open MVCC admission receipt \"%s\": %m", path)));
+    }
+    memset(record, 0, sizeof(*record));
+    n = read(fd, record, sizeof(*record));
+    extra = read(fd, &byte, 1);
+    if (CloseTransientFile(fd) != 0)
+        ereport(ERROR, (errcode_for_file_access(), errmsg("cannot close MVCC admission receipt \"%s\": %m", path)));
+    INIT_CRC32C(crc);
+    COMP_CRC32C(crc, record, offsetof(ShardMvccAdmission, crc));
+    FIN_CRC32C(crc);
+    if (n != sizeof(*record) || extra != 0 ||
+        record->magic != SHARD_MVCC_ADMIT_MAGIC ||
+        record->version != SHARD_MVCC_ADMIT_VERSION ||
+        (record->phase != SHARD_MVCC_ADMIT_INTENT && record->phase != SHARD_MVCC_ADMIT_DONE) ||
+        !EQ_CRC32C(crc, record->crc))
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("MVCC admission receipt \"%s\" is corrupt or incomplete", path),
+                        errhint("Keep this receipt and the original files; restore the matching history instead of registering anew.")));
+    return true;
+}
+
+static bool
+shard_mvcc_evidence_empty(Oid relid)
+{
+    char path[MAXPGPATH];
+    DIR *dir;
+    struct dirent *entry;
+    bool empty = true;
+
+    snprintf(path, sizeof(path), "%s/%s/%u", DataDir, SHARD_CLOG_DIR, relid);
+    dir = AllocateDir(path);
+    if (dir == NULL)
+    {
+        if (errno == ENOENT)
+            return true;
+        ereport(ERROR, (errcode_for_file_access(), errmsg("cannot read MVCC evidence directory \"%s\": %m", path)));
+    }
+    while ((entry = ReadDir(dir, path)) != NULL)
+        if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, ".."))
+        {
+            empty = false;
+            break;
+        }
+    FreeDir(dir);
+    return empty;
+}
+
+PG_FUNCTION_INFO_V1(partdist_shard_mvcc_onboarding_register);
+Datum
+partdist_shard_mvcc_onboarding_register(PG_FUNCTION_ARGS)
+{
+    int64 gid = PG_GETARG_INT64(0);
+    pg_uuid_t *allocation = PG_GETARG_UUID_P(1);
+    Oid argtypes[2] = {INT8OID, UUIDOID};
+    Datum values[2] = {Int64GetDatum(gid), UUIDPGetDatum(allocation)};
+    const char *query =
+        "WITH obs AS (SELECT partdist.pg_raft_node_identity_status() AS n, "
+        "partdist.pg_raft_local_incarnation_status($1) AS g, "
+        "partdist.pg_raft_membership_status($1) AS m) "
+        "SELECT s.local_oid,s.relfilenode,obs.n->>'cluster_uuid',obs.n->>'incarnation',"
+        "obs.n->>'system_identifier',(obs.n->>'node_id')::int,"
+        "(obs.g->>'group_generation')::bigint,(obs.g->>'local_incarnation')::bigint "
+        "FROM partdist.shard_identity s JOIN partdist.raft_group_genesis a ON a.group_id=s.global_shard_id "
+        "CROSS JOIN obs WHERE s.global_shard_id=$1 AND a.change_id=$2 AND a.state='allocated' "
+        "AND a.cluster_uuid::text=obs.n->>'cluster_uuid' AND a.placement_node=(obs.n->>'node_id')::int "
+        "AND a.generation=(obs.g->>'group_generation')::numeric "
+        "AND obs.n->>'state'='active' AND obs.g->>'state'='active' "
+        "AND obs.m->>'role'='leader' AND obs.m->>'phase'='stable' "
+        "AND obs.m->>'generation'=obs.g->>'group_generation' "
+        "AND obs.m->>'local_voter'='true' AND partdist.pg_raft_verify_group_allocation($1) "
+        "AND current_setting('fsync')='on' "
+        "AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.conrelid=s.local_oid "
+        "AND c.conname='shardpg_onboarding_write_fence' AND c.contype='c' "
+        "AND pg_catalog.pg_get_expr(c.conbin,c.conrelid)='false')";
+    ShardMvccAdmission expected, existing;
+    ShardXidDiskState disk;
+    bool isnull, exists, have_watermark, already_done;
+    Datum d;
+    Relation rel;
+    char dir[MAXPGPATH], path[MAXPGPATH], tmp[MAXPGPATH], watermark[MAXPGPATH];
+    char *str;
+    struct stat tmp_stat;
+    int ret;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE), errmsg("MVCC onboarding registration requires superuser")));
+    if (gid <= 0 || IsTransactionBlock() || IsSubTransaction() ||
+        (TransactionIdIsValid(GetTopTransactionIdIfAny()) &&
+         partdist_verified_initial_mvcc_onboarding_v1 == NULL))
+        ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                        errmsg("MVCC onboarding registration requires a fresh standalone transaction")));
+    memset(&expected, 0, sizeof(expected));
+    expected.magic = SHARD_MVCC_ADMIT_MAGIC;
+    expected.version = SHARD_MVCC_ADMIT_VERSION;
+    expected.group_id = (uint64) gid;
+    expected.database_id = MyDatabaseId;
+    memcpy(expected.allocation, allocation->data, UUID_LEN);
+    if (SPI_connect() != SPI_OK_CONNECT)
+        elog(ERROR, "cannot inspect MVCC onboarding identity");
+    /* A group can be presented with two different relation identities while
+     * catalog recovery is in flight. Lock by group before reading either
+     * identity or the fixed receipt .tmp name. The xact lock is released on
+     * errors, rollback and backend exit; the durable intent is not. */
+    ret = SPI_execute(psprintf("SELECT pg_catalog.pg_advisory_xact_lock(1936748896,%d)",
+                               (int) ((uint64) gid % INT64CONST(2147483647))),
+                      false, 1);
+    if (ret != SPI_OK_SELECT)
+        elog(ERROR, "cannot lock MVCC onboarding group");
+    ret = SPI_execute_with_args(query, 2, argtypes, values, NULL, true, 1);
+    if (ret != SPI_OK_SELECT || SPI_processed != 1)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("MVCC onboarding requires the original allocated, fenced, active data-group leader"),
+                        errhint("Preserve the request. Check the original allocation, node identity, group leadership, fence and fsync setting.")));
+#define MVCC_ADMIT_FIELD(num) SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, (num), &isnull)
+    d = MVCC_ADMIT_FIELD(1); if (isnull) elog(ERROR, "missing MVCC relation"); expected.relation_id = DatumGetObjectId(d);
+    d = MVCC_ADMIT_FIELD(2); if (isnull) elog(ERROR, "missing MVCC relfilenode"); expected.relfilenode = DatumGetObjectId(d);
+    d = MVCC_ADMIT_FIELD(3); if (isnull) elog(ERROR, "missing MVCC cluster UUID"); str = TextDatumGetCString(d); strlcpy(expected.cluster_uuid, str, sizeof(expected.cluster_uuid));
+    d = MVCC_ADMIT_FIELD(4); if (isnull) elog(ERROR, "missing MVCC node incarnation"); str = TextDatumGetCString(d); strlcpy(expected.node_incarnation, str, sizeof(expected.node_incarnation));
+    d = MVCC_ADMIT_FIELD(5); if (isnull) elog(ERROR, "missing MVCC system identifier"); str = TextDatumGetCString(d); strlcpy(expected.system_identifier, str, sizeof(expected.system_identifier));
+    d = MVCC_ADMIT_FIELD(6); if (isnull) elog(ERROR, "missing MVCC node number"); expected.node_id = DatumGetInt32(d);
+    d = MVCC_ADMIT_FIELD(7); if (isnull) elog(ERROR, "missing MVCC group generation"); expected.generation = (uint64) DatumGetInt64(d);
+    d = MVCC_ADMIT_FIELD(8); if (isnull) elog(ERROR, "missing MVCC local incarnation"); expected.local_incarnation = (uint64) DatumGetInt64(d);
+#undef MVCC_ADMIT_FIELD
+    SPI_finish();
+    if (!OidIsValid(expected.relation_id) || !OidIsValid(expected.relfilenode) ||
+        expected.node_id <= 0 || expected.generation != (uint64)gid + 1 ||
+        expected.local_incarnation != 1 || strlen(expected.cluster_uuid) != 36 ||
+        strlen(expected.node_incarnation) != 36 || expected.system_identifier[0] == '\0')
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("MVCC onboarding identity is incomplete")));
+
+    /* Serializes two requests and an ordinary relation writer until commit. */
+    rel = relation_open(expected.relation_id, AccessExclusiveLock);
+    if (rel->rd_rel->relkind != RELKIND_RELATION ||
+        rel->rd_rel->relfilenode != expected.relfilenode ||
+        RelationGetNumberOfBlocks(rel) != 0)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("MVCC onboarding requires the original empty physical relation")));
+    relation_close(rel, NoLock);
+
+    /* The identity and fence were observed before acquiring the relation
+     * lock. Recheck the same committed allocation and all bound identities
+     * with the lock held before publishing an independent filesystem intent. */
+    if (SPI_connect() != SPI_OK_CONNECT)
+        elog(ERROR, "cannot recheck MVCC onboarding identity");
+    ret = SPI_execute_with_args(query, 2, argtypes, values, NULL, true, 1);
+    if (ret != SPI_OK_SELECT || SPI_processed != 1)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("MVCC onboarding identity or fence changed while locking the relation")));
+#define MVCC_ADMIT_RECHECK(num) SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, (num), &isnull)
+    d = MVCC_ADMIT_RECHECK(1); if (isnull || DatumGetObjectId(d) != expected.relation_id) elog(ERROR, "MVCC relation changed while locking");
+    d = MVCC_ADMIT_RECHECK(2); if (isnull || DatumGetObjectId(d) != expected.relfilenode) elog(ERROR, "MVCC relfilenode changed while locking");
+    d = MVCC_ADMIT_RECHECK(3); if (isnull || strcmp(TextDatumGetCString(d), expected.cluster_uuid)) elog(ERROR, "MVCC cluster changed while locking");
+    d = MVCC_ADMIT_RECHECK(4); if (isnull || strcmp(TextDatumGetCString(d), expected.node_incarnation)) elog(ERROR, "MVCC incarnation changed while locking");
+    d = MVCC_ADMIT_RECHECK(5); if (isnull || strcmp(TextDatumGetCString(d), expected.system_identifier)) elog(ERROR, "MVCC system identifier changed while locking");
+    d = MVCC_ADMIT_RECHECK(6); if (isnull || DatumGetInt32(d) != expected.node_id) elog(ERROR, "MVCC node changed while locking");
+    d = MVCC_ADMIT_RECHECK(7); if (isnull || (uint64) DatumGetInt64(d) != expected.generation) elog(ERROR, "MVCC generation changed while locking");
+    d = MVCC_ADMIT_RECHECK(8); if (isnull || (uint64) DatumGetInt64(d) != expected.local_incarnation) elog(ERROR, "MVCC local incarnation changed while locking");
+#undef MVCC_ADMIT_RECHECK
+    SPI_finish();
+
+    if (partdist_verified_initial_mvcc_onboarding_v1 == NULL ||
+        !partdist_verified_initial_mvcc_onboarding_v1(
+            gid, allocation, expected.database_id, expected.relation_id,
+            expected.relfilenode, expected.node_id, expected.cluster_uuid,
+            expected.node_incarnation, expected.system_identifier,
+            expected.generation, expected.local_incarnation))
+        ereport(ERROR, (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                        errmsg("MVCC admission lacks a verified, locked initial-history proof"),
+                        errhint("Preserve the original files and request. Use the verified pg_raft outer endpoint after worker creation and full history proof are available.")));
+
+    snprintf(dir, sizeof(dir), "%s/%s", DataDir, SHARD_MVCC_ADMIT_DIR);
+    snprintf(path, sizeof(path), "%s/%llu", dir, (unsigned long long) expected.group_id);
+    snprintf(tmp, sizeof(tmp), "%s/%llu.tmp", dir, (unsigned long long) expected.group_id);
+    snprintf(watermark, sizeof(watermark), "%s/%s/%u", DataDir, SHARD_XID_DIR, expected.relation_id);
+    if (lstat(tmp, &tmp_stat) == 0)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("MVCC admission has an unresolved temporary receipt"),
+                        errhint("Preserve the original temporary and final receipts. Validate their identity, checksum and persisted phase before recovery; do not overwrite either file.")));
+    if (errno != ENOENT)
+        ereport(ERROR, (errcode_for_file_access(), errmsg("cannot inspect MVCC admission temporary receipt: %m")));
+    exists = shard_mvcc_admission_read(path, &existing);
+    already_done = exists && existing.phase == SHARD_MVCC_ADMIT_DONE;
+    have_watermark = ShardMvccWatermarkFileExists(expected.relation_id);
+    if (!exists)
+    {
+        if (MakePGDirectory(dir) < 0 && errno != EEXIST)
+            ereport(ERROR, (errcode_for_file_access(), errmsg("cannot create MVCC admission directory: %m")));
+        shard_mvcc_sync_path(DataDir);
+        shard_mvcc_sync_path(dir);
+        if (have_watermark || ShardRelIsMvcc(expected.relation_id) ||
+            ShardClogDirExists(expected.relation_id))
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("MVCC registration has pre-existing state without the original admission intent"),
+                            errhint("Preserve the files and identity; reconcile their original history rather than creating a fresh receipt.")));
+        if (!ShardMvccSetHasRoom(expected.relation_id))
+            ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_RESOURCES), errmsg("MVCC registration capacity is exhausted")));
+        expected.phase = SHARD_MVCC_ADMIT_INTENT;
+        shard_mvcc_admission_write(path, tmp, &expected);
+        existing = expected;
+    }
+    else if (memcmp(&existing, &expected, offsetof(ShardMvccAdmission, phase)) != 0)
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("MVCC admission receipt belongs to a different allocation or node/relation incarnation")));
+
+    if (existing.phase == SHARD_MVCC_ADMIT_DONE &&
+        (!have_watermark || !ShardClogDirExists(expected.relation_id)))
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("durable MVCC admission has lost its original watermark or evidence directory")));
+    if (!shard_mvcc_evidence_empty(expected.relation_id))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("MVCC onboarding evidence is not empty; original history needs inspection")));
+    if (!have_watermark)
+        ShardMvccEnsureWatermarkFile(expected.relation_id);
+    shard_xid_read_state(expected.relation_id, &disk);
+    if (disk.magic != SHARD_XID_FILE_MAGIC || disk.version != SHARD_XID_FILE_VERSION ||
+        disk.alloc || disk.claim || disk.tb || disk.vx || disk.cleaned ||
+        disk.alloc_plsn || disk.reclaim_plsn || disk.clog_plsn)
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("MVCC onboarding watermark is not the original empty state")));
+    shard_mvcc_sync_path(watermark);
+    snprintf(dir, sizeof(dir), "%s/%s", DataDir, SHARD_XID_DIR);
+    shard_mvcc_sync_path(dir);
+    shard_mvcc_sync_path(DataDir);
+    ShardClogEnsureEvidence(expected.relation_id);
+    if (!ShardMvccSetHasRoom(expected.relation_id))
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_RESOURCES), errmsg("MVCC registration capacity is exhausted")));
+    ShardMvccSetAdd(expected.relation_id);
+    if (existing.phase != SHARD_MVCC_ADMIT_DONE)
+    {
+        existing.phase = SHARD_MVCC_ADMIT_DONE;
+        shard_mvcc_admission_write(path, tmp, &existing);
+    }
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in,
+        CStringGetDatum(psprintf("{\"state\":\"registration_durable\",\"group_id\":%lld,"
+                                 "\"relation_id\":%u,\"relfilenode\":%u,\"already_registered\":%s,"
+                                 "\"partwal_notification_emitted\":false}",
+                                 (long long) gid, expected.relation_id, expected.relfilenode,
+                                 already_done ? "true" : "false"))));
+}
+
 Datum
 partdist_shard_mvcc_status(PG_FUNCTION_ARGS)
 {

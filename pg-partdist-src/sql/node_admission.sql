@@ -150,6 +150,11 @@ BEGIN
     OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN
   RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='node admission request requires the coordinator superuser';
  END IF;
+ IF node > 32767 AND p_action IN ('stage','activate','learner','promote') THEN
+  RAISE EXCEPTION USING ERRCODE='0A000',
+   MESSAGE='node IDs above 32767 require a signed-GXID VACU transaction and recovery upgrade',
+   HINT='Choose a node ID in 1..32767; preserve existing high-ID node data and pending requests.';
+ END IF;
  CASE p_action
  WHEN 'stage' THEN command:=format('SELECT partdist.pg_raft_stage_node_identity(%s,%L,%L::uuid,%L::uuid)::text',node,p_identity->>'system_identifier',p_identity->>'incarnation',p_request);
  WHEN 'address' THEN command:=format('SELECT partdist.pg_raft_register_node_address(%s,%L,%L::uuid,%L,%s,%L::uuid)::text',node,p_identity->>'system_identifier',p_identity->>'incarnation',p_host,p_port,p_request);
@@ -206,6 +211,13 @@ BEGIN
  local_obs:=partdist.node_admission_observation();
  PERFORM partdist.node_admission_check_observation(local_obs,local_obs,'coordinator');
  target:=partdist.addr_exec(p_host,p_port,'SELECT partdist.node_admission_observation()::text')::jsonb;
+ IF (target->'identity'->>'node_id')::integer > 32767 OR
+    current_setting('pg_raft.node_id')::integer > 32767 OR
+    EXISTS (SELECT 1 FROM partdist.node_map WHERE node_id > 32767 AND status <> 'removed') THEN
+  RAISE EXCEPTION USING ERRCODE='0A000',
+   MESSAGE='node IDs above 32767 are not supported by the current VACU transaction and recovery protocol',
+   HINT='Choose a new node ID in 1..32767. Preserve existing high-ID nodes and their data until a complete signed-GXID compatibility upgrade is available.';
+ END IF;
  PERFORM partdist.node_admission_check_observation(local_obs,target,format('%s:%s',p_host,p_port));
  node:=(target->'identity'->>'node_id')::integer;
  ident:=jsonb_build_object('cluster_uuid',target->'identity'->>'cluster_uuid','node_id',node,
@@ -304,8 +316,42 @@ BEGIN
   idx:=partdist.node_admission_request(key,'promote',ident,p_host,p_port,promote);
   idx:=partdist.node_admission_request(key,'finalize',ident,p_host,p_port,promote);
  END IF;
- -- sync_node_metadata independently proves stable FINAL and target apply;
- -- only its fixed pure metadata RPCs use Citus native commit.
+ -- FINAL may be committed on the leader before the target has applied it.
+ -- Wait until the target has applied the coordinator's committed FINAL configuration;
+ -- sync_node_metadata performs its own independent checks immediately after.
+ deadline:=clock_timestamp()+interval '120 seconds';
+ LOOP
+  members:=partdist.pg_raft_membership_status(0);
+  remote_members:=partdist.addr_exec(p_host,p_port,'SELECT partdist.pg_raft_membership_status(0)::text')::jsonb;
+  target:=partdist.addr_exec(p_host,p_port,'SELECT partdist.pg_raft_node_identity_status()::text')::jsonb;
+  IF target->>'cluster_uuid' IS DISTINCT FROM ident->>'cluster_uuid'
+     OR target->>'incarnation' IS DISTINCT FROM ident->>'incarnation'
+     OR target->>'system_identifier' IS DISTINCT FROM ident->>'system_identifier'
+     OR target->>'node_id' IS DISTINCT FROM node::text THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='node admission target identity changed during stable membership catch-up',
+    DETAIL='operation='||key,
+    HINT='Preserve the original node and request IDs. Check the target endpoint and durable node identity; do not create a replacement identity.';
+  END IF;
+  EXIT WHEN target->>'state'='active'
+   AND members->>'phase'='stable' AND remote_members->>'phase'='stable'
+   AND remote_members->'local_voter'='true'::jsonb
+   AND members->'committed_voters' @> to_jsonb(ARRAY[node])
+   AND remote_members->'config_index'=members->'config_index'
+   AND remote_members->'config_term'=members->'config_term'
+   AND remote_members->'committed_voters'=members->'committed_voters'
+   AND remote_members->'learners'=members->'learners'
+   AND (remote_members->>'last_applied')::bigint>=(members->>'config_index')::bigint
+   AND (remote_members->>'journal_commit_index')::bigint>=(members->>'config_index')::bigint;
+  IF clock_timestamp()>deadline THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='node admission paused at stable membership catch-up',
+    DETAIL=format('operation=%s target_commit=%s target_applied=%s target_config=%s required_config=%s',
+     key,remote_members->>'journal_commit_index',remote_members->>'last_applied',
+     remote_members->>'config_index',members->>'config_index'),
+    HINT='Preserve the original node and request IDs. Check target apply and connectivity, then repeat add-node with the same endpoint.';
+  END IF;
+  PERFORM pg_sleep(1);
+ END LOOP;
+ -- Only the fixed pure metadata RPCs use Citus native commit.
  FOR metadata IN SELECT * FROM shardpg.sync_node_metadata(p_host,p_port) LOOP
   step:=metadata.step;detail:=metadata.detail::text;secs:=extract(epoch FROM clock_timestamp()-started)::integer;RETURN NEXT;
  END LOOP;

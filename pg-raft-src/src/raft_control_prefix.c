@@ -1,10 +1,12 @@
 #include "raft_control_prefix.h"
+#include "raft_control_membership.h"
 #include <errno.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define RCP_HEADER 64U
+#define RCP_CONTROL_CAPS (RDL_CAP_CONTROL_ANCHOR | RDL_CAP_CONTROL_DB_BIND | RDL_CAP_CONTROL_AUTH)
 static uint32_t get32(const unsigned char *p) {
     uint32_t n=0;unsigned i;for(i=0;i<4;i++)n|=(uint32_t)p[i]<<(8*i);return n;
 }
@@ -32,19 +34,107 @@ bad:errno=EILSEQ;return -1;
 void rcp_release(RcpProof *p) {
     if(p){free(p->entries);memset(p,0,sizeof(*p));}
 }
+
+/* The durable-log handle holds the group manifest lock for its lifetime.
+ * Traverse under that same handle so the journal checks its directory,
+ * manifest and named file once before and once after each complete pass.
+ * Unlike rdl_get per entry this avoids repeated filesystem identity lookups;
+ * it does not weaken the journal's noncooperating-writer threat model or
+ * replace full descriptor, membership, identity and checksum validation. */
+typedef struct RcpBuildPass {
+    unsigned char *bytes;
+    size_t length;
+    size_t offset;
+} RcpBuildPass;
+
+static int rcp_build_entry(void *arg,uint64_t index,uint64_t term,
+                           const void *bytes,size_t len) {
+    RcpBuildPass *pass=arg;
+    (void)index;
+    if(len>RCP_MAX_BYTES-12 || pass->offset>RCP_MAX_BYTES-12-len)
+    {errno=EFBIG;return -1;}
+    if(pass->bytes) {
+        if(pass->length<4 || pass->offset>pass->length-4 ||
+           12+len>pass->length-4-pass->offset)
+        {errno=EILSEQ;return -1;}
+        put64(pass->bytes+pass->offset,term);
+        put32(pass->bytes+pass->offset+8,(uint32_t)len);
+        if(len)memcpy(pass->bytes+pass->offset+12,bytes,len);
+    }
+    pass->offset+=12+len;
+    return 0;
+}
+
+typedef struct RcpComparePass {
+    const RcpProof *proof;
+} RcpComparePass;
+
+static int rcp_compare_entry(void *arg,uint64_t index,uint64_t term,
+                             const void *bytes,size_t len) {
+    const RcpComparePass *pass=arg;
+    const RcpEntry *expected;
+    if(!index || index>pass->proof->committed)
+    {errno=EILSEQ;return -1;}
+    expected=&pass->proof->entries[index-1];
+    if(term!=expected->term || len!=expected->length ||
+       (len && memcmp(bytes,expected->bytes,len)))
+    {errno=EILSEQ;return -1;}
+    return 0;
+}
+
+/* A retired identity may only follow its latest committed removal, under the
+ * same request UUID. A later re-add invalidates an older removal even if the
+ * node has since been removed again. Keep admission consistent with recovery:
+ * otherwise a well-formed but invalid history could authenticate a sender. */
+static int rcp_retirement_valid(const RcpProof *proof,uint64_t before,
+                                const RaftMembershipMachine *machine,
+                                const RniNodeLedger *ledger,const RniNodeEvent *event) {
+    RaftControlRequestScan scan;uint64_t i,found,last_target_change=0;uint32_t j;int confirmed;
+    char op[32],payload[768];
+    if(!before || machine->has_pending || machine->committed.phase!=RAFT_MEMBERSHIP_STABLE ||
+       raft_membership_is_voter(&machine->committed,event->identity.node_id)!=0 ||
+       rni_ledger_state(ledger,&event->identity)!=RNI_ACTIVE ||
+       raft_control_request_scan_begin(&scan,event->request_id)<0)goto bad;
+    for(j=0;j<machine->committed.learner_count;j++)
+        if(machine->committed.learners[j]==event->identity.node_id)goto bad;
+    for(i=0;i<before;i++) {
+        const RcpEntry *e=&proof->entries[i];
+        if(decode_entry(e->bytes,e->length,op,payload)<0)goto bad;
+        if(!strcmp(op,"OP_CONFIG")) {
+            RaftMembershipConfig cfg;RaftMembershipEvent kind;uint32_t node;
+            if(raft_membership_record_decode(payload,i+1,e->term,&kind,&node,&cfg)<0 ||
+               raft_control_request_scan_observe(&scan,i+1,kind,node,&cfg)<0)goto bad;
+            if(kind!=RAFT_MEMBERSHIP_EVENT_FINAL && node==event->identity.node_id)
+                last_target_change=i+1;
+        }
+    }
+    if(raft_control_request_scan_result(&scan,RAFT_MEMBERSHIP_EVENT_REMOVE_JOINT,
+                                        event->identity.node_id,before,&found,&confirmed)!=1 || !confirmed ||
+       found!=last_target_change ||
+       raft_control_request_scan_result(&scan,RAFT_MEMBERSHIP_EVENT_FINAL,0,
+                                        before,&found,&confirmed)!=1 || !confirmed)goto bad;
+    return 0;
+bad:errno=EILSEQ;return -1;
+}
+
 int rcp_decode(const void *bytes,size_t length,const RniGenesis *genesis,
                 uint32_t leader,uint64_t term,RcpProof *out) {
     const unsigned char *p=bytes;RcpProof tmp={0};RniNodeLedger *ledger=NULL;
     RniLedgerReplay nodes;RaftMembershipConfig initial={0};RaftMembershipReplay replay;
     RaftMembershipMachine machine;uint64_t i;size_t off=RCP_HEADER;int result=-1,saved;
-    uint32_t voters[RNI_MAX_NODES];char op[32],payload[768];
+    uint32_t voters[RNI_MAX_NODES], version, caps;char op[32],payload[768];
     if(!p || !genesis || !out || length<RCP_HEADER+4 || length>RCP_MAX_BYTES ||
        !leader || leader>=UINT16_MAX || !term || term>INT64_MAX ||
-       memcmp(p,"RCP1",4) || get32(p+4)!=1 || memcmp(p+8,genesis->cluster_uuid,16) ||
-       get64(p+24)!=1 || get32(p+32)!=leader || get32(p+36) || get64(p+40)!=term ||
+       memcmp(p+8,genesis->cluster_uuid,16) ||
+       get64(p+24)!=1 || get32(p+32)!=leader || get64(p+40)!=term ||
        get64(p+56)!=length || get32(p+length-4)!=crc(p,length-4) ||
        !genesis->count || genesis->count>RNI_MAX_NODES)goto bad;
-    tmp.leader=leader;tmp.term=term;tmp.committed=get64(p+48);
+    version=get32(p+4);caps=get32(p+36);
+    if((version==1 && (memcmp(p,"RCP1",4) || caps)) ||
+       (version==2 && (memcmp(p,"RCP2",4) || !caps || (caps & ~RCP_CONTROL_CAPS))) ||
+       (version!=1 && version!=2) ||
+       ((caps&RDL_CAP_CONTROL_DB_BIND) && !(caps&RDL_CAP_CONTROL_ANCHOR)))goto bad;
+    tmp.leader=leader;tmp.term=term;tmp.committed=get64(p+48);tmp.capabilities=caps;
     if(!tmp.committed || tmp.committed>RCP_MAX_ENTRIES)goto bad;
     for(i=0;i<genesis->count;i++)voters[i]=genesis->voters[i].node_id;
     if(rni_genesis_check_bootstrap(genesis,genesis->cluster_uuid,voters,genesis->count)<0)goto bad;
@@ -55,14 +145,24 @@ int rcp_decode(const void *bytes,size_t length,const RniGenesis *genesis,
     if(!ledger || !tmp.entries)goto done;
     if(raft_membership_replay_begin_control(&replay,&initial,tmp.committed,tmp.committed)<0 ||
        rni_replay_begin(&nodes,ledger,genesis,0,tmp.committed)<0)goto bad;
+    nodes.allow_node_auth=(caps&RDL_CAP_CONTROL_AUTH)!=0;
+    nodes.allow_rli_anchor=(caps&RDL_CAP_CONTROL_ANCHOR)!=0;
+    nodes.allow_database_bind=(caps&(RDL_CAP_CONTROL_DB_BIND|RDL_CAP_CONTROL_ANCHOR))==
+                              (RDL_CAP_CONTROL_DB_BIND|RDL_CAP_CONTROL_ANCHOR);
     for(i=0;i<tmp.committed;i++) {
         RcpEntry *e=&tmp.entries[i];uint32_t len;
         if(length-4-off<12)goto bad;
         e->term=get64(p+off);len=get32(p+off+8);off+=12;
         if(len>length-4-off)goto bad;
         e->bytes=p+off;e->length=len;off+=len;
-        if(decode_entry(e->bytes,e->length,op,payload)<0 ||
-           raft_membership_replay_entry(&replay,i+1,e->term,!strcmp(op,"OP_CONFIG")?payload:NULL)<0 ||
+        if(decode_entry(e->bytes,e->length,op,payload)<0)goto bad;
+        if(!strcmp(op,"OP_NODE_IDENTITY")) {
+            RniNodeEvent event;
+            if(rni_event_decode(payload,i+1,e->term,&event)<0 ||
+               (event.kind==RNI_RETIRE &&
+                rcp_retirement_valid(&tmp,i,&replay.machine,ledger,&event)<0))goto bad;
+        }
+        if(raft_membership_replay_entry(&replay,i+1,e->term,!strcmp(op,"OP_CONFIG")?payload:NULL)<0 ||
            rni_replay_entry(&nodes,i+1,e->term,op,payload)<0)goto bad;
     }
     if(off!=length-4 || tmp.entries[tmp.committed-1].term!=term ||
@@ -75,41 +175,42 @@ done:saved=errno;free(ledger);rcp_release(&tmp);errno=saved;return result;
 }
 int rcp_build(RaftDurableLog *log,const RniGenesis *genesis,uint32_t leader,uint64_t term,
                unsigned char **bytes,size_t *length) {
-    uint64_t base,bt,last,commit,i,t;const void *entry;size_t n,total=RCP_HEADER+4,off;
+    uint64_t base,bt,last,commit,visited,caps;size_t total;
     unsigned char *buf;RcpProof checked={0};int saved;
+    RcpBuildPass pass={NULL,0,RCP_HEADER};
     if(!log || !genesis || !bytes || !length){errno=EINVAL;return -1;}
     if(rdl_base_index(log,&base,&bt)<0 || rdl_last_index(log,&last)<0 ||
-       rdl_commit_index(log,&commit)<0)return -1;
+       rdl_commit_index(log,&commit)<0 || rdl_get_capabilities(log,&caps)<0)return -1;
+    if((caps&~RCP_CONTROL_CAPS) ||
+       ((caps&RDL_CAP_CONTROL_DB_BIND) && !(caps&RDL_CAP_CONTROL_ANCHOR)))
+    {errno=ENOTSUP;return -1;}
     if(base || bt || !commit || commit>last || commit>RCP_MAX_ENTRIES){errno=ERANGE;return -1;}
-    for(i=1;i<=commit;i++) {
-        if(rdl_get(log,i,&t,&entry,&n)<0)return -1;
-        if(n>RCP_MAX_BYTES-12 || total>RCP_MAX_BYTES-12-n){errno=EFBIG;return -1;}
-        total+=12+n;
-    }
+    if(rdl_visit_committed(log,1,(size_t)commit,rcp_build_entry,&pass,&visited)<0)return -1;
+    if(visited!=commit){errno=EILSEQ;return -1;}
+    if(pass.offset>RCP_MAX_BYTES-4){errno=EFBIG;return -1;}
+    total=pass.offset+4;
     buf=calloc(1,total);if(!buf)return -1;
-    memcpy(buf,"RCP1",4);put32(buf+4,1);memcpy(buf+8,genesis->cluster_uuid,16);
-    put64(buf+24,1);put32(buf+32,leader);put64(buf+40,term);put64(buf+48,commit);put64(buf+56,total);
-    off=RCP_HEADER;
-    for(i=1;i<=commit;i++) {
-        if(rdl_get(log,i,&t,&entry,&n)<0)goto fail;
-        put64(buf+off,t);put32(buf+off+8,(uint32_t)n);memcpy(buf+off+12,entry,n);off+=12+n;
-    }
+    memcpy(buf,caps?"RCP2":"RCP1",4);put32(buf+4,caps?2:1);memcpy(buf+8,genesis->cluster_uuid,16);
+    put64(buf+24,1);put32(buf+32,leader);put32(buf+36,(uint32_t)caps);
+    put64(buf+40,term);put64(buf+48,commit);put64(buf+56,total);
+    pass=(RcpBuildPass){buf,total,RCP_HEADER};
+    if(rdl_visit_committed(log,1,(size_t)commit,rcp_build_entry,&pass,&visited)<0)goto fail;
+    if(visited!=commit || pass.offset!=total-4){errno=EILSEQ;goto fail;}
     put32(buf+total-4,crc(buf,total-4));
     if(rcp_decode(buf,total,genesis,leader,term,&checked)<0)goto fail;
     rcp_release(&checked);*bytes=buf;*length=total;return 0;
 fail:saved=errno;free(buf);errno=saved;return -1;
 }
 int rcp_matches_committed(RaftDurableLog *log,const RcpProof *proof) {
-    uint64_t base,bt,last,commit,i,t;const void *p;size_t n;
+    uint64_t base,bt,last,commit,visited,caps;
+    RcpComparePass pass={proof};
     if(!proof || !proof->entries){errno=EINVAL;return -1;}
     if(rdl_base_index(log,&base,&bt)<0 || rdl_last_index(log,&last)<0 ||
-       rdl_commit_index(log,&commit)<0)return -1;
+       rdl_commit_index(log,&commit)<0 || rdl_get_capabilities(log,&caps)<0)return -1;
+    if(caps!=proof->capabilities){errno=ESTALE;return -1;}
     if(base || bt || commit>last || commit>proof->committed){errno=ESTALE;return -1;}
-    for(i=1;i<=commit;i++) {
-        const RcpEntry *e=&proof->entries[i-1];
-        if(rdl_get(log,i,&t,&p,&n)<0)return -1;
-        if(t!=e->term || n!=e->length || memcmp(p,e->bytes,n)){errno=EILSEQ;return -1;}
-    }
+    if(rdl_visit_committed(log,1,commit?(size_t)commit:1,rcp_compare_entry,&pass,&visited)<0)return -1;
+    if(visited!=commit){errno=EILSEQ;return -1;}
     return 0;
 }
 int rcp_allows_append(const RcpProof *proof,uint32_t leader,uint64_t term,

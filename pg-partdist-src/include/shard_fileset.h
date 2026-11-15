@@ -70,6 +70,11 @@ extern int  BuildShardFileSetEx(Oid shard_oid, ShardFileSet *fs, Oid *relids);
  * (relNumber → shard_oid)，并原子落盘 pg_parwal/<oid>/fileset。
  */
 extern void RegisterShardFileSet(const ShardFileSet *fs);
+/* Conditioned, transaction-duration guard on the registration namespace.
+ * Obtain before every managed shard access, including cached registrations. */
+extern bool ShardFileSetTryTransactionShared(Oid shard_oid);
+/* Conditional transaction-duration Exclusive for file-changing utility. */
+extern bool ShardFileSetTryTransactionExclusive(Oid shard_oid);
 
 /*
  * LoadShardFileSet / LoadAllShardFileSets — 从持久化文件重建注册。

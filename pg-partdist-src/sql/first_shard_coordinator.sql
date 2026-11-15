@@ -314,6 +314,9 @@ CREATE OR REPLACE FUNCTION partdist.dtx_branch_ready() RETURNS boolean
 AS '$libdir/pg_partdist', 'partdist_dtx_branch_ready' LANGUAGE c VOLATILE;
 CREATE OR REPLACE FUNCTION partdist.dtx_router_hooks_ready() RETURNS boolean
 AS '$libdir/pg_partdist', 'partdist_dtx_router_hooks_ready' LANGUAGE c STABLE;
+CREATE OR REPLACE FUNCTION partdist.dtx_driver_protocol_status() RETURNS jsonb
+AS '$libdir/pg_partdist', 'partdist_dtx_driver_protocol_status' LANGUAGE c STABLE;
+REVOKE ALL ON FUNCTION partdist.dtx_driver_protocol_status() FROM PUBLIC;
 CREATE OR REPLACE FUNCTION partdist.dtx_assert_standalone_add() RETURNS void
 AS '$libdir/pg_partdist', 'partdist_dtx_assert_standalone_add' LANGUAGE c VOLATILE;
 REVOKE ALL ON FUNCTION partdist.dtx_assert_standalone_add() FROM PUBLIC;

@@ -1,0 +1,73 @@
+{
+  "scope": "Measure safe existing-outcome and committed-index reads after r492.\nNo status arbitration, decision proposal, business write or repeated transaction.\nThe production functions may rebuild SQL projections and sync/repair physical\nstate; this is not physically read-only. Sequential timings do not establish\nwhat caused the earlier concurrent transaction delay.\n",
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT state,current_term,leader_node_id,commit_index,last_applied FROM partdist.pg_raft_group_status() WHERE group_id=102013",
+      "at": 1794235428.1093743,
+      "rows": [
+        [
+          "follower",
+          152,
+          47,
+          1563,
+          1563
+        ]
+      ],
+      "elapsed": 4.963566064834595
+    },
+    {
+      "node": 47,
+      "sql": "SELECT state,current_term,leader_node_id,commit_index,last_applied FROM partdist.pg_raft_group_status() WHERE group_id=102013",
+      "at": 1794235433.0804608,
+      "rows": [
+        [
+          "leader",
+          152,
+          47,
+          1563,
+          1563
+        ]
+      ],
+      "elapsed": 2.7643508911132812
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.pg_raft_group_committed_plsn(102013)",
+      "at": 1794235435.846426,
+      "rows": [
+        [
+          1261
+        ]
+      ],
+      "elapsed": 2.9626307487487793
+    },
+    {
+      "node": 47,
+      "sql": "SELECT * FROM partdist.dtx_peek(102013,155660)",
+      "at": 1794235438.8099315,
+      "rows": [
+        [
+          1,
+          4400046
+        ]
+      ],
+      "elapsed": 3.6820976734161377
+    },
+    {
+      "node": 47,
+      "sql": "SELECT partdist.dtx_refresh_required(102013)",
+      "at": 1794235442.4930594,
+      "error": {
+        "code": "57014",
+        "message": "canceling statement due to statement timeout",
+        "detail": null
+      },
+      "elapsed": 30.814905881881714
+    }
+  ],
+  "observed_leader": 47,
+  "query_error": true,
+  "complete": true,
+  "finished": 1794235473.30989
+}

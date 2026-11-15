@@ -21,7 +21,7 @@ pg_raft_history_status(int64 group_id)
     volatile int result = -1;
     int i;
 
-    if (group_id <= 0 || !enableFsync || pg_raft_node_id <= 0 ||
+    if (group_id < 0 || !enableFsync || pg_raft_node_id <= 0 ||
         pg_raft_node_id >= PG_UINT16_MAX)
         return -1;
     for (i = 0; i < 8; i++)

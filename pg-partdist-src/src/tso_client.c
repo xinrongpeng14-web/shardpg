@@ -30,6 +30,8 @@
 #include "gxid.h"				/* P7-N91：GxidAllocate */
 
 #include <dlfcn.h>
+#include <errno.h>
+#include <stdlib.h>
 
 #include "access/xact.h"
 #include "fmgr.h"
@@ -99,19 +101,49 @@ static int64 pending_join_ts = 0;
 static int64 pending_join_gsid = 0;
 static char tso_last_err[256];	/* 最近一次失败原因（连接被弃后仍可报） */
 
+/* GXID is an opaque 64-bit bit pattern transported as SQL bigint.  Node
+ * IDs with the high bit set produce a negative signed representation; only
+ * zero is reserved.  Reject numeric overflow rather than letting scanf
+ * overflow or silently change a participant's identity. */
+static bool
+parse_join_info(const char *s, int64 *gxid, int64 *start_ts, int64 *coord_gsid)
+{
+	char *end;
+	long long g, ts, gs;
+
+	if (s == NULL || *s == '\0')
+		return false;
+	errno = 0;
+	g = strtoll(s, &end, 10);
+	if (errno == ERANGE || end == s || *end != ',')
+		return false;
+	s = end + 1;
+	errno = 0;
+	ts = strtoll(s, &end, 10);
+	if (errno == ERANGE || end == s || *end != ',')
+		return false;
+	s = end + 1;
+	errno = 0;
+	gs = strtoll(s, &end, 10);
+	if (errno == ERANGE || end == s || *end != '\0' || g == 0 || ts <= 0 || gs < 0)
+		return false;
+	*gxid = (int64) g;
+	*start_ts = (int64) ts;
+	*coord_gsid = (int64) gs;
+	return true;
+}
+
 static bool
 check_join_info(char **newval, void **extra, GucSource source)
 {
 	const char *s = (*newval != NULL) ? *newval : "";
-	long long	g, ts, gs;
-	char		trail;
+	int64		g, ts, gs;
 
 	if (s[0] == '\0')
 		return true;
-	if (sscanf(s, "%lld,%lld,%lld%c", &g, &ts, &gs, &trail) != 3 ||
-		g <= 0 || ts <= 0 || gs < 0)
+	if (!parse_join_info(s, &g, &ts, &gs))
 	{
-		GUC_check_errdetail("格式须为 'gxid,start_ts,coord_gsid'（gxid/ts>0，gsid>=0）。");
+		GUC_check_errdetail("格式须为 'gxid,start_ts,coord_gsid'（gxid 非零，ts>0，gsid>=0，均须为 64 位整数）。");
 		return false;
 	}
 	return true;
@@ -120,15 +152,13 @@ check_join_info(char **newval, void **extra, GucSource source)
 static void
 assign_join_info(const char *newval, void *extra)
 {
-	long long	g = 0, ts = 0, gs = 0;
-	char		trail;
+	int64		g = 0, ts = 0, gs = 0;
 
-	if (newval != NULL && newval[0] != '\0' &&
-		sscanf(newval, "%lld,%lld,%lld%c", &g, &ts, &gs, &trail) == 3)
+	if (parse_join_info(newval, &g, &ts, &gs))
 	{
-		pending_join_gxid = (int64) g;
-		pending_join_ts = (int64) ts;
-		pending_join_gsid = (int64) gs;
+		pending_join_gxid = g;
+		pending_join_ts = ts;
+		pending_join_gsid = gs;
 	}
 	else
 	{
@@ -829,10 +859,14 @@ partdist_join_global_txn(PG_FUNCTION_ARGS)
 	int64		start_ts = PG_GETARG_INT64(1);
 	int64		coord_gsid = PG_GETARG_INT64(2);
 
-	if (gxid <= 0)
+	if (gxid == 0)
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-				 errmsg("gxid 必须 > 0")));
+				 errmsg("gxid 不能为零")));
+	if (coord_gsid < 0)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("coord_gsid 不能为负数")));
 	if (cur_gxid != 0 && cur_gxid != gxid)
 		ereport(ERROR,
 				(errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),

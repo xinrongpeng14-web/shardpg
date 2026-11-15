@@ -31,6 +31,14 @@
 #define RDL_INITIAL_CONTEXT UINT32_C(7)
 #define RDL_LOCAL_INGRESS UINT32_C(8)
 #define RDL_RESOLVE_INGRESS UINT32_C(9)
+#define RDL_FOLLOWER_APPEND UINT32_C(10)
+#define RDL_FOLLOWER_RESOLVE UINT32_C(11)
+#define RDL_FOLLOWER_IMAGE UINT32_C(12)
+#define RDL_FOLLOWER_ABANDON UINT32_C(13)
+#define RDL_FOLLOWER_CONFLICT_COMPLETE UINT32_C(14)
+#define RDL_CAPABILITIES UINT32_C(15)
+#define RDL_FOLLOWER_PROOF_BYTES 108U
+#define RDL_FOLLOWER_INGRESS_HEADER 20U
 #define RDL_CONFIG_MAX 4096U
 #define RDL_CHECKPOINT_EVENTS UINT64_C(256)
 
@@ -49,6 +57,13 @@ typedef struct RdlIngress
     unsigned char *payload;
 } RdlIngress;
 
+typedef struct RdlFollowerConflict
+{
+    uint64_t plsn;
+    uint64_t term;
+    unsigned char proof[RDL_FOLLOWER_PROOF_BYTES];
+} RdlFollowerConflict;
+
 struct RaftDurableLog
 {
     int fd;
@@ -62,6 +77,7 @@ struct RaftDurableLog
     uint32_t version;
     size_t header_size;
     uint64_t next_seq;
+    uint64_t capabilities;
     uint64_t events_since_checkpoint;
     uint64_t base;
     uint64_t base_term;
@@ -81,6 +97,9 @@ struct RaftDurableLog
     RdlIngress *ingress;
     size_t ingress_count;
     size_t ingress_capacity;
+    RdlFollowerConflict *follower_conflicts;
+    size_t follower_conflict_count;
+    size_t follower_conflict_capacity;
 };
 
 static void
@@ -113,6 +132,38 @@ get64(const unsigned char *p)
     unsigned i;
     for (i = 0; i < 8; i++) v |= (uint64_t) p[i] << (8 * i);
     return v;
+}
+
+/* FGI1 is reserved for a follower descriptor atomically persisted with its
+ * physical recovery obligation. The full descriptor survives truncation. */
+static bool
+follower_ingress(const RdlIngress *ingress)
+{
+    return ingress->len >= RDL_FOLLOWER_INGRESS_HEADER &&
+           memcmp(ingress->payload, "FGI1", 4) == 0;
+}
+
+static size_t
+rdl_event_limit(uint32_t type)
+{
+    if (type == RDL_FOLLOWER_APPEND)
+        return (size_t) RDL_MAX_PAYLOAD + 8;
+    if (type == RDL_FOLLOWER_IMAGE)
+        return (size_t) RDL_MAX_PAYLOAD + RDL_FOLLOWER_INGRESS_HEADER;
+    return RDL_MAX_PAYLOAD;
+}
+
+static unsigned char *
+follower_ingress_copy(uint64_t index, uint64_t term,
+                      const void *descriptor, size_t len)
+{
+    unsigned char *copy = malloc(RDL_FOLLOWER_INGRESS_HEADER + len);
+    if (!copy) return NULL;
+    memcpy(copy, "FGI1", 4);
+    put64(copy + 4, index);
+    put64(copy + 12, term);
+    if (len) memcpy(copy + RDL_FOLLOWER_INGRESS_HEADER, descriptor, len);
+    return copy;
 }
 
 /* CRC-32/IEEE over every retained byte. Slicing by eight preserves the
@@ -181,12 +232,13 @@ checkpoint_due(const RaftDurableLog *log)
     uint64_t minimal, events, obsolete;
 
     if (log->events_since_checkpoint < RDL_CHECKPOINT_EVENTS ||
-        live > UINT64_MAX - 5 || log->ingress_count > UINT64_MAX - live - 5)
+        live > UINT64_MAX - 6 || log->ingress_count > UINT64_MAX - live - 6)
         return false;
     minimal = live + (log->base > 0 ? 1 : 0) +
               (log->committed > log->base ? 1 : 0) +
               (log->config_index > 0 ? 1 : 0) + 1;
     minimal += log->initial_context_len > 0 ? 1 : 0;
+    minimal += log->capabilities != 0 ? 1 : 0;
     minimal += log->ingress_count;
     events = log->next_seq - 1;
     obsolete = events > minimal ? events - minimal : 0;
@@ -320,12 +372,137 @@ rdl_close(RaftDurableLog *log)
     free(log->initial_context);
     for (i = 0; i < log->ingress_count; i++) free(log->ingress[i].payload);
     free(log->ingress);
+    free(log->follower_conflicts);
     if (log->fd >= 0) close(log->fd);
     if (log->lock_fd >= 0) close(log->lock_fd);
     if (log->dir_fd >= 0) close(log->dir_fd);
     free(log->dir_path);
     free(log->filename);
     free(log);
+}
+
+static int
+follower_conflict_reserve(RaftDurableLog *log)
+{
+    size_t cap;
+    RdlFollowerConflict *p;
+    if (log->follower_conflict_count < log->follower_conflict_capacity) return 0;
+    if (log->follower_conflict_capacity > SIZE_MAX / 2 / sizeof(*p))
+    { errno = EOVERFLOW; return -1; }
+    cap = log->follower_conflict_capacity ? log->follower_conflict_capacity * 2 : 8;
+    p = realloc(log->follower_conflicts, cap * sizeof(*p));
+    if (!p) return -1;
+    log->follower_conflicts = p; log->follower_conflict_capacity = cap;
+    return 0;
+}
+
+static void
+follower_conflict_add(RaftDurableLog *log, uint64_t plsn, uint64_t term,
+                      const unsigned char *proof)
+{
+    RdlFollowerConflict *p = &log->follower_conflicts[log->follower_conflict_count++];
+    p->plsn = plsn; p->term = term; memcpy(p->proof, proof, sizeof(p->proof));
+}
+
+static size_t
+follower_conflict_find(const RaftDurableLog *log, uint64_t plsn,
+                       const unsigned char *proof)
+{
+    size_t i;
+    for (i=0; i<log->follower_conflict_count; i++)
+        if (log->follower_conflicts[i].plsn == plsn &&
+            !memcmp(log->follower_conflicts[i].proof, proof, RDL_FOLLOWER_PROOF_BYTES))
+            return i;
+    return log->follower_conflict_count;
+}
+
+static void
+follower_conflict_remove(RaftDurableLog *log, size_t at)
+{
+    memmove(log->follower_conflicts + at, log->follower_conflicts + at + 1,
+            (log->follower_conflict_count - at - 1) * sizeof(*log->follower_conflicts));
+    log->follower_conflict_count--;
+}
+
+static bool
+follower_barrier_covers(const RaftDurableLog *log, uint64_t index)
+{
+    size_t i;
+    for (i=0; i<log->ingress_count; i++)
+        if (follower_ingress(&log->ingress[i]) &&
+            get64(log->ingress[i].payload+4) <= index)
+            return true;
+    for (i=0; i<log->follower_conflict_count; i++)
+        if (get64(log->follower_conflicts[i].proof+56) <= index)
+            return true;
+    return false;
+}
+
+/* The external caller must prove the persisted PENDING PartWAL stage and
+ * physical truncate before entering this storage-only identity check. */
+static void
+encode_follower_proof(unsigned char out[RDL_FOLLOWER_PROOF_BYTES],
+                      const RdlFollowerConflictProof *p)
+{
+    memcpy(out, p->cluster_uuid, 16);
+    put64(out+16,p->group); put64(out+24,p->generation);
+    put64(out+32,p->local_incarnation); put64(out+40,p->system_identifier);
+    put32(out+48,p->node_id); put32(out+52,p->partition_oid);
+    put64(out+56,p->conflict_index); put64(out+64,p->keep_plsn);
+    put64(out+72,p->old_term); put64(out+80,p->replacement_term);
+    put64(out+88,p->entry_index); put64(out+96,p->entry_term);
+    put32(out+104,p->stage);
+}
+
+static void
+decode_follower_proof(const unsigned char in[RDL_FOLLOWER_PROOF_BYTES],
+                      RdlFollowerConflictProof *p)
+{
+    memset(p,0,sizeof(*p)); memcpy(p->cluster_uuid,in,16);
+    p->group=get64(in+16); p->generation=get64(in+24);
+    p->local_incarnation=get64(in+32); p->system_identifier=get64(in+40);
+    p->node_id=get32(in+48); p->partition_oid=get32(in+52);
+    p->conflict_index=get64(in+56); p->keep_plsn=get64(in+64);
+    p->old_term=get64(in+72); p->replacement_term=get64(in+80);
+    p->entry_index=get64(in+88); p->entry_term=get64(in+96);
+    p->stage=get32(in+104);
+}
+
+static bool
+follower_abandon_valid(RaftDurableLog *log, const RdlIngress *intent,
+                       const unsigned char *proof, size_t proof_len)
+{
+    uint64_t conflict, keep, old_term, replacement, index, term;
+    RdlEntry *current;
+    if (!proof || proof_len != RDL_FOLLOWER_PROOF_BYTES || !follower_ingress(intent) ||
+        memcmp(proof, log->identity.cluster_uuid, 16) ||
+        get64(proof+16) != log->identity.group ||
+        get64(proof+24) != log->identity.generation ||
+        get64(proof+32) != log->identity.local_incarnation ||
+        !get64(proof+40) || get32(proof+48) != log->identity.node_id ||
+        !get32(proof+52) || get32(proof+104) != 1)
+        return false;
+    conflict=get64(proof+56); keep=get64(proof+64);
+    old_term=get64(proof+72); replacement=get64(proof+80);
+    index=get64(proof+88); term=get64(proof+96);
+    if (!conflict || !old_term || replacement <= old_term ||
+        conflict > index || keep >= intent->plsn ||
+        index != get64(intent->payload+4) || term != intent->term ||
+        term != get64(intent->payload+12) || log->committed >= conflict ||
+        (index == conflict && term != old_term))
+        return false;
+    /* Old descriptor must no longer be the current RDL entry. A same-term
+     * mismatch is corruption, not authority to discard it. */
+    if (index <= log->base) return false;
+    if (index <= log->last)
+    {
+        current=&log->entries[index-log->base-1];
+        if (current->term < replacement || current->term == term)
+            return false;
+        if (index == conflict && current->term != replacement)
+            return false;
+    }
+    return true;
 }
 
 static int
@@ -340,16 +517,151 @@ apply_recovered(RaftDurableLog *log, uint32_t type, uint64_t index,
             goto corrupt;
         if (type == RDL_LOCAL_INGRESS)
         {
-            if (found || !payload || !len) goto corrupt;
+            if (found || !payload || !len ||
+                (len >= 4 && memcmp(payload, "FGI1", 4) == 0)) goto corrupt;
             if (ingress_reserve(log) < 0) return -1;
             ingress_insert_owned(log, at, index, term, payload, len);
         }
         else
         {
-            if (!found || len || log->ingress[at].term != term) goto corrupt;
+            if (!found || len || log->ingress[at].term != term ||
+                follower_ingress(&log->ingress[at])) goto corrupt;
             ingress_remove(log, at);
             free(payload);
         }
+        return 0;
+    }
+    if (type == RDL_FOLLOWER_IMAGE)
+    {
+        size_t at = ingress_position(log, index);
+        if (log->version != RDL_DATA_VERSION || !log->identity.group ||
+            !index || !term || flags || !payload ||
+            len <= RDL_FOLLOWER_INGRESS_HEADER ||
+            len > (size_t) RDL_MAX_PAYLOAD + RDL_FOLLOWER_INGRESS_HEADER ||
+            memcmp(payload, "FGI1", 4) != 0 || get64(payload + 4) == 0 ||
+            get64(payload + 12) != term ||
+            (at < log->ingress_count && log->ingress[at].plsn == index))
+            goto corrupt;
+        if (ingress_reserve(log) < 0) return -1;
+        ingress_insert_owned(log, at, index, term, payload, len);
+        return 0;
+    }
+    if (type == RDL_FOLLOWER_APPEND)
+    {
+        uint64_t plsn;
+        size_t at, desc_len;
+        unsigned char *desc, *intent;
+        RdlEntry *entry;
+        if (log->version != RDL_DATA_VERSION || !log->identity.group || flags ||
+            len <= 8 || len - 8 > RDL_MAX_PAYLOAD || !payload ||
+            log->last == UINT64_MAX || index != log->last + 1 || !term ||
+            (log->last && term < (log->last == log->base ? log->base_term :
+                                  log->entries[log->last - log->base - 1].term)))
+            goto corrupt;
+        plsn = get64(payload);
+        at = ingress_position(log, plsn);
+        if (!plsn || (at < log->ingress_count && log->ingress[at].plsn == plsn))
+            goto corrupt;
+        desc_len = len - 8;
+        desc = malloc(desc_len);
+        intent = follower_ingress_copy(index, term, payload + 8, desc_len);
+        if (!desc || !intent) { free(desc); free(intent); return -1; }
+        memcpy(desc, payload + 8, desc_len);
+        if (ensure_capacity(log, index) < 0 || ingress_reserve(log) < 0)
+        { free(desc); free(intent); return -1; }
+        entry = &log->entries[index - log->base - 1];
+        entry->term = term; entry->len = desc_len; entry->payload = desc;
+        log->last = index;
+        ingress_insert_owned(log, at, plsn, term, intent,
+                             RDL_FOLLOWER_INGRESS_HEADER + desc_len);
+        free(payload);
+        return 0;
+    }
+    if (type == RDL_FOLLOWER_ABANDON)
+    {
+        size_t at = ingress_position(log, index);
+        if (flags || !index || !term || at == log->ingress_count ||
+            log->ingress[at].plsn != index || log->ingress[at].term != term ||
+            !follower_abandon_valid(log, &log->ingress[at], payload, len))
+            goto corrupt;
+        if (follower_conflict_reserve(log) < 0) return -1;
+        follower_conflict_add(log, index, term, payload);
+        ingress_remove(log, at);
+        free(payload);
+        return 0;
+    }
+    if (type == RDL_FOLLOWER_CONFLICT_COMPLETE)
+    {
+        size_t at;
+        uint64_t final_plsn, conflict_index, replacement;
+        RdlEntry *entry;
+        if (flags || !index || !term || !payload ||
+            len != RDL_FOLLOWER_PROOF_BYTES + 8)
+            goto corrupt;
+        at = follower_conflict_find(log, index, payload);
+        conflict_index = get64(payload + 56); replacement = get64(payload + 80);
+        final_plsn = get64(payload + RDL_FOLLOWER_PROOF_BYTES);
+        if (at == log->follower_conflict_count ||
+            log->follower_conflicts[at].term != term ||
+            final_plsn < get64(payload + 64) || conflict_index <= log->base)
+            goto corrupt;
+        if (conflict_index > log->last)
+        {
+            /* A durable cut with no replacement can finish at keep; this
+             * lets recovery proceed even if the original leader vanished. */
+            if (log->last != conflict_index - 1 || final_plsn != get64(payload + 64))
+                goto corrupt;
+        }
+        else
+        {
+            entry = &log->entries[conflict_index - log->base - 1];
+            if (entry->term != replacement) goto corrupt;
+        }
+        follower_conflict_remove(log, at);
+        free(payload);
+        return 0;
+    }
+    if (type == RDL_FOLLOWER_RESOLVE)
+    {
+        size_t at = ingress_position(log, index);
+        uint64_t entry_index;
+        RdlIngress *intent;
+        RdlEntry *entry;
+        if (flags || len != 8 || !payload || !index || !term ||
+            at == log->ingress_count || log->ingress[at].plsn != index)
+            goto corrupt;
+        intent = &log->ingress[at];
+        entry_index = get64(payload);
+        if (!follower_ingress(intent) || intent->term != term ||
+            get64(intent->payload + 4) != entry_index ||
+            get64(intent->payload + 12) != term ||
+            entry_index <= log->base || entry_index > log->last)
+            goto corrupt;
+        entry = &log->entries[entry_index - log->base - 1];
+        if (entry->term != term || entry->len != intent->len - RDL_FOLLOWER_INGRESS_HEADER ||
+            memcmp(entry->payload, intent->payload + RDL_FOLLOWER_INGRESS_HEADER, entry->len))
+            goto corrupt;
+        ingress_remove(log, at);
+        free(payload);
+        return 0;
+    }
+    if (type == RDL_CAPABILITIES)
+    {
+        uint64_t caps;
+        if (index || term || flags || len != 8 || !payload ||
+            log->capabilities || log->base || log->last || log->committed)
+            goto corrupt;
+        caps = get64(payload);
+        if ((log->identity.group == 0 &&
+             (log->version != RDL_CONTROL_VERSION || !caps ||
+              (caps & ~(RDL_CAP_CONTROL_ANCHOR | RDL_CAP_CONTROL_DB_BIND |
+                         RDL_CAP_CONTROL_AUTH)))) ||
+            (log->identity.group != 0 &&
+             (log->version != RDL_DATA_VERSION || !caps ||
+              (caps & ~(RDL_CAP_CLEANUP_FENCE | RDL_CAP_DTX_DRIVER)))))
+            goto corrupt;
+        log->capabilities = caps;
+        free(payload);
         return 0;
     }
     if (type == RDL_INITIAL_CONTEXT)
@@ -397,7 +709,7 @@ apply_recovered(RaftDurableLog *log, uint32_t type, uint64_t index,
     {
         size_t nretain;
 
-        if (log->ingress_count || index == 0 || term == 0 || index < log->base ||
+        if (log->ingress_count || log->follower_conflict_count || index == 0 || term == 0 || index < log->base ||
             (!flags && index < log->committed) || flags > 1 ||
             (flags && (index > log->last ||
                        (index == log->base ? log->base_term :
@@ -436,15 +748,17 @@ apply_recovered(RaftDurableLog *log, uint32_t type, uint64_t index,
         return 0;
     }
     if (type == RDL_CHECKPOINT && len == 0 && flags == 0 &&
-        index == log->last && term == log->committed)
+        !log->follower_conflict_count && index == log->last && term == log->committed)
         return 0;
     if (len || term || flags) goto corrupt;
-    if (type == RDL_TRUNCATE && index >= log->committed && index < log->last)
+    if (type == RDL_TRUNCATE && !log->follower_conflict_count &&
+        index >= log->committed && index < log->last)
     {
         free_entries_after(log, index);
         return 0;
     }
-    if (type == RDL_COMMIT && index > log->committed && index <= log->last)
+    if (type == RDL_COMMIT && index > log->committed && index <= log->last &&
+        !follower_barrier_covers(log, index))
     {
         log->committed = index;
         return 0;
@@ -516,7 +830,7 @@ recover_window(RaftDurableLog *log, off_t size, RdlReadWindow *window)
         len = get32(h + 32);
         if (get32(h) != RDL_MAGIC || get64(h + 8) != seq || seq == UINT64_MAX ||
             (type == RDL_INITIAL_CONTEXT && seq != 1) ||
-            (type != RDL_SNAPSHOT && get32(h + 36) != 0) || len > RDL_MAX_PAYLOAD ||
+            (type != RDL_SNAPSHOT && get32(h + 36) != 0) || len > rdl_event_limit(type) ||
             size - off - (off_t)sizeof(h) < (off_t)len)
         { errno = EILSEQ; return -1; }
         if (len)
@@ -654,7 +968,7 @@ manifest_check(RaftDurableLog *log)
 static RaftDurableLog *
 open_impl(const char *path, const RdlIdentity *identity,
           uint64_t required_commit_floor, bool create_new,
-          bool staged_resume, int *lock_busy)
+          bool staged_resume, bool reserve_only, int *lock_busy)
 {
     unsigned char h[RDL_V4_HEADER] = {0};
     RaftDurableLog *log;
@@ -703,6 +1017,27 @@ open_impl(const char *path, const RdlIdentity *identity,
                  (unsigned long long)identity->group) >= (int)sizeof(log->lock_name) ||
         !strcmp(log->filename, log->lock_name))
     { errno = EINVAL; goto fail; }
+
+    if (reserve_only && !staged_resume)
+    {
+        struct stat existing_data, existing_manifest;
+        /* Never create a fresh manifest around an already present data file
+         * with no manifest. This is historical state, not initial evidence.
+         * When both names exist we still attempt the lock below to report an
+         * active reservation as busy instead of misreporting it as stale. */
+        if (fstatat(log->dir_fd, log->filename, &existing_data,
+                    AT_SYMLINK_NOFOLLOW) == 0)
+        {
+            if (fstatat(log->dir_fd, log->lock_name, &existing_manifest,
+                        AT_SYMLINK_NOFOLLOW) < 0)
+            {
+                if (errno == ENOENT) errno = EEXIST;
+                goto fail;
+            }
+        }
+        else if (errno != ENOENT)
+            goto fail;
+    }
 
     if (staged_resume)
     {
@@ -784,6 +1119,17 @@ open_impl(const char *path, const RdlIdentity *identity,
         goto fail;
     }
     if (check_ownership(log) < 0 || fstat(log->fd, &st) < 0) goto fail;
+    if (reserve_only)
+    {
+        /* A complete journal cannot be mistaken for an initial reservation.
+         * Recovery of a short inode requires separate exact STAGING proof. */
+        if (!create_new || st.st_size >= (off_t)log->header_size)
+        { errno = EEXIST; goto fail; }
+        if (fdatasync(log->fd) < 0 || fsync(log->dir_fd) < 0 ||
+            check_ownership(log) < 0)
+            goto fail;
+        return log;
+    }
     if (create_new)
     {
         if (short_data)
@@ -845,30 +1191,110 @@ fail:
     return NULL;
 }
 
+struct RdlInitReservation
+{
+    RaftDurableLog *journal;
+};
+
+RdlInitReservation *
+rdl_reserve_initial(const char *path, const RdlIdentity *identity,
+                    int resume_short, int *lock_busy)
+{
+    RdlInitReservation *reservation;
+    RaftDurableLog *journal;
+    int saved;
+
+    if (lock_busy) *lock_busy = 0;
+    if ((resume_short != 0 && resume_short != 1) ||
+        (resume_short && identity && identity->group == 0))
+    { errno = EINVAL; return NULL; }
+    reservation = calloc(1, sizeof(*reservation));
+    if (!reservation) return NULL;
+    journal = open_impl(path, identity, 0, true, resume_short != 0, true, lock_busy);
+    if (!journal)
+    {
+        saved = errno;
+        free(reservation);
+        errno = saved;
+        return NULL;
+    }
+    reservation->journal = journal;
+    return reservation;
+}
+
+RaftDurableLog *
+rdl_finish_initial(RdlInitReservation *reservation)
+{
+    unsigned char h[RDL_V4_HEADER] = {0};
+    RaftDurableLog *log;
+    struct stat st;
+
+    if (!reservation || !(log = reservation->journal) || log->poisoned)
+    { errno = EINVAL; return NULL; }
+    if (check_ownership(log) < 0 || fstat(log->fd, &st) < 0)
+        goto fail;
+    if (st.st_size >= (off_t)log->header_size)
+    { errno = EEXIST; goto fail; }
+    /* Truncating an interrupted short prefix is permitted only because the
+     * caller supplied independently verified exact STAGING authority. */
+    if (st.st_size != 0 && ftruncate(log->fd, 0) < 0)
+        goto fail;
+    memcpy(h, log->version == RDL_DATA_VERSION ? "SRLOG004" : "SRLOG003", 8);
+    put32(h + 8, log->version);
+    put64(h + 16, log->identity.group);
+    put64(h + 24, log->identity.generation);
+    memcpy(h + 32, log->identity.cluster_uuid, 16);
+    if (log->version == RDL_DATA_VERSION)
+    {
+        put32(h + 48, log->identity.node_id);
+        put64(h + 52, log->identity.local_incarnation);
+    }
+    put32(h + log->header_size - 4,
+          checksum(h, log->header_size - 4, NULL, 0));
+    if (write_full(log->fd, h, log->header_size, 0) < 0 ||
+        fdatasync(log->fd) < 0 || fsync(log->dir_fd) < 0 ||
+        check_ownership(log) < 0 || recover(log, (off_t)log->header_size) < 0)
+        goto fail;
+    reservation->journal = NULL;
+    free(reservation);
+    return log;
+fail:
+    log->poisoned = true; /* outcome may be unknown; release and revalidate */
+    return NULL;
+}
+
+void
+rdl_release_initial(RdlInitReservation *reservation)
+{
+    if (!reservation) return;
+    rdl_close(reservation->journal);
+    free(reservation);
+}
+
 RaftDurableLog *
 rdl_create(const char *path, const RdlIdentity *identity)
 {
-    return open_impl(path, identity, 0, true, false, NULL);
+    return open_impl(path, identity, 0, true, false, false, NULL);
 }
 
 RaftDurableLog *
 rdl_create_staged_resume(const char *path, const RdlIdentity *identity)
 {
-    return open_impl(path, identity, 0, true, true, NULL);
+    return open_impl(path, identity, 0, true, true, false, NULL);
 }
 
 RaftDurableLog *
 rdl_open(const char *path, const RdlIdentity *identity,
          uint64_t required_commit_floor)
 {
-    return open_impl(path, identity, required_commit_floor, false, false, NULL);
+    return open_impl(path, identity, required_commit_floor, false, false, false, NULL);
 }
 
 RaftDurableLog *
 rdl_open_status(const char *path, const RdlIdentity *identity,
                 uint64_t required_commit_floor, int *lock_busy)
 {
-    return open_impl(path, identity, required_commit_floor, false, false, lock_busy);
+    return open_impl(path, identity, required_commit_floor, false, false, false, lock_busy);
 }
 
 /* Emit an event into a private replacement image without publishing any
@@ -880,7 +1306,7 @@ image_event(RaftDurableLog *log, int fd, off_t *offset, uint64_t *seq,
 {
     unsigned char h[RDL_REC_HEADER] = {0};
 
-    if (*seq == UINT64_MAX || len > RDL_MAX_PAYLOAD ||
+    if (*seq == UINT64_MAX || len > rdl_event_limit(type) ||
         (uint64_t)*offset > (uint64_t)INT64_MAX - sizeof(h) - len)
     { errno = EOVERFLOW; return -1; }
     put32(h, RDL_MAGIC); put32(h + 4, type); put64(h + 8, *seq);
@@ -912,6 +1338,7 @@ rdl_checkpoint(RaftDurableLog *log)
 
     if (!log || log->poisoned) { errno = EIO; return -1; }
     if (check_ownership(log) < 0) return -1;
+    if (log->follower_conflict_count) { errno = EBUSY; return -1; }
     offset = (off_t)log->header_size;
     path_len = strlen(log->dir_path) + sizeof("/.rdl-rotate-XXXXXX");
     tmp_path = malloc(path_len);
@@ -942,6 +1369,14 @@ rdl_checkpoint(RaftDurableLog *log)
         image_event(log, tmpfd, &offset, &seq, RDL_INITIAL_CONTEXT,
                     0, 0, log->initial_context, log->initial_context_len, 0) < 0)
         goto fail;
+    if (log->capabilities)
+    {
+        unsigned char caps[8];
+        put64(caps, log->capabilities);
+        if (image_event(log, tmpfd, &offset, &seq, RDL_CAPABILITIES,
+                        0, 0, caps, sizeof(caps), 0) < 0)
+            goto fail;
+    }
     if (log->base > 0 &&
         image_event(log, tmpfd, &offset, &seq, RDL_SNAPSHOT,
                     log->base, log->base_term, log->snapshot,
@@ -968,7 +1403,10 @@ rdl_checkpoint(RaftDurableLog *log)
     for (i = 0; i < log->ingress_count; i++)
     {
         const RdlIngress *capture = &log->ingress[i];
-        if (image_event(log, tmpfd, &offset, &seq, RDL_LOCAL_INGRESS,
+        /* Preserve the distinct follower event through compaction. An older
+         * reader must not silently accept unresolved FGI1 as local capture. */
+        if (image_event(log, tmpfd, &offset, &seq,
+                        follower_ingress(capture) ? RDL_FOLLOWER_IMAGE : RDL_LOCAL_INGRESS,
                         capture->plsn, capture->term, capture->payload,
                         capture->len, 0) < 0)
             goto fail;
@@ -1033,6 +1471,49 @@ fail:
     return -1;
 }
 
+int
+rdl_get_capabilities(RaftDurableLog *log, uint64_t *out)
+{
+    if (!log || log->poisoned) { errno = EIO; return -1; }
+    if (check_ownership(log) < 0) return -1;
+    if (!out) { errno = EINVAL; return -1; }
+    *out = log->capabilities;
+    return 0;
+}
+
+int
+rdl_enable_capabilities(RaftDurableLog *log, uint64_t required)
+{
+    uint64_t old;
+    if (!log || log->poisoned) { errno = EIO; return -1; }
+    if (check_ownership(log) < 0) return -1;
+    if ((log->identity.group == 0 &&
+         (log->version != RDL_CONTROL_VERSION || !required ||
+          (required & ~(RDL_CAP_CONTROL_ANCHOR | RDL_CAP_CONTROL_DB_BIND |
+                        RDL_CAP_CONTROL_AUTH)))) ||
+        (log->identity.group != 0 &&
+         (log->version != RDL_DATA_VERSION || !required ||
+          (required & ~(RDL_CAP_CLEANUP_FENCE | RDL_CAP_DTX_DRIVER)))))
+    { errno = EINVAL; return -1; }
+    /* Do not consume the only seq=1 slot before a first native-placement
+     * admission can install its immutable initial context. A caught-up
+     * learner may use the capability once its journal has actual history. */
+    if (!log->initial_context_len && !log->base && !log->last && !log->committed)
+    { errno = EPERM; return -1; }
+    if ((log->capabilities & required) == required)
+        return 0; /* rdl_open re-synced the identity-bound image */
+    old = log->capabilities;
+    log->capabilities |= required;
+    if (rdl_checkpoint(log) < 0)
+    {
+        int saved = errno;
+        log->capabilities = old; /* poisoned handle still requires reopen */
+        errno = saved;
+        return -1;
+    }
+    return 0;
+}
+
 /* Append one complete event and sync it before publishing the in-memory
  * state. A failure may have written all or part of the event: poison the
  * handle, leave the file untouched for inspection, and report uncertainty. */
@@ -1046,7 +1527,7 @@ write_event(RaftDurableLog *log, uint32_t type, uint64_t index, uint64_t term,
     if (checkpoint_due(log) &&
         rdl_checkpoint(log) < 0 && log->poisoned)
         return -1;
-    if (log->next_seq == UINT64_MAX || len > RDL_MAX_PAYLOAD ||
+    if (log->next_seq == UINT64_MAX || len > rdl_event_limit(type) ||
         (uint64_t)log->offset > (uint64_t)INT64_MAX - sizeof(h) - len)
     { errno = EOVERFLOW; return -1; }
     put32(h, RDL_MAGIC); put32(h + 4, type); put64(h + 8, log->next_seq);
@@ -1096,6 +1577,7 @@ rdl_commit(RaftDurableLog *log, uint64_t index)
 {
     if (!log || log->poisoned) { errno = EIO; return -1; }
     if (check_ownership(log) < 0) return -1;
+    if (follower_barrier_covers(log, index)) { errno = EBUSY; return -1; }
     if (index < log->committed || index > log->last) { errno = EINVAL; return -1; }
     if (index == log->committed) return 0;
     if (write_event(log, RDL_COMMIT, index, 0, NULL, 0, 0) < 0) return -1;
@@ -1111,7 +1593,8 @@ rdl_stage_ingress(RaftDurableLog *log, uint64_t plsn, uint64_t origin_term,
     unsigned char *copy;
     if (!log || log->poisoned) { errno = EIO; return -1; }
     if (check_ownership(log) < 0) return -1;
-    if (!log->identity.group || !plsn || !origin_term || !payload || !len || len > RDL_MAX_PAYLOAD)
+    if (!log->identity.group || !plsn || !origin_term || !payload || !len || len > RDL_MAX_PAYLOAD ||
+        (len >= 4 && memcmp(payload, "FGI1", 4) == 0))
     { errno = EINVAL; return -1; }
     at = ingress_position(log, plsn);
     if (at < log->ingress_count && log->ingress[at].plsn == plsn)
@@ -1178,8 +1661,186 @@ rdl_resolve_ingress(RaftDurableLog *log, uint64_t plsn, uint64_t origin_term)
     at = ingress_position(log, plsn);
     if (at == log->ingress_count || log->ingress[at].plsn != plsn) return 0;
     if (log->ingress[at].term != origin_term) { errno = EINVAL; return -1; }
+    if (follower_ingress(&log->ingress[at])) { errno = EPERM; return -1; }
     if (write_event(log, RDL_RESOLVE_INGRESS, plsn, origin_term, NULL, 0, 0) < 0) return -1;
     ingress_remove(log, at);
+    return 0;
+}
+
+int
+rdl_append_follower_ingress(RaftDurableLog *log, uint64_t index, uint64_t term,
+                            uint64_t plsn, const void *descriptor, size_t len)
+{
+    size_t at;
+    unsigned char *entry_copy, *intent, *event;
+    RdlEntry *entry;
+    if (!log || log->poisoned) { errno = EIO; return -1; }
+    if (check_ownership(log) < 0) return -1;
+    if (log->version != RDL_DATA_VERSION || !log->identity.group || !plsn ||
+        !index || !term || !descriptor || !len || len > RDL_MAX_PAYLOAD)
+    { errno = EINVAL; return -1; }
+    at = ingress_position(log, plsn);
+    if (at < log->ingress_count && log->ingress[at].plsn == plsn)
+    {
+        const RdlIngress *prior = &log->ingress[at];
+        if (follower_ingress(prior) && prior->term == term &&
+            get64(prior->payload + 4) == index && get64(prior->payload + 12) == term &&
+            prior->len == RDL_FOLLOWER_INGRESS_HEADER + len &&
+            !memcmp(prior->payload + RDL_FOLLOWER_INGRESS_HEADER, descriptor, len) &&
+            index > log->base && index <= log->last &&
+            log->entries[index - log->base - 1].term == term &&
+            log->entries[index - log->base - 1].len == len &&
+            !memcmp(log->entries[index - log->base - 1].payload, descriptor, len))
+            return 0;
+        errno = EEXIST; return -1;
+    }
+    if (log->last == UINT64_MAX || index != log->last + 1 ||
+        (log->last && term < (log->last == log->base ? log->base_term :
+                              log->entries[log->last - log->base - 1].term)))
+    { errno = EINVAL; return -1; }
+    entry_copy = malloc(len);
+    intent = follower_ingress_copy(index, term, descriptor, len);
+    event = malloc(len + 8);
+    if (!entry_copy || !intent || !event)
+    { free(entry_copy); free(intent); free(event); return -1; }
+    memcpy(entry_copy, descriptor, len);
+    put64(event, plsn); memcpy(event + 8, descriptor, len);
+    if (ensure_capacity(log, index) < 0 || ingress_reserve(log) < 0 ||
+        write_event(log, RDL_FOLLOWER_APPEND, index, term, event, len + 8, 0) < 0)
+    { int saved = errno; free(entry_copy); free(intent); free(event); errno = saved; return -1; }
+    free(event);
+    entry = &log->entries[index - log->base - 1];
+    entry->term = term; entry->len = len; entry->payload = entry_copy;
+    log->last = index;
+    ingress_insert_owned(log, at, plsn, term, intent, RDL_FOLLOWER_INGRESS_HEADER + len);
+    return 0;
+}
+
+int
+rdl_get_follower_ingress(RaftDurableLog *log, uint64_t plsn, uint64_t *index,
+                         uint64_t *term, const void **descriptor, size_t *len)
+{
+    size_t at;
+    RdlIngress *intent;
+    if (!log || log->poisoned) { errno = EIO; return -1; }
+    if (check_ownership(log) < 0) return -1;
+    at = ingress_position(log, plsn);
+    if (!plsn || at == log->ingress_count || log->ingress[at].plsn != plsn)
+    { errno = ENOENT; return -1; }
+    intent = &log->ingress[at];
+    if (!follower_ingress(intent) || get64(intent->payload + 12) != intent->term)
+    { errno = EILSEQ; return -1; }
+    if (index) *index = get64(intent->payload + 4);
+    if (term) *term = intent->term;
+    if (descriptor) *descriptor = intent->payload + RDL_FOLLOWER_INGRESS_HEADER;
+    if (len) *len = intent->len - RDL_FOLLOWER_INGRESS_HEADER;
+    return 0;
+}
+
+int
+rdl_resolve_follower_ingress(RaftDurableLog *log, uint64_t plsn, uint64_t index,
+                             uint64_t term, const void *descriptor, size_t len)
+{
+    const void *captured, *entry;
+    size_t captured_len, entry_len;
+    uint64_t captured_index, captured_term, entry_term;
+    unsigned char payload[8];
+    size_t at;
+    if (!descriptor || !len || !index || !term) { errno = EINVAL; return -1; }
+    /* A missing intent alone cannot distinguish an already-resolved request
+     * from one that was never staged. Return ENOENT so the caller can
+     * revalidate its durable RDL and physical outcome rather than guessing. */
+    if (rdl_get_follower_ingress(log, plsn, &captured_index, &captured_term,
+                                 &captured, &captured_len) < 0)
+        return -1;
+    if (captured_index != index || captured_term != term || captured_len != len ||
+        memcmp(captured, descriptor, len) ||
+        rdl_get(log, index, &entry_term, &entry, &entry_len) < 0 ||
+        entry_term != term || entry_len != len || memcmp(entry, descriptor, len))
+    { errno = EINVAL; return -1; }
+    put64(payload, index);
+    if (write_event(log, RDL_FOLLOWER_RESOLVE, plsn, term, payload, sizeof(payload), 0) < 0)
+        return -1;
+    at = ingress_position(log, plsn);
+    ingress_remove(log, at);
+    return 0;
+}
+
+int
+rdl_abandon_follower_ingress(RaftDurableLog *log, uint64_t plsn,
+                             const void *descriptor, size_t len,
+                             const RdlFollowerConflictProof *proof)
+{
+    size_t at;
+    unsigned char encoded[RDL_FOLLOWER_PROOF_BYTES];
+    RdlIngress *intent;
+    if (!log || log->poisoned) { errno = EIO; return -1; }
+    if (check_ownership(log) < 0) return -1;
+    if (!plsn || !descriptor || !len || !proof) { errno = EINVAL; return -1; }
+    at = ingress_position(log, plsn);
+    if (at == log->ingress_count || log->ingress[at].plsn != plsn)
+    { errno = ENOENT; return -1; }
+    intent = &log->ingress[at];
+    if (!follower_ingress(intent) || intent->len != RDL_FOLLOWER_INGRESS_HEADER + len ||
+        memcmp(intent->payload + RDL_FOLLOWER_INGRESS_HEADER, descriptor, len))
+    { errno = EINVAL; return -1; }
+    encode_follower_proof(encoded, proof);
+    if (!follower_abandon_valid(log, intent, encoded, sizeof(encoded)))
+    { errno = EINVAL; return -1; }
+    if (follower_conflict_reserve(log) < 0)
+        return -1;
+    if (write_event(log, RDL_FOLLOWER_ABANDON, plsn, intent->term,
+                    encoded, sizeof(encoded), 0) < 0)
+        return -1;
+    follower_conflict_add(log, plsn, intent->term, encoded);
+    ingress_remove(log, at);
+    return 0;
+}
+
+int
+rdl_first_follower_conflict(RaftDurableLog *log, uint64_t *plsn,
+                            RdlFollowerConflictProof *proof)
+{
+    if (!log || log->poisoned) { errno = EIO; return -1; }
+    if (check_ownership(log) < 0) return -1;
+    if (!plsn || !proof) { errno = EINVAL; return -1; }
+    if (!log->follower_conflict_count) { errno = ENOENT; return -1; }
+    *plsn=log->follower_conflicts[0].plsn;
+    decode_follower_proof(log->follower_conflicts[0].proof, proof);
+    return 0;
+}
+
+int
+rdl_complete_follower_conflict(RaftDurableLog *log, uint64_t plsn,
+                               const RdlFollowerConflictProof *proof,
+                               uint64_t final_plsn)
+{
+    unsigned char encoded[RDL_FOLLOWER_PROOF_BYTES + 8];
+    size_t at;
+    RdlEntry *entry;
+    if (!log || log->poisoned) { errno = EIO; return -1; }
+    if (check_ownership(log) < 0) return -1;
+    if (!plsn || !proof) { errno = EINVAL; return -1; }
+    encode_follower_proof(encoded, proof);
+    at=follower_conflict_find(log, plsn, encoded);
+    if (at == log->follower_conflict_count) { errno = ENOENT; return -1; }
+    if (final_plsn < proof->keep_plsn || proof->conflict_index <= log->base)
+    { errno = EINVAL; return -1; }
+    if (proof->conflict_index > log->last)
+    {
+        if (log->last != proof->conflict_index - 1 || final_plsn != proof->keep_plsn)
+        { errno = EINVAL; return -1; }
+    }
+    else
+    {
+        entry=&log->entries[proof->conflict_index-log->base-1];
+        if (entry->term != proof->replacement_term) { errno = EINVAL; return -1; }
+    }
+    put64(encoded + RDL_FOLLOWER_PROOF_BYTES, final_plsn);
+    if (write_event(log, RDL_FOLLOWER_CONFLICT_COMPLETE, plsn,
+                    log->follower_conflicts[at].term, encoded, sizeof(encoded), 0) < 0)
+        return -1;
+    follower_conflict_remove(log, at);
     return 0;
 }
 
@@ -1191,6 +1852,7 @@ rdl_truncate(RaftDurableLog *log, uint64_t last_index)
     if (check_ownership(log) < 0) return -1;
     if (last_index < log->committed || last_index > log->last) { errno = EINVAL; return -1; }
     if (last_index == log->last) return 0;
+    if (log->follower_conflict_count) { errno = EBUSY; return -1; }
     removed = log->last - last_index;
     if (write_event(log, RDL_TRUNCATE, last_index, 0, NULL, 0, 0) < 0) return -1;
     free_entries_after(log, last_index);
@@ -1211,7 +1873,7 @@ rdl_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
 
     if (!log || log->poisoned) { errno = EIO; return -1; }
     if (check_ownership(log) < 0) return -1;
-    if (log->ingress_count) { errno = EBUSY; return -1; }
+    if (log->ingress_count || log->follower_conflict_count) { errno = EBUSY; return -1; }
     if (!index || !term || index < log->base ||
         (index == log->base && term != log->base_term) ||
         (!keep_tail && index < log->committed) ||
@@ -1221,6 +1883,23 @@ rdl_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
                        (index == log->base ? log->base_term :
                         log->entries[index - log->base - 1].term) != term)))
     { errno = EINVAL; return -1; }
+    /* A boundary identifies one state. Never let a retry replace it with
+     * different bytes. Recovery still understands older event streams that
+     * predate this rule; this check applies to newly requested writes. */
+    if (index == log->base)
+    {
+        if (payload_len != log->snapshot_len ||
+            (payload_len && memcmp(payload, log->snapshot, payload_len)))
+        { errno = EEXIST; return -1; }
+        /* This snapshot was already installed. Preserve any newer config
+         * checkpoint; it is not part of the retry. If the caller explicitly
+         * requests suffix removal, persist a TRUNCATE, not another SNAPSHOT,
+         * so replay preserves that checkpoint too. The validation above
+         * guarantees the entire removed suffix is uncommitted. */
+        if (keep_tail || log->last == log->base)
+            return 0;
+        return rdl_truncate(log, log->base);
+    }
     if (payload_len)
     {
         copy = malloc(payload_len);

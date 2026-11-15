@@ -1,0 +1,50 @@
+{
+  "scope": "Archive the failed history fixture and its successful isolated retry.",
+  "files": {
+    "status-history-spi-r546/compile_fixture.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "status-history-spi-r546/create_real_rdl.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "status-history-spi-r546/result.json": {
+      "bytes": 1938,
+      "sha256": "9feb89486757bc46e253d20ccb897487eabef16e0103dafe3525e941633a4a9b"
+    },
+    "status-history-spi-r547/compile_fixture.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "status-history-spi-r547/compile_validator.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "status-history-spi-r547/create_real_rdl.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "status-history-spi-r547/initdb.log": {
+      "bytes": 877,
+      "sha256": "91e00939381d30c691ba70ce85c2d6b7ef5b4a31224f30987bc28f7645ca3f2f"
+    },
+    "status-history-spi-r547/postgres.log": {
+      "bytes": 1265,
+      "sha256": "e80dd1b3329d336679b7a1d6982789b4edf14b9882799ebf23b4e60113df1035"
+    },
+    "status-history-spi-r547/result.json": {
+      "bytes": 4159,
+      "sha256": "2fca5b21776577b6a2cf65a5e7eaef930a7cd09bae1f46dc9cb7dff9ae4f0b06"
+    },
+    "status-history-spi-r547/start.log": {
+      "bytes": 54,
+      "sha256": "55cbef0d0d6fa340b7c897beeb2d1f44d9d9da284c9db7ffbadbd3c18661762c"
+    },
+    "status-history-spi-r547/stop.log": {
+      "bytes": 56,
+      "sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d"
+    }
+  },
+  "redacted": []
+}

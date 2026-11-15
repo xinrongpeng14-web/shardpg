@@ -1,0 +1,219 @@
+{
+  "scope": "Install the reviewed add_node definition on only five disposable test nodes.\nEach node is updated in a local transaction with Citus propagation disabled.\nNo shared installation files, business data, members or other PGDATA are edited.\nA missing COMMIT reply is recorded as unknown; never repeat without inspection.\n",
+  "started": 1794233737.8495774,
+  "nodes": {
+    "1": {
+      "identity": {
+        "state": "active",
+        "genesis": [
+          {
+            "node_id": 1,
+            "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+            "system_identifier": "7703647012090128673"
+          },
+          {
+            "node_id": 2,
+            "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+            "system_identifier": "7703647070037064057"
+          },
+          {
+            "node_id": 3,
+            "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+            "system_identifier": "7703647113010010516"
+          }
+        ],
+        "node_id": 1,
+        "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "system_identifier": "7703647012090128673"
+      },
+      "previous_sha256": "dcd84d732561ed1f9e7637294d00951d1c6f18f2448a45b71f74da4d03f96cf8",
+      "metadata": [
+        "postgres",
+        "{postgres=X/postgres}",
+        false,
+        "v",
+        "u",
+        [
+          "search_path=pg_catalog, partdist"
+        ],
+        "TABLE(step text, detail text, secs integer)",
+        "pg_partdist"
+      ],
+      "commit_started": true,
+      "commit_returned": true,
+      "verified_sha256": "7031f2302a373a33dd875b68a283b65985af390bab68c718b0389c89e5a04893"
+    },
+    "2": {
+      "identity": {
+        "state": "active",
+        "genesis": [
+          {
+            "node_id": 1,
+            "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+            "system_identifier": "7703647012090128673"
+          },
+          {
+            "node_id": 2,
+            "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+            "system_identifier": "7703647070037064057"
+          },
+          {
+            "node_id": 3,
+            "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+            "system_identifier": "7703647113010010516"
+          }
+        ],
+        "node_id": 2,
+        "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "system_identifier": "7703647070037064057"
+      },
+      "previous_sha256": "dcd84d732561ed1f9e7637294d00951d1c6f18f2448a45b71f74da4d03f96cf8",
+      "metadata": [
+        "postgres",
+        "{postgres=X/postgres}",
+        false,
+        "v",
+        "u",
+        [
+          "search_path=pg_catalog, partdist"
+        ],
+        "TABLE(step text, detail text, secs integer)",
+        "pg_partdist"
+      ],
+      "commit_started": true,
+      "commit_returned": true,
+      "verified_sha256": "7031f2302a373a33dd875b68a283b65985af390bab68c718b0389c89e5a04893"
+    },
+    "3": {
+      "identity": {
+        "state": "active",
+        "genesis": [
+          {
+            "node_id": 1,
+            "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+            "system_identifier": "7703647012090128673"
+          },
+          {
+            "node_id": 2,
+            "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+            "system_identifier": "7703647070037064057"
+          },
+          {
+            "node_id": 3,
+            "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+            "system_identifier": "7703647113010010516"
+          }
+        ],
+        "node_id": 3,
+        "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "system_identifier": "7703647113010010516"
+      },
+      "previous_sha256": "dcd84d732561ed1f9e7637294d00951d1c6f18f2448a45b71f74da4d03f96cf8",
+      "metadata": [
+        "postgres",
+        "{postgres=X/postgres}",
+        false,
+        "v",
+        "u",
+        [
+          "search_path=pg_catalog, partdist"
+        ],
+        "TABLE(step text, detail text, secs integer)",
+        "pg_partdist"
+      ],
+      "commit_started": true,
+      "commit_returned": true,
+      "verified_sha256": "7031f2302a373a33dd875b68a283b65985af390bab68c718b0389c89e5a04893"
+    },
+    "47": {
+      "identity": {
+        "state": "active",
+        "genesis": [
+          {
+            "node_id": 1,
+            "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+            "system_identifier": "7703647012090128673"
+          },
+          {
+            "node_id": 2,
+            "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+            "system_identifier": "7703647070037064057"
+          },
+          {
+            "node_id": 3,
+            "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+            "system_identifier": "7703647113010010516"
+          }
+        ],
+        "node_id": 47,
+        "incarnation": "fb19c2aa-6a3d-4ac7-8d8d-1182de21d8f9",
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "system_identifier": "7703653417874925446"
+      },
+      "previous_sha256": "dcd84d732561ed1f9e7637294d00951d1c6f18f2448a45b71f74da4d03f96cf8",
+      "metadata": [
+        "postgres",
+        "{postgres=X/postgres}",
+        false,
+        "v",
+        "u",
+        [
+          "search_path=pg_catalog, partdist"
+        ],
+        "TABLE(step text, detail text, secs integer)",
+        "pg_partdist"
+      ],
+      "commit_started": true,
+      "commit_returned": true,
+      "verified_sha256": "7031f2302a373a33dd875b68a283b65985af390bab68c718b0389c89e5a04893"
+    },
+    "64": {
+      "identity": {
+        "state": "active",
+        "genesis": [
+          {
+            "node_id": 1,
+            "incarnation": "97a2875b-65ef-4c91-818c-7cb424031bb8",
+            "system_identifier": "7703647012090128673"
+          },
+          {
+            "node_id": 2,
+            "incarnation": "e5d941c6-dc52-4ee0-9cc8-5cf6ef0659be",
+            "system_identifier": "7703647070037064057"
+          },
+          {
+            "node_id": 3,
+            "incarnation": "81af8b53-2507-4cdb-b39c-78c49b1f2e36",
+            "system_identifier": "7703647113010010516"
+          }
+        ],
+        "node_id": 64,
+        "incarnation": "729dc696-79a1-41b7-817f-77edd7c7ce64",
+        "cluster_uuid": "1dd4d518-2667-43e5-848c-a9fed74262ae",
+        "system_identifier": "7706154274338850373"
+      },
+      "previous_sha256": "dcd84d732561ed1f9e7637294d00951d1c6f18f2448a45b71f74da4d03f96cf8",
+      "metadata": [
+        "postgres",
+        "{postgres=X/postgres}",
+        false,
+        "v",
+        "u",
+        [
+          "search_path=pg_catalog, partdist"
+        ],
+        "TABLE(step text, detail text, secs integer)",
+        "pg_partdist"
+      ],
+      "commit_started": true,
+      "commit_returned": true,
+      "verified_sha256": "7031f2302a373a33dd875b68a283b65985af390bab68c718b0389c89e5a04893"
+    }
+  },
+  "function_sha256": "46e79ba166825f34fb4a91e896abe7fc61b760b24003759f86e9c6836a00d1ad",
+  "passed": true,
+  "finished": 1794233757.8080413
+}

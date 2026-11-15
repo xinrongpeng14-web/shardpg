@@ -1,0 +1,79 @@
+{
+  "scope": "Observe the original r492 read transaction 155660 after normal completion.\nNo repeated read transaction or decision submission. Production dtx_peek can\nvalidate, sync or repair physical state; this is not physically read-only.\n",
+  "coord_group": 102013,
+  "dtxid": 155660,
+  "calls": [
+    {
+      "node": 3,
+      "sql": "SELECT * FROM partdist.dtx_peek(102013,155660)",
+      "at": 1794235165.8124611,
+      "rows": [
+        [
+          1,
+          4400046
+        ]
+      ],
+      "elapsed": 1.23909592628479
+    },
+    {
+      "node": 3,
+      "sql": "SELECT coord_gsid,dtxid,verdict,commit_ts,chosen_plsn,decided_plsn FROM partdist.dtx_outcome WHERE coord_gsid=102013 AND dtxid=155660",
+      "at": 1794235167.0522714,
+      "rows": [
+        [
+          102013,
+          155660,
+          1,
+          4400046,
+          1257,
+          1259
+        ]
+      ],
+      "elapsed": 0.05017662048339844
+    },
+    {
+      "node": 3,
+      "sql": "SELECT gid FROM pg_prepared_xacts WHERE gid LIKE 'shardpg_fc_155660_%'",
+      "at": 1794235167.1039538,
+      "rows": [],
+      "elapsed": 0.21668004989624023
+    },
+    {
+      "node": 47,
+      "sql": "SELECT * FROM partdist.dtx_peek(102013,155660)",
+      "at": 1794235168.60984,
+      "rows": [
+        [
+          1,
+          4400046
+        ]
+      ],
+      "elapsed": 2.645430088043213
+    },
+    {
+      "node": 47,
+      "sql": "SELECT coord_gsid,dtxid,verdict,commit_ts,chosen_plsn,decided_plsn FROM partdist.dtx_outcome WHERE coord_gsid=102013 AND dtxid=155660",
+      "at": 1794235171.256047,
+      "rows": [
+        [
+          102013,
+          155660,
+          1,
+          4400046,
+          1257,
+          1259
+        ]
+      ],
+      "elapsed": 0.061681270599365234
+    },
+    {
+      "node": 47,
+      "sql": "SELECT gid FROM pg_prepared_xacts WHERE gid LIKE 'shardpg_fc_155660_%'",
+      "at": 1794235171.3185718,
+      "rows": [],
+      "elapsed": 0.03886151313781738
+    }
+  ],
+  "complete": true,
+  "finished": 1794235171.492681
+}

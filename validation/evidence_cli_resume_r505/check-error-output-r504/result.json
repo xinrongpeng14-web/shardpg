@@ -1,0 +1,15 @@
+{
+  "scope": "Check the final parser against captured real psql error text and mutations.\nNo database call and no real admission retry are performed.\n",
+  "started": 1794236809.082816,
+  "cli_sha256": "275c212ce288fabe6c87bc651ee057490e78a804a4f2095a6ed4dc220824f0d7",
+  "valid_recognized": true,
+  "reject_unprefixed_disconnect": true,
+  "reject_whitespace_stdout": true,
+  "reject_wrong_key": true,
+  "reject_second_key_' '": true,
+  "reject_second_key_';'": true,
+  "reject_second_key_','": true,
+  "reject_second_key_'('": true,
+  "passed": true,
+  "finished": 1794236810.7571106
+}

@@ -1,0 +1,33 @@
+{
+  "scope": "Preserve the first diagnostic fixture error and internal-connection observation attempts; unknown classifications remain unknown.",
+  "directories": [
+    "observe-internal-connections-r440",
+    "observe-internal-connections-r437",
+    "observe-internal-connections-r441",
+    "observe-internal-connections-r443",
+    "observe-internal-connections-r442"
+  ],
+  "redacted": [],
+  "files": {
+    "observe-internal-connections-r437/result.json": {
+      "bytes": 5568,
+      "sha256": "2a66dc3e1d745ec52404ee0e9fd2ea16d2c94716582cec17c1015d41341c0743"
+    },
+    "observe-internal-connections-r440/result.json": {
+      "bytes": 6038,
+      "sha256": "f9666cabcb4d9547d24829fb4a90a6d18361b84560e2e72b7df5c645e3e4e0fd"
+    },
+    "observe-internal-connections-r441/result.json": {
+      "bytes": 5730,
+      "sha256": "04307ee0336c148d3eab3527f8e9eaffad8a36dc6aa3e3688b05bf2121a70762"
+    },
+    "observe-internal-connections-r442/result.json": {
+      "bytes": 8558,
+      "sha256": "aa09b286f115ebc07a7c2cc79d6b6c4667e015ef7a64a9e72854899d8d049809"
+    },
+    "observe-internal-connections-r443/result.json": {
+      "bytes": 6336,
+      "sha256": "6eee730ecfc5ec4c23e47edd0d7667b9f2fbc24a02effeac0ef60a74c57283e8"
+    }
+  }
+}

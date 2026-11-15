@@ -1,0 +1,9 @@
+{
+  "scope": "Compile actual revised add_node SQL on disposable node63, then roll it back.\nThis only checks PostgreSQL compilation and rollback, not the new wait behavior.\n",
+  "started": 1794233600.0948844,
+  "rollback_returned": true,
+  "function_sha256": "46e79ba166825f34fb4a91e896abe7fc61b760b24003759f86e9c6836a00d1ad",
+  "before_sha256": "dcd84d732561ed1f9e7637294d00951d1c6f18f2448a45b71f74da4d03f96cf8",
+  "passed": true,
+  "finished": 1794233604.5791147
+}

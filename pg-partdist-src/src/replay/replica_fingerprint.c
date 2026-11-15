@@ -35,6 +35,18 @@
 #include "partition_wal.h"
 #include "partwal_sync.h"
 #include "replica_fingerprint.h"
+#include "shard_storage_guard.h"
+#include "shard_durable_io.h"
+
+static void
+replica_observation_storage_fence(Oid shard)
+{
+    ShardDurablePinTransaction();
+    if (!ShardStorageTryTransactionWriteLock(shard))
+        ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                        errmsg("replica storage is reserved by an in-flight creation"),
+                        errhint("Release the Raft transition and retry the same request.")));
+}
 
 /* A relation lock may assign a PG XID for standby conflict logging. Only
  * this fixed read-only wrapper can admit that lock-only XID in subsequent
@@ -83,6 +95,7 @@ handover_observation(FunctionCallInfo fcinfo, bool images)
     Datum args[4], recovery, result=(Datum)0;
     Oid types[4]={JSONBOID,JSONBOID,JSONBOID,OIDOID};
     Oid shard;
+    Oid preflight_shard = InvalidOid;
     int64 boundary;
     bool isnull;
     if (!superuser() || IsTransactionBlock() || IsSubTransaction() ||
@@ -97,6 +110,8 @@ handover_observation(FunctionCallInfo fcinfo, bool images)
             elog(ERROR,"image preflight has no local replica identity");
         shard=DatumGetObjectId(SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull));
         if(isnull || !OidIsValid(shard))elog(ERROR,"image preflight has an invalid local replica identity");
+        preflight_shard=shard;
+        replica_observation_storage_fence(shard);
         PartDistLogImagePreflight(shard);
     }
     /* Call recovery first, before any AccessExclusiveLock assigns an XID. */
@@ -116,9 +131,12 @@ handover_observation(FunctionCallInfo fcinfo, bool images)
             errmsg("physical recovery observation requires verified history and resolved transactions")));
     shard=DatumGetObjectId(SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull));
     if (isnull) elog(ERROR,"physical recovery observation has no local identity");
+    if (OidIsValid(preflight_shard) && preflight_shard != shard)
+        ereport(ERROR,(errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),errmsg("local replica identity changed during recovery observation")));
     boundary=DatumGetInt64(SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,2,&isnull));
     if (isnull || boundary<=0) elog(ERROR,"physical recovery observation has no verified log boundary");
     SPI_finish();
+    replica_observation_storage_fence(shard);
     observation_active=true;
     PG_TRY();
     {
@@ -268,6 +286,7 @@ partdist_shard_physical_fingerprint(PG_FUNCTION_ARGS)
         (TransactionIdIsValid(GetTopTransactionIdIfAny()) && !*permit && !PartDistReplicaObservationActive()) || !enableFsync)
         ereport(ERROR,(errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
             errmsg("physical comparison requires durable standalone superuser autocommit")));
+    replica_observation_storage_fence(shard);
     /* Recovery verification can already hold AccessShareLock. Waiting to
      * upgrade it lets two observers deadlock. Retry the whole statement
      * instead; ERROR releases all its transaction-owned relation locks. */
@@ -284,7 +303,9 @@ partdist_shard_physical_fingerprint(PG_FUNCTION_ARGS)
     abort_slots=hash_create("physical abort metadata",128,&ctl,HASH_ELEM|HASH_BLOBS);
     initStringInfo(&result);
     appendStringInfoString(&result,"{\"format\":\"physical_sha256_toast_owner_v2\",\"abort_metadata_protocol\":1,\"forks\":[");
-    PartWALConflictReplayLock(shard,true);
+    if (!PartWALConflictReplayTryExclusive(shard))
+        ereport(ERROR,(errcode(ERRCODE_LOCK_NOT_AVAILABLE),errmsg("replica physical comparison is busy"),
+                       errhint("Release the Raft transition and retry the original request.")));
     PG_TRY();
     {
         for (i=0;i<fs.nrels;i++)
@@ -378,6 +399,7 @@ partdist_emit_abort_metadata_repair(PG_FUNCTION_ARGS)
     if (!superuser() || !*permit || IsTransactionBlock() || IsSubTransaction() || !enableFsync)
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
             errmsg("abort metadata repair requires a live all-voter Raft proof")));
+    replica_observation_storage_fence(shard);
     if (!ConditionalLockRelationOid(shard,AccessExclusiveLock))
         ereport(ERROR,(errcode(ERRCODE_LOCK_NOT_AVAILABLE),errmsg("abort metadata repair requires an idle source")));
     if(SPI_connect()!=SPI_OK_CONNECT)elog(ERROR,"cannot inspect abort metadata repair slots");
@@ -429,8 +451,12 @@ partdist_finish_handover_reconciliation(PG_FUNCTION_ARGS)
     if (!superuser() || !*permit || IsTransactionBlock() || IsSubTransaction() || !enableFsync)
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
             errmsg("handover warning reconciliation requires a live verified Raft boundary")));
-    LockRelationOid(shard,AccessExclusiveLock);
-    PartWALConflictReplayLock(shard,true);
+    replica_observation_storage_fence(shard);
+    if (!ConditionalLockRelationOid(shard,AccessExclusiveLock))
+        ereport(ERROR,(errcode(ERRCODE_LOCK_NOT_AVAILABLE),errmsg("replica reconciliation requires an idle relation")));
+    if (!PartWALConflictReplayTryExclusive(shard))
+        ereport(ERROR,(errcode(ERRCODE_LOCK_NOT_AVAILABLE),errmsg("replica reconciliation storage is busy"),
+                       errhint("Release the Raft transition and retry the original request.")));
     PG_TRY();
     {
         warning=ShardDivergedReason(shard);
@@ -443,15 +469,15 @@ partdist_finish_handover_reconciliation(PG_FUNCTION_ARGS)
         snprintf(evidence,sizeof(evidence),"%s.json",archive);
         fd=OpenTransientFile(evidence,O_CREAT|O_EXCL|O_WRONLY|PG_BINARY);
         if (fd<0) ereport(ERROR,(errcode_for_file_access(),errmsg("cannot create replica reconciliation evidence: %m")));
-        if (write(fd,proof,strlen(proof))!=(ssize_t)strlen(proof) || pg_fsync(fd)!=0)
+        if (write(fd,proof,strlen(proof))!=(ssize_t)strlen(proof) || ShardDurableSyncFd(fd)!=0)
         {
             int saved=errno;CloseTransientFile(fd);errno=saved;
             ereport(ERROR,(errcode_for_file_access(),errmsg("cannot persist replica reconciliation evidence: %m")));
         }
         if (CloseTransientFile(fd)!=0) ereport(ERROR,(errcode_for_file_access(),errmsg("cannot close replica reconciliation evidence: %m")));
-        fsync_fname(dir,true);
-        durable_rename(old,archive,ERROR);
-        fsync_fname(dir,true);
+        if (ShardDurableSyncDirectory(dir)!=0 ||
+            ShardDurableRenameSameDirectory(old,archive)!=0)
+            ereport(ERROR,(errcode_for_file_access(),errmsg("cannot durably archive replica reconciliation evidence: %m")));
     }
     PG_FINALLY(); { PartWALConflictReplayUnlock(shard,true); } PG_END_TRY();
     PG_RETURN_TEXT_P(cstring_to_text(archive));

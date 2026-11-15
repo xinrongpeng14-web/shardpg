@@ -30,6 +30,7 @@
 #include "partition_wal_header.h"
 #include "partition_wal_writer.h"
 #include "partwal_conflict.h"
+#include "shard_storage_guard.h"
 #include "enhanced_clog.h"
 #include "shard_clog.h"
 #include "shard_twophase.h"	/* U-P5-1：分片 clog 由流重建 */
@@ -69,35 +70,73 @@ bool
 ShardReplayReadLocMap(Oid shard_oid, ReplayLocMapFile *lm, const char **reason)
 {
     char    path[MAXPGPATH];
-    int     fd;
-    ssize_t nb;
+    volatile int fd = -1;
+    int flags = O_RDONLY | PG_BINARY;
+    struct stat st;
+    size_t used = 0;
+    bool wrong_size = false;
+    int rc;
 
     if (reason != NULL)
         *reason = NULL;
-
     snprintf(path, MAXPGPATH, "%s/%s/%u/%s",
              DataDir, PARTITION_WAL_DIR, shard_oid, REPLAY_LOCMAP_FILENAME);
-
-    fd = OpenTransientFile(path, O_RDONLY | PG_BINARY);
+#ifdef O_NOFOLLOW
+    flags |= O_NOFOLLOW;
+#endif
+    fd = OpenTransientFile(path, flags);
     if (fd < 0)
     {
-        if (reason != NULL)
-            *reason = "locmap 文件不存在（未调用 replay_set_locmap）";
-        return false;
+        if (errno == ENOENT)
+        {
+            if (reason != NULL)
+                *reason = "locmap is missing; restore the verified mapping or reprovision the replica";
+            return false;
+        }
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("pg_partdist: cannot open locmap \"%s\": %m", path)));
     }
-
-    nb = read(fd, lm, sizeof(*lm));
-    CloseTransientFile(fd);
-
-    /*
-     * 长度先判：v1 的 locmap 是 780 字节、v2 是 912，短读本身就是版本判据。
-     * 长度对不上时连 magic 都不该信 —— 那几个字节可能落在 v1 的别的字段上。
-     */
-    if (nb != (ssize_t) sizeof(*lm))
+    PG_TRY();
+    {
+        if (fstat(fd, &st) != 0)
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("pg_partdist: cannot stat locmap \"%s\": %m", path)));
+        if (!S_ISREG(st.st_mode) || st.st_size != (off_t) sizeof(*lm))
+            wrong_size = true;
+        else
+        {
+            while (used < sizeof(*lm))
+            {
+                ssize_t n = read(fd, (char *) lm + used, sizeof(*lm) - used);
+                if (n < 0 && errno == EINTR)
+                    continue;
+                if (n < 0)
+                    ereport(ERROR, (errcode_for_file_access(),
+                                    errmsg("pg_partdist: cannot read locmap \"%s\": %m", path)));
+                if (n == 0)
+                {
+                    wrong_size = true;
+                    break;
+                }
+                used += (size_t) n;
+            }
+        }
+        rc = CloseTransientFile(fd);
+        fd = -1;
+        if (rc != 0)
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("pg_partdist: cannot close locmap \"%s\": %m", path)));
+    }
+    PG_FINALLY();
+    {
+        if (fd >= 0)
+            CloseTransientFile(fd);
+    }
+    PG_END_TRY();
+    if (wrong_size)
     {
         if (reason != NULL)
-            *reason = "locmap 长度不符（v1 旧格式或文件损坏）——"
-                      "请重跑 replay_set_locmap() 重建";
+            *reason = "locmap is not a regular file of the expected length or was truncated; restore a verified mapping";
         return false;
     }
     if (lm->magic != REPLAY_LOCMAP_MAGIC)
@@ -176,8 +215,18 @@ done:
     return valid;
 }
 
-void
-ShardReplayWriteLocMap(const ReplayLocMapFile *lm)
+static void
+ShardReplayStorageEnter(Oid shard)
+{
+    if (!ShardStorageTryWriteLock(shard))
+        ereport(ERROR,
+                (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                 errmsg("shard %u storage is reserved by an in-flight creation", shard),
+                 errhint("Retry replay after the creation transaction completes.")));
+}
+
+static void
+ShardReplayWriteLocMapUnlocked(const ReplayLocMapFile *lm)
 {
     char    path[MAXPGPATH];
     char    tmp[MAXPGPATH];
@@ -218,6 +267,19 @@ ShardReplayWriteLocMap(const ReplayLocMapFile *lm)
      * Persist the directory entry before either END or COMPLETE can be
      * accepted, including on filesystems where rename is not crash durable. */
     durable_rename(tmp, path, ERROR);
+}
+
+void
+ShardReplayWriteLocMap(const ReplayLocMapFile *lm)
+{
+    volatile bool released = false;
+    if (lm == NULL || !OidIsValid(lm->shard_oid))
+        ereport(ERROR, (errmsg("invalid replay mapping identity")));
+    ShardReplayStorageEnter(lm->shard_oid);
+    PG_TRY(); { ShardReplayWriteLocMapUnlocked(lm); }
+    PG_FINALLY(); { released = ShardStorageReleaseWriteLock(lm->shard_oid); }
+    PG_END_TRY();
+    if (!released) elog(ERROR, "shard storage write lock was lost");
 }
 
 /*
@@ -1696,7 +1758,7 @@ ShardReplayReadBaselineProof(Oid shard_oid, ShardBaselineProof *out)
 }
 
 static void
-ReplayWriteSideFile(Oid shard_oid, const char *name, const char *buf, uint32 len)
+ReplayWriteSideFileUnlocked(Oid shard_oid, const char *name, const char *buf, uint32 len)
 {
     char path[MAXPGPATH];
     char tmp[MAXPGPATH];
@@ -1729,6 +1791,17 @@ ReplayWriteSideFile(Oid shard_oid, const char *name, const char *buf, uint32 len
                 (errcode_for_file_access(),
                  errmsg("shard replay: close \"%s\" failed: %m", tmp)));
     durable_rename(tmp, path, ERROR);
+}
+
+static void
+ReplayWriteSideFile(Oid shard_oid, const char *name, const char *buf, uint32 len)
+{
+    volatile bool released = false;
+    ShardReplayStorageEnter(shard_oid);
+    PG_TRY(); { ReplayWriteSideFileUnlocked(shard_oid, name, buf, len); }
+    PG_FINALLY(); { released = ShardStorageReleaseWriteLock(shard_oid); }
+    PG_END_TRY();
+    if (!released) elog(ERROR, "shard storage write lock was lost");
 }
 
 static void
@@ -1767,7 +1840,7 @@ ReplayWriteBaselineProof(Oid shard_oid, uint32 state, uint64 base,
  *   先写游标、后写 fileset：启动器以 pending_fileset 出现为触发条件。
  */
 static void
-ReplayRemoveSideFile(Oid shard_oid, const char *name)
+ReplayRemoveSideFileUnlocked(Oid shard_oid, const char *name)
 {
     char path[MAXPGPATH];
 
@@ -1776,6 +1849,17 @@ ReplayRemoveSideFile(Oid shard_oid, const char *name)
         ereport(WARNING,
                 (errcode_for_file_access(),
                  errmsg("shard replay: 删除旁路文件 \"%s\" 失败: %m", path)));
+}
+
+static void
+ReplayRemoveSideFile(Oid shard_oid, const char *name)
+{
+    volatile bool released = false;
+    ShardReplayStorageEnter(shard_oid);
+    PG_TRY(); { ReplayRemoveSideFileUnlocked(shard_oid, name); }
+    PG_FINALLY(); { released = ShardStorageReleaseWriteLock(shard_oid); }
+    PG_END_TRY();
+    if (!released) elog(ERROR, "shard storage write lock was lost");
 }
 
 static void
@@ -3138,9 +3222,13 @@ void
 ShardReplayRun(ShardReplayCtx *ctx, uint64 bound)
 {
     PartWALConflictIntent intent;
+    volatile bool released = false;
 
     if (bound <= ctx->applied_part_lsn)
         return;
+    ShardReplayStorageEnter(ctx->shard_oid);
+    PG_TRY();
+    {
     PartWALConflictReplayLock(ctx->shard_oid, true);
     PG_TRY();
     {
@@ -3166,4 +3254,8 @@ ShardReplayRun(ShardReplayCtx *ctx, uint64 bound)
         PartWALConflictReplayUnlock(ctx->shard_oid, true);
     }
     PG_END_TRY();
+    }
+    PG_FINALLY(); { released = ShardStorageReleaseWriteLock(ctx->shard_oid); }
+    PG_END_TRY();
+    if (!released) elog(ERROR, "shard storage write lock was lost");
 }

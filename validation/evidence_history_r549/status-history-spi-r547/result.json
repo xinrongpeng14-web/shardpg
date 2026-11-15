@@ -1,0 +1,123 @@
+{
+  "scope": "Exercise production status history and SPI validation with a real private RDL.\n\nThe PostgreSQL wrapper supplies a fake journal guard over a disposable RDL;\nit does not exercise the real Raft apply dispatcher, multi-node consensus,\nsnapshot recovery, transport, or existing SQL address projections.\n",
+  "started": 1794579379.8106716,
+  "steps": [
+    {
+      "label": "compile_fixture",
+      "command": [
+        "gcc",
+        "-std=c11",
+        "-O0",
+        "-I/source/pg-raft-src/include",
+        "/work/scale-e2e-v8/status-history-spi-r547/fixture.c",
+        "/source/pg-raft-src/src/raft_node_identity.c",
+        "/source/pg-raft-src/src/raft_node_identity_rdl.c",
+        "/source/pg-raft-src/src/raft_durable_log.c",
+        "/source/pg-raft-src/src/raft_membership.c",
+        "/source/pg-raft-src/src/raft_membership_replay.c",
+        "/source/pg-raft-src/src/raft_control_membership.c",
+        "-o",
+        "/work/scale-e2e-v8/status-history-spi-r547/fixture"
+      ],
+      "started": 1794579380.7698977,
+      "returncode": 0,
+      "finished": 1794579425.0120142
+    },
+    {
+      "label": "create_real_rdl",
+      "command": [
+        "/work/scale-e2e-v8/status-history-spi-r547/fixture",
+        "/work/scale-e2e-v8/status-history-spi-r547/journals"
+      ],
+      "started": 1794579425.012746,
+      "returncode": 0,
+      "finished": 1794579426.5595076
+    },
+    {
+      "label": "compile_validator",
+      "command": [
+        "gcc",
+        "-shared",
+        "-fPIC",
+        "-O0",
+        "-I/source/pg-raft-src/include",
+        "-I/work/pg-install-r506-legacy/include",
+        "-I/work/pg-install-r506-legacy/include/postgresql/server",
+        "-I/work/pg-install-r506-legacy/include/postgresql/internal",
+        "/work/scale-e2e-v8/status-history-spi-r547/validator.c",
+        "/source/pg-raft-src/src/raft_node_identity.c",
+        "/source/pg-raft-src/src/raft_node_identity_rdl.c",
+        "/source/pg-raft-src/src/raft_durable_log.c",
+        "/source/pg-raft-src/src/raft_membership.c",
+        "/source/pg-raft-src/src/raft_membership_replay.c",
+        "/source/pg-raft-src/src/raft_control_membership.c",
+        "-o",
+        "/work/scale-e2e-v8/status-history-spi-r547/validator.so"
+      ],
+      "started": 1794579426.5637853,
+      "returncode": 0,
+      "finished": 1794579454.1008112
+    },
+    {
+      "label": "initdb",
+      "command": [
+        "/work/pg-install-r506-legacy/bin/initdb",
+        "-D",
+        "/work/scale-e2e-v8/status-history-spi-r547/data",
+        "--auth-local=trust",
+        "--auth-host=reject",
+        "--no-locale",
+        "--encoding=UTF8"
+      ],
+      "started": 1794579454.10197,
+      "returncode": 0,
+      "finished": 1794579524.826477
+    },
+    {
+      "label": "start",
+      "command": [
+        "/work/pg-install-r506-legacy/bin/pg_ctl",
+        "-D",
+        "/work/scale-e2e-v8/status-history-spi-r547/data",
+        "-l",
+        "/work/scale-e2e-v8/evidence/status-history-spi-r547/postgres.log",
+        "-o",
+        "-c listen_addresses='' -c unix_socket_directories=/work/scale-e2e-v8/status-history-spi-r547/socket -c port=18947",
+        "-w",
+        "start"
+      ],
+      "started": 1794579524.8284953,
+      "returncode": 0,
+      "finished": 1794579529.581124
+    },
+    {
+      "label": "stop",
+      "command": [
+        "/work/pg-install-r506-legacy/bin/pg_ctl",
+        "-D",
+        "/work/scale-e2e-v8/status-history-spi-r547/data",
+        "-m",
+        "fast",
+        "-w",
+        "stop"
+      ],
+      "started": 1794579531.2757976,
+      "returncode": 0,
+      "finished": 1794579532.8019252
+    }
+  ],
+  "checks": {
+    "cases": 9,
+    "retired_skipped": 1,
+    "active_before_and_after_reuse_preserved": 3,
+    "mismatched_or_absent_descriptor_rejected": 5
+  },
+  "server_started": true,
+  "server_stopped": true,
+  "passed": true,
+  "source_sha256": "bf7e578d7e7ec27046f14928ac4d0e97a1df85103f69a0f96a13cda17022e087",
+  "helpers_sha256": "8bd0fd5e93b6ecebb758b389676853361d8708882a12b07656e5335950a2a551",
+  "postmaster_pid": 452885,
+  "postmaster_pid_before_stop": 452885,
+  "finished": 1794579532.8029606
+}

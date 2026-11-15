@@ -360,6 +360,10 @@ typedef struct ReplayShardSlot
      * 若仍是 leader，升主路径会再跑一遍并重新置位，期间保持 fail-closed。
      */
     bool    promoted;
+    /* A historical slot whose mapping/role evidence is missing or corrupt.
+     * Retain its old locators for protection; it cannot serve or replay until
+     * verified mapping recovery and explicit re-enable. */
+    bool    mapping_invalid;
 
     /*
      * ★ P7-N23（2026-09-18）：「本进程生命期内升主以来，没收到过别人写的 DATA/MARKER」。
@@ -507,6 +511,9 @@ extern bool ShardReplicaIsLocal(Oid relid);
 extern bool ReplaySlotPromoted(Oid shard_oid);
 /* 批次 #7：raft 角色交接时置/撤"已升主"身份（闸门出口） */
 extern void ShardReplicaSetPromoted(Oid relid, bool promoted);
+/* Requires the partition's exclusive conflict lock and an independently
+ * verified scoped Raft recovery authorization. */
+extern void ShardReplicaRecoveryDemote(Oid relid);
 extern void ShardReplicaNoteForeignAppend(Oid relid);   /* P7-N23 */
 extern void ShardReplicaMarkPromotionPending(Oid relid);   /* P7-N31 */
 extern void ShardReplicaNoteDemoted(Oid relid);            /* P7-N33 */

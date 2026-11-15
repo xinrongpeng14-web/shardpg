@@ -13,6 +13,10 @@ c = r'''
 #include <string.h>
 #include <stdint.h>
 static void put32(unsigned char *p,uint32_t n){for(unsigned i=0;i<4;i++)p[i]=(unsigned char)(n>>(8*i));}
+static uint32_t checksum(const unsigned char *p,size_t n) {
+ uint32_t c=UINT32_MAX;for(size_t i=0;i<n;i++){c^=p[i];for(unsigned j=0;j<8;j++)
+  c=(c>>1)^(UINT32_C(0xedb88320)&(uint32_t)-(int32_t)(c&1));}return ~c;
+}
 static void entry(RaftDurableLog *log,uint64_t i,uint64_t term,const char *op,const char *body) {
  unsigned char raw[1024]={0};size_t a=strlen(op),b=strlen(body);assert(16+a+b<=sizeof raw);
  memcpy(raw,"RLE1",4);put32(raw+4,a);put32(raw+8,b);memcpy(raw+16,op,a);memcpy(raw+16+a,body,b);
@@ -35,7 +39,7 @@ static void copy(RaftDurableLog *src,RaftDurableLog *dst,uint64_t lo,uint64_t hi
 int main(int argc,char **argv) {
  RniGenesis g={0};RniNodeEvent ev={0};RdlIdentity id={0};RaftDurableLog *src,*dst;
  RaftMembershipConfig initial={0};RaftMembershipMachine m;RcpProof proof={0},next={0},unchanged;
- unsigned char *bytes,*later,*damaged;size_t n,nlater;char body[768];uint64_t last;
+ unsigned char *bytes,*later,*damaged,*retired;size_t n,nlater,nretired;char body[768];uint64_t last;
  unsigned char learner[16]={21},join[16]={22},remove[16]={23};assert(argc==3);
  g.cluster_uuid[0]=9;g.count=3;
  for(unsigned i=0;i<3;i++){g.voters[i].node_id=i+1;g.voters[i].system_identifier=100+i;g.voters[i].incarnation[0]=i+1;}
@@ -85,6 +89,43 @@ int main(int argc,char **argv) {
  copy(src,dst,8,10);assert(!rdl_commit(dst,10));
  assert(rcp_matches_committed(dst,&proof)<0); /* old member cannot rewind committed configuration */
  assert(!rcp_matches_committed(dst,&next));
+ /* Even a CRC-valid history cannot retire a node with another request ID. */
+ ev.kind=RNI_RETIRE;ev.log_index=11;ev.log_term=4;memset(ev.request_id,0,16);ev.request_id[0]=24;
+ assert(!rni_event_encode(&ev,body,sizeof body));entry(dst,11,4,"OP_NODE_IDENTITY",body);assert(!rdl_commit(dst,11));
+ assert(rcp_build(dst,&g,1,4,&retired,&nretired)<0);
+ memcpy(ev.request_id,remove,16);assert(!rni_event_encode(&ev,body,sizeof body));
+ entry(src,11,4,"OP_NODE_IDENTITY",body);committed(src,&m,11);
+ assert(!rcp_build(src,&g,1,4,&retired,&nretired));
+ damaged=malloc(nretired);assert(damaged);memcpy(damaged,retired,nretired);
+ {
+  const char needle[]="\"request_id\":\"17000000-";size_t pos;
+  for(pos=0;pos+sizeof needle-1<nretired-4;pos++)
+   if(!memcmp(damaged+pos,needle,sizeof needle-1))break;
+  assert(pos+sizeof needle-1<nretired-4);damaged[pos+strlen("\"request_id\":\"")]='2';
+  put32(damaged+nretired-4,checksum(damaged,nretired-4));
+ }
+ assert(rcp_decode(damaged,nretired,&g,1,4,&next)<0);
+ free(damaged);free(retired);
+ /* Reuse the same node number with a new identity, then remove it again.
+  * The earlier retirement must be checked at its own historical boundary. */
+ ev.identity.system_identifier=249;memset(ev.identity.incarnation,0,16);ev.identity.incarnation[0]=99;
+ for(unsigned i=12;i<=14;i++) {
+  ev.log_index=i;memset(ev.request_id,0,16);ev.request_id[0]=i+30;
+  ev.kind=i==12?RNI_STAGE:(i==13?RNI_ADDRESS:RNI_ACTIVATE);
+  if(i==13){strcpy(ev.hostname,"127.0.0.1");ev.port=18749;}else{ev.hostname[0]=0;ev.port=0;}
+  assert(!rni_event_encode(&ev,body,sizeof body));entry(src,i,4,"OP_NODE_IDENTITY",body);committed(src,&m,i);
+ }
+ { unsigned char add2[16]={60},join2[16]={61},remove2[16]={62};
+  config(src,&m,RAFT_MEMBERSHIP_EVENT_LEARNER_ADD,49,add2,15,4);
+  config(src,&m,RAFT_MEMBERSHIP_EVENT_PROMOTE_JOINT,49,join2,16,4);
+  config(src,&m,RAFT_MEMBERSHIP_EVENT_FINAL,0,join2,17,4);
+  assert(!rcp_build(src,&g,1,4,&retired,&nretired));free(retired);
+  config(src,&m,RAFT_MEMBERSHIP_EVENT_REMOVE_JOINT,49,remove2,18,4);
+  config(src,&m,RAFT_MEMBERSHIP_EVENT_FINAL,0,remove2,19,4);
+  ev.kind=RNI_RETIRE;ev.log_index=20;memcpy(ev.request_id,remove2,16);
+  assert(!rni_event_encode(&ev,body,sizeof body));entry(src,20,4,"OP_NODE_IDENTITY",body);committed(src,&m,20);
+  assert(!rcp_build(src,&g,1,4,&retired,&nretired));free(retired);
+ }
  rcp_release(&proof);rcp_release(&next);free(bytes);free(later);rdl_close(src);rdl_close(dst);return 0;
 }
 '''
@@ -97,4 +138,4 @@ with tempfile.TemporaryDirectory() as directory:
                       'raft_membership.c','raft_membership_replay.c','raft_control_membership.c','raft_durable_log.c')],
                     '-o',str(p/'case')],check=True)
     subprocess.run([str(p/'case'),str(p/'source'/'log'),str(p/'target'/'log')],check=True)
-    print('PASS real RDL prefix evidence: late node identity, promoted leader, exact entry bound, uncommitted tail preserved, wrong term/CRC, removed leader and stale committed prefix rejected; no network claim')
+    print('PASS real RDL prefix evidence: late identity, promoted leader, exact entry bound, uncommitted tail, wrong term/CRC, stale prefix, retirement request and node ID reuse; no network claim')

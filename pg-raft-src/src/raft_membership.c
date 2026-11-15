@@ -492,7 +492,14 @@ machine_transition_valid(const RaftMembershipConfig *old_cfg,
 static int
 machine_validate(const RaftMembershipMachine *m)
 {
-    if(!m || m->has_pending>1 || m->log_commit_index>INT64_MAX ||
+    if(!m || m->has_pending>1 || m->cleanup_active>1 || m->cleanup_pending>2 ||
+       (m->cleanup_pending == 0) != (m->cleanup_pending_index == 0) ||
+       (m->cleanup_pending && (m->cleanup_pending_index <= m->log_commit_index ||
+                               m->cleanup_pending_index > INT64_MAX)) ||
+       (m->cleanup_pending == 1 && m->cleanup_active) ||
+       (m->cleanup_pending == 2 && !m->cleanup_active) ||
+       (m->has_pending && (m->cleanup_active || m->cleanup_pending)) ||
+       m->log_commit_index>INT64_MAX ||
        raft_membership_config_validate(m ? &m->committed : NULL)<0 ||
        raft_membership_config_validate(&m->effective)<0 ||
        !same_id(&m->committed.identity,&m->effective.identity) ||
@@ -539,7 +546,7 @@ int
 raft_membership_machine_append(RaftMembershipMachine *m, RaftMembershipEvent event,
                                uint32_t target, const RaftMembershipConfig *next)
 {
-    if(machine_validate(m)<0 || !next || m->has_pending ||
+    if(machine_validate(m)<0 || !next || m->has_pending || m->cleanup_active || m->cleanup_pending ||
        next->config_index<=m->log_commit_index)
     { errno=EINVAL; return -1; }
     if(machine_transition_valid(&m->committed,next,event,target)<0) return -1;
@@ -563,6 +570,18 @@ raft_membership_machine_commit(RaftMembershipMachine *m, uint64_t index, uint64_
         m->pending_event=0;
         m->pending_target=0;
     }
+    if(m->cleanup_pending && m->cleanup_pending_index<=index)
+    {
+        if(m->cleanup_pending==1)
+            m->cleanup_active=1;
+        else
+        {
+            m->cleanup_active=0;
+            memset(&m->cleanup,0,sizeof(m->cleanup));
+        }
+        m->cleanup_pending=0;
+        m->cleanup_pending_index=0;
+    }
     m->log_commit_index=index;
     return 0;
 }
@@ -579,6 +598,54 @@ raft_membership_machine_truncate(RaftMembershipMachine *m, uint64_t last)
         m->pending_event=0;
         m->pending_target=0;
     }
+    if(m->cleanup_pending && m->cleanup_pending_index>last)
+    {
+        if(m->cleanup_pending==1)
+            memset(&m->cleanup,0,sizeof(m->cleanup));
+        m->cleanup_pending=0;
+        m->cleanup_pending_index=0;
+    }
+    return 0;
+}
+
+static bool
+cleanup_same(const RaftCleanupFence *a,const RaftCleanupFence *b)
+{
+    return !memcmp(a->request,b->request,16) &&
+           !memcmp(a->source_incarnation,b->source_incarnation,16) &&
+           !memcmp(a->target_incarnation,b->target_incarnation,16) &&
+           a->source_node==b->source_node && a->target_node==b->target_node &&
+           a->group_generation==b->group_generation &&
+           a->config_index==b->config_index && a->config_term==b->config_term &&
+           a->route_index==b->route_index && a->route_term==b->route_term;
+}
+
+int
+raft_membership_cleanup_append(RaftMembershipMachine *m,int release,uint64_t index,
+                               const RaftCleanupFence *fence)
+{
+    if(machine_validate(m)<0 || !fence || (release!=0 && release!=1) ||
+       m->has_pending || m->cleanup_pending || !index || index<=m->log_commit_index ||
+       index>INT64_MAX || !m->committed.identity.group_id ||
+       m->committed.phase!=RAFT_MEMBERSHIP_STABLE ||
+       !change_nonzero(fence->request) || !change_nonzero(fence->source_incarnation) ||
+       !change_nonzero(fence->target_incarnation) ||
+       !fence->source_node || fence->source_node>=UINT16_MAX ||
+       !fence->target_node || fence->target_node>=UINT16_MAX ||
+       fence->source_node==fence->target_node ||
+       !fence->route_index || fence->route_index>INT64_MAX ||
+       !fence->route_term || fence->route_term>INT64_MAX ||
+       fence->group_generation!=m->committed.identity.group_generation ||
+       fence->config_index!=m->committed.config_index ||
+       fence->config_term!=m->committed.config_term ||
+       raft_membership_is_voter(&m->committed,fence->source_node)!=0 ||
+       raft_membership_is_voter(&m->committed,fence->target_node)!=1 ||
+       has_id(m->committed.learners,m->committed.learner_count,fence->source_node) ||
+       (release ? (!m->cleanup_active || !cleanup_same(&m->cleanup,fence)) : m->cleanup_active))
+    { errno=EINVAL; return -1; }
+    if(!release) m->cleanup=*fence;
+    m->cleanup_pending=(uint8_t)(release ? 2 : 1);
+    m->cleanup_pending_index=index;
     return 0;
 }
 

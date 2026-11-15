@@ -27,7 +27,7 @@ BEGIN
    END IF;
    marker:=data;
   END IF;
-  IF partdist.partwal_verify_and_sync_record(p_oid,r.plsn,
+  IF partdist.pg_raft_verify_committed_parwal(p_oid,r.plsn,
       (r.descriptor->>'orig_lsn')::pg_lsn,1,r.info,r.flags,p_transport,data) IS DISTINCT FROM r.plsn THEN RETURN NULL; END IF;
  END LOOP;
  RETURN marker;

@@ -1,0 +1,31 @@
+{
+  "scope": "Preserve the first add-node result, operation journal observation and control state before retry.",
+  "directories": [
+    "observe-add64-r468",
+    "observe-passive64-r469",
+    "admit-node64-r466"
+  ],
+  "redacted": [],
+  "files": {
+    "admit-node64-r466/add-first.log": {
+      "bytes": 1958,
+      "sha256": "1c4f073bb2224d4fe491c7c5743c6af7cd1f9a43f487716fff54ab329551c445"
+    },
+    "admit-node64-r466/result.json": {
+      "bytes": 6715,
+      "sha256": "17de95502ee044d799b9cfe371cd5be2a4680243169bd53c36913087769e6092"
+    },
+    "observe-add64-r468/result.json": {
+      "bytes": 636,
+      "sha256": "af4aef5c4decf18f98bd3111e3d4f93e2bd359444ac82cca3ae9ec5258e76e76"
+    },
+    "observe-add64-r468/status.log": {
+      "bytes": 2194,
+      "sha256": "0cd1394d84573afed15ebc9652e7684f6acdd2613bd5898fe9ad26a1a8a0809b"
+    },
+    "observe-passive64-r469/result.json": {
+      "bytes": 14182,
+      "sha256": "fb6eb0ec27d194f724b6112354db3cf329f2c8283f42ebc6f4226e581c738017"
+    }
+  }
+}

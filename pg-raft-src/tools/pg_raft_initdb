@@ -19,17 +19,17 @@ p.add_argument('initdb_args', nargs=argparse.REMAINDER)
 a = p.parse_args()
 data = Path(a.data_dir).absolute()
 bin_dir = Path(a.pg_bin).resolve()
-if not 1 <= a.node_id < 65535:
-    p.error('node-id must be in 1..65534')
+if not 1 <= a.node_id <= 32767:
+    p.error('node-id must be in 1..32767: VACU transaction recovery does not yet support high-bit GXID throughout')
 if not re.fullmatch(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}',
                     a.cluster_uuid) or uuid.UUID(a.cluster_uuid).int == 0:
     p.error('cluster-uuid must be a nonzero canonical 128-bit UUID')
 if not re.fullmatch(r'[1-9][0-9]*(?:,[1-9][0-9]*)*', a.bootstrap_voters):
     p.error('bootstrap-voters must be comma-separated sorted node IDs')
 bootstrap_ids = [int(v) for v in a.bootstrap_voters.split(',')]
-if (len(bootstrap_ids) > 32 or any(v >= 65535 for v in bootstrap_ids) or
+if (len(bootstrap_ids) > 32 or any(v > 32767 for v in bootstrap_ids) or
         any(a >= b for a, b in zip(bootstrap_ids, bootstrap_ids[1:]))):
-    p.error('bootstrap-voters must contain 1..32 sorted unique IDs in 1..65534')
+    p.error('bootstrap-voters must contain 1..32 sorted unique IDs in 1..32767; high-bit VACU GXID is not yet supported')
 if os.path.lexists(data):
     p.error('data directory already exists; existing PGDATA cannot be adopted')
 args = a.initdb_args[1:] if a.initdb_args[:1] == ['--'] else a.initdb_args
@@ -37,12 +37,12 @@ def prohibited(v):
     # initdb's getopt_long accepts unambiguous abbreviations, including
     # --pgd=... and --no-s. Do not let those escape the new-directory owner.
     option = v.split('=', 1)[0]
-    return (v.startswith('-D') or v.startswith('-N') or
+    return (v.startswith('-D') or v.startswith('-N') or v.startswith('-X') or
             (option.startswith('--') and len(option) > 2 and
-             any(full.startswith(option) for full in ('--pgdata', '--no-sync'))))
+             any(full.startswith(option) for full in ('--pgdata', '--no-sync', '--waldir'))))
 
 if any(prohibited(v) for v in args):
-    p.error('initdb arguments must not override the directory or disable syncing')
+    p.error('initdb arguments must not override the directory, place WAL externally, or disable syncing')
 for name in ('initdb', 'pg_controldata', 'pg_raft_init_history'):
     if not os.access(bin_dir / name, os.X_OK):
         p.error(f'missing executable: {bin_dir / name}')

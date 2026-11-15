@@ -1,0 +1,233 @@
+--- a/src/include/access/xact.h
++++ b/src/include/access/xact.h
+@@ -137,6 +137,20 @@
+ 
+ typedef void (*XactCallback) (XactEvent event, void *arg);
+ 
++/* Optional ShardPG driver handoff. The selector is side-effect-free until it
++ * returns 1 and writes a stable GID. prepare_remote must durably record the
++ * complete branch set and obtain PREPARE votes without deciding; finish must
++ * use independent transactions/connections, durably choose the same decision,
++ * finish the local prepared GID and return 1 only after verified completion.
++ * A missing hook preserves native PostgreSQL behavior. */
++typedef int (*shardpg_select_driver_hook_type)(char *gid, Size capacity);
++typedef int (*shardpg_prepare_remote_hook_type)(const char *gid);
++typedef int (*shardpg_finish_driver_hook_type)(const char *gid);
++extern PGDLLIMPORT shardpg_select_driver_hook_type shardpg_select_driver_hook;
++extern PGDLLIMPORT shardpg_prepare_remote_hook_type shardpg_prepare_remote_hook;
++extern PGDLLIMPORT shardpg_finish_driver_hook_type shardpg_finish_driver_hook;
++extern void ShardpgMarkDriverPrepared(void);
++
+ typedef enum
+ {
+ 	SUBXACT_EVENT_START_SUB,
+--- a/src/backend/access/transam/xact.c
++++ b/src/backend/access/transam/xact.c
+@@ -281,6 +281,23 @@
+  */
+ static char *prepareGID;
+ 
++/* Default NULL: ordinary PostgreSQL transactions are unchanged. */
++shardpg_select_driver_hook_type shardpg_select_driver_hook = NULL;
++shardpg_prepare_remote_hook_type shardpg_prepare_remote_hook = NULL;
++shardpg_finish_driver_hook_type shardpg_finish_driver_hook = NULL;
++static bool shardpg_driver_selected = false;
++static bool shardpg_driver_prepared = false;
++static bool shardpg_driver_finishing = false;
++static char *shardpg_driver_gid = NULL;
++
++/* Set within the PREPARE critical section after WAL flush. */
++void
++ShardpgMarkDriverPrepared(void)
++{
++	if (shardpg_driver_selected)
++		shardpg_driver_prepared = true;
++}
++
+ /*
+  * Some commands want to force synchronous commit.
+  */
+@@ -340,6 +357,8 @@
+ static void CheckTransactionBlock(bool isTopLevel, bool throwError,
+ 								  const char *stmtType);
+ static void CommitTransaction(void);
++static void PrepareTransaction(void);
++static void ShardpgFinishPreparedDriver(void);
+ static TransactionId RecordTransactionAbort(bool isSubXact);
+ static void StartTransaction(void);
+ 
+@@ -2164,6 +2183,7 @@
+ 	TransactionState s = CurrentTransactionState;
+ 	TransactionId latestXid;
+ 	bool		is_parallel_worker;
++	bool		normal_portals_processed = false;
+ 
+ 	is_parallel_worker = (s->blockState == TBLOCK_PARALLEL_INPROGRESS);
+ 
+@@ -2195,13 +2215,58 @@
+ 		 */
+ 		AfterTriggerFireDeferred();
+ 
++		/* Deferred triggers can introduce the first distributed write. Decide
++		 * before closing portals; never freeze a remote write set earlier. */
++		if (!is_parallel_worker && !shardpg_driver_finishing &&
++			!shardpg_driver_selected && shardpg_select_driver_hook != NULL)
++		{
++			char gid[GIDSIZE] = {0};
++			int selected = shardpg_select_driver_hook(gid, sizeof(gid));
++			if (selected < 0 || selected > 1)
++				ereport(ERROR, (errmsg("distributed driver selection failed")));
++			if (selected == 1)
++			{
++				if (normal_portals_processed || shardpg_prepare_remote_hook == NULL ||
++					shardpg_finish_driver_hook == NULL || gid[0] == '\0' ||
++					memchr(gid, '\0', sizeof(gid)) == NULL)
++					ereport(ERROR, (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
++								errmsg("distributed driver cannot safely enter local prepare")));
++				prepareGID = MemoryContextStrdup(TopTransactionContext, gid);
++				shardpg_driver_gid = MemoryContextStrdup(TopMemoryContext, gid);
++				shardpg_driver_selected = true;
++			}
++		}
++
+ 		/*
+ 		 * Close open portals (converting holdable ones into static portals).
+ 		 * If there weren't any, we are done ... otherwise loop back to check
+ 		 * if they queued deferred triggers.  Lather, rinse, repeat.
+ 		 */
+-		if (!PreCommit_Portals(false))
++		if (!PreCommit_Portals(shardpg_driver_selected))
+ 			break;
++		if (!shardpg_driver_selected)
++			normal_portals_processed = true;
++	}
++
++	if (shardpg_driver_selected)
++	{
++		PG_TRY();
++		{
++			PrepareTransaction();
++		}
++		PG_CATCH();
++		{
++			if (shardpg_driver_prepared)
++				ereport(PANIC, (errmsg("local distributed PREPARE requires crash recovery"),
++								errdetail("The original prepared transaction is %s.", shardpg_driver_gid)));
++			shardpg_driver_selected = false;
++			pfree(shardpg_driver_gid);
++			shardpg_driver_gid = NULL;
++			PG_RE_THROW();
++		}
++		PG_END_TRY();
++		shardpg_driver_selected = false;
++		return;
+ 	}
+ 
+ 	/*
+@@ -2460,6 +2525,11 @@
+ 			break;
+ 	}
+ 
++	if (shardpg_driver_selected &&
++		(shardpg_prepare_remote_hook == NULL ||
++		 shardpg_prepare_remote_hook(shardpg_driver_gid) != 1))
++		ereport(ERROR, (errmsg("distributed remote preparation failed before local PREPARE")));
++
+ 	CallXactCallbacks(XACT_EVENT_PRE_PREPARE);
+ 
+ 	/*
+@@ -2710,6 +2780,14 @@
+ 	TransactionId latestXid;
+ 	bool		is_parallel_worker;
+ 
++	if (shardpg_driver_selected && !shardpg_driver_prepared)
++	{
++		shardpg_driver_selected = false;
++		if (shardpg_driver_gid != NULL)
++			pfree(shardpg_driver_gid);
++		shardpg_driver_gid = NULL;
++	}
++
+ 	/* Prevent cancel/die interrupt while cleaning up */
+ 	HOLD_INTERRUPTS();
+ 
+@@ -3040,6 +3118,45 @@
+ /*
+  *	CommitTransactionCommand
+  */
++/* Called only after PrepareTransaction has released the original backend
++ * transaction and the caller set TBLOCK_DEFAULT. An error or non-success here
++ * never rolls back the prepared GID: its outcome must be recovered by request. */
++static void
++ShardpgFinishPreparedDriver(void)
++{
++	volatile int result = 0;
++	MemoryContext saved_context = CurrentMemoryContext;
++	char gid[GIDSIZE];
++	if (!shardpg_driver_prepared)
++		return;
++	strlcpy(gid, shardpg_driver_gid, sizeof(gid));
++	pfree(shardpg_driver_gid);
++	shardpg_driver_prepared = false;
++	shardpg_driver_gid = NULL;
++	shardpg_driver_finishing = true;
++	PG_TRY();
++	{
++		result = shardpg_finish_driver_hook(gid);
++	}
++	PG_CATCH();
++	{
++		shardpg_driver_finishing = false;
++		MemoryContextSwitchTo(saved_context);
++		FlushErrorState();
++		ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
++						errmsg("distributed transaction outcome is unknown"),
++						errdetail("The original prepared transaction is %s.", gid),
++						errhint("Inspect and resume the original request; do not issue a new transaction.")));
++	}
++	PG_END_TRY();
++	shardpg_driver_finishing = false;
++	if (result != 1)
++		ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
++					errmsg("distributed transaction outcome is unknown"),
++					errdetail("The original prepared transaction is %s.", gid),
++					errhint("Inspect and resume the original request; do not issue a new transaction.")));
++}
++
+ void
+ CommitTransactionCommand(void)
+ {
+@@ -3070,6 +3187,7 @@
+ 		case TBLOCK_STARTED:
+ 			CommitTransaction();
+ 			s->blockState = TBLOCK_DEFAULT;
++			ShardpgFinishPreparedDriver();
+ 			break;
+ 
+ 			/*
+@@ -3100,6 +3218,7 @@
+ 		case TBLOCK_END:
+ 			CommitTransaction();
+ 			s->blockState = TBLOCK_DEFAULT;
++			ShardpgFinishPreparedDriver();
+ 			if (s->chain)
+ 			{
+ 				StartTransaction();
+@@ -3210,6 +3329,7 @@
+ 				Assert(s->parent == NULL);
+ 				CommitTransaction();
+ 				s->blockState = TBLOCK_DEFAULT;
++				ShardpgFinishPreparedDriver();
+ 				if (s->chain)
+ 				{
+ 					StartTransaction();
+--- a/src/backend/access/transam/twophase.c
++++ b/src/backend/access/transam/twophase.c
+@@ -1203,6 +1203,7 @@
+ 	}
+ 
+ 	XLogFlush(gxact->prepare_end_lsn);
++	ShardpgMarkDriverPrepared();
+ 
+ 	/* If we crash now, we have prepared: WAL replay will fix things */
+ 
