@@ -459,6 +459,75 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION partdist.node_removal_wait_final(jsonb,text,integer,uuid,bigint) FROM PUBLIC;
 
+-- A committed retirement can precede a healthy survivor's application.
+-- Keep the original identity/configuration predicates, and drive only control
+-- replication while waiting. Neither a transport count nor elapsed time is
+-- authority to remove an address or Citus registration.
+CREATE OR REPLACE FUNCTION partdist.node_removal_wait_survivor(
+ p_identity jsonb,p_peer integer,p_host text,p_port integer)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
+DECLARE expected jsonb; local_retired jsonb; observed jsonb; actual jsonb;
+ registered jsonb; members jsonb; leader integer; why text;
+ node integer:=(p_identity->>'node_id')::integer;
+ deadline timestamptz:=clock_timestamp()+interval '120 seconds';
+BEGIN
+ IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname=current_user AND rolsuper)
+    OR NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN
+  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='survivor retirement wait requires the coordinator administrator';
+ END IF;
+ expected:=partdist.pg_raft_registered_node_identity(p_peer);
+ local_retired:=partdist.pg_raft_registered_node_identity(node);
+ IF expected->>'state' IS DISTINCT FROM 'active'
+    OR expected->>'hostname' IS DISTINCT FROM p_host OR expected->>'port' IS DISTINCT FROM p_port::text
+    OR p_peer=node OR local_retired->>'state' IS DISTINCT FROM 'retired'
+    OR NOT coalesce(local_retired @> p_identity,false) THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='survivor wait requires the original retired identity and an active registered peer';
+ END IF;
+ LOOP
+  observed:=NULL;why:=NULL;
+  BEGIN
+   observed:=partdist.addr_exec(p_host,p_port,format(
+    'SELECT jsonb_build_object(''identity'',partdist.pg_raft_node_identity_status(),''retired'',partdist.pg_raft_registered_node_identity(%s),''membership'',partdist.pg_raft_membership_status(0))::text',node))::jsonb;
+   actual:=observed->'identity';registered:=observed->'retired';members:=observed->'membership';
+   IF actual->>'state' IS DISTINCT FROM 'active'
+      OR actual->>'node_id' IS DISTINCT FROM p_peer::text
+      OR actual->>'cluster_uuid' IS DISTINCT FROM expected->>'cluster_uuid'
+      OR actual->>'system_identifier' IS DISTINCT FROM expected->>'system_identifier'
+      OR actual->>'incarnation' IS DISTINCT FROM expected->>'incarnation' THEN
+    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='survivor endpoint identity does not match committed history';
+   END IF;
+   IF registered->>'state'='retired' AND coalesce(registered @> p_identity,false)
+      AND members->>'source'='durable_config_journal' AND members->>'phase'='stable'
+      AND NOT(members->'committed_voters' @> to_jsonb(ARRAY[node]))
+      AND NOT(members->'learners' @> to_jsonb(ARRAY[node]))
+      AND NOT(members->'effective_old_voters' @> to_jsonb(ARRAY[node]))
+      AND NOT(members->'effective_new_voters' @> to_jsonb(ARRAY[node]))
+      AND NOT(members->'effective_learners' @> to_jsonb(ARRAY[node]))
+      AND (members->>'last_applied')::bigint>=(registered->>'last_index')::bigint
+      AND (members->>'journal_commit_index')::bigint>=(registered->>'last_index')::bigint THEN
+    RETURN observed;
+   END IF;
+  EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS why=MESSAGE_TEXT;
+  END;
+  IF clock_timestamp()>=deadline THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('node %s has not applied the original control and identity retirement',p_peer),
+    DETAIL=jsonb_build_object('peer',p_peer,'endpoint',format('%s:%s',p_host,p_port),'observed',observed,'cause',why)::text,
+    HINT='Restore the diagnosed identity, connection or control application prerequisite and repeat the same removal endpoint. Keep the original request and all history.';
+  END IF;
+  -- This fixed native endpoint proves a fresh leader majority and ships only
+  -- group zero. It cannot restore/replay business data or finish VACU branches.
+  leader:=(partdist.pg_raft_membership_status(0)->>'leader_node')::integer;
+  IF coalesce(leader,0)>0 THEN
+   BEGIN
+    PERFORM partdist.node_exec(leader,format('SELECT partdist.pg_raft_control_catchup(%s)::text',p_peer));
+   EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS why=MESSAGE_TEXT;
+   END;
+  END IF;
+  PERFORM pg_sleep(0.25);
+ END LOOP;
+END $fn$;
+REVOKE ALL ON FUNCTION partdist.node_removal_wait_survivor(jsonb,integer,text,integer) FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION shardpg.remove_node(p_host text,p_port integer)
 RETURNS text LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
 DECLARE node integer; key text; coord record; peer record; registered jsonb; identity jsonb;
@@ -584,18 +653,11 @@ BEGIN
   END IF;
   PERFORM pg_sleep(1);
  END LOOP;
- -- Every surviving address must independently recover the revocation before
- -- Citus registration is removed. A SQL projection alone is insufficient.
+ -- Every survivor must apply the original revocation before metadata
+ -- removal. A healthy asynchronous applier may lag the committed RNI read.
+ phase:='survivor_application';
  FOR peer IN SELECT * FROM jsonb_to_recordset(peers) x(node_id integer,hostname text,port integer) LOOP
-  registered:=partdist.addr_exec(peer.hostname,peer.port,format('SELECT partdist.pg_raft_registered_node_identity(%s)::text',node))::jsonb;
-  members:=partdist.addr_exec(peer.hostname,peer.port,'SELECT partdist.pg_raft_membership_status(0)::text')::jsonb;
-  IF registered->>'state' IS DISTINCT FROM 'retired' OR NOT(registered @> identity)
-     OR members->>'phase' IS DISTINCT FROM 'stable' OR members->'committed_voters' @> to_jsonb(ARRAY[node])
-     OR members->'learners' @> to_jsonb(ARRAY[node])
-     OR (members->>'last_applied')::bigint<(registered->>'last_index')::bigint THEN
-   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('node %s has not applied the original control and identity retirement',peer.node_id),
-    HINT='Restore control application and repeat this endpoint; retain all files and request UUIDs.';
-  END IF;
+  PERFORM partdist.node_removal_wait_survivor(identity,peer.node_id,peer.hostname,peer.port);
  END LOOP;
  PERFORM partdist.scale_operation_note_remote(key,'remove_node',NULL,node,'{}','membership_committed','confirmed',
   jsonb_build_object('request_id',change,'local_seal',receipt));
