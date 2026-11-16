@@ -29,3 +29,15 @@ CREATE OR REPLACE FUNCTION partdist.pg_raft_dtx_branch_vote(bigint,bigint,text,u
 RETURNS jsonb LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE
 AS '$libdir/pg_raft','pg_raft_dtx_branch_vote';
 REVOKE ALL ON FUNCTION partdist.pg_raft_dtx_branch_vote(bigint,bigint,text,uuid) FROM PUBLIC;
+
+-- Native history supplies the complete receipts, choice and immutable final
+-- outcome. Callers cannot provide a timestamp, evidence or encoded record.
+-- Writing FINAL does not itself complete any native prepared transaction.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_dtx_driver_choose_commit(bigint,bigint,uuid)
+RETURNS jsonb LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE
+AS '$libdir/pg_raft','pg_raft_dtx_driver_choose_commit';
+CREATE OR REPLACE FUNCTION partdist.pg_raft_dtx_driver_final(bigint,bigint,integer,uuid)
+RETURNS jsonb LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE
+AS '$libdir/pg_raft','pg_raft_dtx_driver_final';
+REVOKE ALL ON FUNCTION partdist.pg_raft_dtx_driver_choose_commit(bigint,bigint,uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION partdist.pg_raft_dtx_driver_final(bigint,bigint,integer,uuid) FROM PUBLIC;

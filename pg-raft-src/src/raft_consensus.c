@@ -32405,7 +32405,7 @@ dtx_driver_write_allowed(Oid oid, uint8 kind, const unsigned char *frame, size_t
     bool valid;
 
     if (!scope->active || oid != scope->oid || kind != scope->kind ||
-        (kind!=DTX_DRIVER_PREPARE_SET && kind!=DTX_DRIVER_PREPARED_VOTE) ||
+        (kind<DTX_DRIVER_PREPARE_SET || kind>DTX_DRIVER_FINAL) ||
         !frame || len != scope->length || memcmp(frame, scope->frame, len) ||
         !enableFsync || ConfigReloadPending || PgReloadTime != scope->reload)
         return false;
@@ -32457,7 +32457,7 @@ dtx_driver_append_exact(RaftGroupCtx *ctx, Oid oid, int64 term,
     int64 plsn;
     bytea *encoded;
     if(dtx_driver_write_scope.active ||
-       (kind!=DTX_DRIVER_PREPARE_SET && kind!=DTX_DRIVER_PREPARED_VOTE))
+       (kind<DTX_DRIVER_PREPARE_SET || kind>DTX_DRIVER_FINAL))
         elog(ERROR,"driver writer scope is already held or its record kind is unsupported");
     encoded=palloc(VARHDRSZ+length);SET_VARSIZE(encoded,VARHDRSZ+length);memcpy(VARDATA(encoded),wire,length);
     memset(&dtx_driver_write_scope,0,sizeof(dtx_driver_write_scope));
@@ -33331,4 +33331,162 @@ pg_raft_dtx_branch_vote(PG_FUNCTION_ARGS)
         ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("participant vote requires the original canonical GID")));
     memcpy(gid,VARDATA_ANY(input),length);gid[length]='\0';
     return dtx_prepared_vote_internal(fcinfo,gid,3);
+}
+
+static void
+dtx_driver_timestamp_context(void *arg)
+{
+    const int64 *ids=arg;
+    errcontext("Sealed-driver transaction " INT64_FORMAT " on coordinator " INT64_FORMAT
+               " already has a committed irreversible COMMIT choice. Preserve its original request and prepared branches; retry final timestamp attachment after restoring TSO. Do not request ABORT.",ids[0],ids[1]);
+}
+
+/* Only a native committed manifest and its complete original receipt set
+ * can authorize COMMIT. SQL projection rows, a client-supplied timestamp and
+ * absence after a stale read are never decision authority. Both entries are
+ * independent requests: settle any previous captured suffix before retrying
+ * and return an already committed record without allocating another CTS. */
+static Datum
+dtx_driver_decision_internal(FunctionCallInfo fcinfo,bool final)
+{
+    int64 coord=PG_GETARG_INT64(0),xid=PG_GETARG_INT64(1),local_oid=0,term,plsn;
+    int32 verdict=final?PG_GETARG_INT32(2):DTX_VERDICT_COMMIT;
+    pg_uuid_t *request=PG_GETARG_UUID_P(final?3:2);
+    RaftGroupCtx ctx;
+    RaftMembershipMachine machine;
+    DtxDriverWireInfo *manifest=palloc0(sizeof(*manifest)),*record=palloc0(sizeof(*record));
+    const DtxDriverCodecV1 *codec;
+    Jsonb *inspection=NULL,*state,*votes,*prior;
+    JsonbValue *choice,*terminal,*entry;
+    bytea *frame=NULL,*after=NULL;
+    unsigned char uuid_or=0,*wire;
+    uint64 capabilities;
+    size_t length;
+    bool legacy,stable,existing;
+    int i;
+    char slot[16],*original_hex,*observed_hex;
+    const char *why="decision reader format unavailable";
+
+    if(!superuser())
+        ereport(ERROR,(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),errmsg("sealed-driver decision requires the internal administrator")));
+    if(IsTransactionBlock() || IsSubTransaction() || TransactionIdIsValid(GetTopTransactionIdIfAny()) || !enableFsync || ConfigReloadPending)
+        ereport(ERROR,(errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),errmsg("sealed-driver decision requires durable standalone autocommit")));
+    for(i=0;i<16;i++) uuid_or|=request->data[i];
+    if(coord<=0 || xid<=0 || !uuid_or || (verdict!=DTX_VERDICT_COMMIT && verdict!=DTX_VERDICT_ABORT))
+        ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("sealed-driver decision requires its original coordinator, transaction, request UUID and valid verdict")));
+    codec=dtx_driver_codec();
+    if(!dtx_coord_ctx(coord,&ctx,&local_oid)) PG_RETURN_NULL();
+    dtx_lock_transaction(xid);replicate_claim(&ctx);in_txn_replication=true;
+    PG_TRY();
+    {
+        SpinLockAcquire(&ctx.cons->mutex);term=ctx.cons->current_term;SpinLockRelease(&ctx.cons->mutex);
+        if(group_read_barrier(&ctx,term)<=0)
+            elog(ERROR,"sealed-driver decision cannot establish a fresh coordinator quorum");
+        dtx_decision_barrier(&ctx);
+        if(!data_local_cleanup_capabilities(&ctx,&capabilities) || !(capabilities&RDL_CAP_DTX_DRIVER))
+            elog(ERROR,"sealed-driver decision native format is not durably upgraded");
+        inspection=dtx_driver_inspect(&ctx,xid,&frame,&legacy);
+        if(legacy || !frame)
+            ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("sealed-driver decision has no original committed participant set")));
+        codec->validate((unsigned char *)VARDATA_ANY(frame),VARSIZE_ANY_EXHDR(frame),manifest);
+        if(memcmp(manifest->request_uuid,request->data,16))
+            ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("sealed-driver decision request differs from its original sealed UUID")));
+        state=dtx_driver_json_object(inspection,"driver_state");
+        votes=dtx_driver_json_object(state,"votes");
+        choice=dtx_driver_json_field(state,"choice");terminal=dtx_driver_json_field(state,"terminal");
+        if(!state || !votes || !choice || !terminal)
+            elog(ERROR,"sealed-driver decision has incomplete original native history");
+        existing=final?terminal->type!=jbvNull:choice->type!=jbvNull;
+        if(terminal->type!=jbvNull)
+        {
+            prior=dtx_driver_json_object(state,"terminal");
+            if(!prior || dtx_driver_proof_number(prior,"verdict")!=(uint64)verdict)
+                ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("sealed-driver decision conflicts with its immutable terminal verdict")));
+        }
+        if(!existing)
+        {
+            if(!final)
+            {
+                if(terminal->type!=jbvNull)
+                    ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("sealed-driver COMMIT choice cannot follow a terminal outcome")));
+                for(i=0;i<manifest->branch_count;i++)
+                {
+                    snprintf(slot,sizeof(slot),"%d",i);
+                    entry=dtx_driver_json_field(votes,slot);
+                    if(!entry || entry->type==jbvNull)
+                        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                                       errmsg("sealed-driver COMMIT requires every original prepared branch"),
+                                       errdetail("Missing native receipt for branch %d, node %u, GID %s.",i,manifest->branches[i].node,manifest->branches[i].gid)));
+                }
+            }
+            else if((verdict==DTX_VERDICT_COMMIT && choice->type==jbvNull) ||
+                    (verdict==DTX_VERDICT_ABORT && choice->type!=jbvNull))
+                ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("sealed-driver terminal verdict contradicts its irreversible COMMIT choice")));
+            SpinLockAcquire(&ctx.log->mutex);
+            stable=group_membership_machine_locked(&ctx,&machine) && !machine.has_pending &&
+                   machine.committed.phase==RAFT_MEMBERSHIP_STABLE &&
+                   machine.committed.identity.group_generation==manifest->coord_generation;
+            SpinLockRelease(&ctx.log->mutex);
+            if(!stable)
+                ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("sealed-driver decision must await the original membership transition")));
+            for(i=0;i<machine.committed.old_count;i++)
+                if(!data_peer_driver_format_matches(&ctx,&machine,machine.committed.old_voters[i],&why))
+                    ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("sealed-driver decision reader check failed: %s",why)));
+            *record=*manifest;record->kind=final?DTX_DRIVER_FINAL:DTX_DRIVER_COMMIT_CHOICE;
+            record->branch_count=0;record->shard_count=0;record->verdict=final?verdict:0;record->commit_ts=0;
+            memcpy(record->seal,manifest->digest,32);
+            if(final && verdict==DTX_VERDICT_COMMIT)
+            {
+                void **slot=find_rendezvous_variable("partdist_tso_dtx_decision_ts_fn");
+                int64 timestamp;
+                int64 ids[2]={xid,coord};
+                ErrorContextCallback callback;
+                if(!slot || !*slot)
+                    ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("sealed-driver COMMIT has no matching TSO timestamp provider")));
+                /* The immutable kind-9 choice above came from the native
+                 * committed prefix BEFORE this call. A lost TSO response
+                 * consumes a gap only; it never permits ABORT or a second
+                 * timestamp after a committed kind-10 retry. */
+                callback.callback=dtx_driver_timestamp_context;callback.arg=ids;
+                callback.previous=error_context_stack;error_context_stack=&callback;
+                PG_TRY();
+                {timestamp=((int64 (*)(void))*slot)();}
+                PG_FINALLY();
+                {error_context_stack=callback.previous;}
+                PG_END_TRY();
+                if(timestamp<=0)
+                    ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("sealed-driver COMMIT requires a positive TSO timestamp"),
+                                   errhint("Keep the original request and prepared branches; restore TSO connectivity/configuration and retry. COMMIT was already chosen and cannot become ABORT.")));
+                record->commit_ts=(uint64)timestamp;
+            }
+            wire=codec->encode(record,&length);
+            plsn=dtx_driver_append_exact(&ctx,(Oid)local_oid,term,&machine,wire,length,record->kind);
+            replicate_group_upto(&ctx,plsn,(Oid)local_oid);
+            inspection=dtx_driver_inspect(&ctx,xid,&after,&legacy);
+            state=dtx_driver_json_object(inspection,"driver_state");
+            prior=dtx_driver_json_object(state,final?"terminal":"choice");
+            observed_hex=dtx_driver_json_scalar(prior,"frame");
+            original_hex=palloc(length*2+1);hex_encode((char *)wire,length,original_hex);original_hex[length*2]='\0';
+            if(legacy || !observed_hex || strcmp(observed_hex,original_hex))
+                elog(ERROR,"sealed-driver decision is not recoverable from its exact original committed history");
+        }
+    }
+    PG_FINALLY();
+    {in_txn_replication=false;replicate_release(&ctx);}
+    PG_END_TRY();
+    PG_RETURN_JSONB_P(inspection);
+}
+
+PG_FUNCTION_INFO_V1(pg_raft_dtx_driver_choose_commit);
+Datum
+pg_raft_dtx_driver_choose_commit(PG_FUNCTION_ARGS)
+{
+    return dtx_driver_decision_internal(fcinfo,false);
+}
+
+PG_FUNCTION_INFO_V1(pg_raft_dtx_driver_final);
+Datum
+pg_raft_dtx_driver_final(PG_FUNCTION_ARGS)
+{
+    return dtx_driver_decision_internal(fcinfo,true);
 }

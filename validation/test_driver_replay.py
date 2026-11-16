@@ -269,14 +269,31 @@ try:
         altered=list(branch_request);altered[index]=value
         sql(branch_vote_sql,altered,reject='22023')
     sql('BEGIN');sql(branch_vote_sql,branch_request,reject='25001');sql('ROLLBACK')
+    choice_sql='SELECT partdist.pg_raft_dtx_driver_choose_commit(%s,%s,%s::uuid)'
+    final_sql='SELECT partdist.pg_raft_dtx_driver_final(%s,%s,%s,%s::uuid)'
+    assert sql(choice_sql,(11,81,request[7]))==[(None,)]
+    for verdict in [1,2]:
+        # No live admitted coordinator means no decision, even with valid
+        # arguments. These results do not attest a native decision quorum.
+        assert sql(final_sql,(11,81,verdict,request[7]))==[(None,)]
+    for bad in [(0,81,request[7]),(11,0,request[7]),(11,81,'00000000-0000-0000-0000-000000000000')]:
+        sql(choice_sql,bad,reject='22023')
+    for bad in [(0,81,1,request[7]),(11,0,1,request[7]),(11,81,0,request[7]),
+                (11,81,3,request[7]),(11,81,1,'00000000-0000-0000-0000-000000000000')]:
+        sql(final_sql,bad,reject='22023')
+    for statement,parameters in [(choice_sql,(11,81,request[7])),(final_sql,(11,81,1,request[7]))]:
+        sql('BEGIN');sql(statement,parameters,reject='25001');sql('ROLLBACK')
     sql('SELECT partdist.native_driver_shard_prepared(0,81,11,1)',reject='22023')
     assert sql('SELECT partdist.native_clog_prepare_sync(16384::oid,3,81,1)')==[(False,)]
-    sql('SELECT partdist.partwal_append_dtx_driver(16384::oid,decode(%s,\'hex\'))',(prepare.hex(),),reject='55000')
+    for wire in [prepare,vote1,choice,commit,abort]:
+        sql('SELECT partdist.partwal_append_dtx_driver(16384::oid,decode(%s,\'hex\'))',(wire.hex(),),reject='55000')
     sql('CREATE ROLE unprivileged_driver_test')
     sql('SET ROLE unprivileged_driver_test')
     sql(seal_sql,request,reject='42501');sql('RESET ROLE')
     sql('SET ROLE unprivileged_driver_test');sql(vote_sql,(11,81,request[7]),reject='42501');sql('RESET ROLE')
     sql('SET ROLE unprivileged_driver_test');sql(branch_vote_sql,branch_request,reject='42501');sql('RESET ROLE')
+    for statement,parameters in [(choice_sql,(11,81,request[7])),(final_sql,(11,81,1,request[7]))]:
+        sql('SET ROLE unprivileged_driver_test');sql(statement,parameters,reject='42501');sql('RESET ROLE')
     if args.kernel_build!='driver-kernel-r2':
         # Actual native PREPARE/scope cleanup when native node admission is
         # absent. No group/identity/baseline or positive vote is fabricated.
@@ -353,6 +370,8 @@ try:
                   positive_native_replay_accepted=False,business_driver_accepted=False)
     result['positive_native_seal_accepted']=False
     result['positive_native_driver_vote_accepted']=False
+    result['positive_native_driver_choice_accepted']=False
+    result['positive_native_driver_final_accepted']=False
     connection.close()
 except BaseException:
     result['failure']=traceback.format_exc(); raise
