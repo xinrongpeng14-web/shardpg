@@ -21,9 +21,12 @@ import traceback
 parser = argparse.ArgumentParser()
 parser.add_argument('--run', required=True)
 parser.add_argument('--reuse-build')
+parser.add_argument('--citus-build')
 args = parser.parse_args()
 assert re.fullmatch(r'native-prepared-r[0-9]+', args.run)
 assert args.reuse_build is None or re.fullmatch(r'native-prepared-r[0-9]+', args.reuse_build)
+assert args.citus_build is None or re.fullmatch(r'driver-citus-r[0-9]+', args.citus_build)
+assert not (args.citus_build and args.reuse_build), 'A changed Citus build requires matching headers and a fresh production build.'
 assert socket.gethostname() == '118ac2a4668c'
 base = Path('/work/scale-e2e-v8/normal-current-afa936b')
 assert Path('/work/scale-e2e-v8/DISPOSABLE-SCALE-FIXTURE').read_text() == 'SHARDPG DISPOSABLE SCALE TEST ONLY\n'
@@ -124,6 +127,17 @@ try:
     # Copy only Citus's extension headers/library into this NEW private prefix.
     # Neither the old SDK nor any five-node cluster runtime is modified.
     old = Path('/work/pg-install')
+    citus_include = None
+    citus_library_dir = prefix/'lib/postgresql'
+    if args.citus_build:
+        citus_root = base/args.citus_build
+        assert json.loads((citus_root/'status.json').read_text())['stage'] == 'complete'
+        citus_manifest = json.loads((citus_root/'manifest.json').read_text())
+        citus_library = Path(citus_manifest['citus_library'])
+        assert hashlib.sha256(citus_library.read_bytes()).hexdigest() == citus_manifest['sha256']
+        citus_library_dir = citus_library.parent
+        citus_include = citus_root/'stage'/str(prefix/'include/postgresql/server').lstrip('/')
+        assert (citus_include/'distributed/remote_transaction.h').exists()
     for sub in ['distributed', 'columnar']:
         source = old/'include/postgresql/server'/sub
         if source.exists():
@@ -156,7 +170,10 @@ try:
         source = root/'partdist-source'
         shutil.copytree('/source/pg-partdist-src', source,
                         ignore=shutil.ignore_patterns('*.o', '*.so', '*.bc', '.git', '__pycache__'))
-        run(['nice', '-n', '10', 'make', '-C', source, '-j2', 'PG_CONFIG='+str(prefix/'bin/pg_config')], 'partdist-build', timeout=1200)
+        build_command = ['nice', '-n', '10', 'make', '-C', source, '-j2', 'PG_CONFIG='+str(prefix/'bin/pg_config')]
+        if citus_include:
+            build_command += ['PG_CPPFLAGS=-I'+str(source/'include')+' -I'+str(citus_include)+' -I'+str(prefix/'include')]
+        run(build_command, 'partdist-build', timeout=1200)
         shutil.copy2(source/'pg_partdist.so', library)
     # The helper uses the versioned production rendezvous, not a private C
     # symbol (PGXS builds extension-internal functions with hidden visibility).
@@ -165,7 +182,8 @@ try:
          '/source/pg-partdist-src/test/native_prepared_observer.c',
          '-o', observer], 'observer-build')
     result['artifacts'] = {str(p): hashlib.sha256(p.read_bytes()).hexdigest()
-                           for p in [prefix/'bin/postgres', library, observer]}
+                           for p in [prefix/'bin/postgres', library, observer,
+                                     citus_library_dir/'citus.so', citus_library_dir/'citus_columnar.so']}
     os.chmod(root, 0o755)
     data.mkdir()
     # Query the actual account IDs rather than assume the image's UID layout.
@@ -175,7 +193,8 @@ try:
     log = root/'server.log'; log.touch(); os.chown(log, account.pw_uid, account.pw_gid)
     run([prefix/'bin/initdb', '-D', data, '-A', 'trust', '--locale=C', '--no-instructions'], 'initdb', user=True)
     with (data/'postgresql.conf').open('a') as f:
-        f.write("\nport=19421\nlisten_addresses='127.0.0.1'\nshared_preload_libraries='citus'\nmax_prepared_transactions=32\ncheckpoint_timeout='1h'\nmax_wal_size='1GB'\nfsync=on\nsynchronous_commit=on\n")
+        preload = str(citus_library_dir/'citus.so') if args.citus_build else 'citus'
+        f.write("\nport=19421\nlisten_addresses='127.0.0.1'\nshared_preload_libraries='%s'\ndynamic_library_path='%s:$libdir'\nmax_prepared_transactions=32\ncheckpoint_timeout='1h'\nmax_wal_size='1GB'\nfsync=on\nsynchronous_commit=on\n" % (preload, citus_library_dir))
     start('start-initial')
     sql("CREATE SCHEMA partdist; CREATE TABLE public.native_proof_rows(id integer PRIMARY KEY)", 'schema')
     sql((source/'sql/native_prepared_proof.sql').read_text(), 'install-production-proof')
@@ -185,6 +204,10 @@ try:
     sql("CREATE FUNCTION partdist.driver_protocol_status() RETURNS jsonb LANGUAGE C AS '$libdir/pg_partdist','partdist_dtx_driver_protocol_status'", 'install-status')
     status = json.loads(sql('SELECT partdist.driver_protocol_status()', 'protocol-status').stdout)
     assert status['native_prepared_image_ready'] and not status['driver_prepare_ready']
+    if args.citus_build:
+        assert status['kernel_hook_slots_present'] and status['citus_scoped_hook_present']
+        result['matched_citus_build'] = args.citus_build
+    result['protocol_status'] = status
     prepare('native_proof_wal', 1)
     wal = proof('native_proof_wal', 'wal-image')
     assert wal['source'] == 'pg_wal'

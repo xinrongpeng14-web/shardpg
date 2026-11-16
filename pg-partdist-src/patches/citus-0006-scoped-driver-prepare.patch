@@ -21,7 +21,7 @@
  #endif /* REMOTE_TRANSACTION_H */
 --- a/src/backend/distributed/transaction/transaction_management.c
 +++ b/src/backend/distributed/transaction/transaction_management.c
-@@ -591,8 +591,19 @@
+@@ -591,9 +591,20 @@
  		}
  
  		case XACT_EVENT_PARALLEL_PRE_COMMIT:
@@ -42,3 +42,4 @@
 +				EnsurePrepareTransactionIsAllowed();
  			break;
  		}
+ 	}
