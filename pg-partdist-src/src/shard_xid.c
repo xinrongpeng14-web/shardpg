@@ -16,6 +16,8 @@
 #include "shard_guard.h"
 #include "partwal_sync.h"		/* T7.27：写路径背压 */
 #include "dtx_pending.h"
+#include "dtx_coordinator.h"
+#include "dtx_native_prepared.h"
 #include "global_mvcc.h"
 #include "tso.h"
 #include "shard_visibility.h"
@@ -2246,6 +2248,8 @@ shard_at_prepare_impl(void)
 	const Oid  *drops;
 	int			ndrops;
 
+    DtxDriverSealAtPrepare();
+
 	/*
 	 * ★ T7.31（P7-D3）：挂起的 DROP 回收清单跟着 2PC 状态走。必须排在下面
 	 * "没有分片写就返回"之前 —— Citus 下发的 DROP 事务一个分片 xid 都不发。
@@ -2302,6 +2306,10 @@ shard_twophase_recover_impl(TransactionId xid, uint16 info,
 	int			i;
     int nlive = 0;
 
+    /* Driver metadata has no shard clog pairs. Its native image remains the
+     * recovery source; never interpret it as the old pair payload. */
+    if (info == DTX_NATIVE_DRIVER_SEAL_INFO) return;
+
 	/* T7.31：DROP 清单在恢复时无事可做 —— 等 COMMIT/ROLLBACK PREPARED 再结算 */
 	if (info == SHARD_2PC_INFO_DROPS)
 		return;
@@ -2353,6 +2361,7 @@ static void
 shard_twophase_postcommit_impl(TransactionId xid, uint16 info,
 							   void *recdata, uint32 len)
 {
+    if (info == DTX_NATIVE_DRIVER_SEAL_INFO) return;
 	/*
 	 * T7.31（P7-D3）：DROP 已随 COMMIT PREPARED 提交 ⇒ 回收。跑在执行 COMMIT
 	 * PREPARED 的后端里（可能是 Citus 的另一个连接），清单只认 2PC 记录。
@@ -2394,6 +2403,7 @@ shard_twophase_postabort_impl(TransactionId xid, uint16 info,
 	int			i;
 
 	/* T7.31：DROP 被回滚 ⇒ 表还在，什么都不回收 */
+    if (info == DTX_NATIVE_DRIVER_SEAL_INFO) return;
 	if (info == SHARD_2PC_INFO_DROPS)
 		return;
 

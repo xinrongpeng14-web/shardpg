@@ -112,6 +112,8 @@ extern unsigned char *DtxDriverWireEncode(const DtxDriverWireInfo *info,
                                           size_t *out_len);
 extern void DtxDriverWireInit(void);
 extern Datum DtxDriverWireJson(const DtxDriverWireInfo *info);
+extern bool DtxDriverGidParse(const char *gid, uint64 *gxid,
+                              uint64 *coordinator, uint64 *connection);
 
 /*
  * 定长部分 32 字节；participants[] 紧随其后，由 DECISION / COMMIT_DECISION 记录携带。

@@ -14,7 +14,9 @@ extern void DtxEnlistPlan(PlannedStmt *plan);
  * implemented; a SQL caller cannot create a seal by supplying these values. */
 extern bool DtxDriverSealEnter(const char *gid, int64 gxid,
                                const unsigned char digest[32],
-                               const Oid *shards, int nshards);
+                               const Oid *shards, int nshards,
+                               const unsigned char *manifest, Size manifest_bytes);
+extern void DtxDriverSealAtPrepare(void);
 extern void DtxDriverGuardPlan(PlannedStmt *plan);
 extern void DtxDriverGuardUtility(Node *stmt);
 extern bool DtxDriverCaptureAllowed(Oid shard, uint64 plsn, uint64 orig_lsn,

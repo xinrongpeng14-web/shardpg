@@ -22,6 +22,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--run', required=True)
 parser.add_argument('--reuse-build')
 parser.add_argument('--citus-build')
+parser.add_argument('--driver-seal', action='store_true')
 args = parser.parse_args()
 assert re.fullmatch(r'native-prepared-r[0-9]+', args.run)
 assert args.reuse_build is None or re.fullmatch(r'native-prepared-r[0-9]+', args.reuse_build)
@@ -280,7 +281,11 @@ try:
                   reused_gid=reused, process_crash_recovery=recovered,
                   concurrent_finish_refused=True, same_backend_error_and_decline_cleanup=True,
                   corrupted_file_refused_without_completing=True, driver_prepare_ready=False)
+    if args.driver_seal:
+        from test_native_driver_seal import run as driver_seal_tests
+        driver_seal_tests(globals())
 except BaseException:
+    result['passed'] = False
     result['failure'] = traceback.format_exc()
     raise
 finally:

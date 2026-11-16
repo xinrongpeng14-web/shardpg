@@ -12,6 +12,45 @@
 #include "utils/json.h"
 #include "utils/jsonb.h"
 
+/* Parse canonical unsigned decimal without scanf's undefined overflow on a
+ * malformed, but length-valid, transaction identifier. */
+static bool
+driver_gid_number(const char **cursor, uint64 limit, uint64 *value)
+{
+    const unsigned char *p = (const unsigned char *) *cursor;
+    uint64 n = 0;
+
+    if (*p < '0' || *p > '9' || (*p == '0' && p[1] >= '0' && p[1] <= '9'))
+        return false;
+    do
+    {
+        unsigned digit = *p++ - '0';
+        if (n > (limit - digit) / 10)
+            return false;
+        n = n * 10 + digit;
+    } while (*p >= '0' && *p <= '9');
+    *cursor = (const char *) p;
+    *value = n;
+    return true;
+}
+
+bool
+DtxDriverGidParse(const char *gid, uint64 *gxid, uint64 *coordinator, uint64 *connection)
+{
+    const char *cursor;
+    uint64 g, c, n;
+    if (!gid || !gxid || !coordinator || !connection || strlen(gid) > DTX_DRIVER_MAX_GID ||
+        strncmp(gid, "shardpg_fc_", sizeof("shardpg_fc_")-1))
+        return false;
+    cursor = gid + sizeof("shardpg_fc_")-1;
+    if (!driver_gid_number(&cursor, PG_INT64_MAX, &g) || *cursor++ != '_' ||
+        !driver_gid_number(&cursor, PG_INT64_MAX, &c) || *cursor++ != '_' ||
+        !driver_gid_number(&cursor, UINT64_MAX, &n) || *cursor || !g || !c || !n)
+        return false;
+    *gxid = g; *coordinator = c; *connection = n;
+    return true;
+}
+
 /* DTS1/v1, all integers big-endian: magic[4], version:u8, kind:u8,
  * reserved:u16, total:u32, crc32c:u32 (calculated with this field zero),
  * cluster UUID[16], database UUID[16], coordinator group/generation/GXID

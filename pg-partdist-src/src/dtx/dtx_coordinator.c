@@ -23,6 +23,8 @@
 
 #include <dlfcn.h>
 #include "access/xact.h"
+#include "access/twophase_rmgr.h"
+#include "access/xlog.h"
 #include "catalog/namespace.h"
 #include "commands/dbcommands.h"
 #include "distributed/connection_management.h"
@@ -69,60 +71,51 @@ typedef struct DtxDriverSealScope
     unsigned char digest[32];
     Oid shards[DTX_PENDING_MAX_PAIRS];
     int nshards;
+    unsigned char *manifest;
+    Size manifest_bytes;
 } DtxDriverSealScope;
 static DtxDriverSealScope driver_seal;
 static void **driver_marker_proof_slot;
 
-/* Parse canonical unsigned decimal without scanf's undefined overflow on a
- * malformed, but length-valid, transaction identifier. */
-static bool
-driver_gid_number(const char **cursor, uint64 limit, uint64 *value)
-{
-    const unsigned char *p = (const unsigned char *) *cursor;
-    uint64 n = 0;
-
-    if (*p < '0' || *p > '9' || (*p == '0' && p[1] >= '0' && p[1] <= '9'))
-        return false;
-    do
-    {
-        unsigned digit = *p++ - '0';
-        if (n > (limit - digit) / 10)
-            return false;
-        n = n * 10 + digit;
-    } while (*p >= '0' && *p <= '9');
-    *cursor = (const char *) p;
-    *value = n;
-    return true;
-}
 
 bool
 DtxDriverSealEnter(const char *gid, int64 gxid, const unsigned char digest[32],
-                   const Oid *shards, int nshards)
+                   const Oid *shards, int nshards,
+                   const unsigned char *manifest, Size manifest_bytes)
 {
     typedef bool (*VerifyDriverSealFn)(const char *, int64, const unsigned char *,
                                        const Oid *, int);
     void **slot;
     unsigned nonzero = 0;
     uint64 connection, parsed_gxid, parsed_coord;
-    const char *cursor;
     int i;
+    DtxDriverWireInfo *decoded;
+    MemoryContext previous;
 
     if (!gid || !gid[0] || strlen(gid) >= NAMEDATALEN || gxid <= 0 || !digest ||
+        !manifest || !manifest_bytes || manifest_bytes > DTX_DRIVER_WIRE_MAX ||
         nshards < 0 || nshards > DTX_PENDING_MAX_PAIRS || (nshards && !shards) ||
         !IsTransactionState() || IsSubTransaction() || gxid != TsoCurrentGxid())
         return false;
-    if (strncmp(gid, "shardpg_fc_", sizeof("shardpg_fc_") - 1) != 0)
-        return false;
-    cursor = gid + sizeof("shardpg_fc_") - 1;
-    if (!driver_gid_number(&cursor, PG_INT64_MAX, &parsed_gxid) || *cursor++ != '_' ||
-        !driver_gid_number(&cursor, PG_INT64_MAX, &parsed_coord) || *cursor++ != '_' ||
-        !driver_gid_number(&cursor, UINT64_MAX, &connection) || *cursor != '\0' ||
-        parsed_gxid != (uint64) gxid || parsed_coord == 0 || connection == 0)
+    if (!DtxDriverGidParse(gid, &parsed_gxid, &parsed_coord, &connection) ||
+        parsed_gxid != (uint64)gxid)
         return false;
     for (i = 0; i < 32; i++) nonzero |= digest[i];
     if (!nonzero) return false;
     for (i = 0; i < nshards; i++)
         if (!OidIsValid(shards[i]) || (i && shards[i] <= shards[i-1])) return false;
+    decoded = palloc0(sizeof(*decoded));
+    DtxDriverWireValidate(manifest, manifest_bytes, decoded);
+    if (decoded->kind != DTX_DRIVER_PREPARE_SET || decoded->gxid != (uint64)gxid ||
+        strcmp(decoded->driver_gid, gid) || decoded->coord_group != parsed_coord ||
+        decoded->driver_node != PartDistLocalNodeId() ||
+        decoded->driver_system_id != GetSystemIdentifier() || decoded->driver_database_oid != MyDatabaseId ||
+        memcmp(decoded->digest, digest, 32))
+    {
+        pfree(decoded);
+        return false;
+    }
+    pfree(decoded);
     slot = find_rendezvous_variable("partdist_verified_driver_seal_scope_v1");
     if (!slot || !*slot || !((VerifyDriverSealFn) *slot)(gid, gxid, digest, shards, nshards))
         return false;
@@ -132,14 +125,37 @@ DtxDriverSealEnter(const char *gid, int64 gxid, const unsigned char digest[32],
     if (driver_seal.active)
         return driver_seal.gxid == gxid && !strcmp(driver_seal.gid, gid) &&
                !memcmp(driver_seal.digest, digest, 32) && driver_seal.nshards == nshards &&
+               driver_seal.manifest_bytes == manifest_bytes &&
+               !memcmp(driver_seal.manifest, manifest, manifest_bytes) &&
                (!nshards || !memcmp(driver_seal.shards, shards, sizeof(Oid) * nshards));
     driver_seal.gxid = gxid;
     strlcpy(driver_seal.gid, gid, sizeof(driver_seal.gid));
     memcpy(driver_seal.digest, digest, 32);
     if (nshards) memcpy(driver_seal.shards, shards, sizeof(Oid) * nshards);
     driver_seal.nshards = nshards;
+    previous = MemoryContextSwitchTo(TopTransactionContext);
+    driver_seal.manifest = palloc(manifest_bytes);
+    memcpy(driver_seal.manifest, manifest, manifest_bytes);
+    driver_seal.manifest_bytes = manifest_bytes;
+    MemoryContextSwitchTo(previous);
     driver_seal.active = true;
     return true;
+}
+
+/* Register after StartPrepare and before EndPrepare. The original PG image
+ * retains the complete consensus seal even for a catalog-only driver with no
+ * shard xid pairs. SQL indexes and auxiliary files are not its recovery source. */
+void
+DtxDriverSealAtPrepare(void)
+{
+    if (!driver_seal.active)
+        return;
+    if (!driver_seal.manifest || !driver_seal.manifest_bytes ||
+        driver_seal.gxid != TsoCurrentGxid() || !TransactionIdIsNormal(GetTopTransactionIdIfAny()))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("VACU driver native PREPARE lost its original sealed context")));
+    RegisterTwoPhaseRecord(TWOPHASE_RM_SHARD_ID, DTX_NATIVE_DRIVER_SEAL_INFO,
+                            driver_seal.manifest, (uint32)driver_seal.manifest_bytes);
 }
 
 bool

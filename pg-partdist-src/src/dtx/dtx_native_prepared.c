@@ -3,6 +3,7 @@
 
 #include <dlfcn.h>
 #include "access/twophase.h"
+#include "access/twophase_rmgr.h"
 #include "access/xact.h"
 #include "common/cryptohash.h"
 #include "dtx_native_prepared.h"
@@ -35,7 +36,99 @@ typedef struct NativeObserver
     const char *gid;
     DtxNativePreparedObserverV1 observer;
     void *arg;
+    DtxNativePreparedDriverObserverV1 driver_observer;
+    const unsigned char *expected_seal;
 } NativeObserver;
+
+/* PG16's prepared image uses the public xl_xact_prepare header followed by
+ * aligned public arrays and this 8-byte native rmgr header (twophase.c).
+ * Bind this reader to that major version and the scoped image API, rather
+ * than scanning raw bytes for a magic string or guessing record boundaries. */
+#if PG_VERSION_NUM >= 160000 && PG_VERSION_NUM < 170000
+typedef struct NativeTwoPhaseRecord16
+{
+    uint32 len;
+    TwoPhaseRmgrId rmid;
+    uint16 info;
+} NativeTwoPhaseRecord16;
+StaticAssertDecl(sizeof(NativeTwoPhaseRecord16) == 8 && offsetof(NativeTwoPhaseRecord16, info) == 6,
+                 "unexpected PG16 native two-phase record layout");
+
+static Size
+native_prepare_skip(const ShardpgPreparedImageV1 *image, Size at, int32 count, Size width)
+{
+    Size bytes;
+    if (at > image->image_bytes || count < 0 || (Size)count > (image->image_bytes-at)/width)
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("native prepared image contains an invalid array bound")));
+    bytes = MAXALIGN((Size)count * width);
+    if (bytes > image->image_bytes-at)
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("native prepared image array is truncated")));
+    return at + bytes;
+}
+
+static void
+native_driver_manifest(const ShardpgPreparedImageV1 *image,
+                        const unsigned char **frame, Size *frame_bytes,
+                        DtxDriverWireInfo *manifest)
+{
+    xl_xact_prepare header;
+    Size at;
+    bool ended = false;
+    uint64 gxid, coord, connection;
+
+    *frame = NULL; *frame_bytes = 0;
+    if (image->image_bytes < MAXALIGN(sizeof(header)))
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("native prepared driver header is truncated")));
+    memcpy(&header, image->image, sizeof(header));
+    at = native_prepare_skip(image, MAXALIGN(sizeof(header)), header.gidlen, 1);
+    at = native_prepare_skip(image, at, header.nsubxacts, sizeof(TransactionId));
+    at = native_prepare_skip(image, at, header.ncommitrels, sizeof(RelFileLocator));
+    at = native_prepare_skip(image, at, header.nabortrels, sizeof(RelFileLocator));
+    at = native_prepare_skip(image, at, header.ncommitstats, sizeof(xl_xact_stats_item));
+    at = native_prepare_skip(image, at, header.nabortstats, sizeof(xl_xact_stats_item));
+    at = native_prepare_skip(image, at, header.ninvalmsgs, sizeof(SharedInvalidationMessage));
+    while (at < image->image_bytes)
+    {
+        NativeTwoPhaseRecord16 record;
+        Size padded;
+        if (image->image_bytes-at < MAXALIGN(sizeof(record)))
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("native prepared resource record is truncated")));
+        memcpy(&record, image->image+at, sizeof(record));
+        at += MAXALIGN(sizeof(record));
+        if (record.rmid == TWOPHASE_RM_END_ID)
+        {
+            if (record.len || record.info || at != image->image_bytes)
+                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("native prepared image has an invalid end record")));
+            ended = true;
+            break;
+        }
+        padded = MAXALIGN((Size)record.len);
+        if (record.rmid > TWOPHASE_RM_MAX_ID || padded < record.len || padded > image->image_bytes-at)
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("native prepared resource record has an invalid bound or manager")));
+        if (record.rmid == TWOPHASE_RM_SHARD_ID && record.info == DTX_NATIVE_DRIVER_SEAL_INFO)
+        {
+            if (*frame)
+                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("native prepared transaction contains duplicate driver seals")));
+            *frame = (const unsigned char *)image->image+at;
+            *frame_bytes = record.len;
+            DtxDriverWireValidate(*frame, *frame_bytes, manifest);
+            if (manifest->kind != DTX_DRIVER_PREPARE_SET ||
+                !DtxDriverGidParse(image->gid, &gxid, &coord, &connection) ||
+                gxid != manifest->gxid || coord != manifest->coord_group ||
+                manifest->driver_system_id != image->system_identifier ||
+                manifest->driver_database_oid != image->database || strcmp(manifest->driver_gid, image->gid))
+                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("native prepared driver seal belongs to another transaction or database")));
+        }
+        at += padded;
+        CHECK_FOR_INTERRUPTS();
+    }
+    if (!ended)
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("native prepared image has no complete end record")));
+    if (!*frame)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("native prepared transaction has no original driver participant seal")));
+}
+#endif
 
 static void
 put_be(unsigned char *p, uint64 n, int bytes)
@@ -54,6 +147,8 @@ observe_native_image(const ShardpgPreparedImageV1 *image, void *opaque)
     pg_cryptohash_ctx *hash;
     size_t gid_len = strlen(context->gid);
     bool result = false;
+    DtxNativePreparedDriverProofV1 driver = {0};
+    DtxDriverWireInfo *manifest = NULL;
 
     if (!image || image->api_version != SHARDPG_PREPARED_IMAGE_API_VERSION ||
         image->struct_bytes != sizeof(*image) || !image->image || !image->image_bytes ||
@@ -73,6 +168,18 @@ observe_native_image(const ShardpgPreparedImageV1 *image, void *opaque)
     proof.image_bytes = image->image_bytes;
     proof.from_file = image->from_file;
     memcpy(proof.gid, context->gid, gid_len + 1);
+    if (context->driver_observer)
+    {
+#if PG_VERSION_NUM >= 160000 && PG_VERSION_NUM < 170000
+        manifest = palloc0(sizeof(*manifest));
+        native_driver_manifest(image, &driver.frame, &driver.frame_bytes, manifest);
+        if (context->expected_seal && memcmp(context->expected_seal, manifest->digest, 32))
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("native prepared driver seal differs from the original coordinator seal")));
+#else
+        ereport(ERROR, (errcode(ERRCODE_FEATURE_NOT_SUPPORTED), errmsg("native driver record observation requires the supported PG16 layout")));
+#endif
+    }
 
     /* Source kind and transient source LSNs are diagnostic only. The original
      * WAL payload and its checkpointed pg_twophase image must hash identically.
@@ -95,10 +202,17 @@ observe_native_image(const ShardpgPreparedImageV1 *image, void *opaque)
             pg_cryptohash_update(hash, (const unsigned char *)image->image, image->image_bytes) < 0 ||
             pg_cryptohash_final(hash, proof.digest, sizeof(proof.digest)) < 0)
             elog(ERROR, "cannot hash native prepared image");
-        result = context->observer(&proof, context->arg);
+        if (context->driver_observer)
+        {
+            driver.api_version = 1; driver.struct_bytes = sizeof(driver);
+            driver.native = proof; driver.manifest = manifest;
+            result = context->driver_observer(&driver, context->arg);
+        }
+        else
+            result = context->observer(&proof, context->arg);
     }
     PG_FINALLY();
-    { pg_cryptohash_free(hash); }
+    { pg_cryptohash_free(hash); if (manifest) pfree(manifest); }
     PG_END_TRY();
     return result;
 }
@@ -114,13 +228,12 @@ DtxNativePreparedSupported(void)
 #endif
 }
 
-bool
-DtxWithNativePreparedProof(const char *gid, DtxNativePreparedObserverV1 observer,
-                          void *arg)
+static void
+native_observer_require_scope(const char *gid, bool has_observer)
 {
     const unsigned char *p;
 
-    if (!gid || !gid[0] || strlen(gid) > DTX_NATIVE_PREPARED_GID_MAX || !observer)
+    if (!gid || !gid[0] || strlen(gid) > DTX_NATIVE_PREPARED_GID_MAX || !has_observer)
         ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
                         errmsg("native prepared proof requires an original GID of 1..63 bytes and an observer")));
     for (p = (const unsigned char *)gid; *p; p++)
@@ -134,9 +247,43 @@ DtxWithNativePreparedProof(const char *gid, DtxNativePreparedObserverV1 observer
     if (!IsTransactionState() || IsSubTransaction())
         ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
                         errmsg("native prepared observation requires a top-level transaction scope")));
+}
+
+bool
+DtxWithNativePreparedProof(const char *gid, DtxNativePreparedObserverV1 observer, void *arg)
+{
+    native_observer_require_scope(gid, observer != NULL);
 #ifdef SHARDPG_PREPARED_IMAGE_API_VERSION
     {
         NativeObserver context = {gid, observer, arg};
+        return native_image(gid, SHARDPG_PREPARED_IMAGE_API_VERSION,
+                            sizeof(ShardpgPreparedImageV1), observe_native_image, &context);
+    }
+#else
+    return false;
+#endif
+}
+
+static bool
+native_driver_supported(void)
+{
+#if PG_VERSION_NUM >= 160000 && PG_VERSION_NUM < 170000
+    return DtxNativePreparedSupported();
+#else
+    return false;
+#endif
+}
+
+bool
+DtxWithNativePreparedDriverProof(const char *gid, const unsigned char *expected_seal,
+                                DtxNativePreparedDriverObserverV1 observer, void *arg)
+{
+    native_observer_require_scope(gid, observer != NULL);
+    if (!native_driver_supported())
+        ereport(ERROR, (errcode(ERRCODE_FEATURE_NOT_SUPPORTED), errmsg("native driver prepared image layout is unsupported")));
+#ifdef SHARDPG_PREPARED_IMAGE_API_VERSION
+    {
+        NativeObserver context = {gid, NULL, arg, observer, expected_seal};
         return native_image(gid, SHARDPG_PREPARED_IMAGE_API_VERSION,
                             sizeof(ShardpgPreparedImageV1), observe_native_image, &context);
     }
@@ -153,7 +300,12 @@ DtxNativePreparedInit(void)
         DtxNativePreparedSupported, DtxWithNativePreparedProof
     };
     void **slot = find_rendezvous_variable("partdist_native_prepared_image_v1");
+    static const DtxNativePreparedDriverProviderV1 driver = {
+        1, sizeof(DtxNativePreparedDriverProviderV1), native_driver_supported,
+        DtxWithNativePreparedDriverProof
+    };
     *slot = (void *)&provider;
+    *find_rendezvous_variable("partdist_native_prepared_driver_v1") = (void *)&driver;
 }
 
 static bool
@@ -161,6 +313,26 @@ copy_proof(const DtxNativePreparedProofV1 *proof, void *destination)
 {
     memcpy(destination, proof, sizeof(*proof));
     return true;
+}
+
+static Datum
+native_proof_json(const DtxNativePreparedProofV1 *proof)
+{
+    StringInfoData json;
+    int i;
+    initStringInfo(&json);
+    appendStringInfo(&json, "{\"api_version\":1,\"full_xid\":\"%llu\",\"system_identifier\":\"%llu\","
+                     "\"database_oid\":%u,\"owner\":%u,\"image_bytes\":%u,\"gid\":",
+                     (unsigned long long)proof->full_xid, (unsigned long long)proof->system_identifier,
+                     proof->database, proof->owner, proof->image_bytes);
+    escape_json(&json, proof->gid);
+    appendStringInfoString(&json, ",\"digest\":\"");
+    for (i = 0; i < sizeof(proof->digest); i++) appendStringInfo(&json, "%02x", proof->digest[i]);
+    appendStringInfo(&json, "\",\"source\":\"%s\",\"prepare_start_lsn\":\"%X/%X\","
+                     "\"prepare_end_lsn\":\"%X/%X\",\"authorizes_vote\":false}",
+                     proof->from_file ? "pg_twophase" : "pg_wal",
+                     LSN_FORMAT_ARGS(proof->prepare_start_lsn), LSN_FORMAT_ARGS(proof->prepare_end_lsn));
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(json.data)));
 }
 
 PG_FUNCTION_INFO_V1(partdist_native_prepared_proof);
@@ -171,8 +343,6 @@ partdist_native_prepared_proof(PG_FUNCTION_ARGS)
     size_t len = VARSIZE_ANY_EXHDR(input);
     char gid[DTX_NATIVE_PREPARED_GID_MAX + 1];
     DtxNativePreparedProofV1 proof;
-    StringInfoData json;
-    int i;
 
     if (!superuser())
         ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
@@ -185,17 +355,59 @@ partdist_native_prepared_proof(PG_FUNCTION_ARGS)
     if (!DtxWithNativePreparedProof(gid, copy_proof, &proof))
         ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                         errmsg("native prepared observation did not complete")));
+    return native_proof_json(&proof);
+}
+
+static bool
+copy_driver_json(const DtxNativePreparedDriverProofV1 *proof, void *output)
+{
+    static const char digits[] = "0123456789abcdef";
+    Jsonb *native = DatumGetJsonbP(native_proof_json(&proof->native));
+    Jsonb *manifest = DatumGetJsonbP(DtxDriverWireJson(proof->manifest));
+    StringInfoData json;
+    Size i;
+
     initStringInfo(&json);
-    appendStringInfo(&json, "{\"api_version\":1,\"full_xid\":\"%llu\",\"system_identifier\":\"%llu\","
-                     "\"database_oid\":%u,\"owner\":%u,\"image_bytes\":%u,\"gid\":",
-                     (unsigned long long)proof.full_xid, (unsigned long long)proof.system_identifier,
-                     proof.database, proof.owner, proof.image_bytes);
-    escape_json(&json, proof.gid);
-    appendStringInfoString(&json, ",\"digest\":\"");
-    for (i = 0; i < sizeof(proof.digest); i++) appendStringInfo(&json, "%02x", proof.digest[i]);
-    appendStringInfo(&json, "\",\"source\":\"%s\",\"prepare_start_lsn\":\"%X/%X\","
-                     "\"prepare_end_lsn\":\"%X/%X\",\"authorizes_vote\":false}",
-                     proof.from_file ? "pg_twophase" : "pg_wal",
-                     LSN_FORMAT_ARGS(proof.prepare_start_lsn), LSN_FORMAT_ARGS(proof.prepare_end_lsn));
-    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(json.data)));
+    appendStringInfo(&json, "{\"native\":%s,\"manifest\":%s,\"manifest_frame\":\"",
+                     JsonbToCString(NULL, &native->root, VARSIZE(native)),
+                     JsonbToCString(NULL, &manifest->root, VARSIZE(manifest)));
+    enlargeStringInfo(&json, proof->frame_bytes*2+2);
+    for (i = 0; i < proof->frame_bytes; i++)
+    {
+        appendStringInfoChar(&json, digits[proof->frame[i] >> 4]);
+        appendStringInfoChar(&json, digits[proof->frame[i] & 15]);
+    }
+    appendStringInfoString(&json, "\"}");
+    *(Datum *)output = DirectFunctionCall1(jsonb_in, CStringGetDatum(json.data));
+    return true;
+}
+
+PG_FUNCTION_INFO_V1(partdist_native_prepared_driver_proof);
+Datum
+partdist_native_prepared_driver_proof(PG_FUNCTION_ARGS)
+{
+    text *input;
+    char gid[DTX_NATIVE_PREPARED_GID_MAX+1];
+    Size len;
+    bytea *seal = NULL;
+    Datum output = (Datum)0;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE), errmsg("native prepared driver proof requires superuser")));
+    if (PG_ARGISNULL(0))
+        ereport(ERROR, (errcode(ERRCODE_NULL_VALUE_NOT_ALLOWED), errmsg("native prepared driver GID cannot be null")));
+    input = PG_GETARG_TEXT_PP(0); len = VARSIZE_ANY_EXHDR(input);
+    if (!len || len > DTX_NATIVE_PREPARED_GID_MAX || memchr(VARDATA_ANY(input), '\0', len))
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("invalid original native prepared driver GID")));
+    memcpy(gid, VARDATA_ANY(input), len); gid[len] = '\0';
+    if (!PG_ARGISNULL(1))
+    {
+        seal = PG_GETARG_BYTEA_PP(1);
+        if (VARSIZE_ANY_EXHDR(seal) != 32)
+            ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("native driver seal must contain exactly 32 bytes")));
+    }
+    if (!DtxWithNativePreparedDriverProof(gid, seal ? (unsigned char *)VARDATA_ANY(seal) : NULL,
+                                         copy_driver_json, &output))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("native prepared driver observation did not complete")));
+    PG_RETURN_DATUM(output);
 }

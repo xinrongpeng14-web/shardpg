@@ -12205,3 +12205,10 @@ BEGIN
  UPDATE partdist.dtx_driver_replay SET plsn=p_upto WHERE coord_gsid=p_coord;
 END $driver$;
 REVOKE ALL ON FUNCTION partdist.dtx_driver_reindex_committed(bigint,oid,bigint) FROM PUBLIC;
+
+-- Complete original driver manifest, read inside the held native GXACT.
+-- A NULL expected seal is diagnostic only. This does not authorize a vote.
+CREATE OR REPLACE FUNCTION partdist.native_prepared_driver_proof(text,bytea DEFAULT NULL)
+RETURNS jsonb LANGUAGE C VOLATILE PARALLEL UNSAFE
+AS 'MODULE_PATHNAME', 'partdist_native_prepared_driver_proof';
+REVOKE ALL ON FUNCTION partdist.native_prepared_driver_proof(text,bytea) FROM PUBLIC;
