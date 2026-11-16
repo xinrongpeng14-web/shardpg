@@ -235,7 +235,7 @@ DtxDriverWireValidate(const unsigned char *data, size_t len, DtxDriverWireInfo *
     {
         out->native_xid = driver_uint(&c, 8);
         memcpy(out->prepare_evidence, driver_take(&c, 32), 32);
-        if (out->native_xid < FirstNormalTransactionId || out->native_xid > PG_UINT32_MAX ||
+        if (!TransactionIdIsNormal((TransactionId)out->native_xid) ||
             !driver_nonzero(out->prepare_evidence, 32))
             ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("invalid DTX prepared vote evidence")));
     }
@@ -389,15 +389,11 @@ DtxDriverWireInit(void)
 PG_FUNCTION_INFO_V1(pg_partdist_dtx_driver_wire_decode);
 
 Datum
-pg_partdist_dtx_driver_wire_decode(PG_FUNCTION_ARGS)
+DtxDriverWireJson(const DtxDriverWireInfo *info)
 {
-    bytea *wire = PG_GETARG_BYTEA_PP(0);
-    DtxDriverWireInfo *info = palloc0(sizeof(*info));
     StringInfoData json;
     uint16 i;
 
-    DtxDriverWireValidate((const unsigned char *) VARDATA_ANY(wire),
-                          VARSIZE_ANY_EXHDR(wire), info);
     initStringInfo(&json);
     appendStringInfo(&json, "{\"kind\":%u,\"cluster_uuid\":", info->kind);
     driver_json_hex(&json, info->cluster_uuid, 16);
@@ -426,7 +422,7 @@ pg_partdist_dtx_driver_wire_decode(PG_FUNCTION_ARGS)
     appendStringInfoString(&json, ",\"participants\":[");
     for (i = 0; i < info->branch_count; i++)
     {
-        DtxDriverBranch *b = &info->branches[i];
+        const DtxDriverBranch *b = &info->branches[i];
         uint16 j;
         if (i) appendStringInfoChar(&json, ',');
         appendStringInfo(&json, "{\"node\":%u,\"system_id\":%llu,\"incarnation\":",
@@ -445,4 +441,14 @@ pg_partdist_dtx_driver_wire_decode(PG_FUNCTION_ARGS)
     }
     appendStringInfoString(&json, "]}");
     PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(json.data)));
+}
+
+Datum
+pg_partdist_dtx_driver_wire_decode(PG_FUNCTION_ARGS)
+{
+    bytea *wire = PG_GETARG_BYTEA_PP(0);
+    DtxDriverWireInfo *info = palloc0(sizeof(*info));
+    DtxDriverWireValidate((const unsigned char *)VARDATA_ANY(wire),
+                          VARSIZE_ANY_EXHDR(wire), info);
+    return DtxDriverWireJson(info);
 }

@@ -749,6 +749,7 @@ static bool  data_apply_advance(RaftGroupCtx *ctx, int64 plsn,
                                 const DtxApplyItem *dtx_items, int ndtx);
 static void  data_apply_dtx_one(RaftGroupCtx *ctx, int64 local_oid,
                                 int64 plsn, int info);
+static bool data_local_cleanup_capabilities(RaftGroupCtx *ctx, uint64 *caps);
 static int entry_record_flags(const char *payload);
 static int entry_record_info(const char *payload);
 static void data_group_try_report(RaftGroupCtx *ctx);
@@ -2646,7 +2647,27 @@ data_apply_dtx_one(RaftGroupCtx *ctx, int64 local_oid, int64 plsn, int info)
 {
     StringInfoData sql;
 
-    if (info == 5)
+    if (info < 1 || info > 10)
+        ereport(ERROR, (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                        errmsg("pg_raft: cannot apply unknown DTX record kind %d", info)));
+    if (info >= 7 && info <= 10)
+    {
+        uint64 caps = 0;
+        if (!data_local_cleanup_capabilities(ctx, &caps) || !(caps & RDL_CAP_DTX_DRIVER))
+            ereport(ERROR, (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                            errmsg("pg_raft: driver record requires its native reader format marker")));
+        initStringInfo(&sql);
+        /* Foreground recovery may already have rebuilt a later committed
+         * driver prefix. Use the complete native bound, not this earlier
+         * apply item, so ordinary catchup cannot mistake that for rollback. */
+        appendStringInfo(&sql, "SELECT partdist.dtx_driver_reindex_committed(%lld,%u::oid,"
+                         "partdist.pg_raft_group_committed_plsn(%lld))",
+                         (long long)ctx->group_id, (unsigned)local_oid, (long long)ctx->group_id);
+        if (SPI_execute(sql.data, false, 0) != SPI_OK_SELECT)
+            elog(ERROR, "could not recover the committed DTX driver state");
+        pfree(sql.data);
+    }
+    else if (info == 5)
     {
         initStringInfo(&sql);
         appendStringInfo(&sql,
@@ -2884,7 +2905,7 @@ data_entry_apply(RaftGroupCtx *ctx, const RaftLogEntry *e)
     int          info = entry_record_info(e->payload);
 
     if ((entry_record_flags(e->payload) & PARTWAL_FLAG_DTX) != 0 &&
-        (info == 2 || info == 5 || info == 6))
+        (info != 1 && info != 3 && info != 4))
     {
         it.plsn = plsn;
         it.info = info;
@@ -11010,7 +11031,7 @@ group_apply_pending_inner(RaftGroupCtx *ctx)
                 {
                     int inf = entry_record_info(e.payload);
 
-                    if (inf == 2 || inf == 5 || inf == 6)
+                    if (inf != 1 && inf != 3 && inf != 4)
                     {
                         dtx_items[ndtx].plsn = batch_plsn;
                         dtx_items[ndtx].info = inf;
@@ -11040,7 +11061,7 @@ group_apply_pending_inner(RaftGroupCtx *ctx)
                     {
                         int inf = entry_record_info(be.payload);
 
-                        if ((inf == 2 || inf == 5 || inf == 6) && ndtx < RAFT_LOG_CAPACITY)
+                        if ((inf != 1 && inf != 3 && inf != 4) && ndtx < RAFT_LOG_CAPACITY)
                         {
                             dtx_items[ndtx].plsn = pl;
                             dtx_items[ndtx].info = inf;
@@ -27815,6 +27836,7 @@ dtx_refresh_committed_index(RaftGroupCtx *ctx)
 {
     bool owned;
     StringInfoData sql;
+    uint64 capabilities = 0;
     /* SQL apply is owned by the independent autocommit worker. Dispatching it
      * here is intentionally inert, and waiting for its global cursor while a
      * decision request owns SQL locks can deadlock that worker. Instead rebuild
@@ -27824,6 +27846,21 @@ dtx_refresh_committed_index(RaftGroupCtx *ctx)
      * log append. The RDL/ParWAL durability and committed bound precede it.
      * A quorum record may outlive the PG transaction that indexed it. */
     if (!raft_persist_spi_begin(&owned)) elog(ERROR, "DTX requires SPI");
+    if (!data_local_cleanup_capabilities(ctx, &capabilities))
+        elog(ERROR, "DTX cannot verify its native reader capabilities");
+    if (capabilities & RDL_CAP_DTX_DRIVER)
+    {
+        initStringInfo(&sql);
+        appendStringInfo(&sql,
+            "SELECT partdist.dtx_driver_reindex_committed(%lld,%u::oid,"
+            "partdist.pg_raft_group_committed_plsn(%lld))",
+            (long long)ctx->group_id, (unsigned)group_local_partition(ctx),
+            (long long)ctx->group_id);
+        if (SPI_execute(sql.data, false, 0) != SPI_OK_SELECT)
+            elog(ERROR, "could not refresh the committed driver state");
+        CommandCounterIncrement();
+        pfree(sql.data);
+    }
     initStringInfo(&sql);
     appendStringInfo(&sql,
         "SELECT partdist.dtx_reindex_committed(%lld,%u::oid,"

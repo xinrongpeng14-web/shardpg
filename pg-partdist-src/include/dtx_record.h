@@ -93,7 +93,7 @@ typedef struct DtxDriverWireInfo
     char driver_gid[DTX_DRIVER_MAX_GID + 1];
     uint16 branch_count;
     uint16 shard_count;
-    uint64 native_xid;
+    uint64 native_xid; /* original native FullTransactionId, including epoch */
     unsigned char prepare_evidence[32];
     uint8 verdict;
     uint64 commit_ts;
@@ -111,6 +111,7 @@ extern void DtxDriverWireValidate(const unsigned char *data, size_t len,
 extern unsigned char *DtxDriverWireEncode(const DtxDriverWireInfo *info,
                                           size_t *out_len);
 extern void DtxDriverWireInit(void);
+extern Datum DtxDriverWireJson(const DtxDriverWireInfo *info);
 
 /*
  * 定长部分 32 字节；participants[] 紧随其后，由 DECISION / COMMIT_DECISION 记录携带。

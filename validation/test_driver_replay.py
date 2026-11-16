@@ -1,0 +1,248 @@
+"""Compile both production modules and test driver replay transitions in PG.
+
+Only the designated disposable container is permitted. This tests the real
+decoder and projection transition function, not Raft acknowledgements or the
+still-unavailable business driver. No group, vote, placement or progress is
+manufactured in the cluster catalogs.
+"""
+import argparse
+import ctypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import time
+import traceback
+
+import psycopg2
+
+parser = argparse.ArgumentParser()
+parser.add_argument('--run', required=True)
+parser.add_argument('--reuse-build')
+args = parser.parse_args()
+assert re.fullmatch(r'driver-replay-r[0-9]+', args.run)
+assert args.reuse_build is None or re.fullmatch(r'driver-replay-r[0-9]+',args.reuse_build)
+assert socket.gethostname() == '118ac2a4668c'
+assert Path('/work/scale-e2e-v8/DISPOSABLE-SCALE-FIXTURE').read_text() == 'SHARDPG DISPOSABLE SCALE TEST ONLY\n'
+assert ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) == 0
+base = Path('/work/scale-e2e-v8/normal-current-afa936b')
+prefix = base/'driver-kernel-r2/install'
+citus = base/'driver-citus-r3'
+assert json.loads((citus/'status.json').read_text())['stage'] == 'complete'
+cm = json.loads((citus/'manifest.json').read_text())
+citus_lib = Path(cm['citus_library']).parent
+citus_headers = citus/'stage'/str(prefix/'include/postgresql/server').lstrip('/')
+root = base/args.run
+assert not root.exists()
+
+
+def processes():
+    result = {'postgres': [], 'zombies': []}
+    for p in Path('/proc').glob('[0-9]*/status'):
+        try:
+            text = p.read_text(); comm = (p.parent/'comm').read_text().strip()
+        except FileNotFoundError: continue
+        if comm == 'postgres': result['postgres'].append(int(p.parent.name))
+        if 'State:\tZ' in text: result['zombies'].append(int(p.parent.name))
+    return result
+
+
+assert not any(processes().values()), processes()
+root.mkdir(); (root/'source').mkdir()
+result = {'passed': False, 'scope': 'Production decoder/state transitions and fresh extension install in real PG; no positive committed-RDL/ParWAL replay, quorum, business, migration or power-loss claim.', 'commands': [], 'queries': [], 'checks': []}
+started = False
+data = root/'data'
+
+
+def save(): (root/'result.json').write_text(json.dumps(result, indent=2))
+
+
+def run(command, name, user=False, check=True, timeout=180):
+    command = list(map(str, command))
+    if user: command = ['runuser', '-u', 'postgres', '--']+command
+    r = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    (root/(name+'.stdout')).write_text(r.stdout); (root/(name+'.stderr')).write_text(r.stderr)
+    result['commands'].append({'name': name, 'command': command, 'code': r.returncode}); save()
+    if check: assert r.returncode == 0, (name, r.stderr[-3500:])
+    return r
+
+
+def sql(statement, parameters=None, reject=None):
+    item = {'sql': statement, 'parameters': parameters}
+    result['queries'].append(item)
+    try:
+        with connection.cursor() as c:
+            c.execute(statement, parameters)
+            rows = c.fetchall() if c.description else None
+            item['rows'] = rows; save()
+            assert reject is None, ('expected rejection', reject)
+            return rows
+    except psycopg2.Error as e:
+        item['error'] = str(e); item['sqlstate'] = e.pgcode; save()
+        if reject: assert e.pgcode == reject, (reject, e.pgcode, str(e)); return None
+        raise
+
+
+def crc(data):
+    value = 0xffffffff
+    for b in data:
+        value ^= b
+        for _ in range(8): value = (value >> 1) ^ (0x82f63b78 if value & 1 else 0)
+    return value ^ 0xffffffff
+
+
+def u16(n): return struct.pack('>H', n)
+def u32(n): return struct.pack('>I', n)
+def u64(n): return struct.pack('>Q', n)
+
+
+def branch(node, gid, shards, driver=False):
+    return (u32(node)+u64(node*11)+bytes([node+3])*16+u32(5)+bytes([1, 3 if driver else 0])+
+            u16(len(shards))+u16(len(gid))+gid+b''.join(u64(n) for n in shards))
+
+
+def frame(kind, branches, tail=b'', xid=81, request=3, coord=11):
+    gid = b'driver'
+    wire = bytearray(b'DTS1'+bytes([1, kind])+bytes(10)+bytes([1])*16+bytes([2])*16+
+                     u64(coord)+u64(3)+u64(xid)+bytes([request])*16+u32(1)+u64(11)+
+                     bytes([4])*16+u32(5)+u16(len(gid))+u16(len(branches))+gid)
+    if kind != 7: wire.extend(tail[:32]); tail = tail[32:]
+    wire.extend(b''.join(branches)); wire.extend(tail)
+    wire[8:12] = u32(len(wire)); wire[12:16] = u32(crc(wire))
+    return bytes(wire)
+
+
+def step(state, wire, plsn, reject=None):
+    rows = sql('SELECT partdist.dtx_driver_transition(%s::jsonb,decode(%s,\'hex\'),%s)',
+               (json.dumps(state) if state is not None else None, wire.hex(), plsn), reject)
+    return rows[0][0] if rows else None
+
+
+try:
+    # Preload and SQL extension loading must name the same Citus libraries.
+    # Absolute staging paths plus SQL's $libdir would load a second columnar
+    # binary and redefine its GUCs. Only this new private prefix is changed.
+    for library in citus_lib.glob('citus*.so'):
+        shutil.copy2(library,prefix/'lib/postgresql'/library.name)
+    staged_share=citus/'stage'/str(prefix/'share/postgresql/extension').lstrip('/')
+    for file in staged_share.glob('citus*'):
+        if file.is_file(): shutil.copy2(file,prefix/'share/postgresql/extension'/file.name)
+    citus_lib=prefix/'lib/postgresql'
+    sources = {}
+    for name in ['pg-partdist-src', 'pg-raft-src']:
+        source = root/'source'/name
+        changed_c=[]
+        if args.reuse_build:
+            previous=base/args.reuse_build
+            prior=json.loads((previous/'result.json').read_text())
+            assert prior['passed']
+            # Preserve the prior tree. Reuse its unchanged objects only with
+            # identical headers/Makefiles; changed C inputs are rebuilt here.
+            for file in Path('/source',name).rglob('*'):
+                if file.is_file() and (file.suffix in ('.c','.h') or file.name=='Makefile'):
+                    counterpart=previous/'source'/name/file.relative_to(Path('/source',name))
+                    if file.read_bytes()!=counterpart.read_bytes():
+                        assert file.suffix=='.c', 'Header/Makefile change requires a fresh full build: '+str(file)
+                        changed_c.append(file)
+            shutil.copytree(previous/'source'/name,source)
+            for file in changed_c:
+                shutil.copy2(file,source/file.relative_to(Path('/source',name)))
+            for file in Path('/source',name).rglob('*.sql'):
+                destination=source/file.relative_to(Path('/source',name))
+                destination.parent.mkdir(parents=True,exist_ok=True); shutil.copy2(file,destination)
+            lib=prefix/'lib/postgresql'/('pg_partdist.so' if name=='pg-partdist-src' else 'pg_raft.so')
+            artifact=source/lib.name
+            assert hashlib.sha256(artifact.read_bytes()).hexdigest()==prior['artifacts'][str(lib)]
+            shutil.copy2(artifact,lib)
+        else:
+            shutil.copytree('/source/'+name, source,
+                            ignore=shutil.ignore_patterns('*.o','*.so','*.bc','.git','__pycache__'))
+        cpp = '-I'+str(source/'include')+' -I'+str(root/'source/pg-partdist-src/include')+' -I'+str(citus_headers)+' -I'+str(prefix/'include')
+        if not args.reuse_build or changed_c:
+            run(['nice','-n','10','make','-C',source,'-j2','PG_CONFIG='+str(prefix/'bin/pg_config'),'PG_CPPFLAGS='+cpp], name+'-build', timeout=1200)
+        run(['make','-C',source,'PG_CONFIG='+str(prefix/'bin/pg_config'),'install'], name+'-private-install')
+        sources[name] = source
+    result['source_sha256'] = {str(p.relative_to(root/'source')):hashlib.sha256(p.read_bytes()).hexdigest()
+        for name,source in sources.items() for p in source.rglob('*')
+        if p.is_file() and (p.suffix in ('.c','.h','.sql') or p.name=='Makefile')}
+    result['artifacts'] = {str(p):hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in [prefix/'bin/postgres',prefix/'lib/postgresql/pg_partdist.so',prefix/'lib/postgresql/pg_raft.so',citus_lib/'citus.so']}
+    account = pwd.getpwnam('postgres')
+    data.mkdir(); os.chown(data, account.pw_uid, account.pw_gid)
+    log = root/'server.log'; log.touch(); os.chown(log, account.pw_uid, account.pw_gid)
+    run([prefix/'bin/initdb','-D',data,'-A','trust','--locale=C','--no-instructions'],'initdb',user=True)
+    with (data/'postgresql.conf').open('a') as f:
+        f.write("\nport=19422\nlisten_addresses='127.0.0.1'\nshared_preload_libraries='citus'\nfsync=on\nmax_prepared_transactions=32\n")
+    run([prefix/'bin/pg_ctl','-D',data,'-l',log,'-w','-t','30','start'],'start',user=True); started=True
+    connection = psycopg2.connect(host='127.0.0.1',port=19422,user='postgres',dbname='postgres')
+    connection.autocommit = True
+    sql('CREATE EXTENSION citus; CREATE EXTENSION pg_partdist; CREATE EXTENSION pg_raft')
+    result['checks'].append('fresh complete extension installation')
+    b1=branch(1,b'driver',[11,12],True); b2=branch(2,b'branch',[13])
+    prepare=frame(7,[b1,b2]); seal=hashlib.sha256(prepare).digest()
+    vote1=frame(8,[b1],seal+u64((7<<32)|420)+bytes([7])*32)
+    vote2=frame(8,[b2],seal+u64((8<<32)|421)+bytes([8])*32)
+    choice=frame(9,[],seal)
+    commit=frame(10,[],seal+bytes([1])+bytes(7)+u64(42))
+    abort=frame(10,[],seal+bytes([2])+bytes(7)+u64(0))
+    s0=step(None,prepare,1)
+    step({'manifest_frame':prepare.hex()},prepare,2,'XX001')
+    changed_state=dict(s0);changed_state['manifest']=dict(s0['manifest'],gxid=82)
+    step(changed_state,vote1,2,'XX001')
+    assert step(s0,prepare,2)==s0
+    step(None,vote1,2,'XX001'); step(s0,choice,2,'XX001'); step(s0,commit,2,'XX001')
+    s1=step(s0,vote1,2); assert step(s1,vote1,3)==s1
+    assert s1['votes']['0']['native_xid']==(7<<32)|420
+    step(s1,choice,3,'XX001')
+    s2=step(s1,vote2,3); s3=step(s2,choice,4); final=step(s3,commit,5)
+    assert final['terminal']['commit_ts']==42 and final['terminal']['verdict']==1
+    assert step(final,commit,6)==final and step(final,choice,6)==final and step(final,vote2,6)==final
+    step(final,abort,6,'XX001')
+    step(final,frame(10,[],seal+bytes([1])+bytes(7)+u64(43)),6,'XX001')
+    aborted=step(s1,abort,3); assert aborted['terminal']['verdict']==2
+    step(aborted,choice,4,'XX001'); step(aborted,vote2,4,'XX001'); step(s3,abort,5,'XX001')
+    step(s1,frame(8,[b1],seal+u64((7<<32)|422)+bytes([7])*32),3,'XX001')
+    step(s1,frame(8,[b1],seal+u64((7<<32)|420)+bytes([9])*32),3,'XX001')
+    step(s0,frame(8,[branch(2,b'branch',[14])],seal+u64(421)+bytes([8])*32),2,'XX001')
+    step(s0,frame(8,[b2],seal+u64(421)+bytes([8])*32,request=4),2,'XX001')
+    step(s0,frame(8,[b2],bytes([6])*32+u64(421)+bytes([8])*32),2,'XX001')
+    step(s0,frame(7,[b1,b2],xid=82),2,'XX001')
+    step(None,frame(7,[b1,b2],coord=21),1,'XX001')
+    step(s0,frame(8,[b2],seal+u64((8<<32)|1)+bytes([8])*32),2,'XX001')
+    for bad in [prepare[:-1], prepare[:-1]+bytes([prepare[-1]^1])]: step(None,bad,1,'XX001')
+    decoded=sql('SELECT partdist.dtx_driver_wire_decode(decode(%s,\'hex\'))',
+                (frame(8,[b2],seal+u64((1<<64)-1)+bytes([8])*32).hex(),))[0][0]
+    assert decoded['native_xid']==(1<<64)-1
+    result['checks'] += ['sealed complete identity and coordinator validation','full native XID epochs retained','every branch required before irreversible choice','commit timestamp and outcome immutable','exact duplicate requests idempotent','missing manifest/branch/shard/seal or conflicting evidence refused','ABORT before choice only','CRC and truncation refused']
+    # No fabricated placement/group rows: the native recovery entry refuses
+    # an actually absent group before producing any state or progress.
+    sql('SELECT partdist.dtx_driver_reindex_committed(11,16384::oid,0)',reject='55000')
+    assert sql('SELECT count(*) FROM partdist.dtx_driver_state')[0][0]==0
+    assert sql('SELECT count(*) FROM partdist.dtx_driver_replay')[0][0]==0
+    status=sql('SELECT partdist.dtx_driver_protocol_status()')[0][0]
+    assert status['driver_prepare_ready'] is False
+    result.update(passed=True,final_state=final,aborted_state=aborted,protocol_status=status,
+                  positive_native_replay_accepted=False,business_driver_accepted=False)
+    connection.close()
+except BaseException:
+    result['failure']=traceback.format_exc(); raise
+finally:
+    if started or processes()['postgres']:
+        r=run([prefix/'bin/pg_ctl','-D',data,'-w','-t','30','-m','fast','stop'],'stop',user=True,check=False,timeout=40)
+        if r.returncode: run([prefix/'bin/pg_ctl','-D',data,'-w','-t','15','-m','immediate','stop'],'stop-immediate',user=True,check=False,timeout=25)
+    for _ in range(100):
+        while True:
+            try:
+                pid,_=os.waitpid(-1,os.WNOHANG)
+                if not pid: break
+            except ChildProcessError: break
+        if not any(processes().values()): break
+        time.sleep(.05)
+    result['cleanup']=processes(); save()
+    print(json.dumps({k:result[k] for k in ['passed','scope','cleanup']}))

@@ -115,6 +115,13 @@ max_roundtrip = sql("SELECT encode(public.wire_roundtrip(decode('" +
 assert max_roundtrip.returncode == 0 and max_roundtrip.stdout.strip() == max_frame.hex()
 print("maximum", "pass", "256 branches and 256 shards")
 
+full_xid = (7 << 32) | 420
+full_vote = frame(8, [b2], seal + u64(full_xid) + bytes([7]) * 32)
+full_result = decode(full_vote)
+assert full_result.returncode == 0, full_result.stderr
+assert json.loads(full_result.stdout)['native_xid'] == full_xid
+print('native-full-xid', 'pass', full_xid)
+
 corrupt = bytearray(prepare)
 corrupt[-1] ^= 1
 wide_gxid = bytearray(prepare)
@@ -130,6 +137,7 @@ bad_cases = [("truncated", prepare[:-1]), ("crc", bytes(corrupt)),
              ("no-driver", frame(7, [b2])),
              ("trailing", frame(9, [], seal + b"x")),
              ("bad-vote-xid", frame(8, [b2], seal + u64(1) + bytes([7]) * 32)),
+             ("bad-full-xid-low-bits", frame(8, [b2], seal + u64((7 << 32) | 1) + bytes([7]) * 32)),
              ("bad-final", frame(10, [], seal + bytes([2]) + bytes(7) + u64(42)))]
 for name, wire in bad_cases:
     result = decode(wire)

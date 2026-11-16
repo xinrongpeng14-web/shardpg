@@ -3192,6 +3192,17 @@ pg_partdist_partwal_append_dtx_record_storage_impl(PG_FUNCTION_ARGS)
  * 把一条 DTX 记录解析成可读字段，供运维与回归断言用。
  * 该 partition_lsn 上不是 DTX 记录时返回 NULL（调用方据此判别记录类型）。
  */
+static void
+partwal_require_driver_header(const PartWALRecord *record, Oid partition, int64 plsn)
+{
+    if (record->magic != PARTWAL_MAGIC || record->version != PARTWAL_RECORD_VERSION_3 ||
+        record->partition_id != partition || record->partition_lsn != (uint64)plsn ||
+        record->orig_lsn != InvalidXLogRecPtr || record->gxid != InvalidGlobalXid ||
+        record->rmid != RM_XACT_ID || record->flags != PARTWAL_FLAG_DTX)
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("DTX driver record has a noncanonical physical header")));
+}
+
 static Datum
 partwal_read_dtx_record_internal(FunctionCallInfo fcinfo, bool required)
 {
@@ -3251,6 +3262,19 @@ partwal_read_dtx_record_internal(FunctionCallInfo fcinfo, bool required)
 	/* A future or corrupt kind must never be interpreted as the legacy
 	 * payload just because its length happens to fit. New driver records
 	 * require their own exact committed-descriptor verification and decoder. */
+    if (required && rec.info >= DTX_DRIVER_PREPARE_SET && rec.info <= DTX_DRIVER_FINAL)
+    {
+        DtxDriverWireInfo *driver = palloc0(sizeof(*driver));
+        partwal_require_driver_header(&rec, partition_id, partition_lsn);
+        DtxDriverWireValidate((const unsigned char *)data, rec.data_len, driver);
+        if (driver->kind != rec.info)
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("DTX driver frame kind differs from its ParWAL header")));
+        /* Known driver records have a separate exact-descriptor replayer.
+         * They are never reinterpreted as the legacy native-struct payload. */
+        pfree(driver);
+        if (data) pfree(data);
+        PG_RETURN_NULL();
+    }
 	if (!DtxRecordKindIsValid((int) rec.info))
 		ereport(ERROR,
 				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
@@ -3306,6 +3330,48 @@ static Datum
 pg_partdist_partwal_read_dtx_record_required_storage_impl(PG_FUNCTION_ARGS)
 {
     return partwal_read_dtx_record_internal(fcinfo, true);
+}
+
+PG_FUNCTION_INFO_V1(pg_partdist_partwal_read_dtx_driver_required);
+static Datum
+partwal_read_dtx_driver_required_storage(PG_FUNCTION_ARGS)
+{
+    Oid partition = PG_GETARG_OID(0);
+    int64 plsn = PG_GETARG_INT64(1);
+    int info = PG_GETARG_INT32(2), flags = PG_GETARG_INT32(3);
+    bytea *expected = PG_GETARG_BYTEA_PP(4);
+    PartWALRecord record;
+    char *data = NULL;
+    DtxDriverWireInfo *driver;
+    Datum result;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE), errmsg("DTX driver recovery requires superuser")));
+    if (!OidIsValid(partition) || plsn <= 0)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("invalid DTX driver recovery location")));
+    if (!partwal_find_record(partition, (uint64)plsn, &record, &data))
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("required driver recovery ParWAL position is missing")));
+    if (record.info != info || record.flags != flags ||
+        record.data_len != (uint32)VARSIZE_ANY_EXHDR(expected) ||
+        (record.data_len && (!data || memcmp(data, VARDATA_ANY(expected), record.data_len))))
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("driver recovery ParWAL differs from its committed RDL descriptor")));
+    if (!(record.flags & PARTWAL_FLAG_DTX) ||
+        (record.flags == PARTWAL_FLAG_DTX && DtxRecordKindIsValid(record.info)))
+    {
+        if (data) pfree(data);
+        PG_RETURN_NULL();
+    }
+    if (record.flags != PARTWAL_FLAG_DTX || info < DTX_DRIVER_PREPARE_SET || info > DTX_DRIVER_FINAL)
+        ereport(ERROR, (errcode(ERRCODE_FEATURE_NOT_SUPPORTED), errmsg("unknown DTX driver recovery record")));
+    partwal_require_driver_header(&record, partition, plsn);
+    driver = palloc0(sizeof(*driver));
+    DtxDriverWireValidate((const unsigned char *)data, record.data_len, driver);
+    if (driver->kind != info)
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("DTX driver recovery frame kind differs from its descriptor")));
+    result = DtxDriverWireJson(driver);
+    pfree(driver);
+    if (data) pfree(data);
+    PG_RETURN_DATUM(result);
 }
 
 /* The caller must independently bind these bytes to a committed RDL entry
@@ -3665,6 +3731,12 @@ Datum
 pg_partdist_partwal_read_dtx_record_required(PG_FUNCTION_ARGS)
 {
     return partwal_storage_transaction_call(fcinfo, pg_partdist_partwal_read_dtx_record_required_storage_impl);
+}
+
+Datum
+pg_partdist_partwal_read_dtx_driver_required(PG_FUNCTION_ARGS)
+{
+    return partwal_storage_transaction_call(fcinfo, partwal_read_dtx_driver_required_storage);
 }
 
 Datum
