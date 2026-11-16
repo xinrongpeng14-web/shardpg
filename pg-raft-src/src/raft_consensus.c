@@ -37,6 +37,7 @@
 #include "raft_node_identity_rdl.h"
 #include "raft_peer_auth.h"
 #include "raft_seen_index.h"
+#include "shard_managed_database_protocol.h"
 #include "commands/dbcommands.h"
 #include <dlfcn.h>                    /* optional, versioned core SCRAM-PLUS proof */
 
@@ -31647,81 +31648,216 @@ binding_unknown: ;
         target, db, req, (long long)index, phase, (long long)anchor_index, (long long)genesis_index))));
 }
 
-PG_FUNCTION_INFO_V1(pg_raft_database_binding);
-Datum
-pg_raft_database_binding(PG_FUNCTION_ARGS)
+/* Catalog-free proof shared by the pre-connect recovery worker and the SQL
+ * installer. The transition serializes the complete control-prefix replay
+ * and descriptor reads. The RLI reader independently validates the complete
+ * synchronized local history. This is a database-selection proof, never a
+ * storage-recovery scope or permission to publish node readiness. */
+static int
+managed_database_proof(ShardManagedDatabaseProofV1 *proof,
+                       const pg_uuid_t *request, char database_name[NAMEDATALEN])
 {
-    pg_uuid_t *request = PG_GETARG_UUID_P(0);
-    const RniNodeLedgerEntry *node = NULL;
-    RniNodeLedgerEntry saved_node;
-    RniDatabaseBindEvent binding;
     RaftGroupCtx ctx;
+    LOCKTAG transition;
+    RniNodeLedgerEntry node;
+    RniDatabaseBindEvent binding;
+    RniFeatureDisabledEvent disabled;
     RaftLogEntry record;
     RliIdentity identity = {0};
     unsigned char *volatile history = NULL;
     pg_cryptohash_ctx *volatile hash = NULL;
+    ShardManagedDatabaseProofV1 candidate = {0};
     uint8 digest[32];
     size_t length = 0;
     uint64 sequence = 0;
     uint32 i;
-    char req[37], cluster[37], db[37], incarnation[37], *name;
-    bool valid = false;
+    volatile int state = -1;
+    bool found = false;
 
-    if (!superuser())
-        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE), errmsg("pg_raft: database binding verification requires superuser")));
-    if (!refresh_control_genesis() || control_local_identity_state != RNI_ACTIVE || !raft_control_ctx(&ctx))
-        elog(ERROR, "pg_raft: local database binding identity is unavailable");
-    for (i = 0; i < control_node_ledger->node_count; i++)
-        if (control_node_ledger->nodes[i].identity.node_id == (uint32)pg_raft_node_id)
-        {
-            saved_node = control_node_ledger->nodes[i];
-            node = &saved_node;
-        }
-    if (node == NULL || node->database_feature_state != 2 || !node->rli_anchor_present ||
-        node->database_oid != MyDatabaseId ||
-        !raft_journal_read(&ctx, node->database_bind_index, &record, NULL) ||
-        strcmp(record.op_type, "OP_DB_BIND") ||
-        rni_database_bind_decode(record.payload, record.index, record.term, &binding) < 0 ||
-        memcmp(binding.request_id, request->data, 16) ||
-        !control_identity_equal(&binding.identity, &control_local_identity))
-        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
-                        errmsg("pg_raft: exact committed database binding is unavailable on this node"),
-                        errhint("Preserve the original binding UUID, local identity and control history. Restore ordinary control replication before retrying installation.")));
-    name = get_database_name(MyDatabaseId);
-    if (name == NULL || strlen(name) != binding.database_name_len ||
-        memcmp(name, binding.database_name, binding.database_name_len))
-        elog(ERROR, "pg_raft: native database name or OID differs from its committed binding");
-    identity.system_identifier = GetSystemIdentifier(); identity.node_id = pg_raft_node_id;
-    memcpy(identity.cluster_uuid, control_cluster_uuid, 16);
+    memset(proof, 0, sizeof(*proof));
+    database_name[0] = '\0';
+    if (!pg_raft_raft_enabled || RaftGroups == NULL || !enableFsync ||
+        ConfigReloadPending || !raft_control_ctx(&ctx))
+        return -1;
+    transition = raft_transition_lock(&ctx);
+    raft_transition_acquire(&transition);
     PG_TRY();
     {
-        valid = rli_export_history_shared(DataDir, &identity, (unsigned char **)&history, &length, &sequence) == 0 &&
-                sequence == node->rli_anchor_sequence;
-        if (valid)
+        do
         {
+            if (!refresh_control_genesis() || control_local_identity_state != RNI_ACTIVE)
+                break;
+            for (i = 0; i < control_node_ledger->node_count; i++)
+                if (control_node_ledger->nodes[i].identity.node_id == (uint32)pg_raft_node_id)
+                {
+                    node = control_node_ledger->nodes[i];
+                    found = true;
+                    break;
+                }
+            if (!found || !node.rli_anchor_present ||
+                !control_identity_equal(&node.identity, &control_local_identity) ||
+                (node.database_feature_state != 1 && node.database_feature_state != 2))
+                break;
+            /* A missing binding is unknown. Only the actual committed
+             * never-enabled genesis may select state zero. Check its exact
+             * retained descriptor, not a SQL row or empty directory. */
+            if (!raft_journal_read(&ctx, node.database_disabled_index, &record, NULL) ||
+                record.term != (int64)node.database_disabled_term ||
+                strcmp(record.op_type, "OP_FEATURE_DISABLED") ||
+                rni_feature_disabled_decode(record.payload, record.index, record.term, &disabled) < 0 ||
+                !control_identity_equal(&disabled.identity, &control_local_identity))
+                break;
+            if (node.database_feature_state == 2)
+            {
+                if (!raft_journal_read(&ctx, node.database_bind_index, &record, NULL) ||
+                    record.term != (int64)node.database_bind_term ||
+                    strcmp(record.op_type, "OP_DB_BIND") ||
+                    rni_database_bind_decode(record.payload, record.index, record.term, &binding) < 0 ||
+                    !control_identity_equal(&binding.identity, &control_local_identity) ||
+                    binding.database_oid != node.database_oid ||
+                    binding.database_name_len != node.database_name_len ||
+                    memcmp(binding.database_name, node.database_name, node.database_name_len) ||
+                    memcmp(binding.database_uuid, node.database_uuid, 16) ||
+                    (request != NULL && memcmp(binding.request_id, request->data, 16)))
+                    break;
+            }
+            else if (request != NULL)
+                break;
+            identity.system_identifier = GetSystemIdentifier();
+            identity.node_id = pg_raft_node_id;
+            memcpy(identity.cluster_uuid, control_cluster_uuid, 16);
+            if (rli_export_history_shared(DataDir, &identity, (unsigned char **)&history,
+                                           &length, &sequence) < 0 ||
+                sequence != node.rli_anchor_sequence)
+                break;
             hash = pg_cryptohash_create(PG_SHA256);
-            valid = hash && pg_cryptohash_init(hash) == 0 &&
-                    pg_cryptohash_update(hash, history, length) == 0 &&
-                    pg_cryptohash_final(hash, digest, 32) == 0 &&
-                    !memcmp(digest, node->rli_anchor_sha256, 32);
-        }
+            if (hash == NULL || pg_cryptohash_init(hash) < 0 ||
+                pg_cryptohash_update(hash, history, length) < 0 ||
+                pg_cryptohash_final(hash, digest, 32) < 0 ||
+                memcmp(digest, node.rli_anchor_sha256, 32))
+                break;
+            if (node.database_feature_state == 1)
+            {
+                state = 0;
+                break;
+            }
+            memcpy(candidate.request.data, binding.request_id, 16);
+            memcpy(candidate.cluster.data, control_cluster_uuid, 16);
+            memcpy(candidate.database.data, binding.database_uuid, 16);
+            memcpy(candidate.node_incarnation.data, control_local_identity.incarnation, 16);
+            candidate.database_oid = binding.database_oid;
+            candidate.node_id = identity.node_id;
+            candidate.system_identifier = identity.system_identifier;
+            candidate.control_index = binding.log_index;
+            candidate.control_term = binding.log_term;
+            memcpy(database_name, binding.database_name, binding.database_name_len);
+            database_name[binding.database_name_len] = '\0';
+            *proof = candidate;
+            state = 1;
+        } while (0);
     }
     PG_FINALLY();
     {
         if (hash) pg_cryptohash_free(hash);
         free(history);
+        raft_transition_release(&transition);
     }
     PG_END_TRY();
-    if (!valid)
-        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
-                        errmsg("pg_raft: database binding local history does not match its committed anchor"),
-                        errhint("Retain all histories and data. Complete verified history recovery; local SQL rows or checksums cannot substitute for this control anchor.")));
-    rci_format_uuid(request->data, req); rci_format_uuid(control_cluster_uuid, cluster);
-    rci_format_uuid(binding.database_uuid, db); rci_format_uuid(control_local_identity.incarnation, incarnation);
-    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(psprintf(
+    return state;
+}
+
+static int
+verified_recovery_database(ShardManagedDatabaseProofV1 *proof)
+{
+    char database_name[NAMEDATALEN];
+    ResourceOwner previous = CurrentResourceOwner;
+    ResourceOwner owner;
+    int state;
+
+    if (previous != NULL)
+        return managed_database_proof(proof, NULL, database_name);
+    /* Before InitPostgres there is no transaction ResourceOwner. Backend
+     * cryptohash contexts still register with one, so a startup worker must
+     * supply and release a bounded native scope without starting a SQL
+     * transaction or selecting an arbitrary database. */
+    owner = ResourceOwnerCreate(NULL, "Raft recovery database proof");
+    CurrentResourceOwner = owner;
+    PG_TRY();
+    {
+        state = managed_database_proof(proof, NULL, database_name);
+    }
+    PG_FINALLY();
+    {
+        CurrentResourceOwner = previous;
+        ResourceOwnerRelease(owner, RESOURCE_RELEASE_BEFORE_LOCKS, false, true);
+        ResourceOwnerRelease(owner, RESOURCE_RELEASE_LOCKS, false, true);
+        ResourceOwnerRelease(owner, RESOURCE_RELEASE_AFTER_LOCKS, false, true);
+        ResourceOwnerDelete(owner);
+    }
+    PG_END_TRY();
+    return state;
+}
+
+void
+pg_raft_managed_database_install_hooks(void)
+{
+    void **slot = find_rendezvous_variable("partdist_verified_recovery_database_v1");
+
+    *slot = (void *)verified_recovery_database;
+}
+
+static Datum
+managed_database_proof_json(const ShardManagedDatabaseProofV1 *proof)
+{
+    char req[37], cluster[37], db[37], incarnation[37];
+
+    rci_format_uuid(proof->request.data, req);
+    rci_format_uuid(proof->cluster.data, cluster);
+    rci_format_uuid(proof->database.data, db);
+    rci_format_uuid(proof->node_incarnation.data, incarnation);
+    return DirectFunctionCall1(jsonb_in, CStringGetDatum(psprintf(
         "{\"request\":\"%s\",\"cluster\":\"%s\",\"database\":\"%s\",\"node_incarnation\":\"%s\","
         "\"database_oid\":%u,\"node_id\":%u,\"system_identifier\":\"%llu\","
         "\"control_index\":%llu,\"control_term\":%llu}", req, cluster, db, incarnation,
-        MyDatabaseId, identity.node_id, (unsigned long long)identity.system_identifier,
-        (unsigned long long)binding.log_index, (unsigned long long)binding.log_term))));
+        proof->database_oid, proof->node_id, (unsigned long long)proof->system_identifier,
+        (unsigned long long)proof->control_index, (unsigned long long)proof->control_term)));
+}
+
+PG_FUNCTION_INFO_V1(pg_raft_database_binding);
+Datum
+pg_raft_database_binding(PG_FUNCTION_ARGS)
+{
+    pg_uuid_t *request = PG_GETARG_UUID_P(0);
+    ShardManagedDatabaseProofV1 proof;
+    char database_name[NAMEDATALEN], *name;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE), errmsg("pg_raft: database binding verification requires superuser")));
+    if (managed_database_proof(&proof, request, database_name) != 1)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: exact committed database binding or matching local history is unavailable"),
+                        errhint("Preserve the original binding UUID, local identity and control history. Restore the matching committed history before retrying installation.")));
+    name = get_database_name(MyDatabaseId);
+    if (proof.database_oid != MyDatabaseId || name == NULL || strcmp(name, database_name))
+        elog(ERROR, "pg_raft: native database name or OID differs from its committed binding");
+    PG_RETURN_DATUM(managed_database_proof_json(&proof));
+}
+
+/* Administrative observation of the same catalog-free startup provider.
+ * Unknown is not disabled, and a bound database is not data readiness. */
+PG_FUNCTION_INFO_V1(pg_raft_recovery_database_binding);
+Datum
+pg_raft_recovery_database_binding(PG_FUNCTION_ARGS)
+{
+    ShardManagedDatabaseProofV1 proof;
+    int state;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE), errmsg("pg_raft: recovery database inspection requires superuser")));
+    state = verified_recovery_database(&proof);
+    if (state == 1)
+        PG_RETURN_DATUM(managed_database_proof_json(&proof));
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(state == 0 ?
+        "{\"state\":\"verified_disabled\",\"data_ready\":false}" :
+        "{\"state\":\"unavailable\",\"data_ready\":false}")));
 }

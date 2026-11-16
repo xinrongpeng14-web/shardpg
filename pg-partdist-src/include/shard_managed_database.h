@@ -1,19 +1,10 @@
 #ifndef SHARD_MANAGED_DATABASE_H
 #define SHARD_MANAGED_DATABASE_H
 
-#include "postgres.h"
-#include "utils/uuid.h"
+#include "shard_managed_database_protocol.h"
 
 /* Filled only by a provider that proves the committed control binding and
  * matching local RLI history. Input SQL is never that proof. */
-typedef struct ShardManagedDatabaseProofV1
-{
-    pg_uuid_t request, cluster, database, node_incarnation;
-    Oid database_oid;
-    uint32 node_id;
-    uint64 system_identifier, control_index, control_term;
-} ShardManagedDatabaseProofV1;
-
 /* Recovery rendezvous ABI: int (*)(ShardManagedDatabaseProofV1 *).
  * -1 = unknown/corrupt, 0 = independently proven never enabled,
  * 1 = exact authenticated committed binding with every field filled.

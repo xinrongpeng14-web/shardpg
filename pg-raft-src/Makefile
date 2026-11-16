@@ -34,7 +34,7 @@ DATA += sql/managed_database.sql
 
 PG_CONFIG ?= $(if $(wildcard $(CURDIR)/../pg-install/bin/pg_config),$(CURDIR)/../pg-install/bin/pg_config,pg_config)
 
-PG_CPPFLAGS = -I$(CURDIR)/include -I$(shell $(PG_CONFIG) --includedir) $(shell $(PG_CONFIG) --cppflags)
+PG_CPPFLAGS = -I$(CURDIR)/include -I$(CURDIR)/../pg-partdist-src/include -I$(shell $(PG_CONFIG) --includedir) $(shell $(PG_CONFIG) --cppflags)
 ifdef SHARDPG_FAULT_TESTING
 PG_CPPFLAGS += -DSHARDPG_FAULT_TESTING
 endif

@@ -1707,3 +1707,7 @@ CREATE OR REPLACE FUNCTION partdist.pg_raft_control_catchup(p_node integer)
 RETURNS bigint AS '$libdir/pg_raft','pg_raft_control_catchup'
 LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
 REVOKE ALL ON FUNCTION partdist.pg_raft_control_catchup(integer) FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.pg_raft_recovery_database_binding()
+RETURNS jsonb AS '$libdir/pg_raft','pg_raft_recovery_database_binding'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_recovery_database_binding() FROM PUBLIC;
