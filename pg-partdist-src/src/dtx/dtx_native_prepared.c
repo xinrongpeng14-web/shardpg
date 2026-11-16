@@ -17,6 +17,7 @@
 #include "utils/builtins.h"
 #include "utils/json.h"
 #include "utils/jsonb.h"
+#include "utils/timestamp.h"
 #include <errno.h>
 #include <stdlib.h>
 
@@ -45,6 +46,7 @@ typedef struct NativeObserver
     DtxNativePreparedDriverObserverV1 driver_observer;
     const unsigned char *expected_seal;
     DtxNativePreparedBranchObserverV1 branch_observer;
+    bool allow_missing_manifest;
 } NativeObserver;
 
 /* PG16's prepared image uses the public xl_xact_prepare header followed by
@@ -76,7 +78,7 @@ native_prepare_skip(const ShardpgPreparedImageV1 *image, Size at, int32 count, S
 static void
 native_driver_manifest(const ShardpgPreparedImageV1 *image,
                         const unsigned char **frame, Size *frame_bytes,
-                        DtxDriverWireInfo *manifest,bool driver_only,uint16 *branch_index)
+                        DtxDriverWireInfo *manifest,bool driver_only,uint16 *branch_index,bool required)
 {
     xl_xact_prepare header;
     Size at;
@@ -144,7 +146,7 @@ native_driver_manifest(const ShardpgPreparedImageV1 *image,
     }
     if (!ended)
         ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("native prepared image has no complete end record")));
-    if (!*frame)
+    if (!*frame && required)
         ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                         errmsg("native prepared transaction has no original driver participant seal")));
 }
@@ -195,8 +197,9 @@ observe_native_image(const ShardpgPreparedImageV1 *image, void *opaque)
 #if PG_VERSION_NUM >= 160000 && PG_VERSION_NUM < 170000
         manifest = palloc0(sizeof(*manifest));
         native_driver_manifest(image, &driver.frame, &driver.frame_bytes, manifest,
-                               context->driver_observer!=NULL,&branch_index);
-        if (context->expected_seal && memcmp(context->expected_seal, manifest->digest, 32))
+                               context->driver_observer!=NULL,&branch_index,!context->allow_missing_manifest);
+        if(!driver.frame) {pfree(manifest);manifest=NULL;}
+        if (context->expected_seal && (!manifest || memcmp(context->expected_seal, manifest->digest, 32)))
             ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                             errmsg("native prepared driver seal differs from the original coordinator seal")));
 #else
@@ -228,7 +231,7 @@ observe_native_image(const ShardpgPreparedImageV1 *image, void *opaque)
         if (context->branch_observer)
         {
             branch.api_version=1;branch.struct_bytes=sizeof(branch);branch.native=proof;
-            branch.manifest=manifest;branch.branch=&manifest->branches[branch_index];branch.branch_index=branch_index;
+            branch.manifest=manifest;branch.branch=manifest?&manifest->branches[branch_index]:NULL;branch.branch_index=branch_index;
             branch.frame=driver.frame;branch.frame_bytes=driver.frame_bytes;
             result=context->branch_observer(&branch,context->arg);
         }
@@ -439,33 +442,87 @@ typedef void (*NativeFinishHookFn)(const char *,bool);
 static NativeFinishHookFn *native_finish_slot;
 static NativeFinishHookFn previous_native_finish;
 static bool (*native_finish_held)(const char *,uint64);
+typedef struct NativeFinishContext
+{
+    DtxNativePreparedProofV1 original;
+    bool committed;
+    Datum json;
+    const char *why;
+} NativeFinishContext;
+static NativeFinishContext *native_finish_current;
+static Datum native_proof_json(const DtxNativePreparedProofV1 *);
+static bool copy_driver_json(const DtxNativePreparedDriverProofV1 *,void *);
 
 static bool
-native_finish_original(const DtxNativePreparedProofV1 *proof,void *arg)
+native_finish_original(const DtxNativePreparedBranchProofV1 *proof,void *arg)
 {
-    if(!DtxNativePreparedFinishScopeHeld(proof->gid,proof->full_xid))
+    NativeFinishContext *context=arg;
+    Datum json,extra;
+    char *fields;
+    if(!DtxNativePreparedFinishScopeHeld(proof->native.gid,proof->native.full_xid))
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native prepared finish lost its original GXACT scope")));
-    memcpy(arg,proof,sizeof(*proof));
+    context->original=proof->native;
+    if(proof->manifest)
+    {
+        void **slot=find_rendezvous_variable("partdist_native_prepared_final_v1");
+        const DtxNativePreparedFinalProviderV1 *provider=slot?*slot:NULL;
+        DtxNativePreparedFinalV1 outcome={0};
+        DtxNativePreparedDriverProofV1 image={0};
+        context->why="matching native committed-final provider is unavailable";
+        if(!provider || provider->api_version!=1 || provider->struct_bytes!=sizeof(*provider) || !provider->verify ||
+           !provider->verify(proof,context->committed,&outcome,&context->why)) return false;
+        if(outcome.api_version!=1 || outcome.struct_bytes!=sizeof(outcome) || !outcome.final_plsn ||
+           outcome.final_plsn>PG_INT64_MAX || outcome.verdict!=(context->committed?DTX_VERDICT_COMMIT:DTX_VERDICT_ABORT) ||
+           (context->committed?(!outcome.commit_ts || outcome.commit_ts>PG_INT64_MAX):outcome.commit_ts!=0))
+            ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("native prepared final provider returned an inconsistent outcome")));
+        /* copy_driver_json only marshals the original bytes; branch role was
+         * selected and checked by the native image parser above. */
+        image.api_version=1;image.struct_bytes=sizeof(image);image.native=proof->native;
+        image.manifest=proof->manifest;image.frame=proof->frame;image.frame_bytes=proof->frame_bytes;
+        (void)copy_driver_json(&image,&json);
+        fields=psprintf("{\"protocol\":\"sealed\",\"branch_index\":%u,\"verified_final\":{\"verdict\":%u,\"commit_ts\":%llu,\"final_plsn\":%llu}}",
+                        proof->branch_index,outcome.verdict,(unsigned long long)outcome.commit_ts,(unsigned long long)outcome.final_plsn);
+        extra=DirectFunctionCall1(jsonb_in,CStringGetDatum(fields));
+        context->json=DirectFunctionCall2(jsonb_concat,json,extra);
+    }
+    else
+    {
+        Jsonb *native=DatumGetJsonbP(native_proof_json(&proof->native));
+        fields=psprintf("{\"protocol\":\"legacy\",\"native\":%s}",JsonbToCString(NULL,&native->root,VARSIZE(native)));
+        context->json=DirectFunctionCall1(jsonb_in,CStringGetDatum(fields));
+    }
     return true;
 }
 
 static void
 native_finish_verify(const char *gid,bool committed)
 {
-    DtxNativePreparedProofV1 proof={0};
+    NativeFinishContext context={0};
+    NativeObserver observer={.gid=gid,.arg=&context,.branch_observer=native_finish_original,.allow_missing_manifest=true};
     int64 dtxid;
+    TimestampTz reload=PgReloadTime;
     if(previous_native_finish) previous_native_finish(gid,committed);
     if(strncmp(gid,"shardpg_fc_",11) || !DtxidFromGid(gid,&dtxid)) return;
     if(!enableFsync || ConfigReloadPending)
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                        errmsg("native VACU prepared completion requires durable settings without a pending reload"),
                        errhint("Retain the original prepared transaction; restore fsync, finish configuration reload and retry its same durable decision.")));
-    if(!DtxWithNativePreparedProof(gid,native_finish_original,&proof))
-        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native prepared finish cannot observe its original transaction")));
+    if(native_finish_current)
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native prepared finish verification is already active")));
+    context.committed=committed;
+    native_observer_require_scope(gid,true);
+    if(!native_image(gid,SHARDPG_PREPARED_IMAGE_API_VERSION,sizeof(ShardpgPreparedImageV1),observe_native_image,&observer))
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                       errmsg("native prepared branch lacks a verified durable terminal verdict"),
+                       errdetail("Sealed branch: %s.",context.why?context.why:"original native final evidence is unavailable"),
+                       errhint("Retain the original prepared transaction and retry delivery of its same coordinator decision; absence never authorizes ABORT.")));
     /* This now executes inside core's actual completion exclusion, rather
      * than authorizing a later GID lookup from an earlier utility check. */
-    DtxFinishPrepared(gid,committed);
-    if(!DtxNativePreparedFinishScopeHeld(gid,proof.full_xid))
+    native_finish_current=&context;
+    PG_TRY();{DtxFinishPrepared(gid,committed);}
+    PG_FINALLY();{native_finish_current=NULL;}PG_END_TRY();
+    if(!enableFsync || ConfigReloadPending || PgReloadTime!=reload ||
+       !DtxNativePreparedFinishScopeHeld(gid,context.original.full_xid))
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native prepared finish verification changed its original transaction")));
 }
 #endif
@@ -511,6 +568,29 @@ DtxNativePreparedInstallFinishHook(void)
     if(!DtxNativePreparedFinishSupported() || *native_finish_slot==native_finish_verify) return;
     previous_native_finish=*native_finish_slot;
     *native_finish_slot=native_finish_verify;
+#endif
+}
+
+/* This is a read of the current core-owned verification context, not a
+ * setter or a way to carry an authorization into another SQL transaction. */
+PG_FUNCTION_INFO_V1(partdist_native_prepared_finish_verdict);
+Datum
+partdist_native_prepared_finish_verdict(PG_FUNCTION_ARGS)
+{
+    if(!superuser())
+        ereport(ERROR,(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),errmsg("native finish context requires superuser")));
+#ifdef SHARDPG_PREPARED_FINISH_API_VERSION
+    {
+        text *input=PG_GETARG_TEXT_PP(0);
+        Size length=VARSIZE_ANY_EXHDR(input);
+        if(!native_finish_current || length!=strlen(native_finish_current->original.gid) ||
+           memcmp(VARDATA_ANY(input),native_finish_current->original.gid,length) ||
+           PG_GETARG_BOOL(1)!=native_finish_current->committed ||
+           !DtxNativePreparedFinishScopeHeld(native_finish_current->original.gid,native_finish_current->original.full_xid)) PG_RETURN_NULL();
+        PG_RETURN_DATUM(native_finish_current->json);
+    }
+#else
+    PG_RETURN_NULL();
 #endif
 }
 

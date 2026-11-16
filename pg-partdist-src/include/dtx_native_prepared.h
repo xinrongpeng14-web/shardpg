@@ -100,6 +100,21 @@ typedef struct DtxNativePreparedFinishProviderV1
     bool (*held)(const char *,uint64);
 } DtxNativePreparedFinishProviderV1;
 
+/* Produced only by the native committed coordinator-history reader while
+ * core owns the original GXACT. Neither SQL inputs nor an absent outcome can
+ * construct this result. Shard terminal delivery is a separate prerequisite. */
+typedef struct DtxNativePreparedFinalV1
+{
+    uint32 api_version, struct_bytes, verdict;
+    uint64 commit_ts, final_plsn;
+} DtxNativePreparedFinalV1;
+typedef struct DtxNativePreparedFinalProviderV1
+{
+    uint32 api_version, struct_bytes;
+    bool (*verify)(const DtxNativePreparedBranchProofV1 *,bool,
+                   DtxNativePreparedFinalV1 *,const char **);
+} DtxNativePreparedFinalProviderV1;
+
 extern void DtxNativePreparedInit(void);
 extern bool DtxNativePreparedSupported(void);
 extern bool DtxNativePreparedScopeSupported(void);

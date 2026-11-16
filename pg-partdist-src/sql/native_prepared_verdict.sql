@@ -99,30 +99,55 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION partdist.native_branch_verdict_verified(oid,bigint,bigint,bigint,integer,bigint) FROM PUBLIC;
 
+-- Read only the current native finish verifier's original GXACT context.
+-- Outside that scope this returns NULL, never a transferable authorization.
+CREATE OR REPLACE FUNCTION partdist.native_prepared_finish_verdict(text,boolean)
+RETURNS jsonb LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE
+AS '$libdir/pg_partdist','partdist_native_prepared_finish_verdict';
+REVOKE ALL ON FUNCTION partdist.native_prepared_finish_verdict(text,boolean) FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION partdist.native_prepared_verdict_verified(
  p_gid text,p_origin bigint,p_committed boolean)
 RETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
 DECLARE components text[]; tx bigint; coord bigint; native_xid bigint; transport bigint;
  registration record; v integer; cts bigint; group_id bigint; local_partition oid;
+ proof jsonb; branch jsonb; shards bigint[];
 BEGIN
  IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname=current_user AND rolsuper) THEN
   RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='native prepared recovery requires superuser';
  END IF;
  components:=regexp_match(p_gid,'^shardpg_fc_([1-9][0-9]*)_([1-9][0-9]*)_([1-9][0-9]*)$');
- IF components IS NULL OR p_committed IS NULL OR p_origin IS NULL OR p_origin NOT BETWEEN 1 AND 32767 THEN RETURN false; END IF;
+ IF components IS NULL OR p_committed IS NULL OR p_origin IS NULL OR p_origin NOT BETWEEN 1 AND 2147483647 THEN RETURN false; END IF;
  tx:=components[1]::bigint;coord:=components[2]::bigint;
- SELECT transaction::text::bigint INTO native_xid FROM pg_prepared_xacts
-  WHERE gid=p_gid AND database=current_database();
- IF native_xid IS NULL OR partdist.dtx_pending_exists(tx) THEN RETURN false; END IF;
- transport:=(p_origin<<48) | native_xid;
- SELECT * INTO registration FROM partdist.dtx_participant WHERE gid=p_gid;
- IF NOT FOUND OR registration.dtxid<>tx OR registration.coord_gsid IS DISTINCT FROM coord
-    OR registration.gsids IS NULL THEN RETURN false; END IF;
- SELECT verdict,commit_ts INTO v,cts FROM partdist.dtx_peek(coord,tx);
- IF v IS NULL OR v=0 THEN SELECT verdict,commit_ts INTO v,cts FROM partdist.dtx_inquire(coord,tx); END IF;
+ proof:=partdist.native_prepared_finish_verdict(p_gid,p_committed);
+ IF proof IS NULL AND (partdist.dtx_driver_protocol_status()->>'native_prepared_finish_ready')::boolean THEN RETURN false; END IF;
+ IF proof->>'protocol'='sealed' THEN
+  branch:=proof->'manifest'->'participants'->((proof->>'branch_index')::integer);
+  IF branch->>'gid' IS DISTINCT FROM p_gid OR branch->>'node' IS DISTINCT FROM p_origin::text
+     OR proof->'native'->>'gid' IS DISTINCT FROM p_gid
+     OR proof->'manifest'->>'gxid' IS DISTINCT FROM tx::text
+     OR proof->'manifest'->>'coordinator_group' IS DISTINCT FROM coord::text THEN RETURN false; END IF;
+  native_xid:=mod((proof->'native'->>'full_xid')::numeric,4294967296)::bigint;
+  SELECT coalesce(array_agg(value::text::bigint ORDER BY ordinality),'{}'::bigint[]) INTO shards
+   FROM jsonb_array_elements(branch->'shards') WITH ORDINALITY;
+  IF cardinality(shards)>0 AND p_origin>32767 THEN RETURN false; END IF;
+  v:=(proof->'verified_final'->>'verdict')::integer;cts:=(proof->'verified_final'->>'commit_ts')::bigint;
+ ELSE
+  IF p_origin>32767 THEN RETURN false; END IF;
+  SELECT transaction::text::bigint INTO native_xid FROM pg_prepared_xacts
+   WHERE gid=p_gid AND database=current_database();
+  SELECT * INTO registration FROM partdist.dtx_participant WHERE gid=p_gid;
+  IF NOT FOUND OR registration.dtxid<>tx OR registration.coord_gsid IS DISTINCT FROM coord
+     OR registration.gsids IS NULL THEN RETURN false; END IF;
+  shards:=registration.gsids;
+  SELECT verdict,commit_ts INTO v,cts FROM partdist.dtx_peek(coord,tx);
+  IF v IS NULL OR v=0 THEN SELECT verdict,commit_ts INTO v,cts FROM partdist.dtx_inquire(coord,tx); END IF;
+ END IF;
+ IF native_xid IS NULL OR native_xid<3 OR partdist.dtx_pending_exists(tx) THEN RETURN false; END IF;
+ transport:=CASE WHEN cardinality(shards)>0 THEN (p_origin<<48) | native_xid ELSE 0 END;
  IF v IS DISTINCT FROM (CASE WHEN p_committed THEN 1 ELSE 2 END)
     OR cts IS NULL OR (p_committed AND cts<=0) OR (NOT p_committed AND cts<>0) THEN RETURN false; END IF;
- FOREACH group_id IN ARRAY registration.gsids LOOP
+ FOREACH group_id IN ARRAY shards LOOP
   SELECT local_oid INTO local_partition FROM partdist.shard_identity WHERE global_shard_id=group_id;
   IF local_partition IS NULL THEN RETURN false; END IF;
   IF NOT partdist.native_branch_verdict_verified(local_partition,tx,coord,transport,v,cts) THEN
@@ -132,8 +157,8 @@ BEGIN
    END IF;
   END IF;
  END LOOP;
- -- An explicitly registered empty write set is a read-only branch. Its native
- -- locks can be released from the canonical decision without inventing WAL.
+ -- Legacy empty sets require their original registration. A sealed branch's
+ -- complete native manifest and checked final replace that SQL authority.
  RETURN true;
 END $fn$;
 REVOKE ALL ON FUNCTION partdist.native_prepared_verdict_verified(text,bigint,boolean) FROM PUBLIC;

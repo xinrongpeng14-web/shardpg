@@ -102,6 +102,10 @@ BEGIN
  IF p_gid IS NULL OR p_seal IS NULL OR octet_length(p_seal)<>32 THEN
   RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='prepared branch source requires its original GID and 32-byte seal';
  END IF;
+ IF partdist.dtx_driver_protocol_status()->>'native_prepared_finish_ready' IS DISTINCT FROM 'true' THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='prepared participant requires its installed native finish verifier',
+   HINT='Use the matching PostgreSQL 0023 patch and preloaded pg_partdist. A temporary image hold cannot protect this original PREPARE after the receipt is persisted.';
+ END IF;
  observed:=partdist.native_prepared_branch_scope_proof(p_gid,p_seal);
  manifest:=observed->'manifest';native:=observed->'native';
  branch:=manifest->'participants'->((observed->>'branch_index')::integer);

@@ -229,6 +229,7 @@ try:
     sql('SELECT partdist.dtx_driver_reindex_committed(11,16384::oid,0)',reject='55000')
     sql('SELECT partdist.dtx_driver_inspect_committed(0,81)',reject='22023')
     sql('SELECT partdist.dtx_driver_inspect_committed(11,81)',reject='55000')
+    assert sql('SELECT partdist.native_prepared_finish_verdict(%s,true)',('shardpg_fc_81_11_1',))==[(None,)]
     # Exercise the actual fixed C entry and matching codec rendezvous. These
     # are request validation/refusal tests: no data group is fabricated and
     # a NULL non-leader result is explicitly not a successful native seal.
@@ -293,6 +294,7 @@ try:
     sql(seal_sql,request,reject='42501');sql('RESET ROLE')
     sql('SET ROLE unprivileged_driver_test');sql(vote_sql,(11,81,request[7]),reject='42501');sql('RESET ROLE')
     sql('SET ROLE unprivileged_driver_test');sql(branch_vote_sql,branch_request,reject='42501');sql('RESET ROLE')
+    sql('SET ROLE unprivileged_driver_test');sql('SELECT partdist.native_prepared_finish_verdict(%s,true)',('shardpg_fc_81_11_1',),reject='42501');sql('RESET ROLE')
     for statement,parameters in [(choice_sql,(11,81,request[7])),(final_sql,(11,81,1,request[7]))]:
         sql('SET ROLE unprivileged_driver_test');sql(statement,parameters,reject='42501');sql('RESET ROLE')
     if args.kernel_build!='driver-kernel-r2':
@@ -312,6 +314,7 @@ try:
         before=sql('SELECT partdist.native_prepared_driver_proof(%s)',(gid,))[0][0]
         sql('BEGIN READ ONLY')
         sql("SELECT partdist.native_prepared_driver_vote_source(%s,decode(%s,'hex'))",(gid,seal),reject='55000')
+        assert 'installed native finish verifier' in result['queries'][-1]['error']
         sql('ROLLBACK')
         after=sql('SELECT partdist.native_prepared_driver_proof(%s)',(gid,))[0][0]
         assert before['native']['digest']==after['native']['digest']
@@ -319,7 +322,7 @@ try:
         sql('ROLLBACK PREPARED %s',(gid,))
         assert sql('SELECT count(*) FROM public.driver_vote_original')[0][0]==0
         assert sql('SELECT count(*) FROM pg_prepared_xacts')[0][0]==0
-        result['checks'].append('actual native source scope refuses absent node admission, releases verifier and preserves the original PREPARE')
+        result['checks'].append('native prepared vote source refuses an uninstalled native finish verifier and preserves the original PREPARE')
         # A peer's original native image must select its own manifest branch,
         # never the header's driver identity. Missing node admission remains
         # a refusal and cannot be supplied by this native-storage fixture.
@@ -332,6 +335,7 @@ try:
         sql('SELECT partdist.native_prepared_driver_proof(%s)',(peer_gid,),reject='XX001')
         sql('BEGIN READ ONLY')
         sql("SELECT partdist.native_prepared_branch_vote_source(%s,decode(%s,'hex'))",(peer_gid,peer_seal),reject='55000')
+        assert 'installed native finish verifier' in result['queries'][-1]['error']
         sql('ROLLBACK')
         assert sql('SELECT partdist.native_prepared_scope_held(%s,%s)',(peer_gid,peer_before['native']['full_xid']))==[(False,)]
         peer_after=sql('SELECT partdist.native_prepared_branch_proof(%s)',(peer_gid,))[0][0]
@@ -344,10 +348,12 @@ try:
         # The deliberately undecided native fixture must remain prepared;
         # changing the legacy coordination GUC cannot authorize completion.
         sql("BEGIN; SELECT public.record_driver_frame(decode(%s,'hex'),1,2); INSERT INTO public.driver_vote_original VALUES(2); PREPARE TRANSACTION %s",(original.hex(),gid))
+        legacy_gid='shardpg_fc_82_11_3'
+        sql('BEGIN; INSERT INTO public.driver_vote_original VALUES(4); PREPARE TRANSACTION %s',(legacy_gid,))
         connection.close()
         run([prefix/'bin/pg_ctl','-D',data,'-w','-t','30','-m','fast','stop'],'guard-stop-before-preload',user=True)
         with (data/'postgresql.conf').open('a') as settings:
-            settings.write("\nshared_preload_libraries='citus,pg_partdist'\npg_partdist.dtx_2pc_enabled=off\n")
+            settings.write("\nshared_preload_libraries='citus,pg_partdist'\npg_partdist.dtx_2pc_enabled=off\npg_raft.node_id=1\n")
         run([prefix/'bin/pg_ctl','-D',data,'-l',log,'-w','-t','30','start'],'guard-start-real-hook',user=True)
         connection=psycopg2.connect(host='127.0.0.1',port=19422,user='postgres',dbname='postgres');connection.autocommit=True
         assert sql('SHOW pg_partdist.dtx_2pc_enabled')==[('off',)]
@@ -355,6 +361,22 @@ try:
         finish_kernel='SHARDPG_PREPARED_FINISH_API_VERSION' in (prefix/'include/postgresql/server/access/twophase.h').read_text()
         assert finish_status['native_prepared_finish_ready']==finish_kernel
         result['native_finish_hook_installed']=finish_status['native_prepared_finish_ready']
+        # Load the actual native final reader too; this fixture has no RNI
+        # admission and cannot acquire authority from an SQL registration.
+        assert sql('SELECT partdist.pg_raft_recovery_database_binding()')[0][0]['state']=='unavailable'
+        assert sql('SHOW pg_raft.node_id')==[('1',)]
+        assert sql('SELECT partdist.native_prepared_finish_verdict(%s,true)',(gid,))==[(None,)]
+        assert sql('SELECT partdist.native_prepared_verdict_verified(%s,1,true)',(gid,))==[(False,)]
+        if finish_kernel:
+            # In the real protected source, acquisition reaches the original
+            # native GXACT, then refuses absent native node/database identity.
+            # Rollback releases the verifier, never the original PREPARE.
+            held_original=sql('SELECT partdist.native_prepared_branch_proof(%s)',(gid,))[0][0]
+            sql('BEGIN READ ONLY')
+            sql("SELECT partdist.native_prepared_branch_vote_source(%s,decode(%s,'hex'))",(gid,seal),reject='55000')
+            assert 'persisted node identity or control history is unavailable' in result['queries'][-1]['error']
+            sql('ROLLBACK')
+            assert sql('SELECT partdist.native_prepared_scope_held(%s,%s)',(gid,held_original['native']['full_xid']))==[(False,)]
         if finish_kernel:
             sql("CREATE FUNCTION public.native_finish_configure(integer,integer) RETURNS boolean LANGUAGE C STRICT AS '%s','test_native_finish_configure'"%helper)
             sql('SELECT public.native_finish_configure(0,0)',reject='XX000')
@@ -367,9 +389,15 @@ try:
         for command in ['COMMIT PREPARED %s','ROLLBACK PREPARED %s']:
             sql(command,(gid,),reject='55000')
             assert 'native prepared branch lacks a verified durable terminal verdict' in result['queries'][-1]['error']
+            if finish_kernel:
+                assert 'original native node or managed database identity' in result['queries'][-1]['error']
+            sql(command,(legacy_gid,),reject='55000')
+            assert 'native prepared branch lacks a verified durable terminal verdict' in result['queries'][-1]['error']
         assert sql('SELECT count(*) FROM pg_prepared_xacts WHERE gid=%s',(gid,))==[(1,)]
+        assert sql('SELECT count(*) FROM pg_prepared_xacts WHERE gid=%s',(legacy_gid,))==[(1,)]
         assert sql('SELECT count(*) FROM public.driver_vote_original')==[(0,)]
         result['preserved_undecided_native_fixture']=gid
+        result['preserved_undecided_legacy_native_fixture']=legacy_gid
         result['checks'].append('real preloaded finish hook refuses both native completion directions even with legacy DTX coordination off; original prepared fixture retained')
     result['checks'] += ['actual C seal request and full original remote inventory validation',
                          'unmanaged nonleader never returns a successful seal',

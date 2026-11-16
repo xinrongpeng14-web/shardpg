@@ -32425,13 +32425,23 @@ dtx_driver_write_allowed(Oid oid, uint8 kind, const unsigned char *frame, size_t
     return valid;
 }
 
+static bool dtx_native_final_verify(const DtxNativePreparedBranchProofV1 *,bool,
+                                   DtxNativePreparedFinalV1 *,const char **);
+
 void
 pg_raft_driver_install_hooks(void)
 {
     void **slot = find_rendezvous_variable("partdist_dtx_driver_write_scope_v1");
+    static const DtxNativePreparedFinalProviderV1 final = {
+        1,sizeof(DtxNativePreparedFinalProviderV1),dtx_native_final_verify
+    };
     if (*slot && *slot != (void *)dtx_driver_write_allowed)
         elog(ERROR, "pg_raft: a different driver writer provider is installed");
     *slot = (void *)dtx_driver_write_allowed;
+    slot=find_rendezvous_variable("partdist_native_prepared_final_v1");
+    if(*slot && *slot!=(void *)&final)
+        elog(ERROR,"pg_raft: a different native prepared final provider is installed");
+    *slot=(void *)&final;
 }
 
 static const DtxDriverCodecV1 *
@@ -32983,9 +32993,9 @@ pg_raft_dtx_driver_seal(PG_FUNCTION_ARGS)
  * INTRANS after ReadyForQuery. Never borrow a pooled replication connection:
  * the driver can itself be a voter in the group being replicated. */
 static PGresult *
-dtx_driver_scope_query(PGconn *conn, const char *sql, int nparams,
+dtx_driver_scope_query_internal(PGconn *conn, const char *sql, int nparams,
                         const char *const *values, PGTransactionStatusType expected,
-                        ExecStatusType expected_result, const char *stage)
+                        ExecStatusType expected_result, const char *stage,bool preserve_remote_state)
 {
     TimestampTz start=GetCurrentTimestamp();
     PGresult *volatile first=NULL;
@@ -33005,11 +33015,14 @@ dtx_driver_scope_query(PGconn *conn, const char *sql, int nparams,
             else if(PQresultStatus(first)==PGRES_FATAL_ERROR)
             {
                 char *detail;
+                int sqlstate=ERRCODE_CONNECTION_FAILURE;
                 message=PQresultErrorField(first,PG_DIAG_MESSAGE_PRIMARY);
                 code=PQresultErrorField(first,PG_DIAG_SQLSTATE);
                 detail=psprintf("Remote SQLSTATE %s: %s",code?code:"unknown",message?message:"no diagnostic");
+                if(preserve_remote_state && code && strlen(code)==5)
+                    sqlstate=MAKE_SQLSTATE(code[0],code[1],code[2],code[3],code[4]);
                 PQclear(first);first=NULL;
-                ereport(ERROR,(errcode(ERRCODE_CONNECTION_FAILURE),errmsg("driver source failed at %s",stage),
+                ereport(ERROR,(errcode(sqlstate),errmsg("driver source failed at %s",stage),
                                errdetail("%s",detail),
                                errhint("Retain the original request UUID and prepared GID; repair this stage and retry the original request.")));
             }
@@ -33022,6 +33035,14 @@ dtx_driver_scope_query(PGconn *conn, const char *sql, int nparams,
     PG_FINALLY();{if(first && !complete)PQclear(first);}
     PG_END_TRY();
     return first;
+}
+
+static PGresult *
+dtx_driver_scope_query(PGconn *conn,const char *sql,int nparams,
+                       const char *const *values,PGTransactionStatusType expected,
+                       ExecStatusType expected_result,const char *stage)
+{
+    return dtx_driver_scope_query_internal(conn,sql,nparams,values,expected,expected_result,stage,false);
 }
 
 /* Clone connection parameters from the existing identity-checked control
@@ -33489,4 +33510,228 @@ Datum
 pg_raft_dtx_driver_final(PG_FUNCTION_ARGS)
 {
     return dtx_driver_decision_internal(fcinfo,true);
+}
+
+/* Decode only an actual inspector record, then compare its complete canonical
+ * bytes against the original native image identity. This is not a public
+ * frame verifier or a way to grant authority to client-provided JSON. */
+static DtxDriverWireInfo *
+dtx_native_final_record(Jsonb *record,const DtxDriverCodecV1 *codec)
+{
+    char *hex=dtx_driver_json_scalar(record,"frame");
+    size_t length;
+    unsigned char *bytes;
+    DtxDriverWireInfo *decoded=palloc0(sizeof(*decoded));
+    if(!hex || !(length=strlen(hex)) || (length&1) || length>DTX_DRIVER_WIRE_MAX*2 ||
+       strspn(hex,"0123456789abcdef")!=length)
+        ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("native prepared final history has an invalid canonical record")));
+    bytes=palloc(length/2);
+    if(hex_decode(hex,length,(char *)bytes)!=length/2)
+        elog(ERROR,"native prepared final record is truncated");
+    codec->validate(bytes,length/2,decoded);
+    pfree(bytes);
+    return decoded;
+}
+
+static void
+dtx_native_final_compare(Jsonb *record,const DtxDriverWireInfo *expected,const DtxDriverCodecV1 *codec)
+{
+    size_t length;
+    unsigned char *bytes=codec->encode(expected,&length);
+    char *actual=dtx_driver_json_scalar(record,"frame"),*hex=palloc(length*2+1);
+    hex_encode((char *)bytes,length,hex);hex[length*2]='\0';
+    if(!actual || strcmp(actual,hex))
+        ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("native prepared final record differs from its complete original sealed identity")));
+    pfree(bytes);pfree(hex);
+}
+
+static bool
+dtx_native_final_match(Jsonb *inspection,const DtxNativePreparedBranchProofV1 *original,
+                       bool committed,DtxNativePreparedFinalV1 *outcome,const char **why)
+{
+    const DtxDriverCodecV1 *codec=dtx_driver_codec();
+    const DtxDriverWireInfo *manifest=original->manifest;
+    Jsonb *state=dtx_driver_json_object(inspection,"driver_state"),*terminal,*votes,*vote,*choice;
+    DtxDriverWireInfo *record,*expected=palloc0(sizeof(*expected));
+    JsonbValue *legacy;
+    char *frame,*hex,slot[16];
+    uint64 plsn,bound;
+    int i;
+    *why="no original committed final outcome is available; absence is not ABORT";
+    if(!state) return false;
+    legacy=dtx_driver_json_field(inspection,"legacy_outcome");
+    if(!legacy || legacy->type!=jbvBool || legacy->val.boolean ||
+       dtx_driver_proof_number(inspection,"coordinator")!=manifest->coord_group ||
+       dtx_driver_proof_number(inspection,"gxid")!=manifest->gxid ||
+       dtx_driver_proof_number(inspection,"generation")!=manifest->coord_generation)
+        ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("native prepared final reader returned another coordinator identity or mixed protocol history")));
+    frame=dtx_driver_json_scalar(state,"manifest_frame");hex=palloc(original->frame_bytes*2+1);
+    hex_encode((const char *)original->frame,original->frame_bytes,hex);hex[original->frame_bytes*2]='\0';
+    if(!frame || strcmp(frame,hex))
+        ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("native prepared transaction differs from its original committed participant manifest")));
+    pfree(hex);
+    terminal=dtx_driver_json_object(state,"terminal");
+    if(!terminal) return false;
+    record=dtx_native_final_record(terminal,codec);
+    if(record->kind!=DTX_DRIVER_FINAL || record->commit_ts>PG_INT64_MAX)
+        ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("native prepared transaction has an invalid final outcome record")));
+    *expected=*manifest;expected->kind=DTX_DRIVER_FINAL;expected->branch_count=0;expected->shard_count=0;
+    expected->verdict=record->verdict;expected->commit_ts=record->commit_ts;
+    memcpy(expected->seal,manifest->digest,32);
+    dtx_native_final_compare(terminal,expected,codec);
+    plsn=dtx_driver_proof_number(terminal,"plsn");bound=dtx_driver_proof_number(inspection,"committed_plsn");
+    if(plsn>bound || plsn>PG_INT64_MAX)
+        ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("native prepared final record is outside its committed physical prefix")));
+    if(record->verdict!=(committed?DTX_VERDICT_COMMIT:DTX_VERDICT_ABORT))
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                       errmsg("requested native completion conflicts with its immutable committed final verdict"),
+                       errdetail("Native coordinator %llu, transaction %llu, final verdict %u.",
+                                 (unsigned long long)manifest->coord_group,(unsigned long long)manifest->gxid,record->verdict),
+                       errhint("Retain the original prepared transaction and follow its existing final verdict; do not search another replica for a different outcome.")));
+    votes=dtx_driver_json_object(state,"votes");choice=dtx_driver_json_object(state,"choice");
+    if(!votes || (committed?!choice:choice!=NULL))
+        ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("native prepared final contradicts its irreversible COMMIT choice")));
+    if(committed)
+    {
+        *expected=*manifest;expected->kind=DTX_DRIVER_COMMIT_CHOICE;expected->branch_count=0;expected->shard_count=0;
+        memcpy(expected->seal,manifest->digest,32);dtx_native_final_compare(choice,expected,codec);
+        for(i=0;i<manifest->branch_count;i++)
+        {
+            snprintf(slot,sizeof(slot),"%d",i);
+            if(!dtx_driver_json_object(votes,slot))
+                ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("committed native final is missing an original participant receipt")));
+        }
+    }
+    snprintf(slot,sizeof(slot),"%u",original->branch_index);vote=dtx_driver_json_object(votes,slot);
+    if(vote)
+    {
+        DtxDriverWireInfo *receipt=dtx_native_final_record(vote,codec);
+        if(receipt->kind!=DTX_DRIVER_PREPARED_VOTE || receipt->native_xid!=original->native.full_xid ||
+           memcmp(receipt->prepare_evidence,original->native.digest,32))
+            ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("original native prepared image differs from its committed preparation receipt"),
+                           errhint("Retain this original GID and FullTransactionId; do not use another native transaction with a reused GID.")));
+        *expected=*manifest;expected->kind=DTX_DRIVER_PREPARED_VOTE;expected->branch_count=1;
+        expected->branches[0]=*original->branch;expected->branches[0].shard_offset=0;
+        expected->shard_count=original->branch->shard_count;
+        memcpy(expected->shards,manifest->shards+original->branch->shard_offset,sizeof(uint64)*expected->shard_count);
+        expected->native_xid=original->native.full_xid;memcpy(expected->prepare_evidence,original->native.digest,32);
+        memcpy(expected->seal,manifest->digest,32);dtx_native_final_compare(vote,expected,codec);
+    }
+    else if(committed)
+        ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("native COMMIT final has no original local preparation receipt")));
+    /* ABORT may be chosen before this source's receipt exists; it still
+     * requires its exact original native sealed image and a committed FINAL.
+     * No absent row/record or timeout supplies that FINAL. */
+    outcome->api_version=1;outcome->struct_bytes=sizeof(*outcome);
+    outcome->verdict=record->verdict;outcome->commit_ts=record->commit_ts;outcome->final_plsn=plsn;
+    return true;
+}
+
+static bool
+dtx_native_final_local_identity(const DtxNativePreparedBranchProofV1 *proof)
+{
+    ShardManagedDatabaseProofV1 database;
+    RniNodeLedgerEntry local;
+    const DtxDriverBranch *branch=proof->branch;
+    char name[NAMEDATALEN];
+    char *current;
+    bool valid;
+    if(!(refresh_control_genesis() && local_history_node_snapshot(&local) &&
+           managed_database_proof(&database,NULL,name)==1 && database.database_oid==MyDatabaseId &&
+           database.database_oid==proof->native.database && local.database_oid==proof->native.database &&
+           database.node_id==local.identity.node_id && branch->database_oid==proof->native.database &&
+           local.identity.node_id==(uint32)pg_raft_node_id && branch->node==local.identity.node_id &&
+           branch->system_id==GetSystemIdentifier() && branch->system_id==proof->native.system_identifier &&
+           branch->system_id==local.identity.system_identifier && database.system_identifier==branch->system_id &&
+           !memcmp(branch->incarnation,local.identity.incarnation,16) &&
+           !memcmp(database.node_incarnation.data,branch->incarnation,16) &&
+           !memcmp(database.cluster.data,proof->manifest->cluster_uuid,16) &&
+           !memcmp(database.database.data,proof->manifest->database_uuid,16) &&
+           !memcmp(local.database_uuid,database.database.data,16))) return false;
+    current=get_database_name(MyDatabaseId);valid=current && !strcmp(current,name);
+    if(current) pfree(current);
+    return valid;
+}
+
+static bool
+dtx_native_final_verify(const DtxNativePreparedBranchProofV1 *proof,bool committed,
+                        DtxNativePreparedFinalV1 *outcome,const char **why)
+{
+    void **slot=find_rendezvous_variable("partdist_native_prepared_finish_v1");
+    const DtxNativePreparedFinishProviderV1 *scope=slot?*slot:NULL;
+    const char *ignored;
+    RniNodeLedgerEntry *nodes;
+    RaftGroupCtx local;
+    uint32 count,n;
+    int peer;
+    char coord[32],xid[32];
+    const char *parameters[2]={coord,xid};
+    if(!why) why=&ignored;
+    *why="original native GXACT finish scope is unavailable";
+    if(!proof || !outcome || proof->api_version!=1 || proof->struct_bytes!=sizeof(*proof) ||
+       proof->native.api_version!=1 || proof->native.struct_bytes!=sizeof(proof->native) ||
+       !proof->manifest || !proof->frame || !proof->frame_bytes || proof->frame_bytes>DTX_DRIVER_WIRE_MAX ||
+       proof->branch_index>=proof->manifest->branch_count || proof->branch!=&proof->manifest->branches[proof->branch_index] ||
+       !scope || scope->api_version!=1 || scope->struct_bytes!=sizeof(*scope) || !scope->installed || !scope->held ||
+       !scope->installed() || !scope->held(proof->native.gid,proof->native.full_xid)) return false;
+    *why="original native node or managed database identity is unavailable or changed";
+    if(!superuser() || !enableFsync || ConfigReloadPending || !dtx_native_final_local_identity(proof)) return false;
+    parse_peers();restore_groups_if_needed();
+    *why="no admitted coordinator replica supplied the original committed final record";
+    if(raft_group_ctx((int64)proof->manifest->coord_group,&local) &&
+       raft_hardstate_healthy(&local) && raft_log_is_restored(&local) && raft_admission_healthy(&local))
+    {
+        bytea *frame=NULL;
+        bool legacy;
+        Jsonb *inspection=dtx_driver_inspect(&local,(int64)proof->manifest->gxid,&frame,&legacy);
+        if(dtx_native_final_match(inspection,proof,committed,outcome,why)) goto verified;
+    }
+    count=control_node_ledger?control_node_ledger->node_count:0;
+    if(count>RNI_MAX_NODES) elog(ERROR,"native prepared final node inventory is invalid");
+    nodes=palloc(sizeof(*nodes)*(count?count:1));
+    if(count) memcpy(nodes,control_node_ledger->nodes,sizeof(*nodes)*count);
+    snprintf(coord,sizeof(coord),"%llu",(unsigned long long)proof->manifest->coord_group);
+    snprintf(xid,sizeof(xid),"%llu",(unsigned long long)proof->manifest->gxid);
+    for(n=0;n<count;n++)
+    {
+        PGconn *volatile connection=NULL;
+        Jsonb *volatile inspection=NULL;
+        MemoryContext saved=CurrentMemoryContext;
+        RniNodeLedgerEntry *node=&nodes[n];
+        if(node->identity.node_id==(uint32)pg_raft_node_id || node->state!=RNI_ACTIVE || node->database_feature_state!=2 ||
+           memcmp(node->database_uuid,proof->manifest->database_uuid,16)) continue;
+        for(peer=0;peer<n_peers;peer++) if(peers[peer].node_id==(int)node->identity.node_id) break;
+        if(peer==n_peers) continue;
+        PG_TRY();
+        {
+            PGresult *result;
+            connection=dtx_driver_source_connection(node);
+            result=dtx_driver_scope_query_internal(connection,"SELECT partdist.dtx_driver_inspect_committed($1::bigint,$2::bigint)",
+                2,parameters,PQTRANS_IDLE,PGRES_TUPLES_OK,"committed_native_terminal_prefix",true);
+            inspection=dtx_driver_scope_json_result(result);
+        }
+        PG_CATCH();
+        {
+            int code=geterrcode();
+            if(connection) {PQfinish(connection);connection=NULL;}
+            /* Only unavailability permits trying another immutable positive
+             * source. Corruption, malformed replies and local cancellation
+             * remain errors; none becomes a presumed ABORT. */
+            if(ERRCODE_TO_CATEGORY(code)!=ERRCODE_CONNECTION_EXCEPTION &&
+               ERRCODE_TO_CATEGORY(code)!=ERRCODE_SYSTEM_ERROR && code!=ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE &&
+               code!=ERRCODE_UNDEFINED_FUNCTION && code!=ERRCODE_UNDEFINED_OBJECT && code!=ERRCODE_ADMIN_SHUTDOWN)
+                PG_RE_THROW();
+            MemoryContextSwitchTo(saved);FlushErrorState();
+            ereport(LOG,(errmsg("native prepared final read from node %u awaits retry (SQLSTATE %s)",node->identity.node_id,unpack_sql_state(code))));
+        }
+        PG_END_TRY();
+        if(connection) PQfinish(connection);
+        if(inspection && dtx_native_final_match(inspection,proof,committed,outcome,why)) {pfree(nodes);goto verified;}
+    }
+    pfree(nodes);
+    return false;
+verified:
+    *why="native source identity or finish scope changed during final verification";
+    return enableFsync && !ConfigReloadPending && dtx_native_final_local_identity(proof) &&
+           scope->held(proof->native.gid,proof->native.full_xid);
 }
