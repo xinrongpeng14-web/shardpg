@@ -597,6 +597,8 @@ static int control_local_identity_state = 0;
 static bool     allocation_request_api_active = false;
 static bool     node_identity_api_active = false;
 static bool     control_database_api_active = false;
+static bool     control_history_api_active = false;
+static char     control_history_api_payload[RNI_EVENT_MAX_BYTES];
 static RaftMembershipMachine control_database_api_machine;
 static int64    control_database_api_term;
 
@@ -657,6 +659,9 @@ static bool candidate_log_is_up_to_date_locked(RaftGroupCtx *ctx,
 static void parse_peers(void);
 static bool raft_retirement_transactions_idle(void);
 static bool refresh_control_genesis(void);
+static bool local_history_record_anchored(const RliRecord *record);
+static bool local_history_ensure(const RliRecord *record);
+static bool local_history_node_snapshot(RniNodeLedgerEntry *out);
 static bool control_genesis_address_verified(const RniNodeEvent *event, const char **why);
 static bool control_removed_identity_verified(RaftGroupCtx *ctx, const RniNodeEvent *event, const char **why);
 static bool raft_peer_allowed(int claimed_sender);
@@ -3664,6 +3669,7 @@ data_learner_admission_baseline(RaftGroupCtx *ctx, RaftLearnerBaselineFile *out)
            rli_try_get(DataDir,&identity,ctx->group_id,&replica)==1 &&
            replica.state==RLI_STATE_ACTIVE && replica.group_generation==generation &&
            replica.authorization_group_id==(uint64)ctx->group_id &&
+           local_history_record_anchored(&replica) &&
            data_learner_baseline_read(ctx->group_id,&identity,&replica,out) &&
            data_learner_baseline_catalog(ctx,out);
 }
@@ -3699,6 +3705,7 @@ data_group_local_active_files(int64 group_id)
         replica.state != RLI_STATE_ACTIVE ||
         replica.group_generation != generation ||
         replica.local_incarnation == 0 ||
+        !local_history_record_anchored(&replica) ||
         !(replica.authorization_group_id == 0 ?
           data_initial_baseline_read(group_id, &identity, &replica, &baseline) :
           replica.authorization_group_id == (uint64)group_id &&
@@ -5818,9 +5825,16 @@ raft_journal_append_new_internal(RaftGroupCtx *ctx, int64 expected, int64 term,
     if (eligible && control_database_operation(op))
     {
         uint64 visited = 0;
+        RniRliAnchorEvent anchor;
+        /* A receiver accepts a canonical successor only from the ordinary
+         * admitted leader RPC; the full-prefix validator below enforces its
+         * exact predecessor. Local proposals additionally require the fixed
+         * history API and its private, target-probed payload. */
+        bool successor = !strcmp(op, "OP_RLI_ANCHOR") &&
+                         rni_rli_anchor_decode(payload, index, term, &anchor) == 0 && anchor.sequence > 0;
         eligible = ctx->group_id == RAFT_CONTROL_GROUP && hex == NULL &&
-                   rdl_visit_entries(guard.journal, 1, SIZE_MAX,
-                       control_database_pristine_entry, NULL, &visited) == 0 && visited == (uint64)index - 1;
+                   (successor || (rdl_visit_entries(guard.journal, 1, SIZE_MAX,
+                       control_database_pristine_entry, NULL, &visited) == 0 && visited == (uint64)index - 1));
         if (eligible && !strcmp(op, "OP_RLI_ANCHOR"))
             eligible = rni_rli_anchor_validate_append(guard.journal, &control_node_genesis,
                                                        index, term, payload) == 0;
@@ -8951,6 +8965,7 @@ data_admission_baseline(RaftGroupCtx *ctx, RaftInitialBaselineFile *baseline)
         rli_try_get(DataDir, &identity, ctx->group_id, &replica) != 1 ||
         replica.state != RLI_STATE_ACTIVE || replica.group_generation != generation ||
         replica.local_incarnation != 1 || replica.authorization_group_id != 0 ||
+        !local_history_record_anchored(&replica) ||
         !data_initial_baseline_read(ctx->group_id, &identity, &replica, baseline))
         return false;
     relid = data_bootstrap_preflight(ctx->group_id, generation, false,
@@ -16451,6 +16466,14 @@ group_propose_impl(RaftGroupCtx *ctx, const char *op_type, const char *payload)
          !allocation_request_api_active))
         return 0;
 
+    if (!strcmp(op_type, "OP_RLI_ANCHOR"))
+    {
+        RniRliAnchorEvent anchor;
+        if (rni_rli_anchor_decode(payload, 1, 1, &anchor) < 0 ||
+            (anchor.sequence && (!control_history_api_active || strcmp(payload, control_history_api_payload))))
+            return 0;
+    }
+
     SpinLockAcquire(&ctx->cons->mutex);
     is_leader = (ctx->cons->state == RAFT_LEADER && !ctx->g->hs_failed &&
                  !ctx->g->physical_conflict_pending);
@@ -19169,6 +19192,10 @@ raft_local_incarnation_publish(const RliIdentity *identity, uint64 gid,
 {
     TimestampTz started = GetCurrentTimestamp();
     int rc;
+    RniNodeLedgerEntry binding;
+
+    if (!refresh_control_genesis() || !local_history_node_snapshot(&binding) || binding.database_oid != MyDatabaseId)
+    { errno = EPERM; return -1; }
 
     for (;;)
     {
@@ -19176,7 +19203,9 @@ raft_local_incarnation_publish(const RliIdentity *identity, uint64 gid,
         rc = rli_try_transition(DataDir, identity, gid, generation, incarnation,
                                 state, authorization_group, index, term,
                                 request, out);
-        if (rc == 0 || errno != EAGAIN)
+        if (rc == 0)
+            return local_history_ensure(out) ? 0 : -1;
+        if (errno != EAGAIN)
             return rc;
         if (TimestampDifferenceExceeds(started, GetCurrentTimestamp(), 2000))
         {
@@ -19343,6 +19372,11 @@ pg_raft_group_bootstrap_allocated(PG_FUNCTION_ARGS)
             ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
                             errmsg("pg_raft: local replica does not match committed first allocation")));
 
+        if (!local_history_ensure(&replica))
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("pg_raft: original replica history is waiting for its control anchor"),
+                            errhint("Retry the original allocation; retain all local history and request UUIDs.")));
+
         LWLockAcquire(hardlock, LW_EXCLUSIVE);
         PG_TRY(_bootstrap_hard);
         {
@@ -19455,6 +19489,8 @@ pg_raft_group_bootstrap_allocated(PG_FUNCTION_ARGS)
                                 errhint("Retry the same allocation; never delete staged files on an unknown outcome.")));
             }
         }
+        if (!local_history_ensure(&replica))
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("pg_raft: replica activation history is waiting for its control anchor")));
         if (!raft_group_ensure(gid, NULL, 0, &live, true))
             ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                             errmsg("pg_raft: durable local replica exists but its nonvoting slot is unavailable"),
@@ -23651,6 +23687,8 @@ pg_raft_group_stage_learner(PG_FUNCTION_ARGS)
                             errmsg("pg_raft: local replica state conflicts with this first learner invitation"),
                             errhint("Use the existing request UUID. ACTIVE, RETIRED and prior incarnations require their verified recovery/rejoin path.")));
         identity.incarnation = replica.local_incarnation;
+        if (!local_history_ensure(&replica))
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("pg_raft: original learner history is waiting for its control anchor")));
         if (rls_store(DataDir, &identity, &genesis, bytes, length, source_term,
                        &already, &stored_commit) < 0)
         {
@@ -24168,6 +24206,8 @@ pg_raft_group_admit_learner(PG_FUNCTION_ARGS)
             ereport(ERROR, (errcode(ERRCODE_IO_ERROR),
                             errmsg("pg_raft: injected learner admission failure after durable ACTIVE")));
 #endif
+        if(!local_history_ensure(&replica))
+            ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("pg_raft: learner activation history is waiting for its control anchor")));
         if(!raft_group_ensure(gid,NULL,0,&live,true))
             ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("pg_raft: admitted learner is waiting for a recoverable group slot")));
         restore_hard_state_if_needed(&live);
@@ -24512,6 +24552,8 @@ pg_raft_group_retire_removed(PG_FUNCTION_ARGS)
                 state = "retired";
             }
         }
+        if (!strcmp(state, "retired") && !local_history_ensure(&replica))
+            ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("pg_raft: replica retirement history is waiting for its control anchor")));
         if (!strcmp(state, "retired") && present)
         {
             /* No shared pointer is freed here, including on SQL rollback.
@@ -31860,4 +31902,430 @@ pg_raft_recovery_database_binding(PG_FUNCTION_ARGS)
     PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(state == 0 ?
         "{\"state\":\"verified_disabled\",\"data_ready\":false}" :
         "{\"state\":\"unavailable\",\"data_ready\":false}")));
+}
+
+/* Hashing is also used by catalog-free startup admission readers. */
+static bool
+local_history_sha256(const unsigned char *bytes, size_t length, uint8 digest[32])
+{
+    ResourceOwner previous = CurrentResourceOwner;
+    ResourceOwner owner = NULL;
+    pg_cryptohash_ctx *volatile hash = NULL;
+    bool valid = false;
+
+    if (previous == NULL)
+    {
+        owner = ResourceOwnerCreate(NULL, "Raft local history digest");
+        CurrentResourceOwner = owner;
+    }
+    PG_TRY();
+    {
+        hash = pg_cryptohash_create(PG_SHA256);
+        valid = hash && pg_cryptohash_init(hash) == 0 &&
+                pg_cryptohash_update(hash, bytes, length) == 0 &&
+                pg_cryptohash_final(hash, digest, 32) == 0;
+    }
+    PG_FINALLY();
+    {
+        if (hash) pg_cryptohash_free(hash);
+        CurrentResourceOwner = previous;
+        if (owner)
+        {
+            ResourceOwnerRelease(owner, RESOURCE_RELEASE_BEFORE_LOCKS, false, false);
+            ResourceOwnerRelease(owner, RESOURCE_RELEASE_LOCKS, false, false);
+            ResourceOwnerRelease(owner, RESOURCE_RELEASE_AFTER_LOCKS, false, false);
+            ResourceOwnerDelete(owner);
+        }
+    }
+    PG_END_TRY();
+    return valid;
+}
+
+/* A copy of an independently replayed committed binding. No SQL projection
+ * or directory absence supplies this identity. Callers refresh the control
+ * ledger before requesting a new publication. Admission may use a retained
+ * immutable committed anchor, without requesting network I/O under locks. */
+static bool
+local_history_node_snapshot(RniNodeLedgerEntry *out)
+{
+    uint32 i;
+
+    if (!control_rli_ready || control_local_identity_state != RNI_ACTIVE || !control_node_ledger)
+        return false;
+    for (i = 0; i < control_node_ledger->node_count; i++)
+    {
+        const RniNodeLedgerEntry *node = &control_node_ledger->nodes[i];
+        if (node->identity.node_id == (uint32)pg_raft_node_id &&
+            node->state == RNI_ACTIVE && node->database_feature_state == 2 &&
+            node->rli_anchor_present && control_identity_equal(&node->identity, &control_local_identity))
+        {
+            *out = *node;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool
+local_history_record_anchored(const RliRecord *record)
+{
+    RniNodeLedgerEntry node;
+    RliIdentity identity = {0};
+    unsigned char *bytes = NULL;
+    size_t length;
+    uint8 digest[32];
+    bool valid;
+
+    if (!record || !record->sequence || !local_history_node_snapshot(&node) ||
+        record->sequence > node.rli_anchor_sequence)
+        return false;
+    identity.system_identifier = GetSystemIdentifier(); identity.node_id = pg_raft_node_id;
+    memcpy(identity.cluster_uuid, control_cluster_uuid, 16);
+    if (rli_export_history_prefix_shared(DataDir, &identity, node.rli_anchor_sequence, &bytes, &length) < 0)
+        return false;
+    PG_TRY();
+    {
+        valid = local_history_sha256(bytes, length, digest) &&
+                !memcmp(digest, node.rli_anchor_sha256, 32);
+    }
+    PG_FINALLY(); { free(bytes); } PG_END_TRY();
+    return valid;
+}
+
+/* Pins the actual target RLI inode across an independently committed control
+ * proposal. The target supplies every digest; callers cannot submit one.
+ * Old historical requests remain inspectable after later local transitions. */
+PG_FUNCTION_INFO_V1(pg_raft_local_history_probe);
+Datum
+pg_raft_local_history_probe(PG_FUNCTION_ARGS)
+{
+    pg_uuid_t *request = PG_GETARG_UUID_P(0);
+    RniNodeLedgerEntry node;
+    RliIdentity identity = {0};
+    RliRecord record;
+    unsigned char *volatile bytes = NULL;
+    size_t length;
+    uint8 digest[32], previous[32], anchored[32];
+    struct flock lock = {0};
+    struct stat named;
+    char path[MAXPGPATH], cluster[37], incarnation[37], req[37], db[37], now_hex[65], prev_hex[65];
+
+    if (!superuser() || IsTransactionBlock() || IsSubTransaction() ||
+        TransactionIdIsValid(GetTopTransactionIdIfAny()) || !enableFsync || ConfigReloadPending)
+        ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION), errmsg("pg_raft: local history probe needs durable standalone superuser autocommit")));
+    if (!refresh_control_genesis() || !local_history_node_snapshot(&node) ||
+        node.database_oid != MyDatabaseId || !memcmp(request->data, (uint8[16]){0}, 16))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("pg_raft: local history requires its original active managed database binding")));
+    if (database_bind_probe.fd >= 0 &&
+        (memcmp(request, &database_bind_probe.request, sizeof(*request)) ||
+         memcmp(node.database_uuid, database_bind_probe.database.data, 16) || database_bind_probe.database_oid != MyDatabaseId))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_IN_USE), errmsg("pg_raft: this connection already pins a different local history request")));
+    snprintf(path, sizeof(path), "%s/pg_raft_local_incarnation.lock", DataDir);
+    if (!database_bind_probe.exit_registered)
+    {
+        before_shmem_exit(database_bind_probe_close, (Datum)0);
+        database_bind_probe.exit_registered = true;
+    }
+    PG_TRY();
+    {
+        if (database_bind_probe.fd < 0)
+        {
+            database_bind_probe.fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+            lock.l_type = F_RDLCK; lock.l_whence = SEEK_SET;
+#ifdef F_OFD_SETLK
+            if (database_bind_probe.fd < 0 || fstat(database_bind_probe.fd, &database_bind_probe.locked_inode) < 0 ||
+                !S_ISREG(database_bind_probe.locked_inode.st_mode) || fcntl(database_bind_probe.fd, F_OFD_SETLK, &lock) < 0)
+#else
+            if (true)
+#endif
+                ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE), errmsg("pg_raft: cannot pin local history for control publication: %m")));
+            database_bind_probe.request = *request;
+            memcpy(database_bind_probe.database.data, node.database_uuid, 16);
+            database_bind_probe.database_oid = MyDatabaseId;
+        }
+        if (lstat(path, &named) < 0 || !S_ISREG(named.st_mode) ||
+            named.st_dev != database_bind_probe.locked_inode.st_dev || named.st_ino != database_bind_probe.locked_inode.st_ino)
+            elog(ERROR, "pg_raft: local history pin inode changed");
+        identity.system_identifier = GetSystemIdentifier(); identity.node_id = pg_raft_node_id;
+        memcpy(identity.cluster_uuid, control_cluster_uuid, 16);
+        if (rli_find_request(DataDir, &identity, request->data, &record) != 1 || !record.group_id || !record.sequence)
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("pg_raft: original data replica history request is absent or unavailable")));
+        if (rli_export_history_prefix_shared(DataDir, &identity, node.rli_anchor_sequence, (unsigned char **)&bytes, &length) < 0 ||
+            !local_history_sha256(bytes, length, anchored) || memcmp(anchored, node.rli_anchor_sha256, 32))
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("pg_raft: local history does not extend its committed control anchor")));
+        free(bytes); bytes = NULL;
+        if (rli_export_history_prefix_shared(DataDir, &identity, record.sequence - 1, (unsigned char **)&bytes, &length) < 0 ||
+            !local_history_sha256(bytes, length, previous))
+            elog(ERROR, "pg_raft: cannot verify local history predecessor");
+        free(bytes); bytes = NULL;
+        if (rli_export_history_prefix_shared(DataDir, &identity, record.sequence, (unsigned char **)&bytes, &length) < 0 ||
+            !local_history_sha256(bytes, length, digest))
+            elog(ERROR, "pg_raft: cannot verify local history successor");
+    }
+    PG_CATCH();
+    {
+        free(bytes);
+        database_bind_probe_close(0, (Datum)0);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    free(bytes);
+    rci_format_uuid(control_cluster_uuid, cluster); rci_format_uuid(control_local_identity.incarnation, incarnation);
+    rci_format_uuid(request->data, req); rci_format_uuid(node.database_uuid, db);
+    hex_encode((const char *)digest, 32, now_hex); now_hex[64] = '\0';
+    hex_encode((const char *)previous, 32, prev_hex); prev_hex[64] = '\0';
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(psprintf(
+        "{\"node_id\":\"%u\",\"system_identifier\":\"%llu\",\"cluster_uuid\":\"%s\",\"node_incarnation\":\"%s\","
+        "\"database_uuid\":\"%s\",\"request\":\"%s\",\"sequence\":\"%llu\",\"previous_sequence\":\"%llu\","
+        "\"sha256\":\"%s\",\"previous_sha256\":\"%s\"}", identity.node_id,
+        (unsigned long long)identity.system_identifier, cluster, incarnation, db, req,
+        (unsigned long long)record.sequence, (unsigned long long)(record.sequence - 1), now_hex, prev_hex))));
+}
+
+PG_FUNCTION_INFO_V1(pg_raft_control_anchor_local_history);
+Datum
+pg_raft_control_anchor_local_history(PG_FUNCTION_ARGS)
+{
+    int target = PG_GETARG_INT32(0);
+    pg_uuid_t *request = PG_GETARG_UUID_P(1);
+    RaftGroupCtx ctx;
+    RaftMembershipMachine machine;
+    RniNodeIdentity identity;
+    RniRliAnchorEvent anchor = {0};
+    pg_uuid_t database;
+    PGconn *volatile conn = NULL;
+    PGresult *volatile result = NULL;
+    Jsonb *probe;
+    char cluster[37], incarnation[37], req[37], node[16], sid[32];
+    const char *values[1];
+    char payload[RNI_EVENT_MAX_BYTES], *digest, *prior;
+    int64 term, index = 0;
+    LOCKTAG transition;
+    bool valid;
+    uint32 i;
+
+    if (!superuser() || IsTransactionBlock() || IsSubTransaction() ||
+        TransactionIdIsValid(GetTopTransactionIdIfAny()) || !enableFsync || control_history_api_active)
+        ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION), errmsg("pg_raft: history publication needs durable standalone superuser autocommit")));
+    parse_peers();
+    if (!refresh_control_genesis() || !raft_control_ctx(&ctx) || !restore_persistent_log_if_needed(&ctx) ||
+        !raft_admission_healthy(&ctx) || rni_ledger_lookup(control_node_ledger, target, &identity) != RNI_ACTIVE ||
+        !memcmp(request->data, (uint8[16]){0}, 16))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("pg_raft: history publication target or control identity is unavailable")));
+    SpinLockAcquire(&ctx.cons->mutex); term = ctx.cons->current_term; SpinLockRelease(&ctx.cons->mutex);
+    if (group_read_barrier(&ctx, term) <= 0)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("pg_raft: history publication requires a fresh leader majority")));
+    SpinLockAcquire(&ctx.log->mutex);
+    valid = group_membership_machine_locked(&ctx, &machine) && !machine.has_pending && machine.committed.phase == RAFT_MEMBERSHIP_STABLE;
+    SpinLockRelease(&ctx.log->mutex);
+    if (!valid) elog(ERROR, "pg_raft: history publication requires a stable control configuration");
+    for (i = 0; i < machine.committed.old_count; i++)
+        control_database_voter_format(&machine, machine.committed.old_voters[i], false);
+    control_database_api_machine = machine; control_database_api_term = term;
+    rci_format_uuid(control_cluster_uuid, cluster); rci_format_uuid(identity.incarnation, incarnation);
+    rci_format_uuid(request->data, req); values[0] = req;
+    snprintf(node, sizeof(node), "%d", target); snprintf(sid, sizeof(sid), "%llu", (unsigned long long)identity.system_identifier);
+    transition = raft_transition_lock(&ctx);
+    PG_TRY();
+    {
+        conn = control_database_connection(target);
+        result = pq_exec_params_bounded(conn, "SELECT partdist.pg_raft_local_history_probe($1::uuid)::text", 1, values);
+        if (!result || PQresultStatus(result) != PGRES_TUPLES_OK || PQntuples(result) != 1 || PQgetisnull(result, 0, 0))
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("pg_raft: original target history publication probe is unavailable"),
+                            errdetail("%s", result && PQresultErrorField(result, PG_DIAG_MESSAGE_PRIMARY) ?
+                                PQresultErrorField(result, PG_DIAG_MESSAGE_PRIMARY) : "Connection or bounded reply failed; preserve the original history request.")));
+        probe = DatumGetJsonbP(DirectFunctionCall1(jsonb_in, CStringGetDatum(PQgetvalue(result, 0, 0))));
+        PQclear(result); result = NULL;
+        if (strcmp(control_database_field(probe, "node_id"), node) || strcmp(control_database_field(probe, "system_identifier"), sid) ||
+            strcmp(control_database_field(probe, "cluster_uuid"), cluster) || strcmp(control_database_field(probe, "node_incarnation"), incarnation) ||
+            strcmp(control_database_field(probe, "request"), req) || rci_parse_uuid(control_database_field(probe, "database_uuid"), database.data) < 0)
+            elog(ERROR, "pg_raft: history publication probe identity differs");
+        memcpy(anchor.cluster_uuid, control_cluster_uuid, 16); anchor.identity = identity;
+        anchor.sequence = pg_strtoint64(control_database_field(probe, "sequence"));
+        anchor.previous_sequence = pg_strtoint64(control_database_field(probe, "previous_sequence"));
+        anchor.log_index = anchor.log_term = 1;
+        digest = control_database_field(probe, "sha256"); prior = control_database_field(probe, "previous_sha256");
+        if (!anchor.sequence || anchor.sequence > PG_INT64_MAX || anchor.previous_sequence != anchor.sequence - 1 || strlen(digest) != 64 || strlen(prior) != 64)
+            elog(ERROR, "pg_raft: invalid history successor boundary");
+        hex_decode(digest, 64, (char *)anchor.sha256); hex_decode(prior, 64, (char *)anchor.previous_sha256);
+        control_database_child_request(request, &database, target, "history-record", anchor.request_id);
+        if (rni_rli_anchor_encode(&anchor, payload, sizeof(payload)) < 0) elog(ERROR, "pg_raft: cannot encode history successor");
+        /* Recheck the target's binding against current committed history after
+         * the network probe, before the append's term/configuration recheck. */
+        raft_transition_acquire(&transition);
+        PG_TRY(_history_bound);
+        {
+            valid = refresh_control_genesis();
+            for (i = 0; valid && i < control_node_ledger->node_count; i++)
+                if (control_node_ledger->nodes[i].identity.node_id == (uint32)target)
+                    break;
+            valid = valid && i < control_node_ledger->node_count &&
+                    control_node_ledger->nodes[i].state == RNI_ACTIVE && control_node_ledger->nodes[i].database_feature_state == 2 &&
+                    control_identity_equal(&control_node_ledger->nodes[i].identity, &identity) &&
+                    !memcmp(control_node_ledger->nodes[i].database_uuid, database.data, 16);
+        }
+        PG_FINALLY(_history_bound); { raft_transition_release(&transition); } PG_END_TRY(_history_bound);
+        if (!valid) elog(ERROR, "pg_raft: history publication binding changed during probe");
+        strlcpy(control_history_api_payload, payload, sizeof(control_history_api_payload));
+        control_history_api_active = true;
+        index = control_database_propose(&ctx, "OP_RLI_ANCHOR", payload);
+    }
+    PG_FINALLY();
+    {
+        control_history_api_active = false; control_history_api_payload[0] = '\0';
+        if (result) PQclear(result);
+        if (conn) PQfinish(conn);
+    }
+    PG_END_TRY();
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(psprintf(
+        "{\"state\":\"%s\",\"control_index\":%lld,\"sequence\":%llu,\"request\":\"%s\",\"data_ready\":false}",
+        index > 0 ? "control_committed" : "outcome_unknown", (long long)index, (unsigned long long)anchor.sequence, req))));
+}
+
+/* Called with the data group's transition, never with its journal/hardstate
+ * LWLock or a ParWAL lock. The RPC and catchup below concern only group zero.
+ * Local persistence may already have succeeded; failure retains that history
+ * and returns the original request for a later retry, never rolls it back. */
+static bool
+local_history_ensure(const RliRecord *record)
+{
+    RniNodeLedgerEntry node;
+    PGconn *volatile conn = NULL;
+    PGresult *volatile result = NULL;
+    char target[16], req[37];
+    const char *values[2];
+    int leader;
+    TimestampTz start = GetCurrentTimestamp();
+    bool valid = false;
+
+    if (!refresh_control_genesis() || !local_history_node_snapshot(&node) || node.database_oid != MyDatabaseId)
+    { errno = EPERM; return false; }
+    if (local_history_record_anchored(record)) return true;
+    leader = pg_raft_consensus_leader_id();
+    if (leader <= 0) { errno = EAGAIN; return false; }
+    parse_peers();
+    snprintf(target, sizeof(target), "%d", pg_raft_node_id); rci_format_uuid(record->request_id, req);
+    values[0] = target; values[1] = req;
+    PG_TRY();
+    {
+        conn = control_database_connection(leader);
+        result = pq_exec_params_bounded(conn, "SELECT partdist.pg_raft_control_anchor_local_history($1::integer,$2::uuid)::text", 2, values);
+        valid = result && PQresultStatus(result) == PGRES_TUPLES_OK && PQntuples(result) == 1 && !PQgetisnull(result, 0, 0);
+        if (valid)
+        {
+            Jsonb *response = DatumGetJsonbP(DirectFunctionCall1(jsonb_in, CStringGetDatum(PQgetvalue(result, 0, 0))));
+            JsonbValue key, *state;
+            key.type = jbvString; key.val.string.val = "state"; key.val.string.len = 5;
+            state = findJsonbValueFromContainer(&response->root, JB_FOBJECT, &key);
+            valid = state && state->type == jbvString && state->val.string.len == 17 && !memcmp(state->val.string.val, "control_committed", 17);
+        }
+        if (result) { PQclear(result); result = NULL; }
+        while (valid)
+        {
+            if (refresh_control_genesis() && local_history_record_anchored(record)) break;
+            if (TimestampDifferenceExceeds(start, GetCurrentTimestamp(), 30000)) { valid = false; break; }
+            CHECK_FOR_INTERRUPTS();
+            result = pq_exec_params_bounded(conn, "SELECT partdist.pg_raft_control_catchup($1::integer)::text", 1, values);
+            if (result) { PQclear(result); result = NULL; }
+            pg_usleep(10000L);
+        }
+    }
+    PG_FINALLY();
+    {
+        if (result) PQclear(result);
+        if (conn) PQfinish(conn);
+    }
+    PG_END_TRY();
+    if (!valid) errno = EAGAIN;
+    return valid;
+}
+
+/* Reserve the original local incarnation before data admission.
+ * The committed control allocation supplies the request, generation and
+ * placement. This creates no Raft slot, seen marker, data RDL, relation or
+ * voting member. Ordinary bootstrap later still requires the committed
+ * physical baseline and the complete original allocation/catalog proof. */
+PG_FUNCTION_INFO_V1(pg_raft_group_stage_allocated);
+Datum
+pg_raft_group_stage_allocated(PG_FUNCTION_ARGS)
+{
+    int64 gid = PG_GETARG_INT64(0);
+    pg_uuid_t *request = PG_GETARG_UUID_P(1);
+    RaftAllocationRequest wanted, allocation;
+    RaftGroupCtx control, staging = {0};
+    RaftLogEntry entry;
+    RniNodeLedgerEntry binding;
+    RliIdentity identity = {0};
+    RliRecord replica;
+    LOCKTAG transition;
+    int found, lookup;
+    int64 index = 0;
+    uint64 generation;
+    char path[MAXPGPATH], req[37];
+    const char *components[] = {"pg_raft_seen", "pg_raft_hardstate", "pg_raft_durable_log", "pg_raft_initial_baseline", "pg_raft_learner_stage", "pg_raft_learner_baseline", "pg_raft_learner_admission"};
+    int i;
+
+    if (!superuser() || IsTransactionBlock() || IsSubTransaction() ||
+        TransactionIdIsValid(GetTopTransactionIdIfAny()) || !enableFsync)
+        ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION), errmsg("pg_raft: replica staging needs durable standalone superuser autocommit")));
+    if (gid <= 0 || pg_raft_node_id == pg_raft_coordinator_node_id || !refresh_control_genesis() ||
+        !local_history_node_snapshot(&binding) || binding.database_oid != MyDatabaseId ||
+        !pg_raft_group_generation(gid, &generation) || !raft_control_ctx(&control) ||
+        !restore_persistent_log_if_needed(&control) || !raft_admission_healthy(&control))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("pg_raft: staging requires an active bound worker and recovered control history")));
+    memset(&wanted, 0, sizeof(wanted));
+    wanted.group_id = gid; wanted.placement_node = pg_raft_node_id;
+    rci_format_uuid(request->data, wanted.request_id); rci_format_uuid(request->data, req);
+    transition = raft_transition_lock(&control);
+    raft_transition_acquire(&transition);
+    PG_TRY();
+    {
+        lookup = raft_allocation_lookup(&control, &wanted, &index);
+        if (lookup != 1 || !raft_journal_read(&control, index, &entry, NULL) ||
+            strcmp(entry.op_type, PG_RAFT_OP_GROUP_ALLOCATE) || !raft_allocation_parse(entry.payload, false, &allocation) ||
+            allocation.group_id != gid || allocation.placement_node != pg_raft_node_id ||
+            strcmp(allocation.request_id, wanted.request_id))
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("pg_raft: original committed group allocation is unavailable on this placement"),
+                            errhint("Recover ordinary control replication and retry the same group, worker and allocation UUID.")));
+    }
+    PG_FINALLY(); { raft_transition_release(&transition); } PG_END_TRY();
+    identity.system_identifier = GetSystemIdentifier(); identity.node_id = pg_raft_node_id;
+    memcpy(identity.cluster_uuid, control_cluster_uuid, 16);
+    staging.group_id = gid; transition = raft_transition_lock(&staging);
+    raft_transition_acquire(&transition);
+    PG_TRY();
+    {
+        found = rli_try_get(DataDir, &identity, gid, &replica);
+        if (found < 0) ereport(ERROR, (errcode_for_file_access(), errmsg("pg_raft: original local replica history is unavailable: %m")));
+        if (found == 0)
+        {
+            int seen = pg_raft_history_status(gid);
+            if (seen != 0)
+                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("pg_raft: historically used group cannot receive a fresh local incarnation")));
+            for (i = 0; i < lengthof(components); i++)
+            {
+                snprintf(path, sizeof(path), "%s/%s.%lld", DataDir, components[i], (long long)gid);
+                if (data_bootstrap_file_present(path))
+                    ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("pg_raft: initial staging found existing group history")));
+            }
+            if (raft_local_incarnation_publish(&identity, gid, generation, 0, RLI_STATE_STAGING,
+                    0, index, entry.term, request->data, &replica) < 0)
+                ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                                errmsg("pg_raft: replica staging persistence or control publication is pending"),
+                                errhint("Retain all history and retry the original allocation UUID. No data vote or physical creation is authorized.")));
+        }
+        else if (replica.state != RLI_STATE_STAGING || replica.group_generation != generation || replica.local_incarnation != 1 ||
+                 replica.authorization_group_id != 0 || replica.authorization_index != (uint64)index ||
+                 replica.authorization_term != (uint64)entry.term || memcmp(replica.request_id, request->data, 16))
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("pg_raft: this allocation already has a different local lifecycle state"),
+                            errhint("Inspect the existing active/retired replica and resume its original lifecycle; do not stage or initialize it again.")));
+        if (!local_history_ensure(&replica))
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("pg_raft: original staging history still requires its control anchor")));
+    }
+    PG_FINALLY(); { raft_transition_release(&transition); } PG_END_TRY();
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(psprintf(
+        "{\"state\":\"staged_nonvoting\",\"group_id\":%lld,\"node_id\":%d,\"request\":\"%s\","
+        "\"local_incarnation\":%llu,\"history_sequence\":%llu,\"control_anchored\":true,\"data_ready\":false,\"voting_granted\":false}",
+        (long long)gid, pg_raft_node_id, req, (unsigned long long)replica.local_incarnation, (unsigned long long)replica.sequence))));
 }
