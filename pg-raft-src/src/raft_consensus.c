@@ -745,6 +745,7 @@ static void replicate_claim(RaftGroupCtx *ctx);
 static bool control_term_progress_locked(RaftGroupCtx *ctx, int64 term,
                                          int64 *committed, int64 *pending);
 static int64 control_term_barrier(RaftGroupCtx *ctx, int64 term);
+static int64 group_read_barrier(RaftGroupCtx *ctx, int64 term);
 static bool replicate_try_claim(RaftGroupCtx *ctx);
 static void replicate_release(RaftGroupCtx *ctx);
 static bool replicate_has_waiter(RaftGroupCtx *ctx);
@@ -12598,13 +12599,30 @@ pg_raft_control_prefix_evidence(PG_FUNCTION_ARGS)
 {
     unsigned char *bytes;
     size_t length;
-    int64 term;
+    int64 term, expected_term;
+    RaftGroupCtx ctx;
     bytea *out = NULL;
 
     if (!superuser())
         ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE), errmsg("pg_raft: superuser required")));
+    parse_peers();
+    if (!raft_control_ctx(&ctx))
+        PG_RETURN_NULL();
+    SpinLockAcquire(&ctx.cons->mutex);
+    expected_term = ctx.cons->current_term;
+    SpinLockRelease(&ctx.cons->mutex);
+    /* This administrative export must contact a current majority. Internal
+     * peer catch-up still uses control_prefix_build directly: it carries only
+     * immutable committed bytes and cannot recursively start a read quorum. */
+    if (group_read_barrier(&ctx, expected_term) <= 0)
+        PG_RETURN_NULL();
     if (!control_prefix_build(&bytes, &length, &term))
         PG_RETURN_NULL();
+    if (term != expected_term)
+    {
+        free(bytes);
+        PG_RETURN_NULL();
+    }
     PG_TRY();
     {
         out = palloc(VARHDRSZ + length);
@@ -21745,7 +21763,7 @@ pg_raft_group_cleanup_fence_voters(PG_FUNCTION_ARGS)
     term = ctx.cons->current_term;
     leader = ctx.cons->state == RAFT_LEADER && !ctx.g->hs_failed && !ctx.g->physical_conflict_pending;
     SpinLockRelease(&ctx.cons->mutex);
-    if (!leader || control_term_barrier(&ctx, term) <= 0)
+    if (!leader || group_read_barrier(&ctx, term) <= 0)
         ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("pg_raft: current data leader quorum barrier is unavailable")));
     transition = raft_transition_lock(&ctx);
     raft_transition_acquire(&transition);
@@ -22081,8 +22099,8 @@ pg_raft_group_verify_replicas(PG_FUNCTION_ARGS)
        !raft_group_ctx(gid,&ctx) || !restore_persistent_log_if_needed(&ctx) || !raft_admission_healthy(&ctx))
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("pg_raft: data source recovery unavailable")));
     SpinLockAcquire(&ctx.cons->mutex);term=ctx.cons->current_term;valid=ctx.cons->state==RAFT_LEADER;SpinLockRelease(&ctx.cons->mutex);
-    if(!valid || control_term_barrier(&ctx,term)<=0)
-        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("pg_raft: current data leader term is not committed")));
+    if(!valid || group_read_barrier(&ctx,term)<=0)
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("pg_raft: current data leader cannot establish a fresh quorum read barrier")));
     SpinLockAcquire(&ctx.log->mutex);
     valid=group_membership_machine_locked(&ctx,&machine);
     last=ctx.log->last_log_index;committed=ctx.log->commit_index;applied=ctx.log->last_applied;
@@ -22144,8 +22162,8 @@ pg_raft_group_verify_learner(PG_FUNCTION_ARGS)
     if(!refresh_control_genesis() || !raft_group_ctx(gid,&ctx) || !restore_persistent_log_if_needed(&ctx) || !raft_admission_healthy(&ctx))
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("pg_raft: data source recovery unavailable")));
     SpinLockAcquire(&ctx.cons->mutex);term=ctx.cons->current_term;valid=ctx.cons->state==RAFT_LEADER;SpinLockRelease(&ctx.cons->mutex);
-    if(!valid || control_term_barrier(&ctx,term)<=0)
-        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("pg_raft: current data leader term is not committed")));
+    if(!valid || group_read_barrier(&ctx,term)<=0)
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("pg_raft: current data leader cannot establish a fresh quorum read barrier")));
     SpinLockAcquire(&ctx.log->mutex);
     valid=group_membership_machine_locked(&ctx,&machine);
     committed=ctx.log->commit_index;last=ctx.log->last_log_index;
@@ -22347,6 +22365,121 @@ control_term_barrier(RaftGroupCtx *ctx, int64 term)
     }
     PG_END_TRY();
     return result;
+}
+
+/* A ReadIndex-style barrier, distinct from historical term commitment.
+ * Only responses to heartbeats issued by THIS call count. No shared match
+ * index, ACK timestamp, SQL projection or cached quorum result can supply a
+ * response. The local response is counted only after re-reading the current
+ * term's committed descriptor from the independently durable journal.
+ *
+ * The slot remains pinned by ctx's resource owner, but transition locks are
+ * released for network I/O. Check the same effective configuration and term
+ * again before returning; JOINT therefore needs both voter majorities. The
+ * positive result is a read floor within this call, NOT a revocation lease,
+ * a readiness certificate for physical data or permission to delete storage.
+ */
+static int64
+group_read_barrier(RaftGroupCtx *ctx, int64 term)
+{
+    RaftMembershipMachine machine;
+    LOCKTAG transition = raft_transition_lock(ctx);
+    uint32 responded[RAFT_MAX_PEERS];
+    int count = 0, i;
+    int64 floor = 0, pending, committed;
+    volatile bool valid = false;
+    volatile int64 result = 0;
+
+    if (term <= 0 || control_term_barrier(ctx, term) <= 0)
+        return 0;
+    raft_transition_acquire(&transition);
+    PG_TRY();
+    {
+        if (control_term_progress_locked(ctx, term, &committed, &pending) &&
+            committed > 0 && raft_admission_healthy(ctx))
+        {
+            SpinLockAcquire(&ctx->log->mutex);
+            valid = group_membership_machine_locked(ctx, &machine) &&
+                    raft_membership_is_voter(&machine.effective, pg_raft_node_id) == 1;
+            SpinLockRelease(&ctx->log->mutex);
+            if (valid)
+                floor = committed;
+        }
+    }
+    PG_FINALLY(); { raft_transition_release(&transition); } PG_END_TRY();
+    if (!valid)
+        return 0;
+
+    responded[count++] = (uint32) pg_raft_node_id;
+    for (i = 0; i < n_peers && !group_membership_quorum(&machine, responded, count); i++)
+    {
+        int64 reply_term = 0;
+        int flag = 0;
+        bool received;
+
+        CHECK_FOR_INTERRUPTS();
+        if (peers[i].node_id == pg_raft_node_id ||
+            raft_membership_is_voter(&machine.effective, peers[i].node_id) != 1)
+            continue;
+        /* The selected floor is a current-term committed entry. A successful
+         * empty AppendEntries verifies that exact prefix at the receiver;
+         * its strict two-field parser rejects malformed affirmative replies. */
+        received = send_append_entries_rpc_internal(ctx, &peers[i], term, pg_raft_node_id,
+                       floor, term, floor, 0, 0, NULL, NULL, NULL, true,
+                       &reply_term, &flag);
+        if (received && reply_term > term)
+        {
+            step_down_if_higher(ctx, reply_term);
+            return 0;
+        }
+        if (received && reply_term == term && flag == 1 && count < RAFT_MAX_PEERS)
+            responded[count++] = (uint32) peers[i].node_id;
+    }
+    if (!group_membership_quorum(&machine, responded, count))
+        return 0;
+
+    raft_transition_acquire(&transition);
+    PG_TRY();
+    {
+        if (control_term_progress_locked(ctx, term, &committed, &pending) &&
+            committed >= floor && raft_admission_healthy(ctx))
+        {
+            SpinLockAcquire(&ctx->log->mutex);
+            valid = group_membership_matches_locked(ctx, &machine);
+            SpinLockRelease(&ctx->log->mutex);
+            if (valid)
+                result = floor;
+        }
+    }
+    PG_FINALLY(); { raft_transition_release(&transition); } PG_END_TRY();
+    return result;
+}
+
+PG_FUNCTION_INFO_V1(pg_raft_group_read_barrier);
+Datum
+pg_raft_group_read_barrier(PG_FUNCTION_ARGS)
+{
+    int64 gid = PG_GETARG_INT64(0), term = PG_GETARG_INT64(1);
+    RaftGroupCtx ctx;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE), errmsg("pg_raft: superuser required")));
+    if (IsTransactionBlock() || TransactionIdIsValid(GetTopTransactionIdIfAny()))
+        ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                        errmsg("pg_raft: quorum read barrier requires standalone autocommit")));
+    if (gid < 0 || term <= 0)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("pg_raft: read barrier needs a valid group and positive expected term")));
+    if (!pg_raft_raft_enabled || RaftGroups == NULL)
+        PG_RETURN_INT64(0);
+    parse_peers();
+    restore_groups_if_needed();
+    if (!refresh_control_genesis() || !raft_group_ctx(gid, &ctx))
+        PG_RETURN_INT64(0);
+    restore_hard_state_if_needed(&ctx);
+    if (!raft_hardstate_healthy(&ctx) || !restore_persistent_log_if_needed(&ctx))
+        PG_RETURN_INT64(0);
+    PG_RETURN_INT64(group_read_barrier(&ctx, term));
 }
 
 Datum
@@ -22556,7 +22689,7 @@ group_membership_request(int64 gid, int32 target, const pg_uuid_t *request,
         PG_RETURN_INT64(control_confirm_membership_request(&ctx, request->data, event,
                                                             (uint32) target, result));
     }
-    if (control_term_barrier(&ctx, term) <= 0)
+    if (group_read_barrier(&ctx, term) <= 0)
         PG_RETURN_INT64(0); /* unknown; retain request UUID */
 
     if (gid == RAFT_CONTROL_GROUP && event == RAFT_MEMBERSHIP_EVENT_PROMOTE_JOINT &&
