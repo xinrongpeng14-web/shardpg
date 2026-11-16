@@ -9,14 +9,20 @@ extern bool shardpg_first_shard_coordinator;
 extern void DtxCoordinatorInit(void);
 extern void DtxRequireRouterHooks(void);
 extern void DtxEnlistPlan(PlannedStmt *plan);
-/* Enter only with an exact, authenticated, committed coordinator seal. The
- * backend-local verifier is intentionally absent until the driver protocol is
- * implemented; a SQL caller cannot create a seal by supplying these values. */
+/* Enter only with the exact committed coordinator seal and the original
+ * executed branch's native identity/storage authority. The private verifier
+ * must hold its adoption scope; SQL arguments alone cannot create a seal. */
 extern bool DtxDriverSealEnter(const char *gid, int64 gxid,
                                const unsigned char digest[32],
                                const Oid *shards, int nshards,
                                const unsigned char *manifest, Size manifest_bytes);
 extern void DtxDriverSealAtPrepare(void);
+extern void DtxDriverPrepareBegin(const char *,const Oid *,int);
+extern void DtxDriverPrepareEnd(void);
+extern void DtxDriverPrepareSucceeded(void);
+extern void DtxDriverAbort(void);
+extern bool DtxDriverPrepareRecordEnter(Oid,uint8,uint8,uint64,const char *,uint32);
+extern void DtxDriverPrepareRecordEnd(bool);
 extern void DtxDriverGuardPlan(PlannedStmt *plan);
 extern void DtxDriverGuardUtility(Node *stmt);
 extern bool DtxDriverCaptureAllowed(Oid shard, uint64 plsn, uint64 orig_lsn,

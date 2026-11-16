@@ -24,6 +24,7 @@
  *       （fail-closed）。仍未实装的是路由层本身。
  */
 #include "postgres.h"
+#include "dtx_coordinator.h"
 
 #include "access/htup_details.h"
 #include "access/xlog_internal.h"
@@ -2990,6 +2991,7 @@ AppendDtxRecord(Oid partition_id, int kind, int64 dtxid, int64 coord_gsid,
 	DtxRecordPayload   *payload;
 	Size				paylen;
 	uint64				assigned;
+	bool                sealed_record;
 
 	/* 两种协调者决议记录携带参与者清单 */
 	if (kind != DTX_DECISION && kind != DTX_COMMIT_DECISION)
@@ -3028,6 +3030,9 @@ AppendDtxRecord(Oid partition_id, int kind, int64 dtxid, int64 coord_gsid,
 	 * 调用点（PRE_PREPARE 的 PartDistDtxPrePrepareFinish、COMMIT PREPARED 的
 	 * 阶段 3、以及 SQL 入口）此时都不持有该锁，不会自锁。
 	 */
+	sealed_record=DtxDriverPrepareRecordEnter(partition_id,(uint8)kind,PARTWAL_FLAG_DTX,
+		TransactionIdIsValid(xid)?MakeGlobalXid(PartDistLocalNodeId(),xid):InvalidGlobalXid,
+		(const char *)payload,(uint32)paylen);
 	PartWALPrepareCaptureContext(partition_id);
 	if (PartWALCtl != NULL)
 		LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
@@ -3068,6 +3073,7 @@ AppendDtxRecord(Oid partition_id, int kind, int64 dtxid, int64 coord_gsid,
 	{
 		if (PartWALCtl != NULL)
 			LWLockRelease(PartWALCtl->lock);
+		DtxDriverPrepareRecordEnd(sealed_record);
 	}
 	PG_END_TRY();
 	pfree(payload);

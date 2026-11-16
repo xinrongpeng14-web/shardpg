@@ -230,6 +230,14 @@ try:
     sql('SELECT partdist.dtx_driver_inspect_committed(0,81)',reject='22023')
     sql('SELECT partdist.dtx_driver_inspect_committed(11,81)',reject='55000')
     assert sql('SELECT partdist.native_prepared_finish_verdict(%s,true)',('shardpg_fc_81_11_1',))==[(None,)]
+    command_sql='SELECT partdist.pg_raft_dtx_branch_command(%s,%s)'
+    command_request=(81,'shardpg_fc_81_11_1')
+    assert sql(command_sql,command_request)==[(None,)]
+    assert sql('SELECT partdist.dtx_branch_command(%s,%s)',command_request)==[(None,)]
+    for bad in [(0,command_request[1]),(81,''),(81,'x'*64),(81,'shardpg_fc_82_11_1'),
+                (81,'shardpg_fc_081_11_1'),(81,'not_an_original_branch')]:
+        sql(command_sql,bad,reject='22023')
+    sql('BEGIN');sql(command_sql,command_request,reject='25001');sql('ROLLBACK')
     # Exercise the actual fixed C entry and matching codec rendezvous. These
     # are request validation/refusal tests: no data group is fabricated and
     # a NULL non-leader result is explicitly not a successful native seal.
@@ -295,6 +303,7 @@ try:
     sql('SET ROLE unprivileged_driver_test');sql(vote_sql,(11,81,request[7]),reject='42501');sql('RESET ROLE')
     sql('SET ROLE unprivileged_driver_test');sql(branch_vote_sql,branch_request,reject='42501');sql('RESET ROLE')
     sql('SET ROLE unprivileged_driver_test');sql('SELECT partdist.native_prepared_finish_verdict(%s,true)',('shardpg_fc_81_11_1',),reject='42501');sql('RESET ROLE')
+    sql('SET ROLE unprivileged_driver_test');sql(command_sql,command_request,reject='42501');sql('RESET ROLE')
     for statement,parameters in [(choice_sql,(11,81,request[7])),(final_sql,(11,81,1,request[7]))]:
         sql('SET ROLE unprivileged_driver_test');sql(statement,parameters,reject='42501');sql('RESET ROLE')
     if args.kernel_build!='driver-kernel-r2':

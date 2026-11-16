@@ -1770,3 +1770,10 @@ RETURNS jsonb LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE
 AS '$libdir/pg_raft','pg_raft_dtx_driver_final';
 REVOKE ALL ON FUNCTION partdist.pg_raft_dtx_driver_choose_commit(bigint,bigint,uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION partdist.pg_raft_dtx_driver_final(bigint,bigint,integer,uuid) FROM PUBLIC;
+
+-- Fresh native coordinator command; legacy SQL phase is considered only
+-- after the original committed prefix proves there is no sealed manifest.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_dtx_branch_command(bigint,text)
+RETURNS text LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE
+AS '$libdir/pg_raft','pg_raft_dtx_branch_command';
+REVOKE ALL ON FUNCTION partdist.pg_raft_dtx_branch_command(bigint,text) FROM PUBLIC;

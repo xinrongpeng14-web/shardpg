@@ -170,6 +170,7 @@ PartDistDtxPrePrepare(void)
     bool batch;
 
     PartDistDtxPrePrepareCapture();
+    DtxDriverPrepareBegin(dtx_pending_gid,dtx_touched_snapshot,dtx_touched_count);
     batch = shardpg_first_shard_coordinator && dtx_pending_gid != NULL &&
             strncmp(dtx_pending_gid, "shardpg_fc_", 11) == 0 &&
             dtx_touched_count > 0 && DtxBranchPartitions(&parts) > 0;
@@ -177,11 +178,14 @@ PartDistDtxPrePrepare(void)
      * PREPARE records are appended. A quorum is required for the COMPLETE
      * ordered prefix, not independently for each of those two local drains.
      * The capture journal and rollback history remain unchanged. */
-    if (batch)
-        PartWALFlushPrepareData();
-    else
-        PartWALFlush(InvalidXLogRecPtr, false);
-    PartDistDtxPrePrepareFinish();
+    PG_TRY();
+    {
+        if (batch) PartWALFlushPrepareData();
+        else PartWALFlush(InvalidXLogRecPtr, false);
+        PartDistDtxPrePrepareFinish();
+        DtxDriverPrepareSucceeded();
+    }
+    PG_FINALLY();{DtxDriverPrepareEnd();}PG_END_TRY();
 }
 
 void

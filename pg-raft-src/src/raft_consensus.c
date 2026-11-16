@@ -32427,6 +32427,8 @@ dtx_driver_write_allowed(Oid oid, uint8 kind, const unsigned char *frame, size_t
 
 static bool dtx_native_final_verify(const DtxNativePreparedBranchProofV1 *,bool,
                                    DtxNativePreparedFinalV1 *,const char **);
+static bool dtx_native_adopt(const char *,int64,int64,const Oid *,const int64 *,int,const unsigned char *);
+static bool dtx_native_adopt_scope(const char *,int64,const unsigned char *,const Oid *,int);
 
 void
 pg_raft_driver_install_hooks(void)
@@ -32435,6 +32437,7 @@ pg_raft_driver_install_hooks(void)
     static const DtxNativePreparedFinalProviderV1 final = {
         1,sizeof(DtxNativePreparedFinalProviderV1),dtx_native_final_verify
     };
+    static const DtxSealAuthorityV1 adoption={1,sizeof(DtxSealAuthorityV1),dtx_native_adopt};
     if (*slot && *slot != (void *)dtx_driver_write_allowed)
         elog(ERROR, "pg_raft: a different driver writer provider is installed");
     *slot = (void *)dtx_driver_write_allowed;
@@ -32442,6 +32445,14 @@ pg_raft_driver_install_hooks(void)
     if(*slot && *slot!=(void *)&final)
         elog(ERROR,"pg_raft: a different native prepared final provider is installed");
     *slot=(void *)&final;
+    slot=find_rendezvous_variable("partdist_dtx_seal_authority_v1");
+    if(*slot && *slot!=(void *)&adoption)
+        elog(ERROR,"pg_raft: a different native manifest adoption provider is installed");
+    *slot=(void *)&adoption;
+    slot=find_rendezvous_variable("partdist_verified_driver_seal_scope_v1");
+    if(*slot && *slot!=(void *)dtx_native_adopt_scope)
+        elog(ERROR,"pg_raft: a different native manifest adoption verifier is installed");
+    *slot=(void *)dtx_native_adopt_scope;
 }
 
 static const DtxDriverCodecV1 *
@@ -33628,25 +33639,25 @@ dtx_native_final_match(Jsonb *inspection,const DtxNativePreparedBranchProofV1 *o
 }
 
 static bool
-dtx_native_final_local_identity(const DtxNativePreparedBranchProofV1 *proof)
+dtx_native_branch_local_identity(const DtxDriverWireInfo *manifest,const DtxDriverBranch *branch,
+                                  uint64 system_identifier,Oid database_oid)
 {
     ShardManagedDatabaseProofV1 database;
     RniNodeLedgerEntry local;
-    const DtxDriverBranch *branch=proof->branch;
     char name[NAMEDATALEN];
     char *current;
     bool valid;
     if(!(refresh_control_genesis() && local_history_node_snapshot(&local) &&
            managed_database_proof(&database,NULL,name)==1 && database.database_oid==MyDatabaseId &&
-           database.database_oid==proof->native.database && local.database_oid==proof->native.database &&
-           database.node_id==local.identity.node_id && branch->database_oid==proof->native.database &&
+           database.database_oid==database_oid && local.database_oid==database_oid &&
+           database.node_id==local.identity.node_id && branch->database_oid==database_oid &&
            local.identity.node_id==(uint32)pg_raft_node_id && branch->node==local.identity.node_id &&
-           branch->system_id==GetSystemIdentifier() && branch->system_id==proof->native.system_identifier &&
+           branch->system_id==GetSystemIdentifier() && branch->system_id==system_identifier &&
            branch->system_id==local.identity.system_identifier && database.system_identifier==branch->system_id &&
            !memcmp(branch->incarnation,local.identity.incarnation,16) &&
            !memcmp(database.node_incarnation.data,branch->incarnation,16) &&
-           !memcmp(database.cluster.data,proof->manifest->cluster_uuid,16) &&
-           !memcmp(database.database.data,proof->manifest->database_uuid,16) &&
+           !memcmp(database.cluster.data,manifest->cluster_uuid,16) &&
+           !memcmp(database.database.data,manifest->database_uuid,16) &&
            !memcmp(local.database_uuid,database.database.data,16))) return false;
     current=get_database_name(MyDatabaseId);valid=current && !strcmp(current,name);
     if(current) pfree(current);
@@ -33654,44 +33665,42 @@ dtx_native_final_local_identity(const DtxNativePreparedBranchProofV1 *proof)
 }
 
 static bool
-dtx_native_final_verify(const DtxNativePreparedBranchProofV1 *proof,bool committed,
-                        DtxNativePreparedFinalV1 *outcome,const char **why)
+dtx_native_final_local_identity(const DtxNativePreparedBranchProofV1 *proof)
 {
-    void **slot=find_rendezvous_variable("partdist_native_prepared_finish_v1");
-    const DtxNativePreparedFinishProviderV1 *scope=slot?*slot:NULL;
-    const char *ignored;
+    return dtx_native_branch_local_identity(proof->manifest,proof->branch,proof->native.system_identifier,proof->native.database);
+}
+
+/* Both adoption and completion consume only immutable positive committed
+ * history. Failure/absence never selects a transaction outcome. Callers own
+ * original branch identity checks; consumers run outside the transport catch
+ * so conflicting/corrupt native evidence cannot be hidden by another peer. */
+typedef bool (*DtxPositiveHistoryConsumer)(Jsonb *,void *);
+static bool
+dtx_read_positive_history(int64 coordinator,int64 transaction,const unsigned char database[16],
+                           DtxPositiveHistoryConsumer consume,void *arg,const char **why)
+{
     RniNodeLedgerEntry *nodes;
     RaftGroupCtx local;
     uint32 count,n;
     int peer;
     char coord[32],xid[32];
     const char *parameters[2]={coord,xid};
-    if(!why) why=&ignored;
-    *why="original native GXACT finish scope is unavailable";
-    if(!proof || !outcome || proof->api_version!=1 || proof->struct_bytes!=sizeof(*proof) ||
-       proof->native.api_version!=1 || proof->native.struct_bytes!=sizeof(proof->native) ||
-       !proof->manifest || !proof->frame || !proof->frame_bytes || proof->frame_bytes>DTX_DRIVER_WIRE_MAX ||
-       proof->branch_index>=proof->manifest->branch_count || proof->branch!=&proof->manifest->branches[proof->branch_index] ||
-       !scope || scope->api_version!=1 || scope->struct_bytes!=sizeof(*scope) || !scope->installed || !scope->held ||
-       !scope->installed() || !scope->held(proof->native.gid,proof->native.full_xid)) return false;
-    *why="original native node or managed database identity is unavailable or changed";
-    if(!superuser() || !enableFsync || ConfigReloadPending || !dtx_native_final_local_identity(proof)) return false;
     parse_peers();restore_groups_if_needed();
-    *why="no admitted coordinator replica supplied the original committed final record";
-    if(raft_group_ctx((int64)proof->manifest->coord_group,&local) &&
+    *why="no admitted coordinator replica supplied the original committed transaction history";
+    if(raft_group_ctx((int64)(uint64)coordinator,&local) &&
        raft_hardstate_healthy(&local) && raft_log_is_restored(&local) && raft_admission_healthy(&local))
     {
         bytea *frame=NULL;
         bool legacy;
-        Jsonb *inspection=dtx_driver_inspect(&local,(int64)proof->manifest->gxid,&frame,&legacy);
-        if(dtx_native_final_match(inspection,proof,committed,outcome,why)) goto verified;
+        Jsonb *inspection=dtx_driver_inspect(&local,(int64)(uint64)transaction,&frame,&legacy);
+        if(consume(inspection,arg)) return true;
     }
     count=control_node_ledger?control_node_ledger->node_count:0;
     if(count>RNI_MAX_NODES) elog(ERROR,"native prepared final node inventory is invalid");
     nodes=palloc(sizeof(*nodes)*(count?count:1));
     if(count) memcpy(nodes,control_node_ledger->nodes,sizeof(*nodes)*count);
-    snprintf(coord,sizeof(coord),"%llu",(unsigned long long)proof->manifest->coord_group);
-    snprintf(xid,sizeof(xid),"%llu",(unsigned long long)proof->manifest->gxid);
+    snprintf(coord,sizeof(coord),"%llu",(unsigned long long)(uint64)coordinator);
+    snprintf(xid,sizeof(xid),"%llu",(unsigned long long)(uint64)transaction);
     for(n=0;n<count;n++)
     {
         PGconn *volatile connection=NULL;
@@ -33699,7 +33708,7 @@ dtx_native_final_verify(const DtxNativePreparedBranchProofV1 *proof,bool committ
         MemoryContext saved=CurrentMemoryContext;
         RniNodeLedgerEntry *node=&nodes[n];
         if(node->identity.node_id==(uint32)pg_raft_node_id || node->state!=RNI_ACTIVE || node->database_feature_state!=2 ||
-           memcmp(node->database_uuid,proof->manifest->database_uuid,16)) continue;
+           memcmp(node->database_uuid,database,16)) continue;
         for(peer=0;peer<n_peers;peer++) if(peers[peer].node_id==(int)node->identity.node_id) break;
         if(peer==n_peers) continue;
         PG_TRY();
@@ -33726,12 +33735,305 @@ dtx_native_final_verify(const DtxNativePreparedBranchProofV1 *proof,bool committ
         }
         PG_END_TRY();
         if(connection) PQfinish(connection);
-        if(inspection && dtx_native_final_match(inspection,proof,committed,outcome,why)) {pfree(nodes);goto verified;}
+        if(inspection && consume(inspection,arg)) {pfree(nodes);return true;}
     }
     pfree(nodes);
     return false;
-verified:
+}
+
+typedef struct DtxNativeFinalRead
+{
+    const DtxNativePreparedBranchProofV1 *proof;
+    bool committed;
+    DtxNativePreparedFinalV1 *outcome;
+    const char **why;
+} DtxNativeFinalRead;
+
+static bool
+dtx_native_final_consume(Jsonb *inspection,void *arg)
+{
+    DtxNativeFinalRead *read=arg;
+    return dtx_native_final_match(inspection,read->proof,read->committed,read->outcome,read->why);
+}
+
+static bool
+dtx_native_final_verify(const DtxNativePreparedBranchProofV1 *proof,bool committed,
+                        DtxNativePreparedFinalV1 *outcome,const char **why)
+{
+    void **slot=find_rendezvous_variable("partdist_native_prepared_finish_v1");
+    const DtxNativePreparedFinishProviderV1 *scope=slot?*slot:NULL;
+    const char *ignored;
+    DtxNativeFinalRead read={proof,committed,outcome,why};
+    if(!why) why=&ignored;
+    read.why=why;
+    *why="original native GXACT finish scope is unavailable";
+    if(!proof || !outcome || proof->api_version!=1 || proof->struct_bytes!=sizeof(*proof) ||
+       proof->native.api_version!=1 || proof->native.struct_bytes!=sizeof(proof->native) ||
+       !proof->manifest || !proof->frame || !proof->frame_bytes || proof->frame_bytes>DTX_DRIVER_WIRE_MAX ||
+       proof->branch_index>=proof->manifest->branch_count || proof->branch!=&proof->manifest->branches[proof->branch_index] ||
+       !scope || scope->api_version!=1 || scope->struct_bytes!=sizeof(*scope) || !scope->installed || !scope->held ||
+       !scope->installed() || !scope->held(proof->native.gid,proof->native.full_xid)) return false;
+    *why="original native node or managed database identity is unavailable or changed";
+    if(!superuser() || !enableFsync || ConfigReloadPending || !dtx_native_final_local_identity(proof)) return false;
+    if(!dtx_read_positive_history((int64)proof->manifest->coord_group,(int64)proof->manifest->gxid,
+                                  proof->manifest->database_uuid,dtx_native_final_consume,&read,why)) return false;
     *why="native source identity or finish scope changed during final verification";
     return enableFsync && !ConfigReloadPending && dtx_native_final_local_identity(proof) &&
            scope->held(proof->native.gid,proof->native.full_xid);
+}
+
+/* Adoption runs in the original executed branch, never a new transaction
+ * reconstructed from SQL registration rows. Only this backend-local scope
+ * can authorize the receiver, after native node and per-group storage proof. */
+typedef struct DtxNativeAdoption
+{
+    const char *gid;
+    int64 xid,coordinator;
+    Oid parts[DTX_DRIVER_MAX_SHARDS];
+    int64 groups[DTX_DRIVER_MAX_SHARDS];
+    int count;
+    const unsigned char *request;
+    DtxDriverWireInfo *manifest;
+    DtxDriverBranch *branch;
+    Oid ordered[DTX_DRIVER_MAX_SHARDS];
+    RaftGroupCtx contexts[DTX_DRIVER_MAX_SHARDS];
+    TransactionId native_xid;
+    TimestampTz reload;
+    const char *why;
+    bool active;
+} DtxNativeAdoption;
+static DtxNativeAdoption *native_adoption_scope;
+
+static bool
+dtx_adoption_group_ready(RaftGroupCtx *ctx,Oid oid)
+{
+    LOCKTAG transition=raft_transition_lock(ctx);
+    bool ready=false;
+    Oid actual;
+    int state;
+    if(!group_resolve_membership(ctx)) return false;
+    restore_hard_state_if_needed(ctx);
+    if(!restore_persistent_log_if_needed(ctx)) return false;
+    raft_transition_acquire(&transition);
+    PG_TRY();
+    {
+        SpinLockAcquire(&ctx->cons->mutex);state=ctx->cons->state;SpinLockRelease(&ctx->cons->mutex);
+        SpinLockAcquire(&ctx->log->mutex);actual=ctx->g->admitted_local_oid;SpinLockRelease(&ctx->log->mutex);
+        ready=state==RAFT_LEADER && actual==oid && raft_hardstate_healthy(ctx) &&
+              raft_admission_healthy(ctx) && data_group_storage_identity_ready(ctx);
+    }
+    PG_FINALLY();{raft_transition_release(&transition);}PG_END_TRY();
+    return ready;
+}
+
+static bool
+dtx_native_adopt_scope(const char *gid,int64 gxid,const unsigned char *digest,const Oid *parts,int count)
+{
+    DtxNativeAdoption *scope=native_adoption_scope;
+    int i;
+    if(!scope || !scope->active || !gid || !digest || count!=scope->count || strcmp(gid,scope->gid) ||
+       gxid!=scope->xid || memcmp(digest,scope->manifest->digest,32) ||
+       (count && (!parts || memcmp(parts,scope->ordered,count*sizeof(Oid)))) ||
+       !enableFsync || ConfigReloadPending || PgReloadTime!=scope->reload ||
+       GetTopTransactionIdIfAny()!=scope->native_xid ||
+       !dtx_native_branch_local_identity(scope->manifest,scope->branch,GetSystemIdentifier(),MyDatabaseId)) return false;
+    for(i=0;i<count;i++) if(!dtx_adoption_group_ready(&scope->contexts[i],scope->parts[i])) return false;
+    return true;
+}
+
+static int
+dtx_adoption_oid_compare(const void *left,const void *right)
+{
+    Oid a=*(const Oid *)left,b=*(const Oid *)right;
+    return a<b?-1:a>b?1:0;
+}
+
+static bool
+dtx_native_adopt_consume(Jsonb *inspection,void *arg)
+{
+    DtxNativeAdoption *scope=arg;
+    const DtxDriverCodecV1 *codec=dtx_driver_codec();
+    Jsonb *state=dtx_driver_json_object(inspection,"driver_state"),*votes;
+    JsonbValue *choice,*terminal;
+    char *hex,slot[16];
+    size_t bytes;
+    unsigned char *frame;
+    void **receiver_slot;
+    const DtxSealReceiverV1 *receiver;
+    volatile bool adopted=false;
+    int i,matched=-1;
+    if(!state) return false;
+    hex=dtx_driver_json_scalar(state,"manifest_frame");
+    if(!hex || !(bytes=strlen(hex)) || (bytes&1) || bytes>DTX_DRIVER_WIRE_MAX*2 ||
+       strspn(hex,"0123456789abcdef")!=bytes)
+        ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("native adoption has no complete original manifest frame")));
+    frame=palloc(bytes/2);
+    if(hex_decode(hex,bytes,(char *)frame)!=bytes/2) elog(ERROR,"native adoption manifest is truncated");
+    scope->manifest=palloc0(sizeof(*scope->manifest));codec->validate(frame,bytes/2,scope->manifest);
+    if(scope->manifest->kind!=DTX_DRIVER_PREPARE_SET || scope->manifest->gxid!=(uint64)scope->xid ||
+       scope->manifest->coord_group!=(uint64)scope->coordinator ||
+       scope->manifest->coord_generation!=dtx_driver_proof_number(inspection,"generation") ||
+       memcmp(scope->manifest->request_uuid,scope->request,16))
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native adoption differs from the original sealed request identity")));
+    for(i=0;i<scope->manifest->branch_count;i++)
+    {
+        DtxDriverBranch *branch=&scope->manifest->branches[i];
+        if(branch->node==(uint32)pg_raft_node_id && branch->system_id==GetSystemIdentifier() &&
+           branch->database_oid==MyDatabaseId && !strcmp(branch->gid,scope->gid))
+        {if(matched>=0) elog(ERROR,"native adoption matches multiple original branches");matched=i;}
+    }
+    if(matched<0) elog(ERROR,"native adoption manifest has no original local branch");
+    scope->branch=&scope->manifest->branches[matched];
+    if(scope->count>0 && (pg_raft_node_id<1 || pg_raft_node_id>32767))
+        ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),errmsg("native data preparation requires physical writer node IDs in 1..32767"),
+                       errhint("Use an ID supported by the current physical-writer format; control/address registration does not upgrade that format.")));
+    if(scope->branch->shard_count!=scope->count ||
+       !dtx_native_branch_local_identity(scope->manifest,scope->branch,GetSystemIdentifier(),MyDatabaseId))
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native adoption node, database or complete executed shard set differs")));
+    votes=dtx_driver_json_object(state,"votes");choice=dtx_driver_json_field(state,"choice");terminal=dtx_driver_json_field(state,"terminal");
+    if(!votes || !choice || !terminal) elog(ERROR,"native adoption coordinator history is incomplete");
+    snprintf(slot,sizeof(slot),"%d",matched);
+    if(dtx_driver_json_field(votes,slot) || choice->type!=jbvNull || terminal->type!=jbvNull)
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native adoption must recover the existing receipt or outcome instead of preparing another transaction")));
+    for(i=0;i<scope->count;i++)
+    {
+        if(scope->groups[i]<=0 || scope->manifest->shards[scope->branch->shard_offset+i]!=(uint64)scope->groups[i] ||
+           (i && scope->groups[i]<=scope->groups[i-1]) || !OidIsValid(scope->parts[i]) ||
+           !raft_group_ctx(scope->groups[i],&scope->contexts[i]) || !dtx_adoption_group_ready(&scope->contexts[i],scope->parts[i]))
+            ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native adoption shard %lld has no exact admitted local writer and recoverable storage",(long long)scope->groups[i]),
+                           errhint("Recover the original group, local relation identity, baseline and writer authority; a SQL placement row cannot authorize preparation.")));
+        scope->ordered[i]=scope->parts[i];
+    }
+    qsort(scope->ordered,scope->count,sizeof(Oid),dtx_adoption_oid_compare);
+    for(i=1;i<scope->count;i++) if(scope->ordered[i]==scope->ordered[i-1]) elog(ERROR,"native adoption repeated a local shard identity");
+    receiver_slot=find_rendezvous_variable("partdist_dtx_seal_receiver_v1");receiver=receiver_slot?*receiver_slot:NULL;
+    if(!receiver || receiver->api_version!=1 || receiver->struct_bytes!=sizeof(*receiver) || !receiver->enter)
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native adoption receiver is unavailable")));
+    if(native_adoption_scope) elog(ERROR,"native adoption already owns another original scope");
+    native_adoption_scope=scope;scope->active=true;
+    PG_TRY();
+    {adopted=receiver->enter(scope->gid,scope->xid,scope->manifest->digest,scope->ordered,scope->count,frame,bytes/2,false);}
+    PG_FINALLY();{scope->active=false;native_adoption_scope=NULL;}PG_END_TRY();
+    pfree(frame);
+    return adopted;
+}
+
+static bool
+dtx_native_adopt(const char *gid,int64 gxid,int64 coordinator,const Oid *parts,const int64 *groups,int count,const unsigned char *request)
+{
+    void **slot=find_rendezvous_variable("partdist_native_prepared_finish_v1");
+    const DtxNativePreparedFinishProviderV1 *finish=slot?*slot:NULL;
+    ShardManagedDatabaseProofV1 database;
+    DtxNativeAdoption *scope=palloc0(sizeof(*scope));
+    uint64 parsed_xid,parsed_coord,connection;
+    char name[NAMEDATALEN];
+    int i,j;
+    if(!superuser() || !IsTransactionState() || IsSubTransaction() || !enableFsync || ConfigReloadPending ||
+       !gid || !request || count<0 || count>DTX_DRIVER_MAX_SHARDS || (count && (!parts || !groups)) ||
+       !dtx_driver_codec()->parse_gid(gid,&parsed_xid,&parsed_coord,&connection) || parsed_xid!=(uint64)gxid ||
+       parsed_coord!=(uint64)coordinator || gxid<=0 || coordinator<=0)
+        ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("native adoption requires the original top-level executed branch and durable settings")));
+    if(!finish || finish->api_version!=1 || finish->struct_bytes!=sizeof(*finish) || !finish->installed || !finish->installed())
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native adoption requires the installed original GXACT completion verifier")));
+    if(!refresh_control_genesis() || managed_database_proof(&database,NULL,name)!=1 || database.database_oid!=MyDatabaseId)
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native adoption requires its active original node and managed database identity")));
+    scope->gid=gid;scope->xid=gxid;scope->coordinator=coordinator;
+    /* Execution order is not canonical manifest order. Freeze the original
+     * local/global pairs together, then compare every pair by global ID.
+     * Sorting only one side could authorize the wrong physical relation. */
+    for(i=0;i<count;i++)
+    {
+        if(groups[i]<=0 || !OidIsValid(parts[i]))
+            ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("native adoption has an invalid original shard identity")));
+        j=i;
+        while(j>0 && scope->groups[j-1]>groups[i])
+        {
+            scope->groups[j]=scope->groups[j-1];scope->parts[j]=scope->parts[j-1];j--;
+        }
+        scope->groups[j]=groups[i];scope->parts[j]=parts[i];
+    }
+    for(i=1;i<count;i++) if(scope->groups[i]==scope->groups[i-1])
+        ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("native adoption repeated an original global shard identity")));
+    scope->count=count;scope->request=request;scope->native_xid=GetTopTransactionId();scope->reload=PgReloadTime;
+    scope->why="no native coordinator replica supplies the original committed manifest";
+    if(!dtx_read_positive_history(coordinator,gxid,database.database.data,dtx_native_adopt_consume,scope,&scope->why))
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("original branch could not adopt its committed participant manifest"),
+                       errdetail("%s",scope->why),errhint("Retain the original request UUID and GID; recover the native node, coordinator prefix and original admitted shards before retrying. Do not repeat business writes.")));
+    return true;
+}
+
+/* A native command is read on the current coordinator after a fresh quorum
+ * and settlement of any earlier captured suffix. SQL phase is legacy-only. */
+PG_FUNCTION_INFO_V1(pg_raft_dtx_branch_command);
+Datum
+pg_raft_dtx_branch_command(PG_FUNCTION_ARGS)
+{
+    int64 xid=PG_GETARG_INT64(0),oid=0,term;
+    text *input=PG_GETARG_TEXT_PP(1);
+    Size length=VARSIZE_ANY_EXHDR(input);
+    char gid[DTX_DRIVER_MAX_GID+1],uuid[37],*answer=NULL;
+    uint64 parsed_xid,coord,connection,caps;
+    RaftGroupCtx ctx;
+    bytea *frame=NULL;
+    bool legacy;
+    DtxDriverWireInfo *manifest=palloc0(sizeof(*manifest));
+    Jsonb *inspection,*state,*votes;
+    JsonbValue *choice,*terminal;
+    char slot[16];
+    int i,matched=-1;
+    if(!superuser()) ereport(ERROR,(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),errmsg("native branch command requires the internal administrator")));
+    if(IsTransactionBlock() || IsSubTransaction() || TransactionIdIsValid(GetTopTransactionIdIfAny()) || !enableFsync || ConfigReloadPending)
+        ereport(ERROR,(errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),errmsg("native branch command requires durable standalone autocommit")));
+    if(!length || length>DTX_DRIVER_MAX_GID || memchr(VARDATA_ANY(input),'\0',length))
+        ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("invalid original branch GID")));
+    memcpy(gid,VARDATA_ANY(input),length);gid[length]='\0';
+    if(xid<=0 || !dtx_driver_codec()->parse_gid(gid,&parsed_xid,&coord,&connection) || parsed_xid!=(uint64)xid)
+        ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("native branch command GID differs from its original transaction")));
+    if(!dtx_coord_ctx((int64)coord,&ctx,&oid)) PG_RETURN_NULL();
+    dtx_lock_transaction(xid);replicate_claim(&ctx);in_txn_replication=true;
+    PG_TRY();
+    {
+        SpinLockAcquire(&ctx.cons->mutex);term=ctx.cons->current_term;SpinLockRelease(&ctx.cons->mutex);
+        if(group_read_barrier(&ctx,term)<=0) elog(ERROR,"native branch command has no fresh coordinator majority");
+        dtx_decision_barrier(&ctx);
+        if(!data_local_cleanup_capabilities(&ctx,&caps)) elog(ERROR,"native branch command cannot establish its original log format");
+        if(caps&RDL_CAP_DTX_DRIVER)
+        {
+            inspection=dtx_driver_inspect(&ctx,xid,&frame,&legacy);
+            if(frame)
+            {
+                dtx_driver_codec()->validate((unsigned char *)VARDATA_ANY(frame),VARSIZE_ANY_EXHDR(frame),manifest);
+                for(i=0;i<manifest->branch_count;i++) if(!strcmp(manifest->branches[i].gid,gid))
+                {if(matched>=0)elog(ERROR,"native branch command GID is ambiguous");matched=i;}
+                if(matched<0) elog(ERROR,"native branch command is absent from the original complete manifest");
+                state=dtx_driver_json_object(inspection,"driver_state");votes=dtx_driver_json_object(state,"votes");
+                choice=dtx_driver_json_field(state,"choice");terminal=dtx_driver_json_field(state,"terminal");
+                if(!votes || !choice || !terminal || legacy) elog(ERROR,"native branch command history is incomplete");
+                rci_format_uuid(manifest->request_uuid,uuid);snprintf(slot,sizeof(slot),"%d",matched);
+                if(terminal->type!=jbvNull)
+                {
+                    Jsonb *outcome=dtx_driver_json_object(state,"terminal");
+                    answer=psprintf("NATIVE_%s:%s",dtx_driver_proof_number(outcome,"verdict")==DTX_VERDICT_ABORT?"ABORT":"RECOVER",uuid);
+                }
+                else if(choice->type!=jbvNull || dtx_driver_json_field(votes,slot)) answer=psprintf("NATIVE_RECOVER:%s",uuid);
+                else answer=psprintf("NATIVE_PREPARE:%s",uuid);
+            }
+        }
+        if(!frame)
+        {
+            bool owned,isnull;
+            Oid types[2]={INT8OID,TEXTOID};Datum values[2]={Int64GetDatum(xid),CStringGetTextDatum(gid)};
+            if(!raft_persist_spi_begin(&owned)) elog(ERROR,"branch command requires its original registration");
+            if(SPI_execute_with_args("SELECT t.phase FROM partdist.dtx_coord_tx t JOIN partdist.dtx_coord_branch b USING(dtxid) WHERE t.dtxid=$1 AND b.gid=$2",
+                2,types,values,NULL,true,1)==SPI_OK_SELECT && SPI_processed==1)
+            {
+                Datum phase=SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull);
+                if(!isnull) {MemoryContext before=MemoryContextSwitchTo(TopTransactionContext);answer=TextDatumGetCString(phase);MemoryContextSwitchTo(before);}
+            }
+            raft_persist_spi_end(owned);
+        }
+    }
+    PG_FINALLY();{in_txn_replication=false;replicate_release(&ctx);}PG_END_TRY();
+    if(!answer) PG_RETURN_NULL();
+    PG_RETURN_TEXT_P(cstring_to_text(answer));
 }

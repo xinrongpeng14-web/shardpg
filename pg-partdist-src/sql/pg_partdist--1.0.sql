@@ -6759,9 +6759,10 @@ BEGIN
 END $$;
 
 CREATE OR REPLACE FUNCTION partdist.dtx_branch_command(p_xid bigint,p_gid text)
-RETURNS text LANGUAGE sql VOLATILE SET search_path=pg_catalog,partdist AS $$
-    SELECT t.phase FROM partdist.dtx_coord_tx t JOIN partdist.dtx_coord_branch b USING(dtxid)
-    WHERE t.dtxid=p_xid AND b.gid=p_gid
+RETURNS text LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $$
+BEGIN
+    RETURN partdist.pg_raft_dtx_branch_command(p_xid,p_gid);
+END;
 $$;
 
 CREATE OR REPLACE FUNCTION partdist.dtx_vote(p_xid bigint,p_gid text,p_ok boolean)

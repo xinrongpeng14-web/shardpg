@@ -20,6 +20,7 @@
 #include "partwal_sync.h"
 #include "partition_wal_header.h"
 #include "tso.h"
+#include "shard_xid.h"
 
 #include <dlfcn.h>
 #include "access/xact.h"
@@ -52,6 +53,7 @@
 #include "utils/memutils.h"
 #include "utils/snapmgr.h"
 #include "utils/timestamp.h"
+#include "utils/uuid.h"
 #include "utils/wait_event.h"
 
 bool shardpg_first_shard_coordinator = true;
@@ -66,6 +68,7 @@ static bool metadata_native_commit = false;
 typedef struct DtxDriverSealScope
 {
     bool active;
+    bool sealed_protocol,preparing,prepared_prefix;
     int64 gxid;
     char gid[NAMEDATALEN];
     unsigned char digest[32];
@@ -73,29 +76,44 @@ typedef struct DtxDriverSealScope
     int nshards;
     unsigned char *manifest;
     Size manifest_bytes;
+    uint64 coord,start_ts,transport;
+    uint16 node_tag;
+    TransactionId *children;
+    int nchildren;
 } DtxDriverSealScope;
 static DtxDriverSealScope driver_seal;
-static void **driver_marker_proof_slot;
+static struct
+{
+    bool active;
+    Oid shard;
+    uint8 info,flags;
+    uint64 transport,plsn;
+    char *bytes;
+    uint32 length;
+} driver_prepare_record;
+static bool branch_native_protocol;
 
 
-bool
-DtxDriverSealEnter(const char *gid, int64 gxid, const unsigned char digest[32],
+static bool
+driver_seal_enter(const char *gid, int64 gxid, const unsigned char digest[32],
                    const Oid *shards, int nshards,
-                   const unsigned char *manifest, Size manifest_bytes)
+                   const unsigned char *manifest, Size manifest_bytes,bool require_driver)
 {
     typedef bool (*VerifyDriverSealFn)(const char *, int64, const unsigned char *,
                                        const Oid *, int);
     void **slot;
     unsigned nonzero = 0;
     uint64 connection, parsed_gxid, parsed_coord;
-    int i;
+    int i,matched=-1,nchildren;
+    TransactionId *children;
     DtxDriverWireInfo *decoded;
     MemoryContext previous;
 
     if (!gid || !gid[0] || strlen(gid) >= NAMEDATALEN || gxid <= 0 || !digest ||
         !manifest || !manifest_bytes || manifest_bytes > DTX_DRIVER_WIRE_MAX ||
         nshards < 0 || nshards > DTX_PENDING_MAX_PAIRS || (nshards && !shards) ||
-        !IsTransactionState() || IsSubTransaction() || gxid != TsoCurrentGxid())
+        !IsTransactionState() || IsSubTransaction() || gxid != TsoCurrentGxid() ||
+        !enableFsync || ConfigReloadPending || !DtxNativePreparedFinishInstalled() || TsoPeekStartTs()<=0)
         return false;
     if (!DtxDriverGidParse(gid, &parsed_gxid, &parsed_coord, &connection) ||
         parsed_gxid != (uint64)gxid)
@@ -107,21 +125,29 @@ DtxDriverSealEnter(const char *gid, int64 gxid, const unsigned char digest[32],
     decoded = palloc0(sizeof(*decoded));
     DtxDriverWireValidate(manifest, manifest_bytes, decoded);
     if (decoded->kind != DTX_DRIVER_PREPARE_SET || decoded->gxid != (uint64)gxid ||
-        strcmp(decoded->driver_gid, gid) || decoded->coord_group != parsed_coord ||
-        decoded->driver_node != PartDistLocalNodeId() ||
-        decoded->driver_system_id != GetSystemIdentifier() || decoded->driver_database_oid != MyDatabaseId ||
+        decoded->coord_group != parsed_coord ||
         memcmp(decoded->digest, digest, 32))
     {
         pfree(decoded);
         return false;
     }
+    for(i=0;i<decoded->branch_count;i++)
+        if(decoded->branches[i].node==PartDistLocalNodeId() && decoded->branches[i].system_id==GetSystemIdentifier() &&
+           decoded->branches[i].database_oid==MyDatabaseId && !strcmp(decoded->branches[i].gid,gid))
+        {
+            if(matched>=0) {pfree(decoded);return false;}
+            matched=i;
+        }
+    if(matched<0 || (require_driver && !decoded->branches[matched].is_driver) ||
+       decoded->branches[matched].shard_count!=nshards || (nshards && PartDistLocalNodeId()>32767))
+    {pfree(decoded);return false;}
     pfree(decoded);
+    /* Drain every original DATA record before activating the sealed guard.
+     * This keeps touched accounting for the later complete PREPARE quorum. */
+    if(!driver_seal.active) PartWALFlushPrepareData();
     slot = find_rendezvous_variable("partdist_verified_driver_seal_scope_v1");
     if (!slot || !*slot || !((VerifyDriverSealFn) *slot)(gid, gxid, digest, shards, nshards))
         return false;
-    /* Resolve the marker proof slot before any ParWAL LWLock is acquired. */
-    if (!driver_marker_proof_slot)
-        driver_marker_proof_slot = find_rendezvous_variable("partdist_verified_sealed_driver_marker_v1");
     if (driver_seal.active)
         return driver_seal.gxid == gxid && !strcmp(driver_seal.gid, gid) &&
                !memcmp(driver_seal.digest, digest, 32) && driver_seal.nshards == nshards &&
@@ -137,8 +163,106 @@ DtxDriverSealEnter(const char *gid, int64 gxid, const unsigned char digest[32],
     driver_seal.manifest = palloc(manifest_bytes);
     memcpy(driver_seal.manifest, manifest, manifest_bytes);
     driver_seal.manifest_bytes = manifest_bytes;
+    nchildren=xactGetCommittedChildren(&children);
+    if(nchildren<0 || (Size)nchildren>MaxAllocSize/sizeof(TransactionId)) elog(ERROR,"invalid sealed native child inventory");
+    driver_seal.nchildren=nchildren;
+    if(nchildren) {driver_seal.children=palloc(nchildren*sizeof(TransactionId));memcpy(driver_seal.children,children,nchildren*sizeof(TransactionId));}
+    driver_seal.coord=parsed_coord;driver_seal.start_ts=TsoPeekStartTs();
+    driver_seal.node_tag=(uint16)PartDistLocalNodeId();
+    driver_seal.transport=MakeGlobalXid(driver_seal.node_tag,GetTopTransactionId());
     MemoryContextSwitchTo(previous);
-    driver_seal.active = true;
+    driver_seal.active = driver_seal.sealed_protocol = true;
+    return true;
+}
+
+bool
+DtxDriverSealEnter(const char *gid,int64 gxid,const unsigned char digest[32],
+                   const Oid *shards,int nshards,const unsigned char *manifest,Size bytes)
+{
+    return driver_seal_enter(gid,gxid,digest,shards,nshards,manifest,bytes,true);
+}
+
+void
+DtxDriverPrepareRecordEnd(bool entered)
+{
+    if(!entered) return;
+    if(driver_prepare_record.bytes) pfree(driver_prepare_record.bytes);
+    memset(&driver_prepare_record,0,sizeof(driver_prepare_record));
+}
+
+void
+DtxDriverPrepareBegin(const char *gid,const Oid *parts,int count)
+{
+    int i,j;
+    if(!driver_seal.active) return;
+    if(!gid || strcmp(gid,driver_seal.gid) || driver_seal.preparing || count!=driver_seal.nshards ||
+       driver_seal.gxid!=TsoCurrentGxid() || driver_seal.coord!=(uint64)TsoCurrentCoordGsid())
+        elog(ERROR,"sealed native PREPARE lost its original branch or complete shard inventory");
+    for(i=0;i<count;i++)
+    {
+        for(j=0;j<driver_seal.nshards;j++) if(parts[i]==driver_seal.shards[j]) break;
+        if(j==driver_seal.nshards) elog(ERROR,"sealed native PREPARE added another shard");
+        for(j=0;j<i;j++)if(parts[i]==parts[j]) elog(ERROR,"sealed native PREPARE repeated a shard");
+    }
+    driver_seal.preparing=true;
+}
+
+void
+DtxDriverPrepareEnd(void)
+{
+    DtxDriverPrepareRecordEnd(driver_prepare_record.active);
+    driver_seal.preparing=false;
+}
+
+void
+DtxDriverPrepareSucceeded(void)
+{
+    if(driver_seal.active && driver_seal.preparing) driver_seal.prepared_prefix=true;
+}
+
+void
+DtxDriverAbort(void)
+{
+    /* Called only by native XACT_EVENT_ABORT, before its ordinary abort drain.
+     * Keep protocol identity until branch_callback suppresses the old vote. */
+    DtxDriverPrepareEnd();driver_seal.active=false;
+}
+
+bool
+DtxDriverPrepareRecordEnter(Oid shard,uint8 info,uint8 flags,uint64 transport,const char *bytes,uint32 len)
+{
+    int i;
+    if(!driver_seal.active) return false;
+    if(!driver_seal.preparing || driver_prepare_record.active || transport!=driver_seal.transport || !bytes ||
+       driver_seal.gxid!=TsoCurrentGxid() || !enableFsync || ConfigReloadPending)
+        elog(ERROR,"sealed native marker lacks its original PREPARE stage");
+    for(i=0;i<driver_seal.nshards;i++)if(driver_seal.shards[i]==shard)break;
+    if(i==driver_seal.nshards) elog(ERROR,"sealed native marker belongs to another shard");
+    if(flags==PARTWAL_FLAG_DTX && info==DTX_PREPARE)
+    {
+        DtxRecordPayload payload;
+        if(len!=DtxPayloadSize(0)) elog(ERROR,"sealed logical PREPARE has an invalid size");
+        memcpy(&payload,bytes,sizeof(payload));
+        if(payload.dtxid!=(uint64)driver_seal.gxid || payload.coord_gsid!=(int64)driver_seal.coord ||
+           payload.commit_ts || payload.verdict || payload.nparticipants)
+            elog(ERROR,"sealed logical PREPARE changed its original identity");
+    }
+    else if(flags==PARTWAL_FLAG_MARKER && info==XLOG_XACT_PREPARE)
+    {
+        const TxnMarkerPayload *marker=(const TxnMarkerPayload *)bytes;
+        uint32 allowed=PARTWAL_MARKER_STS_IS_TSO|PARTWAL_MARKER_HAS_SHARD_XID|PARTWAL_MARKER_HAS_ALLOC_WM;
+        if(len<sizeof(*marker) || marker->commit_ts || marker->start_ts!=driver_seal.start_ts ||
+           marker->nsubxacts!=(uint32)driver_seal.nchildren || (marker->flags&~allowed) ||
+           !(marker->flags&PARTWAL_MARKER_STS_IS_TSO) || len!=TxnMarkerPayloadSizeEx(marker->nsubxacts,marker->flags) ||
+           (marker->nsubxacts && memcmp(TxnMarkerSubxacts(marker),driver_seal.children,sizeof(TransactionId)*marker->nsubxacts)) ||
+           ((marker->flags&PARTWAL_MARKER_HAS_SHARD_XID) &&
+             *TxnMarkerShardXidPtr(marker)!=ShardXidMineForShard(shard)))
+            elog(ERROR,"sealed physical PREPARE changed its native transaction tree or shard identity");
+    }
+    else elog(ERROR,"only exact native PREPARE records may follow a participant seal");
+    driver_prepare_record.bytes=palloc(len);memcpy(driver_prepare_record.bytes,bytes,len);
+    driver_prepare_record.length=len;driver_prepare_record.shard=shard;driver_prepare_record.info=info;
+    driver_prepare_record.flags=flags;driver_prepare_record.transport=transport;driver_prepare_record.active=true;
     return true;
 }
 
@@ -150,7 +274,8 @@ DtxDriverSealAtPrepare(void)
 {
     if (!driver_seal.active)
         return;
-    if (!driver_seal.manifest || !driver_seal.manifest_bytes ||
+    if (!driver_seal.manifest || !driver_seal.manifest_bytes || !driver_seal.prepared_prefix ||
+        !enableFsync || ConfigReloadPending || !DtxNativePreparedFinishInstalled() ||
         driver_seal.gxid != TsoCurrentGxid() || !TransactionIdIsNormal(GetTopTransactionIdIfAny()))
         ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                         errmsg("VACU driver native PREPARE lost its original sealed context")));
@@ -163,20 +288,20 @@ DtxDriverCaptureAllowed(Oid shard, uint64 plsn, uint64 orig_lsn,
                         uint8 rmid, uint8 info, uint8 flags,
                         uint64 record_gxid, const char *bytes, uint32 len)
 {
-    typedef bool (*VerifyMarkerFn)(const char *, int64, const unsigned char *,
-                                   Oid, uint64, uint64, uint8, uint8, uint8,
-                                   uint64, const char *, uint32);
     if (!driver_seal.active)
         return true;
-    /* DATA and all unproved records are forbidden after sealing. The future
-     * proof provider must compare the complete exact PREPARE marker and may
-     * only inspect backend-local state: this callback runs under an LWLock. */
-    if ((flags != PARTWAL_FLAG_DTX && flags != PARTWAL_FLAG_MARKER) ||
-        !driver_marker_proof_slot || !*driver_marker_proof_slot)
+    /* PG16's current-XID lookup reads backend-private transaction arrays only.
+     * Other transactions can be drained by this backend's group flush. */
+    if(record_gxid && (GxidNodeId(record_gxid)!=driver_seal.node_tag ||
+       !TransactionIdIsCurrentTransactionId(GxidLocalXid(record_gxid)))) return true;
+    if(!driver_prepare_record.active || !driver_seal.preparing || !plsn || orig_lsn || rmid!=RM_XACT_ID ||
+       flags!=driver_prepare_record.flags || info!=driver_prepare_record.info ||
+       shard!=driver_prepare_record.shard || record_gxid!=driver_prepare_record.transport ||
+       len!=driver_prepare_record.length || !bytes || memcmp(bytes,driver_prepare_record.bytes,len) ||
+       (driver_prepare_record.plsn && driver_prepare_record.plsn!=plsn))
         return false;
-    return ((VerifyMarkerFn) *driver_marker_proof_slot)(driver_seal.gid,
-            driver_seal.gxid, driver_seal.digest, shard, plsn, orig_lsn,
-            rmid, info, flags, record_gxid, bytes, len);
+    driver_prepare_record.plsn=plsn;
+    return true;
 }
 
 void
@@ -655,6 +780,7 @@ DtxHandoffUtility(Node *stmt, ProcessUtilityContext context, QueryCompletion *qc
     char *command;
     bool prepare;
     bool abort;
+    pg_uuid_t *native_request=NULL;
     if (!IsA(stmt, CallStmt)) return false;
     call = (CallStmt *) stmt;
     if (!call->funcexpr ||
@@ -668,12 +794,31 @@ DtxHandoffUtility(Node *stmt, ProcessUtilityContext context, QueryCompletion *qc
     command = rpc_poll(coord_host, coord_port, sql, prepare_timeout_ms, "OPEN");
     prepare = strcmp(command, "PREPARE") == 0;
     abort = strcmp(command, "ABORT") == 0;
+    if(!strncmp(command,"NATIVE_",strlen("NATIVE_")))
+    {
+        branch_native_protocol=true;
+        prepare=!strncmp(command,"NATIVE_PREPARE:",strlen("NATIVE_PREPARE:"));
+        abort=!strncmp(command,"NATIVE_ABORT:",strlen("NATIVE_ABORT:"));
+        if(prepare)
+            native_request=DatumGetUUIDP(DirectFunctionCall1(uuid_in,CStringGetDatum(command+strlen("NATIVE_PREPARE:"))));
+        else if(!abort)
+            ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("original branch already requires native receipt or outcome recovery"),
+                           errhint("Retain its original GID and request; do not prepare another transaction or repeat business writes.")));
+    }
     pfree(command);
     pfree(sql);
     if (abort) elog(ERROR, "DTX coordinator aborted the transaction");
     if (!prepare) elog(ERROR, "DTX coordinator prepare command timed out or was invalid");
     handing_off = true;
     (void) GetTopTransactionId();
+    if(native_request)
+    {
+        void **slot=find_rendezvous_variable("partdist_dtx_seal_authority_v1");
+        const DtxSealAuthorityV1 *authority=slot?*slot:NULL;
+        if(!authority || authority->api_version!=1 || authority->struct_bytes!=sizeof(*authority) || !authority->adopt ||
+           !authority->adopt(branch_gid,branch_xid,coordinator,branch_partitions,branch_shards,branch_nshards,native_request->data))
+            ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("original branch could not adopt its native committed participant manifest")));
+    }
     PartDistDtxNotePrepareGid(branch_gid);
     if (!PrepareTransactionBlock(branch_gid))
         elog(ERROR, "DTX branch could not enter prepare");
@@ -685,6 +830,7 @@ static void
 branch_callback(XactEvent event, void *arg)
 {
     MemoryContext saved = CurrentMemoryContext;
+    bool sealed=branch_native_protocol || driver_seal.sealed_protocol;
     if (event == XACT_EVENT_PREPARE || event == XACT_EVENT_ABORT ||
         event == XACT_EVENT_COMMIT || event == XACT_EVENT_PARALLEL_ABORT ||
         event == XACT_EVENT_PARALLEL_COMMIT)
@@ -695,7 +841,7 @@ branch_callback(XactEvent event, void *arg)
         memset(&driver_seal, 0, sizeof(driver_seal));
     if (event != XACT_EVENT_PREPARE && event != XACT_EVENT_ABORT &&
         event != XACT_EVENT_COMMIT) return;
-    if (branch_gid[0] && coordinator &&
+    if (!sealed && branch_gid[0] && coordinator &&
         (event == XACT_EVENT_ABORT || (event == XACT_EVENT_PREPARE && handing_off)))
     {
         /* This callback cannot throw after EndPrepare. Lost votes cause timeout
@@ -716,6 +862,7 @@ branch_callback(XactEvent event, void *arg)
     branch_gid[0] = '\0';
     branch_xid = coordinator = 0;
     branch_nshards = 0;
+    branch_native_protocol=false;
     handing_off = inside_enlist = router_started = false;
 }
 
@@ -1312,7 +1459,9 @@ DtxCoordinatorInit(void)
     DelegateHook *local_prepare = (DelegateHook *) dlsym(RTLD_DEFAULT, "remote_transaction_local_prepare_hook");
     BackgroundWorker worker;
     void **metadata_rv = find_rendezvous_variable("partdist_metadata_native_commit_v1");
+    static const DtxSealReceiverV1 receiver={1,sizeof(DtxSealReceiverV1),driver_seal_enter};
     DtxNativePreparedInstallFinishHook();
+    *find_rendezvous_variable("partdist_dtx_seal_receiver_v1")=(void *)&receiver;
     *metadata_rv = (void *) metadata_native_commit_allowed;
     *find_rendezvous_variable("partdist_dtx_driver_capture_guard_v1") = (void *) DtxDriverCaptureAllowed;
     DefineCustomBoolVariable("shardpg.first_shard_coordinator",

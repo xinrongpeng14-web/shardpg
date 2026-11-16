@@ -35,6 +35,7 @@
 #include <unistd.h>
 
 #include "partwal_sync.h"
+#include "dtx_coordinator.h"
 #include "partition_wal.h"
 #include "partition_wal_header.h"
 #include "partition_wal_writer.h"
@@ -1403,6 +1404,7 @@ PartWALAppendMarkerForOriginShardXid(Oid partition_id, uint64 origin_gxid, uint8
                                     TransactionId shard_xid)
 {
     PartitionWALWriter *w;
+    bool sealed_record;
 
     /*
      * U-P5-1：2PC 的 PREPARE/COMMIT/ABORT 标记同样带上本分区的分片 xid。
@@ -1414,6 +1416,7 @@ PartWALAppendMarkerForOriginShardXid(Oid partition_id, uint64 origin_gxid, uint8
     if (!GlobalXidIsValid(origin_gxid))
         return;                 /* 无 xid 可标记：无账可记 */
 
+    sealed_record=DtxDriverPrepareRecordEnter(partition_id,op,PARTWAL_FLAG_MARKER,origin_gxid,payload,payload_len);
     PartWALPrepareCaptureContext(partition_id);
     if (PartWALCtl != NULL)
         LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
@@ -1436,6 +1439,7 @@ PartWALAppendMarkerForOriginShardXid(Oid partition_id, uint64 origin_gxid, uint8
     {
         if (PartWALCtl != NULL)
             LWLockRelease(PartWALCtl->lock);
+        DtxDriverPrepareRecordEnd(sealed_record);
     }
     PG_END_TRY();
 }

@@ -112,6 +112,22 @@ typedef struct DtxDriverCodecV1
     bool (*parse_gid)(const char *, uint64 *, uint64 *, uint64 *);
 } DtxDriverCodecV1;
 
+/* Private native manifest adoption. The authority reads committed original
+ * history itself; the receiver is called only in that exact backend scope.
+ * Local/global shard arrays come from the original executed branch, not SQL
+ * caller assertions. No interface accepts a client-supplied canonical frame. */
+typedef struct DtxSealReceiverV1
+{
+    uint32 api_version,struct_bytes;
+    bool (*enter)(const char *,int64,const unsigned char *,const Oid *,int,
+                  const unsigned char *,Size,bool);
+} DtxSealReceiverV1;
+typedef struct DtxSealAuthorityV1
+{
+    uint32 api_version,struct_bytes;
+    bool (*adopt)(const char *,int64,int64,const Oid *,const int64 *,int,const unsigned char *);
+} DtxSealAuthorityV1;
+
 /* Validation is strict and side-effect free. The decoder throws ERROR for
  * malformed input, including unknown versions, non-canonical ordering and
  * failed CRC. It never certifies identity or authority. */

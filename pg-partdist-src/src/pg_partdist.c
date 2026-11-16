@@ -203,6 +203,7 @@ PartWALXactCallback(XactEvent event, void *arg)
             break;
 
         case XACT_EVENT_ABORT:
+            DtxDriverAbort();
             PartWALAbort();
             PartDistDtxReset();
             drop_seen_in_xact = false;      /* T7.8：回滚了，表还在 */
