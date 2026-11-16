@@ -68,6 +68,7 @@
 #include "dtx_record.h"			/* DTX-2PC 记录载荷（DTX_2PC_DESIGN.md §5） */
 #include "shard_clog.h"			/* P7-N12：升主节点把 in-doubt 决议落进分片 clog */
 #include "shard_xid.h"
+#include "shard_twophase.h"
 #include "shard_visibility.h"			/* P7-N18：follower append 时提前接住发号水位 */
 #include "shard_fileset.h"	/* 批次 #10：PartDistRoutePromote */
 #include "shard_replay.h"		/* 批次 #7：角色交接改副本身份/armed */
@@ -3449,6 +3450,30 @@ pg_partdist_prepared_marker_identity(PG_FUNCTION_ARGS)
 }
 
 PG_FUNCTION_INFO_V1(pg_partdist_native_clog_verdict_sync);
+
+/* A preparation receipt reads the original logical slot and independent
+ * two-phase membership; it must not create or repair either. Actual DATA
+ * and both prepare markers are verified separately against native RDL. */
+PG_FUNCTION_INFO_V1(pg_partdist_native_clog_prepare_sync);
+Datum
+pg_partdist_native_clog_prepare_sync(PG_FUNCTION_ARGS)
+{
+    Oid oid=PG_GETARG_OID(0);
+    TransactionId sxid=ShardXidFromSql(PG_GETARG_INT64(1));
+    int64 gxid=PG_GETARG_INT64(2),sts=PG_GETARG_INT64(3);
+    ShardClogSlot slot;
+    TimestampTz reload=PgReloadTime;
+    bool valid;
+    if(!superuser())
+        ereport(ERROR,(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),errmsg("native prepare verification requires superuser")));
+    if(!enableFsync || ConfigReloadPending || gxid<=0 || sts<=0 ||
+       !OidIsValid(oid) || !ShardClogReadSlotRaw(oid,sxid,&slot)) PG_RETURN_BOOL(false);
+    valid=slot.global_xid==(uint64)gxid && slot.start_ts==(uint64)sts &&
+          slot.status==TXN_RUNNING && slot.commit_ts==0 && slot.parent_xid==0 &&
+          ShardTwoPhaseIsPrepared(oid,sxid) && ShardClogVerifyAndSyncSlot(oid,sxid,&slot);
+    PG_RETURN_BOOL(valid && enableFsync && !ConfigReloadPending && PgReloadTime==reload);
+}
+
 Datum
 pg_partdist_native_clog_verdict_sync(PG_FUNCTION_ARGS)
 {

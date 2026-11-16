@@ -25,19 +25,22 @@ import psycopg2
 parser = argparse.ArgumentParser()
 parser.add_argument('--run', required=True)
 parser.add_argument('--reuse-build')
+parser.add_argument('--kernel-build',default='driver-kernel-r2')
 args = parser.parse_args()
 assert re.fullmatch(r'driver-replay-r[0-9]+', args.run)
 assert args.reuse_build is None or re.fullmatch(r'driver-replay-r[0-9]+',args.reuse_build)
+assert re.fullmatch(r'driver-kernel-r[0-9]+',args.kernel_build)
 assert socket.gethostname() == '118ac2a4668c'
 assert Path('/work/scale-e2e-v8/DISPOSABLE-SCALE-FIXTURE').read_text() == 'SHARDPG DISPOSABLE SCALE TEST ONLY\n'
 assert ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) == 0
 base = Path('/work/scale-e2e-v8/normal-current-afa936b')
-prefix = base/'driver-kernel-r2/install'
+prefix = base/args.kernel_build/'install'
 citus = base/'driver-citus-r3'
 assert json.loads((citus/'status.json').read_text())['stage'] == 'complete'
 cm = json.loads((citus/'manifest.json').read_text())
 citus_lib = Path(cm['citus_library']).parent
-citus_headers = citus/'stage'/str(prefix/'include/postgresql/server').lstrip('/')
+citus_prefix=Path(cm['pg_config']).parent.parent
+citus_headers = citus/'stage'/str(citus_prefix/'include/postgresql/server').lstrip('/')
 root = base/args.run
 assert not root.exists()
 
@@ -250,10 +253,61 @@ try:
     assert sql('SELECT partdist.pg_raft_group_driver_format(11,1,0,0,1,\'11\',%s::uuid,%s::uuid,%s::uuid,5::oid)',
                (request[7],request[7],request[7]))==[(False,)]
     sql('SELECT partdist.pg_raft_dtx_driver_is_sealed(11,81)',reject='55000')
+    vote_sql='SELECT partdist.pg_raft_dtx_driver_vote(%s,%s,%s::uuid)'
+    assert sql(vote_sql,(11,81,request[7]))==[(None,)]
+    for bad in [(0,81,request[7]),(11,0,request[7]),(11,81,'00000000-0000-0000-0000-000000000000')]:
+        sql(vote_sql,bad,reject='22023')
+    sql('BEGIN');sql(vote_sql,(11,81,request[7]),reject='25001');sql('ROLLBACK')
+    sql('SELECT partdist.native_driver_shard_prepared(0,81,11,1)',reject='22023')
+    assert sql('SELECT partdist.native_clog_prepare_sync(16384::oid,3,81,1)')==[(False,)]
     sql('SELECT partdist.partwal_append_dtx_driver(16384::oid,decode(%s,\'hex\'))',(prepare.hex(),),reject='55000')
     sql('CREATE ROLE unprivileged_driver_test')
     sql('SET ROLE unprivileged_driver_test')
     sql(seal_sql,request,reject='42501');sql('RESET ROLE')
+    sql('SET ROLE unprivileged_driver_test');sql(vote_sql,(11,81,request[7]),reject='42501');sql('RESET ROLE')
+    if args.kernel_build!='driver-kernel-r2':
+        # Actual native PREPARE/scope cleanup when native node admission is
+        # absent. No group/identity/baseline or positive vote is fabricated.
+        from test_native_driver_seal import _frame
+        helper=root/'native-observer.so'
+        run(['cc','-Wall','-Werror=implicit-function-declaration','-fPIC','-shared',
+             '-I'+str(prefix/'include/postgresql/server'),'-I/source/pg-partdist-src/include',
+             '/source/pg-partdist-src/test/native_prepared_observer.c','-o',helper],'native-helper-build')
+        sql("CREATE FUNCTION public.record_driver_frame(bytea,integer,integer) RETURNS void LANGUAGE C STRICT AS '%s','test_native_driver_record'"%helper)
+        sql('CREATE TABLE public.driver_vote_original(id integer)')
+        sid=sql('SELECT system_identifier::text FROM pg_control_system()')[0][0]
+        database=sql('SELECT oid::integer FROM pg_database WHERE datname=current_database()')[0][0]
+        gid='shardpg_fc_81_11_1';original=_frame(int(sid),database);seal=hashlib.sha256(original).hexdigest()
+        sql("BEGIN; SELECT public.record_driver_frame(decode(%s,'hex'),1,2); INSERT INTO public.driver_vote_original VALUES(1); PREPARE TRANSACTION %s",(original.hex(),gid))
+        before=sql('SELECT partdist.native_prepared_driver_proof(%s)',(gid,))[0][0]
+        sql('BEGIN READ ONLY')
+        sql("SELECT partdist.native_prepared_driver_vote_source(%s,decode(%s,'hex'))",(gid,seal),reject='55000')
+        sql('ROLLBACK')
+        after=sql('SELECT partdist.native_prepared_driver_proof(%s)',(gid,))[0][0]
+        assert before['native']['digest']==after['native']['digest']
+        assert sql('SELECT partdist.native_prepared_scope_held(%s,%s)',(gid,before['native']['full_xid']))==[(False,)]
+        sql('ROLLBACK PREPARED %s',(gid,))
+        assert sql('SELECT count(*) FROM public.driver_vote_original')[0][0]==0
+        assert sql('SELECT count(*) FROM pg_prepared_xacts')[0][0]==0
+        result['checks'].append('actual native source scope refuses absent node admission, releases verifier and preserves the original PREPARE')
+        # Restart only this disposable PGDATA with the real utility hook.
+        # The deliberately undecided native fixture must remain prepared;
+        # changing the legacy coordination GUC cannot authorize completion.
+        sql("BEGIN; SELECT public.record_driver_frame(decode(%s,'hex'),1,2); INSERT INTO public.driver_vote_original VALUES(2); PREPARE TRANSACTION %s",(original.hex(),gid))
+        connection.close()
+        run([prefix/'bin/pg_ctl','-D',data,'-w','-t','30','-m','fast','stop'],'guard-stop-before-preload',user=True)
+        with (data/'postgresql.conf').open('a') as settings:
+            settings.write("\nshared_preload_libraries='citus,pg_partdist'\npg_partdist.dtx_2pc_enabled=off\n")
+        run([prefix/'bin/pg_ctl','-D',data,'-l',log,'-w','-t','30','start'],'guard-start-real-hook',user=True)
+        connection=psycopg2.connect(host='127.0.0.1',port=19422,user='postgres',dbname='postgres');connection.autocommit=True
+        assert sql('SHOW pg_partdist.dtx_2pc_enabled')==[('off',)]
+        for command in ['COMMIT PREPARED %s','ROLLBACK PREPARED %s']:
+            sql(command,(gid,),reject='55000')
+            assert 'native prepared branch lacks a verified durable terminal verdict' in result['queries'][-1]['error']
+        assert sql('SELECT count(*) FROM pg_prepared_xacts WHERE gid=%s',(gid,))==[(1,)]
+        assert sql('SELECT count(*) FROM public.driver_vote_original')==[(0,)]
+        result['preserved_undecided_native_fixture']=gid
+        result['checks'].append('real preloaded finish hook refuses both native completion directions even with legacy DTX coordination off; original prepared fixture retained')
     result['checks'] += ['actual C seal request and full original remote inventory validation',
                          'unmanaged nonleader never returns a successful seal',
                          'transaction block and unprivileged seal calls refused',
@@ -266,6 +320,7 @@ try:
     result.update(passed=True,final_state=final,aborted_state=aborted,protocol_status=status,
                   positive_native_replay_accepted=False,business_driver_accepted=False)
     result['positive_native_seal_accepted']=False
+    result['positive_native_driver_vote_accepted']=False
     connection.close()
 except BaseException:
     result['failure']=traceback.format_exc(); raise

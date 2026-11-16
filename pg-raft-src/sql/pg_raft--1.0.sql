@@ -1746,3 +1746,10 @@ AS '$libdir/pg_raft','pg_raft_dtx_driver_is_sealed';
 REVOKE ALL ON FUNCTION partdist.pg_raft_dtx_driver_seal(bigint,bigint,integer,text,bigint[],boolean,jsonb,uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION partdist.pg_raft_group_driver_format(bigint,bigint,bigint,bigint,integer,text,uuid,uuid,uuid,oid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION partdist.pg_raft_dtx_driver_is_sealed(bigint,bigint) FROM PUBLIC;
+
+-- The driver branch is one vote in the complete manifest, not the whole vote
+-- set. Native source evidence is obtained on its own held verifier connection.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_dtx_driver_vote(bigint,bigint,uuid)
+RETURNS jsonb LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE
+AS '$libdir/pg_raft','pg_raft_dtx_driver_vote';
+REVOKE ALL ON FUNCTION partdist.pg_raft_dtx_driver_vote(bigint,bigint,uuid) FROM PUBLIC;
