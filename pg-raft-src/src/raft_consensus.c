@@ -33161,20 +33161,21 @@ dtx_driver_source_still_held(PGconn *conn, const char *gid, const char *full_xid
     if(!held) ereport(ERROR,(errcode(ERRCODE_CONNECTION_FAILURE),errmsg("driver prepared scope was lost; vote outcome is unknown")));
 }
 
-/* Record the DRIVER branch's own vote, in addition to the remote branch
- * votes required by the complete manifest. This never chooses a decision.
+/* Record one exact participant's vote from the complete original manifest.
+ * This never chooses a decision or substitutes a majority of branches for
+ * all branches.
  * The caller supplies only original transaction identity, never a bool vote,
  * native XID, evidence hash or an encoded frame. */
 PG_FUNCTION_INFO_V1(pg_raft_dtx_driver_vote);
-Datum
-pg_raft_dtx_driver_vote(PG_FUNCTION_ARGS)
+static Datum
+dtx_prepared_vote_internal(FunctionCallInfo fcinfo,const char *requested_gid,int uuid_argument)
 {
     int64 coord=PG_GETARG_INT64(0),xid=PG_GETARG_INT64(1),local_oid=0,term,plsn;
-    pg_uuid_t *request=PG_GETARG_UUID_P(2);
+    pg_uuid_t *request=PG_GETARG_UUID_P(uuid_argument);
     RaftGroupCtx ctx;
     RaftMembershipMachine machine;
     DtxDriverWireInfo *manifest=palloc0(sizeof(*manifest)),*vote=palloc0(sizeof(*vote));
-    DtxDriverBranch *driver=NULL;
+    DtxDriverBranch *participant=NULL;
     const DtxDriverCodecV1 *codec;
     RniNodeLedgerEntry target;
     Jsonb *inspection=NULL,*state,*votes,*proof,*native;
@@ -33185,84 +33186,98 @@ pg_raft_dtx_driver_vote(PG_FUNCTION_ARGS)
     bool legacy,stable,found=false;
     uint64 capabilities;
     uint32 n;
-    int i,driver_slot=-1;
+    int i,participant_slot=-1;
     unsigned char uuid_or=0,*wire;
     size_t length;
     char seal[65],slot[16],*original_hex,*observed_hex,*digest,*full_xid,*gid;
-    const char *parameters[2],*why="driver reader format unavailable";
+    const char *parameters[2],*why="participant reader format unavailable";
 
-    if(!superuser()) ereport(ERROR,(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),errmsg("driver vote requires the internal administrator")));
+    if(!superuser()) ereport(ERROR,(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),errmsg("participant vote requires the internal administrator")));
     if(IsTransactionBlock() || IsSubTransaction() || TransactionIdIsValid(GetTopTransactionIdIfAny()) || !enableFsync || ConfigReloadPending)
-        ereport(ERROR,(errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),errmsg("driver vote requires durable standalone autocommit")));
+        ereport(ERROR,(errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),errmsg("participant vote requires durable standalone autocommit")));
     for(i=0;i<16;i++)uuid_or|=request->data[i];
-    if(coord<=0 || xid<=0 || !uuid_or) ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("driver vote requires its original coordinator, transaction and request UUID")));
+    if(coord<=0 || xid<=0 || !uuid_or) ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("participant vote requires its original coordinator, transaction and request UUID")));
     codec=dtx_driver_codec();
+    if(requested_gid)
+    {
+        uint64 parsed_xid,parsed_coord,connection;
+        if(!codec->parse_gid(requested_gid,&parsed_xid,&parsed_coord,&connection) ||
+           parsed_xid!=(uint64)xid || parsed_coord!=(uint64)coord)
+            ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("participant vote GID differs from its original transaction or coordinator")));
+    }
     if(!dtx_coord_ctx(coord,&ctx,&local_oid)) PG_RETURN_NULL();
     dtx_lock_transaction(xid);replicate_claim(&ctx);in_txn_replication=true;
     PG_TRY();
     {
         SpinLockAcquire(&ctx.cons->mutex);term=ctx.cons->current_term;SpinLockRelease(&ctx.cons->mutex);
-        if(group_read_barrier(&ctx,term)<=0) elog(ERROR,"driver vote cannot establish a fresh coordinator quorum");
+        if(group_read_barrier(&ctx,term)<=0) elog(ERROR,"participant vote cannot establish a fresh coordinator quorum");
         dtx_decision_barrier(&ctx);
         if(!data_local_cleanup_capabilities(&ctx,&capabilities) || !(capabilities&RDL_CAP_DTX_DRIVER))
-            elog(ERROR,"driver vote native format is not durably upgraded");
+            elog(ERROR,"participant vote native format is not durably upgraded");
         inspection=dtx_driver_inspect(&ctx,xid,&frame,&legacy);
-        if(legacy || !frame) elog(ERROR,"driver vote has no original committed sealed participant set");
+        if(legacy || !frame) elog(ERROR,"participant vote has no original committed sealed participant set");
         codec->validate((unsigned char *)VARDATA_ANY(frame),VARSIZE_ANY_EXHDR(frame),manifest);
-        if(memcmp(manifest->request_uuid,request->data,16)) elog(ERROR,"driver vote request differs from its original sealed UUID");
-        for(i=0;i<manifest->branch_count;i++)if(manifest->branches[i].is_driver){driver=&manifest->branches[i];driver_slot=i;break;}
-        if(!driver) elog(ERROR,"driver sealed manifest lost its original driver branch");
+        if(memcmp(manifest->request_uuid,request->data,16)) elog(ERROR,"participant vote request differs from its original sealed UUID");
+        for(i=0;i<manifest->branch_count;i++)
+            if(requested_gid ? !strcmp(manifest->branches[i].gid,requested_gid) : manifest->branches[i].is_driver)
+            {
+                if(participant) elog(ERROR,"participant GID matches multiple original sealed branches");
+                participant=&manifest->branches[i];participant_slot=i;
+            }
+        if(!participant) elog(ERROR,"participant sealed manifest lost its original participant branch");
         state=dtx_driver_json_object(inspection,"driver_state");votes=dtx_driver_json_object(state,"votes");
-        snprintf(slot,sizeof(slot),"%d",driver_slot);
-        if(!state || !votes) elog(ERROR,"driver committed history has no complete original preparation state");
+        snprintf(slot,sizeof(slot),"%d",participant_slot);
+        if(!state || !votes) elog(ERROR,"participant committed history has no complete original preparation state");
         if(!dtx_driver_json_field(votes,slot))
         {
             value=dtx_driver_json_field(state,"choice");
-            if(!value || value->type!=jbvNull) elog(ERROR,"new driver vote cannot follow a chosen outcome");
+            if(!value || value->type!=jbvNull) elog(ERROR,"new participant vote cannot follow a chosen outcome");
             value=dtx_driver_json_field(state,"terminal");
-            if(!value || value->type!=jbvNull) elog(ERROR,"new driver vote cannot follow a terminal decision");
-            if(!refresh_control_genesis() || !control_node_ledger) elog(ERROR,"driver source native identity ledger is unavailable");
-            for(n=0;n<control_node_ledger->node_count;n++)if(control_node_ledger->nodes[n].identity.node_id==driver->node)
+            if(!value || value->type!=jbvNull) elog(ERROR,"new participant vote cannot follow a terminal decision");
+            if(!refresh_control_genesis() || !control_node_ledger) elog(ERROR,"participant source native identity ledger is unavailable");
+            for(n=0;n<control_node_ledger->node_count;n++)if(control_node_ledger->nodes[n].identity.node_id==participant->node)
             {target=control_node_ledger->nodes[n];found=true;break;}
             if(!found || target.state!=RNI_ACTIVE || target.database_feature_state!=2 ||
-               target.identity.system_identifier!=driver->system_id || memcmp(target.identity.incarnation,driver->incarnation,16) ||
-               target.database_oid!=driver->database_oid || memcmp(target.database_uuid,manifest->database_uuid,16))
-                elog(ERROR,"driver source native incarnation or managed database no longer matches its original sealed branch");
+               target.identity.system_identifier!=participant->system_id || memcmp(target.identity.incarnation,participant->incarnation,16) ||
+               target.database_oid!=participant->database_oid || memcmp(target.database_uuid,manifest->database_uuid,16))
+                elog(ERROR,"participant source native incarnation or managed database no longer matches its original sealed branch");
             source=dtx_driver_source_connection(&target);
             result=dtx_driver_scope_query(source,"BEGIN READ ONLY",0,NULL,PQTRANS_INTRANS,PGRES_COMMAND_OK,"begin_verifier");PQclear(result);
-            hex_encode((char *)manifest->digest,32,seal);seal[64]='\0';parameters[0]=driver->gid;parameters[1]=seal;
-            result=dtx_driver_scope_query(source,"SELECT partdist.native_prepared_driver_vote_source($1,decode($2,'hex'))",
+            hex_encode((char *)manifest->digest,32,seal);seal[64]='\0';parameters[0]=participant->gid;parameters[1]=seal;
+            result=dtx_driver_scope_query(source,"SELECT partdist.native_prepared_branch_vote_source($1,decode($2,'hex'))",
                 2,parameters,PQTRANS_INTRANS,PGRES_TUPLES_OK,"original_prepared_image_and_shard_prefixes");
             proof=dtx_driver_scope_json_result(result);
             native=dtx_driver_json_object(proof,"native");
+            observed_hex=dtx_driver_json_scalar(proof,"branch_index");
+            if(!observed_hex || strcmp(observed_hex,slot)) elog(ERROR,"native prepared image selected a different original branch");
             value=dtx_driver_json_field(proof,"scope_held");
             if(!value || value->type!=jbvBool || !value->val.boolean || !native ||
                dtx_driver_proof_number(proof,"scope_backend_pid")!=(uint64)PQbackendPID(source) ||
-               dtx_driver_proof_number(native,"system_identifier")!=driver->system_id ||
-               dtx_driver_proof_number(native,"database_oid")!=driver->database_oid)
-                elog(ERROR,"driver evidence does not belong to the exact held source connection");
+               dtx_driver_proof_number(native,"system_identifier")!=participant->system_id ||
+               dtx_driver_proof_number(native,"database_oid")!=participant->database_oid)
+                elog(ERROR,"participant evidence does not belong to the exact held source connection");
             gid=dtx_driver_json_scalar(native,"gid");full_xid=dtx_driver_json_scalar(native,"full_xid");
-            if(!gid || strcmp(gid,driver->gid) || !full_xid) elog(ERROR,"driver original native GID is inconsistent");
+            if(!gid || strcmp(gid,participant->gid) || !full_xid) elog(ERROR,"participant original native GID is inconsistent");
             original_hex=palloc(VARSIZE_ANY_EXHDR(frame)*2+1);
             hex_encode(VARDATA_ANY(frame),VARSIZE_ANY_EXHDR(frame),original_hex);original_hex[VARSIZE_ANY_EXHDR(frame)*2]='\0';
             observed_hex=dtx_driver_json_scalar(proof,"manifest_frame");
-            if(!observed_hex || strcmp(original_hex,observed_hex)) elog(ERROR,"driver native image does not contain its exact original committed manifest");
+            if(!observed_hex || strcmp(original_hex,observed_hex)) elog(ERROR,"participant native image does not contain its exact original committed manifest");
             digest=dtx_driver_json_scalar(native,"digest");
-            if(!digest || strlen(digest)!=64 || strspn(digest,"0123456789abcdef")!=64) elog(ERROR,"driver original native image digest is malformed");
-            *vote=*manifest;vote->kind=DTX_DRIVER_PREPARED_VOTE;vote->branch_count=1;vote->branches[0]=*driver;
-            vote->branches[0].shard_offset=0;vote->shard_count=driver->shard_count;
-            memcpy(vote->shards,manifest->shards+driver->shard_offset,sizeof(uint64)*driver->shard_count);
+            if(!digest || strlen(digest)!=64 || strspn(digest,"0123456789abcdef")!=64) elog(ERROR,"participant original native image digest is malformed");
+            *vote=*manifest;vote->kind=DTX_DRIVER_PREPARED_VOTE;vote->branch_count=1;vote->branches[0]=*participant;
+            vote->branches[0].shard_offset=0;vote->shard_count=participant->shard_count;
+            memcpy(vote->shards,manifest->shards+participant->shard_offset,sizeof(uint64)*participant->shard_count);
             vote->native_xid=dtx_driver_proof_number(native,"full_xid");memcpy(vote->seal,manifest->digest,32);
-            if(hex_decode(digest,64,(char *)vote->prepare_evidence)!=32) elog(ERROR,"driver native evidence digest is truncated");
+            if(hex_decode(digest,64,(char *)vote->prepare_evidence)!=32) elog(ERROR,"participant native evidence digest is truncated");
             wire=codec->encode(vote,&length);
             SpinLockAcquire(&ctx.log->mutex);
             stable=group_membership_machine_locked(&ctx,&machine) && !machine.has_pending && machine.committed.phase==RAFT_MEMBERSHIP_STABLE &&
                    machine.committed.identity.group_generation==manifest->coord_generation;
             SpinLockRelease(&ctx.log->mutex);
-            if(!stable) elog(ERROR,"driver vote must await the original membership transition");
+            if(!stable) elog(ERROR,"participant vote must await the original membership transition");
             for(i=0;i<machine.committed.old_count;i++)
                 if(!data_peer_driver_format_matches(&ctx,&machine,machine.committed.old_voters[i],&why))
-                    ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("driver vote reader check failed: %s",why)));
+                    ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("participant vote reader check failed: %s",why)));
             /* Reader probes can replay newer control history. A retired or
              * rebound original source must not acquire a new vote from an
              * earlier address/identity snapshot. */
@@ -33278,7 +33293,7 @@ pg_raft_dtx_driver_vote(PG_FUNCTION_ARGS)
                 }
             if(!found || ((control_node_ledger->durable_capabilities&RDL_CAP_CONTROL_AUTH) &&
                 !peer_pair_credential_verified(source,&target.identity,PQuser(source))))
-                elog(ERROR,"driver source identity or credential changed before vote persistence");
+                elog(ERROR,"participant source identity or credential changed before vote persistence");
             dtx_driver_source_still_held(source,gid,full_xid);
             plsn=dtx_driver_append_exact(&ctx,(Oid)local_oid,term,&machine,wire,length,DTX_DRIVER_PREPARED_VOTE);
             replicate_group_upto(&ctx,plsn,(Oid)local_oid);
@@ -33286,7 +33301,7 @@ pg_raft_dtx_driver_vote(PG_FUNCTION_ARGS)
             state=dtx_driver_json_object(inspection,"driver_state");votes=dtx_driver_json_object(state,"votes");
             state=dtx_driver_json_object(votes,slot);observed_hex=dtx_driver_json_scalar(state,"frame");
             original_hex=palloc(length*2+1);hex_encode((char *)wire,length,original_hex);original_hex[length*2]='\0';
-            if(legacy || !observed_hex || strcmp(observed_hex,original_hex)) elog(ERROR,"driver vote is not recoverable from the original committed history");
+            if(legacy || !observed_hex || strcmp(observed_hex,original_hex)) elog(ERROR,"participant vote is not recoverable from the original committed history");
             dtx_driver_source_still_held(source,gid,full_xid);
         }
     }
@@ -33297,4 +33312,23 @@ pg_raft_dtx_driver_vote(PG_FUNCTION_ARGS)
     }
     PG_END_TRY();
     PG_RETURN_JSONB_P(inspection);
+}
+
+Datum
+pg_raft_dtx_driver_vote(PG_FUNCTION_ARGS)
+{
+    return dtx_prepared_vote_internal(fcinfo,NULL,2);
+}
+
+PG_FUNCTION_INFO_V1(pg_raft_dtx_branch_vote);
+Datum
+pg_raft_dtx_branch_vote(PG_FUNCTION_ARGS)
+{
+    text *input=PG_GETARG_TEXT_PP(2);
+    Size length=VARSIZE_ANY_EXHDR(input);
+    char gid[DTX_DRIVER_MAX_GID+1];
+    if(!length || length>DTX_DRIVER_MAX_GID || memchr(VARDATA_ANY(input),'\0',length))
+        ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("participant vote requires the original canonical GID")));
+    memcpy(gid,VARDATA_ANY(input),length);gid[length]='\0';
+    return dtx_prepared_vote_internal(fcinfo,gid,3);
 }

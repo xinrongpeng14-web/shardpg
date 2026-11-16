@@ -90,48 +90,67 @@ REVOKE ALL ON FUNCTION partdist.native_driver_shard_prepared(bigint,bigint,bigin
 -- transaction. Its native GXACT stays held while the coordinator writes the
 -- exact prepared vote. The original driver seal is produced by the native
 -- authorized AtPrepare path; this function cannot register a replacement.
-CREATE OR REPLACE FUNCTION partdist.native_prepared_driver_vote_source(p_gid text,p_seal bytea)
+CREATE OR REPLACE FUNCTION partdist.native_prepared_branch_vote_source(p_gid text,p_seal bytea)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $vote$
 DECLARE observed jsonb; manifest jsonb; node jsonb; binding jsonb; native jsonb;
- driver jsonb; branch jsonb; group_id bigint; receipt jsonb; receipts jsonb:='[]';
+ branch jsonb; group_id bigint; receipt jsonb; receipts jsonb:='[]';
  transport bigint; original_xid numeric;
 BEGIN
  IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname=current_user AND rolsuper) THEN
-  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='driver prepared source requires the internal administrator';
+  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='participant prepared source requires the internal administrator';
  END IF;
- observed:=partdist.native_prepared_driver_scope_proof(p_gid,p_seal);
+ IF p_gid IS NULL OR p_seal IS NULL OR octet_length(p_seal)<>32 THEN
+  RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='prepared branch source requires its original GID and 32-byte seal';
+ END IF;
+ observed:=partdist.native_prepared_branch_scope_proof(p_gid,p_seal);
  manifest:=observed->'manifest';native:=observed->'native';
+ branch:=manifest->'participants'->((observed->>'branch_index')::integer);
+ IF jsonb_typeof(branch) IS DISTINCT FROM 'object' THEN
+  RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='native prepared source has no unique original participant branch';
+ END IF;
  node:=partdist.pg_raft_node_identity_status();binding:=partdist.pg_raft_recovery_database_binding();
  IF node->>'state' IS DISTINCT FROM 'active' OR binding->>'database' IS NULL
-    OR node->>'node_id' IS DISTINCT FROM manifest->>'driver_node'
+    OR node->>'node_id' IS DISTINCT FROM branch->>'node'
     OR node->>'system_identifier' IS DISTINCT FROM native->>'system_identifier'
-    OR replace(node->>'incarnation','-','') IS DISTINCT FROM manifest->>'driver_incarnation'
+    OR replace(node->>'incarnation','-','') IS DISTINCT FROM branch->>'incarnation'
     OR replace(node->>'cluster_uuid','-','') IS DISTINCT FROM manifest->>'cluster_uuid'
     OR replace(binding->>'database','-','') IS DISTINCT FROM manifest->>'database_uuid'
     OR native->>'database_oid' IS DISTINCT FROM binding->>'database_oid'
     OR current_setting('fsync')<>'on' THEN
-  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='prepared driver source native node or database identity is unavailable or changed';
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='prepared participant source native node or database identity is unavailable or changed';
  END IF;
- SELECT value INTO STRICT driver FROM jsonb_array_elements(manifest->'participants') WHERE value->>'is_driver'='true';
- IF driver->>'gid' IS DISTINCT FROM p_gid OR driver->>'node' IS DISTINCT FROM node->>'node_id'
-    OR driver->>'database_oid' IS DISTINCT FROM native->>'database_oid' THEN
-  RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='native prepared source differs from its original driver branch';
+ IF branch->>'gid' IS DISTINCT FROM p_gid OR branch->>'node' IS DISTINCT FROM node->>'node_id'
+    OR branch->>'database_oid' IS DISTINCT FROM native->>'database_oid' THEN
+  RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='native prepared source differs from its original participant branch';
  END IF;
  original_xid:=(native->>'full_xid')::numeric;
- IF jsonb_array_length(driver->'shards')>0 THEN
+ IF jsonb_array_length(branch->'shards')>0 THEN
   IF (node->>'node_id')::bigint NOT BETWEEN 1 AND 32767 THEN
-   RAISE EXCEPTION USING ERRCODE='0A000',MESSAGE='driver data preparation uses a legacy physical-writer node range of 1..32767';
+   RAISE EXCEPTION USING ERRCODE='0A000',MESSAGE='participant data preparation uses a legacy physical-writer node range of 1..32767';
   END IF;
   transport:=((node->>'node_id')::bigint<<48) | mod(original_xid,4294967296)::bigint;
-  FOR group_id IN SELECT value::text::bigint FROM jsonb_array_elements(driver->'shards') LOOP
+  FOR group_id IN SELECT value::text::bigint FROM jsonb_array_elements(branch->'shards') LOOP
    receipt:=partdist.native_driver_shard_prepared(group_id,(manifest->>'gxid')::bigint,
      (manifest->>'coordinator_group')::bigint,transport);
    receipts:=receipts||jsonb_build_array(receipt);
   END LOOP;
  END IF;
  IF partdist.native_prepared_scope_held(p_gid,native->>'full_xid') IS DISTINCT FROM true THEN
-  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='prepared driver source lost its original native scope';
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='prepared participant source lost its original native scope';
  END IF;
  RETURN observed||jsonb_build_object('shard_receipts',receipts,'source_identity',node,'source_binding',binding);
+END $vote$;
+REVOKE ALL ON FUNCTION partdist.native_prepared_branch_vote_source(text,bytea) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.native_prepared_driver_vote_source(p_gid text,p_seal bytea)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $vote$
+DECLARE observed jsonb; branch jsonb;
+BEGIN
+ observed:=partdist.native_prepared_branch_vote_source(p_gid,p_seal);
+ branch:=observed->'manifest'->'participants'->((observed->>'branch_index')::integer);
+ IF branch->>'is_driver' IS DISTINCT FROM 'true' THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='driver-only prepared source cannot substitute another participant branch';
+ END IF;
+ RETURN observed;
 END $vote$;
 REVOKE ALL ON FUNCTION partdist.native_prepared_driver_vote_source(text,bytea) FROM PUBLIC;

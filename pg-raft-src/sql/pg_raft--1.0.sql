@@ -1753,3 +1753,8 @@ CREATE OR REPLACE FUNCTION partdist.pg_raft_dtx_driver_vote(bigint,bigint,uuid)
 RETURNS jsonb LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE
 AS '$libdir/pg_raft','pg_raft_dtx_driver_vote';
 REVOKE ALL ON FUNCTION partdist.pg_raft_dtx_driver_vote(bigint,bigint,uuid) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_dtx_branch_vote(bigint,bigint,text,uuid)
+RETURNS jsonb LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE
+AS '$libdir/pg_raft','pg_raft_dtx_branch_vote';
+REVOKE ALL ON FUNCTION partdist.pg_raft_dtx_branch_vote(bigint,bigint,text,uuid) FROM PUBLIC;

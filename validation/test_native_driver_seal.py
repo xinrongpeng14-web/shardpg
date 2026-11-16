@@ -27,17 +27,26 @@ def _u32(n): return struct.pack('>I',n)
 def _u64(n): return struct.pack('>Q',n)
 
 
-def _frame(sid, db, gid=b'shardpg_fc_81_11_1', gxid=81, coord=11):
+def _frame(sid, db, gid=b'shardpg_fc_81_11_1', gxid=81, coord=11,
+           remote_system=22,remote_gid=b'remote_branch',remote_database=None,duplicate_remote=False):
     def branch(node, system, name, shards, kind, flags):
         return (_u32(node)+_u64(system)+bytes([node+3])*16+_u32(db)+bytes([kind,flags])+
                 _u16(len(shards))+_u16(len(name))+name+b''.join(_u64(s) for s in shards))
     # The original local transaction owns ordinary PG changes. Its remote
     # coordinator shard/branch are manifest format fixtures, not real voters.
     b1=branch(1,sid,gid,[],4,3)
-    b2=branch(2,22,b'remote_branch',[11],1,0)
+    remote_database=db if remote_database is None else remote_database
+    # Per-node database OIDs may legitimately differ. Use a separate helper
+    # only for this local native-image fixture, never a Raft admission proof.
+    b2=(_u32(2)+_u64(remote_system)+bytes([5])*16+_u32(remote_database)+bytes([1,0])+
+        _u16(1)+_u16(len(remote_gid))+remote_gid+_u64(11))
+    b3=b''
+    if duplicate_remote:
+        b3=(_u32(3)+_u64(remote_system)+bytes([6])*16+_u32(remote_database)+bytes([1,0])+
+            _u16(1)+_u16(len(remote_gid))+remote_gid+_u64(12))
     wire=bytearray(b'DTS1'+bytes([1,7])+bytes(10)+bytes([1])*16+bytes([2])*16+
                    _u64(coord)+_u64(3)+_u64(gxid)+bytes([3])*16+_u32(1)+_u64(sid)+
-                   bytes([4])*16+_u32(db)+_u16(len(gid))+_u16(2)+gid+b1+b2)
+                   bytes([4])*16+_u32(db)+_u16(len(gid))+_u16(3 if duplicate_remote else 2)+gid+b1+b2+b3)
     wire[8:12]=_u32(len(wire)); wire[12:16]=_u32(_crc(wire))
     return bytes(wire)
 
@@ -148,11 +157,11 @@ def run(context):
         # A similarly shaped byte string in another rmgr subtype is not a seal.
         negatives=[('wrong-subtype',wire,1,3,'no original driver participant seal'),
                    ('duplicate',wire,2,2,'duplicate driver seals'),
-                   ('wrong-gid',_frame(sid,db,b'shardpg_fc_81_11_2'),1,2,'belongs to another transaction'),
-                   ('wrong-global-tx',_frame(sid,db,gxid=82),1,2,'belongs to another transaction'),
-                   ('wrong-coordinator',_frame(sid,db,coord=12),1,2,'belongs to another transaction'),
-                   ('wrong-system',_frame(sid+1,db),1,2,'belongs to another transaction'),
-                   ('wrong-database',_frame(sid,db+1),1,2,'belongs to another transaction'),
+                   ('wrong-gid',_frame(sid,db,b'shardpg_fc_81_11_2'),1,2,'branch role or identity'),
+                   ('wrong-global-tx',_frame(sid,db,gxid=82),1,2,'another global transaction or coordinator'),
+                   ('wrong-coordinator',_frame(sid,db,coord=12),1,2,'another global transaction or coordinator'),
+                   ('wrong-system',_frame(sid+1,db),1,2,'branch role or identity'),
+                   ('wrong-database',_frame(sid,db+1),1,2,'branch role or identity'),
                    ('damaged-manifest',wire[:-1]+bytes([wire[-1]^1]),1,2,'CRC')]
         output['refused']=[]
         for name,payload,repeats,info,message in negatives:

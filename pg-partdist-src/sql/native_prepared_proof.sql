@@ -27,3 +27,14 @@ AS '$libdir/pg_partdist','partdist_native_prepared_scope_held';
 REVOKE ALL ON FUNCTION partdist.native_prepared_scope_proof(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION partdist.native_prepared_driver_scope_proof(text,bytea) FROM PUBLIC;
 REVOKE ALL ON FUNCTION partdist.native_prepared_scope_held(text,text) FROM PUBLIC;
+
+-- Exact original participant branch, including non-driver native GIDs.
+-- The driver-only API retains its stricter driver-role contract.
+CREATE OR REPLACE FUNCTION partdist.native_prepared_branch_proof(text,bytea DEFAULT NULL)
+RETURNS jsonb LANGUAGE C VOLATILE PARALLEL UNSAFE
+AS '$libdir/pg_partdist','partdist_native_prepared_branch_proof';
+CREATE OR REPLACE FUNCTION partdist.native_prepared_branch_scope_proof(text,bytea)
+RETURNS jsonb LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE
+AS '$libdir/pg_partdist','partdist_native_prepared_branch_scope_proof';
+REVOKE ALL ON FUNCTION partdist.native_prepared_branch_proof(text,bytea) FROM PUBLIC;
+REVOKE ALL ON FUNCTION partdist.native_prepared_branch_scope_proof(text,bytea) FROM PUBLIC;

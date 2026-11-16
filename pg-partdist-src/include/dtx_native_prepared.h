@@ -65,6 +65,30 @@ typedef struct DtxNativePreparedScopeProviderV1
     bool (*held)(const char *, uint64);
 } DtxNativePreparedScopeProviderV1;
 
+/* A participant's own native GID can belong to a remote branch rather than
+ * the driver named in the manifest header. Select exactly one complete
+ * branch from the original image; all pointers remain observer-borrowed. */
+typedef struct DtxNativePreparedBranchProofV1
+{
+    uint32 api_version, struct_bytes;
+    DtxNativePreparedProofV1 native;
+    const DtxDriverWireInfo *manifest;
+    const DtxDriverBranch *branch;
+    uint16 branch_index;
+    const unsigned char *frame;
+    Size frame_bytes;
+} DtxNativePreparedBranchProofV1;
+typedef bool (*DtxNativePreparedBranchObserverV1)(const DtxNativePreparedBranchProofV1 *,void *);
+typedef struct DtxNativePreparedBranchProviderV1
+{
+    uint32 api_version, struct_bytes;
+    bool (*supported)(void);
+    bool (*hold_supported)(void);
+    bool (*with_proof)(const char *,const unsigned char *,DtxNativePreparedBranchObserverV1,void *);
+    bool (*hold)(const char *,const unsigned char *,DtxNativePreparedBranchObserverV1,void *);
+    bool (*held)(const char *,uint64);
+} DtxNativePreparedBranchProviderV1;
+
 extern void DtxNativePreparedInit(void);
 extern bool DtxNativePreparedSupported(void);
 extern bool DtxNativePreparedScopeSupported(void);
@@ -72,6 +96,10 @@ extern bool DtxNativePreparedScopeHeld(const char *, uint64);
 extern bool DtxHoldNativePreparedProof(const char *, DtxNativePreparedObserverV1, void *);
 extern bool DtxHoldNativePreparedDriverProof(const char *, const unsigned char *,
                                   DtxNativePreparedDriverObserverV1, void *);
+extern bool DtxWithNativePreparedBranchProof(const char *,const unsigned char *,
+                                   DtxNativePreparedBranchObserverV1,void *);
+extern bool DtxHoldNativePreparedBranchProof(const char *,const unsigned char *,
+                                   DtxNativePreparedBranchObserverV1,void *);
 extern bool DtxWithNativePreparedProof(const char *gid,
                                       DtxNativePreparedObserverV1 observer,
                                       void *arg);

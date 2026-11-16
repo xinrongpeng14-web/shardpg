@@ -258,6 +258,17 @@ try:
     for bad in [(0,81,request[7]),(11,0,request[7]),(11,81,'00000000-0000-0000-0000-000000000000')]:
         sql(vote_sql,bad,reject='22023')
     sql('BEGIN');sql(vote_sql,(11,81,request[7]),reject='25001');sql('ROLLBACK')
+    branch_vote_sql='SELECT partdist.pg_raft_dtx_branch_vote(%s,%s,%s,%s::uuid)'
+    branch_request=(11,81,'shardpg_fc_81_11_2',request[7])
+    # An absent coordinator is not a successful prepared vote. This exercises
+    # the real entry and canonical GID parser without forging a data group.
+    assert sql(branch_vote_sql,branch_request)==[(None,)]
+    for index,value in [(0,0),(1,0),(2,''),(2,'x'*64),(2,'shardpg_fc_82_11_2'),
+                        (2,'shardpg_fc_81_12_2'),(2,'shardpg_fc_081_11_2'),
+                        (3,'00000000-0000-0000-0000-000000000000')]:
+        altered=list(branch_request);altered[index]=value
+        sql(branch_vote_sql,altered,reject='22023')
+    sql('BEGIN');sql(branch_vote_sql,branch_request,reject='25001');sql('ROLLBACK')
     sql('SELECT partdist.native_driver_shard_prepared(0,81,11,1)',reject='22023')
     assert sql('SELECT partdist.native_clog_prepare_sync(16384::oid,3,81,1)')==[(False,)]
     sql('SELECT partdist.partwal_append_dtx_driver(16384::oid,decode(%s,\'hex\'))',(prepare.hex(),),reject='55000')
@@ -265,6 +276,7 @@ try:
     sql('SET ROLE unprivileged_driver_test')
     sql(seal_sql,request,reject='42501');sql('RESET ROLE')
     sql('SET ROLE unprivileged_driver_test');sql(vote_sql,(11,81,request[7]),reject='42501');sql('RESET ROLE')
+    sql('SET ROLE unprivileged_driver_test');sql(branch_vote_sql,branch_request,reject='42501');sql('RESET ROLE')
     if args.kernel_build!='driver-kernel-r2':
         # Actual native PREPARE/scope cleanup when native node admission is
         # absent. No group/identity/baseline or positive vote is fabricated.
@@ -290,6 +302,26 @@ try:
         assert sql('SELECT count(*) FROM public.driver_vote_original')[0][0]==0
         assert sql('SELECT count(*) FROM pg_prepared_xacts')[0][0]==0
         result['checks'].append('actual native source scope refuses absent node admission, releases verifier and preserves the original PREPARE')
+        # A peer's original native image must select its own manifest branch,
+        # never the header's driver identity. Missing node admission remains
+        # a refusal and cannot be supplied by this native-storage fixture.
+        peer_gid='shardpg_fc_81_11_2'
+        peer_frame=_frame(22,database,remote_system=int(sid),remote_gid=peer_gid.encode())
+        peer_seal=hashlib.sha256(peer_frame).hexdigest()
+        sql("BEGIN; SELECT public.record_driver_frame(decode(%s,'hex'),1,2); INSERT INTO public.driver_vote_original VALUES(3); PREPARE TRANSACTION %s",(peer_frame.hex(),peer_gid))
+        peer_before=sql('SELECT partdist.native_prepared_branch_proof(%s)',(peer_gid,))[0][0]
+        assert peer_before['branch_index']==1 and not peer_before['manifest']['participants'][1]['is_driver']
+        sql('SELECT partdist.native_prepared_driver_proof(%s)',(peer_gid,),reject='XX001')
+        sql('BEGIN READ ONLY')
+        sql("SELECT partdist.native_prepared_branch_vote_source(%s,decode(%s,'hex'))",(peer_gid,peer_seal),reject='55000')
+        sql('ROLLBACK')
+        assert sql('SELECT partdist.native_prepared_scope_held(%s,%s)',(peer_gid,peer_before['native']['full_xid']))==[(False,)]
+        peer_after=sql('SELECT partdist.native_prepared_branch_proof(%s)',(peer_gid,))[0][0]
+        assert peer_before['native']['digest']==peer_after['native']['digest']
+        sql('ROLLBACK PREPARED %s',(peer_gid,))
+        assert sql('SELECT count(*) FROM public.driver_vote_original')==[(0,)]
+        assert sql('SELECT count(*) FROM pg_prepared_xacts')==[(0,)]
+        result['checks'].append('non-driver native branch source preserves strict driver-only role, refuses absent identity and releases only its verifier')
         # Restart only this disposable PGDATA with the real utility hook.
         # The deliberately undecided native fixture must remain prepared;
         # changing the legacy coordination GUC cannot authorize completion.

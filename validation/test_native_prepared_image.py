@@ -23,6 +23,7 @@ parser.add_argument('--run', required=True)
 parser.add_argument('--reuse-build')
 parser.add_argument('--citus-build')
 parser.add_argument('--driver-seal', action='store_true')
+parser.add_argument('--branch-seal',action='store_true')
 parser.add_argument('--prepared-scope', action='store_true')
 parser.add_argument('--scope-only',action='store_true')
 parser.add_argument('--kernel-build',default='driver-kernel-r2')
@@ -299,6 +300,9 @@ try:
         prepared_scope_tests(globals())
         if args.scope_only:
             result.update(passed=True,scope='Production native prepared transaction-lifetime exclusion only; no Raft vote or business acceptance.',driver_prepare_ready=False)
+    if args.branch_seal:
+        from test_native_prepared_branch import run as prepared_branch_tests
+        prepared_branch_tests(globals())
 except BaseException:
     result['passed'] = False
     result['failure'] = traceback.format_exc()

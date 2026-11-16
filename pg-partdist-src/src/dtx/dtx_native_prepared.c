@@ -40,6 +40,7 @@ typedef struct NativeObserver
     void *arg;
     DtxNativePreparedDriverObserverV1 driver_observer;
     const unsigned char *expected_seal;
+    DtxNativePreparedBranchObserverV1 branch_observer;
 } NativeObserver;
 
 /* PG16's prepared image uses the public xl_xact_prepare header followed by
@@ -71,7 +72,7 @@ native_prepare_skip(const ShardpgPreparedImageV1 *image, Size at, int32 count, S
 static void
 native_driver_manifest(const ShardpgPreparedImageV1 *image,
                         const unsigned char **frame, Size *frame_bytes,
-                        DtxDriverWireInfo *manifest)
+                        DtxDriverWireInfo *manifest,bool driver_only,uint16 *branch_index)
 {
     xl_xact_prepare header;
     Size at;
@@ -116,10 +117,23 @@ native_driver_manifest(const ShardpgPreparedImageV1 *image,
             DtxDriverWireValidate(*frame, *frame_bytes, manifest);
             if (manifest->kind != DTX_DRIVER_PREPARE_SET ||
                 !DtxDriverGidParse(image->gid, &gxid, &coord, &connection) ||
-                gxid != manifest->gxid || coord != manifest->coord_group ||
-                manifest->driver_system_id != image->system_identifier ||
-                manifest->driver_database_oid != image->database || strcmp(manifest->driver_gid, image->gid))
-                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("native prepared driver seal belongs to another transaction or database")));
+                gxid != manifest->gxid || coord != manifest->coord_group)
+                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("native prepared seal belongs to another global transaction or coordinator")));
+            {
+                int i,matched=-1;
+                for(i=0;i<manifest->branch_count;i++)
+                {
+                    const DtxDriverBranch *branch=&manifest->branches[i];
+                    if(branch->system_id!=image->system_identifier || branch->database_oid!=image->database ||
+                       strcmp(branch->gid,image->gid)) continue;
+                    if(matched>=0)
+                        ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("native prepared image matches multiple original branches")));
+                    matched=i;
+                }
+                if(matched<0 || (driver_only && !manifest->branches[matched].is_driver))
+                    ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("native prepared seal does not match its original branch role or identity")));
+                *branch_index=(uint16)matched;
+            }
         }
         at += padded;
         CHECK_FOR_INTERRUPTS();
@@ -150,6 +164,8 @@ observe_native_image(const ShardpgPreparedImageV1 *image, void *opaque)
     size_t gid_len = strlen(context->gid);
     bool result = false;
     DtxNativePreparedDriverProofV1 driver = {0};
+    DtxNativePreparedBranchProofV1 branch = {0};
+    uint16 branch_index=0;
     DtxDriverWireInfo *manifest = NULL;
 
     if (!image || image->api_version != SHARDPG_PREPARED_IMAGE_API_VERSION ||
@@ -170,11 +186,12 @@ observe_native_image(const ShardpgPreparedImageV1 *image, void *opaque)
     proof.image_bytes = image->image_bytes;
     proof.from_file = image->from_file;
     memcpy(proof.gid, context->gid, gid_len + 1);
-    if (context->driver_observer)
+    if (context->driver_observer || context->branch_observer)
     {
 #if PG_VERSION_NUM >= 160000 && PG_VERSION_NUM < 170000
         manifest = palloc0(sizeof(*manifest));
-        native_driver_manifest(image, &driver.frame, &driver.frame_bytes, manifest);
+        native_driver_manifest(image, &driver.frame, &driver.frame_bytes, manifest,
+                               context->driver_observer!=NULL,&branch_index);
         if (context->expected_seal && memcmp(context->expected_seal, manifest->digest, 32))
             ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                             errmsg("native prepared driver seal differs from the original coordinator seal")));
@@ -204,7 +221,14 @@ observe_native_image(const ShardpgPreparedImageV1 *image, void *opaque)
             pg_cryptohash_update(hash, (const unsigned char *)image->image, image->image_bytes) < 0 ||
             pg_cryptohash_final(hash, proof.digest, sizeof(proof.digest)) < 0)
             elog(ERROR, "cannot hash native prepared image");
-        if (context->driver_observer)
+        if (context->branch_observer)
+        {
+            branch.api_version=1;branch.struct_bytes=sizeof(branch);branch.native=proof;
+            branch.manifest=manifest;branch.branch=&manifest->branches[branch_index];branch.branch_index=branch_index;
+            branch.frame=driver.frame;branch.frame_bytes=driver.frame_bytes;
+            result=context->branch_observer(&branch,context->arg);
+        }
+        else if (context->driver_observer)
         {
             driver.api_version = 1; driver.struct_bytes = sizeof(driver);
             driver.native = proof; driver.manifest = manifest;
@@ -370,6 +394,42 @@ DtxHoldNativePreparedDriverProof(const char *gid, const unsigned char *seal,
 #endif
 }
 
+static bool
+native_branch_proof(const char *gid,const unsigned char *seal,
+                    DtxNativePreparedBranchObserverV1 observer,void *arg,bool retain)
+{
+    if(retain) native_observer_require_retained_scope(gid,observer!=NULL);
+    else native_observer_require_scope(gid,observer!=NULL);
+    if(!native_driver_supported() || (retain && !seal))
+        ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),errmsg("native branch observation requires its supported original image and participant seal")));
+#ifdef SHARDPG_PREPARED_IMAGE_API_VERSION
+    {
+        NativeObserver context={.gid=gid,.arg=arg,.expected_seal=seal,.branch_observer=observer};
+        NativeImageFn observe=native_image;
+#ifdef SHARDPG_PREPARED_SCOPE_API_VERSION
+        if(retain) observe=native_hold_image;
+#endif
+        return observe(gid,SHARDPG_PREPARED_IMAGE_API_VERSION,sizeof(ShardpgPreparedImageV1),observe_native_image,&context);
+    }
+#else
+    return false;
+#endif
+}
+
+bool
+DtxWithNativePreparedBranchProof(const char *gid,const unsigned char *seal,
+                                 DtxNativePreparedBranchObserverV1 observer,void *arg)
+{
+    return native_branch_proof(gid,seal,observer,arg,false);
+}
+
+bool
+DtxHoldNativePreparedBranchProof(const char *gid,const unsigned char *seal,
+                                 DtxNativePreparedBranchObserverV1 observer,void *arg)
+{
+    return native_branch_proof(gid,seal,observer,arg,true);
+}
+
 void
 DtxNativePreparedInit(void)
 {
@@ -386,9 +446,14 @@ DtxNativePreparedInit(void)
         1,sizeof(DtxNativePreparedScopeProviderV1),DtxNativePreparedScopeSupported,
         DtxHoldNativePreparedProof,DtxHoldNativePreparedDriverProof,DtxNativePreparedScopeHeld
     };
+    static const DtxNativePreparedBranchProviderV1 branch = {
+        1,sizeof(DtxNativePreparedBranchProviderV1),native_driver_supported,DtxNativePreparedScopeSupported,
+        DtxWithNativePreparedBranchProof,DtxHoldNativePreparedBranchProof,DtxNativePreparedScopeHeld
+    };
     *slot = (void *)&provider;
     *find_rendezvous_variable("partdist_native_prepared_driver_v1") = (void *)&driver;
     *find_rendezvous_variable("partdist_native_prepared_scope_v1") = (void *)&scope;
+    *find_rendezvous_variable("partdist_native_prepared_branch_v1") = (void *)&branch;
 }
 
 static bool
@@ -576,4 +641,56 @@ partdist_native_prepared_scope_held(PG_FUNCTION_ARGS)
        *end || errno || full_xid<3)
         ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("native prepared scope requires its canonical full transaction ID")));
     PG_RETURN_BOOL(DtxNativePreparedScopeHeld(gid,(uint64)full_xid));
+}
+
+static bool
+copy_branch_json(const DtxNativePreparedBranchProofV1 *proof,void *arg)
+{
+    NativeScopedDriverOutput *output=arg;
+    DtxNativePreparedDriverProofV1 image={0};
+    char *index;
+    image.api_version=1;image.struct_bytes=sizeof(image);image.native=proof->native;
+    image.manifest=proof->manifest;image.frame=proof->frame;image.frame_bytes=proof->frame_bytes;
+    output->proof=proof->native;
+    (void)copy_driver_json(&image,&output->json);
+    index=psprintf("{\"branch_index\":%u,\"authorizes_vote\":false}",proof->branch_index);
+    output->json=DirectFunctionCall2(jsonb_concat,output->json,
+                                   DirectFunctionCall1(jsonb_in,CStringGetDatum(index)));
+    return true;
+}
+
+static Datum
+native_branch_sql_proof(FunctionCallInfo fcinfo,bool retain)
+{
+    char gid[DTX_NATIVE_PREPARED_GID_MAX+1];
+    bytea *seal=NULL;
+    NativeScopedDriverOutput output={0};
+    bool observed;
+    if(!superuser()) ereport(ERROR,(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),errmsg("native prepared branch proof requires superuser")));
+    if(PG_ARGISNULL(0)) ereport(ERROR,(errcode(ERRCODE_NULL_VALUE_NOT_ALLOWED),errmsg("native prepared branch GID cannot be null")));
+    native_scope_sql_gid(PG_GETARG_TEXT_PP(0),gid);
+    if(!PG_ARGISNULL(1))
+    {
+        seal=PG_GETARG_BYTEA_PP(1);
+        if(VARSIZE_ANY_EXHDR(seal)!=32) ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("native branch seal must contain exactly 32 bytes")));
+    }
+    if(retain && !seal) ereport(ERROR,(errcode(ERRCODE_NULL_VALUE_NOT_ALLOWED),errmsg("native branch scope requires its original participant seal")));
+    if(retain) observed=DtxHoldNativePreparedBranchProof(gid,(unsigned char *)VARDATA_ANY(seal),copy_branch_json,&output);
+    else observed=DtxWithNativePreparedBranchProof(gid,seal?(unsigned char *)VARDATA_ANY(seal):NULL,copy_branch_json,&output);
+    if(!observed) ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native prepared branch observation did not complete")));
+    return retain?native_scoped_proof_json(output.json,&output.proof):output.json;
+}
+
+PG_FUNCTION_INFO_V1(partdist_native_prepared_branch_proof);
+Datum
+partdist_native_prepared_branch_proof(PG_FUNCTION_ARGS)
+{
+    return native_branch_sql_proof(fcinfo,false);
+}
+
+PG_FUNCTION_INFO_V1(partdist_native_prepared_branch_scope_proof);
+Datum
+partdist_native_prepared_branch_scope_proof(PG_FUNCTION_ARGS)
+{
+    return native_branch_sql_proof(fcinfo,true);
 }
