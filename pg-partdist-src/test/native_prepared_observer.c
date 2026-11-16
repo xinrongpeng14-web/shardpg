@@ -4,12 +4,16 @@
 #include "dtx_native_prepared.h"
 #include "access/shard_stamp.h"
 #include "access/twophase_rmgr.h"
+#include "access/twophase.h"
 #include "access/xact.h"
 #include "fmgr.h"
 #include "miscadmin.h"
 #include "utils/builtins.h"
 #include "utils/wait_event.h"
 #include "utils/memutils.h"
+#include "lib/stringinfo.h"
+#include "utils/json.h"
+#include "utils/jsonb.h"
 
 PG_MODULE_MAGIC;
 
@@ -163,4 +167,107 @@ Datum
 test_native_prepared_scope_decline(PG_FUNCTION_ARGS)
 {
     PG_RETURN_BOOL(scope_provider()->hold(text_to_cstring(PG_GETARG_TEXT_PP(0)),decline_image,NULL));
+}
+
+/* Core finish-exclusion component tests only. Never accept a VACU GID or
+ * replace the production policy hook; no decision authority is fabricated. */
+#ifdef SHARDPG_PREPARED_FINISH_API_VERSION
+static int finish_mode,finish_milliseconds,finish_observations;
+static bool finish_committed,finish_held_after_observation;
+static DtxNativePreparedProofV1 finish_original;
+
+static bool
+finish_observe(const DtxNativePreparedProofV1 *proof,void *arg)
+{
+    (void)arg;
+    if(!ShardpgPreparedFinishScopeHeldV1(proof->gid,proof->full_xid))
+        elog(ERROR,"native finish component did not own its original GXACT");
+    finish_original=*proof;finish_observations++;
+    return true;
+}
+
+static bool
+finish_core_decline(const ShardpgPreparedImageV1 *image,void *arg)
+{
+    (void)image;(void)arg;return false;
+}
+
+static void
+finish_component_verify(const char *gid,bool committed)
+{
+    finish_observations=0;finish_held_after_observation=false;finish_committed=committed;
+    if(strncmp(gid,"native_finish_",14))
+        elog(ERROR,"native finish component accepts only its ordinary PG fixture GIDs");
+    if(!provider()->with_proof(gid,finish_observe,NULL))
+        elog(ERROR,"native finish component could not observe its original image");
+    finish_held_after_observation=ShardpgPreparedFinishScopeHeldV1(gid,finish_original.full_xid);
+    if(!finish_held_after_observation)
+        elog(ERROR,"borrowed native observation unlocked the original finish GXACT");
+    if(finish_mode==1)
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native finish component verifier refused completion")));
+    if(finish_mode==2)
+        (void)hold_image(&finish_original,&finish_milliseconds);
+    if(finish_mode==3)
+        (void)provider()->with_proof("native_finish_other",finish_observe,NULL);
+    if(finish_mode==4)
+        FinishPreparedTransaction(gid,!committed);
+    if(finish_mode==5)
+        (void)ShardpgHoldPreparedImageV1(gid,SHARDPG_PREPARED_IMAGE_API_VERSION,
+                                       sizeof(ShardpgPreparedImageV1),finish_core_decline,NULL);
+    if(finish_mode==6)
+        CommitTransactionCommand();
+    if(finish_mode==7)
+        (void)provider()->with_proof(gid,fail_image,NULL);
+    if(finish_mode==8)
+    {
+        if(provider()->with_proof(gid,decline_image,NULL) ||
+           !ShardpgPreparedFinishScopeHeldV1(gid,finish_original.full_xid))
+            elog(ERROR,"declined borrowed observer changed the original finish scope");
+        (void)provider()->with_proof(gid,finish_observe,NULL);
+    }
+    if(!ShardpgPreparedFinishScopeHeldV1(gid,finish_original.full_xid))
+        elog(ERROR,"native finish component lost its original GXACT");
+}
+#endif
+
+PG_FUNCTION_INFO_V1(test_native_finish_configure);
+Datum
+test_native_finish_configure(PG_FUNCTION_ARGS)
+{
+#ifdef SHARDPG_PREPARED_FINISH_API_VERSION
+    int mode=PG_GETARG_INT32(0),milliseconds=PG_GETARG_INT32(1);
+    if(!superuser() || IsSubTransaction() || mode<0 || mode>8 || milliseconds<0 || milliseconds>10000)
+        elog(ERROR,"invalid native finish component configuration");
+    if(shardpg_prepared_finish_hook && shardpg_prepared_finish_hook!=finish_component_verify)
+        elog(ERROR,"native finish component refuses to replace a production finish hook");
+    finish_mode=mode;finish_milliseconds=milliseconds;
+    shardpg_prepared_finish_hook=finish_component_verify;
+    PG_RETURN_BOOL(true);
+#else
+    ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),errmsg("native finish component requires kernel patch 0023")));
+    PG_RETURN_BOOL(false);
+#endif
+}
+
+PG_FUNCTION_INFO_V1(test_native_finish_last);
+Datum
+test_native_finish_last(PG_FUNCTION_ARGS)
+{
+#ifdef SHARDPG_PREPARED_FINISH_API_VERSION
+    StringInfoData json;
+    int i;
+    if(!superuser()) elog(ERROR,"native finish component inspection requires superuser");
+    initStringInfo(&json);
+    appendStringInfo(&json,"{\"gid\":");escape_json(&json,finish_original.gid);
+    appendStringInfo(&json,",\"full_xid\":\"%llu\",\"digest\":\"",(unsigned long long)finish_original.full_xid);
+    for(i=0;i<32;i++)appendStringInfo(&json,"%02x",finish_original.digest[i]);
+    appendStringInfo(&json,"\",\"from_file\":%s,\"observations\":%d,\"committed\":%s,\"held_after_observation\":%s,\"held_now\":%s,\"authorizes_vacu\":false}",
+                     finish_original.from_file?"true":"false",finish_observations,finish_committed?"true":"false",
+                     finish_held_after_observation?"true":"false",
+                     ShardpgPreparedFinishScopeHeldV1(finish_original.gid,finish_original.full_xid)?"true":"false");
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in,CStringGetDatum(json.data)));
+#else
+    ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),errmsg("native finish component requires kernel patch 0023")));
+    PG_RETURN_NULL();
+#endif
 }

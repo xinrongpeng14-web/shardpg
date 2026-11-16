@@ -5,11 +5,15 @@
 #include "access/twophase.h"
 #include "access/twophase_rmgr.h"
 #include "access/xact.h"
+#include "access/xlog.h"
 #include "common/cryptohash.h"
 #include "dtx_native_prepared.h"
+#include "dtx_coordinator.h"
+#include "dtx_participant.h"
 #include "fmgr.h"
 #include "lib/stringinfo.h"
 #include "miscadmin.h"
+#include "postmaster/interrupt.h"
 #include "utils/builtins.h"
 #include "utils/json.h"
 #include "utils/jsonb.h"
@@ -430,6 +434,86 @@ DtxHoldNativePreparedBranchProof(const char *gid,const unsigned char *seal,
     return native_branch_proof(gid,seal,observer,arg,true);
 }
 
+#ifdef SHARDPG_PREPARED_FINISH_API_VERSION
+typedef void (*NativeFinishHookFn)(const char *,bool);
+static NativeFinishHookFn *native_finish_slot;
+static NativeFinishHookFn previous_native_finish;
+static bool (*native_finish_held)(const char *,uint64);
+
+static bool
+native_finish_original(const DtxNativePreparedProofV1 *proof,void *arg)
+{
+    if(!DtxNativePreparedFinishScopeHeld(proof->gid,proof->full_xid))
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native prepared finish lost its original GXACT scope")));
+    memcpy(arg,proof,sizeof(*proof));
+    return true;
+}
+
+static void
+native_finish_verify(const char *gid,bool committed)
+{
+    DtxNativePreparedProofV1 proof={0};
+    int64 dtxid;
+    if(previous_native_finish) previous_native_finish(gid,committed);
+    if(strncmp(gid,"shardpg_fc_",11) || !DtxidFromGid(gid,&dtxid)) return;
+    if(!enableFsync || ConfigReloadPending)
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                       errmsg("native VACU prepared completion requires durable settings without a pending reload"),
+                       errhint("Retain the original prepared transaction; restore fsync, finish configuration reload and retry its same durable decision.")));
+    if(!DtxWithNativePreparedProof(gid,native_finish_original,&proof))
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native prepared finish cannot observe its original transaction")));
+    /* This now executes inside core's actual completion exclusion, rather
+     * than authorizing a later GID lookup from an earlier utility check. */
+    DtxFinishPrepared(gid,committed);
+    if(!DtxNativePreparedFinishScopeHeld(gid,proof.full_xid))
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native prepared finish verification changed its original transaction")));
+}
+#endif
+
+bool
+DtxNativePreparedFinishSupported(void)
+{
+#ifdef SHARDPG_PREPARED_FINISH_API_VERSION
+    const uint32 *version=dlsym(RTLD_DEFAULT,"shardpg_prepared_finish_api_version");
+    native_finish_slot=(NativeFinishHookFn *)dlsym(RTLD_DEFAULT,"shardpg_prepared_finish_hook");
+    native_finish_held=(bool (*)(const char *,uint64))dlsym(RTLD_DEFAULT,"ShardpgPreparedFinishScopeHeldV1");
+    return version && *version==SHARDPG_PREPARED_FINISH_API_VERSION && native_finish_slot &&
+           native_finish_held && DtxNativePreparedSupported();
+#else
+    return false;
+#endif
+}
+
+bool
+DtxNativePreparedFinishInstalled(void)
+{
+#ifdef SHARDPG_PREPARED_FINISH_API_VERSION
+    return DtxNativePreparedFinishSupported() && *native_finish_slot==native_finish_verify;
+#else
+    return false;
+#endif
+}
+
+bool
+DtxNativePreparedFinishScopeHeld(const char *gid,uint64 xid)
+{
+#ifdef SHARDPG_PREPARED_FINISH_API_VERSION
+    return gid && DtxNativePreparedFinishSupported() && native_finish_held(gid,xid);
+#else
+    return false;
+#endif
+}
+
+void
+DtxNativePreparedInstallFinishHook(void)
+{
+#ifdef SHARDPG_PREPARED_FINISH_API_VERSION
+    if(!DtxNativePreparedFinishSupported() || *native_finish_slot==native_finish_verify) return;
+    previous_native_finish=*native_finish_slot;
+    *native_finish_slot=native_finish_verify;
+#endif
+}
+
 void
 DtxNativePreparedInit(void)
 {
@@ -450,10 +534,15 @@ DtxNativePreparedInit(void)
         1,sizeof(DtxNativePreparedBranchProviderV1),native_driver_supported,DtxNativePreparedScopeSupported,
         DtxWithNativePreparedBranchProof,DtxHoldNativePreparedBranchProof,DtxNativePreparedScopeHeld
     };
+    static const DtxNativePreparedFinishProviderV1 finish = {
+        1,sizeof(DtxNativePreparedFinishProviderV1),DtxNativePreparedFinishSupported,
+        DtxNativePreparedFinishInstalled,DtxNativePreparedFinishScopeHeld
+    };
     *slot = (void *)&provider;
     *find_rendezvous_variable("partdist_native_prepared_driver_v1") = (void *)&driver;
     *find_rendezvous_variable("partdist_native_prepared_scope_v1") = (void *)&scope;
     *find_rendezvous_variable("partdist_native_prepared_branch_v1") = (void *)&branch;
+    *find_rendezvous_variable("partdist_native_prepared_finish_v1") = (void *)&finish;
 }
 
 static bool

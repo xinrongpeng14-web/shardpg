@@ -1,0 +1,162 @@
+--- a/src/include/access/twophase.h
++++ b/src/include/access/twophase.h
+@@ -97,6 +97,18 @@
+                                      void *arg);
+ extern bool ShardpgPreparedImageScopeHeldV1(const char *gid, uint64 full_xid);
+ 
++/* A finish verifier runs AFTER the original GXACT is locked and BEFORE any
++ * native COMMIT/ABORT record. WithPreparedImageV1 borrows that same GXACT and
++ * must not unlock it; retaining a separate scope/reentrant completion is
++ * forbidden. ERROR leaves the original prepared transaction unfinished.
++ * NULL preserves ordinary native behavior. The verifier supplies policy,
++ * not PostgreSQL: this hook is not itself a durable decision certificate. */
++#define SHARDPG_PREPARED_FINISH_API_VERSION 1
++typedef void (*shardpg_prepared_finish_hook_type)(const char *gid, bool isCommit);
++extern PGDLLIMPORT shardpg_prepared_finish_hook_type shardpg_prepared_finish_hook;
++extern PGDLLIMPORT const uint32 shardpg_prepared_finish_api_version;
++extern bool ShardpgPreparedFinishScopeHeldV1(const char *gid, uint64 full_xid);
++
+ extern void PrepareRedoAdd(char *buf, XLogRecPtr start_lsn,
+ 						   XLogRecPtr end_lsn, RepOriginId origin_id);
+ extern void PrepareRedoRemove(TransactionId xid, bool giveWarning);
+--- a/src/backend/access/transam/twophase.c
++++ b/src/backend/access/transam/twophase.c
+@@ -200,6 +200,10 @@
+ static GlobalTransaction MyLockedGxact = NULL;
+ static bool shardpg_prepared_image_active = false;
+ static bool shardpg_prepared_image_retained = false;
++static bool shardpg_prepared_finishing = false;
++static uint64 shardpg_prepared_finish_full_xid = 0;
++shardpg_prepared_finish_hook_type shardpg_prepared_finish_hook = NULL;
++const uint32 shardpg_prepared_finish_api_version = SHARDPG_PREPARED_FINISH_API_VERSION;
+ static bool shardpg_prepared_scope_callback_registered = false;
+ static uint64 shardpg_prepared_scope_full_xid = 0;
+ static char shardpg_prepared_scope_gid[GIDSIZE];
+@@ -328,6 +332,8 @@
+ void
+ AtAbort_Twophase(void)
+ {
++	shardpg_prepared_finishing = false;
++	shardpg_prepared_finish_full_xid = 0;
+ 	shardpg_prepared_image_active = false;
+ 	shardpg_prepared_image_retained = false;
+ 	shardpg_prepared_scope_full_xid = 0;
+@@ -586,6 +592,9 @@
+ 	if (shardpg_prepared_image_active)
+ 		ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+ 						errmsg("cannot finish a prepared transaction inside its image observer")));
++	if (shardpg_prepared_finishing)
++		ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
++						errmsg("cannot reenter native prepared completion inside its finish verifier")));
+ 
+ 	/* on first call, register the exit hook */
+ 	if (!twophaseExitRegistered)
+@@ -1505,6 +1514,10 @@
+ shardpg_prepared_scope_at_xact(XactEvent event, void *arg)
+ {
+ 	(void) arg;
++	if ((event == XACT_EVENT_PRE_COMMIT || event == XACT_EVENT_PRE_PREPARE) &&
++		shardpg_prepared_finishing)
++		ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
++						errmsg("cannot end a native prepared finish verification transaction")));
+ 	if (event == XACT_EVENT_PRE_PREPARE && shardpg_prepared_image_active)
+ 		ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+ 						errmsg("cannot prepare a native image verification transaction")));
+@@ -1535,6 +1548,7 @@
+ 	ShardpgPreparedImageV1 image = {0};
+ 	bool result = false;
+ 	volatile bool keep = false;
++	bool borrowed = shardpg_prepared_finishing && MyLockedGxact != NULL;
+ 	TransactionId xid;
+ 	XLogRecPtr start_lsn, end_lsn;
+ 	bool ondisk;
+@@ -1542,8 +1556,11 @@
+ 	if (api_version != SHARDPG_PREPARED_IMAGE_API_VERSION || struct_bytes != sizeof(image) ||
+ 		observer == NULL || gid == NULL || gid[0] == '\0' || strlen(gid) >= GIDSIZE)
+ 		ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("invalid native prepared image API request")));
+-	if (shardpg_prepared_image_active || MyLockedGxact != NULL)
++	if (shardpg_prepared_image_active || (MyLockedGxact != NULL && !borrowed))
+ 		ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("native prepared transaction scope is already in use")));
++	if (borrowed && (retain || strcmp(gid, MyLockedGxact->gid) != 0))
++		ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
++						errmsg("native finish observer must borrow only its exact original GID")));
+ 	if (retain)
+ 	{
+ 		if (!IsTransactionBlock() || IsSubTransaction())
+@@ -1555,7 +1572,7 @@
+ 			shardpg_prepared_scope_callback_registered = true;
+ 		}
+ 	}
+-	gxact = LockGXact(gid, GetUserId());
++	gxact = borrowed ? MyLockedGxact : LockGXact(gid, GetUserId());
+ 	shardpg_prepared_image_active = true;
+ 	PG_TRY();
+ 	{
+@@ -1619,6 +1636,7 @@
+ 		image.image = (char *)buf;
+ 		image.gid = stored_gid;
+ 		image.from_file = ondisk;
++		if (borrowed) shardpg_prepared_finish_full_xid = image.full_xid;
+ 		result = observer(&image, arg);
+ 		if (MyLockedGxact != gxact || !gxact->valid || gxact->locking_backend != MyBackendId)
+ 			ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("native prepared image observer changed its transaction scope")));
+@@ -1636,7 +1654,7 @@
+ 		if (!keep)
+ 		{
+ 			shardpg_prepared_image_active = false;
+-			if (MyLockedGxact == gxact)
++			if (!borrowed && MyLockedGxact == gxact)
+ 				PostPrepare_Twophase();
+ 		}
+ 	}
+@@ -1670,6 +1688,21 @@
+ 	LWLockAcquire(TwoPhaseStateLock, LW_SHARED);
+ 	held = MyLockedGxact->valid && MyLockedGxact->locking_backend == MyBackendId &&
+ 		TransactionIdEquals(MyLockedGxact->xid, (TransactionId) full_xid);
++	LWLockRelease(TwoPhaseStateLock);
++	return held;
++}
++
++bool
++ShardpgPreparedFinishScopeHeldV1(const char *gid, uint64 full_xid)
++{
++	bool held;
++	if (!shardpg_prepared_finishing || MyLockedGxact == NULL || gid == NULL ||
++		full_xid < FirstNormalTransactionId || full_xid != shardpg_prepared_finish_full_xid)
++		return false;
++	LWLockAcquire(TwoPhaseStateLock, LW_SHARED);
++	held = MyLockedGxact->valid && MyLockedGxact->locking_backend == MyBackendId &&
++		TransactionIdEquals(MyLockedGxact->xid, (TransactionId) full_xid) &&
++		strcmp(gid, MyLockedGxact->gid) == 0;
+ 	LWLockRelease(TwoPhaseStateLock);
+ 	return held;
+ }
+@@ -1702,6 +1735,28 @@
+ 	 * try to commit the same GID at once.
+ 	 */
+ 	gxact = LockGXact(gid, GetUserId());
++	if (shardpg_prepared_finish_hook != NULL)
++	{
++		if (!shardpg_prepared_scope_callback_registered)
++		{
++			RegisterXactCallback(shardpg_prepared_scope_at_xact, NULL);
++			shardpg_prepared_scope_callback_registered = true;
++		}
++		shardpg_prepared_finishing = true;
++		PG_TRY();
++		{
++			shardpg_prepared_finish_hook(gid, isCommit);
++			if (MyLockedGxact != gxact || !gxact->valid || gxact->locking_backend != MyBackendId)
++				ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
++								errmsg("native prepared finish verifier changed its original GXACT")));
++		}
++		PG_FINALLY();
++		{
++			shardpg_prepared_finishing = false;
++			shardpg_prepared_finish_full_xid = 0;
++		}
++		PG_END_TRY();
++	}
+ 	proc = &ProcGlobal->allProcs[gxact->pgprocno];
+ 	xid = gxact->xid;
+ 

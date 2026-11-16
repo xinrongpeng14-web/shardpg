@@ -250,3 +250,9 @@ nm -D /work/pg-install/bin/postgres | grep -E \
 PREPARE 增加后端内部授权钩子；缺少回调或回调拒绝时保留 Citus 原有限制。
 该补丁仅提供扩展点，目前没有经完整协议验证的授权提供者，也不代表驱动者
 本地 PREPARE、同一决议恢复或故障验收已经完成。
+
+`0023-native-prepared-finish-scope.patch` 接在 0022 之后，将可选收尾核验放在
+PostgreSQL 锁定原始 GXACT 后、写 COMMIT/ABORT PREPARED 前。核验中的原生
+映像读取借用同一 GXACT，不能提前解锁、保留第二个作用域或重入结束事务；
+核验报错保留原 prepared 事务。它提供原生身份与生命周期保证，不提供 Raft
+决议或自动完成新驱动者协议；相关业务验收仍须单独进行。

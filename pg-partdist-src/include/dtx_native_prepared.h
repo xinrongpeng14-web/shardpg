@@ -89,9 +89,24 @@ typedef struct DtxNativePreparedBranchProviderV1
     bool (*held)(const char *,uint64);
 } DtxNativePreparedBranchProviderV1;
 
+/* Native completion owns its original GXACT from before verification until
+ * PG writes COMMIT/ABORT PREPARED. A borrowed image observation may not drop
+ * that ownership or retain a second scope. No outcome is certified here. */
+typedef struct DtxNativePreparedFinishProviderV1
+{
+    uint32 api_version, struct_bytes;
+    bool (*supported)(void);
+    bool (*installed)(void);
+    bool (*held)(const char *,uint64);
+} DtxNativePreparedFinishProviderV1;
+
 extern void DtxNativePreparedInit(void);
 extern bool DtxNativePreparedSupported(void);
 extern bool DtxNativePreparedScopeSupported(void);
+extern bool DtxNativePreparedFinishSupported(void);
+extern bool DtxNativePreparedFinishInstalled(void);
+extern bool DtxNativePreparedFinishScopeHeld(const char *,uint64);
+extern void DtxNativePreparedInstallFinishHook(void);
 extern bool DtxNativePreparedScopeHeld(const char *, uint64);
 extern bool DtxHoldNativePreparedProof(const char *, DtxNativePreparedObserverV1, void *);
 extern bool DtxHoldNativePreparedDriverProof(const char *, const unsigned char *,

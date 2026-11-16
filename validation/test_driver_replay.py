@@ -133,7 +133,8 @@ try:
     # binary and redefine its GUCs. Only this new private prefix is changed.
     for library in citus_lib.glob('citus*.so'):
         shutil.copy2(library,prefix/'lib/postgresql'/library.name)
-    staged_share=citus/'stage'/str(prefix/'share/postgresql/extension').lstrip('/')
+    staged_share=citus/'stage'/str(citus_prefix/'share/postgresql/extension').lstrip('/')
+    assert (staged_share/'citus.control').exists(),staged_share
     for file in staged_share.glob('citus*'):
         if file.is_file(): shutil.copy2(file,prefix/'share/postgresql/extension'/file.name)
     citus_lib=prefix/'lib/postgresql'
@@ -350,6 +351,19 @@ try:
         run([prefix/'bin/pg_ctl','-D',data,'-l',log,'-w','-t','30','start'],'guard-start-real-hook',user=True)
         connection=psycopg2.connect(host='127.0.0.1',port=19422,user='postgres',dbname='postgres');connection.autocommit=True
         assert sql('SHOW pg_partdist.dtx_2pc_enabled')==[('off',)]
+        finish_status=sql('SELECT partdist.dtx_driver_protocol_status()')[0][0]
+        finish_kernel='SHARDPG_PREPARED_FINISH_API_VERSION' in (prefix/'include/postgresql/server/access/twophase.h').read_text()
+        assert finish_status['native_prepared_finish_ready']==finish_kernel
+        result['native_finish_hook_installed']=finish_status['native_prepared_finish_ready']
+        if finish_kernel:
+            sql("CREATE FUNCTION public.native_finish_configure(integer,integer) RETURNS boolean LANGUAGE C STRICT AS '%s','test_native_finish_configure'"%helper)
+            sql('SELECT public.native_finish_configure(0,0)',reject='XX000')
+            assert 'refuses to replace a production finish hook' in result['queries'][-1]['error']
+            sql('CREATE TABLE public.native_finish_ordinary(id integer)')
+            for index,ordinary_gid in enumerate(['ordinary_native_finish','shardpg_fc_not_protocol']):
+                sql('BEGIN; INSERT INTO public.native_finish_ordinary VALUES(%s); PREPARE TRANSACTION %s',(index,ordinary_gid))
+                sql('COMMIT PREPARED %s',(ordinary_gid,))
+            assert sql('SELECT array_agg(id ORDER BY id) FROM public.native_finish_ordinary')==[([0,1],)]
         for command in ['COMMIT PREPARED %s','ROLLBACK PREPARED %s']:
             sql(command,(gid,),reject='55000')
             assert 'native prepared branch lacks a verified durable terminal verdict' in result['queries'][-1]['error']

@@ -766,11 +766,12 @@ partdist_dtx_driver_protocol_status(PG_FUNCTION_ARGS)
         ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
                         errmsg("VACU driver status requires superuser")));
     json = psprintf("{\"api_version\":1,\"kernel_hook_slots_present\":%s,"
-                    "\"citus_scoped_hook_present\":%s,\"native_prepared_image_ready\":%s,\"native_prepared_scope_ready\":%s,\"driver_prepare_ready\":false,"
+                    "\"citus_scoped_hook_present\":%s,\"native_prepared_image_ready\":%s,\"native_prepared_scope_ready\":%s,\"native_prepared_finish_ready\":%s,\"driver_prepare_ready\":false,"
                     "\"stateless_driver_ready\":%s,\"local_transaction_requires_prepare\":%s,"
                     "\"remote_commits_blocked\":%s}", kernel ? "true" : "false",
                     citus ? "true" : "false", DtxNativePreparedSupported() ? "true" : "false",
                     DtxNativePreparedScopeSupported() ? "true" : "false",
+                    DtxNativePreparedFinishInstalled() ? "true" : "false",
                     hooks_installed ? "true" : "false",
                     router_local_state_requires_prepare() ? "true" : "false",
                     hooks_installed ? "false" : "true");
@@ -1311,6 +1312,7 @@ DtxCoordinatorInit(void)
     DelegateHook *local_prepare = (DelegateHook *) dlsym(RTLD_DEFAULT, "remote_transaction_local_prepare_hook");
     BackgroundWorker worker;
     void **metadata_rv = find_rendezvous_variable("partdist_metadata_native_commit_v1");
+    DtxNativePreparedInstallFinishHook();
     *metadata_rv = (void *) metadata_native_commit_allowed;
     *find_rendezvous_variable("partdist_dtx_driver_capture_guard_v1") = (void *) DtxDriverCaptureAllowed;
     DefineCustomBoolVariable("shardpg.first_shard_coordinator",

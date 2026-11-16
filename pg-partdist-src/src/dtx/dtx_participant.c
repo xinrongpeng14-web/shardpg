@@ -8,6 +8,7 @@
 
 #include "dtx_participant.h"
 #include "dtx_coordinator.h"
+#include "dtx_native_prepared.h"
 #include "dtx_record.h"
 #include "partition_wal.h"
 #include "partition_wal_writer.h"
@@ -444,6 +445,9 @@ PartDistDtxOnFinishPrepared(const char *gid, bool committed)
      * not append the legacy finish marker with a new/local commit timestamp. */
     if (strncmp(gid, "shardpg_fc_", 11) == 0)
     {
+        /* Matching kernels verify only AFTER locking this original GXACT.
+         * Older kernels retain their existing pre-utility refusal path. */
+        if (DtxNativePreparedFinishInstalled()) return;
         DtxFinishPrepared(gid, committed);
         return;
     }
