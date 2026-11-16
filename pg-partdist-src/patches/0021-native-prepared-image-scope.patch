@@ -1,0 +1,247 @@
+--- a/src/include/access/twophase.h
++++ b/src/include/access/twophase.h
+@@ -56,6 +56,34 @@
+ 
+ extern void FinishPreparedTransaction(const char *gid, bool isCommit);
+ 
++/* The observer runs while the original GXACT is locked against completion.
++ * image excludes the trailing file CRC, so WAL and checkpointed copies have
++ * identical bytes. Pointers are valid only during the observer. No observer
++ * may end its own transaction or reenter native 2PC. This is an image and
++ * identity proof, not a vote: driver seal, original durability configuration,
++ * replication and the final decision remain caller obligations. */
++#define SHARDPG_PREPARED_IMAGE_API_VERSION 1
++typedef struct ShardpgPreparedImageV1
++{
++	uint32 api_version;
++	uint32 struct_bytes;
++	uint64 full_xid;
++	uint64 system_identifier;
++	Oid database;
++	Oid owner;
++	XLogRecPtr prepare_start_lsn;
++	XLogRecPtr prepare_end_lsn;
++	uint32 image_bytes;
++	const char *image;
++	const char *gid;
++	bool from_file;
++} ShardpgPreparedImageV1;
++typedef bool (*ShardpgPreparedImageObserverV1)(const ShardpgPreparedImageV1 *, void *);
++extern PGDLLIMPORT const uint32 shardpg_prepared_image_api_version;
++extern bool ShardpgWithPreparedImageV1(const char *gid, uint32 api_version,
++									Size struct_bytes, ShardpgPreparedImageObserverV1 observer,
++									void *arg);
++
+ extern void PrepareRedoAdd(char *buf, XLogRecPtr start_lsn,
+ 						   XLogRecPtr end_lsn, RepOriginId origin_id);
+ extern void PrepareRedoRemove(TransactionId xid, bool giveWarning);
+--- a/src/backend/access/transam/twophase.c
++++ b/src/backend/access/transam/twophase.c
+@@ -198,6 +198,8 @@
+  * (since it's just local memory).
+  */
+ static GlobalTransaction MyLockedGxact = NULL;
++static bool shardpg_prepared_image_active = false;
++const uint32 shardpg_prepared_image_api_version = SHARDPG_PREPARED_IMAGE_API_VERSION;
+ 
+ static bool twophaseExitRegistered = false;
+ 
+@@ -321,6 +323,7 @@
+ void
+ AtAbort_Twophase(void)
+ {
++	shardpg_prepared_image_active = false;
+ 	if (MyLockedGxact == NULL)
+ 		return;
+ 
+@@ -571,6 +574,10 @@
+ LockGXact(const char *gid, Oid user)
+ {
+ 	int			i;
++
++	if (shardpg_prepared_image_active)
++		ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
++						errmsg("cannot finish a prepared transaction inside its image observer")));
+ 
+ 	/* on first call, register the exit hook */
+ 	if (!twophaseExitRegistered)
+@@ -1413,37 +1420,43 @@
+ 				 errmsg("out of memory"),
+ 				 errdetail("Failed while allocating a WAL reading processor.")));
+ 
+-	XLogBeginRead(xlogreader, lsn);
+-	record = XLogReadRecord(xlogreader, &errormsg);
+-
+-	if (record == NULL)
+-	{
+-		if (errormsg)
++	PG_TRY();
++	{
++		XLogBeginRead(xlogreader, lsn);
++		record = XLogReadRecord(xlogreader, &errormsg);
++
++		if (record == NULL)
++		{
++			if (errormsg)
++				ereport(ERROR,
++						(errcode_for_file_access(),
++						 errmsg("could not read two-phase state from WAL at %X/%X: %s",
++								LSN_FORMAT_ARGS(lsn), errormsg)));
++			else
++				ereport(ERROR,
++						(errcode_for_file_access(),
++						 errmsg("could not read two-phase state from WAL at %X/%X",
++								LSN_FORMAT_ARGS(lsn))));
++		}
++
++		if (XLogRecGetRmid(xlogreader) != RM_XACT_ID ||
++			(XLogRecGetInfo(xlogreader) & XLOG_XACT_OPMASK) != XLOG_XACT_PREPARE)
+ 			ereport(ERROR,
+ 					(errcode_for_file_access(),
+-					 errmsg("could not read two-phase state from WAL at %X/%X: %s",
+-							LSN_FORMAT_ARGS(lsn), errormsg)));
+-		else
+-			ereport(ERROR,
+-					(errcode_for_file_access(),
+-					 errmsg("could not read two-phase state from WAL at %X/%X",
++					 errmsg("expected two-phase state data is not present in WAL at %X/%X",
+ 							LSN_FORMAT_ARGS(lsn))));
+-	}
+-
+-	if (XLogRecGetRmid(xlogreader) != RM_XACT_ID ||
+-		(XLogRecGetInfo(xlogreader) & XLOG_XACT_OPMASK) != XLOG_XACT_PREPARE)
+-		ereport(ERROR,
+-				(errcode_for_file_access(),
+-				 errmsg("expected two-phase state data is not present in WAL at %X/%X",
+-						LSN_FORMAT_ARGS(lsn))));
+-
+-	if (len != NULL)
+-		*len = XLogRecGetDataLen(xlogreader);
+-
+-	*buf = palloc(sizeof(char) * XLogRecGetDataLen(xlogreader));
+-	memcpy(*buf, XLogRecGetData(xlogreader), sizeof(char) * XLogRecGetDataLen(xlogreader));
+-
+-	XLogReaderFree(xlogreader);
++
++		if (len != NULL)
++			*len = XLogRecGetDataLen(xlogreader);
++
++		*buf = palloc(sizeof(char) * XLogRecGetDataLen(xlogreader));
++		memcpy(*buf, XLogRecGetData(xlogreader), sizeof(char) * XLogRecGetDataLen(xlogreader));
++	}
++	PG_FINALLY();
++	{
++		XLogReaderFree(xlogreader);
++	}
++	PG_END_TRY();
+ }
+ 
+ 
+@@ -1472,6 +1485,107 @@
+ 	result = TransactionIdEquals(hdr->xid, xid);
+ 	pfree(buf);
+ 
++	return result;
++}
++
++/* Native preparation image: no transactional SQL row is the recovery source.
++ * LockGXact supplies normal ownership/database checks and exit/abort cleanup.
++ * ReadTwoPhaseFile verifies the file CRC; XlogReadTwoPhaseData verifies the WAL
++ * record CRC and XACT/PREPARE type. Neither absence nor read failure is an
++ * outcome. The callback must separately establish any Raft voting authority. */
++bool
++ShardpgWithPreparedImageV1(const char *gid, uint32 api_version, Size struct_bytes,
++						  ShardpgPreparedImageObserverV1 observer, void *arg)
++{
++	GlobalTransaction gxact;
++	char *volatile buf = NULL;
++	ShardpgPreparedImageV1 image = {0};
++	bool result = false;
++	TransactionId xid;
++	XLogRecPtr start_lsn, end_lsn;
++	bool ondisk;
++
++	if (api_version != SHARDPG_PREPARED_IMAGE_API_VERSION || struct_bytes != sizeof(image) ||
++		observer == NULL || gid == NULL || gid[0] == '\0' || strlen(gid) >= GIDSIZE)
++		ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("invalid native prepared image API request")));
++	if (shardpg_prepared_image_active || MyLockedGxact != NULL)
++		ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("native prepared transaction scope is already in use")));
++	gxact = LockGXact(gid, GetUserId());
++	shardpg_prepared_image_active = true;
++	PG_TRY();
++	{
++		TwoPhaseFileHeader *hdr;
++		FullTransactionId next;
++		uint32 epoch;
++		int length = 0;
++		char *stored_gid;
++
++		/* CheckPointTwoPhase writes these fields while holding SHARED. Use
++		 * EXCLUSIVE to capture one complete source choice, then do I/O without
++		 * that LWLock. GXACT completion stays excluded by locking_backend. */
++		LWLockAcquire(TwoPhaseStateLock, LW_EXCLUSIVE);
++		xid = gxact->xid;
++		ondisk = gxact->ondisk;
++		start_lsn = gxact->prepare_start_lsn;
++		end_lsn = gxact->prepare_end_lsn;
++		LWLockRelease(TwoPhaseStateLock);
++		if (ondisk)
++			buf = ReadTwoPhaseFile(xid, false);
++		else
++		{
++			if (XLogRecPtrIsInvalid(start_lsn) || XLogRecPtrIsInvalid(end_lsn) || end_lsn <= start_lsn)
++				ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("native prepared transaction has no valid WAL source")));
++			XlogReadTwoPhaseData(start_lsn, (char **) &buf, &length);
++			if (length < MAXALIGN(sizeof(TwoPhaseFileHeader)))
++				ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("native PREPARE record is too short")));
++		}
++		hdr = (TwoPhaseFileHeader *) buf;
++		if (hdr->magic != TWOPHASE_MAGIC || !TransactionIdEquals(hdr->xid, xid) ||
++			hdr->database != MyDatabaseId || hdr->owner != gxact->owner ||
++			hdr->gidlen == 0 || hdr->gidlen > GIDSIZE ||
++			hdr->total_len > MaxAllocSize ||
++			hdr->total_len < MAXALIGN(sizeof(TwoPhaseFileHeader)) + MAXALIGN(hdr->gidlen) + sizeof(pg_crc32c) ||
++			(!ondisk && hdr->total_len != (uint32)length + sizeof(pg_crc32c)))
++			ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("native prepared image identity or size is invalid")));
++		stored_gid = (char *)buf + MAXALIGN(sizeof(TwoPhaseFileHeader));
++		if (strlen(gid) + 1 != hdr->gidlen || memcmp(stored_gid, gid, hdr->gidlen))
++			ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("native prepared image belongs to another GID")));
++		/* A still-prepared native XID holds the wraparound horizon. Never
++		 * guess an epoch for an arbitrary old, completed or reused XID. */
++		next = ReadNextFullTransactionId();
++		if (!TransactionIdPrecedes(xid, XidFromFullTransactionId(next)))
++			ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("native prepared XID is outside its recoverable epoch")));
++		epoch = EpochFromFullTransactionId(next);
++		if (xid > XidFromFullTransactionId(next))
++		{
++			if (epoch == 0)
++				ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("native prepared XID epoch underflow")));
++			epoch--;
++		}
++		image.api_version = SHARDPG_PREPARED_IMAGE_API_VERSION;
++		image.struct_bytes = sizeof(image);
++		image.full_xid = U64FromFullTransactionId(FullTransactionIdFromEpochAndXid(epoch, xid));
++		image.system_identifier = GetSystemIdentifier();
++		image.database = hdr->database;
++		image.owner = hdr->owner;
++		image.prepare_start_lsn = start_lsn;
++		image.prepare_end_lsn = end_lsn;
++		image.image_bytes = hdr->total_len - sizeof(pg_crc32c);
++		image.image = (char *)buf;
++		image.gid = stored_gid;
++		image.from_file = ondisk;
++		result = observer(&image, arg);
++		if (MyLockedGxact != gxact || !gxact->valid || gxact->locking_backend != MyBackendId)
++			ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("native prepared image observer changed its transaction scope")));
++	}
++	PG_FINALLY();
++	{
++		if (buf) pfree((char *)buf);
++		shardpg_prepared_image_active = false;
++		if (MyLockedGxact == gxact)
++			PostPrepare_Twophase();
++	}
++	PG_END_TRY();
+ 	return result;
+ }
+ 

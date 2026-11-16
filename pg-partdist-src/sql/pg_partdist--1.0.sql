@@ -12009,3 +12009,9 @@ CREATE TABLE IF NOT EXISTS partdist.shardpg_worker_creation_receipt (
     relation_name text NOT NULL
 );
 REVOKE ALL ON partdist.shardpg_worker_creation_receipt FROM PUBLIC;
+
+-- Native image evidence is not participant/decision authorization.
+CREATE OR REPLACE FUNCTION partdist.native_prepared_proof(text)
+RETURNS jsonb LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE
+AS 'MODULE_PATHNAME', 'partdist_native_prepared_proof';
+REVOKE ALL ON FUNCTION partdist.native_prepared_proof(text) FROM PUBLIC;

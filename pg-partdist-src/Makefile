@@ -27,6 +27,7 @@ OBJS = \
 	src/dtx/dtx_participant.o \
 	src/dtx/dtx_coordinator.o \
 	src/dtx/dtx_driver_wire.o \
+	src/dtx/dtx_native_prepared.o \
 	src/dtx/shard_twophase.o \
 	src/dtx_pending.o \
 	src/shard_guard.o \
@@ -46,6 +47,7 @@ DATA += sql/node_retirement.sql sql/node_removal.sql sql/replica_log_image.sql
 DATA += sql/handover_reconciliation.sql
 DATA += sql/first_shard_coordinator.sql sql/dtx_outcomes.sql
 DATA += sql/dtx_driver_wire.sql
+DATA += sql/native_prepared_proof.sql
 DATA += sql/dtx_scoped_poll.sql sql/repair_branch_terminal.sql
 DATA += sql/onboarding_prepare.sql
 DATA += sql/node_metadata_sync.sql sql/replica_route.sql sql/onboarding_readiness.sql

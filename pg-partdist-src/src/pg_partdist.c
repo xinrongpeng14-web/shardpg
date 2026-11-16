@@ -21,6 +21,7 @@
 #include "global_mvcc.h"
 #include "dtx_participant.h"
 #include "dtx_coordinator.h"
+#include "dtx_native_prepared.h"
 #include "dtx_record.h"
 #include "shard_xid.h"
 #include "shard_visibility.h"
@@ -704,6 +705,9 @@ PartDistMaybeInstallUsr2Backtrace(void)
 void
 _PG_init(void)
 {
+    /* Catalog-free observation provider is also usable by dynamically loaded
+     * administrative functions. It grants no worker/transaction authority. */
+    DtxNativePreparedInit();
     if (!process_shared_preload_libraries_in_progress)
         return;
 
