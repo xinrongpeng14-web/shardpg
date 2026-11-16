@@ -436,8 +436,6 @@ PartDistDtxOnFinishPrepared(const char *gid, bool committed)
     char          *fin_marker = NULL;
     uint32         fin_marker_len = 0;
 
-    if (!pg_partdist_dtx_2pc_enabled)
-        return;
     if (!DtxidFromGid(gid, &dtxid))
         return;
 
@@ -449,6 +447,11 @@ PartDistDtxOnFinishPrepared(const char *gid, bool committed)
         DtxFinishPrepared(gid, committed);
         return;
     }
+
+    /* Disabling new legacy coordination must not release an existing
+     * first-shard participant without its original durable decision. */
+    if (!pg_partdist_dtx_2pc_enabled)
+        return;
 
     if (SPI_connect() != SPI_OK_CONNECT)
         return;
@@ -704,8 +707,8 @@ PartDistDtxDefineGUCs(void)
     DefineCustomBoolVariable(
         "pg_partdist.dtx_2pc_enabled",
         "启用跨分区事务的 DTX-2PC 接线（参与登记 + 决议）。",
-        "关闭后 PREPARE TRANSACTION 不再登记参与者、master 也不做决议，"
-        "行为退回接线前（Citus 原生 2PC）。",
+        "关闭后不发起旧式参与登记和协调决议；已有 VACU 首分片 prepared "
+        "事务仍须核对原始持久决议，不能跳过收尾协议。",
         &pg_partdist_dtx_2pc_enabled,
         true,
         PGC_SIGHUP,
