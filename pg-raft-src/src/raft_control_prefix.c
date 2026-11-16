@@ -117,8 +117,9 @@ static int rcp_retirement_valid(const RcpProof *proof,uint64_t before,
 bad:errno=EILSEQ;return -1;
 }
 
-int rcp_decode(const void *bytes,size_t length,const RniGenesis *genesis,
-                uint32_t leader,uint64_t term,RcpProof *out) {
+static int decode_for_target(const void *bytes,size_t length,const RniGenesis *genesis,
+                              uint32_t leader,uint64_t term,RcpProof *out,
+                              const RniNodeIdentity *target,int *target_state) {
     const unsigned char *p=bytes;RcpProof tmp={0};RniNodeLedger *ledger=NULL;
     RniLedgerReplay nodes;RaftMembershipConfig initial={0};RaftMembershipReplay replay;
     RaftMembershipMachine machine;uint64_t i;size_t off=RCP_HEADER;int result=-1,saved;
@@ -169,9 +170,26 @@ int rcp_decode(const void *bytes,size_t length,const RniGenesis *genesis,
        raft_membership_replay_finish(&replay,&machine)<0 || rni_replay_finish(&nodes)<0 ||
        machine.has_pending || raft_membership_is_voter(&machine.committed,leader)!=1 ||
        rni_ledger_lookup(ledger,leader,&tmp.identity)!=RNI_ACTIVE)goto bad;
+    if(target) {
+        int state=rni_ledger_state(ledger,target);
+        if(!target_state || state<0)goto bad;
+        *target_state=state;
+    }
     tmp.config=machine.committed;*out=tmp;memset(&tmp,0,sizeof(tmp));result=0;goto done;
 bad:errno=EILSEQ;
 done:saved=errno;free(ledger);rcp_release(&tmp);errno=saved;return result;
+}
+
+int rcp_decode(const void *bytes,size_t length,const RniGenesis *genesis,
+                uint32_t leader,uint64_t term,RcpProof *out) {
+    return decode_for_target(bytes,length,genesis,leader,term,out,NULL,NULL);
+}
+
+int rcp_decode_target(const void *bytes,size_t length,const RniGenesis *genesis,
+                       uint32_t leader,uint64_t term,const RniNodeIdentity *target,
+                       int *target_state,RcpProof *out) {
+    if(!target || !target_state){errno=EINVAL;return -1;}
+    return decode_for_target(bytes,length,genesis,leader,term,out,target,target_state);
 }
 int rcp_build(RaftDurableLog *log,const RniGenesis *genesis,uint32_t leader,uint64_t term,
                unsigned char **bytes,size_t *length) {
@@ -201,17 +219,29 @@ int rcp_build(RaftDurableLog *log,const RniGenesis *genesis,uint32_t leader,uint
     rcp_release(&checked);*bytes=buf;*length=total;return 0;
 fail:saved=errno;free(buf);errno=saved;return -1;
 }
-int rcp_matches_committed(RaftDurableLog *log,const RcpProof *proof) {
+static int matches_committed(RaftDurableLog *log,const RcpProof *proof,int allow_format_upgrade) {
     uint64_t base,bt,last,commit,visited,caps;
     RcpComparePass pass={proof};
     if(!proof || !proof->entries){errno=EINVAL;return -1;}
     if(rdl_base_index(log,&base,&bt)<0 || rdl_last_index(log,&last)<0 ||
        rdl_commit_index(log,&commit)<0 || rdl_get_capabilities(log,&caps)<0)return -1;
-    if(caps!=proof->capabilities){errno=ESTALE;return -1;}
+    if(caps!=proof->capabilities) {
+        uint64_t known=RDL_CAP_CONTROL_ANCHOR|RDL_CAP_CONTROL_DB_BIND;
+        if(!allow_format_upgrade || (caps&~proof->capabilities) ||
+           ((proof->capabilities&~caps)&~known) ||
+           (proof->capabilities&RDL_CAP_CONTROL_AUTH))
+        {errno=ESTALE;return -1;}
+    }
     if(base || bt || commit>last || commit>proof->committed){errno=ESTALE;return -1;}
     if(rdl_visit_committed(log,1,commit?(size_t)commit:1,rcp_compare_entry,&pass,&visited)<0)return -1;
     if(visited!=commit){errno=EILSEQ;return -1;}
     return 0;
+}
+int rcp_matches_committed(RaftDurableLog *log,const RcpProof *proof) {
+    return matches_committed(log,proof,0);
+}
+int rcp_matches_committed_for_format_upgrade(RaftDurableLog *log,const RcpProof *proof) {
+    return matches_committed(log,proof,1);
 }
 int rcp_allows_append(const RcpProof *proof,uint32_t leader,uint64_t term,
                        uint64_t local_committed,uint64_t prev,uint64_t prev_term,

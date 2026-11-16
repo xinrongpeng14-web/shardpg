@@ -1495,10 +1495,14 @@ rdl_enable_capabilities(RaftDurableLog *log, uint64_t required)
          (log->version != RDL_DATA_VERSION || !required ||
           (required & ~(RDL_CAP_CLEANUP_FENCE | RDL_CAP_DTX_DRIVER)))))
     { errno = EINVAL; return -1; }
-    /* Do not consume the only seq=1 slot before a first native-placement
-     * admission can install its immutable initial context. A caught-up
-     * learner may use the capability once its journal has actual history. */
-    if (!log->initial_context_len && !log->base && !log->last && !log->committed)
+    /* Do not consume data admission's seq=1 initial-context slot. An empty
+     * control replica has no physical initial context: its authenticated
+     * nonvoting seed protocol must persist known ANCHOR/DB_BIND reader formats
+     * before receiving those records. AUTH bootstrap remains separate and
+     * cannot use this metadata-only exception. Runtime identity, prefix and
+     * nonvoter proof remain mandatory; a marker never grants membership. */
+    if (!log->initial_context_len && !log->base && !log->last && !log->committed &&
+        (log->identity.group != 0 || (required & RDL_CAP_CONTROL_AUTH)))
     { errno = EPERM; return -1; }
     if ((log->capabilities & required) == required)
         return 0; /* rdl_open re-synced the identity-bound image */

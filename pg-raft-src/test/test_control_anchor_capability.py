@@ -27,7 +27,21 @@ static void old_check(const char *bin,const char *path,int accept){pid_t p;int s
 int main(int argc,char **argv){
  RdlIdentity id={.group=0,.generation=1};RaftDurableLog*l;uint64_t caps;size_t n;const void *p;
  assert(argc>=2&&argc<=4);id.cluster_uuid[0]=9;l=rdl_create(argv[1],&id);assert(l);
- assert(rdl_enable_capabilities(l,RDL_CAP_CONTROL_ANCHOR)<0 && errno==EPERM);
+ /* Empty CONTROL readers must persist a known metadata format before seed
+  * import. This never consumes a DATA group's first-context authority and
+  * must neither invent log progress nor enable the separate AUTH protocol. */
+ char empty[1100],empty_dir[1024];uint64_t index,commit;
+ assert(snprintf(empty_dir,sizeof empty_dir,"%s-empty-control",argv[1])<(int)sizeof empty_dir);
+ assert(!mkdir(empty_dir,0700));assert(snprintf(empty,sizeof empty,"%s/journal",empty_dir)<(int)sizeof empty);
+ RaftDurableLog *seed=rdl_create(empty,&id);assert(seed);
+ assert(!rdl_enable_capabilities(seed,RDL_CAP_CONTROL_ANCHOR|RDL_CAP_CONTROL_DB_BIND));
+ assert(!rdl_last_index(seed,&index) && index==0);
+ assert(!rdl_commit_index(seed,&commit) && commit==0);
+ assert(rdl_enable_capabilities(seed,RDL_CAP_CONTROL_AUTH)<0 && errno==EPERM);
+ rdl_close(seed);seed=rdl_open(empty,&id,0);assert(seed);
+ assert(!rdl_get_capabilities(seed,&caps) && caps==(RDL_CAP_CONTROL_ANCHOR|RDL_CAP_CONTROL_DB_BIND));
+ assert(!rdl_last_index(seed,&index) && index==0 && !rdl_commit_index(seed,&commit) && commit==0);
+ assert(!rdl_append(seed,1,2,"seed",4) && !rdl_commit(seed,1));rdl_close(seed);
  assert(!rdl_append(l,1,2,"control",7) && !rdl_commit(l,1));
  assert(rdl_enable_capabilities(l,RDL_CAP_CLEANUP_FENCE)<0 && errno==EINVAL);
  assert(rdl_enable_capabilities(l,RDL_CAP_DTX_DRIVER)<0 && errno==EINVAL);

@@ -1006,8 +1006,9 @@ static int compare_latest(const void *a, const void *b)
     return left->sequence > right->sequence ? -1 : 1;
 }
 
-int rli_export_history(const char *directory, const RliIdentity *id,
-                       unsigned char **bytes, size_t *length, uint64_t *sequence)
+static int export_history_mode(const char *directory, const RliIdentity *id,
+                               unsigned char **bytes, size_t *length,
+                               uint64_t *sequence, bool repair_witness)
 {
     int dirfd, lockfd, e;
     unsigned char *history = NULL;
@@ -1020,9 +1021,9 @@ int rli_export_history(const char *directory, const RliIdentity *id,
     *sequence = 0;
     dirfd = open_directory(directory);
     if (dirfd < 0) return -1;
-    lockfd = lock_open_mode(dirfd, id, false, true);
+    lockfd = lock_open_mode(dirfd, id, false, repair_witness);
     if (lockfd < 0) { e = errno; close(dirfd); errno = e; return -1; }
-    if (load_locked(dirfd, id, &history, &count, NULL, NULL, true) < 0 ||
+    if (load_locked(dirfd, id, &history, &count, NULL, NULL, repair_witness) < 0 ||
         lock_path_current(dirfd, lockfd) < 0)
     {
         e = errno;
@@ -1038,6 +1039,18 @@ int rli_export_history(const char *directory, const RliIdentity *id,
     *length = RLI_HEADER + (size_t) count * RLI_RECORD + RLI_TRAILER;
     *sequence = count;
     return 0;
+}
+
+int rli_export_history(const char *directory, const RliIdentity *id,
+                       unsigned char **bytes, size_t *length, uint64_t *sequence)
+{
+    return export_history_mode(directory, id, bytes, length, sequence, true);
+}
+
+int rli_export_history_shared(const char *directory, const RliIdentity *id,
+                              unsigned char **bytes, size_t *length, uint64_t *sequence)
+{
+    return export_history_mode(directory, id, bytes, length, sequence, false);
 }
 
 int rli_export_history_prefix(const char *directory, const RliIdentity *id,

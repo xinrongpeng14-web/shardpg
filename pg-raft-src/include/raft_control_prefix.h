@@ -38,11 +38,22 @@ int rcp_build(RaftDurableLog *log, const RniGenesis *genesis,
  * entry array only. Output is unchanged on failure. */
 int rcp_decode(const void *bytes, size_t length, const RniGenesis *genesis,
                 uint32_t leader, uint64_t term, RcpProof *out);
+/* Same full prefix/configuration/retirement verification, additionally
+ * reporting the exact target incarnation's state from that replay. */
+int rcp_decode_target(const void *bytes, size_t length, const RniGenesis *genesis,
+                       uint32_t leader, uint64_t term, const RniNodeIdentity *target,
+                       int *target_state, RcpProof *out);
 void rcp_release(RcpProof *proof);
 /* Compare every byte through the local committed cursor. This does not mutate
  * logs or install remote state; an uncommitted conflicting tail is left for
  * the normal term-bound AppendEntries conflict protocol. */
 int rcp_matches_committed(RaftDurableLog *local, const RcpProof *proof);
+/* Still compares every local committed byte. Permits only a monotonic known
+ * ANCHOR/DB_BIND reader-format difference, never AUTH upgrade or downgrade.
+ * This does not upgrade the RDL or authorize membership. The runtime caller
+ * must independently prove an exact STAGING nonvoter, serialize the change,
+ * sync the new minimum format, then repeat the ordinary strict comparison. */
+int rcp_matches_committed_for_format_upgrade(RaftDurableLog *local, const RcpProof *proof);
 /* Scope an exception to a byte-identical entry in the proven prefix, or a
  * matching heartbeat. Never authorize later user work or a higher term. */
 int rcp_allows_append(const RcpProof *proof, uint32_t leader, uint64_t term,

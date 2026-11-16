@@ -67,6 +67,11 @@ int rli_validate_store(const char *directory, const RliIdentity *identity);
  * before making the observed state effective. */
 int rli_export_history(const char *directory, const RliIdentity *identity,
                        unsigned char **bytes, size_t *length, uint64_t *sequence);
+/* Same synchronized, complete prefix under a shared read lock. Never repairs
+ * or advances a witness; a valid but lagging witness returns EAGAIN. Suitable
+ * beneath a separately held OFD read scope, which excludes RLI writers. */
+int rli_export_history_shared(const char *directory, const RliIdentity *identity,
+                              unsigned char **bytes, size_t *length, uint64_t *sequence);
 /* Reconstruct the canonical complete history at an existing record boundary.
  * No quorum freshness or permission to publish is implied. */
 int rli_export_history_prefix(const char *directory, const RliIdentity *identity,
