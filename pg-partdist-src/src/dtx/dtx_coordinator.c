@@ -766,10 +766,11 @@ partdist_dtx_driver_protocol_status(PG_FUNCTION_ARGS)
         ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
                         errmsg("VACU driver status requires superuser")));
     json = psprintf("{\"api_version\":1,\"kernel_hook_slots_present\":%s,"
-                    "\"citus_scoped_hook_present\":%s,\"native_prepared_image_ready\":%s,\"driver_prepare_ready\":false,"
+                    "\"citus_scoped_hook_present\":%s,\"native_prepared_image_ready\":%s,\"native_prepared_scope_ready\":%s,\"driver_prepare_ready\":false,"
                     "\"stateless_driver_ready\":%s,\"local_transaction_requires_prepare\":%s,"
                     "\"remote_commits_blocked\":%s}", kernel ? "true" : "false",
                     citus ? "true" : "false", DtxNativePreparedSupported() ? "true" : "false",
+                    DtxNativePreparedScopeSupported() ? "true" : "false",
                     hooks_installed ? "true" : "false",
                     router_local_state_requires_prepare() ? "true" : "false",
                     hooks_installed ? "false" : "true");

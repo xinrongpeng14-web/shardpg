@@ -1,5 +1,18 @@
 # PostgreSQL 内核补丁
 
+`0022-native-prepared-transaction-scope.patch` 在 0021 后应用。它将原生
+GXACT 的完成排他保护保持到核验连接的显式顶层事务结束，避免单次读取
+prepared 证据后、协调者持久记录准备票前被并发完成。`COMMIT`、`ROLLBACK`
+和连接退出释放核验保护，均不完成原来的 prepared 事务；核验事务自身不能
+再 `PREPARE`，子事务不能取得新的保护。作用域按原始 GID 与完整原生 XID
+检查，不靠 SQL 行或共享内存复制进度认定日志持久化。
+
+对应扩展提供 `partdist_native_prepared_scope_v1`，以及受权限限制的
+`native_prepared_scope_proof`、`native_prepared_driver_scope_proof` 和
+`native_prepared_scope_held`。清单版本还核对原生 2PC 中的完整清单及预期摘要。
+这些接口只提供原始 prepared 状态的读取与生命周期保护，不授权准备票、
+共识决议或业务提交，不会使 `driver_prepare_ready` 变为 true。
+
 `postgres-src` 是指向官方 `github.com/postgres/postgres.git` 的 submodule，无法
 向上游推送自定义改动。本项目依赖的几个内核扩展点都是对 PostgreSQL 的直接修改，
 因此以 patch 文件的形式保存在这里，作为**可复现的构建依赖**。

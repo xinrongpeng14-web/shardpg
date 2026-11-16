@@ -51,8 +51,27 @@ typedef struct DtxNativePreparedDriverProviderV1
                         DtxNativePreparedDriverObserverV1, void *);
 } DtxNativePreparedDriverProviderV1;
 
+/* Native completion remains excluded after the observer returns, until
+ * this backend's explicit top-level transaction ends or the backend exits.
+ * This is a lifetime guarantee, not a vote/durability/decision certificate.
+ * Never retain borrowed pointers: hold returns only the observer's result. */
+typedef struct DtxNativePreparedScopeProviderV1
+{
+    uint32 api_version, struct_bytes;
+    bool (*supported)(void);
+    bool (*hold)(const char *, DtxNativePreparedObserverV1, void *);
+    bool (*hold_driver)(const char *, const unsigned char *,
+                        DtxNativePreparedDriverObserverV1, void *);
+    bool (*held)(const char *, uint64);
+} DtxNativePreparedScopeProviderV1;
+
 extern void DtxNativePreparedInit(void);
 extern bool DtxNativePreparedSupported(void);
+extern bool DtxNativePreparedScopeSupported(void);
+extern bool DtxNativePreparedScopeHeld(const char *, uint64);
+extern bool DtxHoldNativePreparedProof(const char *, DtxNativePreparedObserverV1, void *);
+extern bool DtxHoldNativePreparedDriverProof(const char *, const unsigned char *,
+                                  DtxNativePreparedDriverObserverV1, void *);
 extern bool DtxWithNativePreparedProof(const char *gid,
                                       DtxNativePreparedObserverV1 observer,
                                       void *arg);

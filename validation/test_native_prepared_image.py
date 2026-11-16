@@ -23,16 +23,20 @@ parser.add_argument('--run', required=True)
 parser.add_argument('--reuse-build')
 parser.add_argument('--citus-build')
 parser.add_argument('--driver-seal', action='store_true')
+parser.add_argument('--prepared-scope', action='store_true')
+parser.add_argument('--scope-only',action='store_true')
+parser.add_argument('--kernel-build',default='driver-kernel-r2')
 args = parser.parse_args()
 assert re.fullmatch(r'native-prepared-r[0-9]+', args.run)
 assert args.reuse_build is None or re.fullmatch(r'native-prepared-r[0-9]+', args.reuse_build)
 assert args.citus_build is None or re.fullmatch(r'driver-citus-r[0-9]+', args.citus_build)
-assert not (args.citus_build and args.reuse_build), 'A changed Citus build requires matching headers and a fresh production build.'
+assert re.fullmatch(r'driver-kernel-r[0-9]+',args.kernel_build)
+assert not args.scope_only or (args.prepared_scope and not args.driver_seal)
 assert socket.gethostname() == '118ac2a4668c'
 base = Path('/work/scale-e2e-v8/normal-current-afa936b')
 assert Path('/work/scale-e2e-v8/DISPOSABLE-SCALE-FIXTURE').read_text() == 'SHARDPG DISPOSABLE SCALE TEST ONLY\n'
 assert ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) == 0
-kernel = base/'driver-kernel-r2'
+kernel = base/args.kernel_build
 assert json.loads((kernel/'status.json').read_text())['stage'] == 'complete'
 prefix = kernel/'install'
 root = base/args.run
@@ -137,7 +141,10 @@ try:
         citus_library = Path(citus_manifest['citus_library'])
         assert hashlib.sha256(citus_library.read_bytes()).hexdigest() == citus_manifest['sha256']
         citus_library_dir = citus_library.parent
-        citus_include = citus_root/'stage'/str(prefix/'include/postgresql/server').lstrip('/')
+        # Citus may have been staged against an earlier compatible PG prefix.
+        # Use its actual build manifest, never invent a stage at the new path.
+        citus_pg_prefix=Path(citus_manifest['pg_config']).parent.parent
+        citus_include = citus_root/'stage'/str(citus_pg_prefix/'include/postgresql/server').lstrip('/')
         assert (citus_include/'distributed/remote_transaction.h').exists()
     for sub in ['distributed', 'columnar']:
         source = old/'include/postgresql/server'/sub
@@ -155,6 +162,8 @@ try:
         previous = base/args.reuse_build
         source = previous/'partdist-source'
         prior_result = json.loads((previous/'result.json').read_text())
+        assert prior_result.get('matched_citus_build')==args.citus_build,'A changed Citus build requires matching headers and a fresh production build.'
+        assert hashlib.sha256((prefix/'bin/postgres').read_bytes()).hexdigest()==prior_result['artifacts'][str(prefix/'bin/postgres')]
         assert hashlib.sha256(library.read_bytes()).hexdigest() == prior_result['artifacts'][str(library)]
         assert hashlib.sha256((previous/'native_observer.so').read_bytes()).hexdigest() == prior_result['artifacts'][str(previous/'native_observer.so')]
         # Reuse a successful build only when every compilation input and the
@@ -209,81 +218,87 @@ try:
         assert status['kernel_hook_slots_present'] and status['citus_scoped_hook_present']
         result['matched_citus_build'] = args.citus_build
     result['protocol_status'] = status
-    prepare('native_proof_wal', 1)
-    wal = proof('native_proof_wal', 'wal-image')
-    assert wal['source'] == 'pg_wal'
-    assert sql('SELECT count(*) FROM public.native_proof_rows', 'prepared-invisible').stdout.strip() == '0'
-    sql('CHECKPOINT', 'checkpoint')
-    checkpoint = proof('native_proof_wal', 'checkpoint-image')
-    assert checkpoint['source'] == 'pg_twophase' and checkpoint['digest'] == wal['digest']
-    stop('stop-normal'); start('restart-normal')
-    normal = proof('native_proof_wal', 'normal-restart-image')
-    assert normal['digest'] == wal['digest'] and normal['full_xid'] == wal['full_xid']
-    # Concurrent native completion is refused during the actual observer.
-    env = dict(os.environ, PGAPPNAME='native-proof-holder')
-    with (root/'hold.stdout').open('w') as out, (root/'hold.stderr').open('w') as err:
-        holder = subprocess.Popen(['runuser', '-u', 'postgres', '--']+list(map(str, psql))+['-c', "SELECT public.hold_native('native_proof_wal',4000)"], stdout=out, stderr=err, env=env)
+    if not args.scope_only:
+        prepare('native_proof_wal', 1)
+        wal = proof('native_proof_wal', 'wal-image')
+        assert wal['source'] == 'pg_wal'
+        assert sql('SELECT count(*) FROM public.native_proof_rows', 'prepared-invisible').stdout.strip() == '0'
+        sql('CHECKPOINT', 'checkpoint')
+        checkpoint = proof('native_proof_wal', 'checkpoint-image')
+        assert checkpoint['source'] == 'pg_twophase' and checkpoint['digest'] == wal['digest']
+        stop('stop-normal'); start('restart-normal')
+        normal = proof('native_proof_wal', 'normal-restart-image')
+        assert normal['digest'] == wal['digest'] and normal['full_xid'] == wal['full_xid']
+        # Concurrent native completion is refused during the actual observer.
+        env = dict(os.environ, PGAPPNAME='native-proof-holder')
+        with (root/'hold.stdout').open('w') as out, (root/'hold.stderr').open('w') as err:
+            holder = subprocess.Popen(['runuser', '-u', 'postgres', '--']+list(map(str, psql))+['-c', "SELECT public.hold_native('native_proof_wal',4000)"], stdout=out, stderr=err, env=env)
+            try:
+                held = False
+                for _ in range(50):
+                    r = sql("SELECT count(*) FROM pg_stat_activity WHERE application_name='native-proof-holder' AND wait_event_type='Extension'", check=True)
+                    if r.stdout.strip() == '1': held = True; break
+                    time.sleep(.04)
+                assert held, 'observer never acquired the native GXACT'
+                blocked = sql("COMMIT PREPARED 'native_proof_wal'", 'concurrent-finish', check=False)
+                assert blocked.returncode != 0 and 'busy' in blocked.stderr.lower(), blocked.stderr
+                assert holder.wait(timeout=15) == 0
+            finally:
+                if holder.poll() is None: holder.terminate(); holder.wait(timeout=10)
+        # ERROR and a declined observation release the native lock in this same
+        # backend; connection exit is not used as the mechanism that releases it.
+        r = sql("SELECT public.error_native('native_proof_wal');\nSELECT (partdist.native_prepared_proof('native_proof_wal')->>'gid');\nSELECT public.decline_native('native_proof_wal');\nSELECT (partdist.native_prepared_proof('native_proof_wal')->>'gid');\n", 'same-backend-error-and-decline', input_mode=True)
+        assert r.stderr.count('native image observer test error') == 1, r.stderr
+        assert r.stdout.strip().splitlines() == ['native_proof_wal', 'f', 'native_proof_wal'], r.stdout
+        file = data/'pg_twophase'/('%08X' % (int(wal['full_xid']) & 0xffffffff))
+        original = file.read_bytes(); damaged = bytearray(original); damaged[-1] ^= 1
+        (root/'twophase-original.bin').write_bytes(original)
         try:
-            held = False
-            for _ in range(50):
-                r = sql("SELECT count(*) FROM pg_stat_activity WHERE application_name='native-proof-holder' AND wait_event_type='Extension'", check=True)
-                if r.stdout.strip() == '1': held = True; break
-                time.sleep(.04)
-            assert held, 'observer never acquired the native GXACT'
-            blocked = sql("COMMIT PREPARED 'native_proof_wal'", 'concurrent-finish', check=False)
-            assert blocked.returncode != 0 and 'busy' in blocked.stderr.lower(), blocked.stderr
-            assert holder.wait(timeout=15) == 0
+            with file.open('wb') as f: f.write(damaged); f.flush(); os.fsync(f.fileno())
+            bad = sql("SELECT partdist.native_prepared_proof('native_proof_wal')", 'corrupt-file', check=False)
+            assert bad.returncode != 0 and 'CRC checksum' in bad.stderr, bad.stderr
+            assert sql("SELECT count(*) FROM pg_prepared_xacts WHERE gid='native_proof_wal'", 'corrupt-still-prepared').stdout.strip() == '1'
         finally:
-            if holder.poll() is None: holder.terminate(); holder.wait(timeout=10)
-    # ERROR and a declined observation release the native lock in this same
-    # backend; connection exit is not used as the mechanism that releases it.
-    r = sql("SELECT public.error_native('native_proof_wal');\nSELECT (partdist.native_prepared_proof('native_proof_wal')->>'gid');\nSELECT public.decline_native('native_proof_wal');\nSELECT (partdist.native_prepared_proof('native_proof_wal')->>'gid');\n", 'same-backend-error-and-decline', input_mode=True)
-    assert r.stderr.count('native image observer test error') == 1, r.stderr
-    assert r.stdout.strip().splitlines() == ['native_proof_wal', 'f', 'native_proof_wal'], r.stdout
-    file = data/'pg_twophase'/('%08X' % (int(wal['full_xid']) & 0xffffffff))
-    original = file.read_bytes(); damaged = bytearray(original); damaged[-1] ^= 1
-    (root/'twophase-original.bin').write_bytes(original)
-    try:
-        with file.open('wb') as f: f.write(damaged); f.flush(); os.fsync(f.fileno())
-        bad = sql("SELECT partdist.native_prepared_proof('native_proof_wal')", 'corrupt-file', check=False)
-        assert bad.returncode != 0 and 'CRC checksum' in bad.stderr, bad.stderr
-        assert sql("SELECT count(*) FROM pg_prepared_xacts WHERE gid='native_proof_wal'", 'corrupt-still-prepared').stdout.strip() == '1'
-    finally:
-        with file.open('wb') as f: f.write(original); f.flush(); os.fsync(f.fileno())
-    assert proof('native_proof_wal', 'restored-file')['digest'] == wal['digest']
-    sql("COMMIT PREPARED 'native_proof_wal'", 'commit-original')
-    assert sql('SELECT array_agg(id ORDER BY id) FROM public.native_proof_rows', 'committed-data').stdout.strip() == '{1}'
-    assert sql("SELECT partdist.native_prepared_proof('native_proof_wal')", 'completed-not-prepared', check=False).returncode != 0
-    prepare('native_proof_wal', 2)
-    reused = proof('native_proof_wal', 'reused-gid')
-    assert reused['full_xid'] != wal['full_xid'] and reused['digest'] != wal['digest']
-    # Kill the exact new test postmaster, retain all original files, and let
-    # native crash recovery rediscover the still-prepared transaction.
-    before = pg_pids()
-    postmaster = int((data/'postmaster.pid').read_text().splitlines()[0])
-    assert postmaster in before
-    os.kill(postmaster, signal.SIGKILL); started = False
-    for _ in range(200):
-        reap()
-        if not pg_pids(): break
-        time.sleep(.05)
-    assert not pg_pids(), pg_pids()
-    (root/'crash.json').write_text(json.dumps({'kind': 'SIGKILL of exact disposable postmaster, not power loss', 'postmaster': postmaster, 'original_pids': before}))
-    start('restart-after-process-crash')
-    recovered = proof('native_proof_wal', 'crash-recovered-image')
-    assert recovered['digest'] == reused['digest'] and recovered['full_xid'] == reused['full_xid']
-    sql("ROLLBACK PREPARED 'native_proof_wal'", 'rollback-recovered')
-    assert sql('SELECT array_agg(id ORDER BY id) FROM public.native_proof_rows', 'rollback-data').stdout.strip() == '{1}'
-    assert sql('SELECT count(*) FROM pg_prepared_xacts', 'no-prepared-left').stdout.strip() == '0'
-    for gid in ['', 'x'*64, 'not present']:
-        assert sql("SELECT partdist.native_prepared_proof('%s')" % gid, check=False).returncode != 0
-    result.update(passed=True, wal=wal, checkpoint=checkpoint, normal_restart=normal,
-                  reused_gid=reused, process_crash_recovery=recovered,
-                  concurrent_finish_refused=True, same_backend_error_and_decline_cleanup=True,
-                  corrupted_file_refused_without_completing=True, driver_prepare_ready=False)
+            with file.open('wb') as f: f.write(original); f.flush(); os.fsync(f.fileno())
+        assert proof('native_proof_wal', 'restored-file')['digest'] == wal['digest']
+        sql("COMMIT PREPARED 'native_proof_wal'", 'commit-original')
+        assert sql('SELECT array_agg(id ORDER BY id) FROM public.native_proof_rows', 'committed-data').stdout.strip() == '{1}'
+        assert sql("SELECT partdist.native_prepared_proof('native_proof_wal')", 'completed-not-prepared', check=False).returncode != 0
+        prepare('native_proof_wal', 2)
+        reused = proof('native_proof_wal', 'reused-gid')
+        assert reused['full_xid'] != wal['full_xid'] and reused['digest'] != wal['digest']
+        # Kill the exact new test postmaster, retain all original files, and let
+        # native crash recovery rediscover the still-prepared transaction.
+        before = pg_pids()
+        postmaster = int((data/'postmaster.pid').read_text().splitlines()[0])
+        assert postmaster in before
+        os.kill(postmaster, signal.SIGKILL); started = False
+        for _ in range(200):
+            reap()
+            if not pg_pids(): break
+            time.sleep(.05)
+        assert not pg_pids(), pg_pids()
+        (root/'crash.json').write_text(json.dumps({'kind': 'SIGKILL of exact disposable postmaster, not power loss', 'postmaster': postmaster, 'original_pids': before}))
+        start('restart-after-process-crash')
+        recovered = proof('native_proof_wal', 'crash-recovered-image')
+        assert recovered['digest'] == reused['digest'] and recovered['full_xid'] == reused['full_xid']
+        sql("ROLLBACK PREPARED 'native_proof_wal'", 'rollback-recovered')
+        assert sql('SELECT array_agg(id ORDER BY id) FROM public.native_proof_rows', 'rollback-data').stdout.strip() == '{1}'
+        assert sql('SELECT count(*) FROM pg_prepared_xacts', 'no-prepared-left').stdout.strip() == '0'
+        for gid in ['', 'x'*64, 'not present']:
+            assert sql("SELECT partdist.native_prepared_proof('%s')" % gid, check=False).returncode != 0
+        result.update(passed=True, wal=wal, checkpoint=checkpoint, normal_restart=normal,
+                      reused_gid=reused, process_crash_recovery=recovered,
+                      concurrent_finish_refused=True, same_backend_error_and_decline_cleanup=True,
+                      corrupted_file_refused_without_completing=True, driver_prepare_ready=False)
     if args.driver_seal:
         from test_native_driver_seal import run as driver_seal_tests
         driver_seal_tests(globals())
+    if args.prepared_scope:
+        from test_native_prepared_scope import run as prepared_scope_tests
+        prepared_scope_tests(globals())
+        if args.scope_only:
+            result.update(passed=True,scope='Production native prepared transaction-lifetime exclusion only; no Raft vote or business acceptance.',driver_prepare_ready=False)
 except BaseException:
     result['passed'] = False
     result['failure'] = traceback.format_exc()

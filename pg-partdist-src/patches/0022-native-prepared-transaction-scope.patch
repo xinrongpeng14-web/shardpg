@@ -1,0 +1,168 @@
+--- a/src/include/access/twophase.h
++++ b/src/include/access/twophase.h
+@@ -84,6 +84,19 @@
+ 									Size struct_bytes, ShardpgPreparedImageObserverV1 observer,
+ 									void *arg);
+ 
++/* A remote verifier may retain the original GXACT until its explicit
++ * top-level transaction commits/aborts (or the backend exits). This excludes
++ * native completion across SQL commands while a coordinator persists a vote.
++ * It does not certify a seal, replication, durability settings or an outcome.
++ * The observer has the same borrowed-image contract as V1. A false return or
++ * ERROR retains nothing; only one native scope may be held by a backend. */
++#define SHARDPG_PREPARED_SCOPE_API_VERSION 1
++extern PGDLLIMPORT const uint32 shardpg_prepared_scope_api_version;
++extern bool ShardpgHoldPreparedImageV1(const char *gid, uint32 api_version,
++                                     Size struct_bytes, ShardpgPreparedImageObserverV1 observer,
++                                     void *arg);
++extern bool ShardpgPreparedImageScopeHeldV1(const char *gid, uint64 full_xid);
++
+ extern void PrepareRedoAdd(char *buf, XLogRecPtr start_lsn,
+ 						   XLogRecPtr end_lsn, RepOriginId origin_id);
+ extern void PrepareRedoRemove(TransactionId xid, bool giveWarning);
+--- a/src/backend/access/transam/twophase.c
++++ b/src/backend/access/transam/twophase.c
+@@ -199,6 +199,11 @@
+  */
+ static GlobalTransaction MyLockedGxact = NULL;
+ static bool shardpg_prepared_image_active = false;
++static bool shardpg_prepared_image_retained = false;
++static bool shardpg_prepared_scope_callback_registered = false;
++static uint64 shardpg_prepared_scope_full_xid = 0;
++static char shardpg_prepared_scope_gid[GIDSIZE];
++const uint32 shardpg_prepared_scope_api_version = SHARDPG_PREPARED_SCOPE_API_VERSION;
+ const uint32 shardpg_prepared_image_api_version = SHARDPG_PREPARED_IMAGE_API_VERSION;
+ 
+ static bool twophaseExitRegistered = false;
+@@ -324,6 +329,9 @@
+ AtAbort_Twophase(void)
+ {
+ 	shardpg_prepared_image_active = false;
++	shardpg_prepared_image_retained = false;
++	shardpg_prepared_scope_full_xid = 0;
++	shardpg_prepared_scope_gid[0] = '\0';
+ 	if (MyLockedGxact == NULL)
+ 		return;
+ 
+@@ -1493,14 +1501,40 @@
+  * ReadTwoPhaseFile verifies the file CRC; XlogReadTwoPhaseData verifies the WAL
+  * record CRC and XACT/PREPARE type. Neither absence nor read failure is an
+  * outcome. The callback must separately establish any Raft voting authority. */
+-bool
+-ShardpgWithPreparedImageV1(const char *gid, uint32 api_version, Size struct_bytes,
+-						  ShardpgPreparedImageObserverV1 observer, void *arg)
++static void
++shardpg_prepared_scope_at_xact(XactEvent event, void *arg)
++{
++	(void) arg;
++	if (event == XACT_EVENT_PRE_PREPARE && shardpg_prepared_image_active)
++		ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
++						errmsg("cannot prepare a native image verification transaction")));
++	if (event == XACT_EVENT_PRE_COMMIT && shardpg_prepared_image_active &&
++		!shardpg_prepared_image_retained)
++		ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
++						errmsg("cannot end a native prepared image observer transaction")));
++	if ((event == XACT_EVENT_COMMIT || event == XACT_EVENT_ABORT ||
++		 event == XACT_EVENT_PARALLEL_COMMIT || event == XACT_EVENT_PARALLEL_ABORT) &&
++		shardpg_prepared_image_retained)
++	{
++		shardpg_prepared_image_retained = false;
++		shardpg_prepared_image_active = false;
++		shardpg_prepared_scope_full_xid = 0;
++		shardpg_prepared_scope_gid[0] = '\0';
++		if (MyLockedGxact != NULL)
++			PostPrepare_Twophase();
++	}
++}
++
++static bool
++shardpg_read_prepared_image(const char *gid, uint32 api_version, Size struct_bytes,
++                           ShardpgPreparedImageObserverV1 observer, void *arg,
++                           bool retain)
+ {
+ 	GlobalTransaction gxact;
+ 	char *volatile buf = NULL;
+ 	ShardpgPreparedImageV1 image = {0};
+ 	bool result = false;
++	volatile bool keep = false;
+ 	TransactionId xid;
+ 	XLogRecPtr start_lsn, end_lsn;
+ 	bool ondisk;
+@@ -1510,6 +1544,17 @@
+ 		ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("invalid native prepared image API request")));
+ 	if (shardpg_prepared_image_active || MyLockedGxact != NULL)
+ 		ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("native prepared transaction scope is already in use")));
++	if (retain)
++	{
++		if (!IsTransactionBlock() || IsSubTransaction())
++			ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
++							errmsg("native prepared image hold requires an explicit top-level transaction")));
++		if (!shardpg_prepared_scope_callback_registered)
++		{
++			RegisterXactCallback(shardpg_prepared_scope_at_xact, NULL);
++			shardpg_prepared_scope_callback_registered = true;
++		}
++	}
+ 	gxact = LockGXact(gid, GetUserId());
+ 	shardpg_prepared_image_active = true;
+ 	PG_TRY();
+@@ -1577,16 +1622,56 @@
+ 		result = observer(&image, arg);
+ 		if (MyLockedGxact != gxact || !gxact->valid || gxact->locking_backend != MyBackendId)
+ 			ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("native prepared image observer changed its transaction scope")));
++		if (retain && result)
++		{
++			shardpg_prepared_scope_full_xid = image.full_xid;
++			strlcpy(shardpg_prepared_scope_gid, gid, sizeof(shardpg_prepared_scope_gid));
++			shardpg_prepared_image_retained = true;
++			keep = true;
++		}
+ 	}
+ 	PG_FINALLY();
+ 	{
+ 		if (buf) pfree((char *)buf);
+-		shardpg_prepared_image_active = false;
+-		if (MyLockedGxact == gxact)
+-			PostPrepare_Twophase();
++		if (!keep)
++		{
++			shardpg_prepared_image_active = false;
++			if (MyLockedGxact == gxact)
++				PostPrepare_Twophase();
++		}
+ 	}
+ 	PG_END_TRY();
+ 	return result;
++}
++
++bool
++ShardpgWithPreparedImageV1(const char *gid, uint32 api_version, Size struct_bytes,
++                          ShardpgPreparedImageObserverV1 observer, void *arg)
++{
++	return shardpg_read_prepared_image(gid, api_version, struct_bytes, observer, arg, false);
++}
++
++bool
++ShardpgHoldPreparedImageV1(const char *gid, uint32 api_version, Size struct_bytes,
++                          ShardpgPreparedImageObserverV1 observer, void *arg)
++{
++	return shardpg_read_prepared_image(gid, api_version, struct_bytes, observer, arg, true);
++}
++
++bool
++ShardpgPreparedImageScopeHeldV1(const char *gid, uint64 full_xid)
++{
++	bool held;
++	if (gid == NULL || full_xid < FirstNormalTransactionId ||
++		!shardpg_prepared_image_retained || !shardpg_prepared_image_active ||
++		MyLockedGxact == NULL || full_xid != shardpg_prepared_scope_full_xid ||
++		strcmp(gid, shardpg_prepared_scope_gid) != 0)
++		return false;
++	LWLockAcquire(TwoPhaseStateLock, LW_SHARED);
++	held = MyLockedGxact->valid && MyLockedGxact->locking_backend == MyBackendId &&
++		TransactionIdEquals(MyLockedGxact->xid, (TransactionId) full_xid);
++	LWLockRelease(TwoPhaseStateLock);
++	return held;
+ }
+ 
+ /*

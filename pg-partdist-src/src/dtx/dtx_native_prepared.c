@@ -13,6 +13,8 @@
 #include "utils/builtins.h"
 #include "utils/json.h"
 #include "utils/jsonb.h"
+#include <errno.h>
+#include <stdlib.h>
 
 #ifdef SHARDPG_PREPARED_IMAGE_API_VERSION
 typedef bool (*NativeImageFn)(const char *, uint32, Size,
@@ -292,6 +294,82 @@ DtxWithNativePreparedDriverProof(const char *gid, const unsigned char *expected_
 #endif
 }
 
+#ifdef SHARDPG_PREPARED_SCOPE_API_VERSION
+typedef bool (*NativeScopeHeldFn)(const char *, uint64);
+static NativeImageFn native_hold_image;
+static NativeScopeHeldFn native_scope_held;
+#endif
+
+bool
+DtxNativePreparedScopeSupported(void)
+{
+#ifdef SHARDPG_PREPARED_SCOPE_API_VERSION
+    const uint32 *version=dlsym(RTLD_DEFAULT,"shardpg_prepared_scope_api_version");
+    native_hold_image=(NativeImageFn)dlsym(RTLD_DEFAULT,"ShardpgHoldPreparedImageV1");
+    native_scope_held=(NativeScopeHeldFn)dlsym(RTLD_DEFAULT,"ShardpgPreparedImageScopeHeldV1");
+    return DtxNativePreparedSupported() && version && *version==SHARDPG_PREPARED_SCOPE_API_VERSION &&
+           native_hold_image && native_scope_held;
+#else
+    return false;
+#endif
+}
+
+bool
+DtxNativePreparedScopeHeld(const char *gid, uint64 full_xid)
+{
+#ifdef SHARDPG_PREPARED_SCOPE_API_VERSION
+    return gid && DtxNativePreparedScopeSupported() && native_scope_held(gid,full_xid);
+#else
+    return false;
+#endif
+}
+
+static void
+native_observer_require_retained_scope(const char *gid, bool observer)
+{
+    native_observer_require_scope(gid,observer);
+    if(!DtxNativePreparedScopeSupported())
+        ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                       errmsg("native prepared transaction-lifetime scope is unavailable"),
+                       errhint("Use the matching PostgreSQL 0022 patch and rebuilt pg_partdist. A single image observation cannot substitute for this scope.")));
+    if(!IsTransactionBlock())
+        ereport(ERROR,(errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                       errmsg("native prepared hold requires an explicit top-level verification transaction")));
+}
+
+bool
+DtxHoldNativePreparedProof(const char *gid, DtxNativePreparedObserverV1 observer, void *arg)
+{
+    native_observer_require_retained_scope(gid,observer!=NULL);
+#ifdef SHARDPG_PREPARED_SCOPE_API_VERSION
+    {
+        NativeObserver context={gid,observer,arg};
+        return native_hold_image(gid,SHARDPG_PREPARED_IMAGE_API_VERSION,
+                                 sizeof(ShardpgPreparedImageV1),observe_native_image,&context);
+    }
+#else
+    return false;
+#endif
+}
+
+bool
+DtxHoldNativePreparedDriverProof(const char *gid, const unsigned char *seal,
+                                 DtxNativePreparedDriverObserverV1 observer, void *arg)
+{
+    native_observer_require_retained_scope(gid,observer!=NULL);
+    if(!native_driver_supported() || !seal)
+        ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("native driver hold requires its exact original participant seal")));
+#ifdef SHARDPG_PREPARED_SCOPE_API_VERSION
+    {
+        NativeObserver context={gid,NULL,arg,observer,seal};
+        return native_hold_image(gid,SHARDPG_PREPARED_IMAGE_API_VERSION,
+                                 sizeof(ShardpgPreparedImageV1),observe_native_image,&context);
+    }
+#else
+    return false;
+#endif
+}
+
 void
 DtxNativePreparedInit(void)
 {
@@ -304,8 +382,13 @@ DtxNativePreparedInit(void)
         1, sizeof(DtxNativePreparedDriverProviderV1), native_driver_supported,
         DtxWithNativePreparedDriverProof
     };
+    static const DtxNativePreparedScopeProviderV1 scope = {
+        1,sizeof(DtxNativePreparedScopeProviderV1),DtxNativePreparedScopeSupported,
+        DtxHoldNativePreparedProof,DtxHoldNativePreparedDriverProof,DtxNativePreparedScopeHeld
+    };
     *slot = (void *)&provider;
     *find_rendezvous_variable("partdist_native_prepared_driver_v1") = (void *)&driver;
+    *find_rendezvous_variable("partdist_native_prepared_scope_v1") = (void *)&scope;
 }
 
 static bool
@@ -410,4 +493,87 @@ partdist_native_prepared_driver_proof(PG_FUNCTION_ARGS)
                                          copy_driver_json, &output))
         ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("native prepared driver observation did not complete")));
     PG_RETURN_DATUM(output);
+}
+
+static void
+native_scope_sql_gid(text *input, char gid[DTX_NATIVE_PREPARED_GID_MAX+1])
+{
+    Size len=VARSIZE_ANY_EXHDR(input);
+    if(!len || len>DTX_NATIVE_PREPARED_GID_MAX || memchr(VARDATA_ANY(input),'\0',len))
+        ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("native prepared scope requires an original GID of 1..63 bytes")));
+    memcpy(gid,VARDATA_ANY(input),len);gid[len]='\0';
+}
+
+static Datum
+native_scoped_proof_json(Datum json, const DtxNativePreparedProofV1 *proof)
+{
+    char *scope;
+    if(!DtxNativePreparedScopeHeld(proof->gid,proof->full_xid))
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("original native prepared scope is no longer held")));
+    scope=psprintf("{\"scope_held\":true,\"scope_backend_pid\":%d,\"authorizes_vote\":false}",MyProcPid);
+    return DirectFunctionCall2(jsonb_concat,json,DirectFunctionCall1(jsonb_in,CStringGetDatum(scope)));
+}
+
+PG_FUNCTION_INFO_V1(partdist_native_prepared_scope_proof);
+Datum
+partdist_native_prepared_scope_proof(PG_FUNCTION_ARGS)
+{
+    char gid[DTX_NATIVE_PREPARED_GID_MAX+1];
+    DtxNativePreparedProofV1 proof;
+    if(!superuser())
+        ereport(ERROR,(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),errmsg("native prepared scope requires superuser")));
+    native_scope_sql_gid(PG_GETARG_TEXT_PP(0),gid);
+    if(!DtxHoldNativePreparedProof(gid,copy_proof,&proof))
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native prepared scope did not retain its original image")));
+    PG_RETURN_DATUM(native_scoped_proof_json(native_proof_json(&proof),&proof));
+}
+
+typedef struct NativeScopedDriverOutput
+{
+    Datum json;
+    DtxNativePreparedProofV1 proof;
+} NativeScopedDriverOutput;
+
+static bool
+copy_scoped_driver(const DtxNativePreparedDriverProofV1 *proof, void *arg)
+{
+    NativeScopedDriverOutput *output=arg;
+    output->proof=proof->native;
+    return copy_driver_json(proof,&output->json);
+}
+
+PG_FUNCTION_INFO_V1(partdist_native_prepared_driver_scope_proof);
+Datum
+partdist_native_prepared_driver_scope_proof(PG_FUNCTION_ARGS)
+{
+    char gid[DTX_NATIVE_PREPARED_GID_MAX+1];
+    bytea *seal=PG_GETARG_BYTEA_PP(1);
+    NativeScopedDriverOutput output={0};
+    if(!superuser())
+        ereport(ERROR,(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),errmsg("native driver prepared scope requires superuser")));
+    native_scope_sql_gid(PG_GETARG_TEXT_PP(0),gid);
+    if(VARSIZE_ANY_EXHDR(seal)!=32)
+        ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("native driver scope requires the exact 32-byte participant seal")));
+    if(!DtxHoldNativePreparedDriverProof(gid,(unsigned char *)VARDATA_ANY(seal),copy_scoped_driver,&output))
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native prepared driver scope did not retain its original image")));
+    PG_RETURN_DATUM(native_scoped_proof_json(output.json,&output.proof));
+}
+
+PG_FUNCTION_INFO_V1(partdist_native_prepared_scope_held);
+Datum
+partdist_native_prepared_scope_held(PG_FUNCTION_ARGS)
+{
+    char gid[DTX_NATIVE_PREPARED_GID_MAX+1];
+    text *input=PG_GETARG_TEXT_PP(1);
+    char *number=text_to_cstring(input),*end;
+    unsigned long long full_xid;
+    Size len=VARSIZE_ANY_EXHDR(input);
+    if(!superuser())
+        ereport(ERROR,(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),errmsg("native prepared scope inspection requires superuser")));
+    native_scope_sql_gid(PG_GETARG_TEXT_PP(0),gid);
+    errno=0;full_xid=strtoull(number,&end,10);
+    if(!len || len>20 || memchr(VARDATA_ANY(input),'\0',len) || number[0]<'1' || number[0]>'9' ||
+       *end || errno || full_xid<3)
+        ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("native prepared scope requires its canonical full transaction ID")));
+    PG_RETURN_BOOL(DtxNativePreparedScopeHeld(gid,(uint64)full_xid));
 }

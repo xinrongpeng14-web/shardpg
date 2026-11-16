@@ -11,3 +11,19 @@ CREATE OR REPLACE FUNCTION partdist.native_prepared_driver_proof(text,bytea DEFA
 RETURNS jsonb LANGUAGE C VOLATILE PARALLEL UNSAFE
 AS '$libdir/pg_partdist', 'partdist_native_prepared_driver_proof';
 REVOKE ALL ON FUNCTION partdist.native_prepared_driver_proof(text,bytea) FROM PUBLIC;
+
+-- Hold native completion exclusion across commands in an explicit verifier
+-- transaction. Commit/abort/disconnect releases only the verification scope;
+-- the original prepared transaction remains. No Raft vote is authorized.
+CREATE OR REPLACE FUNCTION partdist.native_prepared_scope_proof(text)
+RETURNS jsonb LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE
+AS '$libdir/pg_partdist','partdist_native_prepared_scope_proof';
+CREATE OR REPLACE FUNCTION partdist.native_prepared_driver_scope_proof(text,bytea)
+RETURNS jsonb LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE
+AS '$libdir/pg_partdist','partdist_native_prepared_driver_scope_proof';
+CREATE OR REPLACE FUNCTION partdist.native_prepared_scope_held(text,text)
+RETURNS boolean LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE
+AS '$libdir/pg_partdist','partdist_native_prepared_scope_held';
+REVOKE ALL ON FUNCTION partdist.native_prepared_scope_proof(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION partdist.native_prepared_driver_scope_proof(text,bytea) FROM PUBLIC;
+REVOKE ALL ON FUNCTION partdist.native_prepared_scope_held(text,text) FROM PUBLIC;

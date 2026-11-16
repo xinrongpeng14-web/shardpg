@@ -137,3 +137,30 @@ test_native_prepared_decline(PG_FUNCTION_ARGS)
     PG_RETURN_BOOL(provider()->with_proof(text_to_cstring(PG_GETARG_TEXT_PP(0)),
                                           decline_image, NULL));
 }
+
+static const DtxNativePreparedScopeProviderV1 *
+scope_provider(void)
+{
+    void **slot;
+    const DtxNativePreparedScopeProviderV1 *p;
+    load_file("$libdir/pg_partdist",false);
+    slot=find_rendezvous_variable("partdist_native_prepared_scope_v1");p=*slot;
+    if(!p || p->api_version!=1 || p->struct_bytes!=sizeof(*p) || !p->supported ||
+       !p->hold || !p->hold_driver || !p->held || !p->supported())
+        elog(ERROR,"native prepared scope production provider unavailable");
+    return p;
+}
+
+PG_FUNCTION_INFO_V1(test_native_prepared_scope_error);
+Datum
+test_native_prepared_scope_error(PG_FUNCTION_ARGS)
+{
+    PG_RETURN_BOOL(scope_provider()->hold(text_to_cstring(PG_GETARG_TEXT_PP(0)),fail_image,NULL));
+}
+
+PG_FUNCTION_INFO_V1(test_native_prepared_scope_decline);
+Datum
+test_native_prepared_scope_decline(PG_FUNCTION_ARGS)
+{
+    PG_RETURN_BOOL(scope_provider()->hold(text_to_cstring(PG_GETARG_TEXT_PP(0)),decline_image,NULL));
+}
