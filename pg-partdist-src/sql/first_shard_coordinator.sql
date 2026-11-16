@@ -344,6 +344,10 @@ BEGIN
     INSERT INTO partdist.dtx_coord_tx(dtxid,coord_gsid) VALUES(p_xid,p_coord)
     ON CONFLICT DO NOTHING;
     SELECT * INTO STRICT t FROM partdist.dtx_coord_tx WHERE dtxid=p_xid FOR UPDATE;
+    IF partdist.pg_raft_dtx_driver_is_sealed(p_coord,p_xid) THEN
+        RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='original native driver participant set is already sealed',
+            HINT='Resume the original sealed request; rolling back a SQL phase does not reopen the native participant set.';
+    END IF;
     IF t.coord_gsid <> p_coord OR t.phase <> 'OPEN' THEN
         RAISE EXCEPTION 'coordinator changed or participant set already sealed';
     END IF;
@@ -365,6 +369,9 @@ RETURNS jsonb LANGUAGE plpgsql SET search_path=pg_catalog,partdist AS $$
 DECLARE t partdist.dtx_coord_tx; shards bigint[];
 BEGIN
     SELECT * INTO STRICT t FROM partdist.dtx_coord_tx WHERE dtxid=p_xid FOR UPDATE;
+    IF partdist.pg_raft_dtx_driver_is_sealed(t.coord_gsid,p_xid) THEN
+        RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='sealed-driver transaction cannot use legacy participant sealing';
+    END IF;
     IF t.phase='ABORT' THEN RAISE EXCEPTION 'transaction already aborted'; END IF;
     IF NOT EXISTS (SELECT FROM partdist.pg_raft_group_status()
                    WHERE group_id=t.coord_gsid AND state='leader') THEN

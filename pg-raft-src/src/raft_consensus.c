@@ -38,6 +38,8 @@
 #include "raft_peer_auth.h"
 #include "raft_seen_index.h"
 #include "shard_managed_database_protocol.h"
+#include "dtx_record.h"
+#include "dtx_native_prepared.h"
 #include "commands/dbcommands.h"
 #include <dlfcn.h>                    /* optional, versioned core SCRAM-PLUS proof */
 
@@ -499,6 +501,10 @@ typedef struct RaftGroupCtx
     RaftConsensusShmem *cons;
     RaftLogShmem       *log;
 } RaftGroupCtx;
+
+static bool data_peer_driver_format_matches(RaftGroupCtx *,
+                       const RaftMembershipMachine *, uint32, const char **);
+static void dtx_reject_legacy_driver_decision(RaftGroupCtx *, int64);
 
 /* Immutable provenance of the initial empty physical placement. RLI ACTIVE
  * is written only after this independently durable file and the empty
@@ -21969,6 +21975,9 @@ data_peer_cleanup_capability_matches(RaftGroupCtx *ctx,
 
     *why = "local durable cleanup protocol capability is unavailable";
     valid = data_local_cleanup_capabilities(ctx, &caps);
+    if (valid && (caps & RDL_CAP_DTX_DRIVER) &&
+        !data_peer_driver_format_matches(ctx, machine, target, why))
+        return false;
     if (!valid || !(caps & RDL_CAP_CLEANUP_FENCE))
         return valid;
     if (target == (uint32) pg_raft_node_id)
@@ -28037,6 +28046,7 @@ pg_raft_dtx_decide(PG_FUNCTION_ARGS)
     PG_TRY();
     {
         dtx_decision_barrier(&ctx);
+        dtx_reject_legacy_driver_decision(&ctx, dtxid);
         dtx_validate_retained_request(coord_gsid, dtxid, verdict == 1 ? parts_sql : NULL);
         /* 进入临界区后再查一次：等待期间可能已被恢复守护写了决议 */
         existing = dtx_lookup_decision(dtxid);
@@ -28097,6 +28107,7 @@ pg_raft_dtx_choose_commit(PG_FUNCTION_ARGS)
     PG_TRY();
     {
         dtx_decision_barrier(&ctx);
+        dtx_reject_legacy_driver_decision(&ctx, id);
         dtx_validate_retained_request(coord, id, parts_sql);
         verdict = dtx_lookup_decision(id);
         if (verdict == 0 && !dtx_has_commit_decision(id))
@@ -28337,6 +28348,7 @@ pg_raft_dtx_status(PG_FUNCTION_ARGS)
     PG_TRY();
     {
         dtx_decision_barrier(&ctx);
+        dtx_reject_legacy_driver_decision(&ctx, dtxid);
         dtx_validate_retained_request(coord_gsid, dtxid, NULL);
         existing = dtx_lookup_decision(dtxid);
         if (existing == 0 && !dtx_has_commit_decision(dtxid))
@@ -32365,4 +32377,586 @@ pg_raft_group_stage_allocated(PG_FUNCTION_ARGS)
         "{\"state\":\"staged_nonvoting\",\"group_id\":%lld,\"node_id\":%d,\"request\":\"%s\","
         "\"local_incarnation\":%llu,\"history_sequence\":%llu,\"control_anchored\":true,\"data_ready\":false,\"voting_granted\":false}",
         (long long)gid, pg_raft_node_id, req, (unsigned long long)replica.local_incarnation, (unsigned long long)replica.sequence))));
+}
+
+/* The fixed first-shard writer owns this backend-local scope only while
+ * appending its exact canonical frame. The ParWAL callback runs under an
+ * LWLock: it must not use SPI, network, allocation or transition locks. The
+ * ordinary capture path independently rechecks writer/RLI/RDL authority. */
+typedef struct DtxDriverWriteScope
+{
+    bool active;
+    RaftGroupCtx ctx;
+    Oid oid;
+    int64 term;
+    uint64 generation, config_index, config_term;
+    TimestampTz reload;
+    const unsigned char *frame;
+    size_t length;
+} DtxDriverWriteScope;
+static DtxDriverWriteScope dtx_driver_write_scope;
+
+static bool
+dtx_driver_write_allowed(Oid oid, uint8 kind, const unsigned char *frame, size_t len)
+{
+    DtxDriverWriteScope *scope = &dtx_driver_write_scope;
+    RaftMembershipMachine machine;
+    bool valid;
+
+    if (!scope->active || oid != scope->oid || kind != DTX_DRIVER_PREPARE_SET ||
+        !frame || len != scope->length || memcmp(frame, scope->frame, len) ||
+        !enableFsync || ConfigReloadPending || PgReloadTime != scope->reload)
+        return false;
+    SpinLockAcquire(&scope->ctx.cons->mutex);
+    valid = scope->ctx.g->in_use && scope->ctx.g->slot_generation == scope->ctx.slot_generation &&
+            scope->ctx.cons->state == RAFT_LEADER && scope->ctx.cons->current_term == scope->term &&
+            !scope->ctx.g->hs_failed && !scope->ctx.g->physical_conflict_pending;
+    SpinLockRelease(&scope->ctx.cons->mutex);
+    if (!valid) return false;
+    SpinLockAcquire(&scope->ctx.log->mutex);
+    valid = group_membership_machine_locked(&scope->ctx, &machine) && !machine.has_pending &&
+            machine.committed.phase == RAFT_MEMBERSHIP_STABLE &&
+            machine.committed.identity.group_generation == scope->generation &&
+            machine.committed.config_index == scope->config_index &&
+            machine.committed.config_term == scope->config_term;
+    SpinLockRelease(&scope->ctx.log->mutex);
+    return valid;
+}
+
+void
+pg_raft_driver_install_hooks(void)
+{
+    void **slot = find_rendezvous_variable("partdist_dtx_driver_write_scope_v1");
+    if (*slot && *slot != (void *)dtx_driver_write_allowed)
+        elog(ERROR, "pg_raft: a different driver writer provider is installed");
+    *slot = (void *)dtx_driver_write_allowed;
+}
+
+static const DtxDriverCodecV1 *
+dtx_driver_codec(void)
+{
+    void **slot = find_rendezvous_variable("partdist_dtx_driver_codec_v1");
+    const DtxDriverCodecV1 *codec = slot ? *slot : NULL;
+    if (!codec || codec->api_version != DTX_DRIVER_CODEC_API_VERSION ||
+        codec->struct_bytes != sizeof(*codec) || codec->info_bytes != sizeof(DtxDriverWireInfo) ||
+        !codec->validate || !codec->encode || !codec->parse_gid)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: matching native driver codec is unavailable"),
+                        errhint("Load the matching pg_partdist and pg_raft modules; a hook symbol alone is not protocol readiness.")));
+    return codec;
+}
+
+static bool
+dtx_driver_local_format(RaftGroupCtx *ctx, const RaftMembershipConfig *expected,
+                         const RniNodeIdentity *identity, const unsigned char database[16], Oid oid)
+{
+    ShardManagedDatabaseProofV1 proof;
+    RaftMembershipMachine machine;
+    char name[NAMEDATALEN];
+    uint64 caps;
+    bool valid;
+    void **slot = find_rendezvous_variable("partdist_native_prepared_driver_v1");
+    const DtxNativePreparedDriverProviderV1 *provider = slot ? *slot : NULL;
+
+    (void)dtx_driver_codec();
+    if (!provider || provider->api_version != DTX_NATIVE_PREPARED_API_VERSION ||
+        provider->struct_bytes != sizeof(*provider) || !provider->supported || !provider->with_proof ||
+        !provider->supported() || managed_database_proof(&proof, NULL, name) != 1 ||
+        proof.database_oid != MyDatabaseId || oid != MyDatabaseId ||
+        proof.node_id != identity->node_id || proof.system_identifier != identity->system_identifier ||
+        memcmp(proof.node_incarnation.data, identity->incarnation, 16) ||
+        memcmp(proof.cluster.data, expected->identity.cluster_uuid, 16) ||
+        memcmp(proof.database.data, database, 16) ||
+        !data_local_cleanup_capabilities(ctx, &caps) || !(caps & RDL_CAP_DTX_DRIVER) ||
+        !raft_admission_healthy(ctx))
+        return false;
+    {
+        char *connected_name=get_database_name(MyDatabaseId);
+        if(!connected_name || strcmp(connected_name,name)) return false;
+        pfree(connected_name);
+    }
+    SpinLockAcquire(&ctx->log->mutex);
+    valid = group_membership_machine_locked(ctx, &machine) &&
+            machine.committed.identity.group_generation == expected->identity.group_generation &&
+            machine.committed.config_index == expected->config_index &&
+            machine.committed.config_term == expected->config_term &&
+            !memcmp(machine.committed.identity.cluster_uuid, expected->identity.cluster_uuid, 16);
+    SpinLockRelease(&ctx->log->mutex);
+    return valid;
+}
+
+/* Read-only format observation, never an upgrade, vote or recovery receipt.
+ * Exact committed JOINT configurations are allowed here: FINAL must remain
+ * possible after the old leader has been removed. The writer separately
+ * requires a stable configuration with no pending suffix. */
+PG_FUNCTION_INFO_V1(pg_raft_group_driver_format);
+Datum
+pg_raft_group_driver_format(PG_FUNCTION_ARGS)
+{
+    RaftGroupCtx ctx;
+    RaftMembershipConfig expected = {0};
+    RniNodeIdentity identity = {0};
+    char *system = text_to_cstring(PG_GETARG_TEXT_PP(5));
+    char *end;
+    unsigned long long sid;
+    int32 node = PG_GETARG_INT32(4);
+    int64 gid = PG_GETARG_INT64(0), generation = PG_GETARG_INT64(1);
+    int64 index = PG_GETARG_INT64(2), term = PG_GETARG_INT64(3);
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE), errmsg("pg_raft: driver format observation requires superuser")));
+    errno = 0; sid = strtoull(system, &end, 10);
+    if (!system[0] || !isdigit((unsigned char)system[0]) || *end || errno || !sid ||
+        gid <= 0 || generation <= 0 || index < 0 || term < 0 ||
+        ((index == 0) != (term == 0)) || node <= 0)
+        PG_RETURN_BOOL(false);
+    identity.node_id = node; identity.system_identifier = sid;
+    memcpy(identity.incarnation, PG_GETARG_UUID_P(6)->data, 16);
+    expected.identity.group_id = gid; expected.identity.group_generation = generation;
+    memcpy(expected.identity.cluster_uuid, PG_GETARG_UUID_P(7)->data, 16);
+    expected.config_index = index; expected.config_term = term;
+    parse_peers(); restore_groups_if_needed();
+    if (node != pg_raft_node_id || !raft_group_ctx(gid, &ctx)) PG_RETURN_BOOL(false);
+    restore_hard_state_if_needed(&ctx);
+    if (!restore_persistent_log_if_needed(&ctx) || !raft_hardstate_healthy(&ctx)) PG_RETURN_BOOL(false);
+    PG_RETURN_BOOL(dtx_driver_local_format(&ctx, &expected, &identity, PG_GETARG_UUID_P(8)->data, PG_GETARG_OID(9)));
+}
+
+static bool
+data_peer_driver_format_matches(RaftGroupCtx *ctx, const RaftMembershipMachine *machine,
+                                 uint32 target, const char **why)
+{
+    RniNodeLedgerEntry node;
+    ShardManagedDatabaseProofV1 database_proof;
+    PGconn *conn;
+    PGresult *result;
+    uint32 i;
+    int slot;
+    bool found = false, valid;
+    char gid[32], generation[32], index[32], term[32], node_id[16], system[32], oid[16];
+    char incarnation[37], cluster[37], database[37];
+    const char *values[10];
+    char database_name[NAMEDATALEN];
+
+    *why = "target must recover the matching driver reader and durable format before it can vote";
+    if (managed_database_proof(&database_proof,NULL,database_name)!=1 ||
+        database_proof.database_oid!=MyDatabaseId ||
+        !refresh_control_genesis() || !control_node_ledger) return false;
+    for (i = 0; i < control_node_ledger->node_count; i++)
+        if (control_node_ledger->nodes[i].identity.node_id == target)
+        { node = control_node_ledger->nodes[i]; found = true; break; }
+    if (!found || node.state != RNI_ACTIVE || node.database_feature_state != 2 ||
+        memcmp(node.database_uuid,database_proof.database.data,16)) return false;
+    if (target == (uint32)pg_raft_node_id)
+        return dtx_driver_local_format(ctx, &machine->committed, &node.identity, node.database_uuid, node.database_oid);
+    for (slot = 0; slot < n_peers; slot++) if (peers[slot].node_id == (int)target) break;
+    if (slot == n_peers || !(conn = peer_conn_get(&peers[slot]))) return false;
+    snprintf(gid,sizeof(gid),"%lld",(long long)ctx->group_id);
+    snprintf(generation,sizeof(generation),"%llu",(unsigned long long)machine->committed.identity.group_generation);
+    snprintf(index,sizeof(index),"%llu",(unsigned long long)machine->committed.config_index);
+    snprintf(term,sizeof(term),"%llu",(unsigned long long)machine->committed.config_term);
+    snprintf(node_id,sizeof(node_id),"%u",target);
+    snprintf(system,sizeof(system),"%llu",(unsigned long long)node.identity.system_identifier);
+    snprintf(oid,sizeof(oid),"%u",node.database_oid);
+    rci_format_uuid(node.identity.incarnation,incarnation); rci_format_uuid(control_cluster_uuid,cluster);
+    rci_format_uuid(node.database_uuid,database);
+    values[0]=gid;values[1]=generation;values[2]=index;values[3]=term;values[4]=node_id;
+    values[5]=system;values[6]=incarnation;values[7]=cluster;values[8]=database;values[9]=oid;
+    result = pq_exec_params_bounded(conn,
+        "SELECT partdist.pg_raft_group_driver_format($1::bigint,$2::bigint,$3::bigint,$4::bigint,"
+        "$5::integer,$6::text,$7::uuid,$8::uuid,$9::uuid,$10::oid)", 10, values);
+    if (!result) { peer_conn_reset(slot); return false; }
+    valid = PQresultStatus(result) == PGRES_TUPLES_OK && PQntuples(result) == 1 &&
+            PQnfields(result) == 1 && !PQgetisnull(result,0,0) && !strcmp(PQgetvalue(result,0,0),"t");
+    PQclear(result);
+    return valid;
+}
+
+/* Reconstruct the original manifest from the physical committed prefix.
+ * SPI rows/cursors are never an authority to infer absence or issue a vote.
+ * Callers choosing an outcome first settle the captured prefix with a fresh
+ * leader quorum. Returned allocations belong to the caller, not SPI. */
+static Jsonb *
+dtx_driver_inspect(RaftGroupCtx *ctx, int64 xid, bytea **frame, bool *legacy)
+{
+    bool owned, isnull;
+    Oid types[2] = {INT8OID,INT8OID};
+    Datum args[2] = {Int64GetDatum(ctx->group_id),Int64GetDatum(xid)};
+    MemoryContext parent = CurrentMemoryContext, previous;
+    Jsonb *inspection;
+    char *hex;
+    Datum value;
+
+    *frame = NULL; *legacy = false;
+    if (!raft_persist_spi_begin(&owned)) elog(ERROR,"DTX requires SPI");
+    if (SPI_execute_with_args("SELECT j,j->'driver_state'->>'manifest_frame',"
+        "(j->>'legacy_outcome')::boolean FROM (SELECT partdist.dtx_driver_inspect_committed($1,$2) j) s",
+        2,types,args,NULL,false,1) != SPI_OK_SELECT || SPI_processed != 1)
+        elog(ERROR,"could not reconstruct original committed driver history");
+    value = SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull);
+    if (isnull) elog(ERROR,"committed driver history inspection is unavailable");
+    previous = MemoryContextSwitchTo(parent);
+    inspection = DatumGetJsonbPCopy(value);
+    MemoryContextSwitchTo(previous);
+    hex = SPI_getvalue(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,2);
+    if (hex)
+    {
+        previous = MemoryContextSwitchTo(parent);
+        *frame = DatumGetByteaP(DirectFunctionCall1(byteain,CStringGetDatum(psprintf("\\x%s",hex))));
+        MemoryContextSwitchTo(previous);
+    }
+    value = SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,3,&isnull);
+    if (isnull) elog(ERROR,"committed driver history classification is unavailable");
+    *legacy = DatumGetBool(value);
+    raft_persist_spi_end(owned);
+    return inspection;
+}
+
+static void
+dtx_reject_legacy_driver_decision(RaftGroupCtx *ctx, int64 xid)
+{
+    uint64 caps;
+    bytea *frame;
+    bool legacy;
+    if (!data_local_cleanup_capabilities(ctx,&caps))
+        elog(ERROR,"DTX cannot verify its native driver format");
+    if (!(caps & RDL_CAP_DTX_DRIVER)) return;
+    (void)dtx_driver_inspect(ctx,xid,&frame,&legacy);
+    if (frame)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("sealed-driver transaction cannot use the legacy decision path"),
+                        errhint("Resolve the original sealed request with the matching driver protocol; remote-only votes cannot omit the prepared driver.")));
+}
+
+/* Positive-only fence for mutable registration projections. A false result
+ * allows registration hints, not a decision: the actual seal/decision writer
+ * still establishes its fresh quorum and settles all captured history. */
+PG_FUNCTION_INFO_V1(pg_raft_dtx_driver_is_sealed);
+Datum
+pg_raft_dtx_driver_is_sealed(PG_FUNCTION_ARGS)
+{
+    RaftGroupCtx ctx;
+    int64 local_oid;
+    uint64 caps;
+    bytea *frame;
+    bool legacy;
+    int64 coord=PG_GETARG_INT64(0),xid=PG_GETARG_INT64(1);
+    if(!superuser())
+        ereport(ERROR,(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),errmsg("driver registration inspection requires superuser")));
+    if(coord<=0 || xid<=0 || !dtx_coord_ctx(coord,&ctx,&local_oid) ||
+       !data_local_cleanup_capabilities(&ctx,&caps))
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("driver registration coordinator history is unavailable")));
+    if(!(caps&RDL_CAP_DTX_DRIVER)) PG_RETURN_BOOL(false);
+    (void)dtx_driver_inspect(&ctx,xid,&frame,&legacy);
+    PG_RETURN_BOOL(frame!=NULL);
+}
+
+typedef struct DtxDriverRemoteRequest
+{
+    char gid[DTX_DRIVER_MAX_GID+1];
+    char host[RNI_HOST_MAX+1];
+    int32 port;
+    uint16 offset, count;
+} DtxDriverRemoteRequest;
+
+static void
+dtx_driver_copy_shards(ArrayType *array, DtxDriverWireInfo *info, uint16 *offset, uint16 *count)
+{
+    Datum *values;
+    bool *nulls;
+    int n, i;
+    uint64 last = 0;
+    if (ARR_ELEMTYPE(array) != INT8OID || ARR_NDIM(array) > 1 || ARR_HASNULL(array))
+        elog(ERROR,"driver shard inventory must be a one-dimensional nonnull bigint array");
+    deconstruct_array(array,INT8OID,8,true,'d',&values,&nulls,&n);
+    if (n > DTX_DRIVER_MAX_SHARDS - info->shard_count)
+        elog(ERROR,"driver complete shard inventory exceeds the protocol limit");
+    *offset = info->shard_count; *count = n;
+    for (i=0;i<n;i++)
+    {
+        int64 value = DatumGetInt64(values[i]);
+        if (nulls[i] || value <= 0 || (i && (uint64)value <= last))
+            elog(ERROR,"driver branch shards must be positive, sorted and unique");
+        info->shards[info->shard_count++] = last = value;
+    }
+    pfree(values); pfree(nulls);
+}
+
+static int
+dtx_driver_branch_compare(const void *left, const void *right)
+{
+    const DtxDriverBranch *a=left,*b=right;
+    int c;
+    if (a->node != b->node) return a->node < b->node ? -1 : 1;
+    if (a->system_id != b->system_id) return a->system_id < b->system_id ? -1 : 1;
+    c=memcmp(a->incarnation,b->incarnation,16); if (c) return c;
+    if (a->database_oid != b->database_oid) return a->database_oid < b->database_oid ? -1 : 1;
+    return strcmp(a->gid,b->gid);
+}
+
+static void
+dtx_driver_bind_branch(DtxDriverBranch *branch, const RniNodeLedgerEntry *node)
+{
+    branch->node=node->identity.node_id; branch->system_id=node->identity.system_identifier;
+    memcpy(branch->incarnation,node->identity.incarnation,16); branch->database_oid=node->database_oid;
+}
+
+/* Fixed internal producer. The request inventory must come from the native
+ * driver's ORIGINAL executed connections and completed registration replies,
+ * including each complete branch shard set. Merely enumerating whatever SQL
+ * rows happen to be present on a new TC is not a complete participant set.
+ * No caller can supply encoded history or choose COMMIT through this API. */
+PG_FUNCTION_INFO_V1(pg_raft_dtx_driver_seal);
+Datum
+pg_raft_dtx_driver_seal(PG_FUNCTION_ARGS)
+{
+    int64 coord=PG_GETARG_INT64(0), xid=PG_GETARG_INT64(1), local_oid=0, term;
+    int32 driver_node=PG_GETARG_INT32(2);
+    char *gid=text_to_cstring(PG_GETARG_TEXT_PP(3));
+    ArrayType *local_shards=PG_GETARG_ARRAYTYPE_P(4);
+    bool nonshard=PG_GETARG_BOOL(5), owned, isnull, legacy, coordinator_present=false;
+    Jsonb *remote=PG_GETARG_JSONB_P(6), *inspection=NULL;
+    pg_uuid_t *request=PG_GETARG_UUID_P(7);
+    DtxDriverWireInfo *wanted=palloc0(sizeof(*wanted)), *original=palloc0(sizeof(*original));
+    DtxDriverRemoteRequest *requests=palloc0(sizeof(*requests)*DTX_DRIVER_MAX_BRANCHES);
+    DtxDriverBranch *driver=&wanted->branches[0];
+    ShardManagedDatabaseProofV1 database;
+    RaftGroupCtx ctx;
+    RaftMembershipMachine machine, current;
+    RniNodeLedgerEntry bound;
+    const DtxDriverCodecV1 *codec;
+    char name[NAMEDATALEN];
+    uint64 parsed_xid, parsed_coord, connection, caps;
+    unsigned char uuid_or=0;
+    uint32 j;
+    int n=0, i;
+    bytea *prior=NULL, *persisted=NULL, *encoded;
+    unsigned char *wire;
+    size_t length;
+    int64 plsn;
+    const char *why="driver reader format is unavailable";
+
+    if (!superuser())
+        ereport(ERROR,(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),errmsg("driver sealing requires the internal administrator")));
+    if (IsTransactionBlock() || IsSubTransaction() ||
+        TransactionIdIsValid(GetTopTransactionIdIfAny()) || !enableFsync || ConfigReloadPending)
+        ereport(ERROR,(errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),errmsg("driver sealing requires durable standalone superuser autocommit")));
+    codec=dtx_driver_codec();
+    for(i=0;i<16;i++) uuid_or|=request->data[i];
+    if (coord<=0 || xid<=0 || driver_node<=0 || !uuid_or ||
+        !codec->parse_gid(gid,&parsed_xid,&parsed_coord,&connection) ||
+        parsed_xid!=(uint64)xid || parsed_coord!=(uint64)coord ||
+        !JB_ROOT_IS_ARRAY(remote) || JB_ROOT_IS_SCALAR(remote) || VARSIZE_ANY(remote)>DTX_DRIVER_WIRE_MAX)
+        ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("driver sealing requires the original canonical identity, UUID and complete branch inventory")));
+    strlcpy(driver->gid,gid,sizeof(driver->gid)); driver->gid_len=strlen(gid); driver->is_driver=true;
+    driver->local_nonshard_writes=nonshard;
+    dtx_driver_copy_shards(local_shards,wanted,&driver->shard_offset,&driver->shard_count);
+    if (!driver->shard_count && !nonshard)
+        elog(ERROR,"stateless routers must use the existing VACU delegation path");
+    driver->kind=driver->shard_count ? 1 : 4;
+    wanted->branch_count=1;
+
+    /* Parse bounded, exact request fields before acquiring native claims. */
+    if (!raft_persist_spi_begin(&owned)) elog(ERROR,"DTX requires SPI");
+    {
+        Oid types[1]={JSONBOID}; Datum values[1]={JsonbPGetDatum(remote)};
+        if (SPI_execute_with_args("SELECT jsonb_array_length($1)",1,types,values,NULL,true,1)!=SPI_OK_SELECT)
+            elog(ERROR,"cannot read original branch inventory");
+        n=DatumGetInt32(SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull));
+        if (isnull || n>=DTX_DRIVER_MAX_BRANCHES) elog(ERROR,"driver branch inventory exceeds the protocol limit");
+        if (SPI_execute_with_args(
+            "SELECT b->>'gid',b->>'hostname',(b->>'port')::integer,"
+            "ARRAY(SELECT jsonb_array_elements_text(b->'shards')::bigint),"
+            "(SELECT count(*) FROM jsonb_object_keys(b)),"
+            "jsonb_typeof(b->'gid')='string' AND jsonb_typeof(b->'hostname')='string' AND "
+            "jsonb_typeof(b->'port')='number' AND jsonb_typeof(b->'shards')='array' "
+            "FROM jsonb_array_elements($1) b ORDER BY b->>'gid' COLLATE \"C\"",
+            1,types,values,NULL,true,0)!=SPI_OK_SELECT || SPI_processed!=(uint64)n)
+            elog(ERROR,"cannot validate complete original branch inventory");
+        for(i=0;i<n;i++)
+        {
+            HeapTuple row=SPI_tuptable->vals[i]; TupleDesc desc=SPI_tuptable->tupdesc;
+            DtxDriverRemoteRequest *r=&requests[i];
+            DtxDriverBranch *branch=&wanted->branches[i+1];
+            char *remote_gid=SPI_getvalue(row,desc,1), *host=SPI_getvalue(row,desc,2);
+            Datum count=SPI_getbinval(row,desc,5,&isnull);
+            if (isnull || DatumGetInt64(count)!=4) elog(ERROR,"driver branch inventory must contain exactly gid, hostname, port and shards");
+            count=SPI_getbinval(row,desc,6,&isnull);
+            if(isnull || !DatumGetBool(count) || !remote_gid || !host || !host[0] || strlen(host)>RNI_HOST_MAX ||
+               !codec->parse_gid(remote_gid,&parsed_xid,&parsed_coord,&connection) ||
+               parsed_xid!=(uint64)xid || parsed_coord!=(uint64)coord || !strcmp(remote_gid,gid) ||
+               (i && !strcmp(requests[i-1].gid,remote_gid)))
+                elog(ERROR,"driver remote branch identity is missing, duplicated or inconsistent");
+            strlcpy(r->gid,remote_gid,sizeof(r->gid)); strlcpy(r->host,host,sizeof(r->host));
+            count=SPI_getbinval(row,desc,3,&isnull);
+            if(isnull || (r->port=DatumGetInt32(count))<=0 || r->port>65535) elog(ERROR,"invalid driver remote branch port");
+            count=SPI_getbinval(row,desc,4,&isnull);
+            if(isnull) elog(ERROR,"driver remote shard inventory is missing");
+            dtx_driver_copy_shards(DatumGetArrayTypeP(count),wanted,&r->offset,&r->count);
+            if(!r->count) elog(ERROR,"registered remote data branch has no shards");
+            strlcpy(branch->gid,r->gid,sizeof(branch->gid)); branch->gid_len=strlen(r->gid);
+            branch->kind=1; branch->shard_offset=r->offset; branch->shard_count=r->count;
+            wanted->branch_count++;
+        }
+    }
+    raft_persist_spi_end(owned);
+    for(i=0;i<wanted->shard_count;i++) if(wanted->shards[i]==(uint64)coord) coordinator_present=true;
+    if(!coordinator_present) elog(ERROR,"original participant inventory does not contain the coordinator shard");
+    if(!dtx_coord_ctx(coord,&ctx,&local_oid)) PG_RETURN_NULL();
+    if(managed_database_proof(&database,NULL,name)!=1 || database.database_oid!=MyDatabaseId)
+        elog(ERROR,"driver coordinator requires its native managed database binding");
+    dtx_lock_transaction(xid);
+    replicate_claim(&ctx); in_txn_replication=true;
+    PG_TRY();
+    {
+        SpinLockAcquire(&ctx.cons->mutex); term=ctx.cons->current_term; SpinLockRelease(&ctx.cons->mutex);
+        if(group_read_barrier(&ctx,term)<=0) elog(ERROR,"driver sealing cannot establish a fresh coordinator quorum");
+        dtx_decision_barrier(&ctx);
+        if(!data_local_cleanup_capabilities(&ctx,&caps) || !(caps&RDL_CAP_DTX_DRIVER))
+            ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                           errmsg("coordinator driver format has not been durably upgraded"),
+                           errhint("Complete the controlled matching-reader upgrade on every voter. This request never enables a format capability.")));
+        inspection=dtx_driver_inspect(&ctx,xid,&prior,&legacy);
+        if(legacy) elog(ERROR,"an existing legacy transaction outcome cannot be converted to the sealed-driver protocol");
+        if(prior)
+        {
+            codec->validate((unsigned char *)VARDATA_ANY(prior),VARSIZE_ANY_EXHDR(prior),original);
+            if(original->driver_node!=(uint32)driver_node || strcmp(original->driver_gid,gid) ||
+               memcmp(original->request_uuid,request->data,16) || original->branch_count!=wanted->branch_count)
+                elog(ERROR,"driver retry differs from its original sealed request");
+            for(i=0;i<wanted->branch_count;i++)
+            {
+                DtxDriverBranch *a=&wanted->branches[i], *b=NULL;
+                for(j=0;j<original->branch_count;j++) if(!strcmp(original->branches[j].gid,a->gid)) { b=&original->branches[j]; break; }
+                if(!b || b->is_driver!=a->is_driver || b->local_nonshard_writes!=a->local_nonshard_writes ||
+                   b->shard_count!=a->shard_count ||
+                   memcmp(&original->shards[b->shard_offset],&wanted->shards[a->shard_offset],sizeof(uint64)*a->shard_count))
+                    elog(ERROR,"driver retry changed an original branch or its complete write set");
+            }
+            /* Native history is already sealed even if its ordinary SQL
+             * phase update rolled back. Return the original positive fact. */
+        }
+        else
+        {
+            Oid types[2]={INT8OID,INT8OID}; Datum values[2]={Int64GetDatum(xid),Int64GetDatum(coord)};
+            char *phase;
+            if(!raft_persist_spi_begin(&owned)) elog(ERROR,"DTX requires SPI");
+            if(SPI_execute_with_args("SELECT phase FROM partdist.dtx_coord_tx WHERE dtxid=$1 AND coord_gsid=$2 FOR UPDATE",
+                2,types,values,NULL,false,1)!=SPI_OK_SELECT || SPI_processed!=1)
+                elog(ERROR,"driver complete registration is unavailable on the coordinator");
+            phase=SPI_getvalue(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1);
+            if(!phase || strcmp(phase,"OPEN")) elog(ERROR,"driver cannot convert a previously sealed or aborted transaction");
+            if(SPI_execute_with_args("SELECT gid,hostname,port,gsids FROM partdist.dtx_coord_branch WHERE dtxid=$1 ORDER BY gid COLLATE \"C\"",
+                1,types,values,NULL,true,0)!=SPI_OK_SELECT || SPI_processed!=(uint64)n)
+                elog(ERROR,"driver original connection inventory differs from coordinator registration");
+            for(i=0;i<n;i++)
+            {
+                HeapTuple row=SPI_tuptable->vals[i]; TupleDesc desc=SPI_tuptable->tupdesc;
+                char *registered_gid=SPI_getvalue(row,desc,1), *host=SPI_getvalue(row,desc,2);
+                Datum value=SPI_getbinval(row,desc,3,&isnull);
+                ArrayType *shards;
+                DtxDriverWireInfo *check=palloc0(sizeof(*check)); uint16 offset,count;
+                if(isnull || DatumGetInt32(value)!=requests[i].port || !registered_gid || strcmp(registered_gid,requests[i].gid) ||
+                   !host || strcmp(host,requests[i].host)) elog(ERROR,"driver registered branch endpoint or identity differs from the original connection");
+                value=SPI_getbinval(row,desc,4,&isnull);
+                if(isnull) elog(ERROR,"registered branch lost its original shard inventory");
+                shards=DatumGetArrayTypeP(value); dtx_driver_copy_shards(shards,check,&offset,&count);
+                if(count!=requests[i].count || memcmp(check->shards,&wanted->shards[requests[i].offset],sizeof(uint64)*count))
+                    elog(ERROR,"registered branch shard set differs from the complete original driver inventory");
+                pfree(check);
+            }
+            raft_persist_spi_end(owned);
+            if(!refresh_control_genesis() || !control_node_ledger) elog(ERROR,"native node identity ledger is unavailable");
+            memset(&bound,0,sizeof(bound));
+            for(j=0;j<control_node_ledger->node_count;j++)
+                if(control_node_ledger->nodes[j].identity.node_id==(uint32)driver_node) { bound=control_node_ledger->nodes[j]; break; }
+            if(bound.state!=RNI_ACTIVE || bound.database_feature_state!=2 || memcmp(bound.database_uuid,database.database.data,16))
+                elog(ERROR,"driver node is not actively bound to this managed database");
+            dtx_driver_bind_branch(driver,&bound);
+            wanted->kind=DTX_DRIVER_PREPARE_SET; wanted->gxid=xid; wanted->coord_group=coord;
+            memcpy(wanted->cluster_uuid,database.cluster.data,16); memcpy(wanted->database_uuid,database.database.data,16);
+            memcpy(wanted->request_uuid,request->data,16); wanted->driver_node=driver->node;
+            wanted->driver_system_id=driver->system_id; wanted->driver_database_oid=driver->database_oid;
+            memcpy(wanted->driver_incarnation,driver->incarnation,16); strlcpy(wanted->driver_gid,gid,sizeof(wanted->driver_gid));
+            for(i=0;i<n;i++)
+            {
+                bool found=false;
+                for(j=0;j<control_node_ledger->node_count;j++)
+                {
+                    RniNodeLedgerEntry *node=&control_node_ledger->nodes[j];
+                    if(node->state==RNI_ACTIVE && node->port==(uint32)requests[i].port && !strcmp(node->hostname,requests[i].host))
+                    {
+                        if(found || node->database_feature_state!=2 || memcmp(node->database_uuid,database.database.data,16))
+                            elog(ERROR,"registered branch endpoint has an ambiguous or incompatible native database identity");
+                        dtx_driver_bind_branch(&wanted->branches[i+1],node); found=true;
+                    }
+                }
+                if(!found) elog(ERROR,"registered branch endpoint is absent from the active native node ledger");
+            }
+            SpinLockAcquire(&ctx.log->mutex);
+            isnull=!group_membership_machine_locked(&ctx,&machine) || machine.has_pending || machine.committed.phase!=RAFT_MEMBERSHIP_STABLE;
+            SpinLockRelease(&ctx.log->mutex);
+            if(isnull) elog(ERROR,"driver sealing must wait for the original membership transition to finish");
+            if(machine.committed.identity.group_id!=(uint64)coord ||
+               memcmp(machine.committed.identity.cluster_uuid,database.cluster.data,16))
+                ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("driver managed database and native group identities disagree")));
+            wanted->coord_generation=machine.committed.identity.group_generation;
+            qsort(wanted->branches,wanted->branch_count,sizeof(*driver),dtx_driver_branch_compare);
+            /* The canonical encoder requires a contiguous shard array in
+             * branch order. Sorting identities alone leaves old offsets. */
+            {
+                uint64 sorted_shards[DTX_DRIVER_MAX_SHARDS];
+                uint16 at=0;
+                for(i=0;i<wanted->branch_count;i++)
+                {
+                    DtxDriverBranch *branch=&wanted->branches[i];
+                    memcpy(sorted_shards+at,wanted->shards+branch->shard_offset,sizeof(uint64)*branch->shard_count);
+                    branch->shard_offset=at; at+=branch->shard_count;
+                }
+                memcpy(wanted->shards,sorted_shards,sizeof(uint64)*at);
+            }
+            wire=codec->encode(wanted,&length);
+            codec->validate(wire,length,original);
+            for(i=0;i<machine.committed.old_count;i++)
+                if(!data_peer_driver_format_matches(&ctx,&machine,machine.committed.old_voters[i],&why))
+                    ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("driver reader verification failed: %s",why),
+                                   errdetail("The unverified voting node is %u.",machine.committed.old_voters[i])));
+            SpinLockAcquire(&ctx.log->mutex);
+            isnull=!group_membership_machine_locked(&ctx,&current) || current.has_pending ||
+                current.committed.phase!=RAFT_MEMBERSHIP_STABLE || current.committed.config_index!=machine.committed.config_index ||
+                current.committed.config_term!=machine.committed.config_term ||
+                current.committed.identity.group_generation!=machine.committed.identity.group_generation;
+            SpinLockRelease(&ctx.log->mutex);
+            if(isnull) elog(ERROR,"driver configuration changed during reader verification; retry the original request");
+            encoded=palloc(VARHDRSZ+length); SET_VARSIZE(encoded,VARHDRSZ+length); memcpy(VARDATA(encoded),wire,length);
+            memset(&dtx_driver_write_scope,0,sizeof(dtx_driver_write_scope));
+            dtx_driver_write_scope.ctx=ctx; dtx_driver_write_scope.oid=(Oid)local_oid;
+            dtx_driver_write_scope.term=term; dtx_driver_write_scope.generation=wanted->coord_generation;
+            dtx_driver_write_scope.config_index=machine.committed.config_index; dtx_driver_write_scope.config_term=machine.committed.config_term;
+            dtx_driver_write_scope.reload=PgReloadTime; dtx_driver_write_scope.frame=wire; dtx_driver_write_scope.length=length;
+            dtx_driver_write_scope.active=true;
+            PG_TRY(driver_append);
+            {
+                Oid append_types[2]={OIDOID,BYTEAOID}; Datum append_values[2]={ObjectIdGetDatum((Oid)local_oid),PointerGetDatum(encoded)};
+                if(!raft_persist_spi_begin(&owned)) elog(ERROR,"DTX requires SPI");
+                if(SPI_execute_with_args("SELECT partdist.partwal_append_dtx_driver($1,$2)",2,append_types,append_values,NULL,false,1)!=SPI_OK_SELECT || SPI_processed!=1)
+                    elog(ERROR,"could not append original driver participant set");
+                plsn=DatumGetInt64(SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull));
+                if(isnull || plsn<=0) elog(ERROR,"driver participant set has no durable physical position");
+                raft_persist_spi_end(owned);
+            }
+            PG_FINALLY(driver_append); { memset(&dtx_driver_write_scope,0,sizeof(dtx_driver_write_scope)); } PG_END_TRY(driver_append);
+            replicate_group_upto(&ctx,plsn,(Oid)local_oid);
+            inspection=dtx_driver_inspect(&ctx,xid,&persisted,&legacy);
+            if(legacy || !persisted || VARSIZE_ANY_EXHDR(persisted)!=length || memcmp(VARDATA_ANY(persisted),wire,length))
+                elog(ERROR,"original driver participant set is not recoverable from its committed physical history");
+            if(!raft_persist_spi_begin(&owned)) elog(ERROR,"DTX requires SPI");
+            if(SPI_execute_with_args("UPDATE partdist.dtx_coord_tx SET phase='PREPARE' WHERE dtxid=$1 AND coord_gsid=$2 AND phase='OPEN'",
+                2,types,values,NULL,false,0)!=SPI_OK_UPDATE || SPI_processed!=1)
+                elog(ERROR,"driver SQL phase changed after native seal; retain the original request and retry");
+            raft_persist_spi_end(owned);
+        }
+    }
+    PG_FINALLY(); { in_txn_replication=false; replicate_release(&ctx); } PG_END_TRY();
+    PG_RETURN_JSONB_P(inspection);
 }

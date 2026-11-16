@@ -421,8 +421,13 @@ DtxDriverWireEncode(const DtxDriverWireInfo *in, size_t *out_len)
 void
 DtxDriverWireInit(void)
 {
+    static const DtxDriverCodecV1 codec = {
+        DTX_DRIVER_CODEC_API_VERSION, sizeof(DtxDriverCodecV1), sizeof(DtxDriverWireInfo),
+        DtxDriverWireValidate, DtxDriverWireEncode, DtxDriverGidParse
+    };
     void **slot = find_rendezvous_variable("partdist_dtx_driver_encode_v1");
     *slot = (void *) DtxDriverWireEncode;
+    *find_rendezvous_variable("partdist_dtx_driver_codec_v1") = (void *)&codec;
 }
 
 PG_FUNCTION_INFO_V1(pg_partdist_dtx_driver_wire_decode);

@@ -708,6 +708,7 @@ _PG_init(void)
     /* Catalog-free observation provider is also usable by dynamically loaded
      * administrative functions. It grants no worker/transaction authority. */
     DtxNativePreparedInit();
+    DtxDriverWireInit();
     if (!process_shared_preload_libraries_in_progress)
         return;
 
@@ -1162,7 +1163,6 @@ _PG_init(void)
     PartWALPristineInit();
     ShardWorkerCreateInit();
     ShardFileSetIntentInit();
-    DtxDriverWireInit();
 
     /*
      * TX-TSO-MVCC P1：分片 xid 打标钩子 + 事务回调。**必须在

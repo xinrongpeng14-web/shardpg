@@ -223,12 +223,49 @@ try:
     # No fabricated placement/group rows: the native recovery entry refuses
     # an actually absent group before producing any state or progress.
     sql('SELECT partdist.dtx_driver_reindex_committed(11,16384::oid,0)',reject='55000')
+    sql('SELECT partdist.dtx_driver_inspect_committed(0,81)',reject='22023')
+    sql('SELECT partdist.dtx_driver_inspect_committed(11,81)',reject='55000')
+    # Exercise the actual fixed C entry and matching codec rendezvous. These
+    # are request validation/refusal tests: no data group is fabricated and
+    # a NULL non-leader result is explicitly not a successful native seal.
+    seal_sql='SELECT partdist.pg_raft_dtx_driver_seal(%s,%s,%s,%s,%s,%s,%s::jsonb,%s::uuid)'
+    request=[11,81,1,'shardpg_fc_81_11_1',[11],True,'[]','61b2e4d1-e762-4197-982c-45896ab5bed1']
+    assert sql(seal_sql,request)==[(None,)]
+    remote_request=[{'gid':'shardpg_fc_81_11_2','hostname':'edge.example','port':19423,'shards':[12,13]}]
+    request_with_remote=list(request); request_with_remote[6]=json.dumps(remote_request)
+    assert sql(seal_sql,request_with_remote)==[(None,)]
+    malformed=[(0,0,'22023'),(1,0,'22023'),(2,0,'22023'),(3,'shardpg_fc_82_11_1','22023'),
+               (3,'shardpg_fc_81_12_1','22023'),(3,'shardpg_fc_081_11_1','22023'),
+               (4,[11,11],'XX000'),(4,[12,11],'XX000'),(4,[None],'XX000'),
+               (4,[],'XX000'),(6,'{}','22023'),(7,'00000000-0000-0000-0000-000000000000','22023')]
+    for index,value,code in malformed:
+        altered=list(request);altered[index]=value;sql(seal_sql,altered,reject=code)
+    for altered_remote in [
+        [dict(remote_request[0],extra=1)], [dict(remote_request[0],port=0)],
+        [dict(remote_request[0],gid='shardpg_fc_82_11_2')],
+        [dict(remote_request[0],shards=[13,12])], [dict(remote_request[0],shards=[])],
+        remote_request*2]:
+        altered=list(request);altered[6]=json.dumps(altered_remote);sql(seal_sql,altered,reject='XX000')
+    sql('BEGIN');sql(seal_sql,request,reject='25001');sql('ROLLBACK')
+    assert sql('SELECT partdist.pg_raft_group_driver_format(11,1,0,0,1,\'11\',%s::uuid,%s::uuid,%s::uuid,5::oid)',
+               (request[7],request[7],request[7]))==[(False,)]
+    sql('SELECT partdist.pg_raft_dtx_driver_is_sealed(11,81)',reject='55000')
+    sql('SELECT partdist.partwal_append_dtx_driver(16384::oid,decode(%s,\'hex\'))',(prepare.hex(),),reject='55000')
+    sql('CREATE ROLE unprivileged_driver_test')
+    sql('SET ROLE unprivileged_driver_test')
+    sql(seal_sql,request,reject='42501');sql('RESET ROLE')
+    result['checks'] += ['actual C seal request and full original remote inventory validation',
+                         'unmanaged nonleader never returns a successful seal',
+                         'transaction block and unprivileged seal calls refused',
+                         'raw canonical driver bytes without exact writer scope refused',
+                         'unknown reader identity never acknowledged']
     assert sql('SELECT count(*) FROM partdist.dtx_driver_state')[0][0]==0
     assert sql('SELECT count(*) FROM partdist.dtx_driver_replay')[0][0]==0
     status=sql('SELECT partdist.dtx_driver_protocol_status()')[0][0]
     assert status['driver_prepare_ready'] is False
     result.update(passed=True,final_state=final,aborted_state=aborted,protocol_status=status,
                   positive_native_replay_accepted=False,business_driver_accepted=False)
+    result['positive_native_seal_accepted']=False
     connection.close()
 except BaseException:
     result['failure']=traceback.format_exc(); raise

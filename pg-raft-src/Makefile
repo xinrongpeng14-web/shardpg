@@ -32,6 +32,7 @@ DATA += sql/auth_connection.sql
 DATA += sql/replication_protocol.sql
 DATA += sql/managed_database.sql
 DATA += sql/local_history.sql
+DATA += sql/dtx_driver_seal.sql
 
 PG_CONFIG ?= $(if $(wildcard $(CURDIR)/../pg-install/bin/pg_config),$(CURDIR)/../pg-install/bin/pg_config,pg_config)
 

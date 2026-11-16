@@ -106,6 +106,7 @@ extern int   pg_raft_heartbeat_ms;
 extern Size pg_raft_consensus_shmem_size(void);
 extern void pg_raft_consensus_shmem_init(void);
 extern void pg_raft_managed_database_install_hooks(void);
+extern void pg_raft_driver_install_hooks(void);
 extern void pg_raft_consensus_tick(void);
 extern bool pg_raft_consensus_is_leader(void);
 extern int  pg_raft_consensus_leader_id(void);

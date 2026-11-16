@@ -103,6 +103,15 @@ typedef struct DtxDriverWireInfo
     unsigned char seal[32];   /* kind 7: digest; later kinds: recorded seal */
 } DtxDriverWireInfo;
 
+#define DTX_DRIVER_CODEC_API_VERSION 1
+typedef struct DtxDriverCodecV1
+{
+    uint32 api_version, struct_bytes, info_bytes;
+    void (*validate)(const unsigned char *, size_t, DtxDriverWireInfo *);
+    unsigned char *(*encode)(const DtxDriverWireInfo *, size_t *);
+    bool (*parse_gid)(const char *, uint64 *, uint64 *, uint64 *);
+} DtxDriverCodecV1;
+
 /* Validation is strict and side-effect free. The decoder throws ERROR for
  * malformed input, including unknown versions, non-canonical ordering and
  * failed CRC. It never certifies identity or authority. */

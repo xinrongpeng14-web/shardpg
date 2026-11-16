@@ -1039,6 +1039,7 @@ void
 _PG_init(void)
 {
     pg_raft_managed_database_install_hooks();
+    pg_raft_driver_install_hooks();
 
     /*
      * ★ P7-N62：导出"本机某数据组此刻的角色"给 pg_partdist 的读闸门。经 rendezvous

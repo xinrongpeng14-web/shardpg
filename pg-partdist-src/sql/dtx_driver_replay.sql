@@ -187,3 +187,58 @@ BEGIN
  UPDATE partdist.dtx_driver_replay SET plsn=p_upto WHERE coord_gsid=p_coord;
 END $driver$;
 REVOKE ALL ON FUNCTION partdist.dtx_driver_reindex_committed(bigint,oid,bigint) FROM PUBLIC;
+
+-- A positive immutable fact is read back from the complete native committed
+-- prefix, not from the replay cursor or SQL projection. Absence remains an
+-- observation of this replica; a decision writer must establish its fresh
+-- quorum and settle captured history before using the returned bound.
+CREATE OR REPLACE FUNCTION partdist.dtx_driver_inspect_committed(p_coord bigint,p_xid bigint)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $driver$
+DECLARE membership jsonb; binding jsonb; local_oid oid; bound bigint; r record;
+ j jsonb; state jsonb; legacy boolean:=false; d record;
+BEGIN
+ IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname=current_user AND rolsuper) THEN
+  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='committed driver inspection requires the internal administrator';
+ END IF;
+ IF coalesce(p_coord,0)<=0 OR coalesce(p_xid,0)<=0 THEN
+  RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='driver inspection requires positive coordinator and transaction identifiers';
+ END IF;
+ membership:=partdist.pg_raft_membership_status(p_coord);
+ binding:=partdist.pg_raft_recovery_database_binding();
+ SELECT si.local_oid INTO local_oid FROM partdist.shard_identity si WHERE si.global_shard_id=p_coord;
+ IF membership IS NULL OR membership->>'group_id' IS DISTINCT FROM p_coord::text
+    OR coalesce((membership->>'generation')::bigint,0)<=0 OR local_oid IS NULL
+    OR binding->>'database' IS NULL OR binding->>'cluster' IS DISTINCT FROM membership->>'cluster_uuid'
+    OR (binding->>'database_oid')::oid IS DISTINCT FROM (SELECT oid FROM pg_database WHERE datname=current_database()) THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='committed driver inspection native group or database identity is unavailable';
+ END IF;
+ bound:=partdist.pg_raft_group_committed_plsn(p_coord);
+ IF bound IS NULL OR bound<0 THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='committed driver inspection cannot determine its native log boundary';
+ END IF;
+ FOR r IN SELECT * FROM partdist.pg_raft_group_committed_data(p_coord,0,bound)
+           WHERE (flags & 8)<>0 ORDER BY plsn LOOP
+  IF r.info BETWEEN 1 AND 6 THEN
+   SELECT * INTO d FROM partdist.partwal_read_dtx_record_required(local_oid,r.plsn,r.info,r.flags,decode(r.record_hex,'hex'));
+   IF d.dtxid=p_xid AND d.coord_gsid=p_coord AND d.kind IN (2,5,6) THEN legacy:=true; END IF;
+  ELSE
+   j:=partdist.partwal_read_dtx_driver_required(local_oid,r.plsn,r.info,r.flags,decode(r.record_hex,'hex'));
+   IF j IS NULL OR j->>'coordinator_group' IS DISTINCT FROM p_coord::text
+      OR j->>'generation' IS DISTINCT FROM membership->>'generation'
+      OR j->>'cluster_uuid' IS DISTINCT FROM replace(binding->>'cluster','-','')
+      OR j->>'database_uuid' IS DISTINCT FROM replace(binding->>'database','-','') THEN
+    RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='committed driver frame differs from its original native identity';
+   END IF;
+   IF j->>'gxid'=p_xid::text THEN
+    state:=partdist.dtx_driver_transition(state,decode(r.record_hex,'hex'),r.plsn);
+   END IF;
+  END IF;
+ END LOOP;
+ IF state IS NOT NULL AND legacy THEN
+  RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='transaction history mixes legacy and sealed-driver decisions';
+ END IF;
+ RETURN jsonb_build_object('coordinator',p_coord,'gxid',p_xid,'generation',membership->'generation',
+   'cluster',binding->'cluster','database',binding->'database','committed_plsn',bound,
+   'driver_state',state,'legacy_outcome',legacy,'absence_authoritative',false);
+END $driver$;
+REVOKE ALL ON FUNCTION partdist.dtx_driver_inspect_committed(bigint,bigint) FROM PUBLIC;
