@@ -137,6 +137,25 @@ try:
         query(node, 'SET citus.enable_ddl_propagation=off; ' +
               Path('/source/pg-raft-src/sql/managed_database.sql').read_text())
         check_bound(node, f'initial-bound-{node}')
+    # The new pre-connect reader uses the real control transition lock. Prove
+    # that startup released it and that the actual five-voter group can still
+    # elect and complete a fresh majority barrier, rather than only inspecting
+    # binding records while the consensus service is stranded.
+    end = time.monotonic() + 60
+    while True:
+        states = {n: query(n, 'SELECT partdist.pg_raft_membership_status(0)')[0][0]
+                  for n in DATA}
+        leaders = [n for n, state in states.items() if state and state['role'] == 'leader']
+        if len(leaders) == 1 and all(state and state['phase'] == 'stable' and
+                state['committed_voters'] == [1, 2, 3, 79, 80] for state in states.values()):
+            leader = leaders[0]
+            if query(leader, 'SELECT partdist.pg_raft_group_read_barrier(0,%s)',
+                     (states[leader]['current_term'],))[0][0] > 0:
+                RESULT['checks']['five_voter_fresh_barrier'] = states
+                save()
+                break
+        assert time.monotonic() < end, states
+        time.sleep(.2)
     try:
         query(80, 'SELECT partdist.pg_raft_database_binding(%s::uuid)', (str(uuid.uuid4()),))
         raise AssertionError('wrong request accepted')
