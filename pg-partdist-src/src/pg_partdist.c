@@ -33,6 +33,7 @@
 #include "shard_writer_lease.h"
 #include "partwal_pristine.h"
 #include "shard_durable_io.h"
+#include "shard_managed_database.h"
 
 #include "storage/bufmgr.h"
 
@@ -1149,6 +1150,7 @@ _PG_init(void)
     /* Registered first so its final pre-commit check follows our later
      * PartWAL callbacks (PostgreSQL invokes these in reverse order). */
     ShardDurableIoInit();
+    ShardManagedDatabaseInit();
     RegisterXactCallback(PartWALXactCallback, NULL);
     ShardStorageGuardInit();
     ShardRecoveryFenceInit();

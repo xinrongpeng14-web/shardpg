@@ -28,5 +28,6 @@ typedef struct ShardManagedDatabaseProofV1
  * A provider must prove either unrelated identity or a committed retirement
  * and cleanup while preventing concurrent rebinding. */
 extern void ShardManagedDatabaseDropGuard(Oid database_oid);
+extern void ShardManagedDatabaseInit(void);
 
 #endif

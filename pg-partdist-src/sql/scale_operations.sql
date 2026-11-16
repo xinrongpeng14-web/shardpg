@@ -1481,7 +1481,7 @@ CREATE OR REPLACE FUNCTION shardpg.add_node(p_host text,p_port integer)
 RETURNS TABLE(step text,detail text,secs integer) LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
 DECLARE started timestamptz:=clock_timestamp(); deadline timestamptz; coord record; local_obs jsonb; target jsonb;
  ident jsonb; registered jsonb; intent jsonb; members jsonb; remote_members jsonb; peer jsonb; peer_obs jsonb;
- node integer; voter integer; key text; idx bigint; learner uuid; promote uuid; metadata record;
+ node integer; voter integer; catchup_leader integer; key text; idx bigint; learner uuid; promote uuid; metadata record;
 BEGIN
  PERFORM partdist.dtx_assert_standalone_add();
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper) OR NOT citus_is_coordinator()
@@ -1568,6 +1568,14 @@ BEGIN
     AND remote_members->'learners'=members->'learners'
     AND (remote_members->>'last_applied')::bigint>=(members->>'journal_commit_index')::bigint
     AND (remote_members->>'journal_commit_index')::bigint>=(members->>'journal_commit_index')::bigint;
+  -- Drive the exact retained control prefix through the real peer reader
+  -- handshake and ordinary replication; shipped bytes never grant a vote.
+  catchup_leader:=(members->>'leader_node')::integer;
+  IF coalesce(catchup_leader,0)<=0 THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='node admission catch-up has no control leader',
+    HINT='Restore the control majority and retry the original node endpoint and request.';
+  END IF;
+  PERFORM partdist.node_exec(catchup_leader,format('SELECT partdist.pg_raft_control_catchup(%s)::text',node));
   IF clock_timestamp()>deadline THEN
    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='node admission paused at passive control-prefix catch-up',
     DETAIL=format('operation=%s identity=%s target_commit=%s target_applied=%s required_commit=%s target_config=%s required_config=%s',

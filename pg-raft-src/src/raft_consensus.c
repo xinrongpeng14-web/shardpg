@@ -36,6 +36,8 @@
 #include "raft_local_incarnation.h"
 #include "raft_node_identity_rdl.h"
 #include "raft_peer_auth.h"
+#include "raft_seen_index.h"
+#include "commands/dbcommands.h"
 #include <dlfcn.h>                    /* optional, versioned core SCRAM-PLUS proof */
 
 #include "access/xact.h"             /* 内核补丁 0004：pre_record_commit_hook */
@@ -593,6 +595,9 @@ static int control_local_identity_state = 0;
 /* Only the dedicated standalone API may submit a new control allocation. */
 static bool     allocation_request_api_active = false;
 static bool     node_identity_api_active = false;
+static bool     control_database_api_active = false;
+static RaftMembershipMachine control_database_api_machine;
+static int64    control_database_api_term;
 
 PG_FUNCTION_INFO_V1(pg_raft_rpc);
 PG_FUNCTION_INFO_V1(pg_raft_peer_hello);
@@ -746,6 +751,17 @@ static bool control_term_progress_locked(RaftGroupCtx *ctx, int64 term,
                                          int64 *committed, int64 *pending);
 static int64 control_term_barrier(RaftGroupCtx *ctx, int64 term);
 static int64 group_read_barrier(RaftGroupCtx *ctx, int64 term);
+static bool control_database_operation(const char *op);
+static bool control_database_wire_allowed(int64 gid, const char *op);
+static int control_database_request_lookup(RaftDurableLog *journal, const char *op,
+                                           const char *payload, uint64 *index);
+static bool group_membership_matches_locked(RaftGroupCtx *ctx,
+                                            const RaftMembershipMachine *before);
+static int control_database_pristine_entry(void *arg, uint64 index, uint64 term,
+                                           const void *bytes, size_t len);
+static int control_upgrade_reserved_entry(void *arg, uint64 index, uint64 term,
+                                           const void *bytes, size_t len);
+static bool database_bind_storage_pristine(void);
 static bool replicate_try_claim(RaftGroupCtx *ctx);
 static void replicate_release(RaftGroupCtx *ctx);
 static bool replicate_has_waiter(RaftGroupCtx *ctx);
@@ -5109,6 +5125,51 @@ raft_journal_close(RaftJournalGuard *guard)
     guard->lock = NULL;
 }
 
+static bool
+control_database_operation(const char *op)
+{
+    return op != NULL && (!strcmp(op, "OP_RLI_ANCHOR") ||
+                          !strcmp(op, "OP_FEATURE_DISABLED") || !strcmp(op, "OP_DB_BIND"));
+}
+
+static int
+control_database_request_lookup(RaftDurableLog *journal, const char *op,
+                                 const char *payload, uint64 *index)
+{
+    if (!strcmp(op, "OP_RLI_ANCHOR"))
+        return rni_rli_anchor_request_lookup(journal, payload, index);
+    if (!strcmp(op, "OP_FEATURE_DISABLED"))
+        return rni_feature_disabled_request_lookup(journal, payload, index);
+    if (!strcmp(op, "OP_DB_BIND"))
+        return rni_database_bind_request_lookup(journal, payload, index);
+    errno = EINVAL;
+    return -1;
+}
+
+/* A known reader format is necessary on EVERY receiving path, before the
+ * incoming request can change a term or allocate a group. This does not
+ * authorize a proposal, database binding, membership change or data access. */
+static bool
+control_database_wire_allowed(int64 gid, const char *op)
+{
+    RaftGroupCtx ctx;
+    RaftJournalGuard guard;
+    uint64 caps = 0, required = RDL_CAP_CONTROL_ANCHOR;
+    bool valid;
+
+    if (!control_database_operation(op))
+        return true;
+    if (gid != RAFT_CONTROL_GROUP || !raft_control_ctx(&ctx))
+        return false;
+    if (strcmp(op, "OP_RLI_ANCHOR"))
+        required |= RDL_CAP_CONTROL_DB_BIND;
+    if (!raft_journal_open(&ctx, &guard))
+        return false;
+    valid = rdl_get_capabilities(guard.journal, &caps) == 0 && (caps & required) == required;
+    raft_journal_close(&guard);
+    return valid;
+}
+
 /* A local capture deliberately does not hold the group transition.  Install
  * this lease while holding the same journal stripe that capture holds from
  * its leader/term check through durable ingress staging.  Consequently a
@@ -5679,9 +5740,8 @@ raft_journal_append_new_internal(RaftGroupCtx *ctx, int64 expected, int64 term,
     uint64 membership_epoch = 0;
     RaftMembershipMachine membership_preview;
 
-    /* Reserved until authenticated-principal admission, exact request replay,
-     * and an all-voter protocol capability proof are integrated. */
-    if (!strcmp(op, "OP_NODE_AUTH") || !strcmp(op, "OP_RLI_ANCHOR") || !strcmp(op, "OP_DB_BIND") || !strcmp(op, "OP_FEATURE_DISABLED"))
+    /* Authentication-principal changes have a separate upgrade protocol. */
+    if (!strcmp(op, "OP_NODE_AUTH"))
         return 0;
     if (!data_group_storage_identity_ready(ctx) || !data_group_inventory_quiesced(ctx))
         return 0;
@@ -5754,6 +5814,22 @@ raft_journal_append_new_internal(RaftGroupCtx *ctx, int64 expected, int64 term,
         eligible = ctx->group_id == RAFT_CONTROL_GROUP && hex == NULL &&
                    rni_management_validate_append(guard.journal, &control_node_genesis,
                                               (uint64) index, (uint64) term, payload) == 0;
+    if (eligible && control_database_operation(op))
+    {
+        uint64 visited = 0;
+        eligible = ctx->group_id == RAFT_CONTROL_GROUP && hex == NULL &&
+                   rdl_visit_entries(guard.journal, 1, SIZE_MAX,
+                       control_database_pristine_entry, NULL, &visited) == 0 && visited == (uint64)index - 1;
+        if (eligible && !strcmp(op, "OP_RLI_ANCHOR"))
+            eligible = rni_rli_anchor_validate_append(guard.journal, &control_node_genesis,
+                                                       index, term, payload) == 0;
+        else if (eligible && !strcmp(op, "OP_FEATURE_DISABLED"))
+            eligible = rni_feature_disabled_validate_append(guard.journal, &control_node_genesis,
+                                                             index, term, payload) == 0;
+        else if (eligible)
+            eligible = rni_database_bind_validate_append(guard.journal, &control_node_genesis,
+                                                          index, term, payload) == 0;
+    }
     if (!eligible || rdl_last_index(guard.journal, &last) != 0 ||
         last + 1 != (uint64) index)
         index = 0;
@@ -6595,6 +6671,39 @@ raft_journal_append_as_leader(RaftGroupCtx *ctx, int64 expected, int64 term,
                 }
                 else if (found == 0)
                     index = raft_journal_append_new(ctx, expected, term, op, payload, hex);
+            }
+            else if (control_database_operation(op))
+            {
+                RaftJournalGuard guard;
+                uint64 previous = 0;
+                int lookup = -1;
+
+                if (control_database_api_active && raft_journal_open(ctx, &guard))
+                {
+                    lookup = control_database_request_lookup(guard.journal, op, payload, &previous);
+                    raft_journal_close(&guard);
+                }
+                if (lookup < 0)
+                    ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                                    errmsg("pg_raft: database management request conflicts with durable history")));
+                if (lookup == 1)
+                {
+                    index = (int64) previous;
+                    if (already_committed != NULL)
+                        *already_committed = true;
+                }
+                else if (lookup == 0)
+                {
+                    bool same;
+                    SpinLockAcquire(&ctx->log->mutex);
+                    same = term == control_database_api_term &&
+                           group_membership_matches_locked(ctx, &control_database_api_machine);
+                    SpinLockRelease(&ctx->log->mutex);
+                    if (same)
+                        index = raft_journal_append_new(ctx, expected, term, op, payload, hex);
+                }
+                /* An exact pending command remains unknown. The next term
+                 * barrier will drive its retained suffix; never duplicate it. */
             }
             else if (strcmp(op, "OP_NODE_IDENTITY") == 0)
             {
@@ -10438,6 +10547,14 @@ apply_one_entry_guarded(RaftGroupCtx *ctx, const RaftLogEntry *e)
     ResourceOwner oldowner = CurrentResourceOwner;
     bool          ok;
 
+    /* These records have no SQL projection. Their state machine is the
+     * complete identity ledger replayed from exact committed RDL bytes. A
+     * direct SQL apply cannot manufacture that provenance. */
+    if (control_database_operation(e->op_type))
+        return ctx->group_id == RAFT_CONTROL_GROUP &&
+               raft_routing_report_committed(ctx, e->index, e->op_type, e->payload) &&
+               refresh_control_genesis();
+
     /* Do not let the control-group retry timeout skip an unsupported CONFIG,
      * and do not persist one for data groups. A pre-existing unapplied entry
      * needs an explicit recovery procedure; later entries must wait. */
@@ -11906,14 +12023,84 @@ pg_raft_control_accept_prefix(PG_FUNCTION_ARGS)
                 size_t length = VARSIZE_ANY_EXHDR(input);
                 unsigned char *copy = malloc(length);
 
-                /* The following decoder and byte comparison neither throw
-                 * PostgreSQL errors nor mutate the journal/term/vote. */
+                /* Decode and byte comparison are read-only. Only the narrow
+                 * STAGING branch may persist a minimum reader format; it
+                 * never changes the term, vote, configuration or log entries. */
                 if (copy != NULL)
                 {
+                    int target_state = -1;
                     memcpy(copy, VARDATA_ANY(input), length);
-                    accepted = rcp_decode(copy, length, &control_node_genesis,
-                                           (uint32) sender, (uint64) term, &proof) == 0 &&
-                               rcp_matches_committed(guard.journal, &proof) == 0;
+                    accepted = rcp_decode_target(copy, length, &control_node_genesis,
+                        (uint32)sender, (uint64)term, &control_local_identity, &target_state, &proof) == 0;
+                    if (!accepted)
+                    {
+                        int saved_error = errno;
+                        elog(LOG, "pg_raft: control-prefix decode refused node=%d sender=%d term=%lld: %s",
+                             pg_raft_node_id, sender, (long long)term, strerror(saved_error));
+                    }
+                    if (accepted && rcp_matches_committed(guard.journal, &proof) < 0)
+                    {
+                        RaftMembershipMachine local;
+                        RliIdentity rli = {0};
+                        RliRecord *records = NULL;
+                        size_t count = 0;
+                        uint64 caps = 0, last = 0, visited = 0;
+                        bool nonvoter;
+                        const char *stage = "exact nonvoting STAGING identity";
+
+                        /* A new exact STAGING incarnation may learn a known
+                         * minimum reader format before importing DB records.
+                         * It remains a nonvoter. Established/retired replicas,
+                         * AUTH upgrades, downgrades and missing history cannot
+                         * use this initialization path. */
+                        SpinLockAcquire(&ctx.log->mutex);
+                        nonvoter = group_membership_machine_locked(&ctx, &local) &&
+                            raft_membership_is_voter(&local.effective, pg_raft_node_id) == 0;
+                        SpinLockRelease(&ctx.log->mutex);
+                        rli.system_identifier = GetSystemIdentifier(); rli.node_id = pg_raft_node_id;
+                        memcpy(rli.cluster_uuid, control_cluster_uuid, 16);
+                        accepted = target_state == RNI_STAGING && nonvoter &&
+                            raft_membership_is_voter(&proof.config, pg_raft_node_id) == 0;
+                        if (accepted)
+                        {
+                            stage = "unused local replica storage/history";
+                            accepted = database_bind_storage_pristine() &&
+                                rli_list(DataDir, &rli, &records, &count) == 0 && count == 0;
+                        }
+                        if (accepted)
+                        {
+                            stage = "exact existing committed prefix and known format";
+                            accepted = rcp_matches_committed_for_format_upgrade(guard.journal, &proof) == 0;
+                        }
+                        if (accepted)
+                        {
+                            stage = "local pending descriptor compatibility";
+                            accepted = rdl_get_capabilities(guard.journal, &caps) == 0 &&
+                                rdl_last_index(guard.journal, &last) == 0 && last <= SIZE_MAX &&
+                                rdl_visit_entries(guard.journal, 1, SIZE_MAX,
+                                    control_upgrade_reserved_entry, &caps, &visited) == 0 && visited == last;
+                        }
+                        if (accepted)
+                        {
+                            stage = "durable minimum-format publication";
+                            accepted = rdl_enable_capabilities(guard.journal, proof.capabilities) == 0;
+                        }
+                        if (accepted)
+                        {
+                            stage = "strict committed-prefix recheck";
+                            accepted = rcp_matches_committed(guard.journal, &proof) == 0;
+                        }
+                        if (!accepted)
+                        {
+                            int saved_error = errno;
+                            elog(LOG, "pg_raft: staging reader-format adoption refused at %s: node=%d sender=%d target_state=%d local_nonvoter=%s rli_count=%zu local_last=%llu visited=%llu local_format=%llu remote_format=%llu errno_hint=%d:%s",
+                                 stage, pg_raft_node_id, sender, target_state, nonvoter ? "true" : "false", count,
+                                 (unsigned long long)last, (unsigned long long)visited,
+                                 (unsigned long long)caps, (unsigned long long)proof.capabilities,
+                                 saved_error, strerror(saved_error));
+                        }
+                        free(records);
+                    }
                     if (accepted && (control_node_ledger->durable_capabilities & RDL_CAP_CONTROL_AUTH))
                         accepted = rni_ledger_state(control_node_ledger, &proof.identity) == RNI_ACTIVE &&
                                    peer_session_matches_committed_identity(&proof.identity);
@@ -12483,6 +12670,7 @@ peer_mark_result(RaftPeer *p, bool reachable)
  */
 static PGconn *peer_conn[RAFT_MAX_PEERS];
 static RniNodeIdentity peer_conn_identity[RAFT_MAX_PEERS];
+static uint64 peer_conn_control_format[RAFT_MAX_PEERS];
 static bool peer_conn_secure[RAFT_MAX_PEERS];
 /* Diagnostic for the immediately preceding failed peer_conn_get call only.
  * Never cached as an authentication result; each call resets it, and a caller
@@ -12529,6 +12717,7 @@ peer_conn_reset(int slot)
         peer_conn[slot] = NULL;
     }
     memset(&peer_conn_identity[slot], 0, sizeof(peer_conn_identity[slot]));
+    peer_conn_control_format[slot] = 0;
     peer_conn_secure[slot] = false;
 }
 
@@ -12581,6 +12770,12 @@ control_prefix_build(unsigned char **bytes, size_t *length, int64 *term_out)
         {
             valid = rcp_build(guard.journal, &control_node_genesis,
                               (uint32) pg_raft_node_id, (uint64) term, bytes, length) == 0;
+            if (!valid)
+            {
+                int saved_error = errno;
+                elog(LOG, "pg_raft: control-prefix build refused node=%d term=%lld: %s",
+                     pg_raft_node_id, (long long)term, strerror(saved_error));
+            }
             raft_journal_close(&guard);
             if (valid) *term_out = term;
         }
@@ -12697,6 +12892,29 @@ control_prefix_exchange(PGconn *conn, RaftPeer *peer)
     return valid;
 }
 
+/* A STAGING peer can already recognize a genesis leader's hello, so waiting
+ * for hello failure would strand it at its first newer-format DB record.
+ * Negotiate once per connection/known minimum format, including cached
+ * connections that predate the format preparation. This cache only avoids
+ * repeated proof transfer; the receiver still checks durable format on every
+ * append, and no cached bit supplies a vote or a physical-data proof. */
+static bool
+control_prepare_peer_reader(RaftPeer *peer, PGconn *conn)
+{
+    RniNodeIdentity identity;
+    int slot = peer_slot_of(peer);
+    uint64 minimum = control_node_ledger->durable_capabilities &
+                     (RDL_CAP_CONTROL_ANCHOR | RDL_CAP_CONTROL_DB_BIND);
+
+    if (!minimum || rni_ledger_lookup(control_node_ledger, peer->node_id, &identity) != RNI_STAGING ||
+        peer_conn_control_format[slot] == minimum)
+        return true;
+    if (!control_prefix_exchange(conn, peer))
+        return false;
+    peer_conn_control_format[slot] = minimum;
+    return true;
+}
+
 /* This verifies the exact pair credential against committed provisioning.
  * It is not a quorum/read lease. Without an installed verifier the AUTH
  * marker never turns the legacy hello into an authenticated connection. */
@@ -12773,7 +12991,14 @@ peer_conn_get(RaftPeer *p)
                          strcmp(PQuser(peer_conn[slot]), local_principal) == 0 &&
                          peer_pair_credential_verified(peer_conn[slot], &expected_target,
                                                        local_principal))))
+        {
+            if (!control_prepare_peer_reader(p, peer_conn[slot]))
+            {
+                peer_conn_reset(slot);
+                return NULL;
+            }
             return peer_conn[slot];
+        }
         peer_conn_reset(slot);
     }
 
@@ -12867,6 +13092,8 @@ peer_conn_get(RaftPeer *p)
         if (!verified)
             peer_conn_failure_detail = "identity_recheck: history became unavailable or the registered target incarnation changed during the handshake";
     }
+    if (verified)
+        verified = control_prepare_peer_reader(p, peer_conn[slot]);
     if(!verified)
     {
         peer_conn_reset(slot);
@@ -16209,7 +16436,7 @@ group_propose_impl(RaftGroupCtx *ctx, const char *op_type, const char *payload)
     /* Defense in depth: never append an unsafe membership change, including
      * callers other than the SQL wrapper. */
     if (strcmp(op_type, RAFT_OP_CONFIG) == 0 || strcmp(op_type,"OP_REBASE")==0 ||
-        strcmp(op_type, "OP_NODE_AUTH") == 0 || strcmp(op_type, "OP_RLI_ANCHOR") == 0 || strcmp(op_type, "OP_DB_BIND") == 0 || strcmp(op_type, "OP_FEATURE_DISABLED") == 0 ||
+        strcmp(op_type, "OP_NODE_AUTH") == 0 ||
         strcmp(op_type, RAFT_OP_CLEANUP_BEGIN) == 0 ||
         strcmp(op_type, RAFT_OP_CLEANUP_RELEASE) == 0)
         return 0;
@@ -16217,6 +16444,7 @@ group_propose_impl(RaftGroupCtx *ctx, const char *op_type, const char *payload)
      * committed-record projection. Until that path exists, even internal
      * callers cannot place an arbitrary payload into the control journal. */
     if ((strcmp(op_type, "OP_NODE_IDENTITY") == 0 && !node_identity_api_active) ||
+        (control_database_operation(op_type) && !control_database_api_active) ||
         (strcmp(op_type, PG_RAFT_OP_TABLE_ACTIVATE) == 0 && !table_activation_api_active) ||
         (strcmp(op_type, PG_RAFT_OP_GROUP_ALLOCATE) == 0 &&
          !allocation_request_api_active))
@@ -17109,7 +17337,8 @@ handle_append_entries_inner(RaftGroupCtx *ctx, int64 in_term, int leader_id,
         ((strcmp(entry_op, RAFT_OP_CONFIG) == 0 &&
           !raft_membership_protocol_active(ctx->group_id)) ||
          (strcmp(entry_op, "OP_NODE_IDENTITY") == 0 && ctx->group_id != RAFT_CONTROL_GROUP) ||
-         strcmp(entry_op, "OP_NODE_AUTH") == 0 || strcmp(entry_op, "OP_RLI_ANCHOR") == 0 || strcmp(entry_op, "OP_DB_BIND") == 0 || strcmp(entry_op, "OP_FEATURE_DISABLED") == 0))
+         strcmp(entry_op, "OP_NODE_AUTH") == 0 ||
+         !control_database_wire_allowed(ctx->group_id, entry_op)))
     {
         SpinLockAcquire(&ctx->cons->mutex);
         *out_term = ctx->cons->current_term;
@@ -17654,7 +17883,8 @@ pg_raft_append_entries(PG_FUNCTION_ARGS)
         ((strcmp(entry_op, RAFT_OP_CONFIG) == 0 &&
           !raft_membership_protocol_active(group_id)) ||
          (strcmp(entry_op, "OP_NODE_IDENTITY") == 0 && group_id != RAFT_CONTROL_GROUP) ||
-         strcmp(entry_op, "OP_NODE_AUTH") == 0 || strcmp(entry_op, "OP_RLI_ANCHOR") == 0 || strcmp(entry_op, "OP_DB_BIND") == 0 || strcmp(entry_op, "OP_FEATURE_DISABLED") == 0))
+         strcmp(entry_op, "OP_NODE_AUTH") == 0 ||
+         !control_database_wire_allowed(group_id, entry_op)))
     {
         if (raft_group_ctx(group_id, &ctx))
         {
@@ -26277,22 +26507,22 @@ pg_raft_data_propose(PG_FUNCTION_ARGS)
  */
 #define RAFT_CATCHUP_MAX_ROUNDS  256
 
-PG_FUNCTION_INFO_V1(pg_raft_catchup);
-
-Datum
-pg_raft_catchup(PG_FUNCTION_ARGS)
+static int64
+group_catchup_impl(bool control_only, int target_node)
 {
     int   i;
     int64 shipped = 0;
 
     if (!pg_raft_raft_enabled || RaftGroups == NULL)
-        PG_RETURN_INT64(0);
+        return 0;
 
     parse_peers();
-    restore_groups_if_needed();
+    if (!control_only)
+        restore_groups_if_needed();
 
     /* ★ P7-N115：先看各组登记的 prepared 事务结局，回滚了的按环把 SQL 日志补回去（不只 leader 组） */
-    prep_markers_resolve();
+    if (!control_only)
+        prep_markers_resolve();
 
     for (i = 0; i < RAFT_MAX_GROUPS; i++)
     {
@@ -26302,6 +26532,8 @@ pg_raft_catchup(PG_FUNCTION_ARGS)
         int             round;
         bool            yielded = false;
 
+        if (control_only && (!g->in_use || g->group_id != RAFT_CONTROL_GROUP))
+            continue;
         if (!raft_group_ctx_slot((int) (g - RaftGroups->groups), &ctx))
             continue;
 
@@ -26348,7 +26580,8 @@ pg_raft_catchup(PG_FUNCTION_ARGS)
                 int64 hint;
                 int64 cur_next;
 
-                if (!peer_replication_target(&ctx, p0))
+                if ((target_node > 0 && peers[p0].node_id != target_node) ||
+                    !peer_replication_target(&ctx, p0))
                     continue;
 
                 SpinLockAcquire(&ctx.log->mutex);
@@ -26376,7 +26609,7 @@ pg_raft_catchup(PG_FUNCTION_ARGS)
                 SpinLockRelease(&ctx.log->mutex);
             }
 
-            for (round = 0; round < RAFT_CATCHUP_MAX_ROUNDS && !yielded; round++)
+            for (round = 0; round < (control_only ? 8 : RAFT_CATCHUP_MAX_ROUNDS) && !yielded; round++)
             {
                 int64 last_idx;
                 bool  any_behind = false;
@@ -26396,7 +26629,8 @@ pg_raft_catchup(PG_FUNCTION_ARGS)
                     int64 next_before;
                     int64 next_after;
 
-                    if (!peer_replication_target(&ctx, p))
+                    if ((target_node > 0 && peers[p].node_id != target_node) ||
+                        !peer_replication_target(&ctx, p))
                         continue;
 
                     /*
@@ -26468,7 +26702,52 @@ catchup_restore_done:
         PG_END_TRY();
     }
 
-    PG_RETURN_INT64(shipped);
+    return shipped;
+}
+
+PG_FUNCTION_INFO_V1(pg_raft_catchup);
+Datum
+pg_raft_catchup(PG_FUNCTION_ARGS)
+{
+    PG_RETURN_INT64(group_catchup_impl(false, 0));
+}
+
+/* A fixed admission RPC actively drives only the named control replica.
+ * Background heartbeat transports may not perform a newer reader-format
+ * handshake. Do not make node admission depend on their scheduling or run
+ * data-group/transaction recovery as part of this metadata request. A shipped
+ * count remains transport progress, never voting or activation readiness. */
+PG_FUNCTION_INFO_V1(pg_raft_control_catchup);
+Datum
+pg_raft_control_catchup(PG_FUNCTION_ARGS)
+{
+    int target = PG_GETARG_INT32(0), slot;
+    int64 term;
+    RaftGroupCtx ctx;
+    RniNodeIdentity identity;
+
+    if (!superuser() || IsTransactionBlock() || TransactionIdIsValid(GetTopTransactionIdIfAny()))
+        ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                        errmsg("pg_raft: control replica catchup requires standalone superuser autocommit")));
+    if (target <= 0 || target >= PG_UINT16_MAX)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("pg_raft: invalid control catchup target")));
+    parse_peers();
+    if (!refresh_control_genesis() || !raft_control_ctx(&ctx) ||
+        !restore_persistent_log_if_needed(&ctx) || !raft_admission_healthy(&ctx) ||
+        !control_identity_replication_target(target, &identity))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("pg_raft: control catchup identity or journal is unavailable")));
+    SpinLockAcquire(&ctx.cons->mutex); term = ctx.cons->current_term; SpinLockRelease(&ctx.cons->mutex);
+    if (group_read_barrier(&ctx, term) <= 0)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("pg_raft: control catchup needs the current leader majority")));
+    if (target == pg_raft_node_id)
+        PG_RETURN_INT64(0);
+    for (slot = 0; slot < n_peers && peers[slot].node_id != target; slot++) {}
+    if (slot == n_peers || !peer_conn_get(&peers[slot]))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: control catchup cannot establish target %d identity/reader format: %s", target,
+                               peer_conn_failure_detail ? peer_conn_failure_detail : "registered endpoint is unavailable"),
+                        errhint("Retain the original node and request. Check registered endpoint, target logs, matching binary/SQL, history and authentication before retrying.")));
+    PG_RETURN_INT64(group_catchup_impl(true, target));
 }
 
 /*
@@ -30724,4 +31003,725 @@ pg_raft_dtx_install_hooks(void)
 
     rv = find_rendezvous_variable("partdist_dtx_note_participant_hook");
     *rv = (void *) pg_raft_dtx_note_participant;
+}
+
+/* Managed-database enrollment is a fixed metadata protocol. Format markers
+ * declare only what the local RDL reader understands; data readiness and
+ * the worker/fileset/writer protocols remain independently checked. */
+PG_FUNCTION_INFO_V1(pg_raft_control_database_format);
+Datum
+pg_raft_control_database_format(PG_FUNCTION_ARGS)
+{
+    int64 config_index = PG_GETARG_INT64(0), config_term = PG_GETARG_INT64(1);
+    TimestampTz startup = PG_GETARG_TIMESTAMPTZ(2);
+    bool enable = PG_GETARG_BOOL(3);
+    Datum observation;
+    RaftGroupCtx ctx;
+    RaftJournalGuard guard;
+    RaftMembershipMachine machine;
+    LOCKTAG transition;
+    volatile bool valid = false;
+    uint64 caps = 0, last = 0, visited = 0;
+
+    observation = DirectFunctionCall4(pg_raft_control_anchor_capability,
+        Int64GetDatum(config_index), Int64GetDatum(config_term),
+        TimestampTzGetDatum(startup), BoolGetDatum(enable));
+    if (!raft_control_ctx(&ctx))
+        elog(ERROR, "pg_raft: control database format context is unavailable");
+    transition = raft_transition_lock(&ctx);
+    raft_transition_acquire(&transition);
+    PG_TRY();
+    {
+        SpinLockAcquire(&ctx.log->mutex);
+        valid = group_membership_machine_locked(&ctx, &machine) && !machine.has_pending &&
+                machine.committed.phase == RAFT_MEMBERSHIP_STABLE &&
+                machine.committed.config_index == (uint64)config_index &&
+                machine.committed.config_term == (uint64)config_term &&
+                ctx.log->last_log_index == ctx.log->commit_index;
+        SpinLockRelease(&ctx.log->mutex);
+        if (valid && raft_journal_open(&ctx, &guard))
+        {
+            valid = rdl_get_capabilities(guard.journal, &caps) == 0;
+            if (valid && enable && !(caps & RDL_CAP_CONTROL_DB_BIND))
+                valid = rdl_last_index(guard.journal, &last) == 0 && last <= SIZE_MAX &&
+                        rdl_visit_entries(guard.journal, 1, SIZE_MAX,
+                            control_upgrade_reserved_entry, &caps, &visited) == 0 && visited == last &&
+                        rdl_enable_capabilities(guard.journal,
+                            RDL_CAP_CONTROL_ANCHOR | RDL_CAP_CONTROL_DB_BIND) == 0;
+            if (valid)
+                valid = rdl_get_capabilities(guard.journal, &caps) == 0;
+            raft_journal_close(&guard);
+        }
+        else
+            valid = false;
+    }
+    PG_FINALLY(); { raft_transition_release(&transition); } PG_END_TRY();
+    if (!valid)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: control database format upgrade is incomplete or its result is unknown"),
+                        errhint("Keep the original request and exact control configuration; restore journal I/O and retry the format observation.")));
+    PG_RETURN_DATUM(DirectFunctionCall2(jsonb_concat, observation,
+        DirectFunctionCall1(jsonb_in, CStringGetDatum(psprintf(
+            "{\"database_protocol_version\":1,\"capabilities\":%llu,\"data_ready\":false}",
+            (unsigned long long)caps)))));
+}
+
+static struct
+{
+    int fd;
+    bool exit_registered;
+    pg_uuid_t request, database;
+    Oid database_oid;
+    uint8 digest[32];
+    uint64 sequence;
+    struct stat locked_inode;
+} database_bind_probe = {.fd = -1};
+
+static void
+database_bind_probe_close(int code, Datum arg)
+{
+    if (database_bind_probe.fd >= 0)
+        close(database_bind_probe.fd);
+    database_bind_probe.fd = -1;
+}
+
+static bool
+database_bind_storage_pristine(void)
+{
+    DIR *directory;
+    struct dirent *entry;
+    bool pristine = true;
+    int saved;
+    char path[MAXPGPATH];
+    const char *prefixes[] = {"pg_raft_durable_log.", "pg_raft_hardstate.", "pg_raft_seen."};
+    int i;
+
+    directory = opendir(DataDir);
+    if (!directory) return false;
+    errno = 0;
+    while ((entry = readdir(directory)) != NULL)
+        for (i = 0; i < lengthof(prefixes); i++)
+            if (!strncmp(entry->d_name, prefixes[i], strlen(prefixes[i])))
+            {
+                const char *suffix = entry->d_name + strlen(prefixes[i]);
+                /* Group-zero hardstate/seen use the unsuffixed canonical
+                 * file plus .tmp.<pid>. These are control publication files,
+                 * not a historical data-group ID. Data-group .<gid>.tmp.<pid>
+                 * remains a refusal, as do malformed temporary names. */
+                if (i > 0 && !strncmp(suffix, "tmp.", 4) && suffix[4])
+                {
+                    const char *digit;
+                    for (digit = suffix + 4; *digit >= '0' && *digit <= '9'; digit++) {}
+                    if (!*digit)
+                        continue;
+                }
+                if (suffix[0] != '0' || (suffix[1] != '\0' && suffix[1] != '.'))
+                    pristine = false;
+            }
+    saved = errno;
+    if (closedir(directory) < 0 || saved) return false;
+    snprintf(path, sizeof(path), "%s/pg_parwal", DataDir);
+    directory = opendir(path);
+    if (!directory) return pristine && errno == ENOENT;
+    errno = 0;
+    while ((entry = readdir(directory)) != NULL)
+        if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, ".."))
+            pristine = false;
+    saved = errno;
+    if (closedir(directory) < 0 || saved) return false;
+    return pristine;
+}
+
+/* The open-file-description lock survives other RLI readers opening/closing
+ * the permanent lock inode. POSIX process locks alone cannot hold this scope.
+ * RLI publication/retirement uses conflicting write locks on the same inode.
+ * A dedicated connection pins the native database against DROP as well. */
+PG_FUNCTION_INFO_V1(pg_raft_database_bind_probe);
+Datum
+pg_raft_database_bind_probe(PG_FUNCTION_ARGS)
+{
+    pg_uuid_t *request = PG_GETARG_UUID_P(0), *database = PG_GETARG_UUID_P(1);
+    RliIdentity identity = {0};
+    unsigned char *volatile history = NULL;
+    size_t length = 0;
+    uint64 sequence = 0, count = 0;
+    uint8 history_incarnation[16];
+    RaftSeenIndex *volatile seen = NULL;
+    pg_cryptohash_ctx *volatile hash = NULL;
+    struct flock lock = {0};
+    struct stat named;
+    char path[MAXPGPATH], cluster[37], incarnation[37], req[37], db[37], digest[65];
+    char *name;
+    StringInfoData result;
+    int i;
+
+    if (!superuser() || IsTransactionBlock() || TransactionIdIsValid(GetTopTransactionIdIfAny()) ||
+        !enableFsync || ConfigReloadPending)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: database bind probe needs durable standalone superuser autocommit")));
+    if (!refresh_control_genesis() || control_local_identity_state != RNI_ACTIVE ||
+        !memcmp(request->data, (uint8[16]){0}, 16) || !memcmp(database->data, (uint8[16]){0}, 16))
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("pg_raft: database bind probe identity or request is invalid")));
+    if (database_bind_probe.fd >= 0 &&
+        (memcmp(request, &database_bind_probe.request, sizeof(*request)) ||
+         memcmp(database, &database_bind_probe.database, sizeof(*database)) ||
+         database_bind_probe.database_oid != MyDatabaseId))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_IN_USE),
+                        errmsg("pg_raft: this connection already holds another database bind scope")));
+    snprintf(path, sizeof(path), "%s/pg_raft_local_incarnation.lock", DataDir);
+    if (!database_bind_probe.exit_registered)
+    {
+        before_shmem_exit(database_bind_probe_close, (Datum)0);
+        database_bind_probe.exit_registered = true;
+    }
+    PG_TRY();
+    {
+        if (database_bind_probe.fd < 0)
+        {
+            database_bind_probe.fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+            lock.l_type = F_RDLCK;
+            lock.l_whence = SEEK_SET;
+#ifdef F_OFD_SETLK
+            if (database_bind_probe.fd < 0 ||
+                fstat(database_bind_probe.fd, &database_bind_probe.locked_inode) < 0 ||
+                !S_ISREG(database_bind_probe.locked_inode.st_mode) ||
+                fcntl(database_bind_probe.fd, F_OFD_SETLK, &lock) < 0)
+#else
+            if (true)
+#endif
+                ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                                errmsg("pg_raft: cannot pin the local incarnation history for database binding: %m")));
+            database_bind_probe.request = *request;
+            database_bind_probe.database = *database;
+            database_bind_probe.database_oid = MyDatabaseId;
+        }
+        if (lstat(path, &named) < 0 || !S_ISREG(named.st_mode) ||
+            named.st_dev != database_bind_probe.locked_inode.st_dev ||
+            named.st_ino != database_bind_probe.locked_inode.st_ino)
+            elog(ERROR, "pg_raft: database bind history lock identity changed");
+        identity.system_identifier = GetSystemIdentifier();
+        identity.node_id = (uint32)pg_raft_node_id;
+        memcpy(identity.cluster_uuid, control_cluster_uuid, 16);
+        if (rli_export_history_shared(DataDir, &identity, (unsigned char **)&history, &length, &sequence) < 0 || sequence != 0)
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("pg_raft: initial database binding requires a verified unused local replica history"),
+                            errhint("Preserve existing data and histories. A node with previous replicas requires verified history upgrade, not initial binding.")));
+        /* Match the existing seen-index identity derivation exactly. */
+        for (i = 0; i < 8; i++)
+        {
+            history_incarnation[i] = (uint8)(identity.system_identifier >> (8*i));
+            history_incarnation[8+i] = (uint8)((uint64)identity.node_id >> (8*i));
+        }
+        seen = rsi_open(DataDir, identity.system_identifier, history_incarnation, 1);
+        if (seen == NULL || rsi_count(seen, &count) < 0 || count != 1 || rsi_contains(seen, 0) != 1)
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("pg_raft: initial database binding found prior or untrusted group history")));
+        if (!database_bind_storage_pristine())
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("pg_raft: initial database binding found prior replica storage or cannot inspect it")));
+        {
+            bool owned, isnull;
+            Datum value;
+            if (!raft_persist_spi_begin(&owned))
+                elog(ERROR, "pg_raft: database binding catalog preflight requires SPI");
+            if (SPI_execute("SELECT NOT EXISTS(SELECT 1 FROM partdist.shard_identity) "
+                            "AND NOT EXISTS(SELECT 1 FROM partdist.follower_partition_map)",
+                            true, 1) != SPI_OK_SELECT || SPI_processed != 1)
+                elog(ERROR, "pg_raft: database binding catalog preflight is unavailable");
+            value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
+            if (isnull || !DatumGetBool(value))
+                ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                                errmsg("pg_raft: initial database binding found existing managed shard metadata")));
+            raft_persist_spi_end(owned);
+        }
+        hash = pg_cryptohash_create(PG_SHA256);
+        if (hash == NULL || pg_cryptohash_init(hash) < 0 ||
+            pg_cryptohash_update(hash, history, length) < 0 ||
+            pg_cryptohash_final(hash, database_bind_probe.digest, 32) < 0)
+            elog(ERROR, "pg_raft: cannot hash database bind history");
+        database_bind_probe.sequence = sequence;
+    }
+    PG_CATCH();
+    {
+        if (seen) rsi_close(seen);
+        if (hash) pg_cryptohash_free(hash);
+        free(history);
+        database_bind_probe_close(0, (Datum)0);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    rsi_close(seen); pg_cryptohash_free(hash); free(history);
+    name = get_database_name(MyDatabaseId);
+    if (name == NULL || strlen(name) > 63)
+    {
+        database_bind_probe_close(0, (Datum)0);
+        elog(ERROR, "pg_raft: native database identity is unavailable");
+    }
+    rci_format_uuid(control_cluster_uuid, cluster);
+    rci_format_uuid(control_local_identity.incarnation, incarnation);
+    rci_format_uuid(request->data, req); rci_format_uuid(database->data, db);
+    (void)hex_encode((const char *)database_bind_probe.digest, 32, digest); digest[64] = '\0';
+    initStringInfo(&result);
+    appendStringInfo(&result, "{\"node_id\":\"%d\",\"system_identifier\":\"%llu\","
+        "\"cluster_uuid\":\"%s\",\"node_incarnation\":\"%s\",\"request\":\"%s\","
+        "\"database_uuid\":\"%s\",\"database_oid\":\"%u\",\"sequence\":\"0\","
+        "\"history_sha256\":\"%s\",\"database_name\":", pg_raft_node_id,
+        (unsigned long long)GetSystemIdentifier(), cluster, incarnation, req, db, MyDatabaseId, digest);
+    escape_json(&result, name); appendStringInfoChar(&result, '}');
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(result.data)));
+}
+
+PG_FUNCTION_INFO_V1(pg_raft_database_bind_probe_end);
+Datum
+pg_raft_database_bind_probe_end(PG_FUNCTION_ARGS)
+{
+    pg_uuid_t *request = PG_GETARG_UUID_P(0);
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE), errmsg("pg_raft: superuser required")));
+    if (database_bind_probe.fd >= 0 && memcmp(request, &database_bind_probe.request, sizeof(*request)))
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("pg_raft: database bind scope request differs")));
+    database_bind_probe_close(0, (Datum)0);
+    PG_RETURN_VOID();
+}
+
+static char *
+control_database_field(Jsonb *json, const char *name)
+{
+    JsonbValue key, *value;
+    key.type = jbvString;
+    key.val.string.val = (char *)name;
+    key.val.string.len = strlen(name);
+    value = findJsonbValueFromContainer(&json->root, JB_FOBJECT, &key);
+    if (value == NULL || value->type != jbvString ||
+        memchr(value->val.string.val, '\0', value->val.string.len))
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("pg_raft: database binding response field %s is invalid", name)));
+    return pnstrdup(value->val.string.val, value->val.string.len);
+}
+
+static PGconn *
+control_database_connection(uint32 target)
+{
+    char conninfo[512];
+    PGconn *conn;
+    int i;
+
+    if (target == (uint32)pg_raft_node_id)
+        pg_raft_format_conninfo("127.0.0.1", PostPortNumber, conninfo, sizeof(conninfo));
+    else
+    {
+        for (i = 0; i < n_peers && peers[i].node_id != (int)target; i++) {}
+        if (i == n_peers)
+            ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
+                            errmsg("pg_raft: database binding target %u has no registered endpoint", target)));
+        pg_raft_format_conninfo(peers[i].host, peers[i].port, conninfo, sizeof(conninfo));
+    }
+    conn = PQconnectdb(conninfo);
+    if (PQstatus(conn) != CONNECTION_OK)
+    {
+        PQfinish(conn);
+        ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
+                        errmsg("pg_raft: cannot connect to database binding target %u", target),
+                        errhint("Check the registered address, listener, management passfile, authentication and connection capacity; retain the original request.")));
+    }
+    return conn;
+}
+
+/* The capability RPC computes its actual node identity and durable local
+ * configuration. Probe EVERY voter before changing any minimum format, then
+ * persist that format on every voter before sending its first new record. */
+static void
+control_database_voter_format(const RaftMembershipMachine *machine, uint32 target, bool enable)
+{
+    RniNodeIdentity identity;
+    PGconn *volatile conn = NULL;
+    PGresult *volatile result = NULL;
+    char cfg[32], term[32], node[16], sid[32], cluster[37], incarnation[37];
+    const char *values[7];
+    bool valid = false;
+
+    if (rni_ledger_lookup(control_node_ledger, target, &identity) != RNI_ACTIVE)
+        elog(ERROR, "pg_raft: database format voter identity is not active");
+    snprintf(cfg, sizeof(cfg), "%llu", (unsigned long long)machine->committed.config_index);
+    snprintf(term, sizeof(term), "%llu", (unsigned long long)machine->committed.config_term);
+    snprintf(node, sizeof(node), "%u", target);
+    snprintf(sid, sizeof(sid), "%llu", (unsigned long long)identity.system_identifier);
+    rci_format_uuid(identity.incarnation, incarnation); rci_format_uuid(control_cluster_uuid, cluster);
+    values[0] = cfg; values[1] = term; values[2] = node; values[3] = sid;
+    values[4] = incarnation; values[5] = cluster; values[6] = enable ? "true" : "false";
+    PG_TRY();
+    {
+        conn = control_database_connection(target);
+        result = pq_exec_params_bounded(conn,
+            "SELECT coalesce(j->>'database_protocol_version'='1' AND j->>'node_id'=$3 "
+            "AND j->>'system_identifier'=$4 AND j->>'node_incarnation'=$5 AND j->>'cluster_uuid'=$6 "
+            "AND (NOT $7::boolean OR ((j->>'capabilities')::bigint & 6)=6),false)::text "
+            "FROM (SELECT partdist.pg_raft_control_database_format($1::bigint,$2::bigint,"
+            "pg_postmaster_start_time(),$7::boolean) j) p", 7, values);
+        valid = result && PQresultStatus(result) == PGRES_TUPLES_OK &&
+                PQntuples(result) == 1 && !PQgetisnull(result, 0, 0) && !strcmp(PQgetvalue(result, 0, 0), "true");
+    }
+    PG_FINALLY();
+    {
+        if (result) PQclear(result);
+        if (conn) PQfinish(conn);
+    }
+    PG_END_TRY();
+    if (!valid)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: database binding %s failed at control voter %u",
+                               enable ? "format persistence" : "compatibility preflight", target),
+                        errhint("Install matching binary and SQL on every control voter and verify its identity, configuration, authentication and journal I/O. Retry the same binding request; partial format preparation is retained.")));
+}
+
+static void
+control_database_child_request(const pg_uuid_t *parent, const pg_uuid_t *database,
+                                uint32 target, const char *stage, unsigned char out[16])
+{
+    pg_cryptohash_ctx *hash;
+    uint8 digest[32], node[4];
+    int i;
+    for (i = 0; i < 4; i++) node[i] = (uint8)(target >> (24 - i*8));
+    hash = pg_cryptohash_create(PG_SHA256);
+    if (!hash || pg_cryptohash_init(hash) < 0 ||
+        pg_cryptohash_update(hash, (const uint8 *)"shardpg/dbbind/v1", 17) < 0 ||
+        pg_cryptohash_update(hash, parent->data, 16) < 0 ||
+        pg_cryptohash_update(hash, database->data, 16) < 0 ||
+        pg_cryptohash_update(hash, node, 4) < 0 ||
+        pg_cryptohash_update(hash, (const uint8 *)stage, strlen(stage)) < 0 ||
+        pg_cryptohash_final(hash, digest, 32) < 0)
+    {
+        if (hash) pg_cryptohash_free(hash);
+        elog(ERROR, "pg_raft: cannot derive database binding stage request");
+    }
+    pg_cryptohash_free(hash);
+    memcpy(out, digest, 16);
+    out[6] = (out[6] & 15) | 0x80; out[8] = (out[8] & 63) | 0x80;
+}
+
+static int64
+control_database_propose(RaftGroupCtx *ctx, const char *op, const char *payload)
+{
+    int64 result;
+    control_database_api_active = true;
+    PG_TRY(); { result = group_propose(ctx, op, payload); }
+    PG_FINALLY(); { control_database_api_active = false; } PG_END_TRY();
+    return result;
+}
+
+/* Initial enrollment is not an upgrade of an established business cluster.
+ * Retain and inspect the complete prefix, including its uncommitted tail:
+ * metadata absence after lost local files must never manufacture a genesis.
+ * An existing-data upgrade must provide its own verified history protocol. */
+static int
+control_database_pristine_entry(void *arg, uint64 index, uint64 term,
+                                const void *bytes, size_t len)
+{
+    RaftLogEntry entry;
+    if (!raft_journal_decode(index, term, bytes, len, &entry, NULL) ||
+        (strcmp(entry.op_type, "OP_NOOP") && strcmp(entry.op_type, RAFT_OP_CONFIG) &&
+         strcmp(entry.op_type, "OP_NODE_IDENTITY") && strcmp(entry.op_type, "OP_NODE_STATUS") &&
+         !control_database_operation(entry.op_type)))
+    { errno = ENOTSUP; return -1; }
+    return 0;
+}
+
+/* Fixed enrollment of an UNUSED target's native database. It never changes
+ * business transaction settings, fabricates a SQL identity, or grants a data
+ * vote. Established replicas require a separate verified history upgrade. */
+PG_FUNCTION_INFO_V1(pg_raft_control_bind_database);
+Datum
+pg_raft_control_bind_database(PG_FUNCTION_ARGS)
+{
+    int target = PG_GETARG_INT32(0);
+    pg_uuid_t *database = PG_GETARG_UUID_P(1), *request = PG_GETARG_UUID_P(2);
+    RaftGroupCtx ctx;
+    RaftMembershipMachine machine;
+    RniNodeIdentity identity;
+    RniRliAnchorEvent anchor = {0};
+    RniFeatureDisabledEvent disabled = {0};
+    RniDatabaseBindEvent binding = {0};
+    LOCKTAG transition;
+    PGconn *volatile conn = NULL;
+    PGresult *volatile result = NULL;
+    Jsonb *probe;
+    char cluster[37], incarnation[37], req[37], db[37], node[16], sid[32];
+    char *digest, *name, *oid_text;
+    char payload[RNI_EVENT_MAX_BYTES];
+    const char *values[2];
+    int64 term, index = 0;
+    int64 anchor_index = 0, genesis_index = 0;
+    const char *phase = "target_probe";
+    uint32 i;
+    bool valid;
+
+    if (!superuser() || IsTransactionBlock() || IsSubTransaction() ||
+        TransactionIdIsValid(GetTopTransactionIdIfAny()) || !enableFsync)
+        ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                        errmsg("pg_raft: database binding needs durable standalone superuser autocommit")));
+    if (target <= 0 || target > 32767 || !memcmp(database->data, (uint8[16]){0}, 16) ||
+        !memcmp(request->data, (uint8[16]){0}, 16))
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("pg_raft: invalid database binding identity or request")));
+    parse_peers();
+    if (!refresh_control_genesis() || !raft_control_ctx(&ctx) || !restore_persistent_log_if_needed(&ctx) ||
+        !raft_admission_healthy(&ctx) || rni_ledger_lookup(control_node_ledger, target, &identity) != RNI_ACTIVE)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("pg_raft: database binding control or target identity is unavailable")));
+    for (i = 0; i < control_node_ledger->node_count; i++)
+        if (control_node_ledger->nodes[i].identity.node_id == (uint32)target &&
+            control_node_ledger->nodes[i].database_feature_state == 2)
+        {
+            RaftLogEntry old;
+            RniDatabaseBindEvent committed;
+            if (!raft_journal_read(&ctx, control_node_ledger->nodes[i].database_bind_index, &old, NULL) ||
+                strcmp(old.op_type, "OP_DB_BIND") ||
+                rni_database_bind_decode(old.payload, old.index, old.term, &committed) < 0 ||
+                !control_identity_equal(&committed.identity, &identity))
+                elog(ERROR, "pg_raft: retained database binding descriptor is unavailable");
+            if (memcmp(committed.database_uuid, database->data, 16) ||
+                memcmp(committed.request_id, request->data, 16))
+                ereport(ERROR, (errcode(ERRCODE_UNIQUE_VIOLATION),
+                                errmsg("pg_raft: this node already has a different database binding or request"),
+                                errhint("Recover the original binding UUID and database identity; do not initialize or overwrite this node.")));
+            rci_format_uuid(database->data, db); rci_format_uuid(request->data, req);
+            PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(psprintf(
+                "{\"state\":\"control_committed\",\"node_id\":%d,\"database_uuid\":\"%s\",\"request\":\"%s\","
+                "\"control_index\":%lld,\"historical\":true,\"data_ready\":false}",
+                target, db, req, (long long)old.index))));
+        }
+    SpinLockAcquire(&ctx.cons->mutex); term = ctx.cons->current_term; SpinLockRelease(&ctx.cons->mutex);
+    if (group_read_barrier(&ctx, term) <= 0)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("pg_raft: database binding requires a fresh control leader majority")));
+    SpinLockAcquire(&ctx.log->mutex);
+    valid = group_membership_machine_locked(&ctx, &machine) && !machine.has_pending &&
+            machine.committed.phase == RAFT_MEMBERSHIP_STABLE;
+    SpinLockRelease(&ctx.log->mutex);
+    if (!valid)
+        elog(ERROR, "pg_raft: database binding needs a stable control configuration");
+    transition = raft_transition_lock(&ctx);
+    raft_transition_acquire(&transition);
+    PG_TRY();
+    {
+        RaftJournalGuard guard;
+        uint64 base = 0, base_term = 0, last = 0, visited = 0;
+        valid = false;
+        if (raft_journal_open(&ctx, &guard))
+        {
+            valid = rdl_base_index(guard.journal, &base, &base_term) == 0 && !base && !base_term &&
+                    rdl_last_index(guard.journal, &last) == 0 && last <= SIZE_MAX &&
+                    rdl_visit_entries(guard.journal, 1, SIZE_MAX,
+                        control_database_pristine_entry, NULL, &visited) == 0 && visited == last;
+            raft_journal_close(&guard);
+        }
+    }
+    PG_FINALLY(); { raft_transition_release(&transition); } PG_END_TRY();
+    if (!valid)
+        ereport(ERROR, (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                        errmsg("pg_raft: initial database binding cannot adopt existing business history"),
+                        errhint("Keep all existing data and history. This initialization endpoint is for a pristine cluster; established data requires verified history upgrade.")));
+    for (i = 0; i < machine.committed.old_count; i++)
+        control_database_voter_format(&machine, machine.committed.old_voters[i], false);
+    for (i = 0; i < machine.committed.old_count; i++)
+        control_database_voter_format(&machine, machine.committed.old_voters[i], true);
+    transition = raft_transition_lock(&ctx);
+    raft_transition_acquire(&transition);
+    PG_TRY();
+    {
+        SpinLockAcquire(&ctx.cons->mutex);
+        valid = ctx.cons->state == RAFT_LEADER && ctx.cons->current_term == term;
+        SpinLockRelease(&ctx.cons->mutex);
+        SpinLockAcquire(&ctx.log->mutex);
+        valid = valid && group_membership_matches_locked(&ctx, &machine);
+        SpinLockRelease(&ctx.log->mutex);
+    }
+    PG_FINALLY(); { raft_transition_release(&transition); } PG_END_TRY();
+    if (!valid)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("pg_raft: database binding configuration changed during format preparation")));
+    control_database_api_machine = machine;
+    control_database_api_term = term;
+
+    rci_format_uuid(control_cluster_uuid, cluster); rci_format_uuid(identity.incarnation, incarnation);
+    rci_format_uuid(request->data, req); rci_format_uuid(database->data, db);
+    snprintf(node, sizeof(node), "%u", identity.node_id);
+    snprintf(sid, sizeof(sid), "%llu", (unsigned long long)identity.system_identifier);
+    values[0] = req; values[1] = db;
+    PG_TRY();
+    {
+        conn = control_database_connection(target);
+        result = pq_exec_params_bounded(conn, "SELECT partdist.pg_raft_database_bind_probe($1::uuid,$2::uuid)::text", 2, values);
+        if (!result || PQresultStatus(result) != PGRES_TUPLES_OK || PQntuples(result) != 1 || PQgetisnull(result, 0, 0))
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("pg_raft: database binding target probe did not establish a trusted unused history"),
+                            errdetail("Target %d: %s", target,
+                                result && PQresultErrorField(result, PG_DIAG_MESSAGE_PRIMARY) ?
+                                PQresultErrorField(result, PG_DIAG_MESSAGE_PRIMARY) :
+                                "connection failed or bounded probe response was lost; outcome unknown"),
+                            errhint("Inspect the target's history, database, management authentication and matching SQL/binary; keep the original request and all data.")));
+        probe = DatumGetJsonbP(DirectFunctionCall1(jsonb_in, CStringGetDatum(PQgetvalue(result, 0, 0))));
+        PQclear(result); result = NULL;
+        if (strcmp(control_database_field(probe, "node_id"), node) ||
+            strcmp(control_database_field(probe, "system_identifier"), sid) ||
+            strcmp(control_database_field(probe, "cluster_uuid"), cluster) ||
+            strcmp(control_database_field(probe, "node_incarnation"), incarnation) ||
+            strcmp(control_database_field(probe, "request"), req) ||
+            strcmp(control_database_field(probe, "database_uuid"), db) ||
+            strcmp(control_database_field(probe, "sequence"), "0"))
+            elog(ERROR, "pg_raft: database binding target proof identity differs");
+        digest = control_database_field(probe, "history_sha256");
+        name = control_database_field(probe, "database_name");
+        oid_text = control_database_field(probe, "database_oid");
+        {
+            int64 oid = pg_strtoint64(oid_text);
+            if (oid <= 0 || oid > PG_UINT32_MAX)
+                elog(ERROR, "pg_raft: database binding native OID is out of range");
+            binding.database_oid = (uint32)oid;
+        }
+        if (strlen(digest) != 64 || !*name || strlen(name) > 63 || !binding.database_oid)
+            elog(ERROR, "pg_raft: database binding target fields are invalid");
+        memcpy(binding.cluster_uuid, control_cluster_uuid, 16); binding.identity = identity;
+        binding.log_index = binding.log_term = 1;
+        memcpy(binding.request_id, request->data, 16); memcpy(binding.database_uuid, database->data, 16);
+        binding.database_name_len = strlen(name); memcpy(binding.database_name, name, binding.database_name_len);
+        if (rni_database_bind_encode(&binding, payload, sizeof(payload)) < 0)
+            elog(ERROR, "pg_raft: cannot encode database binding");
+        /* Reject reuse of the parent UUID before creating either child
+         * event. The namespace includes identity, anchor and other bindings. */
+        raft_transition_acquire(&transition);
+        PG_TRY(_bind_request);
+        {
+            RaftJournalGuard guard;
+            uint64 previous = 0;
+            int lookup = -1, saved_error = 0;
+            if (raft_journal_open(&ctx, &guard))
+            {
+                lookup = rni_database_bind_request_lookup(guard.journal, payload, &previous);
+                saved_error = errno;
+                raft_journal_close(&guard);
+            }
+            if (lookup < 0)
+                ereport(ERROR, (errcode(saved_error == EEXIST ? ERRCODE_UNIQUE_VIOLATION : ERRCODE_DATA_CORRUPTED),
+                                errmsg("pg_raft: database binding request conflicts with or cannot verify retained control history"),
+                                errhint("Retain the original request. Conflicting UUID reuse needs its original identity; unreadable history requires recovery, not a new request.")));
+        }
+        PG_FINALLY(_bind_request); { raft_transition_release(&transition); } PG_END_TRY(_bind_request);
+        memcpy(anchor.cluster_uuid, control_cluster_uuid, 16); anchor.identity = identity;
+        anchor.log_index = anchor.log_term = 1;
+        for (i = 0; i < 32; i++)
+        {
+            int a = hex_decode(digest + 2*i, 2, (char *)&anchor.sha256[i]);
+            if (a != 1) elog(ERROR, "pg_raft: invalid history digest");
+        }
+        memcpy(anchor.previous_sha256, anchor.sha256, 32);
+        control_database_child_request(request, database, target, "initial-history", anchor.request_id);
+        if (rni_rli_anchor_encode(&anchor, payload, sizeof(payload)) < 0)
+            elog(ERROR, "pg_raft: cannot encode initial database history anchor");
+        phase = "history_anchor";
+        index = control_database_propose(&ctx, "OP_RLI_ANCHOR", payload);
+        if (index <= 0) goto binding_unknown;
+        anchor_index = index;
+        memcpy(disabled.cluster_uuid, control_cluster_uuid, 16); disabled.identity = identity;
+        disabled.log_index = disabled.log_term = 1;
+        control_database_child_request(request, database, target, "disabled-genesis", disabled.request_id);
+        if (rni_feature_disabled_encode(&disabled, payload, sizeof(payload)) < 0)
+            elog(ERROR, "pg_raft: cannot encode initial database feature history");
+        phase = "feature_genesis";
+        index = control_database_propose(&ctx, "OP_FEATURE_DISABLED", payload);
+        if (index <= 0) goto binding_unknown;
+        genesis_index = index;
+        if (rni_database_bind_encode(&binding, payload, sizeof(payload)) < 0)
+            elog(ERROR, "pg_raft: cannot encode database binding");
+        phase = "database_bind";
+        index = control_database_propose(&ctx, "OP_DB_BIND", payload);
+binding_unknown: ;
+    }
+    PG_FINALLY();
+    {
+        if (result) PQclear(result);
+        if (conn) PQfinish(conn); /* releases the exact target's OFD scope */
+    }
+    PG_END_TRY();
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(psprintf(
+        "{\"state\":\"%s\",\"node_id\":%d,\"database_uuid\":\"%s\",\"request\":\"%s\","
+        "\"control_index\":%lld,\"stage\":\"%s\",\"history_anchor_index\":%lld,"
+        "\"feature_genesis_index\":%lld,\"data_ready\":false}", index > 0 ? "control_committed" : "outcome_unknown",
+        target, db, req, (long long)index, phase, (long long)anchor_index, (long long)genesis_index))));
+}
+
+PG_FUNCTION_INFO_V1(pg_raft_database_binding);
+Datum
+pg_raft_database_binding(PG_FUNCTION_ARGS)
+{
+    pg_uuid_t *request = PG_GETARG_UUID_P(0);
+    const RniNodeLedgerEntry *node = NULL;
+    RniNodeLedgerEntry saved_node;
+    RniDatabaseBindEvent binding;
+    RaftGroupCtx ctx;
+    RaftLogEntry record;
+    RliIdentity identity = {0};
+    unsigned char *volatile history = NULL;
+    pg_cryptohash_ctx *volatile hash = NULL;
+    uint8 digest[32];
+    size_t length = 0;
+    uint64 sequence = 0;
+    uint32 i;
+    char req[37], cluster[37], db[37], incarnation[37], *name;
+    bool valid = false;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE), errmsg("pg_raft: database binding verification requires superuser")));
+    if (!refresh_control_genesis() || control_local_identity_state != RNI_ACTIVE || !raft_control_ctx(&ctx))
+        elog(ERROR, "pg_raft: local database binding identity is unavailable");
+    for (i = 0; i < control_node_ledger->node_count; i++)
+        if (control_node_ledger->nodes[i].identity.node_id == (uint32)pg_raft_node_id)
+        {
+            saved_node = control_node_ledger->nodes[i];
+            node = &saved_node;
+        }
+    if (node == NULL || node->database_feature_state != 2 || !node->rli_anchor_present ||
+        node->database_oid != MyDatabaseId ||
+        !raft_journal_read(&ctx, node->database_bind_index, &record, NULL) ||
+        strcmp(record.op_type, "OP_DB_BIND") ||
+        rni_database_bind_decode(record.payload, record.index, record.term, &binding) < 0 ||
+        memcmp(binding.request_id, request->data, 16) ||
+        !control_identity_equal(&binding.identity, &control_local_identity))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: exact committed database binding is unavailable on this node"),
+                        errhint("Preserve the original binding UUID, local identity and control history. Restore ordinary control replication before retrying installation.")));
+    name = get_database_name(MyDatabaseId);
+    if (name == NULL || strlen(name) != binding.database_name_len ||
+        memcmp(name, binding.database_name, binding.database_name_len))
+        elog(ERROR, "pg_raft: native database name or OID differs from its committed binding");
+    identity.system_identifier = GetSystemIdentifier(); identity.node_id = pg_raft_node_id;
+    memcpy(identity.cluster_uuid, control_cluster_uuid, 16);
+    PG_TRY();
+    {
+        valid = rli_export_history_shared(DataDir, &identity, (unsigned char **)&history, &length, &sequence) == 0 &&
+                sequence == node->rli_anchor_sequence;
+        if (valid)
+        {
+            hash = pg_cryptohash_create(PG_SHA256);
+            valid = hash && pg_cryptohash_init(hash) == 0 &&
+                    pg_cryptohash_update(hash, history, length) == 0 &&
+                    pg_cryptohash_final(hash, digest, 32) == 0 &&
+                    !memcmp(digest, node->rli_anchor_sha256, 32);
+        }
+    }
+    PG_FINALLY();
+    {
+        if (hash) pg_cryptohash_free(hash);
+        free(history);
+    }
+    PG_END_TRY();
+    if (!valid)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: database binding local history does not match its committed anchor"),
+                        errhint("Retain all histories and data. Complete verified history recovery; local SQL rows or checksums cannot substitute for this control anchor.")));
+    rci_format_uuid(request->data, req); rci_format_uuid(control_cluster_uuid, cluster);
+    rci_format_uuid(binding.database_uuid, db); rci_format_uuid(control_local_identity.incarnation, incarnation);
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(psprintf(
+        "{\"request\":\"%s\",\"cluster\":\"%s\",\"database\":\"%s\",\"node_incarnation\":\"%s\","
+        "\"database_oid\":%u,\"node_id\":%u,\"system_identifier\":\"%llu\","
+        "\"control_index\":%llu,\"control_term\":%llu}", req, cluster, db, incarnation,
+        MyDatabaseId, identity.node_id, (unsigned long long)identity.system_identifier,
+        (unsigned long long)binding.log_index, (unsigned long long)binding.log_term))));
 }
