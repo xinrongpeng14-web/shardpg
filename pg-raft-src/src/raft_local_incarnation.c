@@ -1053,9 +1053,9 @@ int rli_export_history_shared(const char *directory, const RliIdentity *id,
     return export_history_mode(directory, id, bytes, length, sequence, false);
 }
 
-int rli_export_history_prefix(const char *directory, const RliIdentity *id,
-                              uint64_t sequence, unsigned char **bytes,
-                              size_t *length)
+static int export_history_prefix_mode(const char *directory, const RliIdentity *id,
+                                       uint64_t sequence, unsigned char **bytes,
+                                       size_t *length, bool repair_witness)
 {
     unsigned char *history;
     size_t full_len, prefix_len;
@@ -1064,7 +1064,7 @@ int rli_export_history_prefix(const char *directory, const RliIdentity *id,
     if (!bytes || !length) { errno = EINVAL; return -1; }
     *bytes = NULL;
     *length = 0;
-    if (rli_export_history(directory, id, &history, &full_len, &current) < 0)
+    if (export_history_mode(directory, id, &history, &full_len, &current, repair_witness) < 0)
         return -1;
     if (sequence > current)
     { free(history); errno = ESTALE; return -1; }
@@ -1081,6 +1081,48 @@ int rli_export_history_prefix(const char *directory, const RliIdentity *id,
     *bytes = history;
     *length = prefix_len;
     return 0;
+}
+
+int rli_export_history_prefix(const char *directory, const RliIdentity *id,
+                              uint64_t sequence, unsigned char **bytes,
+                              size_t *length)
+{
+    return export_history_prefix_mode(directory, id, sequence, bytes, length, true);
+}
+
+int rli_export_history_prefix_shared(const char *directory, const RliIdentity *id,
+                                     uint64_t sequence, unsigned char **bytes,
+                                     size_t *length)
+{
+    return export_history_prefix_mode(directory, id, sequence, bytes, length, false);
+}
+
+int rli_find_request(const char *directory, const RliIdentity *id,
+                      const unsigned char request[16], RliRecord *out)
+{
+    unsigned char *history;
+    size_t length;
+    uint64_t sequence, i;
+    int found = 0;
+    RliRecord record;
+
+    if (!request || !nonzero_uuid(request) || !out)
+    { errno = EINVAL; return -1; }
+    if (rli_export_history_shared(directory, id, &history, &length, &sequence) < 0)
+        return -1;
+    for (i = 0; i < sequence; i++)
+    {
+        const unsigned char *raw = history + RLI_HEADER + (size_t)i * RLI_RECORD;
+        if (!memcmp(raw + 64, request, 16))
+        {
+            decode_record(raw, &record);
+            found++;
+        }
+    }
+    free(history);
+    if (found > 1) { errno = EILSEQ; return -1; }
+    if (found) *out = record;
+    return found;
 }
 
 int rli_list(const char *directory, const RliIdentity *id,

@@ -77,6 +77,15 @@ int rli_export_history_shared(const char *directory, const RliIdentity *identity
 int rli_export_history_prefix(const char *directory, const RliIdentity *identity,
                               uint64_t sequence, unsigned char **bytes,
                               size_t *length);
+/* Same canonical prefix, without witness repair or an exclusive lock. Safe
+ * under an independent OFD read pin; it grants no publication authority. */
+int rli_export_history_prefix_shared(const char *directory, const RliIdentity *identity,
+                                     uint64_t sequence, unsigned char **bytes,
+                                     size_t *length);
+/* Find an immutable historical request, not merely the latest group state.
+ * 1 found, 0 absent, -1 untrusted/busy. Output is untouched unless found. */
+int rli_find_request(const char *directory, const RliIdentity *identity,
+                      const unsigned char request_id[16], RliRecord *out);
 
 /* Prepare one exact canonical history successor while holding the node lock.
  * The complete predecessor must match disk; all history users are fenced
