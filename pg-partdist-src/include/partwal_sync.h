@@ -28,6 +28,7 @@
 #include "shard_worker_create.h"
 #include "access/rmgr.h"
 #include "access/xlogdefs.h"
+#include "access/xlogreader.h"
 #include "access/xloginsert.h"
 #include "common/relpath.h"
 #include "storage/lwlock.h"
@@ -399,6 +400,13 @@ extern void PartWALAppendMarkerForOriginShardXid(Oid partition_id, uint64 origin
 /* WAL range scan (used by DemuxCrashRecovery)                         */
 /* ------------------------------------------------------------------ */
 
+/* Visit the complete, retained native WAL interval. The endpoints must be
+ * record boundaries in this PostgreSQL instance, not a remote ParWAL origin
+ * LSN. A read, boundary or consumer failure is ERROR; no partial prefix is
+ * returned as success. This does not fsync a consumer or grant a Raft ACK. */
+typedef void (*PartWALNativeRecordConsumer)(XLogReaderState *reader, void *arg);
+extern XLogRecPtr PartWALScanNativeRange(XLogRecPtr start_lsn, XLogRecPtr end_lsn,
+                                        PartWALNativeRecordConsumer consume, void *arg);
 extern XLogRecPtr ScanWALRangeForPartition(PartitionWALWriter *writer,
                                             XLogRecPtr start_lsn,
                                             XLogRecPtr end_lsn);

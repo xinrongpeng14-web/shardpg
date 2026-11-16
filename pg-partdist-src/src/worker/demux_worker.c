@@ -498,18 +498,12 @@ DemuxCrashRecovery(Oid database_oid)
              */
             if (scan_start != InvalidXLogRecPtr)
             {
-                /*
-                 * Guard against stale checkpoint LSNs from a previous cluster
-                 * lifetime.  WAL before (flush_lsn - wal_segment_size) may have
-                 * been recycled; scanning it causes allocate_recordbuf() to trip
-                 * on invalid xl_tot_len values and leave readRecordBuf dangling,
-                 * which then double-frees on XLogReaderFree.
-                 */
-                if (flush_lsn > (XLogRecPtr) wal_segment_size &&
-                    scan_start < flush_lsn - (XLogRecPtr) wal_segment_size)
-                    scan_start = flush_lsn - (XLogRecPtr) wal_segment_size;
-
-                ScanWALRangeForPartition(w, scan_start, flush_lsn);
+                /* A retained checkpoint is the required start, even across
+                 * several segments. A missing prefix is a recovery error,
+                 * never permission to scan only the newest segment. */
+                if (ScanWALRangeForPartition(w, scan_start, flush_lsn) != flush_lsn)
+                    ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                                    errmsg("native WAL recovery did not reach its required end for partition %u", partition_id)));
             }
             else
                 success = false;

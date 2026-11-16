@@ -2730,10 +2730,10 @@ PartWALReadPage(XLogReaderState *state, XLogRecPtr targetPagePtr,
         return -1;
 
     offset = XLogSegmentOffset(targetPagePtr, state->segcxt.ws_segsize);
-    if (lseek(state->seg.ws_file, (off_t) offset, SEEK_SET) < 0)
-        return -1;
-
-    count = read(state->seg.ws_file, readBuf, XLOG_BLCKSZ);
+    do
+    {
+        count = pread(state->seg.ws_file, readBuf, XLOG_BLCKSZ, offset);
+    } while (count < 0 && errno == EINTR);
 
     /*
      * ★★ 只把**已刷盘**的那部分算作读到（2026-09-15，Codex 复核）。
@@ -2888,156 +2888,125 @@ RecordTouchesPartition(XLogReaderState *reader, Oid partition_id)
 }
 
 XLogRecPtr
-ScanWALRangeForPartition(PartitionWALWriter *writer,
-                          XLogRecPtr start_lsn,
-                          XLogRecPtr end_lsn)
+PartWALScanNativeRange(XLogRecPtr start_lsn, XLogRecPtr end_lsn,
+                       PartWALNativeRecordConsumer consume, void *arg)
 {
-    XLogReaderState *reader;
-    XLogRecord      *record;
-    char            *errormsg;
-    XLogRecPtr       last_read   = start_lsn;
-    TimeLineID       tli         = 1;
-    int              null_streak = 0;
-    int              records_written  = 0;
-    int              records_scanned  = 0;
+    XLogReaderState *volatile reader = NULL;
+    MemoryContext oldcontext = CurrentMemoryContext;
+    MemoryContext scancontext;
+    XLogRecPtr last_read = start_lsn;
 
-    if (start_lsn == InvalidXLogRecPtr || end_lsn == InvalidXLogRecPtr)
-        return last_read;
+    if (start_lsn == InvalidXLogRecPtr || end_lsn == InvalidXLogRecPtr ||
+        start_lsn > end_lsn || consume == NULL)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("native WAL recovery requires an ordered, nonzero record range")));
+    if (RecoveryInProgress() || end_lsn > GetFlushRecPtr(NULL))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("native WAL recovery end is not durably available"),
+                        errdetail("Requested end is %X/%08X.", LSN_FORMAT_ARGS(end_lsn))));
+    if (start_lsn == end_lsn)
+        return end_lsn;
 
-    /* Clamp to the current flush frontier */
+    /* XLogReader's reallocating palloc path can ERROR after freeing its old
+     * record buffer. Own all reader allocations in one context, so error
+     * cleanup never individually frees a potentially stale reader pointer. */
+    scancontext = AllocSetContextCreate(oldcontext, "PartWAL native recovery scan",
+                                        ALLOCSET_DEFAULT_SIZES);
+    PG_TRY();
     {
-        XLogRecPtr flush_lsn = GetFlushRecPtr(&tli);
-        if (end_lsn > flush_lsn)
-            end_lsn = flush_lsn;
-    }
+        MemoryContextSwitchTo(scancontext);
+        reader = XLogReaderAllocate(wal_segment_size, NULL,
+                    XL_ROUTINE(.page_read = PartWALReadPage,
+                               .segment_open = PartWALOpenSegment,
+                               .segment_close = PartWALCloseSegment), NULL);
+        if (reader == NULL)
+            ereport(ERROR, (errcode(ERRCODE_OUT_OF_MEMORY),
+                            errmsg("could not allocate native WAL recovery reader")));
+        reader->system_identifier = GetSystemIdentifier();
+        XLogBeginRead(reader, start_lsn);
+        while (last_read < end_lsn)
+        {
+            XLogRecord *record;
+            char *errormsg = NULL;
 
-    if (start_lsn >= end_lsn)
-        return last_read;
+            CHECK_FOR_INTERRUPTS();
+            record = XLogReadRecord(reader, &errormsg);
+            if (record == NULL)
+                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                    errmsg("native WAL recovery could not read the complete range"),
+                    errdetail("Range %X/%08X to %X/%08X stopped at %X/%08X: %s.",
+                        LSN_FORMAT_ARGS(start_lsn), LSN_FORMAT_ARGS(end_lsn),
+                        LSN_FORMAT_ARGS(last_read), errormsg ? errormsg : "WAL segment or record is unavailable"),
+                    errhint("Retain the original checkpoint. Restore this node's matching native WAL or use a verified replica baseline; do not skip the missing prefix.")));
+            if (reader->EndRecPtr <= last_read || reader->EndRecPtr > end_lsn)
+                ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                    errmsg("native WAL recovery endpoints do not bound complete records"),
+                    errdetail("Read record %X/%08X to %X/%08X; requested end %X/%08X.",
+                        LSN_FORMAT_ARGS(reader->ReadRecPtr), LSN_FORMAT_ARGS(reader->EndRecPtr),
+                        LSN_FORMAT_ARGS(end_lsn))));
+            /* A consumer error propagates. Only a fully processed record
+             * advances the observed frontier; no partial prefix is success. */
+            consume(reader, arg);
+            last_read = reader->EndRecPtr;
+        }
+    }
+    PG_FINALLY();
+    {
+        MemoryContextSwitchTo(oldcontext);
+        if (reader != NULL)
+            PartWALCloseSegment(reader);
+        MemoryContextDelete(scancontext);
+    }
+    PG_END_TRY();
+    return last_read;
+}
+
+typedef struct PartWALRecoveryScan
+{
+    PartitionWALWriter *writer;
+    uint64 scanned;
+    uint64 written;
+} PartWALRecoveryScan;
+
+static void
+RecoverNativePartWALRecord(XLogReaderState *reader, void *arg)
+{
+    PartWALRecoveryScan *scan = arg;
+    PartitionWALWriter *writer = scan->writer;
+    uint32 record_len = XLogRecGetTotalLen(reader);
+    uint8 rmid = XLogRecGetRmid(reader);
+    char *raw;
+
+    ++scan->scanned;
+    if (!RecordTouchesPartition(reader, writer->partition_id) ||
+        (rmid == RM_HEAP_ID &&
+         (XLogRecGetInfo(reader) & ~XLR_INFO_MASK) == XLOG_HEAP_CONFIRM) ||
+        reader->EndRecPtr <= writer->last_wal_lsn)
+        return;
+    raw = AssembleRawWALRecord(reader, reader->ReadRecPtr, record_len);
+    if (raw == NULL)
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("cannot reconstruct native WAL record for partition %u", writer->partition_id),
+                        errdetail("Record starts at %X/%08X.", LSN_FORMAT_ARGS(reader->ReadRecPtr))));
+    AppendPartWALRecord(writer, reader->EndRecPtr, rmid, XLogRecGetInfo(reader),
+                        raw, record_len,
+                        MakeGlobalXid(PartDistLocalNodeId(), XLogRecGetXid(reader)),
+                        PARTWAL_FLAG_DATA);
+    pfree(raw);
+    ++scan->written;
+}
+
+XLogRecPtr
+ScanWALRangeForPartition(PartitionWALWriter *writer,
+                          XLogRecPtr start_lsn, XLogRecPtr end_lsn)
+{
+    PartWALRecoveryScan scan = {writer, 0, 0};
+    XLogRecPtr examined;
 
     PartWALPrepareCaptureContext(writer->partition_id);
-    reader = XLogReaderAllocate(wal_segment_size, NULL,
-                                XL_ROUTINE(.page_read     = PartWALReadPage,
-                                           .segment_open  = PartWALOpenSegment,
-                                           .segment_close = PartWALCloseSegment),
-                                NULL);
-    if (reader == NULL)
-    {
-        ereport(WARNING,
-                (errmsg("pg_partdist sync: could not allocate WAL reader "
-                        "for partition %u", writer->partition_id)));
-        return last_read;
-    }
-
-    XLogBeginRead(reader, start_lsn);
-
-    while (reader->EndRecPtr < end_lsn)
-    {
-        uint8 rmid;
-
-        errormsg = NULL;
-
-        PG_TRY();
-        {
-            record = XLogReadRecord(reader, &errormsg);
-        }
-        PG_CATCH();
-        {
-            FlushErrorState();
-            PartWALCloseSegment(reader);
-            reader->readRecordBuf     = NULL;
-            reader->readRecordBufSize = 0;
-            record = NULL;
-        }
-        PG_END_TRY();
-
-        if (record == NULL)
-        {
-            if (errormsg != NULL)
-                ereport(DEBUG1,
-                        (errmsg("pg_partdist sync: WAL read error for "
-                                "partition %u at %X/%08X: %s",
-                                writer->partition_id,
-                                LSN_FORMAT_ARGS(reader->EndRecPtr),
-                                errormsg)));
-            null_streak++;
-            if (null_streak > 3)
-                break;
-            continue;
-        }
-
-        null_streak    = 0;
-        last_read      = reader->EndRecPtr;
-        records_scanned++;
-
-        if (!RecordTouchesPartition(reader, writer->partition_id))
-            continue;
-
-        rmid = XLogRecGetRmid(reader);
-
-        /* Skip speculative-insert confirmation records */
-        if (rmid == RM_HEAP_ID &&
-            (XLogRecGetInfo(reader) & ~XLR_INFO_MASK) == XLOG_HEAP_CONFIRM)
-            continue;
-
-        /*
-         * Skip records already written (dedup guard).
-         * orig_lsn 语义 = end LSN（FRD §4.2），比较也用 EndRecPtr。
-         */
-        if (reader->EndRecPtr <= writer->last_wal_lsn)
-            continue;
-
-        PG_TRY();
-        {
-            /*
-             * 原始字节必须重新装配：readRecordBuf 仅对跨页记录有效，
-             * 单页记录的原始字节在页缓冲里（见 AssembleRawWALRecord）。
-             */
-            char *raw = AssembleRawWALRecord(reader, reader->ReadRecPtr,
-                                             record->xl_tot_len);
-
-            if (raw != NULL)
-            {
-                AppendPartWALRecord(writer,
-                                    reader->EndRecPtr,   /* end LSN, §4.2 */
-                                    rmid,
-                                    XLogRecGetInfo(reader),
-                                    raw,
-                                    record->xl_tot_len,
-                                    MakeGlobalXid(PartDistLocalNodeId(),
-                                                  XLogRecGetXid(reader)),
-                                    PARTWAL_FLAG_DATA);
-                pfree(raw);
-                records_written++;
-            }
-            else
-                ereport(WARNING,
-                        (errmsg("pg_partdist sync: 无法装配原始记录 "
-                                "for partition %u at LSN %X/%08X",
-                                writer->partition_id,
-                                LSN_FORMAT_ARGS(reader->ReadRecPtr))));
-        }
-        PG_CATCH();
-        {
-            FlushErrorState();
-            ereport(WARNING,
-                    (errmsg("pg_partdist sync: failed to write record "
-                            "for partition %u at LSN %X/%08X",
-                            writer->partition_id,
-                            LSN_FORMAT_ARGS(reader->ReadRecPtr))));
-        }
-        PG_END_TRY();
-    }
-
-    PartWALCloseSegment(reader);
-    XLogReaderFree(reader);
-
-    ereport(DEBUG1,
-            (errmsg("pg_partdist sync: scan done pid=%u rfn=%u "
-                    "start=%X/%08X end=%X/%08X scanned=%d written=%d",
-                    writer->partition_id, writer->relfilenode,
-                    LSN_FORMAT_ARGS(start_lsn),
-                    LSN_FORMAT_ARGS(end_lsn),
-                    records_scanned, records_written)));
-
-    return last_read;
+    examined = PartWALScanNativeRange(start_lsn, end_lsn, RecoverNativePartWALRecord, &scan);
+    ereport(DEBUG1, (errmsg("pg_partdist: recovered native WAL for partition %u, scanned=" UINT64_FORMAT
+                            " written=" UINT64_FORMAT " through %X/%08X",
+                            writer->partition_id, scan.scanned, scan.written, LSN_FORMAT_ARGS(examined))));
+    return examined;
 }
