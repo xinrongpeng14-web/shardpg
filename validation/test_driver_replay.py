@@ -26,16 +26,18 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--run', required=True)
 parser.add_argument('--reuse-build')
 parser.add_argument('--kernel-build',default='driver-kernel-r2')
+parser.add_argument('--citus-build',default='driver-citus-r3')
 args = parser.parse_args()
 assert re.fullmatch(r'driver-replay-r[0-9]+', args.run)
 assert args.reuse_build is None or re.fullmatch(r'driver-replay-r[0-9]+',args.reuse_build)
 assert re.fullmatch(r'driver-kernel-r[0-9]+',args.kernel_build)
+assert re.fullmatch(r'driver-citus-r[0-9]+',args.citus_build)
 assert socket.gethostname() == '118ac2a4668c'
 assert Path('/work/scale-e2e-v8/DISPOSABLE-SCALE-FIXTURE').read_text() == 'SHARDPG DISPOSABLE SCALE TEST ONLY\n'
 assert ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) == 0
 base = Path('/work/scale-e2e-v8/normal-current-afa936b')
 prefix = base/args.kernel_build/'install'
-citus = base/'driver-citus-r3'
+citus = base/args.citus_build
 assert json.loads((citus/'status.json').read_text())['stage'] == 'complete'
 cm = json.loads((citus/'manifest.json').read_text())
 citus_lib = Path(cm['citus_library']).parent
@@ -188,6 +190,8 @@ try:
     connection.autocommit = True
     sql('CREATE EXTENSION citus; CREATE EXTENSION pg_partdist; CREATE EXTENSION pg_raft')
     result['checks'].append('fresh complete extension installation')
+    sql('SELECT partdist.dtx_branch_inventory()',reject='55000')
+    sql('BEGIN');sql('SELECT partdist.dtx_branch_inventory()',reject='55000');sql('ROLLBACK')
     b1=branch(1,b'driver',[11,12],True); b2=branch(2,b'branch',[13])
     prepare=frame(7,[b1,b2]); seal=hashlib.sha256(prepare).digest()
     vote1=frame(8,[b1],seal+u64((7<<32)|420)+bytes([7])*32)
@@ -306,7 +310,8 @@ try:
     sql('CREATE ROLE unprivileged_driver_test')
     for statement in ['SELECT partdist.pg_raft_dtx_driver_history(11,81)',
                       'SELECT * FROM partdist.dtx_driver_outcome_committed(11,81)',
-                      'SELECT partdist.dtx_dispatch_driver_terminals()']:
+                      'SELECT partdist.dtx_dispatch_driver_terminals()',
+                      'SELECT partdist.dtx_branch_inventory()']:
         sql('SET ROLE unprivileged_driver_test');sql(statement,reject='42501');sql('RESET ROLE')
     sql('SET ROLE unprivileged_driver_test')
     sql(seal_sql,request,reject='42501');sql('RESET ROLE')

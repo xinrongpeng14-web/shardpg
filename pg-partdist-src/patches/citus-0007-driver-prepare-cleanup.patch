@@ -1,0 +1,91 @@
+--- a/src/include/distributed/remote_transaction.h
++++ b/src/include/distributed/remote_transaction.h
+@@ -176,4 +176,9 @@
+ extern PGDLLEXPORT remote_transaction_delegate_hook_type remote_transaction_delegate_hook;
+ extern PGDLLEXPORT remote_transaction_local_prepare_hook_type remote_transaction_local_prepare_hook;
+ 
++/* Native driver PREPARE releases execution resources, never commits peers.
++ * Metadata wakeup is deferred until successful COMMIT PREPARED. */
++extern PGDLLEXPORT const uint32 shardpg_driver_prepare_cleanup_version;
++extern PGDLLEXPORT void ShardpgDriverPreparedCommitNotify(Oid databaseId);
++
+ #endif /* REMOTE_TRANSACTION_H */
+--- a/src/backend/distributed/transaction/transaction_management.c
++++ b/src/backend/distributed/transaction/transaction_management.c
+@@ -63,6 +63,17 @@
+ 
+ CoordinatedTransactionState CurrentCoordinatedTransactionState = COORD_TRANS_NONE;
+ 
++PGDLLEXPORT const uint32 shardpg_driver_prepare_cleanup_version = 1;
++
++/* Called after the original native COMMIT PREPARED succeeds. PREPARE itself
++ * must not advertise catalog changes which are not yet visible. This only
++ * wakes the existing maintenance daemon; it sends no commands to peers. */
++void
++ShardpgDriverPreparedCommitNotify(Oid databaseId)
++{
++	TriggerNodeMetadataSync(databaseId);
++}
++
+ /*
+  * GUC that determines whether a SELECT in a transaction block should also run in
+  * a transaction block on the worker even if no writes have occurred yet.
+@@ -506,6 +517,30 @@
+ 			 */
+ 			RemoveIntermediateResultsDirectories();
+ 
++			if (remote_transaction_local_prepare_hook != NULL &&
++				remote_transaction_local_prepare_hook())
++			{
++				/* The original driver is now durably prepared. The private
++				 * pre-prepare scope checked that every outgoing socket was
++				 * handed off and closed. Do not commit or abort those branches.
++				 * Clear pointers into the transaction before PostgreSQL frees
++				 * TopTransactionContext, just as the ordinary COMMIT path does. */
++				MemoryContext previousContext =
++					MemoryContextSwitchTo(CitusXactCallbackContext);
++
++				ResetPlacementConnectionManagement();
++				AfterXactConnectionHandling(true);
++				ResetGlobalVariables();
++				ResetRelationAccessHash();
++				ResetPropagatedObjects();
++				activeSubXactContexts = NIL;
++				DeallocateReservedConnections();
++				PlacementMovedUsingLogicalReplicationInTX = false;
++
++				MemoryContextSwitchTo(previousContext);
++				MemoryContextReset(CitusXactCallbackContext);
++			}
++
+ 			UnSetDistributedTransactionId();
+ 			break;
+ 		}
+@@ -605,6 +640,27 @@
+ 			if (remote_transaction_local_prepare_hook == NULL ||
+ 				!remote_transaction_local_prepare_hook())
+ 				EnsurePrepareTransactionIsAllowed();
++			else
++			{
++				dlist_iter iter;
++
++				/* These management/extension-creation contexts are not owned
++				 * by the VACU connection inventory and cannot be left behind. */
++				if (MainDBConnection != NULL || IsMainDBCommand ||
++					GetCitusCreationLevel() > 0)
++					ereport(ERROR, (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
++								errmsg("native driver PREPARE cannot park a Citus management transaction")));
++
++				dlist_foreach(iter, &InProgressTransactions)
++				{
++					MultiConnection *connection = dlist_container(MultiConnection,
++																transactionNode, iter.cur);
++					if (connection->pgConn != NULL ||
++						connection->remoteTransaction.transactionState != REMOTE_TRANS_COMMITTED)
++						ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
++									errmsg("native driver PREPARE still owns an unparked Citus branch")));
++				}
++			}
+ 			break;
+ 		}
+ 	}

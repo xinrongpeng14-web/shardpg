@@ -33,5 +33,6 @@ extern bool DtxHandoffUtility(Node *stmt, ProcessUtilityContext context,
                               QueryCompletion *qc);
 extern void DtxScheduleDecision(int64 dtxid, int verdict, int64 commit_ts);
 extern void DtxFinishPrepared(const char *gid, bool committed);
+extern void DtxFinishPreparedNotify(const char *gid, bool committed);
 
 #endif

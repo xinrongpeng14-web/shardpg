@@ -589,7 +589,10 @@ partdist_process_utility(PlannedStmt *pstmt,
      */
     if (pstmt->utilityStmt != NULL && IsA(pstmt->utilityStmt, TransactionStmt) &&
         ((TransactionStmt *) pstmt->utilityStmt)->kind == TRANS_STMT_COMMIT_PREPARED)
+    {
+        DtxFinishPreparedNotify(((TransactionStmt *)pstmt->utilityStmt)->gid, true);
         ShardFilesetEmitDropNotices(false);
+    }
 }
 
 /* ---- SIGSEGV 诊断 ---- */

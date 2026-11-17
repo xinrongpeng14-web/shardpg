@@ -6692,6 +6692,10 @@ CREATE OR REPLACE FUNCTION partdist.dtx_branch_begin(text) RETURNS void
 AS '$libdir/pg_partdist', 'partdist_dtx_branch_begin' LANGUAGE c STRICT VOLATILE;
 CREATE OR REPLACE FUNCTION partdist.dtx_branch_ready() RETURNS boolean
 AS '$libdir/pg_partdist', 'partdist_dtx_branch_ready' LANGUAGE c VOLATILE;
+-- Original socket inventory is not a prepared vote or a SQL authority.
+CREATE OR REPLACE FUNCTION partdist.dtx_branch_inventory() RETURNS jsonb
+AS '$libdir/pg_partdist', 'partdist_dtx_branch_inventory' LANGUAGE c VOLATILE;
+REVOKE ALL ON FUNCTION partdist.dtx_branch_inventory() FROM PUBLIC;
 CREATE OR REPLACE FUNCTION partdist.dtx_router_hooks_ready() RETURNS boolean
 AS '$libdir/pg_partdist', 'partdist_dtx_router_hooks_ready' LANGUAGE c STABLE;
 CREATE OR REPLACE FUNCTION partdist.dtx_driver_protocol_status() RETURNS jsonb

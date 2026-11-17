@@ -49,6 +49,7 @@
 #include "utils/builtins.h"
 #include "utils/guc.h"
 #include "utils/jsonb.h"
+#include "utils/json.h"
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
 #include "utils/snapmgr.h"
@@ -92,6 +93,11 @@ static struct
     uint32 length;
 } driver_prepare_record;
 static bool branch_native_protocol;
+/* Original task-connection inventory. It is a locator, not a PREPARE vote.
+ * Once returned, this backend may only hand off or abort that transaction. */
+static bool branch_inventory_frozen;
+static char *branch_inventory_json;
+static uint16 branch_inventory_node;
 
 
 static bool
@@ -226,6 +232,11 @@ DtxDriverAbort(void)
     /* Called only by native XACT_EVENT_ABORT, before its ordinary abort drain.
      * Keep protocol identity until branch_callback suppresses the old vote. */
     DtxDriverPrepareEnd();driver_seal.active=false;
+    /* The ordinary abort drain must be able to write its ABORT marker. The
+     * original transaction has already failed and cannot grow its write set. */
+    branch_inventory_frozen = false;
+    branch_inventory_json = NULL;
+    branch_inventory_node = 0;
 }
 
 bool
@@ -289,7 +300,14 @@ DtxDriverCaptureAllowed(Oid shard, uint64 plsn, uint64 orig_lsn,
                         uint64 record_gxid, const char *bytes, uint32 len)
 {
     if (!driver_seal.active)
-        return true;
+    {
+        if (!branch_inventory_frozen)
+            return true;
+        if (record_gxid && (GxidNodeId(record_gxid) != branch_inventory_node ||
+            !TransactionIdIsCurrentTransactionId(GxidLocalXid(record_gxid))))
+            return true;
+        return false;
+    }
     /* PG16's current-XID lookup reads backend-private transaction arrays only.
      * Other transactions can be drained by this backend's group flush. */
     if(record_gxid && (GxidNodeId(record_gxid)!=driver_seal.node_tag ||
@@ -307,18 +325,34 @@ DtxDriverCaptureAllowed(Oid shard, uint64 plsn, uint64 orig_lsn,
 void
 DtxDriverGuardPlan(PlannedStmt *plan)
 {
-    if (driver_seal.active && plan &&
+    if ((driver_seal.active || branch_inventory_frozen) && plan &&
         (plan->commandType != CMD_SELECT || plan->hasModifyingCTE || plan->rowMarks != NIL))
         ereport(ERROR, (errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
                         errmsg("VACU driver write set is already sealed"),
-                        errdetail("The original prepared transaction is %s.", driver_seal.gid),
+                        errdetail("The original transaction inventory is frozen."),
                         errhint("Retain the original request and resolve its existing coordinator record; do not add writes after sealing.")));
 }
 
 void
 DtxDriverGuardUtility(Node *stmt)
 {
-    (void) stmt;
+    if (branch_inventory_frozen && !driver_seal.active)
+    {
+        if (stmt && IsA(stmt, TransactionStmt) &&
+            ((TransactionStmt *)stmt)->kind == TRANS_STMT_ROLLBACK)
+            return;
+        if (stmt && IsA(stmt, CallStmt))
+        {
+            CallStmt *call = (CallStmt *)stmt;
+            if (call->funcexpr && call->funcexpr->args == NIL &&
+                get_func_namespace(call->funcexpr->funcid) == get_namespace_oid("partdist", true) &&
+                !strcmp(get_func_name(call->funcexpr->funcid), "dtx_handoff"))
+                return;
+        }
+        ereport(ERROR, (errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
+                        errmsg("VACU branch inventory is already frozen"),
+                        errhint("Hand off this original transaction or roll it back; do not change its participant set.")));
+    }
     if (driver_seal.active)
         ereport(ERROR, (errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
                         errmsg("VACU driver utility cannot run after the write set is sealed"),
@@ -691,6 +725,9 @@ enlist_relation(Oid oid)
     if (gsid <= 0) return;
     for (i = 0; i < branch_nshards; i++)
         if (branch_shards[i] == gsid) return;
+    if (branch_inventory_frozen)
+        ereport(ERROR, (errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
+                        errmsg("VACU cannot add a shard after returning its original branch inventory")));
     if (branch_nshards == DTX_PENDING_MAX_PAIRS)
         elog(ERROR, "DTX participant shard limit exceeded");
     branch_partitions[branch_nshards] = oid;
@@ -751,6 +788,8 @@ partdist_dtx_branch_ready(PG_FUNCTION_ARGS)
     Oid *oids;
     int i;
     if (!branch_gid[0]) elog(ERROR, "missing DTX branch context");
+    if (branch_inventory_frozen)
+        PG_RETURN_BOOL(true);
     inside_enlist = true;
     PG_TRY();
     {
@@ -767,6 +806,70 @@ partdist_dtx_branch_ready(PG_FUNCTION_ARGS)
     { inside_enlist = false; }
     PG_END_TRY();
     PG_RETURN_BOOL(true);
+}
+
+static int
+branch_shard_compare(const void *left, const void *right)
+{
+    int64 a = *(const int64 *)left, b = *(const int64 *)right;
+    return a < b ? -1 : a > b;
+}
+
+/* Called on the executed ORIGINAL Citus socket after SET CONSTRAINTS ALL
+ * IMMEDIATE, never on a new verifier connection. Repeated reads return the
+ * same complete inventory. Native adoption still independently checks its
+ * identity, admitted storage and committed manifest before PREPARE. */
+PG_FUNCTION_INFO_V1(partdist_dtx_branch_inventory);
+Datum
+partdist_dtx_branch_inventory(PG_FUNCTION_ARGS)
+{
+    StringInfoData json;
+    int64 sorted[DTX_PENDING_MAX_PAIRS];
+    int node = PartDistLocalNodeId();
+    int i;
+    MemoryContext previous;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                        errmsg("original branch inventory requires the internal administrator")));
+    if (!IsTransactionBlock() || IsSubTransaction() || !branch_gid[0] ||
+        branch_xid <= 0 || branch_xid != TsoCurrentGxid() || handing_off ||
+        driver_seal.active || node <= 0 || node > 32767)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("branch inventory requires the original open VACU task transaction")));
+    if (branch_inventory_frozen)
+        PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(branch_inventory_json)));
+    if (!dlist_is_empty(&InProgressTransactions))
+        ereport(ERROR, (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                        errmsg("branch inventory cannot omit nested outgoing Citus transactions"),
+                        errhint("Retain the original transaction; nested distributed branch inventory is not supported by this entry.")));
+    (void) partdist_dtx_branch_ready(fcinfo);
+    PartWALFlushPrepareData();
+    if (coordinator <= 0 || !branch_nshards)
+        elog(ERROR, "original branch inventory lost its coordinator or managed shards");
+    memcpy(sorted, branch_shards, sizeof(int64) * branch_nshards);
+    qsort(sorted, branch_nshards, sizeof(int64), branch_shard_compare);
+    initStringInfo(&json);
+    appendStringInfoString(&json, "{\"gid\":");
+    escape_json(&json, branch_gid);
+    appendStringInfo(&json, ",\"gxid\":" INT64_FORMAT ",\"coordinator\":" INT64_FORMAT
+                     ",\"node\":%d,\"system_identifier\":\"" UINT64_FORMAT
+                     "\",\"database_oid\":%u,\"shards\":[",
+                     branch_xid, coordinator, node, GetSystemIdentifier(), MyDatabaseId);
+    for (i = 0; i < branch_nshards; i++)
+    {
+        if (sorted[i] <= 0 || (i && sorted[i] == sorted[i-1]))
+            elog(ERROR, "original branch inventory contains invalid or duplicate shards");
+        appendStringInfo(&json, "%s" INT64_FORMAT, i ? "," : "", sorted[i]);
+    }
+    appendStringInfoString(&json, "]}");
+    previous = MemoryContextSwitchTo(TopTransactionContext);
+    branch_inventory_json = pstrdup(json.data);
+    MemoryContextSwitchTo(previous);
+    branch_inventory_node = (uint16)node;
+    branch_inventory_frozen = true;
+    pfree(json.data);
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(branch_inventory_json)));
 }
 
 /* The router only parks the socket. PREPARE is a command read from the shard
@@ -841,6 +944,9 @@ branch_callback(XactEvent event, void *arg)
         memset(&driver_seal, 0, sizeof(driver_seal));
     if (event != XACT_EVENT_PREPARE && event != XACT_EVENT_ABORT &&
         event != XACT_EVENT_COMMIT) return;
+    branch_inventory_frozen = false;
+    branch_inventory_json = NULL;
+    branch_inventory_node = 0;
     if (!sealed && branch_gid[0] && coordinator &&
         (event == XACT_EVENT_ABORT || (event == XACT_EVENT_PREPARE && handing_off)))
     {
@@ -1140,7 +1246,7 @@ static void
 router_begin(MultiConnection *connection, StringInfo command)
 {
     int64 gxid = TsoCurrentGxid();
-    if (driver_seal.active)
+    if (driver_seal.active || branch_inventory_frozen)
         ereport(ERROR, (errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
                         errmsg("VACU cannot open a remote branch after sealing"),
                         errdetail("The original prepared transaction is %s.", driver_seal.gid),
@@ -1391,6 +1497,25 @@ DtxFinishPrepared(const char *gid, bool committed)
             errmsg("native prepared branch lacks a verified durable terminal verdict"),
             errdetail("The canonical VACU decision, original physical PREPARE and every local shard terminal must agree before native completion."),
             errhint("Retain this prepared transaction and retry ordinary decision delivery/recovery after its shard replicas catch up.")));
+}
+
+/* PREPARE cannot wake Citus metadata synchronization: its catalog writes are
+ * still invisible. Notify only after ordinary native completion succeeded.
+ * This bounded local latch wakeup performs no SQL or network I/O. */
+void
+DtxFinishPreparedNotify(const char *gid, bool committed)
+{
+    typedef void (*NotifyFn)(Oid);
+    const uint32 *version;
+    NotifyFn notify;
+    uint64 xid, coord, connection;
+
+    if (!committed || !gid || !DtxDriverGidParse(gid, &xid, &coord, &connection))
+        return;
+    version = (const uint32 *)dlsym(RTLD_DEFAULT, "shardpg_driver_prepare_cleanup_version");
+    notify = (NotifyFn)dlsym(RTLD_DEFAULT, "ShardpgDriverPreparedCommitNotify");
+    if (version && *version == 1 && notify)
+        notify(MyDatabaseId);
 }
 
 /* Separate from the TSO lease heartbeat: an unavailable participant must never
