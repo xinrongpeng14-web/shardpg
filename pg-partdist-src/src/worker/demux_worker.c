@@ -43,6 +43,7 @@
 #include "shard_managed_database.h"
 #include "shard_storage_guard.h"
 #include "shard_empty_recovery.h"
+#include "shard_native_storage.h"
 
 #include "access/xlog.h"
 #include "access/xact.h"
@@ -632,6 +633,9 @@ DemuxWorkerMain(Datum arg)
     void **empty_slot = find_rendezvous_variable("partdist_native_empty_recovery_v1");
     const ShardEmptyRecoveryV1 *empty = empty_slot ? *empty_slot : NULL;
     volatile bool empty_scoped = false;
+    void **clean_slot = find_rendezvous_variable("partdist_native_clean_recovery_v1");
+    const ShardNativeCleanRecoveryV1 *clean = clean_slot ? *clean_slot : NULL;
+    volatile bool clean_scoped = false;
 
     /* Install signal handlers */
     pqsignal(SIGTERM, DemuxSigterm);
@@ -712,7 +716,14 @@ DemuxWorkerMain(Datum arg)
                 ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                                errmsg("native node recovery identity or fresh control authority is unavailable")));
         }
-        recovery_ok = empty_scoped ? DemuxEmptyInventory() : DemuxCrashRecovery(binding.database_oid);
+        if (!empty_scoped && clean && clean->version == 1 && clean->bytes == sizeof(*clean) &&
+            clean->begin && clean->held && clean->finish && clean->end)
+            clean_scoped = clean->begin(&binding) == 1;
+        /* Native used-node recovery validated the complete identity-bound
+         * inventory itself. In particular, never feed a foreign orig_lsn
+         * checkpoint to the legacy scan of this node's unrelated PG WAL. */
+        recovery_ok = empty_scoped ? DemuxEmptyInventory() :
+                      clean_scoped ? true : DemuxCrashRecovery(binding.database_oid);
         if (!FlushAllWritersWithSync())
             recovery_ok = false;
         if (recovery_ok)
@@ -739,7 +750,7 @@ DemuxWorkerMain(Datum arg)
         ereport(WARNING, (errmsg("pg_partdist: could not persist demux recovery progress: %m")));
     }
 
-    if (empty_scoped)
+    if (empty_scoped || clean_scoped)
     {
         PG_TRY();
         {
@@ -747,11 +758,12 @@ DemuxWorkerMain(Datum arg)
             {
                 StartTransactionCommand();
                 PushActiveSnapshot(GetTransactionSnapshot());
-                recovery_ok = DemuxDatabaseRowMatches(&binding) && DemuxEmptyInventory() &&
-                              empty->finish(&binding,flush_lsn);
+                recovery_ok = DemuxDatabaseRowMatches(&binding) &&
+                    (empty_scoped ? DemuxEmptyInventory() && empty->finish(&binding,flush_lsn) :
+                                    clean->finish(&binding,flush_lsn));
                 PopActiveSnapshot();
                 if (recovery_ok) CommitTransactionCommand(); else AbortCurrentTransaction();
-                if (recovery_ok) recovery_ok = empty->held(&binding);
+                if (recovery_ok) recovery_ok = empty_scoped ? empty->held(&binding) : clean->held(&binding);
             }
             if (recovery_ok && DemuxState)
             {
@@ -765,7 +777,8 @@ DemuxWorkerMain(Datum arg)
             EmitErrorReport(); FlushErrorState(); AbortCurrentTransaction(); recovery_ok = false;
         }
         PG_END_TRY();
-        empty->end();
+        if (empty_scoped) empty->end();
+        if (clean_scoped) clean->end();
     }
 
     /* Advance last_processed_lsn to current WAL position */

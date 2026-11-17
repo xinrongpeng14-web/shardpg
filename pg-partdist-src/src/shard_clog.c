@@ -465,6 +465,8 @@ ShardClogEmitBaseline(Oid shard, TransactionId upto)
     }
     if (ShardXidDistance(x, upto) >= SHARD_XID_HALF)
         ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("baseline xid interval exceeds half-circle")));
+    PG_TRY();
+    {
     while (x != upto)
     {
         uint32 n = Min((uint32) SHARD_CLOG_BASELINE_CHUNK, ShardXidDistance(x, upto));
@@ -518,6 +520,8 @@ ShardClogEmitBaseline(Oid shard, TransactionId upto)
      * reconciliation; retry never erases or assumes their outcome. */
     if (unconfirmed)
         PartWALConfirmBaselineClog();
+    }
+    PG_FINALLY(); { PartWALResetBaselineClog(); } PG_END_TRY();
     pfree(buf);
     if (nblocks > 0)
         ereport(LOG,

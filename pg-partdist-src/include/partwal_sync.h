@@ -228,6 +228,9 @@ extern uint64 PartWALAppendCtrl(Oid partition_id, uint8 opcode,
 extern uint64 PartWALAppendBaselineClogUnconfirmed(Oid partition_id, uint8 opcode,
                                                 const char *payload, uint32 payload_len);
 extern void PartWALConfirmBaselineClog(void);
+/* Always call from the baseline producer's PG_FINALLY; abandon live handles
+ * on error without deleting independently durable capture or log history. */
+extern void PartWALResetBaselineClog(void);
 
 /* ------------------------------------------------------------------ */
 /* Per-backend WAL content capture (for full-body pg_parwal records)   */

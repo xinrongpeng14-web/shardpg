@@ -40,4 +40,25 @@ typedef struct ShardNativeFileSetProviderV1
     void (*end)(void);
 } ShardNativeFileSetProviderV1;
 
+/* Used-node recovery for a verified clean PG shutdown. Foreign ParWAL
+ * orig_lsn is never a cursor into this node's PG WAL. The native issuer must
+ * validate its complete RLI/RDL/baseline/MVCC inventory under an exclusive
+ * node scope before returning 1; these callbacks alone grant no readiness.
+ * Unclean PG startup requires a separate crash-recovery implementation. */
+typedef struct ShardNativeCleanRecoveryIOV1
+{
+    uint32 version, bytes;
+    bool (*startup_clean)(uint64 system_identifier);
+    bool (*inventory)(const ShardManagedDatabaseProofV1 *, const ShardFileSet *, size_t);
+} ShardNativeCleanRecoveryIOV1;
+
+typedef struct ShardNativeCleanRecoveryV1
+{
+    uint32 version, bytes;
+    int (*begin)(const ShardManagedDatabaseProofV1 *);
+    bool (*held)(const ShardManagedDatabaseProofV1 *);
+    bool (*finish)(const ShardManagedDatabaseProofV1 *, XLogRecPtr);
+    void (*end)(void);
+} ShardNativeCleanRecoveryV1;
+
 #endif

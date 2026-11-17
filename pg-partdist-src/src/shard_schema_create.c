@@ -27,6 +27,8 @@
 #include "catalog/pg_class.h"
 #include "catalog/pg_namespace_d.h"
 #include "catalog/pg_type_d.h"
+#include "catalog/pg_control.h"
+#include "common/controldata_utils.h"
 #include "executor/spi.h"
 #include "fmgr.h"
 #include "libpq-fe.h"
@@ -113,6 +115,8 @@ static bool internal_catalog_write;
 static Oid initial_checkpoint_relation;
 static RelFileNumber initial_checkpoint_file;
 static bool initial_checkpoint_borrowed;
+static bool native_startup_was_clean;
+static uint64 native_startup_system_identifier;
 
 /* The native initializer has already checked the complete allocation,
  * schema, pristine directory and storage fence before ParWALCtl is taken.
@@ -1197,14 +1201,84 @@ native_committed_layout(const ShardNativeStorageOriginV1 *origin,
     return true;
 }
 
+static bool
+native_clean_startup(uint64 system_identifier)
+{
+    return native_startup_was_clean && native_startup_system_identifier == system_identifier;
+}
+
+/* Native RLI supplies the complete inventory; directory enumeration can
+ * reject an orphan, never invent a replica. This callback neither replays a
+ * foreign PG WAL position nor initializes missing historical storage. */
+static bool
+native_clean_inventory(const ShardManagedDatabaseProofV1 *binding,
+                       const ShardFileSet *filesets, size_t count)
+{
+    char root[MAXPGPATH];
+    DIR *directory;
+    struct dirent *entry;
+    size_t seen = 0, i;
+    bool valid = true;
+
+    if (!binding || !native_clean_startup(binding->system_identifier) ||
+        !ShardRecoveryExclusiveHeld(binding) || binding->database_oid != MyDatabaseId)
+        return false;
+    if ((uint64)pg_strtoint64(spi_scalar("SELECT count(*)::text FROM partdist.shard_identity")) != count)
+        return false;
+    for (i = 0; i < count; i++)
+    {
+        ShardFileSet actual;
+        if (!ShardStorageTransactionWriteHeld(filesets[i].shard_oid) ||
+            !LoadShardFileSet(filesets[i].shard_oid, &actual) ||
+            memcmp(&actual, &filesets[i], sizeof(actual)))
+            return false;
+    }
+    snprintf(root, sizeof(root), "%s/pg_parwal", DataDir);
+    directory = opendir(root);
+    if (!directory) return false;
+    while ((entry = readdir(directory)) != NULL)
+    {
+        unsigned long oid;
+        char *end, canonical[32], path[MAXPGPATH];
+        struct stat st;
+        if (entry->d_name[0] < '0' || entry->d_name[0] > '9') continue;
+        errno = 0; oid = strtoul(entry->d_name, &end, 10);
+        snprintf(canonical, sizeof(canonical), "%lu", oid);
+        if (errno || *end || !oid || oid > PG_UINT32_MAX || strcmp(canonical, entry->d_name))
+        { valid = false; break; }
+        for (i = 0; i < count && filesets[i].shard_oid != (Oid)oid; i++) {}
+        snprintf(path, sizeof(path), "%s/%s", root, entry->d_name);
+        if (i == count || lstat(path, &st) || !S_ISDIR(st.st_mode))
+        { valid = false; break; }
+        seen++;
+    }
+    if (closedir(directory)) valid = false;
+    return valid && seen == count;
+}
+
 void
 ShardSchemaCreateInit(void)
 {
     static const ShardNativeStorageIOV1 io = {1, sizeof(ShardNativeStorageIOV1),
         BuildShardFileSet, RegisterShardFileSet, ReadPartWALCheckpointDurable};
+    static const ShardNativeCleanRecoveryIOV1 recovery = {1, sizeof(ShardNativeCleanRecoveryIOV1),
+        native_clean_startup, native_clean_inventory};
+    /* Observe before startup recovery changes pg_control to IN_PRODUCTION.
+     * Linux postmaster children inherit this CRC-checked observation. A
+     * dynamically loaded module has no such evidence and cannot grant it. */
+    if (process_shared_preload_libraries_in_progress && !IsUnderPostmaster)
+    {
+        bool crc_ok = false;
+        ControlFileData *control = get_controlfile(DataDir, &crc_ok);
+        native_startup_was_clean = crc_ok && control && control->state == DB_SHUTDOWNED;
+        if (native_startup_was_clean)
+            native_startup_system_identifier = control->system_identifier;
+        if (control) pfree(control);
+    }
     *find_rendezvous_variable("partdist_initial_schema_storage_v1") = (void *)initial_schema_storage;
     *find_rendezvous_variable("partdist_verified_pristine_checkpoint_v1") = &initial_checkpoint_provider;
     *find_rendezvous_variable("partdist_native_committed_layout_v1") = (void *)native_committed_layout;
     *find_rendezvous_variable("partdist_native_storage_io_v1") = (void *)&io;
+    *find_rendezvous_variable("partdist_native_clean_recovery_io_v1") = (void *)&recovery;
     RegisterXactCallback(schema_xact, NULL);
 }

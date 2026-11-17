@@ -1650,18 +1650,60 @@ PartWALAppendCtrl(Oid partition_id, uint8 opcode,
  * A returned position is NOT a quorum acknowledgement. The emitter confirms
  * bounded batches and its final tail before it may produce BASELINE_END. No
  * backend-wide defer flag survives an ERROR, abort, PREPARE or later request. */
+static PartitionWALWriter *baseline_clog_writer;
+
+void
+PartWALResetBaselineClog(void)
+{
+    PartitionWALWriter *writer = baseline_clog_writer;
+    baseline_clog_writer = NULL;
+    if (writer) AbandonPartitionWALWriter(writer);
+}
+
 uint64
 PartWALAppendBaselineClogUnconfirmed(Oid partition_id, uint8 opcode,
                                     const char *payload, uint32 payload_len)
 {
+    XLogRecPtr lsn = GetXLogInsertRecPtr();
+    TransactionId xid = GetCurrentTransactionIdIfAny();
+    uint64 assigned;
     if (opcode != PARTWAL_CTRL_SHARD_CLOG && opcode != PARTWAL_CTRL_SHARD_PREPARED)
         elog(ERROR, "pg_partdist: only baseline CLOG/2PC chunks may defer quorum confirmation");
-    return PartWALAppendCtrlInternal(partition_id, opcode, payload, payload_len, false);
+    if (baseline_clog_writer && baseline_clog_writer->partition_id != partition_id)
+        elog(ERROR, "pg_partdist: another shard owns the bounded baseline CLOG writer");
+    if (!baseline_clog_writer) PartWALPrepareCaptureContext(partition_id);
+    LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+    PG_TRY();
+    {
+        if (!baseline_clog_writer)
+            baseline_clog_writer = CreatePartitionWALWriter(partition_id, InvalidRelFileNumber);
+        if (!baseline_clog_writer) elog(ERROR, "pg_partdist: baseline CLOG writer is unavailable");
+        AppendPartWALRecord(baseline_clog_writer, lsn, PARTWAL_CTRL_RMID, opcode,
+            payload, payload_len, MakeGlobalXid(PartDistLocalNodeId(), xid), PARTWAL_FLAG_CTRL);
+        /* Retain this one verified native lease for at most 32 chunks, but
+         * keep each returned position independently durable. Reopening the
+         * writer for every chunk recursively recovered the preceding whole
+         * stream and prevented a multi-voter baseline from completing. */
+        FlushPartitionWALWriter(baseline_clog_writer, true);
+        assigned = baseline_clog_writer->last_partition_lsn;
+    }
+    PG_FINALLY(); { LWLockRelease(PartWALCtl->lock); } PG_END_TRY();
+    PartWALNoteTouchedMode(partition_id, true);
+    return assigned;
 }
 
 void
 PartWALConfirmBaselineClog(void)
 {
+    PartitionWALWriter *writer = baseline_clog_writer;
+    baseline_clog_writer = NULL;
+    if (writer)
+    {
+        PG_TRY(); { DestroyPartitionWALWriter(writer); }
+        PG_CATCH(); { AbandonPartitionWALWriter(writer); PG_RE_THROW(); }
+        PG_END_TRY();
+    }
+    /* Drop the native group-transition pin before any network/quorum wait. */
     PartWALReplicateTouched();
 }
 
