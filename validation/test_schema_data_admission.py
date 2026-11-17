@@ -32,6 +32,7 @@ p.add_argument('--await-recovered-nodes', action='store_true')
 p.add_argument('--upgrade-driver-format', action='store_true')
 p.add_argument('--continue-business-from')
 p.add_argument('--election-timeout-ms',type=int)
+p.add_argument('--heartbeat-ms',type=int)
 p.add_argument('--poll-seconds',type=float,default=1.0)
 p.add_argument('--management-timeout-ms',type=int,default=300000)
 p.add_argument('--startup-recovery-timeout',type=int,default=300)
@@ -42,6 +43,7 @@ assert not a.business or (a.followers and not a.verify_mvcc_receipt and not a.th
 assert not a.upgrade_driver_format or a.business
 assert not a.continue_business_from or (a.business and re.fullmatch(r'schema-admit-r[0-9]+',a.continue_business_from))
 assert a.election_timeout_ms is None or 5000<=a.election_timeout_ms<=60000
+assert a.heartbeat_ms is None or 50<=a.heartbeat_ms<=10000
 assert .3<=a.poll_seconds<=5
 assert 1000<=a.management_timeout_ms<=600000
 assert 60<=a.startup_recovery_timeout<=1800 and 60<=a.no_progress_timeout<=1800
@@ -76,6 +78,7 @@ result['full_business_acceptance'] = False
 result['through_learner_storage_only'] = a.through_learner_storage
 result['debug_stack_permission_preload'] = a.debug_stacks
 result['election_timeout_override_ms']=a.election_timeout_ms
+result['heartbeat_override_ms']=a.heartbeat_ms
 result['management_poll_seconds']=a.poll_seconds
 result['management_statement_timeout_ms']=a.management_timeout_ms
 result['await_recovered_nodes']=a.await_recovered_nodes
@@ -169,6 +172,8 @@ try:
             '-c external_pid_file='+str(root/f'node{n}.pid')])
         if a.election_timeout_ms is not None:
             options+=' -c pg_raft.election_timeout_ms='+str(a.election_timeout_ms)
+        if a.heartbeat_ms is not None:
+            options+=' -c pg_raft.heartbeat_ms='+str(a.heartbeat_ms)
         if a.debug_stacks:
             # Keep the server's error location and native lock backtrace if
             # the production lock lifecycle fails. This is observational;
@@ -184,6 +189,8 @@ try:
         assert query(n, 'SHOW shardpg.first_shard_coordinator') == [('on',)]
         if a.election_timeout_ms is not None:
             assert query(n,'SHOW pg_raft.election_timeout_ms')==[(str(a.election_timeout_ms),)]
+        if a.heartbeat_ms is not None:
+            assert query(n,'SHOW pg_raft.heartbeat_ms')==[(str(a.heartbeat_ms),)]
         query(n, 'SET citus.override_table_visibility=off')
         rows = query(n, 'SELECT request::text,shard_id,relation_oid,relfilenumber,creation_xid::text,authorization_frame '
                         'FROM partdist.shardpg_schema_creation_receipt ORDER BY shard_id')
@@ -476,13 +483,34 @@ try:
                     'native_prepared_scope_ready','native_prepared_finish_ready')),status
                 members=query(n,'SELECT partdist.pg_raft_membership_status(group_id) '
                               'FROM partdist.pg_raft_group_status() WHERE group_id>0 ORDER BY group_id')
+                original_startup=query(n,'SELECT pg_postmaster_start_time()')[0][0]
                 receipts=[]
                 result['native_format_upgrade']['nodes'][n]=receipts
                 for (m,) in members:
                     assert m['local_voter'] and m['phase']=='stable' and not m['learners'],m
-                    receipt=query(n,'SELECT partdist.pg_raft_group_dtx_driver_capability('
-                        '%s,%s,%s,%s,pg_postmaster_start_time())',
-                        (m['group_id'],m['generation'],m['config_index'],m['config_term']))[0][0]
+                    fixed=(m['group_id'],m['generation'],m['config_index'],m['config_term'],original_startup)
+                    deadline=time.monotonic()+120
+                    while True:
+                        try:
+                            receipt=query(n,'SELECT partdist.pg_raft_group_dtx_driver_capability('
+                                '%s,%s,%s,%s,%s::timestamptz)',fixed)[0][0]
+                            break
+                        except psycopg2.Error as error:
+                            # This fixed idempotent installer re-reads/syncs
+                            # the real marker and complete durable history on
+                            # every call. An idle-prefix/lease race therefore
+                            # retains the exact group/config/startup identity;
+                            # it cannot allocate a new history or grant a vote.
+                            # Connection loss is not transparently reissued.
+                            if error.pgcode not in ('55P03','55000','57014'):raise
+                            result.setdefault('native_format_upgrade_pending',[]).append({
+                                'node':n,'fixed_request':fixed,'sqlstate':error.pgcode,
+                                'message':error.diag.message_primary,
+                                'detail':error.diag.message_detail,
+                                'retry_same_request':True})
+                            save()
+                            if time.monotonic()>=deadline:raise
+                            time.sleep(1)
                     receipts.append(receipt);save()
                     assert receipt['node_id']==n and receipt['group_id']==m['group_id']
                     assert receipt['capabilities'] & 8 and receipt['driver_authorized'] is False
@@ -510,6 +538,8 @@ try:
         query(1,'INSERT INTO public.schema_ddl_audit VALUES(999)')
         query(1,"INSERT INTO customer(c_w_id,c_d_id,c_id,c_balance,c_data) "
                 "SELECT i,1,2,(2*i)::numeric,repeat('native-'||i::text,20) FROM generate_series(1,16) i")
+        result['mixed_native_driver_full_xid']=query(1,'SELECT pg_current_xact_id()::text')[0][0]
+        save()
         query(1,'COMMIT')
         assert query(1,'SELECT count(*),sum(c_balance) FROM customer')==[(32,408)]
         assert query(1,'SELECT count(*) FROM public.schema_ddl_audit WHERE marker=999')==[(1,)]
@@ -522,6 +552,47 @@ try:
         result['native_driver_local_and_remote_commit_and_rollback']=True
         await_prepared_delivery('native_driver_local_and_remote_commit_and_rollback')
         result['native_driver_delivery_drained']=True
+        # Prove the mixed local/remote COMMIT actually used the native driver.
+        # SQL state rows locate requests only. Every positive inspection below
+        # independently re-reads committed RDL + exact ParWAL and reconstructs
+        # the immutable manifest, native PREPARE votes, choice and final.
+        locators={}
+        for n in ports:
+            for coord,gxid in query(n,"SELECT coord_gsid,gxid FROM partdist.dtx_driver_state "
+                    "WHERE state->'manifest'->>'driver_node'='1' ORDER BY coord_gsid,gxid"):
+                locators.setdefault((coord,gxid),[]).append(n)
+        native_evidence=[]
+        expected_xid=int(result['mixed_native_driver_full_xid'])
+        for (coord,gxid),nodes in locators.items():
+            for n in nodes:
+                inspection=query(n,'SELECT partdist.pg_raft_dtx_driver_history(%s,%s)',(coord,gxid))[0][0]
+                if not inspection:continue
+                state=inspection['driver_state'];manifest=state['manifest']
+                parts=manifest['participants']
+                drivers=[(i,p) for i,p in enumerate(parts) if p['is_driver']]
+                if len(drivers)!=1:continue
+                driver_index,driver=drivers[0]
+                vote=state['votes'].get(str(driver_index))
+                if not vote or int(vote['native_xid'])!=expected_xid:continue
+                assert inspection['legacy_outcome'] is False,inspection
+                assert manifest['kind']==7 and manifest['driver_node']==1
+                assert driver['node']==1 and driver['local_nonshard_writes'] is True
+                assert not driver['shards'] and len(parts)>=2
+                assert sorted({g for p in parts for g in p['shards']})==[
+                    s['shard_id'] for s in result['onboarding']['shards']]
+                assert len(state['votes'])==len(parts)
+                assert all(int(v['native_xid'])>0 and len(v['evidence'])==64 and
+                           int(v['evidence'],16)!=0 for v in state['votes'].values())
+                choice=state['choice'];terminal=state['terminal']
+                assert max(v['plsn'] for v in state['votes'].values())<choice['plsn']<terminal['plsn']
+                assert terminal['verdict']==1 and terminal['commit_ts']>0
+                assert terminal['plsn']<=inspection['committed_plsn']
+                native_evidence.append({'node':n,'coordinator':coord,'gxid':gxid,
+                                        'inspection':inspection})
+                result['native_driver_positive_history']=native_evidence;save()
+        assert native_evidence,'Mixed business rows alone cannot prove native PREPARE and decision delivery'
+        assert len({(e['coordinator'],e['gxid']) for e in native_evidence})==1,native_evidence
+        result['native_driver_original_prepare_choice_and_final_verified']=True
         result['business_native_driver_and_migration_accepted']=False
     result['passed'] = True
 except BaseException:
