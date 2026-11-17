@@ -641,6 +641,7 @@ partdist_worker_create_capabilities(PG_FUNCTION_ARGS)
                           "\"branch_set_verifier_present\":%s,\"citus_database_state_provider_present\":%s,"
                           "\"db_bind_provider_present\":%s,\"recovery_database_provider_present\":%s,"
                           "\"recovery_fileset_provider_present\":%s,"
+                          "\"native_immutable_schema_profile_version\":%u,"
                           "\"scram_plus_probe_version\":%u,\"scram_plus_probe_present\":%s,"
                           "\"current_authorization_proven\":false}",
                           pgslot ? "true" : "false", pgversion ? *pgversion : 0,
@@ -656,6 +657,7 @@ partdist_worker_create_capabilities(PG_FUNCTION_ARGS)
                           *branch_set ? "true" : "false", *citus_database_state ? "true" : "false",
                           *bind ? "true" : "false", *db_recovery ? "true" : "false",
                           *fileset_recovery ? "true" : "false",
+                          ShardSchemaCreateInstalled() ? 1U : 0U,
                           scram_version ? *scram_version : 0,
                           scram_version && *scram_version == 1 && scram_probe ? "true" : "false");
     PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(json)));

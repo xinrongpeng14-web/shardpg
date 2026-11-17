@@ -10,6 +10,8 @@
 /* The utility hook is the only producer of this scope. This is empty schema
  * publication using native PG/Citus 2PC, never data-group/voting authority. */
 extern void ShardSchemaCreateInit(void);
+/* Installed immutable-schema/storage profile; never a per-request grant. */
+extern bool ShardSchemaCreateInstalled(void);
 extern void ShardSchemaCreateShmemRequest(void);
 extern void ShardSchemaCreateShmemStartup(void);
 extern void ShardSchemaCreateBegin(Oid relation);

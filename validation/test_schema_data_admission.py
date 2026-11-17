@@ -244,7 +244,18 @@ try:
     confirmed_progress = set()
     for attempt in range(0 if (a.verify_mvcc_receipt or a.continue_business_from) else (512 if a.followers else 20)):
         assert time.monotonic() < admission_deadline, 'Original onboarding did not progress within the bounded admission window'
-        rows = query(1, 'SELECT * FROM shardpg.resume_table_onboarding(%s)', (operation,))
+        try:
+            rows = query(1, 'SELECT * FROM shardpg.resume_table_onboarding(%s)', (operation,))
+        except psycopg2.Error as error:
+            if error.pgcode != '57014': raise
+            # This is a management observation with independently committed
+            # remote steps, not a business write. Cancellation loses its
+            # reply, not necessarily its effect. Resume the SAME operation;
+            # retain the failed query and the existing no-progress deadline.
+            rows = [('management_reply_unknown', {
+                'operation_id': operation, 'sqlstate': error.pgcode,
+                'message': error.diag.message_primary,
+                'retry_same_operation': True, 'source_cleanup_allowed': False})]
         result['steps'].append({'attempt': attempt, 'rows': rows})
         if a.debug_stacks and 'native fileset group transition is busy' in json.dumps(rows):
             gid=rows[0][1].get('shard_id')

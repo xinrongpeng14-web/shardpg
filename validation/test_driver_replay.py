@@ -469,6 +469,14 @@ try:
         assert finish_status['citus_driver_cleanup_version']==(1 if cleanup_hook else 0)
         assert finish_status['native_driver_hooks_installed'] is (cleanup_hook and policy_kernel)
         result['native_finish_hook_installed']=finish_status['native_prepared_finish_ready']
+        creation_status=sql('SELECT partdist.worker_create_capabilities()')[0][0]
+        assert creation_status['native_immutable_schema_profile_version']==1
+        assert creation_status['current_authorization_proven'] is False
+        # This unadmitted fixture installs the immutable native machinery;
+        # neither its profile nor symbol binding authorizes a CREATE or vote.
+        assert creation_status['provider_version']==0
+        assert creation_status['provider_callbacks_complete'] is False
+        result['worker_creation_protocol_status']=creation_status
         # Load the actual native final reader too; this fixture has no RNI
         # admission and cannot acquire authority from an SQL registration.
         assert sql('SELECT partdist.pg_raft_recovery_database_binding()')[0][0]['state']=='unavailable'

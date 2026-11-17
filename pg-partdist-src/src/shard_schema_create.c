@@ -1283,6 +1283,31 @@ native_clean_inventory(const ShardManagedDatabaseProofV1 *binding,
     return valid && seen == count;
 }
 
+bool
+ShardSchemaCreateInstalled(void)
+{
+    const ShardNativeStorageIOV1 *io =
+        *find_rendezvous_variable("partdist_native_storage_io_v1");
+    const ShardNativeCleanRecoveryIOV1 *recovery =
+        *find_rendezvous_variable("partdist_native_clean_recovery_io_v1");
+
+    /* This profile uses native committed identities and immutable layouts,
+     * independently of the older mutable-FSI worker provider. Observe the
+     * callbacks actually bound in this backend, including the shared task
+     * registry; symbol presence alone is insufficient. Each operation must
+     * still obtain and verify its own typed native authorization. */
+    return registry &&
+        *find_rendezvous_variable("partdist_initial_schema_storage_v1") == (void *)initial_schema_storage &&
+        *find_rendezvous_variable("partdist_original_schema_storage_v1") == (void *)original_schema_storage &&
+        *find_rendezvous_variable("partdist_verified_pristine_checkpoint_v1") == &initial_checkpoint_provider &&
+        *find_rendezvous_variable("partdist_native_committed_layout_v1") == (void *)native_committed_layout &&
+        io && io->version == 1 && io->bytes == sizeof(*io) &&
+        io->build == BuildShardFileSet && io->registration == RegisterShardFileSet &&
+        io->checkpoint == ReadPartWALCheckpointDurable &&
+        recovery && recovery->version == 1 && recovery->bytes == sizeof(*recovery) &&
+        recovery->startup_clean == native_clean_startup && recovery->inventory == native_clean_inventory;
+}
+
 void
 ShardSchemaCreateInit(void)
 {
