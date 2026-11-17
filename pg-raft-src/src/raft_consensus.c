@@ -35223,8 +35223,15 @@ native_clean_identity(const ShardManagedDatabaseProofV1 *binding)
     char name[NAMEDATALEN], path[MAXPGPATH];
     struct stat named;
     size_t i;
+    /* The used-node scope already pins RLI and may hold every data
+     * transition. Do not acquire the control transition underneath them:
+     * control apply can be publishing a primary switch into a data group.
+     * Read the same independently validated committed DB_BIND/history proof
+     * as native_storage_origin, then compare its exact original identity.
+     * Both outer boundaries still require a fresh control quorum and the
+     * complete physical, journal, configuration and inventory checks. */
     if (!native_clean_authorized(binding) ||
-        managed_database_proof(&current, NULL, name) != 1 || memcmp(binding, &current, sizeof(current)) ||
+        managed_database_proof_internal(&current, NULL, name, false) != 1 || memcmp(binding, &current, sizeof(current)) ||
         !local_history_node_snapshot(&node) || !node.rli_anchor_present ||
         node.rli_anchor_sequence != clean_recovery.sequence)
         return false;
@@ -35410,6 +35417,20 @@ native_clean_begin(const ShardManagedDatabaseProofV1 *binding)
                  * independent; no readiness is granted by this shortcut. */
                 if(!raft_group_ctx(r->group_id,&observed) || !raft_log_is_restored(&observed) ||
                    !data_group_inventory_quiesced(&observed)) break;
+                {
+                    bool settled;
+                    SpinLockAcquire(&observed.log->mutex);
+                    settled = observed.log->last_log_index == observed.log->commit_index &&
+                              observed.log->last_applied == observed.log->commit_index;
+                    SpinLockRelease(&observed.log->mutex);
+                    /* The complete clean proof below already requires this
+                     * exact boundary. An outstanding append/apply cannot
+                     * finish that proof yet: leave recovery to Raft/replay
+                     * rather than competing for every control peer's quorum
+                     * on each demux restart. This is only negative scheduling;
+                     * revalidate all durable inputs after taking the scope. */
+                    if (!settled) break;
+                }
                 if (!r->authorization_group_id)
                 {
                     RaftInitialBaselineFile baseline;
