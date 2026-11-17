@@ -206,10 +206,14 @@ try:
         if len(leaders) == 1 and all(s and s['phase'] == 'stable' and s['committed_voters'] == list(ports) for s in status.values()): break
         assert time.monotonic() < deadline, status
         time.sleep(a.poll_seconds)
+    upgrade_modules=['replica_schema.sql','onboarding_prepare.sql','replica_route.sql','table_activation.sql',
+                     'dtx_driver_wire.sql','dtx_driver_replay.sql','dtx_driver_vote.sql',
+                     'native_prepared_verdict.sql','dtx_driver_delivery.sql','dtx_scoped_poll.sql']
+    result['installed_sql_modules']={module:hashlib.sha256(
+        Path('/source/pg-partdist-src/sql',module).read_bytes()).hexdigest() for module in upgrade_modules}
     for n in ports:
         query(n, 'BEGIN'); query(n, 'SET LOCAL citus.enable_ddl_propagation=off')
-        for module in ['replica_schema.sql','onboarding_prepare.sql','replica_route.sql','table_activation.sql',
-                       'dtx_driver_vote.sql','native_prepared_verdict.sql']:
+        for module in upgrade_modules:
             query(n, Path('/source/pg-partdist-src/sql',module).read_text())
         query(n, 'COMMIT')
     if a.await_recovered_nodes:
@@ -514,6 +518,34 @@ try:
                     receipts.append(receipt);save()
                     assert receipt['node_id']==n and receipt['group_id']==m['group_id']
                     assert receipt['capabilities'] & 8 and receipt['driver_authorized'] is False
+        # A historical activation receipt proves completion of that request,
+        # not that a subsequent restart has finished the current-term leader
+        # handover. Wait for the actual production promotion and routing
+        # workers; never publish a test route or change a promotion marker.
+        deadline=time.monotonic()+300
+        previous_ready=None
+        while True:
+            leaders=[]
+            for n in ports:
+                for row in query(n,'SELECT g.group_id,g.current_term,s.local_oid,'
+                        'partdist.pg_raft_group_service_ready(g.group_id),'
+                        'partdist.shard_promoted_selfheld(s.local_oid) '
+                        'FROM partdist.pg_raft_group_status() g '
+                        'JOIN partdist.shard_identity s ON s.global_shard_id=g.group_id '
+                        "WHERE g.group_id>0 AND g.state='leader' ORDER BY g.group_id"):
+                    leaders.append((n,*row))
+            routes=query(1,'SELECT partition_id::bigint,primary_node,primary_term '
+                           'FROM partdist.partition_map ORDER BY partition_id')
+            observation={'leaders':leaders,'routes':routes}
+            if observation!=previous_ready:
+                result.setdefault('current_service_readiness',[]).append(observation);save()
+                previous_ready=observation
+            ready=(len(leaders)==4 and len({r[1] for r in leaders})==4 and
+                   all(service and promoted for n,gid,term,oid,service,promoted in leaders) and
+                   all((gid,n,term) in routes for n,gid,term,oid,service,promoted in leaders))
+            if ready:break
+            assert time.monotonic()<deadline,('Current data leader handover or route is incomplete',observation)
+            time.sleep(2)
         # Real user DML, no control capability, test hook or metadata commit
         # scope. An error/lost reply is retained and NEVER retries the write.
         if not a.continue_business_from:
