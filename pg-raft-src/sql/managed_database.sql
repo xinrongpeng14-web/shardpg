@@ -29,3 +29,9 @@ CREATE OR REPLACE FUNCTION partdist.pg_raft_recovery_database_binding()
 RETURNS jsonb AS '$libdir/pg_raft','pg_raft_recovery_database_binding'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 REVOKE ALL ON FUNCTION partdist.pg_raft_recovery_database_binding() FROM PUBLIC;
+-- Exact native DB_BIND/RLI identity classification used by Citus itself.
+-- This observation never authorizes a creation task or grants disabled mode.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_citus_database_state(oid)
+RETURNS jsonb AS '$libdir/pg_raft','pg_raft_citus_database_state'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_citus_database_state(oid) FROM PUBLIC;

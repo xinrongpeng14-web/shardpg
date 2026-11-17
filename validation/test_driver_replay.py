@@ -190,6 +190,9 @@ try:
     connection.autocommit = True
     sql('CREATE EXTENSION citus; CREATE EXTENSION pg_partdist; CREATE EXTENSION pg_raft')
     result['checks'].append('fresh complete extension installation')
+    for oid in [0,1,5,999999]:
+        classification=sql('SELECT partdist.pg_raft_citus_database_state(%s::oid)',(oid,))[0][0]
+        assert classification=={'state':-1,'binding':None,'classification_only':True,'creation_authorized':False}
     sql('SELECT partdist.dtx_branch_inventory()',reject='55000')
     sql('BEGIN');sql('SELECT partdist.dtx_branch_inventory()',reject='55000');sql('ROLLBACK')
     b1=branch(1,b'driver',[11,12],True); b2=branch(2,b'branch',[13])
@@ -311,6 +314,7 @@ try:
     for statement in ['SELECT partdist.pg_raft_dtx_driver_history(11,81)',
                       'SELECT * FROM partdist.dtx_driver_outcome_committed(11,81)',
                       'SELECT partdist.dtx_dispatch_driver_terminals()',
+                      'SELECT partdist.pg_raft_citus_database_state(5::oid)',
                       'SELECT partdist.dtx_branch_inventory()']:
         sql('SET ROLE unprivileged_driver_test');sql(statement,reject='42501');sql('RESET ROLE')
     sql('SET ROLE unprivileged_driver_test')
@@ -403,6 +407,7 @@ try:
         # Load the actual native final reader too; this fixture has no RNI
         # admission and cannot acquire authority from an SQL registration.
         assert sql('SELECT partdist.pg_raft_recovery_database_binding()')[0][0]['state']=='unavailable'
+        assert sql('SELECT partdist.pg_raft_citus_database_state(5::oid)')[0][0]['state']==-1
         assert sql('SHOW pg_raft.node_id')==[('1',)]
         assert sql('SELECT partdist.native_prepared_finish_verdict(%s,true)',(gid,))==[(None,)]
         assert sql('SELECT partdist.native_prepared_verdict_verified(%s,1,true)',(gid,))==[(False,)]

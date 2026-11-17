@@ -31889,12 +31889,48 @@ verified_recovery_database(ShardManagedDatabaseProofV1 *proof)
     return state;
 }
 
+/* Citus asks about the ORIGINAL database while constructing a shard task.
+ * Use the native committed DB_BIND/RLI proof, never the SQL installation
+ * row. Enabled classification does not authorize a task: its independent
+ * creation provider must still acquire current authority and authenticate
+ * the original request before executing any worker DDL.
+ *
+ * Do not return disabled merely from a point-in-time FEATURE_DISABLED read.
+ * Citus would then skip task authorization altogether, while a concurrent
+ * initial DB_BIND could enable the database before that task finishes. A
+ * transaction-long disabled-mode enrollment fence is not implemented yet;
+ * unsupported/disabled observations therefore remain unknown here. */
+static int
+verified_citus_database_state(Oid database_oid, ShardManagedDatabaseProofV1 *proof)
+{
+    ShardManagedDatabaseProofV1 candidate;
+    char bound_name[NAMEDATALEN];
+    char *current_name;
+    bool matches;
+
+    if (!proof) return -1;
+    memset(proof,0,sizeof(*proof));
+    if (!OidIsValid(database_oid) || database_oid != MyDatabaseId ||
+        !IsTransactionState() || CurrentResourceOwner == NULL ||
+        managed_database_proof(&candidate,NULL,bound_name) != 1 ||
+        candidate.database_oid != database_oid)
+        return -1;
+    current_name = get_database_name(database_oid);
+    matches = current_name && !strcmp(current_name,bound_name);
+    if (current_name) pfree(current_name);
+    if (!matches) return -1;
+    *proof = candidate;
+    return 1;
+}
+
 void
 pg_raft_managed_database_install_hooks(void)
 {
     void **slot = find_rendezvous_variable("partdist_verified_recovery_database_v1");
 
     *slot = (void *)verified_recovery_database;
+    slot = find_rendezvous_variable("partdist_verified_citus_database_state_v1");
+    *slot = (void *)verified_citus_database_state;
 }
 
 static Datum
@@ -31951,6 +31987,26 @@ pg_raft_recovery_database_binding(PG_FUNCTION_ARGS)
     PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(state == 0 ?
         "{\"state\":\"verified_disabled\",\"data_ready\":false}" :
         "{\"state\":\"unavailable\",\"data_ready\":false}")));
+}
+
+/* Read-only administrative observation of the actual Citus callback. Unknown
+ * does not certify disabled mode; a positive identity grants no DDL scope. */
+PG_FUNCTION_INFO_V1(pg_raft_citus_database_state);
+Datum
+pg_raft_citus_database_state(PG_FUNCTION_ARGS)
+{
+    ShardManagedDatabaseProofV1 proof;
+    int state;
+    char *binding;
+    if (!superuser())
+        ereport(ERROR,(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                       errmsg("pg_raft: Citus database classification requires superuser")));
+    state = verified_citus_database_state(PG_GETARG_OID(0),&proof);
+    binding = state == 1 ? DatumGetCString(DirectFunctionCall1(jsonb_out,
+                              managed_database_proof_json(&proof))) : "null";
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in,CStringGetDatum(psprintf(
+        "{\"state\":%d,\"binding\":%s,\"classification_only\":true,\"creation_authorized\":false}",
+        state,binding))));
 }
 
 /* Hashing is also used by catalog-free startup admission readers. */
