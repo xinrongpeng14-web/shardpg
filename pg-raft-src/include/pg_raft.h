@@ -137,6 +137,9 @@ extern bool pg_raft_catchup_wanted_local(void);   /* P7-N115：leader 组，或�
 extern bool pg_raft_control_apply_position_hint(int64 *committed, int64 *applied);
 extern bool pg_raft_data_group_role(int64 group_id, bool *is_leader, int64 *term,
                                     TimestampTz *leader_seen_at);
+/* Historical route reconciliation only; does not authorize serving data. */
+extern bool pg_raft_data_group_consensus_role(int64 group_id, bool *is_leader,
+                                             int64 *term);
 extern bool pg_raft_data_group_service_ready(int64 group_id, int64 *term);
 
 /* DTX-2PC（DTX_2PC_DESIGN.md §9.3）：master 侧驱动 + 参与者自治登记 */

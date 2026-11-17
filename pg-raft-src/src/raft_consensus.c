@@ -27644,7 +27644,8 @@ static bool raft_role_restoring = false;   /* 防重入：灌注册表的 SPI �
 
 static bool
 pg_raft_data_group_role_pinned(int64 group_id, bool *is_leader, int64 *term,
-                        TimestampTz *leader_seen_at, bool *service_ready)
+                        TimestampTz *leader_seen_at, bool *service_ready,
+                        bool require_ready)
 {
     int i;
 
@@ -27666,10 +27667,10 @@ pg_raft_data_group_role_pinned(int64 group_id, bool *is_leader, int64 *term,
                     g->ingress_inventory_pid == 0 && !g->ingress_inventory_recovery_required;
             ready = ready && g->hs_loaded && enableFsync && !ConfigReloadPending &&
                     !g->hs_failed && !g->physical_conflict_pending;
-            *is_leader = ready && g->cons.state == RAFT_LEADER;
+            *is_leader = (!require_ready || ready) && g->cons.state == RAFT_LEADER;
             *term = g->cons.current_term;
             if (service_ready)
-                *service_ready = *is_leader && *term > 0 && g->service_ready_term == *term;
+                *service_ready = ready && *is_leader && *term > 0 && g->service_ready_term == *term;
             SpinLockRelease(&g->log.mutex);
             SpinLockRelease(&g->cons.mutex);
             if (leader_seen_at)
@@ -27714,10 +27715,10 @@ pg_raft_data_group_role_pinned(int64 group_id, bool *is_leader, int64 *term,
                         g->ingress_inventory_pid == 0 && !g->ingress_inventory_recovery_required;
                 ready = ready && g->hs_loaded && enableFsync && !ConfigReloadPending &&
                         !g->hs_failed && !g->physical_conflict_pending;
-                *is_leader = ready && g->cons.state == RAFT_LEADER;
+                *is_leader = (!require_ready || ready) && g->cons.state == RAFT_LEADER;
                 *term = g->cons.current_term;
                 if (service_ready)
-                    *service_ready = *is_leader && *term > 0 && g->service_ready_term == *term;
+                    *service_ready = ready && *is_leader && *term > 0 && g->service_ready_term == *term;
                 SpinLockRelease(&g->log.mutex);
                 SpinLockRelease(&g->cons.mutex);
                 if (leader_seen_at)
@@ -27737,7 +27738,31 @@ pg_raft_data_group_role(int64 group_id, bool *is_leader, int64 *term, TimestampT
     raft_pins_scope_begin();
     PG_TRY();
     {
-        result = pg_raft_data_group_role_pinned(group_id, is_leader, term, leader_seen_at, NULL);
+        result = pg_raft_data_group_role_pinned(group_id, is_leader, term, leader_seen_at, NULL, true);
+    }
+    PG_FINALLY();
+    {
+        raft_pins_scope_end();
+    }
+    PG_END_TRY();
+    return result;
+}
+
+/* Only for deciding whether a committed historical primary report has been
+ * superseded. A live leader can be temporarily fenced by its own durable
+ * handover ingress. That is not a new election, and skipping its callback
+ * would commit the route while permanently leaving the physical read gate
+ * closed. This observation grants no service, write or recovery permission;
+ * those callers must continue to use the readiness-qualified hooks. */
+bool
+pg_raft_data_group_consensus_role(int64 group_id, bool *is_leader, int64 *term)
+{
+    bool result = false;
+
+    raft_pins_scope_begin();
+    PG_TRY();
+    {
+        result = pg_raft_data_group_role_pinned(group_id, is_leader, term, NULL, NULL, false);
     }
     PG_FINALLY();
     {
@@ -27759,7 +27784,7 @@ pg_raft_data_group_service_ready(int64 group_id, int64 *term)
     raft_pins_scope_begin();
     PG_TRY();
     {
-        found = pg_raft_data_group_role_pinned(group_id, &leader, term, NULL, &ready);
+        found = pg_raft_data_group_role_pinned(group_id, &leader, term, NULL, &ready, true);
     }
     PG_FINALLY();
     {

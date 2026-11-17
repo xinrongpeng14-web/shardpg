@@ -308,8 +308,8 @@ pg_raft_apply_snapshot_state(const char *node_map_json,
             bool is_leader = false;
             int64 current_term = 0;
 
-            if (!pg_raft_data_group_role((int64) part_ids[i],
-                                        &is_leader, &current_term, NULL) || !is_leader)
+            if (!pg_raft_data_group_consensus_role((int64) part_ids[i],
+                                                  &is_leader, &current_term) || !is_leader)
                 raft_notify_primary_switch(part_ids[i], 0,
                                            part_primaries[i], "0/0");
         }
@@ -442,8 +442,14 @@ pg_raft_apply_partition_primary(Oid partition_id, int primary_node,
                 bool    is_leader = false;
                 int64   cur_term = 0;
 
-                if (pg_raft_data_group_role((int64) partition_id, &is_leader, &cur_term, NULL) &&
-                    (!is_leader || cur_term > primary_term))
+                /* An ingress/recovery fence can temporarily make the
+                 * service-qualified role false without changing consensus
+                 * leadership. Only an actual same/newer-term role change
+                 * makes this committed callback obsolete. Otherwise retain
+                 * the ordinary guarded handover and retry on contention. */
+                if (pg_raft_data_group_consensus_role((int64) partition_id,
+                                                     &is_leader, &cur_term) &&
+                    (cur_term > primary_term || (!is_leader && cur_term == primary_term)))
                     stale_for_me = true;
             }
             if (stale_for_me)
