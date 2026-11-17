@@ -35180,7 +35180,7 @@ native_clean_unlock_groups(void)
  * Group transitions additionally protect each local proof, but must not be
  * held across a quorum/catchup RPC that can call back into these groups. */
 static bool
-native_clean_lock_groups(void)
+native_clean_try_lock_groups(void)
 {
     size_t i;
     if(clean_recovery.held_count) return false;
@@ -35199,6 +35199,32 @@ native_clean_lock_groups(void)
         clean_recovery.held_count++;
     }
     return true;
+}
+
+static bool
+native_clean_lock_groups(void)
+{
+    TimestampTz started = GetCurrentTimestamp();
+
+    if (clean_recovery.held_count) return false;
+    for (;;)
+    {
+        if (native_clean_try_lock_groups()) return true;
+        /* Empty heartbeats also briefly own a transition. Sampling all
+         * groups just once after an expensive quorum RPC can starve a used
+         * node indefinitely even when every group is healthy. Retry for a
+         * small bounded window, releasing ALL partial acquisitions before
+         * yielding. Never wait for one group while retaining another; no
+         * network call or recovery authority is introduced by these retries.
+         * The node exclusion and original RLI pin remain held, and both
+         * callers still validate the entire physical/configuration inventory
+         * after acquiring every same-generation group transition. */
+        native_clean_unlock_groups();
+        if (TimestampDifferenceExceeds(started, GetCurrentTimestamp(), 100))
+            return false;
+        CHECK_FOR_INTERRUPTS();
+        pg_usleep(1000L);
+    }
 }
 
 static void
