@@ -940,6 +940,40 @@ BEGIN
      DETAIL=jsonb_build_object('shard',s.shard_id,'membership',status)::text,
      HINT='Preserve all copies and reconcile their original membership request history.';
    END IF;
+   IF n=op.requested_replicas+1 THEN
+    -- FINAL is durable history, not a perpetual physical-readiness lease.
+    -- A later ordinary election/restart may leave the original voter needing
+    -- replay. Resume its exact recovery UUID even when all follower journal
+    -- rows already say final_committed; do not strand table activation.
+    IF EXISTS(SELECT FROM partdist.shardpg_onboarding_original_recovery r
+      WHERE r.operation_id=op.operation_id AND r.shard_id=s.shard_id AND r.stage<>'restored') THEN
+     answer:=partdist.shardpg_onboarding_recover_original(op.operation_id,s.shard_id);
+     step:='original_replica_recovery';detail:=jsonb_build_object('operation_id',op.operation_id,
+      'shard_id',s.shard_id,'result',answer,'retry_same_operation',true,'source_cleanup_allowed',false);
+     RETURN NEXT;RETURN;
+    END IF;
+    target_status:=NULL;error_message:=NULL;
+    BEGIN
+     target_status:=partdist.node_exec(leader,format(
+       'SELECT partdist.pg_raft_group_verify_replicas(%s)::text',s.shard_id))::jsonb;
+    EXCEPTION WHEN OTHERS THEN
+     GET STACKED DIAGNOSTICS error_code=RETURNED_SQLSTATE,error_message=MESSAGE_TEXT,
+      error_detail=PG_EXCEPTION_DETAIL,error_hint=PG_EXCEPTION_HINT;
+    END;
+    IF target_status->>'state' IS DISTINCT FROM 'voting_replicas_verified'
+       OR target_status->'committed_voters' IS DISTINCT FROM status->'committed_voters' THEN
+     answer:=NULL;
+     IF error_message LIKE '%original replica requires a verified replay baseline after demotion%'
+        OR error_message LIKE '%leader physical recovery proof is incomplete%' THEN
+      answer:=partdist.shardpg_onboarding_recover_original(op.operation_id,s.shard_id);
+     END IF;
+     step:='replica_recovery_pending';detail:=jsonb_build_object('operation_id',op.operation_id,
+      'shard_id',s.shard_id,'proof',target_status,'original_recovery',answer,
+      'sqlstate',error_code,'message',error_message,'detail',error_detail,'hint',error_hint,
+      'retry_same_operation',true,'source_cleanup_allowed',false);
+     RETURN NEXT;RETURN;
+    END IF;
+   END IF;
    IF n<op.requested_replicas+1 THEN
     SELECT m.node_id INTO target FROM partdist.node_map m
      JOIN pg_dist_node d ON d.nodename=m.hostname AND d.nodeport=m.port

@@ -25,6 +25,7 @@
 #include "partition_wal_header.h"
 #include "tso.h"
 #include "shard_xid.h"
+#include "shard_managed_database.h"
 
 #include <dlfcn.h>
 #include <errno.h>
@@ -152,6 +153,23 @@ static int native_driver_finish(const char *);
 static void native_driver_reset(void);
 
 
+/* Native participant identity belongs to the authenticated Raft/DB binding.
+ * ParWAL's historical high-16-bit writer tag is a separate namespace (for
+ * example a Citus group id). Never renumber existing physical records or use
+ * that tag as the sealed participant/node address. */
+static uint32
+native_local_node_id(void)
+{
+    ShardManagedDatabaseProofV1 binding={0};
+    void **slot=find_rendezvous_variable("partdist_verified_recovery_database_v1");
+    if(!slot || !*slot || ((int (*)(ShardManagedDatabaseProofV1 *))*slot)(&binding)!=1 ||
+       binding.database_oid!=MyDatabaseId || binding.system_identifier!=GetSystemIdentifier() ||
+       !binding.node_id || binding.node_id>=PG_UINT16_MAX)
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+            errmsg("VACU native participant has no matching committed node/database binding")));
+    return binding.node_id;
+}
+
 static bool
 driver_seal_enter(const char *gid, int64 gxid, const unsigned char digest[32],
                    const Oid *shards, int nshards,
@@ -163,6 +181,7 @@ driver_seal_enter(const char *gid, int64 gxid, const unsigned char digest[32],
     unsigned nonzero = 0;
     uint64 connection, parsed_gxid, parsed_coord;
     int i,matched=-1,nchildren;
+    uint32 native_node;
     TransactionId *children;
     DtxDriverWireInfo *decoded;
     MemoryContext previous;
@@ -189,8 +208,9 @@ driver_seal_enter(const char *gid, int64 gxid, const unsigned char digest[32],
         pfree(decoded);
         return false;
     }
+    native_node=native_local_node_id();
     for(i=0;i<decoded->branch_count;i++)
-        if(decoded->branches[i].node==PartDistLocalNodeId() && decoded->branches[i].system_id==GetSystemIdentifier() &&
+        if(decoded->branches[i].node==native_node && decoded->branches[i].system_id==GetSystemIdentifier() &&
            decoded->branches[i].database_oid==MyDatabaseId && !strcmp(decoded->branches[i].gid,gid))
         {
             if(matched>=0) {pfree(decoded);return false;}
@@ -906,16 +926,18 @@ partdist_dtx_branch_inventory(PG_FUNCTION_ARGS)
 {
     StringInfoData json;
     int64 sorted[DTX_PENDING_MAX_PAIRS];
-    int node = PartDistLocalNodeId();
+    int node;
+    int physical_tag = PartDistLocalNodeId();
     int i;
     MemoryContext previous;
 
     if (!superuser())
         ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
                         errmsg("original branch inventory requires the internal administrator")));
+    node=native_local_node_id();
     if (!IsTransactionBlock() || IsSubTransaction() || !branch_gid[0] ||
         branch_xid <= 0 || branch_xid != TsoCurrentGxid() || handing_off ||
-        driver_seal.active || node <= 0 || node > 32767)
+        driver_seal.active || node <= 0 || physical_tag < 0 || physical_tag > 32767)
         ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                         errmsg("branch inventory requires the original open VACU task transaction")));
     if (branch_inventory_frozen)
@@ -947,7 +969,7 @@ partdist_dtx_branch_inventory(PG_FUNCTION_ARGS)
     previous = MemoryContextSwitchTo(TopTransactionContext);
     branch_inventory_json = pstrdup(json.data);
     MemoryContextSwitchTo(previous);
-    branch_inventory_node = (uint16)node;
+    branch_inventory_node = (uint16)physical_tag;
     branch_inventory_frozen = true;
     pfree(json.data);
     PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(branch_inventory_json)));
@@ -1517,9 +1539,9 @@ native_driver_select(char *gid, Size capacity)
     d = palloc0(sizeof(*d)); d->memory = memory; native_driver = d;
     MemoryContextSwitchTo(previous);
     d->gxid = TsoCurrentGxid(); d->coordinator = coord; d->connection = nonce;
-    d->node = PartDistLocalNodeId(); d->system_id = GetSystemIdentifier(); d->database_oid = MyDatabaseId;
+    d->node = native_local_node_id(); d->system_id = GetSystemIdentifier(); d->database_oid = MyDatabaseId;
     d->native_xid = U64FromFullTransactionId(GetTopFullTransactionId());
-    if (!d->node || d->node > 32767 || !pg_strong_random(d->request.data,sizeof(d->request.data)))
+    if (!d->node || !pg_strong_random(d->request.data,sizeof(d->request.data)))
         elog(ERROR, "native driver requires a valid original node and request UUID");
     d->request.data[6] = (d->request.data[6] & 0x0f) | 0x40;
     d->request.data[8] = (d->request.data[8] & 0x3f) | 0x80;
@@ -2100,7 +2122,7 @@ DtxFinishPrepared(const char *gid, bool committed)
     volatile bool verified = false;
 
     args[0] = CStringGetTextDatum(gid);
-    args[1] = Int64GetDatum((int64) PartDistLocalNodeId());
+    args[1] = Int64GetDatum((int64) native_local_node_id());
     args[2] = BoolGetDatum(committed);
     if (SPI_connect() != SPI_OK_CONNECT)
         elog(ERROR, "cannot verify native prepared branch completion");

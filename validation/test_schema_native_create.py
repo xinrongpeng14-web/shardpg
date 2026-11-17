@@ -186,12 +186,18 @@ try:
     result['initial_nodes'] = {n: query(n, 'SELECT nodename,nodeport,groupid,shouldhaveshards,isactive FROM pg_dist_node ORDER BY nodeid') for n in ports}
     result['runtime_hooks'] = {n: query(n, 'SELECT partdist.worker_create_capabilities()')[0][0] for n in ports}
     result['module_paths'] = {n: query(n, "SELECT DISTINCT probin FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='partdist' AND probin IS NOT NULL") for n in ports}
-    deadline = time.monotonic()+30
+    # Five real postmasters share this container's two CPUs. This is the
+    # startup recovery bound, not a change to quorum or election timeouts.
+    # Retain every observation and require actual native recovery on ALL
+    # nodes before allowing the public CREATE below.
+    recovery_started=time.monotonic()
+    deadline = recovery_started+90
     while True:
         readiness = {n: query(n, 'SELECT partdist.node_recovery_ready(),partdist.demux_is_ready()')[0] for n in ports}
         if all(r == (True, True) for r in readiness.values()): break
         assert time.monotonic() < deadline, readiness
         time.sleep(.3)
+    result['initial_native_recovery_seconds']=time.monotonic()-recovery_started
     query(1, "SELECT partdist.schema_create_grant('11111111-2222-4333-8444-555555555555'::uuid)", error='28000')
     query(1, 'BEGIN')
     query(1, 'CREATE TABLE blocked_in_transaction(id int PRIMARY KEY, SHARD KEY(id) SHARDS 4 REPLICAS 2)', error='25001')

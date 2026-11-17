@@ -9271,8 +9271,18 @@ data_admission_baseline(RaftGroupCtx *ctx, RaftInitialBaselineFile *baseline)
         !local_history_record_anchored(&replica) ||
         !data_initial_baseline_read(ctx->group_id, &identity, &replica, baseline))
         return false;
+    /* Observation from election/recovery may run under the group transition.
+     * A concurrent baseline legitimately owns the relation exclusively.
+     * Report a retryable observation before entering the strict bootstrap
+     * validator; its ERROR would otherwise terminate the Raft worker and
+     * interrupt heartbeats for every unrelated group on this node. */
+    if(!ConditionalLockRelationOid(baseline->local_oid,AccessShareLock))
+    {
+        errno=EAGAIN;
+        return false;
+    }
     relid = data_bootstrap_preflight(ctx->group_id, generation, false,
-                                     &index, &term, request, &relfilenode, InvalidOid);
+                                     &index, &term, request, &relfilenode, baseline->local_oid);
     return baseline->local_oid == relid && baseline->relfilenode == relfilenode &&
            baseline->allocation_index == (uint64) index &&
            baseline->allocation_term == (uint64) term &&

@@ -111,7 +111,7 @@ CREATE OR REPLACE FUNCTION partdist.native_prepared_verdict_verified(
 RETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
 DECLARE components text[]; tx bigint; coord bigint; native_xid bigint; transport bigint;
  registration record; v integer; cts bigint; group_id bigint; local_partition oid;
- proof jsonb; branch jsonb; shards bigint[];
+ proof jsonb; branch jsonb; shards bigint[]; original_transport bigint;
 BEGIN
  IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname=current_user AND rolsuper) THEN
   RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='native prepared recovery requires superuser';
@@ -130,10 +130,8 @@ BEGIN
   native_xid:=mod((proof->'native'->>'full_xid')::numeric,4294967296)::bigint;
   SELECT coalesce(array_agg(value::text::bigint ORDER BY ordinality),'{}'::bigint[]) INTO shards
    FROM jsonb_array_elements(branch->'shards') WITH ORDINALITY;
-  IF cardinality(shards)>0 AND p_origin>32767 THEN RETURN false; END IF;
   v:=(proof->'verified_final'->>'verdict')::integer;cts:=(proof->'verified_final'->>'commit_ts')::bigint;
  ELSE
-  IF p_origin>32767 THEN RETURN false; END IF;
   SELECT transaction::text::bigint INTO native_xid FROM pg_prepared_xacts
    WHERE gid=p_gid AND database=current_database();
   SELECT * INTO registration FROM partdist.dtx_participant WHERE gid=p_gid;
@@ -144,10 +142,12 @@ BEGIN
   IF v IS NULL OR v=0 THEN SELECT verdict,commit_ts INTO v,cts FROM partdist.dtx_inquire(coord,tx); END IF;
  END IF;
  IF native_xid IS NULL OR native_xid<3 OR partdist.dtx_pending_exists(tx) THEN RETURN false; END IF;
- transport:=CASE WHEN cardinality(shards)>0 THEN (p_origin<<48) | native_xid ELSE 0 END;
  IF v IS DISTINCT FROM (CASE WHEN p_committed THEN 1 ELSE 2 END)
     OR cts IS NULL OR (p_committed AND cts<=0) OR (NOT p_committed AND cts<>0) THEN RETURN false; END IF;
  FOREACH group_id IN ARRAY shards LOOP
+  transport:=partdist.native_branch_physical_transport(group_id,tx,coord,native_xid::numeric);
+  IF original_transport IS NOT NULL AND original_transport<>transport THEN RETURN false; END IF;
+  original_transport:=transport;
   SELECT local_oid INTO local_partition FROM partdist.shard_identity WHERE global_shard_id=group_id;
   IF local_partition IS NULL THEN RETURN false; END IF;
   IF NOT partdist.native_branch_verdict_verified(local_partition,tx,coord,transport,v,cts) THEN

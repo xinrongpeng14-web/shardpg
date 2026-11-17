@@ -501,7 +501,11 @@ try:
             if finish_kernel:
                 assert 'original native node or managed database identity' in result['queries'][-1]['error']
             sql(command,(legacy_gid,),reject='55000')
-            assert 'native prepared branch lacks a verified durable terminal verdict' in result['queries'][-1]['error']
+            # The legacy image has no committed native node/DB binding in
+            # this deliberately unbound component fixture. Completion must
+            # refuse that missing authority before using a physical writer
+            # tag as a native node. The PREPARE remains present below.
+            assert 'VACU native participant has no matching committed node/database binding' in result['queries'][-1]['error']
         assert sql('SELECT count(*) FROM pg_prepared_xacts WHERE gid=%s',(gid,))==[(1,)]
         assert sql('SELECT count(*) FROM pg_prepared_xacts WHERE gid=%s',(legacy_gid,))==[(1,)]
         # No registration row exists for these real native PREPAREs. Delivery

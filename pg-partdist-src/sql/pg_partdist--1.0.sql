@@ -11249,7 +11249,7 @@ CREATE OR REPLACE FUNCTION partdist.native_prepared_verdict_verified(
 RETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
 DECLARE components text[]; tx bigint; coord bigint; native_xid bigint; transport bigint;
  registration record; v integer; cts bigint; group_id bigint; local_partition oid;
- proof jsonb; branch jsonb; shards bigint[];
+ proof jsonb; branch jsonb; shards bigint[]; original_transport bigint;
 BEGIN
  IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname=current_user AND rolsuper) THEN
   RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='native prepared recovery requires superuser';
@@ -11268,10 +11268,8 @@ BEGIN
   native_xid:=mod((proof->'native'->>'full_xid')::numeric,4294967296)::bigint;
   SELECT coalesce(array_agg(value::text::bigint ORDER BY ordinality),'{}'::bigint[]) INTO shards
    FROM jsonb_array_elements(branch->'shards') WITH ORDINALITY;
-  IF cardinality(shards)>0 AND p_origin>32767 THEN RETURN false; END IF;
   v:=(proof->'verified_final'->>'verdict')::integer;cts:=(proof->'verified_final'->>'commit_ts')::bigint;
  ELSE
-  IF p_origin>32767 THEN RETURN false; END IF;
   SELECT transaction::text::bigint INTO native_xid FROM pg_prepared_xacts
    WHERE gid=p_gid AND database=current_database();
   SELECT * INTO registration FROM partdist.dtx_participant WHERE gid=p_gid;
@@ -11282,10 +11280,12 @@ BEGIN
   IF v IS NULL OR v=0 THEN SELECT verdict,commit_ts INTO v,cts FROM partdist.dtx_inquire(coord,tx); END IF;
  END IF;
  IF native_xid IS NULL OR native_xid<3 OR partdist.dtx_pending_exists(tx) THEN RETURN false; END IF;
- transport:=CASE WHEN cardinality(shards)>0 THEN (p_origin<<48) | native_xid ELSE 0 END;
  IF v IS DISTINCT FROM (CASE WHEN p_committed THEN 1 ELSE 2 END)
     OR cts IS NULL OR (p_committed AND cts<=0) OR (NOT p_committed AND cts<>0) THEN RETURN false; END IF;
  FOREACH group_id IN ARRAY shards LOOP
+  transport:=partdist.native_branch_physical_transport(group_id,tx,coord,native_xid::numeric);
+  IF original_transport IS NOT NULL AND original_transport<>transport THEN RETURN false; END IF;
+  original_transport:=transport;
   SELECT local_oid INTO local_partition FROM partdist.shard_identity WHERE global_shard_id=group_id;
   IF local_partition IS NULL THEN RETURN false; END IF;
   IF NOT partdist.native_branch_verdict_verified(local_partition,tx,coord,transport,v,cts) THEN
@@ -11906,6 +11906,40 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='committed voters do not match the original onboarding requests',
      DETAIL=jsonb_build_object('shard',s.shard_id,'membership',status)::text,
      HINT='Preserve all copies and reconcile their original membership request history.';
+   END IF;
+   IF n=op.requested_replicas+1 THEN
+    -- FINAL is durable history, not a perpetual physical-readiness lease.
+    -- A later ordinary election/restart may leave the original voter needing
+    -- replay. Resume its exact recovery UUID even when all follower journal
+    -- rows already say final_committed; do not strand table activation.
+    IF EXISTS(SELECT FROM partdist.shardpg_onboarding_original_recovery r
+      WHERE r.operation_id=op.operation_id AND r.shard_id=s.shard_id AND r.stage<>'restored') THEN
+     answer:=partdist.shardpg_onboarding_recover_original(op.operation_id,s.shard_id);
+     step:='original_replica_recovery';detail:=jsonb_build_object('operation_id',op.operation_id,
+      'shard_id',s.shard_id,'result',answer,'retry_same_operation',true,'source_cleanup_allowed',false);
+     RETURN NEXT;RETURN;
+    END IF;
+    target_status:=NULL;error_message:=NULL;
+    BEGIN
+     target_status:=partdist.node_exec(leader,format(
+       'SELECT partdist.pg_raft_group_verify_replicas(%s)::text',s.shard_id))::jsonb;
+    EXCEPTION WHEN OTHERS THEN
+     GET STACKED DIAGNOSTICS error_code=RETURNED_SQLSTATE,error_message=MESSAGE_TEXT,
+      error_detail=PG_EXCEPTION_DETAIL,error_hint=PG_EXCEPTION_HINT;
+    END;
+    IF target_status->>'state' IS DISTINCT FROM 'voting_replicas_verified'
+       OR target_status->'committed_voters' IS DISTINCT FROM status->'committed_voters' THEN
+     answer:=NULL;
+     IF error_message LIKE '%original replica requires a verified replay baseline after demotion%'
+        OR error_message LIKE '%leader physical recovery proof is incomplete%' THEN
+      answer:=partdist.shardpg_onboarding_recover_original(op.operation_id,s.shard_id);
+     END IF;
+     step:='replica_recovery_pending';detail:=jsonb_build_object('operation_id',op.operation_id,
+      'shard_id',s.shard_id,'proof',target_status,'original_recovery',answer,
+      'sqlstate',error_code,'message',error_message,'detail',error_detail,'hint',error_hint,
+      'retry_same_operation',true,'source_cleanup_allowed',false);
+     RETURN NEXT;RETURN;
+    END IF;
    END IF;
    IF n<op.requested_replicas+1 THEN
     SELECT m.node_id INTO target FROM partdist.node_map m
@@ -12571,6 +12605,55 @@ RETURNS boolean LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE
 AS '$libdir/pg_partdist','pg_partdist_native_clog_prepare_sync';
 REVOKE ALL ON FUNCTION partdist.native_clog_prepare_sync(oid,bigint,bigint,bigint) FROM PUBLIC;
 
+-- Locate the ORIGINAL physical writer by its retained logical PREPARE and
+-- native XID, never by the current Raft node number or Citus configuration.
+-- This is only a locator: callers still verify the complete writer prefix,
+-- physical PREPARE, native image/manifest and persistent shard outcome.
+CREATE OR REPLACE FUNCTION partdist.native_branch_physical_transport(
+ p_group bigint,p_xid bigint,p_coord bigint,p_native_xid numeric)
+RETURNS bigint LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $transport$
+DECLARE local_oid oid; bound bigint; r record; d record; writer bigint; found_writer bigint;
+ native_low bigint;
+BEGIN
+ IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname=current_user AND rolsuper) THEN
+  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='physical prepared writer lookup requires the internal administrator';
+ END IF;
+ IF p_group IS NULL OR p_group<=0 OR p_xid IS NULL OR p_xid<=0 OR p_coord IS NULL OR p_coord<=0
+    OR p_native_xid IS NULL OR p_native_xid<3 OR p_native_xid<>trunc(p_native_xid) THEN
+  RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='physical prepared writer lookup requires the complete original transaction identity';
+ END IF;
+ native_low:=mod(p_native_xid,4294967296)::bigint;
+ IF native_low<3 THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='physical prepared writer has no normal native transaction id'; END IF;
+ SELECT si.local_oid INTO local_oid FROM partdist.shard_identity si WHERE si.global_shard_id=p_group;
+ bound:=partdist.pg_raft_group_committed_plsn(p_group);
+ IF local_oid IS NULL OR coalesce(bound,0)<=0 THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='physical prepared writer has no recovered local committed prefix';
+ END IF;
+ FOR r IN SELECT * FROM partdist.pg_raft_group_committed_prepare_candidates(p_group,0,bound) ORDER BY plsn LOOP
+  IF r.flags<>8 OR r.info<>1 THEN CONTINUE; END IF;
+  writer:=(r.descriptor->>'gxid')::bigint;
+  IF writer IS NULL OR writer<=0 OR (writer & 281474976710655)<>native_low THEN CONTINUE; END IF;
+  SELECT * INTO d FROM partdist.partwal_read_dtx_record_required(local_oid,r.plsn,r.info,r.flags,decode(r.record_hex,'hex'));
+  IF d.kind IS DISTINCT FROM 1 OR d.dtxid IS DISTINCT FROM p_xid OR d.coord_gsid IS DISTINCT FROM p_coord THEN CONTINUE; END IF;
+  IF partdist.pg_raft_verify_committed_parwal(local_oid,r.plsn,
+       (r.descriptor->>'orig_lsn')::pg_lsn,(r.descriptor->>'rmid')::integer,
+       r.info,r.flags,writer,decode(r.record_hex,'hex')) IS DISTINCT FROM r.plsn THEN
+   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='original physical prepared writer differs from its exact committed record';
+  END IF;
+  IF found_writer IS NOT NULL AND found_writer<>writer THEN
+   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='original native preparation has conflicting physical writer namespaces';
+  END IF;
+  found_writer:=writer;
+ END LOOP;
+ IF found_writer IS NULL THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='original native preparation has no matching committed physical writer',
+   DETAIL=format('group=%s transaction=%s coordinator=%s native_xid=%s',p_group,p_xid,p_coord,p_native_xid),
+   HINT='Retain the original native prepared transaction and restore its exact RDL/ParWAL preparation prefix; do not derive a replacement writer from the current node number.';
+ END IF;
+ RETURN found_writer;
+END $transport$;
+REVOKE ALL ON FUNCTION partdist.native_branch_physical_transport(bigint,bigint,bigint,numeric) FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION partdist.native_driver_shard_prepared(
  p_group bigint,p_xid bigint,p_coord bigint,p_transport bigint)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $vote$
@@ -12660,7 +12743,7 @@ CREATE OR REPLACE FUNCTION partdist.native_prepared_branch_vote_source(p_gid tex
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $vote$
 DECLARE observed jsonb; manifest jsonb; node jsonb; binding jsonb; native jsonb;
  branch jsonb; group_id bigint; receipt jsonb; receipts jsonb:='[]';
- transport bigint; original_xid numeric; protocol jsonb;
+ transport bigint; original_xid numeric; protocol jsonb; original_transport bigint;
 BEGIN
  IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname=current_user AND rolsuper) THEN
   RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='participant prepared source requires the internal administrator';
@@ -12697,11 +12780,13 @@ BEGIN
  END IF;
  original_xid:=(native->>'full_xid')::numeric;
  IF jsonb_array_length(branch->'shards')>0 THEN
-  IF (node->>'node_id')::bigint NOT BETWEEN 1 AND 32767 THEN
-   RAISE EXCEPTION USING ERRCODE='0A000',MESSAGE='participant data preparation uses a legacy physical-writer node range of 1..32767';
-  END IF;
-  transport:=((node->>'node_id')::bigint<<48) | mod(original_xid,4294967296)::bigint;
   FOR group_id IN SELECT value::text::bigint FROM jsonb_array_elements(branch->'shards') LOOP
+   transport:=partdist.native_branch_physical_transport(group_id,(manifest->>'gxid')::bigint,
+     (manifest->>'coordinator_group')::bigint,original_xid);
+   IF original_transport IS NOT NULL AND original_transport<>transport THEN
+    RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='one original native branch has inconsistent physical writer namespaces across its shards';
+   END IF;
+   original_transport:=transport;
    receipt:=partdist.native_driver_shard_prepared(group_id,(manifest->>'gxid')::bigint,
      (manifest->>'coordinator_group')::bigint,transport);
    receipts:=receipts||jsonb_build_array(receipt);
@@ -12710,7 +12795,8 @@ BEGIN
  IF partdist.native_prepared_scope_held(p_gid,native->>'full_xid') IS DISTINCT FROM true THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='prepared participant source lost its original native scope';
  END IF;
- RETURN observed||jsonb_build_object('finish_policy_version',1,'shard_receipts',receipts,'source_identity',node,'source_binding',binding);
+ RETURN observed||jsonb_build_object('finish_policy_version',1,'shard_receipts',receipts,
+  'physical_transport',original_transport,'source_identity',node,'source_binding',binding);
 END $vote$;
 REVOKE ALL ON FUNCTION partdist.native_prepared_branch_vote_source(text,bytea) FROM PUBLIC;
 
