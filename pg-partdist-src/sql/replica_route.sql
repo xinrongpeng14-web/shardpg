@@ -19,7 +19,9 @@ BEGIN
  SELECT local_oid INTO lo FROM partdist.shard_identity WHERE global_shard_id=p_group;
  bound:=partdist.pg_raft_group_committed_plsn(p_group);
  IF lo IS NULL OR bound IS NULL OR partdist.pg_raft_group_local_primary_ready(p_group,lo,bound) IS DISTINCT FROM true THEN
-  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='data leader baseline, physical history or current leader epoch is not recoverable';
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='data leader physical recovery proof is pending',
+   DETAIL='The baseline, complete physical history and unchanged current leader epoch must all be verified. A failed observation does not establish data corruption.',
+   HINT='Keep the original replicas and operation; wait for recovery or lock contention to finish, inspect the recovery logs if it persists, then retry the same request.';
  END IF;
  b:=partdist.pg_raft_membership_status(p_group);ident:=partdist.pg_raft_node_identity_status();
  IF b IS NULL OR b->>'role'<>'leader' OR b->>'phase'<>'stable' OR b->>'local_voter'<>'true'

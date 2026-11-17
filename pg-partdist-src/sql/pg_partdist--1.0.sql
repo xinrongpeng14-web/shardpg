@@ -7820,7 +7820,9 @@ BEGIN
  SELECT local_oid INTO lo FROM partdist.shard_identity WHERE global_shard_id=p_group;
  bound:=partdist.pg_raft_group_committed_plsn(p_group);
  IF lo IS NULL OR bound IS NULL OR partdist.pg_raft_group_local_primary_ready(p_group,lo,bound) IS DISTINCT FROM true THEN
-  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='data leader baseline, physical history or current leader epoch is not recoverable';
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='data leader physical recovery proof is pending',
+   DETAIL='The baseline, complete physical history and unchanged current leader epoch must all be verified. A failed observation does not establish data corruption.',
+   HINT='Keep the original replicas and operation; wait for recovery or lock contention to finish, inspect the recovery logs if it persists, then retry the same request.';
  END IF;
  b:=partdist.pg_raft_membership_status(p_group);ident:=partdist.pg_raft_node_identity_status();
  IF b IS NULL OR b->>'role'<>'leader' OR b->>'phase'<>'stable' OR b->>'local_voter'<>'true'
@@ -8564,6 +8566,7 @@ RETURNS TABLE(step text,detail jsonb) LANGUAGE plpgsql VOLATILE SET search_path=
 DECLARE op partdist.shardpg_onboarding_operation%ROWTYPE; manifest jsonb; observed jsonb; status jsonb;
  coordinator record; participant record; item jsonb; endpoint record; voter integer; leader integer;
  idx bigint; raw text; relation_id oid; complete boolean; attempt integer;
+ error_code text; error_message text; error_detail text; error_hint text;
 BEGIN
  PERFORM partdist.dtx_assert_standalone_add();
  IF NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN
@@ -8578,8 +8581,26 @@ BEGIN
  -- term. Reconcile through the normal independent management endpoint before
  -- readiness; never patch partition_map or Citus placements in this caller.
  FOR item IN SELECT value FROM jsonb_array_elements(manifest->'shards') LOOP
-  PERFORM partdist.addr_exec(coordinator.hostname,coordinator.port,
-   format('SELECT detail FROM shardpg.sync_replica_route(%s)',item->>0));
+  BEGIN
+   PERFORM partdist.addr_exec(coordinator.hostname,coordinator.port,
+    format('SELECT detail FROM shardpg.sync_replica_route(%s)',item->>0));
+  EXCEPTION WHEN OTHERS THEN
+   GET STACKED DIAGNOSTICS error_code=RETURNED_SQLSTATE,error_message=MESSAGE_TEXT,
+    error_detail=PG_EXCEPTION_DETAIL,error_hint=PG_EXCEPTION_HINT;
+   -- Route publication uses independent committed requests. A readiness
+   -- race after membership verification is pending work, not permission to
+   -- replace the operation or rerun DDL. Preserve hard errors as errors.
+   IF error_code NOT IN ('55000','55P03','P0001') OR NOT (
+      error_message LIKE '%physical recovery proof is pending%'
+      OR error_message LIKE '%transition is busy%'
+      OR error_message LIKE '%changed while verifying replica route%'
+      OR error_message LIKE '%metadata projections are pending or superseded%'
+      OR error_message LIKE '%changed during replica-route publication%') THEN RAISE; END IF;
+   step:='activation_pending';detail:=jsonb_build_object('operation_id',op.operation_id,
+    'stage','replica_route','shard_id',(item->>0)::bigint,'outcome','pending',
+    'sqlstate',error_code,'message',error_message,'detail',error_detail,'hint',error_hint,
+    'retry_same_operation',true,'source_cleanup_allowed',false);RETURN NEXT;RETURN;
+  END;
  END LOOP;
  leader:=(partdist.pg_raft_membership_status(0)->>'leader_node')::integer;
  raw:=partdist.node_exec(leader,format('SELECT partdist.pg_raft_table_activation_propose(%L)::text',manifest::text));

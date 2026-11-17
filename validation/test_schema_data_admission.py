@@ -28,6 +28,8 @@ p.add_argument('--verify-mvcc-receipt', action='store_true')
 p.add_argument('--through-learner-storage', action='store_true')
 p.add_argument('--debug-stacks', action='store_true')
 p.add_argument('--business', action='store_true')
+p.add_argument('--await-recovered-nodes', action='store_true')
+p.add_argument('--upgrade-driver-format', action='store_true')
 p.add_argument('--continue-business-from')
 p.add_argument('--election-timeout-ms',type=int)
 p.add_argument('--poll-seconds',type=float,default=1.0)
@@ -35,6 +37,7 @@ p.add_argument('--management-timeout-ms',type=int,default=300000)
 a = p.parse_args()
 assert not a.through_learner_storage or (a.followers and not a.verify_mvcc_receipt)
 assert not a.business or (a.followers and not a.verify_mvcc_receipt and not a.through_learner_storage)
+assert not a.upgrade_driver_format or a.business
 assert not a.continue_business_from or (a.business and re.fullmatch(r'schema-admit-r[0-9]+',a.continue_business_from))
 assert a.election_timeout_ms is None or 5000<=a.election_timeout_ms<=60000
 assert .3<=a.poll_seconds<=5
@@ -72,6 +75,8 @@ result['debug_stack_permission_preload'] = a.debug_stacks
 result['election_timeout_override_ms']=a.election_timeout_ms
 result['management_poll_seconds']=a.poll_seconds
 result['management_statement_timeout_ms']=a.management_timeout_ms
+result['await_recovered_nodes']=a.await_recovered_nodes
+result['controlled_native_format_upgrade_requested']=a.upgrade_driver_format
 started = set()
 connections = {}
 (root/'test-script.py').write_bytes(Path(__file__).read_bytes())
@@ -175,10 +180,23 @@ try:
         time.sleep(a.poll_seconds)
     for n in ports:
         query(n, 'BEGIN'); query(n, 'SET LOCAL citus.enable_ddl_propagation=off')
-        for module in ['replica_schema.sql','onboarding_prepare.sql','table_activation.sql',
+        for module in ['replica_schema.sql','onboarding_prepare.sql','replica_route.sql','table_activation.sql',
                        'dtx_driver_vote.sql','native_prepared_verdict.sql']:
             query(n, Path('/source/pg-partdist-src/sql',module).read_text())
         query(n, 'COMMIT')
+    if a.await_recovered_nodes:
+        # Startup readiness is a prerequisite for this test's business and
+        # management traffic. Do not race full readiness scans against the
+        # demux's exclusive recovery scope on each poll. This waits for the
+        # actual production recovery workers; it installs no proof or cursor.
+        deadline=time.monotonic()+300
+        while True:
+            recovery={n:query(n,'SELECT partdist.node_recovery_ready(),partdist.demux_is_ready()')
+                      for n in ports}
+            result.setdefault('startup_recovery_observations',[]).append(recovery);save()
+            if all(value==[(True,True)] for value in recovery.values()):break
+            assert time.monotonic()<deadline,('Native startup recovery did not finish',recovery)
+            time.sleep(2)
     operation = query(1, "SELECT operation_id::text FROM partdist.shardpg_onboarding_operation WHERE table_oid='customer'::regclass")[0][0]
     result['original_operation'] = operation
     if a.continue_business_from:
@@ -409,6 +427,36 @@ try:
             result['recovered_follower_replay_roles'][n]=roles;save()
             assert all(armed is True for gid,role,oid,armed in roles if role=='follower'),roles
         result['driver_protocol_before_business']=query(1,'SELECT partdist.dtx_driver_protocol_status()')[0][0]
+        if a.upgrade_driver_format:
+            # Real controlled upgrade of this legacy fixture's durable reader
+            # format, never a capability-return override. The subreaper
+            # verified zero postmasters before startup and the exact private
+            # binary hashes above; no external application can connect to
+            # these loopback-only private ports. Invoke the production upgrade
+            # API separately on every actual voter using its original current
+            # configuration and exact postmaster identity. It validates the
+            # full RDL + physical prefix before syncing its minimum format.
+            # It explicitly grants NO driver authorization or positive vote.
+            assert query(1,'SELECT count(*) FROM customer')==[(0,)]
+            result['native_format_upgrade']={'artifacts':build['artifacts'],
+                'all_old_postmasters_stopped_before_start':True,'nodes':{}}
+            for n in ports:
+                status=query(n,'SELECT partdist.dtx_driver_protocol_status()')[0][0]
+                assert all(status.get(key) is True for key in (
+                    'native_driver_hooks_installed','native_prepared_image_ready',
+                    'native_prepared_scope_ready','native_prepared_finish_ready')),status
+                members=query(n,'SELECT partdist.pg_raft_membership_status(group_id) '
+                              'FROM partdist.pg_raft_group_status() WHERE group_id>0 ORDER BY group_id')
+                receipts=[]
+                result['native_format_upgrade']['nodes'][n]=receipts
+                for (m,) in members:
+                    assert m['local_voter'] and m['phase']=='stable' and not m['learners'],m
+                    receipt=query(n,'SELECT partdist.pg_raft_group_dtx_driver_capability('
+                        '%s,%s,%s,%s,pg_postmaster_start_time())',
+                        (m['group_id'],m['generation'],m['config_index'],m['config_term']))[0][0]
+                    receipts.append(receipt);save()
+                    assert receipt['node_id']==n and receipt['group_id']==m['group_id']
+                    assert receipt['capabilities'] & 8 and receipt['driver_authorized'] is False
         # Real user DML, no control capability, test hook or metadata commit
         # scope. An error/lost reply is retained and NEVER retries the write.
         if not a.continue_business_from:
