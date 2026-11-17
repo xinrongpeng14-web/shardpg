@@ -869,8 +869,26 @@ BEGIN
  END IF;
  IF f.stage IN ('planned','mvcc_registered','invited','storage_prepared','baseline_committed','baseline_restored')
     AND leader<>f.source_node THEN
-  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='original baseline source is no longer leader',
-   HINT='Preserve the invitation and staged copy; restore the original source leadership before admission.';
+  -- The table is still fenced and both exact node identities were checked
+  -- above. Restore its fixed baseline source through normal log catchup and
+  -- the committed-voter election protocol. Never rewrite the source identity
+  -- or invitation after an uncertain remote result. A transfer response alone
+  -- authorizes no baseline work: the next call rediscovers the actual leader,
+  -- and every following storage/membership endpoint retains its own checks.
+  BEGIN
+   raw:=partdist.node_exec(leader,format(
+    'SELECT partdist.pg_raft_group_transfer_leader(%s,%s,10000)',f.shard_id,f.source_node));
+  EXCEPTION WHEN OTHERS THEN
+   GET STACKED DIAGNOSTICS error_code=RETURNED_SQLSTATE,error_message=MESSAGE_TEXT,
+    error_detail=PG_EXCEPTION_DETAIL,error_hint=PG_EXCEPTION_HINT;
+   raw:=NULL;
+  END;
+  step:='baseline_source_leadership_pending';detail:=jsonb_build_object('operation_id',op.operation_id,
+   'shard_id',f.shard_id,'stage',f.stage,'source_node',f.source_node,'target_node',f.target_node,
+   'observed_leader',leader,'invitation',f.invitation,'transfer_result',raw,
+   'sqlstate',error_code,'message',error_message,'detail',error_detail,'hint',error_hint,
+   'retry_same_operation',true,'source_cleanup_allowed',false);
+  RETURN NEXT;RETURN;
  END IF;
  IF f.stage IN ('admitted','verified','joint_committed') THEN
   answer:=partdist.node_exec(f.target_node,format(
