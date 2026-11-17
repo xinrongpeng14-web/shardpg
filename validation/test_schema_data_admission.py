@@ -256,7 +256,8 @@ try:
     # durable stage; the former 90-second fixture canceled it prematurely.
     # Neither a larger budget nor partial descriptors count as acceptance.
     query(1, 'SET statement_timeout=%s', (a.management_timeout_ms,))
-    admission_deadline = time.monotonic()+180
+    phase_budget=max(180,a.management_timeout_ms/1000)
+    admission_deadline = time.monotonic()+phase_budget
     confirmed_progress = set()
     for attempt in range(0 if (a.verify_mvcc_receipt or a.continue_business_from) else (512 if a.followers else 20)):
         assert time.monotonic() < admission_deadline, 'Original onboarding did not progress within the bounded admission window'
@@ -294,7 +295,7 @@ try:
                     key=(phase,detail.get('shard_id'),recovery.get('request'))
                     if key not in confirmed_progress:
                         confirmed_progress.add(key)
-                        admission_deadline=time.monotonic()+180
+                        admission_deadline=time.monotonic()+phase_budget
             if state in ('mvcc_registered', 'invited', 'storage_prepared',
                          'baseline_committed', 'baseline_restored', 'admitted',
                          'verified', 'joint_committed', 'final_committed',
@@ -302,7 +303,7 @@ try:
                 key = (state, detail.get('shard_id'), detail.get('target_node'), detail.get('invitation'))
                 if key not in confirmed_progress:
                     confirmed_progress.add(key)
-                    admission_deadline = time.monotonic()+180
+                    admission_deadline = time.monotonic()+phase_budget
         observed = query(1, "SELECT partdist.shardpg_onboarding_status('customer'::regclass)")[0][0]
         result['onboarding'] = observed; save()
         if all(s['stage'] == 'placement_admitted' and s['outcome'] == 'confirmed' for s in observed['shards']):

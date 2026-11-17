@@ -35145,6 +35145,9 @@ typedef struct NativeCleanRecovery
     uint64 sequence;
 } NativeCleanRecovery;
 static NativeCleanRecovery clean_recovery = {.fd = -1};
+/* Diagnostic only. These observations never supply recovery authority. */
+static const char *native_clean_stage = "idle";
+static uint64 native_clean_stage_group;
 
 static bool
 native_clean_authorized(const ShardManagedDatabaseProofV1 *binding)
@@ -35272,10 +35275,13 @@ native_clean_group(RaftGroupCtx *ctx, const RliRecord *record, ShardFileSet *fil
     Datum arg, value;
     Oid type = OIDOID;
 
+    native_clean_stage_group = record->group_id;
+    native_clean_stage = "group_runtime";
     if (!io || io->version != 1 || io->bytes != sizeof(*io) || !recovered ||
         !io->build || !io->registration || !io->checkpoint ||
         !restore_persistent_log_if_needed(ctx) || !raft_admission_healthy(ctx))
         return false;
+    native_clean_stage = "group_baseline";
     if (original)
     {
         if (!data_admission_baseline(ctx, &initial)) return false;
@@ -35286,8 +35292,10 @@ native_clean_group(RaftGroupCtx *ctx, const RliRecord *record, ShardFileSet *fil
         if (!data_learner_admission_baseline(ctx, &learner)) return false;
         relation = learner.origin.local_oid;
     }
+    native_clean_stage = "group_relation_fence";
     if (!ConditionalLockRelationOid(relation, AccessExclusiveLock)) return false;
     data_storage_fence_acquire(relation);
+    native_clean_stage = "original_mvcc_and_replay";
     if (original)
     {
         pg_uuid_t allocation;
@@ -35303,6 +35311,7 @@ native_clean_group(RaftGroupCtx *ctx, const RliRecord *record, ShardFileSet *fil
             !data_initial_replay_catalog(ctx, relation, 0, false))
             return false;
     }
+    native_clean_stage = "committed_physical_prefix";
     SpinLockAcquire(&ctx->log->mutex);
     last = ctx->log->last_log_index; commit = ctx->log->commit_index; applied = ctx->log->last_applied;
     valid = group_membership_machine_locked(ctx, &membership);
@@ -35319,6 +35328,7 @@ native_clean_group(RaftGroupCtx *ctx, const RliRecord *record, ShardFileSet *fil
      * Every later physical record must be from this node's verified native
      * epoch; clean PG recovery already owns those pages. Foreign records
      * beyond the actual replay frontier require replay before this can pass. */
+    native_clean_stage = "replay_checkpoint";
     arg = ObjectIdGetDatum(relation);
     if (!raft_persist_spi_begin(&owned)) return false;
     if (SPI_execute_with_args("SELECT (partdist.replay_recovery_catalog($1)->'baseline'->>'checkpoint_durable')::bigint",
@@ -35328,6 +35338,7 @@ native_clean_group(RaftGroupCtx *ctx, const RliRecord *record, ShardFileSet *fil
     if (!isnull) replayed = DatumGetInt64(value);
     raft_persist_spi_end(owned);
     if (replayed < 0 || replayed > physical || !raft_journal_open(ctx, &journal)) return false;
+    native_clean_stage = "authored_suffix_after_replay";
     PG_TRY();
     {
         scan.checkpoint = replayed;
@@ -35338,6 +35349,7 @@ native_clean_group(RaftGroupCtx *ctx, const RliRecord *record, ShardFileSet *fil
     }
     PG_FINALLY(); { raft_journal_close(&journal); } PG_END_TRY();
     if (!valid) return false;
+    native_clean_stage = "fileset_registration";
     io->registration(fileset);
     native_writer_release_preparation(relation);
     return true;
@@ -35351,12 +35363,15 @@ native_clean_validate(const ShardManagedDatabaseProofV1 *binding)
     size_t i;
     bool owned, isnull, pending = true;
     Datum value;
+    native_clean_stage = "node_identity_and_scope";
+    native_clean_stage_group = 0;
     if (!native_clean_held(binding) || !native_clean_identity(binding) || !io ||
         io->version != 1 || io->bytes != sizeof(*io) || !io->startup_clean || !io->inventory ||
         !io->startup_clean(binding->system_identifier)) return false;
     /* This path certifies normal completed work after clean PG shutdown.
      * Prepared/native recovery must finish independently before it can open
      * business admission; absence of an SQL decision is never an ABORT. */
+    native_clean_stage = "prepared_transactions";
     if (!raft_persist_spi_begin(&owned)) return false;
     if (SPI_execute("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_prepared_xacts)", true, 1) == SPI_OK_SELECT && SPI_processed == 1)
     {
@@ -35368,6 +35383,8 @@ native_clean_validate(const ShardManagedDatabaseProofV1 *binding)
     for (i = 0; i < clean_recovery.count; i++)
         if (!native_clean_group(&clean_recovery.groups[i], &clean_recovery.records[i],
                                  &clean_recovery.filesets[i])) return false;
+    native_clean_stage = "complete_fileset_inventory";
+    native_clean_stage_group = 0;
     return native_clean_identity(binding) && io->inventory(binding, clean_recovery.filesets, clean_recovery.count);
 }
 
@@ -35382,9 +35399,15 @@ native_clean_begin(const ShardManagedDatabaseProofV1 *binding)
     struct flock pin = {0};
     char path[MAXPGPATH];
     volatile bool valid = false;
+    native_clean_stage = "startup_clean_and_provider";
+    native_clean_stage_group = 0;
     if (!binding || clean_recovery.active || !IsTransactionState() || MyBackendType != B_BG_WORKER ||
         !io || io->version != 1 || io->bytes != sizeof(*io) || !io->startup_clean ||
-        !exclusive || !*exclusive || !io->startup_clean(binding->system_identifier)) return 0;
+        !exclusive || !*exclusive || !io->startup_clean(binding->system_identifier))
+    {
+        elog(LOG, "pg_raft: native clean recovery pending at %s", native_clean_stage);
+        return 0;
+    }
     clean_recovery.binding = *binding;
     clean_recovery.identity.system_identifier = binding->system_identifier;
     clean_recovery.identity.node_id = binding->node_id;
@@ -35393,6 +35416,7 @@ native_clean_begin(const ShardManagedDatabaseProofV1 *binding)
     {
         do
         {
+            native_clean_stage = "replica_history_inventory";
             if (rli_list(DataDir, &clean_recovery.identity, &clean_recovery.records, &clean_recovery.count) < 0 ||
                 !clean_recovery.count || clean_recovery.count > RAFT_MAX_GROUPS) break;
             clean_recovery.groups = MemoryContextAllocZero(TopMemoryContext,
@@ -35408,6 +35432,8 @@ native_clean_begin(const ShardManagedDatabaseProofV1 *binding)
                 const RliRecord *r = &clean_recovery.records[i];
                 struct stat st;
                 RaftGroupCtx observed;
+                native_clean_stage = "replica_history_state";
+                native_clean_stage_group = r->group_id;
                 if (!r->group_id || r->group_id > PG_INT64_MAX || r->state != RLI_STATE_ACTIVE) break;
                 /* Negative scheduling checks only. An unfinished local
                  * inventory or original-replica rebuild cannot pass the
@@ -35415,6 +35441,7 @@ native_clean_begin(const ShardManagedDatabaseProofV1 *binding)
                  * voter for a fresh barrier while that prerequisite is
                  * already known false. Ordinary log/replay recovery remains
                  * independent; no readiness is granted by this shortcut. */
+                native_clean_stage = "replica_ingress_scheduling";
                 if(!raft_group_ctx(r->group_id,&observed) || !raft_log_is_restored(&observed) ||
                    !data_group_inventory_quiesced(&observed)) break;
                 {
@@ -35429,11 +35456,13 @@ native_clean_begin(const ShardManagedDatabaseProofV1 *binding)
                      * rather than competing for every control peer's quorum
                      * on each demux restart. This is only negative scheduling;
                      * revalidate all durable inputs after taking the scope. */
+                    native_clean_stage = "replica_commit_apply_scheduling";
                     if (!settled) break;
                 }
                 if (!r->authorization_group_id)
                 {
                     RaftInitialBaselineFile baseline;
+                    native_clean_stage = "original_replay_scheduling";
                     snprintf(path, sizeof(path), "%s/pg_shard_mvcc_admission/" UINT64_FORMAT, DataDir, r->group_id);
                     if (lstat(path, &st)) break;
                     if(!data_admission_baseline(&observed,&baseline) ||
@@ -35441,8 +35470,12 @@ native_clean_begin(const ShardManagedDatabaseProofV1 *binding)
                 }
                 clean_recovery.sequence = Max(clean_recovery.sequence, r->sequence);
             }
-            if (i != clean_recovery.count || !raft_control_ctx(&clean_recovery.control) ||
+            if (i != clean_recovery.count) break;
+            native_clean_stage = "fresh_control_barrier";
+            native_clean_stage_group = 0;
+            if (!raft_control_ctx(&clean_recovery.control) ||
                 !native_target_fresh_control_barrier(&clean_recovery.control, &term, &barrier)) break;
+            native_clean_stage = "replica_history_pin";
             restore_groups_if_needed();
             snprintf(path, sizeof(path), "%s/pg_raft_local_incarnation.lock", DataDir);
             clean_recovery.fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
@@ -35450,14 +35483,22 @@ native_clean_begin(const ShardManagedDatabaseProofV1 *binding)
             if (clean_recovery.fd < 0 || fstat(clean_recovery.fd, &clean_recovery.inode) ||
                 !S_ISREG(clean_recovery.inode.st_mode) || fcntl(clean_recovery.fd, F_OFD_SETLK, &pin)) break;
             clean_recovery.active = true;
+            native_clean_stage = "pinned_node_identity";
             if (!native_clean_identity(binding)) break;
+            native_clean_stage = "exclusive_node_scope";
             clean_recovery.node_held = ((bool (*)(const ShardManagedDatabaseProofV1 *))*exclusive)(binding);
             if (!clean_recovery.node_held) break;
+            native_clean_stage = "data_group_transitions";
             if(native_clean_lock_groups()) valid = native_clean_validate(binding);
         } while (0);
     }
     PG_CATCH(); { native_clean_end(); PG_RE_THROW(); } PG_END_TRY();
-    if (!valid) native_clean_end();
+    if (!valid)
+    {
+        elog(LOG, "pg_raft: native clean recovery pending at %s group %llu",
+             native_clean_stage, (unsigned long long)native_clean_stage_group);
+        native_clean_end();
+    }
     return valid ? 1 : 0;
 }
 
@@ -35466,16 +35507,26 @@ native_clean_finish(const ShardManagedDatabaseProofV1 *binding, XLogRecPtr progr
 {
     TimeLineID tli;
     int64 term, barrier;
+    bool valid;
+    native_clean_stage = "final_pg_flush_and_scope";
+    native_clean_stage_group = 0;
     if(!native_clean_held(binding) || progress==InvalidXLogRecPtr || GetFlushRecPtr(&tli)<progress)
+    {
+        elog(LOG, "pg_raft: native clean recovery pending at %s", native_clean_stage);
         return false;
+    }
     native_clean_unlock_groups();
-    if(!native_target_fresh_control_barrier(&clean_recovery.control,&term,&barrier) ||
-       !native_clean_lock_groups())
-        return false;
+    native_clean_stage = "final_control_barrier_and_transitions";
+    valid = native_target_fresh_control_barrier(&clean_recovery.control,&term,&barrier) &&
+            native_clean_lock_groups();
     /* Recheck every original input after the unlocked network interval.
      * The saved slot generation is only a guard against reuse, never a
      * cached physical/configuration/commit or application certificate. */
-    return native_clean_validate(binding);
+    if (valid) valid = native_clean_validate(binding);
+    if (!valid)
+        elog(LOG, "pg_raft: native clean recovery pending at %s group %llu",
+             native_clean_stage, (unsigned long long)native_clean_stage_group);
+    return valid;
 }
 
 static void
