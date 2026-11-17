@@ -22466,6 +22466,8 @@ data_replica_verify_barrier(RaftGroupCtx *ctx, RaftPeer *peer, int64 term,
     int64 reply_term = 0;
     int flag = 0;
     bool parsed = false;
+    TimestampTz started;
+    int attempt;
 
     *why = "replica barrier could not authenticate the current peer identity";
     conn = peer_conn_get(peer);
@@ -22481,8 +22483,40 @@ data_replica_verify_barrier(RaftGroupCtx *ctx, RaftPeer *peer, int64 term,
                    (long long)term, pg_raft_node_id, (long long)index,
                    (long long)index_term, (long long)index,
                    (long long)ctx->group_id);
-    res = PQsendQuery(conn, sql) ?
-        pq_result_bounded(conn, GetCurrentTimestamp(), pg_raft_replica_verification_timeout_ms) : NULL;
+    started = GetCurrentTimestamp();
+    for (attempt = 0; attempt < 3; attempt++)
+    {
+        bool retryable = false;
+        parsed = false; reply_term = 0; flag = 0;
+        res = PQsendQuery(conn, sql) ?
+            pq_result_bounded(conn, started, pg_raft_replica_verification_timeout_ms) : NULL;
+        if (!res) break;
+        if (PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) == 1 &&
+            PQnfields(res) == 1 && !PQgetisnull(res, 0, 0))
+        {
+            parsed = parse_resp2(PQgetvalue(res, 0, 0), &reply_term, &flag);
+            retryable = parsed && reply_term == term && flag == 0;
+        }
+        else if (PQresultStatus(res) == PGRES_FATAL_ERROR)
+        {
+            const char *code = PQresultErrorField(res, PG_DIAG_SQLSTATE);
+            retryable = code && !strcmp(code, "55P03");
+        }
+        if (!retryable || attempt == 2 ||
+            TimestampDifferenceExceeds(started, GetCurrentTimestamp(), pg_raft_replica_verification_timeout_ms))
+            break;
+        /* An empty AppendEntries at this SAME committed floor is idempotent.
+         * A transient replay/status lock is not an ACK: retry the exact
+         * authenticated request, never an append or business statement. The
+         * final reply must still acknowledge this term and prefix; a higher
+         * term, malformed response, corruption or lost reply ends the pass. */
+        PQclear(res);
+        res = NULL;
+        elog(LOG, "pg_raft: retrying unchanged replica barrier group %lld target %d term %lld index %lld (%d/3)",
+             (long long)ctx->group_id, peer->node_id, (long long)term, (long long)index, attempt + 2);
+        CHECK_FOR_INTERRUPTS();
+        pg_usleep(100000L);
+    }
     pfree(sql);
     if (!res)
     {
@@ -22723,6 +22757,8 @@ data_replica_caught_up(RaftGroupCtx *ctx, const RaftMembershipMachine *machine,
     Oid schema_type = INT8OID;
     Datum schema_arg = Int64GetDatum(ctx->group_id);
     bool spi_owned;
+    TimestampTz verification_started;
+    int verification_attempt;
 
     *why = "target must be an ACTIVE identity and exact committed replica role";
     if (ctx->group_id <= 0 || !refresh_control_genesis() || !control_node_ledger ||
@@ -22796,9 +22832,13 @@ data_replica_caught_up(RaftGroupCtx *ctx, const RaftMembershipMachine *machine,
         "coalesce(j->>'schema_mismatch','false') FROM s",
         voting ? "pg_raft_group_replica_readiness" : "pg_raft_group_learner_readiness",
         voting ? "replica_ready" : "learner_ready", voting ? "true" : "false");
-    if (PQsendQueryParams(conn,query,14,NULL,(const char *const *)params,NULL,NULL,0))
+    verification_started = GetCurrentTimestamp();
+    for (verification_attempt = 0; verification_attempt < 3; verification_attempt++)
     {
-        res=pq_result_bounded(conn,GetCurrentTimestamp(),pg_raft_replica_verification_timeout_ms);
+        bool retryable = false;
+        if (!PQsendQueryParams(conn,query,14,NULL,(const char *const *)params,NULL,NULL,0))
+        { peer_conn_reset(slot); break; }
+        res=pq_result_bounded(conn,verification_started,pg_raft_replica_verification_timeout_ms);
         if (res != NULL)
         {
             valid = PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) == 1 &&
@@ -22809,6 +22849,7 @@ data_replica_caught_up(RaftGroupCtx *ctx, const RaftMembershipMachine *machine,
                 const char *message = PQresultErrorField(res,PG_DIAG_MESSAGE_PRIMARY);
                 const char *detail = PQresultErrorField(res,PG_DIAG_MESSAGE_DETAIL);
                 const char *hint = PQresultErrorField(res,PG_DIAG_MESSAGE_HINT);
+                retryable = code && !strcmp(code,"55P03");
                 *why = psprintf("Target replica readiness failed (%s): %s%s%s%s%s",
                                 code ? code : "unknown", message ? message : "no diagnostic",
                                 detail ? ". Detail: " : "", detail ? detail : "",
@@ -22827,9 +22868,21 @@ data_replica_caught_up(RaftGroupCtx *ctx, const RaftMembershipMachine *machine,
                             "inspect target recovery/I/O and pg_raft.replica_verification_timeout_ms, "
                             "then retry the unchanged request", target, pg_raft_replica_verification_timeout_ms);
             peer_conn_reset(slot);
+            break;
         }
+        if (valid || !retryable || verification_attempt == 2 ||
+            TimestampDifferenceExceeds(verification_started,GetCurrentTimestamp(),pg_raft_replica_verification_timeout_ms))
+            break;
+        /* Only an explicit transient lock failure is retried, with identical
+         * schema, node/incarnation, term, configuration and committed floor.
+         * ReadyForQuery was consumed above; every retry re-enters the full
+         * native verifier. Its final exact proof and the caller's final
+         * source-boundary comparison remain mandatory. */
+        elog(LOG, "pg_raft: retrying unchanged physical replica verification group %lld target %u term %lld index %lld (%d/3)",
+             (long long)ctx->group_id,target,(long long)term,(long long)barrier,verification_attempt + 2);
+        CHECK_FOR_INTERRUPTS();
+        pg_usleep(100000L);
     }
-    else peer_conn_reset(slot);
     for (i=0;i<9;i++)
         pfree(params[i]);
     pfree(query);
