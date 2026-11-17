@@ -26,6 +26,7 @@ p.add_argument('--run', required=True)
 p.add_argument('--followers', action='store_true')
 p.add_argument('--verify-mvcc-receipt', action='store_true')
 p.add_argument('--through-learner-storage', action='store_true')
+p.add_argument('--debug-stacks', action='store_true')
 a = p.parse_args()
 assert not a.through_learner_storage or (a.followers and not a.verify_mvcc_receipt)
 assert re.fullmatch(r'schema-native-r[0-9]+', a.fixture)
@@ -57,6 +58,7 @@ result = {'passed': False, 'scope': __doc__, 'fixture': a.fixture,
           'build': a.build, 'queries': [], 'commands': [], 'steps': []}
 result['full_business_acceptance'] = False
 result['through_learner_storage_only'] = a.through_learner_storage
+result['debug_stack_permission_preload'] = a.debug_stacks
 started = set()
 connections = {}
 (root/'test-script.py').write_bytes(Path(__file__).read_bytes())
@@ -82,6 +84,8 @@ assert not any(processes().values()), processes()
 
 def run(argv, label, check=True):
     argv = ['runuser', '-u', 'postgres', '--']+list(map(str, argv))
+    if a.debug_stacks:
+        argv[4:4] = ['env', 'LD_PRELOAD='+str(root/'isolated-ptrace.so')]
     r = subprocess.run(argv, capture_output=True, text=True, timeout=45,
                        env=dict(os.environ, PGPASSFILE=str(passfile)))
     (root/(label+'.stdout')).write_text(r.stdout)
@@ -111,6 +115,12 @@ def query(n, sql, params=None):
 
 
 try:
+    if a.debug_stacks:
+        # Enable same-UID debugging in these private postmasters only. The
+        # disposable container lacks CAP_SYS_PTRACE; never change host Yama.
+        subprocess.run(['cc','-shared','-fPIC','-O2','-Wall','-Werror',
+            '/source/validation/isolated_ptrace.c','-lpthread','-o',
+            str(root/'isolated-ptrace.so')],check=True,timeout=30)
     for n in ports:
         log = root/f'node{n}.log'; log.touch(); os.chown(log, account.pw_uid, account.pw_gid)
         options = ' '.join(['-c data_directory='+str(data[n]), '-c port='+str(ports[n]),
@@ -200,10 +210,20 @@ try:
     # durable phase are retained; a timed-out caller is an unknown result.
     query(1, 'SET statement_timeout=90000')
     admission_deadline = time.monotonic()+180
+    confirmed_progress = set()
     for attempt in range(0 if a.verify_mvcc_receipt else (160 if a.followers else 20)):
         assert time.monotonic() < admission_deadline, 'Original onboarding did not progress within the bounded admission window'
         rows = query(1, 'SELECT * FROM shardpg.resume_table_onboarding(%s)', (operation,))
         result['steps'].append({'attempt': attempt, 'rows': rows})
+        for state, detail in rows:
+            if state in ('mvcc_registered', 'invited', 'storage_prepared',
+                         'baseline_committed', 'baseline_restored', 'admitted',
+                         'verified', 'joint_committed', 'final_committed',
+                         'follower_request_recorded', 'membership_ready'):
+                key = (state, detail.get('shard_id'), detail.get('target_node'), detail.get('invitation'))
+                if key not in confirmed_progress:
+                    confirmed_progress.add(key)
+                    admission_deadline = time.monotonic()+180
         observed = query(1, "SELECT partdist.shardpg_onboarding_status('customer'::regclass)")[0][0]
         result['onboarding'] = observed; save()
         if all(s['stage'] == 'placement_admitted' and s['outcome'] == 'confirmed' for s in observed['shards']):

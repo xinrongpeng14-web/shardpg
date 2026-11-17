@@ -863,7 +863,7 @@ pg_partdist_write_partition_wal_record(PG_FUNCTION_ARGS)
     PG_TRY();
     {
         writer = CreatePartitionWALWriter(partition_id,
-                                          (RelFileNumber) partition_id);
+                                          InvalidRelFileNumber);
         if (writer == NULL)
             PG_RETURN_NULL();
 

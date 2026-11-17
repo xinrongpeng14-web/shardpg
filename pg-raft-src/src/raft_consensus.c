@@ -688,6 +688,7 @@ static void native_empty_recovery_install(void);
 static bool native_unregistered_initial_mvcc(Oid);
 static void native_storage_install(void);
 static void native_writer_prepare(Oid);
+static void native_writer_release_preparation(Oid);
 static bool control_genesis_address_verified(const RniNodeEvent *event, const char **why);
 static bool control_removed_identity_verified(RaftGroupCtx *ctx, const RniNodeEvent *event, const char **why);
 static bool raft_peer_allowed(int claimed_sender);
@@ -780,6 +781,7 @@ static int entry_record_flags(const char *payload);
 static int entry_record_info(const char *payload);
 static void data_group_try_report(RaftGroupCtx *ctx);
 static void replicate_claim(RaftGroupCtx *ctx);
+static bool data_replication_owned_elsewhere(RaftGroupCtx *ctx);
 static bool control_term_progress_locked(RaftGroupCtx *ctx, int64 term,
                                          int64 *committed, int64 *pending);
 static int64 control_term_barrier(RaftGroupCtx *ctx, int64 term);
@@ -2518,8 +2520,9 @@ data_entry_verify_origin_and_fence_on_error(RaftGroupCtx *ctx, const char *paylo
     return valid;
 }
 
-/* The caller has already verified the complete IGC batch against the same
- * durable epoch, membership, exact captured bytes and transition lock.
+/* The caller has already verified this complete local IGC batch or local-
+ * origin RDL run against its durable epoch, membership and exact bytes.
+ * The same transition lock protects the entire physical verification.
  * Permit only those records for this one SPI call, including every byte. */
 static bool
 data_verify_local_ingress_batch(RaftGroupCtx *ctx, const RaftLogEntry *entries,
@@ -2591,6 +2594,17 @@ done:
     return valid;
 }
 
+static bool
+data_verify_local_batch_and_fence(RaftGroupCtx *ctx, const RaftLogEntry *entries,
+                                   char *const *hexes, int count)
+{
+    volatile bool valid = false;
+    PG_TRY(); { valid = data_verify_local_ingress_batch(ctx, entries, hexes, count); }
+    PG_CATCH(); { data_verification_error(ctx, geterrcode()); PG_RE_THROW(); }
+    PG_END_TRY();
+    return valid;
+}
+
 /* Physical recovery validates a bounded set from one durable journal read.
  * Pass that whole set across the extension boundary so already-present bytes
  * need one segment scan/sync, not one complete scan per descriptor. The data
@@ -2611,25 +2625,15 @@ data_entries_verify_and_fence_on_error(RaftGroupCtx *ctx,
     if (count < 0 || count > 32)
         return false;
     if (local_ingress && count > 0)
-    {
-        volatile bool valid = false;
-        PG_TRY();
-        {
-            valid = data_verify_local_ingress_batch(ctx, entries, hexes, count);
-        }
-        PG_CATCH();
-        {
-            data_verification_error(ctx, geterrcode());
-            PG_RE_THROW();
-        }
-        PG_END_TRY();
-        return valid;
-    }
+        return data_verify_local_batch_and_fence(ctx, entries, hexes, count);
     /* The caller has copied these exact descriptors from an identity-bound
      * RDL, or validated the committed epoch and anchor of local IGC captures,
-     * under the same group transition. Verify one at a time so the callback
-     * never authorizes bytes belonging to a different descriptor. */
-    for (j = 0; j < count; j++)
+     * under the same group transition. Contiguous local-origin records can
+     * use the same exact-byte batch verifier as local IGC. Foreign DATA
+     * keeps its separate per-record foreign/replay fence. Every record has
+     * its own byte permit; no record authorizes a different descriptor. */
+    for (j = 0; j < count;)
+    {
         if (!strcmp(entries[j].op_type, RAFT_OP_PARWAL))
         {
             bool foreign = false;
@@ -2656,10 +2660,27 @@ data_entries_verify_and_fence_on_error(RaftGroupCtx *ctx,
                 }
                 foreign = cached_foreign;
             }
+            if (!foreign)
+            {
+                int end = j + 1;
+                int64 previous = entry_partition_lsn(entries[j].payload);
+                while (end < count && !strcmp(entries[end].op_type, RAFT_OP_PARWAL) &&
+                    entries[end].index > 0 && entries[end].term == entries[j].term &&
+                    data_entry_size_matches_hex(entries[end].payload, hexes[end]) &&
+                    previous > 0 && previous < PG_INT64_MAX &&
+                    entry_partition_lsn(entries[end].payload) == previous + 1)
+                { previous++; end++; }
+                if (!data_verify_local_batch_and_fence(ctx, entries + j, hexes + j, end - j))
+                    return false;
+                j = end;
+                continue;
+            }
             if (!data_entry_verify_origin_and_fence_on_error(ctx, entries[j].payload,
                                                               hexes[j], foreign))
                 return false;
         }
+        j++;
+    }
     return true;
 }
 
@@ -6506,7 +6527,14 @@ pg_raft_partwal_prepare_capture_v2(Oid partition_id)
      * transaction-scoped, so capture must independently check it is still
      * held for this exact shard, including after subtransaction rollback. */
     data_storage_fence_acquire(partition_id);
-    pg_raft_partwal_prepare_capture();
+    /* Exact RDL/IGC verification is not a new local capture. Its private
+     * byte permit already binds every record to a verified durable origin;
+     * native_writer_prepare pins/rechecks the immutable replica identity.
+     * Replaying the complete control ledger for every old physical record
+     * made each baseline CLOG chunk re-validate all earlier chunks again.
+     * Fresh business capture still refreshes its live node authority here. */
+    if (!native_verified_writer_ctx)
+        pg_raft_partwal_prepare_capture();
     native_writer_prepare(partition_id);
 }
 
@@ -10609,6 +10637,12 @@ restore_persistent_log_if_needed(RaftGroupCtx *ctx)
     SpinLockRelease(&ctx->log->mutex);
     if (was_restored && !pending)
         return true;
+    /* A live baseline/replication owner resolves its own captured ingress.
+     * A diagnostic/recovery reader must not race that owner while it holds
+     * the source relation exclusively, or demote a healthy leader merely
+     * because the source's in-progress baseline is temporarily unavailable. */
+    if (ctx->group_id > RAFT_CONTROL_GROUP && pending && data_replication_owned_elsewhere(ctx))
+        return false;
     if (raft_log_restore_active)
         return false;
     /* All journal mutations take this lock before the journal LWLock. It
@@ -15169,6 +15203,9 @@ data_group_promote_prepare(RaftGroupCtx *ctx, int64 term)
 
     RaftAsyncConn *pa;
 
+    if (data_replication_owned_elsewhere(ctx))
+        return 0;
+
     if (ps == NULL)
         return 0;               /* 按 max_groups 分配，不会满；防御 */
     if (ps->prepared)
@@ -16995,6 +17032,10 @@ pg_raft_verify_committed_parwal(PG_FUNCTION_ARGS)
                     matches++;
                 }
             }
+        if (matches == 1 && data_replication_owned_elsewhere(&ctx))
+            ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                            errmsg("pg_raft: committed ParWAL inspection waits for the active replication owner"),
+                            errhint("Retry after the original baseline or transaction replication completes.")));
         if (matches == 1 && restore_persistent_log_if_needed(&ctx) && raft_admission_healthy(&ctx))
         {
             transition = raft_transition_lock(&ctx);
@@ -23288,6 +23329,22 @@ pg_raft_data_prefix_evidence(PG_FUNCTION_ARGS)
         ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                         errmsg("pg_raft: data prefix source lacks verified allocation, baseline or journal recovery")));
     transition = raft_transition_lock(&ctx);
+    /* A restarted leader has a committed old-term prefix until a real term
+     * barrier is proposed. Export must establish that barrier itself instead
+     * of waiting for an unrelated business transaction or promotion worker.
+     * The repeated inspection beneath the baseline owner's transition only
+     * rechecks the barrier established by its outer preflight; never send
+     * quorum RPCs while that enclosing transition is held. */
+    if (!LockHeldByMe(&transition, ExclusiveLock))
+    {
+        SpinLockAcquire(&ctx.cons->mutex);
+        term = ctx.cons->current_term;
+        SpinLockRelease(&ctx.cons->mutex);
+        if (group_read_barrier(&ctx, term) <= 0)
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("pg_raft: data prefix source cannot establish its current-term quorum barrier"),
+                            errhint("Preserve the invitation and retry after the current data quorum becomes reachable.")));
+    }
     raft_transition_acquire(&transition);
     PG_TRY();
     {
@@ -24073,6 +24130,7 @@ pg_raft_group_import_learner(PG_FUNCTION_ARGS)
     }
     PG_FINALLY();
     {
+        if (OidIsValid(local_oid)) native_writer_release_preparation(local_oid);
         native_storage_import = NULL;
         native_storage_import_initial = false;
         raft_transition_release(&transition);
@@ -24328,9 +24386,27 @@ pg_raft_group_admit_learner(PG_FUNCTION_ARGS)
                 raft_journal_close(&journal);
             }
             PG_END_TRY(_admit_frozen);
-            if(!data_group_verify_rdl_physical(&ctx,receipt.import_commit,&plsn,&physical_max) ||
-               plsn!=(int64)receipt.import_plsn || physical_max!=plsn)
-                ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("pg_raft: learner admission physical prefix is inconsistent")));
+            /* This is still a never-voted scratch context, not a live group
+             * slot. Bind its physical verifier to the independently durable
+             * admission receipt and exact STAGING incarnation. Missing old
+             * storage is never initialized by this read/repair scope. */
+            if (native_storage_import) elog(ERROR, "pg_raft: nested learner admission verification");
+            ctx.g->admitted_local_oid = receipt.origin.local_oid;
+            native_storage_import = &receipt.origin;
+            native_storage_import_initial = false;
+            PG_TRY(_admit_physical);
+            {
+                if(!data_group_verify_rdl_physical(&ctx,receipt.import_commit,&plsn,&physical_max) ||
+                   plsn!=(int64)receipt.import_plsn || physical_max!=plsn)
+                    ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("pg_raft: learner admission physical prefix is inconsistent")));
+            }
+            PG_FINALLY(_admit_physical);
+            {
+                native_writer_release_preparation(receipt.origin.local_oid);
+                native_storage_import = NULL;
+                native_storage_import_initial = false;
+            }
+            PG_END_TRY(_admit_physical);
             LWLockAcquire(hardlock,LW_EXCLUSIVE);
             PG_TRY(_admit_hard);
             {
@@ -27256,6 +27332,22 @@ self_claim_depth(int64 group_id, bool create)
     raft_self_claims[free_i].gid = group_id;
     raft_self_claims[free_i].depth = 0;
     return &raft_self_claims[free_i].depth;
+}
+
+static bool
+data_replication_owned_elsewhere(RaftGroupCtx *ctx)
+{
+    int holder;
+    bool active;
+    if (ctx->group_id <= RAFT_CONTROL_GROUP) return false;
+    SpinLockAcquire(&RaftGroups->mutex);
+    active = ctx->g->replicate_in_progress;
+    holder = ctx->g->replicate_pid;
+    SpinLockRelease(&RaftGroups->mutex);
+    /* Scheduling only, no ACK or ownership transfer. A vanished holder is
+     * handled by ordinary durable recovery and replicate_claim's existing
+     * lease recovery, never by treating its unfinished work as committed. */
+    return active && holder > 0 && holder != MyProcPid && BackendPidGetProc(holder) != NULL;
 }
 
 static void
@@ -31905,8 +31997,9 @@ binding_unknown: ;
  * synchronized local history. This is a database-selection proof, never a
  * storage-recovery scope or permission to publish node readiness. */
 static int
-managed_database_proof(ShardManagedDatabaseProofV1 *proof,
-                       const pg_uuid_t *request, char database_name[NAMEDATALEN])
+managed_database_proof_internal(ShardManagedDatabaseProofV1 *proof,
+                       const pg_uuid_t *request, char database_name[NAMEDATALEN],
+                       bool serialize_control)
 {
     RaftGroupCtx ctx;
     LOCKTAG transition;
@@ -31938,12 +32031,12 @@ managed_database_proof(ShardManagedDatabaseProofV1 *proof,
      * so let the original startup worker retry without selecting a database
      * or weakening any of the history checks below. Connected callers keep
      * their ordinary interruptible/deadlock-detected wait. */
-    if (!OidIsValid(MyDatabaseId))
+    if (serialize_control && !OidIsValid(MyDatabaseId))
     {
         if (LockAcquire(&transition, ExclusiveLock, true, true) == LOCKACQUIRE_NOT_AVAIL)
             return -1;
     }
-    else
+    else if (serialize_control)
         raft_transition_acquire(&transition);
     PG_TRY();
     {
@@ -31991,9 +32084,16 @@ managed_database_proof(ShardManagedDatabaseProofV1 *proof,
             identity.node_id = pg_raft_node_id;
             memcpy(identity.cluster_uuid, control_cluster_uuid, 16);
             if (rli_export_history_shared(DataDir, &identity, (unsigned char **)&history,
-                                           &length, &sequence) < 0 ||
-                sequence != node.rli_anchor_sequence)
+                                           &length, &sequence) < 0)
                 break;
+            if (sequence != node.rli_anchor_sequence)
+            {
+                /* A validated successor may be waiting for its existing
+                 * control-anchor request. It grants no storage authority.
+                 * An older local prefix cannot be treated as this case. */
+                errno = sequence > node.rli_anchor_sequence ? EAGAIN : EILSEQ;
+                break;
+            }
             hash = pg_cryptohash_create(PG_SHA256);
             if (hash == NULL || pg_cryptohash_init(hash) < 0 ||
                 pg_cryptohash_update(hash, history, length) < 0 ||
@@ -32024,10 +32124,17 @@ managed_database_proof(ShardManagedDatabaseProofV1 *proof,
     {
         if (hash) pg_cryptohash_free(hash);
         free(history);
-        raft_transition_release(&transition);
+        if (serialize_control) raft_transition_release(&transition);
     }
     PG_END_TRY();
     return state;
+}
+
+static int
+managed_database_proof(ShardManagedDatabaseProofV1 *proof,
+                       const pg_uuid_t *request, char database_name[NAMEDATALEN])
+{
+    return managed_database_proof_internal(proof, request, database_name, true);
 }
 
 static int
@@ -34857,7 +34964,7 @@ native_fileset_end(void)
 }
 
 static bool
-native_storage_origin_locked(Oid relation, ShardNativeStorageOriginV1 *origin, RaftGroupCtx *ctx)
+native_storage_origin(Oid relation, ShardNativeStorageOriginV1 *origin, RaftGroupCtx *ctx)
 {
     ShardManagedDatabaseProofV1 database;
     char name[NAMEDATALEN];
@@ -34869,9 +34976,25 @@ native_storage_origin_locked(Oid relation, ShardNativeStorageOriginV1 *origin, R
     Oid types[1] = {OIDOID};
     Datum args[1] = {ObjectIdGetDatum(relation)}, value;
     int64 gid = 0;
+    int binding_state;
     native_origin_stage = "managed_database_binding";
-    if (managed_database_proof(&database, NULL, name) != 1 ||
-        database.database_oid != MyDatabaseId || !raft_persist_spi_begin(&owned)) return false;
+    /* Read immutable committed DB_BIND/allocation evidence without taking
+     * the control transition underneath a data transition. Each RDL read
+     * independently verifies the durable committed prefix; the exact local
+     * history digest is checked below and is pinned/rechecked by the caller.
+     * This grants storage identity only. Capture/membership retain their
+     * separate live-epoch checks, and node readiness is never granted here. */
+    if (!data_storage_fence_held(relation)) return false;
+    binding_state = managed_database_proof_internal(&database, NULL, name, false);
+    if (binding_state != 1)
+    {
+        if (errno == EAGAIN)
+            ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                            errmsg("pg_raft: native storage identity is waiting for its original history anchor"),
+                            errhint("Retry the same request after the existing local history transition and control anchor finish.")));
+        return false;
+    }
+    if (database.database_oid != MyDatabaseId || !raft_persist_spi_begin(&owned)) return false;
     if (SPI_execute_with_args("SELECT global_shard_id FROM partdist.shard_identity WHERE local_oid=$1",
         1, types, args, NULL, true, 2) == SPI_OK_SELECT && SPI_processed == 1)
     {
@@ -34922,26 +35045,6 @@ native_storage_origin_locked(Oid relation, ShardNativeStorageOriginV1 *origin, R
         return true;
     }
     return false;
-}
-
-static bool
-native_storage_origin(Oid relation, ShardNativeStorageOriginV1 *origin, RaftGroupCtx *ctx)
-{
-    RaftGroupCtx control;
-    LOCKTAG transition;
-    volatile bool valid = false;
-    if (!raft_control_ctx(&control)) return false;
-    transition = raft_transition_lock(&control);
-    /* Recovery can enter with a data transition already held. A control
-     * applier can need that data transition, so never wait in the inverse
-     * order. An unavailable observation authorizes no write and is retried. */
-    if (LockAcquire(&transition, ExclusiveLock, true, true) == LOCKACQUIRE_NOT_AVAIL)
-        ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
-                        errmsg("pg_raft: native storage control transition is busy; retry unchanged request")));
-    PG_TRY(); { valid = native_storage_origin_locked(relation, origin, ctx); }
-    PG_FINALLY(); { (void)LockRelease(&transition, ExclusiveLock, true); }
-    PG_END_TRY();
-    return valid;
 }
 
 static bool
@@ -35022,7 +35125,7 @@ typedef struct NativeWriterProof
     XLogRecPtr wal;
     int64 term, last, committed;
     int fd;
-    bool ready, pinned, scoped;
+    bool ready, pinned, reserved, scoped;
     struct NativeWriterProof *next;
 } NativeWriterProof;
 static NativeWriterProof *native_writers;
@@ -35031,15 +35134,15 @@ static const char *native_writer_stage = "unprepared";
 static void
 native_writer_close(NativeWriterProof *proof)
 {
-    if (proof->pinned) (void)LockRelease(&proof->transition, ExclusiveLock, true);
+    if (proof->pinned || proof->reserved) (void)LockRelease(&proof->transition, ExclusiveLock, true);
     if (proof->fd >= 0) close(proof->fd);
-    proof->fd = -1; proof->pinned = proof->ready = false;
+    proof->fd = -1; proof->pinned = proof->reserved = proof->ready = false;
 }
 
-/* All filesystem/SPI work finishes before PartWALCtl is acquired. A pin
- * conditionally acquires transition and rechecks the exact shared journal
- * epoch. A concurrent capture sets ingress_pending before physical append,
- * so it cannot silently invalidate the prepared checkpoint proof. */
+/* All filesystem/SPI work and transition reservation finish before
+ * PartWALCtl is acquired. Pin consumes that reservation and rechecks the
+ * exact shared journal epoch. A concurrent capture sets ingress_pending
+ * before physical append, invalidating an unrelated prepared checkpoint. */
 static bool
 native_writer_build(Oid relation, NativeWriterProof *out)
 {
@@ -35129,7 +35232,11 @@ native_writer_build(Oid relation, NativeWriterProof *out)
     }
     PG_FINALLY();
     {
-        if (held) (void)LockRelease(&out->transition, ExclusiveLock, true);
+        /* Reserve BEFORE PartWALCtl is acquired. Releasing here let another
+         * recovery owner take transition and wait for PartWALCtl, making
+         * every writer pin under PartWALCtl fail in the opposite order. */
+        if (held && out->ready) out->reserved = true;
+        else if (held) (void)LockRelease(&out->transition, ExclusiveLock, true);
         if (!out->ready) native_writer_close(out);
     }
     PG_END_TRY();
@@ -35142,6 +35249,17 @@ native_writer_find(Oid relation)
     NativeWriterProof *p;
     for (p = native_writers; p; p = p->next) if (p->relation == relation) return p;
     return NULL;
+}
+
+static void
+native_writer_release_preparation(Oid relation)
+{
+    NativeWriterProof *p = native_writer_find(relation);
+    /* Import may be called by the admission endpoint in the same SQL
+     * statement. Its read-only proof must not retain the RLI read pin while
+     * that endpoint publishes STAGING -> ACTIVE. A live append lease is
+     * never released by this helper. */
+    if (p && !p->pinned) native_writer_close(p);
 }
 
 static void
@@ -35177,6 +35295,9 @@ native_writer_prepare(Oid relation)
         ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                         errmsg("pg_raft: writer preparation failed at %s for partition %u", native_writer_stage, relation),
                         errhint("Preserve the original group and request; complete schema registration and native log recovery, then retry.")));
+    /* Full reconciliation can have prepared an exact-record writer on this
+     * same backend. Replace that scope instead of publishing two owners. */
+    p = native_writer_find(relation);
     if (!p)
     { p = MemoryContextAllocZero(TopMemoryContext, sizeof(*p)); p->fd = -1; p->next = native_writers; native_writers = p; }
     else native_writer_close(p);
@@ -35192,10 +35313,11 @@ native_writer_pin(Oid relation, RelFileNumber file, pg_uuid_t *request, uint64 *
         ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                         errmsg("pg_raft: writer token unavailable for partition %u (prepared=%s ready=%s pinned=%s requested_file=%u certified_file=%u)",
                             relation, p ? "yes" : "no", p && p->ready ? "yes" : "no", p && p->pinned ? "yes" : "no", file, p ? p->file : 0)));
-    if (LockAcquire(&p->transition, ExclusiveLock, true, true) == LOCKACQUIRE_NOT_AVAIL)
+    if ((p->reserved && !LockHeldByMe(&p->transition, ExclusiveLock)) ||
+        (!p->reserved && LockAcquire(&p->transition, ExclusiveLock, true, true) == LOCKACQUIRE_NOT_AVAIL))
         ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
                         errmsg("pg_raft: writer group transition is busy for partition %u; retry unchanged request", relation)));
-    p->pinned = true;
+    p->reserved = false; p->pinned = true;
     SpinLockAcquire(&p->ctx.cons->mutex);
     valid = p->ctx.cons->current_term == p->term && (p->scoped ||
         (p->ctx.g->in_use && p->ctx.g->slot_generation == p->ctx.slot_generation &&
@@ -35245,9 +35367,9 @@ native_writer_recover(Oid relation, RelFileNumber file, const pg_uuid_t *request
     if (epoch == PG_UINT64_MAX) { native_writer_close(&candidate); return false; }
     candidate.request = *request; candidate.epoch = epoch + 1;
     if ((file && candidate.file != file) ||
-        LockAcquire(&candidate.transition, ExclusiveLock, true, true) == LOCKACQUIRE_NOT_AVAIL)
+        (!candidate.reserved && LockAcquire(&candidate.transition, ExclusiveLock, true, true) == LOCKACQUIRE_NOT_AVAIL))
     { native_writer_close(&candidate); return false; }
-    candidate.pinned = true;
+    candidate.reserved = false; candidate.pinned = true;
     native_writer_close(p); candidate.next = p->next; *p = candidate;
     *new_epoch = p->epoch; *new_plsn = p->plsn;
     *wal = p->wal;

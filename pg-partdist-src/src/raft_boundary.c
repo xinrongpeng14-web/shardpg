@@ -1614,7 +1614,7 @@ partwal_verify_and_sync_locked(Oid partition_id, uint64 target,
 			ereport(ERROR,
 					(errmsg("partwal durability: partition %u LSN %llu is missing with conflicting physical tail or checkpoint",
 								partition_id, (unsigned long long) target)));
-		writer = CreatePartitionWALWriter(partition_id, (RelFileNumber) partition_id);
+		writer = CreatePartitionWALWriter(partition_id, InvalidRelFileNumber);
 		if (!AppendPartWALRecordAt(writer, target, orig_lsn, rmid, info,
 								   data, data_len, gxid, flags))
 			ereport(ERROR,
@@ -2007,17 +2007,19 @@ partwal_verify_present_batch_locked(Oid partition_id,
 						ereport(ERROR, (errcode_for_file_access(),
 									 errmsg("partwal batch durability: close after append failed: %m")));
 				}
+				/* All records/checkpoints are already synchronized. Close the
+				 * native lease as well; freeing only the writer stranded a live
+				 * owner and left abort cleanup pointing at freed memory. */
+				DestroyPartitionWALWriter(writer);
 			}
 			PG_CATCH();
 			{
 				/* Never flush or publish another checkpoint while unwinding
 				 * an uncertain write. RDL retains the exact repair bytes. */
-				if (writer->fd >= 0) (void) close(writer->fd);
-				pfree(writer);
+				AbandonPartitionWALWriter(writer);
 				PG_RE_THROW();
 			}
 			PG_END_TRY();
-			pfree(writer);
 			return true;
 		}
 	}
@@ -2110,7 +2112,8 @@ pg_partdist_partwal_verify_and_sync_batch_storage_impl(PG_FUNCTION_ARGS)
 				records[i].info, records[i].flags, records[i].gxid,
 				records[i].data, records[i].len);
 		/* This batch path does not publish a foreign-record fence. It is
-		 * therefore limited to exact, independently authorized local IGC. */
+         * therefore limited to exact, independently authorized local-origin
+         * records from the native IGC or retained RDL verifier. */
 		partwal_require_exact_permit("partdist_verified_local_ingress_batch_v1", partition_id,
 				records[i].plsn, records[i].orig_lsn, records[i].rmid,
 				records[i].info, records[i].flags, records[i].gxid,
@@ -2380,10 +2383,10 @@ follower_append_impl(FunctionCallInfo fcinfo, bool fresh_append)
 	PG_TRY();
 	{
 		/*
-		 * relfilenode 只用于 checkpoint 记账；follower 侧沿用 partition_id 本身，
-		 * 与 demux 崩溃恢复对该目录的既有约定一致。
+		 * The independently verified checkpoint supplies the local main-heap
+		 * file number. The local OID and a remote WAL member are not that identity.
 		 */
-		writer = CreatePartitionWALWriter(partition_id, (RelFileNumber) partition_id);
+		writer = CreatePartitionWALWriter(partition_id, InvalidRelFileNumber);
 		if (writer == NULL)
 			ereport(ERROR,
 					(errmsg("partwal_follower_append: 无法为分区 %u 创建写入器",
@@ -3043,7 +3046,7 @@ AppendDtxRecord(Oid partition_id, int kind, int64 dtxid, int64 coord_gsid,
 	PG_TRY();
 	{
 		PartWALRequireExistingDirectory(partition_id);
-		writer = CreatePartitionWALWriter(partition_id, (RelFileNumber) partition_id);
+		writer = CreatePartitionWALWriter(partition_id, InvalidRelFileNumber);
 		if (writer == NULL)
 			ereport(ERROR,
 					(errmsg("partwal_append_dtx_record: 无法为分区 %u 创建写入器",
@@ -3122,7 +3125,7 @@ pg_partdist_partwal_append_dtx_driver_storage_impl(PG_FUNCTION_ARGS)
         if (*slot != (void *) proof || !proof(partition_id, info->kind, data, len))
             ereport(ERROR, (errmsg("DTX driver authorization changed before append")));
         PartWALRequireExistingDirectory(partition_id);
-        writer = CreatePartitionWALWriter(partition_id, (RelFileNumber) partition_id);
+        writer = CreatePartitionWALWriter(partition_id, InvalidRelFileNumber);
         if (!writer)
             ereport(ERROR, (errmsg("cannot create DTX driver ParWAL writer")));
         AppendPartWALRecord(writer, InvalidXLogRecPtr, (uint8) RM_XACT_ID,
