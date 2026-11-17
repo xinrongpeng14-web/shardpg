@@ -36642,8 +36642,47 @@ native_writer_build(Oid relation, NativeWriterProof *out)
     { ctx = *native_verified_writer_ctx; out->scoped = true; }
     else
     {
+        TimestampTz started = GetCurrentTimestamp();
+        bool restored;
+
         native_writer_stage = "journal_reconciliation";
-        if (!ctx.g || !restore_persistent_log_if_needed(&ctx) || !raft_admission_healthy(&ctx)) return false;
+        if (!ctx.g) return false;
+        for (;;)
+        {
+            bool pending, busy;
+            int inventory_owner;
+
+            restored = restore_persistent_log_if_needed(&ctx);
+            if (restored && raft_admission_healthy(&ctx)) break;
+            SpinLockAcquire(&ctx.log->mutex);
+            pending = ctx.g->ingress_pending || ctx.g->ingress_inventory_pid != 0 ||
+                      ctx.g->ingress_inventory_recovery_required;
+            inventory_owner = ctx.g->ingress_inventory_pid;
+            SpinLockRelease(&ctx.log->mutex);
+            busy = data_replication_owned_elsewhere(&ctx);
+            /* A live replicator deliberately owns reconciliation of its
+             * captured ingress. Its temporary refusal is scheduling, not a
+             * failed business PREPARE. Wait before publishing/reserving any
+             * writer token, then re-run the complete durable verifier. Never
+             * wait on our own recursive recovery or retry integrity/I/O
+             * failure; no bytes, cursor, vote or identity are inferred here. */
+            if (!restored && pending && busy && !raft_log_restore_active &&
+                raft_admission_healthy(&ctx) &&
+                !TimestampDifferenceExceeds(started, GetCurrentTimestamp(), 5000))
+            {
+                CHECK_FOR_INTERRUPTS();
+                pg_usleep(10000L);
+                continue;
+            }
+            elog(LOG, "pg_raft: writer reconciliation unavailable group %lld shard %u "
+                 "restored=%s pending=%s replicator_busy=%s inventory_owner=%d "
+                 "recursive=%s healthy=%s",
+                 (long long)ctx.group_id, relation, restored ? "true" : "false",
+                 pending ? "true" : "false", busy ? "true" : "false", inventory_owner,
+                 raft_log_restore_active ? "true" : "false",
+                 raft_admission_healthy(&ctx) ? "true" : "false");
+            return false;
+        }
     }
     /* Trusted administrative writers also serialize with node recovery, but
      * do not publish business readiness. Business admission independently

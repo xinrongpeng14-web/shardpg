@@ -30,6 +30,7 @@ p.add_argument('--debug-stacks', action='store_true')
 p.add_argument('--business', action='store_true')
 p.add_argument('--await-recovered-nodes', action='store_true')
 p.add_argument('--upgrade-driver-format', action='store_true')
+p.add_argument('--reuse-installed-sql-from')
 p.add_argument('--continue-business-from')
 p.add_argument('--election-timeout-ms',type=int)
 p.add_argument('--heartbeat-ms',type=int)
@@ -42,6 +43,7 @@ assert not a.through_learner_storage or (a.followers and not a.verify_mvcc_recei
 assert not a.business or (a.followers and not a.verify_mvcc_receipt and not a.through_learner_storage)
 assert not a.upgrade_driver_format or a.business
 assert not a.continue_business_from or (a.business and re.fullmatch(r'schema-admit-r[0-9]+',a.continue_business_from))
+assert not a.reuse_installed_sql_from or re.fullmatch(r'schema-admit-r[0-9]+',a.reuse_installed_sql_from)
 assert a.election_timeout_ms is None or 5000<=a.election_timeout_ms<=60000
 assert a.heartbeat_ms is None or 50<=a.heartbeat_ms<=10000
 assert .3<=a.poll_seconds<=5
@@ -195,7 +197,9 @@ try:
         rows = query(n, 'SELECT request::text,shard_id,relation_oid,relfilenumber,creation_xid::text,authorization_frame '
                         'FROM partdist.shardpg_schema_creation_receipt ORDER BY shard_id')
         assert json.loads(json.dumps(rows, default=str)) == prior['physical_receipts'][str(n)], (n, rows)
-        assert query(n, 'SELECT count(*) FROM pg_prepared_xacts') == [(0,)]
+        result.setdefault('prepared_at_startup',{})[n]=query(n,
+            'SELECT gid,transaction::text,owner,database FROM pg_prepared_xacts ORDER BY gid')
+        save()
     result['empty_schema_receipts_recovered_after_normal_restart'] = True
     # Startup must allow an election at the actual configured timeout. This
     # changes only this disposable profile's wait budget, never voter rules.
@@ -211,11 +215,30 @@ try:
                      'native_prepared_verdict.sql','dtx_driver_delivery.sql','dtx_scoped_poll.sql']
     result['installed_sql_modules']={module:hashlib.sha256(
         Path('/source/pg-partdist-src/sql',module).read_bytes()).hexdigest() for module in upgrade_modules}
-    for n in ports:
-        query(n, 'BEGIN'); query(n, 'SET LOCAL citus.enable_ddl_propagation=off')
-        for module in upgrade_modules:
-            query(n, Path('/source/pg-partdist-src/sql',module).read_text())
-        query(n, 'COMMIT')
+    if a.reuse_installed_sql_from:
+        installed=json.loads((base/a.reuse_installed_sql_from/'result.json').read_text())
+        assert installed['fixture']==a.fixture and not any(installed['cleanup'].values())
+        assert installed['installed_sql_modules']==result['installed_sql_modules']
+        # All nodes must have committed these EXACT module definitions in the
+        # isolated fixture. A later business failure does not roll back their
+        # independent installation transactions. Do not reissue ALTER TABLE
+        # while an original PREPARED transaction retains its relation locks.
+        expected=[Path('/source/pg-partdist-src/sql',m).read_text() for m in upgrade_modules]
+        for n in ports:
+            history=[q for q in installed['queries'] if q['node']==n]
+            first=next(i for i,q in enumerate(history) if q['sql']==expected[0])
+            assert [q['sql'] for q in history[first:first+len(expected)]]==expected
+            assert history[first+len(expected)]['sql']=='COMMIT'
+            assert all('error' not in q and 'rows' in q
+                       for q in history[first:first+len(expected)+1])
+            assert query(n,"SELECT to_regprocedure('partdist.dtx_driver_reindex_committed(bigint,oid,bigint)') IS NOT NULL")==[(True,)]
+        result['reused_committed_sql_installation']=a.reuse_installed_sql_from;save()
+    else:
+        for n in ports:
+            query(n, 'BEGIN'); query(n, 'SET LOCAL citus.enable_ddl_propagation=off')
+            for module in upgrade_modules:
+                query(n, Path('/source/pg-partdist-src/sql',module).read_text())
+            query(n, 'COMMIT')
     if a.await_recovered_nodes:
         # Startup readiness is a prerequisite for this test's business and
         # management traffic. Do not race full readiness scans against the
@@ -546,6 +569,11 @@ try:
             if ready:break
             assert time.monotonic()<deadline,('Current data leader handover or route is incomplete',observation)
             time.sleep(2)
+        # Start every original node before asking normal decision delivery to
+        # resolve a prepared transaction retained by a preceding failed run.
+        # Its absence before peers start is not a restart requirement. No
+        # manual verdict or business re-execution is permitted here.
+        await_prepared_delivery('recovered_prior_requests_before_business')
         # Real user DML, no control capability, test hook or metadata commit
         # scope. An error/lost reply is retained and NEVER retries the write.
         if not a.continue_business_from:
@@ -632,6 +660,8 @@ except BaseException:
     result['diagnostics'] = {}
     for n in connections:
         try:
+            if connections[n].get_transaction_status()==psycopg2.extensions.TRANSACTION_STATUS_INERROR:
+                query(n,'ROLLBACK')
             query(n, 'SET statement_timeout=3000')
             result['diagnostics'][n] = {
                 'activity': query(n, "SELECT pid,backend_type,state,wait_event_type,wait_event,pg_blocking_pids(pid),left(query,500) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()"),
