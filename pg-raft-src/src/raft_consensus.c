@@ -23,6 +23,7 @@
  * partdist 元数据表，使任意 Leader 节点都能接管控制面。
  */
 #include "pg_raft.h"
+#include "shard_initial_storage.h"
 #include "raft_durable_log.h"
 #include "raft_bootstrap_format.h"
 #include "raft_cluster_identity.h"
@@ -530,6 +531,9 @@ typedef struct RaftInitialBaselineFile
     unsigned char activation_request[16];
     pg_crc32c checksum;
 } RaftInitialBaselineFile;
+
+static ShardInitialStorageAuthorizationV1 initial_schema_storage_authority;
+static int managed_database_proof(ShardManagedDatabaseProofV1 *, const pg_uuid_t *, char [NAMEDATALEN]);
 
 typedef struct RaftLearnerOrigin
 {
@@ -19141,6 +19145,19 @@ data_bootstrap_preflight_internal(int64 gid, uint64 generation, bool initial,
     }
     raft_persist_spi_end(spi_owned);
 
+    if (initial && initial_schema_storage_authority.version == 1)
+    {
+        void **slot = find_rendezvous_variable("partdist_initial_schema_storage_v1");
+        ShardInitialStorageAuthorizationV1 *auth = &initial_schema_storage_authority;
+        if (auth->group_id != (uint64)gid || auth->generation != generation || !slot || !*slot)
+            elog(ERROR, "pg_raft: initial schema storage provider is unavailable");
+        auth->relation = relid; auth->relfilenumber = *relfilenode;
+        auth->allocation_index = (uint64)*allocation_index;
+        auth->allocation_term = (uint64)*allocation_term;
+        memcpy(auth->allocation.data, request_id, sizeof(auth->allocation.data));
+        if (!((ShardInitialStorageProviderV1)*slot)(auth))
+            elog(ERROR, "pg_raft: initial schema storage was not confirmed");
+    }
     if (initial && !raft_persist_spi_begin(&spi_owned))
         ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                         errmsg("pg_raft: cannot inspect physical baseline")));
@@ -19282,6 +19299,8 @@ Datum
 pg_raft_group_bootstrap_allocated(PG_FUNCTION_ARGS)
 {
     int64 gid = PG_GETARG_INT64(0);
+    ShardManagedDatabaseProofV1 initial_database;
+    char initial_database_name[NAMEDATALEN];
     uint64 generation;
     int64 allocation_index = 0, allocation_term = 0;
     unsigned char allocation_request[16];
@@ -19321,6 +19340,11 @@ pg_raft_group_bootstrap_allocated(PG_FUNCTION_ARGS)
         ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                         errmsg("pg_raft: local durable cluster identity is unavailable")));
 
+    if (initial_schema_storage_authority.version ||
+        managed_database_proof(&initial_database, NULL, initial_database_name) != 1 ||
+        initial_database.database_oid != MyDatabaseId)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: bootstrap requires the native managed database binding")));
     scratch = palloc0(sizeof(*scratch));
     scratch->group_id = gid;
     scratch->in_use = true;
@@ -19407,9 +19431,27 @@ pg_raft_group_bootstrap_allocated(PG_FUNCTION_ARGS)
                             errmsg("pg_raft: group %lld has historical files or participation but no local replica identity",
                                    (long long) gid),
                             errhint("Do not initialize a new group over historical state; use verified offline recovery.")));
-        relid = data_bootstrap_preflight(gid, generation, !already_active,
-                                         &allocation_index, &allocation_term,
-                                         allocation_request, &relfilenode, prelocked_oid);
+        if (!already_active)
+        {
+            memset(&initial_schema_storage_authority, 0, sizeof(initial_schema_storage_authority));
+            initial_schema_storage_authority.version = 1;
+            initial_schema_storage_authority.bytes = sizeof(initial_schema_storage_authority);
+            initial_schema_storage_authority.database = initial_database;
+            initial_schema_storage_authority.group_id = (uint64)gid;
+            initial_schema_storage_authority.generation = generation;
+            initial_schema_storage_authority.allow_create = found == 0;
+        }
+        PG_TRY(_initial_schema_storage);
+        {
+            relid = data_bootstrap_preflight(gid, generation, !already_active,
+                                             &allocation_index, &allocation_term,
+                                             allocation_request, &relfilenode, prelocked_oid);
+        }
+        PG_FINALLY(_initial_schema_storage);
+        {
+            memset(&initial_schema_storage_authority, 0, sizeof(initial_schema_storage_authority));
+        }
+        PG_END_TRY(_initial_schema_storage);
         if (found == 0)
         {
             if (raft_local_incarnation_publish(&identity, (uint64) gid, generation,

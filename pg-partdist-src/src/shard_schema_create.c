@@ -10,6 +10,11 @@
  * original 2PC/recovery. An aborted/expired source cannot issue another grant.
  */
 #include "postgres.h"
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "access/htup_details.h"
 #include "access/table.h"
@@ -30,6 +35,7 @@
 #include "mb/pg_wchar.h"
 #include "miscadmin.h"
 #include "parser/parser.h"
+#include "port/pg_crc32c.h"
 #include "storage/ipc.h"
 #include "storage/lwlock.h"
 #include "storage/proc.h"
@@ -52,6 +58,9 @@
 #include "shard_managed_database.h"
 #include "shard_recovery_fence.h"
 #include "shard_schema_create.h"
+#include "shard_initial_storage.h"
+#include "shard_fileset.h"
+#include "shard_storage_guard.h"
 
 #define SCHEMA_TASK_SLOTS 128
 #define SCHEMA_TASK_BYTES 32768
@@ -94,6 +103,16 @@ static TransactionId source_xid;
 static SchemaWorker *worker;
 static SchemaWorker *finished;
 static bool internal_catalog_write;
+
+typedef struct InitialSchemaStorageFile
+{
+    uint32 magic, version;
+    ShardManagedDatabaseProofV1 database;
+    uint64 group, generation, allocation_index, allocation_term, creation_xid;
+    pg_uuid_t allocation, creation;
+    ShardFileSet fileset;
+    pg_crc32c checksum;
+} InitialSchemaStorageFile;
 
 static LWLock *
 registry_lock(void)
@@ -761,8 +780,155 @@ schema_xact(XactEvent event, void *arg)
     worker = finished = NULL; internal_catalog_write = false;
 }
 
+static bool
+initial_schema_storage(const ShardInitialStorageAuthorizationV1 *auth)
+{
+    InitialSchemaStorageFile expected = {0}, existing;
+    ShardManagedDatabaseProofV1 database;
+    Oid relations[SHARD_FILESET_MAX_RELS];
+    Jsonb *receipt, *frame, *target;
+    JsonbValue key, *value;
+    char *text, *path, *directory, *parent, *cluster, *db, *incarnation;
+    struct stat st, named;
+    bool directory_present, marker_present;
+    uint64 creation_xid;
+    TransactionId xid;
+    int fd, i;
+    size_t offset;
+
+    if (!auth || auth->version != 1 || auth->bytes != sizeof(*auth) ||
+        !auth->group_id || !auth->generation || !auth->allocation_index || !auth->allocation_term ||
+        !OidIsValid(auth->relation) || !OidIsValid(auth->relfilenumber) ||
+        !ShardStorageTransactionWriteHeld(auth->relation) ||
+        !local_database(&database) ||
+        database.database_oid != auth->database.database_oid || database.node_id != auth->database.node_id ||
+        database.system_identifier != auth->database.system_identifier ||
+        database.control_index != auth->database.control_index || database.control_term != auth->database.control_term ||
+        memcmp(&database.request, &auth->database.request, sizeof(pg_uuid_t)) ||
+        memcmp(&database.cluster, &auth->database.cluster, sizeof(pg_uuid_t)) ||
+        memcmp(&database.database, &auth->database.database, sizeof(pg_uuid_t)) ||
+        memcmp(&database.node_incarnation, &auth->database.node_incarnation, sizeof(pg_uuid_t)))
+        ereport(ERROR, (errmsg("initial schema storage lacks its native allocation and database authority")));
+    require_clean_scope();
+    text = spi_scalar(psprintf("SELECT jsonb_build_object('request',request,'frame',authorization_frame,"
+        "'creation_xid',creation_xid::text,'receipt_xmin',xmin::text)::text "
+        "FROM partdist.shardpg_schema_creation_receipt WHERE shard_id=" UINT64_FORMAT
+        " AND relation_oid=%u AND database_oid=%u AND relfilenumber=%u",
+        auth->group_id, auth->relation, MyDatabaseId, auth->relfilenumber));
+    receipt = DatumGetJsonbP(DirectFunctionCall1(jsonb_in, CStringGetDatum(text)));
+    key.type = jbvString; key.val.string.val = "frame"; key.val.string.len = 5;
+    value = findJsonbValueFromContainer(&receipt->root, JB_FOBJECT, &key);
+    if (!value || value->type != jbvBinary) elog(ERROR, "committed schema creation authorization is missing");
+    frame = JsonbValueToJsonb(value);
+    key.val.string.val = "target"; key.val.string.len = 6;
+    value = findJsonbValueFromContainer(&frame->root, JB_FOBJECT, &key);
+    if (!value || value->type != jbvBinary) elog(ERROR, "committed schema target identity is missing");
+    target = JsonbValueToJsonb(value);
+    cluster = DatumGetCString(DirectFunctionCall1(uuid_out, UUIDPGetDatum(&database.cluster)));
+    db = DatumGetCString(DirectFunctionCall1(uuid_out, UUIDPGetDatum(&database.database)));
+    incarnation = DatumGetCString(DirectFunctionCall1(uuid_out, UUIDPGetDatum(&database.node_incarnation)));
+    creation_xid = json_u64(receipt, "creation_xid");
+    xid = XidFromFullTransactionId(FullTransactionIdFromU64(creation_xid));
+    if (!TransactionIdIsNormal(xid) || TransactionIdIsCurrentTransactionId(xid) || !TransactionIdDidCommit(xid) ||
+        json_u64(receipt, "receipt_xmin") != xid || json_u64(frame, "shard") != auth->group_id ||
+        strcmp(json_string(frame, "cluster_uuid"), cluster) || strcmp(json_string(frame, "database_uuid"), db) ||
+        strcmp(json_string(target, "cluster"), cluster) || strcmp(json_string(target, "database"), db) ||
+        strcmp(json_string(target, "node_incarnation"), incarnation) ||
+        json_u64(target, "node_id") != database.node_id || json_u64(target, "database_oid") != MyDatabaseId ||
+        json_u64(target, "system_identifier") != database.system_identifier ||
+        json_u64(target, "control_index") != database.control_index || json_u64(target, "control_term") != database.control_term)
+        ereport(ERROR, (errmsg("initial storage does not match the original committed schema receipt")));
+    expected.magic = UINT32_C(0x53495331); expected.version = 1;
+    expected.database = database; expected.group = auth->group_id; expected.generation = auth->generation;
+    expected.allocation_index = auth->allocation_index; expected.allocation_term = auth->allocation_term;
+    expected.allocation = auth->allocation; expected.creation_xid = creation_xid;
+    expected.creation = *DatumGetUUIDP(DirectFunctionCall1(uuid_in, CStringGetDatum(json_string(receipt, "request"))));
+    if (BuildShardFileSetEx(auth->relation, &expected.fileset, relations) < 1 ||
+        expected.fileset.rels[0].loc.relNumber != auth->relfilenumber)
+        elog(ERROR, "initial schema fileset cannot be reconstructed");
+    for (i = 0; i < expected.fileset.nrels; ++i)
+    {
+        HeapTuple tuple = SearchSysCache1(RELOID, ObjectIdGetDatum(relations[i]));
+        bool matches = HeapTupleIsValid(tuple) && HeapTupleHeaderGetRawXmin(tuple->t_data) == xid;
+        if (HeapTupleIsValid(tuple)) ReleaseSysCache(tuple);
+        if (!matches) elog(ERROR, "initial fileset includes a relation outside its original committed CREATE");
+    }
+    INIT_CRC32C(expected.checksum);
+    COMP_CRC32C(expected.checksum, &expected, offsetof(InitialSchemaStorageFile, checksum));
+    FIN_CRC32C(expected.checksum);
+    parent = psprintf("%s/pg_parwal", DataDir);
+    directory = psprintf("%s/%u", parent, auth->relation);
+    path = psprintf("%s/pg_raft_initial_storage." UINT64_FORMAT, DataDir, auth->group_id);
+    if (lstat(parent, &st) || !S_ISDIR(st.st_mode)) elog(ERROR, "initial ParWAL parent is missing or unsafe");
+    directory_present = lstat(directory, &st) == 0;
+    if ((!directory_present && errno != ENOENT) || (directory_present && !S_ISDIR(st.st_mode)))
+        elog(ERROR, "initial ParWAL directory is unavailable or unsafe");
+    fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    marker_present = fd >= 0;
+    if (!marker_present && errno != ENOENT) elog(ERROR, "initial storage receipt cannot be opened: %m");
+    if (marker_present)
+    {
+        offset = 0;
+        if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_size != sizeof(existing))
+        { close(fd); elog(ERROR, "initial storage receipt has an invalid extent"); }
+        while (offset < sizeof(existing))
+        {
+            ssize_t n = read(fd, (char *)&existing + offset, sizeof(existing) - offset);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) { close(fd); elog(ERROR, "initial storage receipt is incomplete"); }
+            offset += n;
+        }
+        if (memcmp(&expected, &existing, sizeof(existing)) || ShardDurableSyncFd(fd) ||
+            lstat(path, &named) || named.st_ino != st.st_ino || named.st_dev != st.st_dev)
+        { close(fd); elog(ERROR, "initial storage receipt differs from the native allocation and committed schema"); }
+        if (close(fd)) elog(ERROR, "cannot close initial storage receipt: %m");
+    }
+    else
+    {
+        char *temporary;
+        uint32 nonce;
+        if (!auth->allow_create || directory_present)
+            ereport(ERROR, (errmsg("historical ParWAL storage lacks its original initialization receipt"),
+                            errhint("Preserve the directory and group history; do not recreate missing historical components.")));
+        if (!pg_strong_random(&nonce, sizeof(nonce))) elog(ERROR, "cannot allocate storage receipt temporary name");
+        temporary = psprintf("%s.tmp.%d.%u", path, MyProcPid, nonce);
+        fd = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (fd < 0) elog(ERROR, "cannot create initial storage receipt: %m");
+        offset = 0;
+        while (offset < sizeof(expected))
+        {
+            ssize_t n = write(fd, (char *)&expected + offset, sizeof(expected) - offset);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) { close(fd); elog(ERROR, "cannot persist initial storage receipt: %m"); }
+            offset += n;
+        }
+        if (ShardDurableSyncFd(fd)) { close(fd); elog(ERROR, "cannot synchronize initial storage receipt: %m"); }
+        if (close(fd) || ShardDurableRenameSameDirectory(temporary, path))
+            elog(ERROR, "initial storage receipt installation outcome is unknown: %m");
+    }
+    if (!directory_present)
+    {
+        if (!auth->allow_create)
+            elog(ERROR, "historical ParWAL directory is missing; initialization is not authorized");
+        if (mkdir(directory, 0700)) elog(ERROR, "cannot create initial ParWAL directory: %m");
+    }
+    {
+        DIR *dir = opendir(directory);
+        struct dirent *entry;
+        bool empty = true;
+        if (!dir) elog(ERROR, "cannot inspect initial ParWAL directory: %m");
+        while ((entry = readdir(dir)) != NULL)
+            if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, "..")) { empty = false; break; }
+        if (closedir(dir) || !empty) elog(ERROR, "initial ParWAL directory already contains history");
+    }
+    if (ShardDurableSyncDirectory(directory) || ShardDurableSyncDirectory(parent) || ShardDurableSyncDirectory(DataDir))
+        elog(ERROR, "initial ParWAL directory synchronization outcome is unknown: %m");
+    return true;
+}
+
 void
 ShardSchemaCreateInit(void)
 {
+    *find_rendezvous_variable("partdist_initial_schema_storage_v1") = (void *)initial_schema_storage;
     RegisterXactCallback(schema_xact, NULL);
 }
