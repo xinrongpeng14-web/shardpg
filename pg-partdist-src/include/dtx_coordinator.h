@@ -9,6 +9,7 @@ extern bool shardpg_first_shard_coordinator;
 extern void DtxCoordinatorInit(void);
 extern void DtxRequireRouterHooks(void);
 extern void DtxEnlistPlan(PlannedStmt *plan);
+extern void DtxEnlistUtility(Node *stmt);
 /* Enter only with the exact committed coordinator seal and the original
  * executed branch's native identity/storage authority. The private verifier
  * must hold its adoption scope; SQL arguments alone cannot create a seal. */

@@ -523,6 +523,7 @@ partdist_process_utility(PlannedStmt *pstmt,
     /* Register COPY FROM target BEFORE the chain writes WAL */
     pg_partdist_process_utility(pstmt, queryString, readOnlyTree,
                                 context, params, queryEnv, dest, qc);
+    DtxEnlistUtility(pstmt->utilityStmt);
 
     /* T7.8：上一笔已提交的 DROP，在这条语句开头补发通知（常态一次原子读） */
     PartDistMaybeEmitPendingDropNotices();

@@ -396,6 +396,9 @@ try:
         finish_kernel=policy_kernel and 'SHARDPG_PREPARED_FINISH_API_VERSION' in (prefix/'include/postgresql/server/access/twophase.h').read_text()
         assert finish_status['native_prepared_finish_ready']==finish_kernel
         assert finish_status['native_prepared_finish_policy_version']==(1 if policy_kernel else 0)
+        cleanup_hook='shardpg_driver_prepare_cleanup_version' in (citus_headers/'distributed/remote_transaction.h').read_text()
+        assert finish_status['citus_driver_cleanup_version']==(1 if cleanup_hook else 0)
+        assert finish_status['native_driver_hooks_installed'] is (cleanup_hook and policy_kernel)
         result['native_finish_hook_installed']=finish_status['native_prepared_finish_ready']
         # Load the actual native final reader too; this fixture has no RNI
         # admission and cannot acquire authority from an SQL registration.

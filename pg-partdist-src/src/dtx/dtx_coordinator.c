@@ -4,8 +4,11 @@
  * The router owns client/task sockets, never votes or sends PREPARE. It parks
  * each task socket in dtx_handoff and forwards COMMIT to the chosen shard.
  * The shard coordinator seals its own enrolment list and publishes PREPARE.
- * Each original task backend consumes that command, prepares its own native
- * transaction, and votes only from XACT_EVENT_PREPARE (after EndPrepare).
+ * Each original task backend consumes that command and prepares its own native
+ * transaction. Legacy branches vote after EndPrepare. Sealed branches supply
+ * held native-image receipts collected independently by the shard coordinator.
+ * A driver with local state seals its original connection inventory, prepares
+ * locally through the core hooks, then asks that same coordinator to decide.
  *
  * The replicated DECISION is also the durable async delivery queue. No task
  * socket or router-local pg_dist_transaction row is required for phase two.
@@ -23,7 +26,9 @@
 #include "shard_xid.h"
 
 #include <dlfcn.h>
+#include <errno.h>
 #include "access/xact.h"
+#include "access/transam.h"
 #include "access/twophase_rmgr.h"
 #include "access/xlog.h"
 #include "catalog/namespace.h"
@@ -52,6 +57,7 @@
 #include "utils/json.h"
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
+#include "utils/numeric.h"
 #include "utils/snapmgr.h"
 #include "utils/timestamp.h"
 #include "utils/uuid.h"
@@ -98,6 +104,51 @@ static bool branch_native_protocol;
 static bool branch_inventory_frozen;
 static char *branch_inventory_json;
 static uint16 branch_inventory_node;
+
+typedef enum NativeDriverPhase
+{
+    NATIVE_DRIVER_SELECTED,
+    NATIVE_DRIVER_COLLECTING,
+    NATIVE_DRIVER_SEALED,
+    NATIVE_DRIVER_REMOTES_PREPARED,
+    NATIVE_DRIVER_LOCAL_PREPARED,
+    NATIVE_DRIVER_FINISHING
+} NativeDriverPhase;
+
+typedef struct NativeDriverRemote
+{
+    MultiConnection *original;
+    char gid[NAMEDATALEN];
+    uint32 node, database_oid;
+    uint64 system_id;
+    int nshards;
+    uint64 shards[DTX_PENDING_MAX_PAIRS];
+} NativeDriverRemote;
+
+typedef struct NativeDriverContext
+{
+    MemoryContext memory;
+    NativeDriverPhase phase;
+    int64 gxid, coordinator;
+    uint64 native_xid, connection, system_id;
+    uint32 node;
+    Oid database_oid;
+    pg_uuid_t request;
+    bool manifest_bound;
+    unsigned char manifest_digest[32];
+    char gid[NAMEDATALEN], host[128], request_text[37];
+    int port, nremote, nlocal;
+    Oid local_parts[DTX_PENDING_MAX_PAIRS];
+    int64 local_shards[DTX_PENDING_MAX_PAIRS];
+    NativeDriverRemote remotes[DTX_DRIVER_MAX_BRANCHES-1];
+} NativeDriverContext;
+
+static NativeDriverContext *native_driver;
+static bool native_driver_hooks_installed;
+static int native_driver_select(char *, Size);
+static int native_driver_prepare(const char *);
+static int native_driver_finish(const char *);
+static void native_driver_reset(void);
 
 
 static bool
@@ -359,12 +410,21 @@ DtxDriverGuardUtility(Node *stmt)
                         errdetail("The original prepared transaction is %s.", driver_seal.gid),
                         errhint("Retain the original request; no post-seal utility may change the participant set.")));
 }
-/* Citus local PREPARE is never authorized until the future driver path has
- * a durable, identity-bound participant seal and exact original GID proof. */
+/* This is a private backend scope, never a SQL-settable permission. The
+ * PREPARE callback advances the phase before clearing the transaction seal,
+ * so Citus can safely release its original execution resources afterwards. */
 static bool
 router_local_prepare_authorized(void)
 {
-    return false;
+    NativeDriverContext *d = native_driver;
+    if (!d || d->database_oid != MyDatabaseId || d->system_id != GetSystemIdentifier() ||
+        XidFromFullTransactionId(FullTransactionIdFromU64(d->native_xid)) != GetTopTransactionIdIfAny())
+        return false;
+    if (d->phase == NATIVE_DRIVER_LOCAL_PREPARED)
+        return true;
+    return d->phase == NATIVE_DRIVER_REMOTES_PREPARED && driver_seal.active &&
+           driver_seal.prepared_prefix && driver_seal.gxid == d->gxid &&
+           !strcmp(driver_seal.gid, d->gid);
 }
 static int prepare_timeout_ms = 30000;
 static int coordinate_timeout_ms = 180000;
@@ -762,6 +822,26 @@ DtxBranchPartitions(const Oid **partitions)
     return branch_gid[0] ? branch_nshards : 0;
 }
 
+/* COPY has no executor relation table. Enlist its real local relation before
+ * executing it, including an empty COPY, so selector reads never create the
+ * first-shard route or invent a participant during native COMMIT. */
+void
+DtxEnlistUtility(Node *stmt)
+{
+    CopyStmt *copy;
+    Oid relation;
+    if (!branch_gid[0] || inside_enlist || !stmt || !IsA(stmt, CopyStmt))
+        return;
+    copy = (CopyStmt *)stmt;
+    if (!copy->is_from || !copy->relation)
+        return;
+    relation = RangeVarGetRelid(copy->relation, AccessShareLock, false);
+    inside_enlist = true;
+    PG_TRY(); { enlist_relation(relation); }
+    PG_FINALLY(); { inside_enlist = false; }
+    PG_END_TRY();
+}
+
 PG_FUNCTION_INFO_V1(partdist_dtx_branch_begin);
 Datum
 partdist_dtx_branch_begin(PG_FUNCTION_ARGS)
@@ -934,6 +1014,14 @@ branch_callback(XactEvent event, void *arg)
 {
     MemoryContext saved = CurrentMemoryContext;
     bool sealed=branch_native_protocol || driver_seal.sealed_protocol;
+    if (event == XACT_EVENT_PREPARE && native_driver)
+    {
+        if (native_driver->phase != NATIVE_DRIVER_REMOTES_PREPARED ||
+            !driver_seal.active || !driver_seal.prepared_prefix ||
+            driver_seal.gxid != native_driver->gxid || strcmp(driver_seal.gid, native_driver->gid))
+            elog(PANIC, "native driver PREPARE lost its original committed participant seal");
+        native_driver->phase = NATIVE_DRIVER_LOCAL_PREPARED;
+    }
     if (event == XACT_EVENT_PREPARE || event == XACT_EVENT_ABORT ||
         event == XACT_EVENT_COMMIT || event == XACT_EVENT_PARALLEL_ABORT ||
         event == XACT_EVENT_PARALLEL_COMMIT)
@@ -970,6 +1058,8 @@ branch_callback(XactEvent event, void *arg)
     branch_nshards = 0;
     branch_native_protocol=false;
     handing_off = inside_enlist = router_started = false;
+    if (event == XACT_EVENT_ABORT && native_driver)
+        native_driver_reset();
 }
 
 void
@@ -1002,9 +1092,9 @@ router_local_state_requires_prepare(void)
            PartWALTouchedCount() > 0 || branch_gid[0] != '\0' || driver_seal.active;
 }
 
-/* Native driver PREPARE remains unavailable. Report stateless delegation
- * separately; neither a hook symbol nor this observation authorizes a local
- * write. router_commit rechecks the real transaction before any handoff. */
+/* Report installed orchestration separately from accepted capability. The
+ * positive admitted-data-group path is still awaiting acceptance; symbols or
+ * these observations alone never authorize native preparation or a vote. */
 PG_FUNCTION_INFO_V1(partdist_dtx_driver_protocol_status);
 Datum
 partdist_dtx_driver_protocol_status(PG_FUNCTION_ARGS)
@@ -1013,16 +1103,18 @@ partdist_dtx_driver_protocol_status(PG_FUNCTION_ARGS)
                   dlsym(RTLD_DEFAULT, "shardpg_prepare_remote_hook") != NULL &&
                   dlsym(RTLD_DEFAULT, "shardpg_finish_driver_hook") != NULL;
     bool citus = dlsym(RTLD_DEFAULT, "remote_transaction_local_prepare_hook") != NULL;
+    const uint32 *cleanup = dlsym(RTLD_DEFAULT, "shardpg_driver_prepare_cleanup_version");
     char *json;
 
     if (!superuser())
         ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
                         errmsg("VACU driver status requires superuser")));
     json = psprintf("{\"api_version\":1,\"kernel_hook_slots_present\":%s,"
-                    "\"citus_scoped_hook_present\":%s,\"native_prepared_image_ready\":%s,\"native_prepared_scope_ready\":%s,\"native_prepared_finish_ready\":%s,\"native_prepared_finish_policy_version\":%u,\"driver_prepare_ready\":false,"
+                    "\"citus_scoped_hook_present\":%s,\"citus_driver_cleanup_version\":%u,\"native_driver_hooks_installed\":%s,\"native_prepared_image_ready\":%s,\"native_prepared_scope_ready\":%s,\"native_prepared_finish_ready\":%s,\"native_prepared_finish_policy_version\":%u,\"driver_prepare_ready\":false,"
                     "\"stateless_driver_ready\":%s,\"local_transaction_requires_prepare\":%s,"
                     "\"remote_commits_blocked\":%s}", kernel ? "true" : "false",
-                    citus ? "true" : "false", DtxNativePreparedSupported() ? "true" : "false",
+                    citus ? "true" : "false", cleanup ? *cleanup : 0,
+                    native_driver_hooks_installed ? "true" : "false", DtxNativePreparedSupported() ? "true" : "false",
                     DtxNativePreparedScopeSupported() ? "true" : "false",
                     DtxNativePreparedFinishInstalled() ? "true" : "false",
                     DtxNativePreparedFinishSupported() ? 1U : 0U,
@@ -1251,6 +1343,10 @@ router_begin(MultiConnection *connection, StringInfo command)
                         errmsg("VACU cannot open a remote branch after sealing"),
                         errdetail("The original prepared transaction is %s.", driver_seal.gid),
                         errhint("Resolve the original request without adding a participant.")));
+    if (native_driver && (native_driver->phase != NATIVE_DRIVER_SELECTED ||
+                          connection->connectionId == native_driver->connection))
+        ereport(ERROR, (errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
+                        errmsg("native driver cannot change its original executed connection inventory")));
     if (!shardpg_first_shard_coordinator || MyBackendType != B_BACKEND) return;
     if (gxid <= 0)
         elog(ERROR, "router must allocate gxid and start_ts before opening a shard branch");
@@ -1259,6 +1355,536 @@ router_begin(MultiConnection *connection, StringInfo command)
     appendStringInfo(command, "SELECT partdist.dtx_branch_begin(%s);",
                      quote_literal_cstr(connection->remoteTransaction.preparedName));
     router_started = true;
+}
+
+/* All task commands below use the ORIGINAL execution socket. Unlike a
+ * control RPC it must remain INTRANS until handoff reaches ReadyForQuery. */
+static char *
+native_task_command(MultiConnection *task, const char *sql, bool handoff,
+                    TimestampTz started)
+{
+    PGconn *conn = task->pgConn;
+    char *answer = NULL, *failure = NULL;
+    int count = 0, flush;
+    if (!conn || task->remoteTransaction.transactionFailed ||
+        PQstatus(conn) != CONNECTION_OK || PQtransactionStatus(conn) != PQTRANS_INTRANS ||
+        PQsetnonblocking(conn,1) != 0 ||
+        !PQsendQuery(conn, sql))
+        ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
+                        errmsg("native driver original task connection is unavailable")));
+    while ((flush = PQflush(conn)) == 1)
+        rpc_wait(conn, WL_SOCKET_WRITEABLE, started, prepare_timeout_ms, "original task send");
+    if (flush < 0)
+        elog(ERROR, "native driver task send failed; original outcome is unknown");
+    for (;;)
+    {
+        PGresult *res;
+        ExecStatusType status;
+        if (!PQconsumeInput(conn))
+            elog(ERROR, "native driver task response was lost; original outcome is unknown");
+        if (PQisBusy(conn))
+        {
+            rpc_wait(conn, WL_SOCKET_READABLE, started, prepare_timeout_ms, "original task response");
+            continue;
+        }
+        res = PQgetResult(conn);
+        if (!res) break;
+        count++; status = PQresultStatus(res);
+        if (status == PGRES_COMMAND_OK || (status == PGRES_TUPLES_OK &&
+            PQntuples(res) == 1 && PQnfields(res) == 1 && !PQgetisnull(res,0,0)))
+        {
+            if (!answer) answer = pstrdup(status == PGRES_COMMAND_OK ? "t" : PQgetvalue(res,0,0));
+        }
+        else if (!failure)
+            failure = pstrdup(PQresultErrorMessage(res)[0] ? PQresultErrorMessage(res) : "Invalid original task response.");
+        PQclear(res);
+        if (status == PGRES_COPY_IN || status == PGRES_COPY_OUT || status == PGRES_COPY_BOTH)
+            elog(ERROR, "native driver control cannot enter COPY on an original task");
+    }
+    if (failure || !answer || count != 1 || PQstatus(conn) != CONNECTION_OK ||
+        PQtransactionStatus(conn) != (handoff ? PQTRANS_IDLE : PQTRANS_INTRANS))
+        ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
+                        errmsg("native driver original task did not finish its requested stage"),
+                        errdetail_internal("%s", failure ? failure : "ReadyForQuery did not confirm the original transaction state; preserve its outcome.")));
+    return answer;
+}
+
+static JsonbValue *
+native_driver_field(Jsonb *object, const char *key)
+{
+    JsonbValue *value;
+    if (!object || !JB_ROOT_IS_OBJECT(object) ||
+        !(value = getKeyJsonValueFromContainer(&object->root, key, strlen(key), NULL)))
+        elog(ERROR, "native driver reply is missing field %s", key);
+    return value;
+}
+
+static Jsonb *
+native_driver_object(Jsonb *parent, const char *key)
+{
+    Jsonb *object = JsonbValueToJsonb(native_driver_field(parent,key));
+    if (!JB_ROOT_IS_OBJECT(object)) elog(ERROR, "native driver reply field %s is not an object", key);
+    return object;
+}
+
+static char *
+native_driver_text(Jsonb *object, const char *key)
+{
+    JsonbValue *value = native_driver_field(object,key);
+    if (value->type != jbvString || value->val.string.len <= 0 ||
+        memchr(value->val.string.val,'\0',value->val.string.len))
+        elog(ERROR, "native driver reply field %s is not a nonempty string", key);
+    return pnstrdup(value->val.string.val,value->val.string.len);
+}
+
+static int64
+native_driver_number(JsonbValue *value)
+{
+    char *text;
+    int64 number;
+    if (value->type != jbvNumeric) elog(ERROR, "native driver reply requires an exact positive integer");
+    text = DatumGetCString(DirectFunctionCall1(numeric_out,NumericGetDatum(value->val.numeric)));
+    number = pg_strtoint64(text); pfree(text);
+    if (number <= 0) elog(ERROR, "native driver reply requires a positive integer");
+    return number;
+}
+
+static void
+native_driver_reset(void)
+{
+    NativeDriverContext *d = native_driver;
+    native_driver = NULL;
+    if (d) MemoryContextDelete(d->memory);
+}
+
+/* Selector reads an already chosen route only. It never prepares a branch,
+ * seals consensus history, or creates an outcome. COPY enlists its original
+ * relation in the utility path, so it also has a route before this point. */
+static int
+native_driver_select(char *gid, Size capacity)
+{
+    MemoryContext memory, previous;
+    NativeDriverContext *d;
+    char *sql, *reply;
+    int64 coord;
+    uint32 nonce;
+    int tries;
+    dlist_iter it;
+    if (!router_started || !shardpg_first_shard_coordinator || MyBackendType != B_BACKEND ||
+        !router_local_state_requires_prepare())
+        return 0;
+    if (native_driver)
+        elog(ERROR, "native driver selection cannot replace an existing original request");
+    if (metadata_native_commit)
+        ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                        errmsg("fixed metadata command unexpectedly enlisted business data"),
+                        errhint("Keep the management operation pending; its native-commit exception cannot acquire a business driver.")));
+    if (!native_driver_hooks_installed || !pg_partdist_dtx_2pc_enabled ||
+        !DtxNativePreparedFinishInstalled() || !enableFsync || ConfigReloadPending ||
+        IsSubTransaction() || branch_gid[0] || TsoCurrentGxid() <= 0 || TsoPeekStartTs() <= 0)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("native driver requires its original top-level VACU transaction and matching durable runtime")));
+    sql = psprintf("SELECT coalesce((SELECT coord_gsid FROM partdist.dtx_route WHERE gxid=" INT64_FORMAT "),0)", TsoCurrentGxid());
+    reply = tso_control(sql); coord = pg_strtoint64(reply); pfree(sql); pfree(reply);
+    if (coord <= 0)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("native driver has no original first-shard route"),
+                        errhint("Check original branch registration, including COPY utility hooks; no PREPARE or decision was requested.")));
+    for (tries = 0; tries < 16; tries++)
+    {
+        bool collision = false;
+        if (!pg_strong_random(&nonce,sizeof(nonce))) elog(ERROR, "cannot allocate original native driver identity");
+        nonce |= UINT32_C(0x80000000);
+        dlist_foreach(it,&InProgressTransactions)
+        {
+            MultiConnection *c = dlist_container(MultiConnection,transactionNode,it.cur);
+            if (c->connectionId == (uint64)nonce) collision = true;
+        }
+        if (!collision) break;
+    }
+    if (tries == 16) elog(ERROR, "native driver identity collides with original task connections");
+    memory = AllocSetContextCreate(TopMemoryContext,"VACU original native driver",ALLOCSET_DEFAULT_SIZES);
+    previous = MemoryContextSwitchTo(memory);
+    d = palloc0(sizeof(*d)); d->memory = memory; native_driver = d;
+    MemoryContextSwitchTo(previous);
+    d->gxid = TsoCurrentGxid(); d->coordinator = coord; d->connection = nonce;
+    d->node = PartDistLocalNodeId(); d->system_id = GetSystemIdentifier(); d->database_oid = MyDatabaseId;
+    d->native_xid = U64FromFullTransactionId(GetTopFullTransactionId());
+    if (!d->node || d->node > 32767 || !pg_strong_random(d->request.data,sizeof(d->request.data)))
+        elog(ERROR, "native driver requires a valid original node and request UUID");
+    d->request.data[6] = (d->request.data[6] & 0x0f) | 0x40;
+    d->request.data[8] = (d->request.data[8] & 0x3f) | 0x80;
+    strlcpy(d->request_text,DatumGetCString(DirectFunctionCall1(uuid_out,UUIDPGetDatum(&d->request))),sizeof(d->request_text));
+    if (snprintf(d->gid,sizeof(d->gid),"shardpg_fc_" INT64_FORMAT "_" INT64_FORMAT "_" UINT64_FORMAT,
+                 d->gxid,d->coordinator,d->connection) >= sizeof(d->gid) || strlen(d->gid) >= capacity)
+        elog(ERROR, "native driver original GID exceeds the protocol limit");
+    coordinator_address(coord,d->host,&d->port);
+    strlcpy(gid,d->gid,capacity);
+    return 1;
+}
+
+/* Each control request has its own committed transaction; all use this one
+ * original UUID and the remaining outer budget. No sent request is replayed
+ * merely because a connection timed out or a response disappeared. */
+static int
+native_driver_remaining(TimestampTz started)
+{
+    long seconds;
+    int microseconds;
+    int64 remaining;
+    TimestampDifference(started,GetCurrentTimestamp(),&seconds,&microseconds);
+    remaining = (int64)coordinate_timeout_ms - (int64)seconds*1000 - microseconds/1000;
+    if (remaining <= 0)
+        ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE), errmsg("native driver original request budget expired; outcome is unknown")));
+    return (int)remaining;
+}
+
+static char *
+native_driver_control(NativeDriverContext *d, const char *sql, TimestampTz started)
+{
+    return rpc_with_budget(d->host,d->port,NULL,sql,native_driver_remaining(started));
+}
+
+static void
+native_driver_remote_inventory(NativeDriverContext *d, MultiConnection *task,
+                               TimestampTz started)
+{
+    NativeDriverRemote *remote;
+    Jsonb *inventory, *array;
+    JsonbValue *shards;
+    char *reply, *gid, *sid, canonical[32], *end;
+    unsigned long long parsed_sid;
+    uint64 xid, coord, connection;
+    int i;
+    if (d->nremote >= DTX_DRIVER_MAX_BRANCHES-1 || task->connectionId == d->connection)
+        elog(ERROR, "native driver connection inventory exceeds its original identity bounds");
+    reply = native_task_command(task,"SET CONSTRAINTS ALL IMMEDIATE",false,started); pfree(reply);
+    reply = native_task_command(task,"SELECT partdist.dtx_branch_inventory()",false,started);
+    inventory = DatumGetJsonbP(DirectFunctionCall1(jsonb_in,CStringGetDatum(reply))); pfree(reply);
+    if (!JB_ROOT_IS_OBJECT(inventory) || JsonContainerSize(&inventory->root) != 7)
+        elog(ERROR, "original branch returned an incomplete or incompatible inventory");
+    gid = native_driver_text(inventory,"gid"); sid = native_driver_text(inventory,"system_identifier");
+    if (!DtxDriverGidParse(gid,&xid,&coord,&connection) || xid != (uint64)d->gxid ||
+        coord != (uint64)d->coordinator || connection != task->connectionId ||
+        native_driver_number(native_driver_field(inventory,"gxid")) != d->gxid ||
+        native_driver_number(native_driver_field(inventory,"coordinator")) != d->coordinator)
+        elog(ERROR, "original branch inventory changed its executed GID or coordinator");
+    remote = &d->remotes[d->nremote];
+    for (i = 0; i < d->nremote; i++)
+        if (!strcmp(d->remotes[i].gid,gid)) elog(ERROR, "original branch inventory contains a duplicate GID");
+    {
+        int64 node = native_driver_number(native_driver_field(inventory,"node"));
+        int64 database = native_driver_number(native_driver_field(inventory,"database_oid"));
+        if (node > 32767 || database > UINT32_MAX) elog(ERROR, "original branch inventory has invalid PG identity bounds");
+        remote->node = (uint32)node; remote->database_oid = (uint32)database;
+    }
+    errno = 0; parsed_sid = strtoull(sid,&end,10);
+    snprintf(canonical,sizeof(canonical),UINT64_FORMAT,(uint64)parsed_sid);
+    if (errno || *end || !parsed_sid || strcmp(canonical,sid)) elog(ERROR, "original branch system identifier is invalid");
+    remote->system_id = (uint64)parsed_sid;
+    strlcpy(remote->gid,gid,sizeof(remote->gid)); remote->original = task;
+    shards = native_driver_field(inventory,"shards"); array = JsonbValueToJsonb(shards);
+    if (!JB_ROOT_IS_ARRAY(array) || JB_ROOT_IS_SCALAR(array) ||
+        !(remote->nshards = JsonContainerSize(&array->root)) || remote->nshards > DTX_PENDING_MAX_PAIRS)
+        elog(ERROR, "original branch shard inventory is incomplete or too large");
+    for (i = 0; i < remote->nshards; i++)
+    {
+        remote->shards[i] = (uint64)native_driver_number(getIthJsonbValueFromContainer(&array->root,i));
+        if (i && remote->shards[i] <= remote->shards[i-1]) elog(ERROR, "original branch shard inventory is not canonical");
+    }
+    d->nremote++;
+}
+
+static void
+native_driver_local_inventory(NativeDriverContext *d)
+{
+    bool pushed = false;
+    int n = PartWALTouchedCount(), i, j;
+    if (n > DTX_PENDING_MAX_PAIRS) elog(ERROR, "native driver local shard inventory is too large");
+    d->nlocal = PartWALCopyTouched(d->local_parts,n);
+    if (d->nlocal > n) elog(ERROR, "native driver local shard inventory changed during capture");
+    if (SPI_connect() != SPI_OK_CONNECT) elog(ERROR, "cannot inspect native driver local shard mappings");
+    PG_TRY();
+    {
+        if (!ActiveSnapshotSet()) { PushActiveSnapshot(GetTransactionSnapshot()); pushed = true; }
+        for (i = 0; i < d->nlocal; i++)
+        {
+            Oid types[1] = {OIDOID}; Datum values[1] = {ObjectIdGetDatum(d->local_parts[i])}; bool isnull;
+            Datum value;
+            if (SPI_execute_with_args("SELECT global_shard_id FROM partdist.shard_identity WHERE local_oid=$1",
+                1,types,values,NULL,true,2) != SPI_OK_SELECT || SPI_processed != 1)
+                elog(ERROR, "native driver touched shard has no exact global mapping");
+            value = SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull);
+            if (isnull || (d->local_shards[i] = DatumGetInt64(value)) <= 0)
+                elog(ERROR, "native driver touched shard has an invalid global mapping");
+        }
+    }
+    PG_FINALLY(); { if (pushed) PopActiveSnapshot(); SPI_finish(); } PG_END_TRY();
+    /* Adoption binds each local/global pair; canonical local OID order is
+     * independent from the separately sorted global wire shard array. */
+    for (i = 1; i < d->nlocal; i++)
+        for (j = i; j > 0 && d->local_parts[j] < d->local_parts[j-1]; j--)
+        {
+            Oid oid = d->local_parts[j]; int64 shard = d->local_shards[j];
+            d->local_parts[j] = d->local_parts[j-1]; d->local_shards[j] = d->local_shards[j-1];
+            d->local_parts[j-1] = oid; d->local_shards[j-1] = shard;
+        }
+}
+
+static DtxDriverWireInfo *
+native_driver_wire(Jsonb *record, const char *field)
+{
+    char *hex = native_driver_text(record,field);
+    Size length = strlen(hex);
+    unsigned char *frame;
+    DtxDriverWireInfo *manifest = palloc0(sizeof(*manifest));
+    if (!length || (length & 1) || length > DTX_DRIVER_WIRE_MAX*2 || strspn(hex,"0123456789abcdef") != length)
+        elog(ERROR, "native driver reply has an invalid canonical manifest");
+    frame = palloc(length/2);
+    if (hex_decode(hex,length,(char *)frame) != length/2) elog(ERROR, "native driver manifest is truncated");
+    DtxDriverWireValidate(frame,length/2,manifest);
+    return manifest;
+}
+
+/* The reply comes directly from the independent native producer, never from
+ * a SQL projection row. Compare it with the original complete executed set. */
+static Jsonb *
+native_driver_reply(NativeDriverContext *d, const char *reply)
+{
+    Jsonb *inspection = DatumGetJsonbP(DirectFunctionCall1(jsonb_in,CStringGetDatum(reply)));
+    Jsonb *state = native_driver_object(inspection,"driver_state");
+    DtxDriverWireInfo *manifest = native_driver_wire(state,"manifest_frame");
+    int i, j;
+    if (manifest->kind != DTX_DRIVER_PREPARE_SET || manifest->gxid != (uint64)d->gxid ||
+        manifest->coord_group != (uint64)d->coordinator || manifest->driver_node != d->node ||
+        manifest->driver_system_id != d->system_id || manifest->driver_database_oid != d->database_oid ||
+        strcmp(manifest->driver_gid,d->gid) || memcmp(manifest->request_uuid,d->request.data,16) ||
+        manifest->branch_count != d->nremote+1 ||
+        (d->manifest_bound && memcmp(d->manifest_digest,manifest->digest,32)))
+        elog(ERROR, "native driver manifest differs from its original executed transaction");
+    for (i = 0; i < manifest->branch_count; i++)
+    {
+        DtxDriverBranch *branch = &manifest->branches[i];
+        if (branch->is_driver)
+        {
+            if (strcmp(branch->gid,d->gid) || !branch->local_nonshard_writes || branch->shard_count != d->nlocal)
+                elog(ERROR, "native driver manifest changed its original local state");
+            for (j = 0; j < d->nlocal; j++)
+            {
+                int k;
+                for (k = 0; k < d->nlocal; k++) if (manifest->shards[branch->shard_offset+k] == (uint64)d->local_shards[j]) break;
+                if (k == d->nlocal) elog(ERROR, "native driver manifest lost an original local shard");
+            }
+        }
+        else
+        {
+            NativeDriverRemote *remote = NULL;
+            for (j = 0; j < d->nremote; j++) if (!strcmp(branch->gid,d->remotes[j].gid)) { remote = &d->remotes[j]; break; }
+            if (!remote || branch->node != remote->node || branch->system_id != remote->system_id ||
+                branch->database_oid != remote->database_oid || branch->local_nonshard_writes ||
+                branch->shard_count != remote->nshards ||
+                memcmp(manifest->shards+branch->shard_offset,remote->shards,sizeof(uint64)*remote->nshards))
+                elog(ERROR, "native driver manifest changed an original executed remote branch");
+        }
+    }
+    memcpy(d->manifest_digest,manifest->digest,32); d->manifest_bound = true;
+    return inspection;
+}
+
+static void
+native_driver_original_receipt(NativeDriverContext *d, Jsonb *inspection)
+{
+    Jsonb *votes = native_driver_object(native_driver_object(inspection,"driver_state"),"votes");
+    int i;
+    for (i = 0; i <= d->nremote; i++)
+    {
+        char key[16]; JsonbValue *entry; DtxDriverWireInfo *vote;
+        snprintf(key,sizeof(key),"%d",i);
+        entry = getKeyJsonValueFromContainer(&votes->root,key,strlen(key),NULL);
+        if (!entry || entry->type == jbvNull) continue;
+        vote = native_driver_wire(JsonbValueToJsonb(entry),"frame");
+        if (vote->kind != DTX_DRIVER_PREPARED_VOTE || vote->branch_count != 1 ||
+            vote->gxid != (uint64)d->gxid || vote->coord_group != (uint64)d->coordinator ||
+            memcmp(vote->seal,d->manifest_digest,32) || memcmp(vote->request_uuid,d->request.data,16))
+            elog(ERROR, "native driver receipt differs from its original committed manifest");
+        if (vote->branches[0].is_driver && !strcmp(vote->branches[0].gid,d->gid))
+        {
+            if (vote->native_xid != d->native_xid)
+                elog(ERROR, "native driver receipt identifies a different original native full XID");
+            return;
+        }
+    }
+    elog(ERROR, "native driver has no receipt for its original prepared full XID");
+}
+
+static void
+native_driver_error_context(void *arg)
+{
+    NativeDriverContext *d = arg;
+    errcontext("Original VACU driver %s, request %s, gxid " INT64_FORMAT ", coordinator " INT64_FORMAT
+               ". Preserve this request and inspect native history; do not repeat business writes after an unknown result.",
+               d->gid,d->request_text,d->gxid,d->coordinator);
+}
+
+static int
+native_driver_prepare(const char *gid)
+{
+    NativeDriverContext *d = native_driver;
+    dlist_iter it;
+    TimestampTz started = GetCurrentTimestamp();
+    StringInfoData remote_json, sql;
+    int64 local_sorted[DTX_PENDING_MAX_PAIRS];
+    char *request, *reply;
+    int i, j;
+    ErrorContextCallback callback;
+    if (!d || d->phase != NATIVE_DRIVER_SELECTED || !gid || strcmp(gid,d->gid) ||
+        d->gxid != TsoCurrentGxid() || d->database_oid != MyDatabaseId ||
+        d->native_xid != U64FromFullTransactionId(GetTopFullTransactionId()))
+        elog(ERROR, "native driver preparation lost its original transaction scope");
+    d->phase = NATIVE_DRIVER_COLLECTING;
+    callback.callback = native_driver_error_context; callback.arg = d;
+    callback.previous = error_context_stack; error_context_stack = &callback;
+    PG_TRY();
+    {
+        dlist_foreach(it,&InProgressTransactions)
+        {
+            MultiConnection *task = dlist_container(MultiConnection,transactionNode,it.cur);
+            native_driver_remote_inventory(d,task,started);
+        }
+        if (!d->nremote) elog(ERROR, "native driver has no original executed remote branches");
+        native_driver_local_inventory(d);
+        initStringInfo(&remote_json); appendStringInfoChar(&remote_json,'[');
+        for (i = 0; i < d->nremote; i++)
+        {
+            NativeDriverRemote *remote = &d->remotes[i];
+            if (i) appendStringInfoChar(&remote_json,',');
+            appendStringInfoString(&remote_json,"{\"gid\":"); escape_json(&remote_json,remote->gid);
+            appendStringInfoString(&remote_json,",\"hostname\":"); escape_json(&remote_json,remote->original->hostname);
+            appendStringInfo(&remote_json,",\"port\":%d,\"shards\":[",remote->original->port);
+            for (j = 0; j < remote->nshards; j++) appendStringInfo(&remote_json,"%s" UINT64_FORMAT,j ? "," : "",remote->shards[j]);
+            appendStringInfoString(&remote_json,"]}");
+        }
+        appendStringInfoChar(&remote_json,']');
+        memcpy(local_sorted,d->local_shards,sizeof(int64)*d->nlocal);
+        qsort(local_sorted,d->nlocal,sizeof(int64),branch_shard_compare);
+        request = DatumGetCString(DirectFunctionCall1(uuid_out,UUIDPGetDatum(&d->request)));
+        initStringInfo(&sql);
+        appendStringInfo(&sql,"SELECT partdist.pg_raft_dtx_driver_seal(" INT64_FORMAT "," INT64_FORMAT ",%u,%s,ARRAY[",
+                         d->coordinator,d->gxid,d->node,quote_literal_cstr(d->gid));
+        for (i = 0; i < d->nlocal; i++) appendStringInfo(&sql,"%s" INT64_FORMAT,i ? "," : "",local_sorted[i]);
+        appendStringInfo(&sql,"]::bigint[],true,%s::jsonb,%s::uuid)",quote_literal_cstr(remote_json.data),quote_literal_cstr(request));
+        reply = native_driver_control(d,sql.data,started);
+        (void)native_driver_reply(d,reply); pfree(reply);
+        d->phase = NATIVE_DRIVER_SEALED;
+        /* Bind only this original driver, then let the native authority read
+         * and adopt the committed seal. SQL mapping rows grant no authority. */
+        strlcpy(branch_gid,d->gid,sizeof(branch_gid)); branch_xid = d->gxid;
+        coordinator = d->coordinator; branch_connection = d->connection; branch_nshards = d->nlocal;
+        memcpy(branch_partitions,d->local_parts,sizeof(Oid)*d->nlocal);
+        memcpy(branch_shards,d->local_shards,sizeof(int64)*d->nlocal);
+        strlcpy(coord_host,d->host,sizeof(coord_host)); coord_port = d->port;
+        branch_native_protocol = true; TsoSetCoordinator(d->coordinator);
+        {
+            void **slot = find_rendezvous_variable("partdist_dtx_seal_authority_v1");
+            const DtxSealAuthorityV1 *authority = slot ? *slot : NULL;
+            if (!authority || authority->api_version != 1 || authority->struct_bytes != sizeof(*authority) ||
+                !authority->adopt || !authority->adopt(d->gid,d->gxid,d->coordinator,
+                    d->local_parts,d->local_shards,d->nlocal,d->request.data))
+                elog(ERROR, "original native driver could not adopt its committed complete participant seal");
+        }
+        /* Wait for every original PREPARE ReadyForQuery before opening any
+         * held source verifier. EndPrepare callbacks still hold their GXACT. */
+        for (i = 0; i < d->nremote; i++)
+        {
+            MultiConnection *task = d->remotes[i].original;
+            task->remoteTransaction.transactionState = REMOTE_TRANS_COMMITTED;
+            reply = native_task_command(task,"CALL partdist.dtx_handoff()",true,started); pfree(reply);
+        }
+        for (i = 0; i < d->nremote; i++)
+        {
+            resetStringInfo(&sql);
+            appendStringInfo(&sql,"SELECT partdist.pg_raft_dtx_branch_vote(" INT64_FORMAT "," INT64_FORMAT ",%s,%s::uuid)",
+                             d->coordinator,d->gxid,quote_literal_cstr(d->remotes[i].gid),quote_literal_cstr(request));
+            reply = native_driver_control(d,sql.data,started);
+            (void)native_driver_reply(d,reply); pfree(reply);
+        }
+        PartDistDtxNotePrepareGid(d->gid);
+        d->phase = NATIVE_DRIVER_REMOTES_PREPARED;
+    }
+    PG_FINALLY();
+    {
+        error_context_stack = callback.previous;
+        for (i = 0; i < d->nremote; i++)
+        {
+            MultiConnection *task = d->remotes[i].original;
+            if (task && task->pgConn && task->remoteTransaction.transactionState == REMOTE_TRANS_COMMITTED)
+                ShutdownConnection(task);
+            /* Citus frees these at XACT_EVENT_PREPARE. Keep only copies. */
+            d->remotes[i].original = NULL;
+        }
+    }
+    PG_END_TRY();
+    return 1;
+}
+
+/* Runs after the original native transaction and GXACT ownership have been
+ * released. Every write below is an independent request under the same UUID.
+ * An error preserves prepared branches and never requests ABORT. */
+static int
+native_driver_finish(const char *gid)
+{
+    NativeDriverContext *d = native_driver;
+    MemoryContext previous;
+    TimestampTz started = GetCurrentTimestamp();
+    ErrorContextCallback callback;
+    char *request, *sql, *reply;
+    Jsonb *inspection, *terminal;
+    int64 cts;
+    uint64 next_xid;
+    if (!d || d->phase != NATIVE_DRIVER_LOCAL_PREPARED || !gid || strcmp(gid,d->gid) || IsTransactionState())
+        elog(ERROR, "native driver finish requires its released original prepared transaction");
+    previous = MemoryContextSwitchTo(d->memory);
+    callback.callback = native_driver_error_context; callback.arg = d;
+    callback.previous = error_context_stack; error_context_stack = &callback;
+    d->phase = NATIVE_DRIVER_FINISHING;
+    PG_TRY();
+    {
+        request = DatumGetCString(DirectFunctionCall1(uuid_out,UUIDPGetDatum(&d->request)));
+        sql = psprintf("SELECT partdist.pg_raft_dtx_driver_vote(" INT64_FORMAT "," INT64_FORMAT ",%s::uuid)",
+                       d->coordinator,d->gxid,quote_literal_cstr(request));
+        reply = native_driver_control(d,sql,started);
+        inspection = native_driver_reply(d,reply); native_driver_original_receipt(d,inspection);
+        sql = psprintf("SELECT partdist.pg_raft_dtx_driver_choose_commit(" INT64_FORMAT "," INT64_FORMAT ",%s::uuid)",
+                       d->coordinator,d->gxid,quote_literal_cstr(request));
+        reply = native_driver_control(d,sql,started); (void)native_driver_reply(d,reply);
+        sql = psprintf("SELECT partdist.pg_raft_dtx_driver_final(" INT64_FORMAT "," INT64_FORMAT ",1,%s::uuid)",
+                       d->coordinator,d->gxid,quote_literal_cstr(request));
+        reply = native_driver_control(d,sql,started); inspection = native_driver_reply(d,reply);
+        terminal = native_driver_object(native_driver_object(inspection,"driver_state"),"terminal");
+        if (native_driver_number(native_driver_field(terminal,"verdict")) != DTX_VERDICT_COMMIT)
+            elog(ERROR, "native driver final did not confirm COMMIT");
+        cts = native_driver_number(native_driver_field(terminal,"commit_ts"));
+        sql = psprintf("SELECT partdist.dtx_finish_decision(" INT64_FORMAT "," INT64_FORMAT ",1," INT64_FORMAT ")",
+                       d->gxid,d->coordinator,cts);
+        reply = rpc_poll("127.0.0.1",PostPortNumber,sql,native_driver_remaining(started),"f");
+        /* Positive canonical FINAL plus the ORIGINAL native XID's actual PG
+         * CLOG completion is required. Missing SQL rows or GIDs alone are not
+         * completion evidence, including after concurrent async delivery. */
+        next_xid = U64FromFullTransactionId(ReadNextFullTransactionId());
+        if (strcmp(reply,"t") || GetSystemIdentifier() != d->system_id ||
+            next_xid < d->native_xid || next_xid-d->native_xid >= INT32_MAX ||
+            !TransactionIdDidCommit(XidFromFullTransactionId(FullTransactionIdFromU64(d->native_xid))))
+            ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
+                            errmsg("native driver COMMIT is durable but original local completion is not confirmed")));
+    }
+    PG_FINALLY();
+    {
+        error_context_stack = callback.previous;
+        MemoryContextSwitchTo(previous);
+        native_driver_reset();
+    }
+    PG_END_TRY();
+    return 1;
 }
 
 static bool
@@ -1278,7 +1904,7 @@ router_commit(void)
         ereport(ERROR,
             (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
              errmsg("VACU remote commit with local transaction state requires durable local driver preparation"),
-             errdetail("The local driver cannot yet recover its original prepared transaction from the coordinator's durable decision."),
+             errdetail("Native driver preparation was not selected for this original transaction; remote delegation cannot replace its local PREPARE."),
              errhint("Preserve the transaction outcome and upgrade only after the local PREPARE and recovery protocol is verified; no remote commit decision was requested by this path.")));
     /* Quiesce task sockets and finish enrolment, including COPY/empty branches.
      * These are execution acknowledgements, not PREPARE votes. */
@@ -1583,6 +2209,12 @@ DtxCoordinatorInit(void)
     BranchHook *begin = (BranchHook *) dlsym(RTLD_DEFAULT, "remote_transaction_branch_hook");
     DelegateHook *delegate = (DelegateHook *) dlsym(RTLD_DEFAULT, "remote_transaction_delegate_hook");
     DelegateHook *local_prepare = (DelegateHook *) dlsym(RTLD_DEFAULT, "remote_transaction_local_prepare_hook");
+    typedef int (*SelectHook)(char *, Size);
+    typedef int (*DriverStepHook)(const char *);
+    SelectHook *select_driver = (SelectHook *)dlsym(RTLD_DEFAULT,"shardpg_select_driver_hook");
+    DriverStepHook *prepare_driver = (DriverStepHook *)dlsym(RTLD_DEFAULT,"shardpg_prepare_remote_hook");
+    DriverStepHook *finish_driver = (DriverStepHook *)dlsym(RTLD_DEFAULT,"shardpg_finish_driver_hook");
+    const uint32 *cleanup = (const uint32 *)dlsym(RTLD_DEFAULT,"shardpg_driver_prepare_cleanup_version");
     BackgroundWorker worker;
     void **metadata_rv = find_rendezvous_variable("partdist_metadata_native_commit_v1");
     static const DtxSealReceiverV1 receiver={1,sizeof(DtxSealReceiverV1),driver_seal_enter};
@@ -1607,6 +2239,18 @@ DtxCoordinatorInit(void)
     }
     if (local_prepare)
         *local_prepare = router_local_prepare_authorized;
+    if (select_driver && prepare_driver && finish_driver && local_prepare && cleanup && *cleanup == 1 &&
+        DtxNativePreparedFinishInstalled())
+    {
+        if ((*select_driver && *select_driver != native_driver_select) ||
+            (*prepare_driver && *prepare_driver != native_driver_prepare) ||
+            (*finish_driver && *finish_driver != native_driver_finish))
+            elog(ERROR, "native VACU driver cannot replace an existing transaction hook provider");
+        *select_driver = native_driver_select;
+        *prepare_driver = native_driver_prepare;
+        *finish_driver = native_driver_finish;
+        native_driver_hooks_installed = true;
+    }
     RegisterXactCallback(branch_callback, NULL);
     memset(&worker, 0, sizeof(worker));
     worker.bgw_flags = BGWORKER_SHMEM_ACCESS | BGWORKER_BACKEND_DATABASE_CONNECTION;
