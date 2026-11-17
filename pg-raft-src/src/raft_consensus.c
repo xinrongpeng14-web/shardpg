@@ -21479,7 +21479,7 @@ pg_raft_replication_protocol(PG_FUNCTION_ARGS)
     if (!superuser())
         ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE), errmsg("pg_raft: protocol inspection requires superuser")));
     PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(
-        "{\"protocol\":1,\"rdl_data_format\":4,\"follower_ingress\":1,"
+        "{\"protocol\":1,\"rdl_data_format\":4,\"learner_prefix_format\":2,\"follower_ingress\":1,"
         "\"exact_parwal_callback\":1,\"foreign_callback\":1,"
         "\"conflict_callback\":1,\"primary_switch_callback\":1,\"capture_required\":true}")));
 }
@@ -21576,6 +21576,8 @@ pg_raft_group_dtx_driver_capability(PG_FUNCTION_ARGS)
     volatile int saved_errno = 0;
     bool admitted = false;
     int i, conflict_result;
+    const char *stage = "stable_configuration_and_idle_ingress";
+    int64 observed_last = -1, observed_commit = -1;
     char cluster[37], incarnation[37], *json;
 
     if (!superuser())
@@ -21611,6 +21613,8 @@ pg_raft_group_dtx_driver_capability(PG_FUNCTION_ARGS)
                             errmsg("pg_raft: DTX upgrade inventory lease is held or cannot be verified"),
                             errhint("Wait for the current owner or retry after its process has exited; preserve the group logs.")));
         SpinLockAcquire(&ctx.log->mutex);
+        observed_last = ctx.log->last_log_index;
+        observed_commit = ctx.log->commit_index;
         valid = group_membership_machine_locked(&ctx, &machine) && !machine.has_pending &&
                 machine.committed.phase == RAFT_MEMBERSHIP_STABLE &&
                 machine.committed.identity.group_generation == (uint64) generation &&
@@ -21628,10 +21632,14 @@ pg_raft_group_dtx_driver_capability(PG_FUNCTION_ARGS)
         }
         SpinLockRelease(&ctx.log->mutex);
         if (valid)
+        {
+            stage = "resolved_physical_conflict";
             valid = data_group_conflict_intent(&ctx, &physical_conflict) &&
                     (!physical_conflict.present || physical_conflict.resolved);
+        }
         if (valid && group_local_partition(&ctx) == local_oid && raft_journal_open(&ctx, &guard))
         {
+            stage = "durable_descriptor_prefix";
             conflict_result = rdl_first_follower_conflict(guard.journal, &conflict_plsn, &conflict);
             valid = conflict_result < 0 && errno == ENOENT &&
                     rdl_base_index(guard.journal, &base, &base_term) == 0 && base == 0 && base_term == 0 &&
@@ -21644,6 +21652,7 @@ pg_raft_group_dtx_driver_capability(PG_FUNCTION_ARGS)
                            data_driver_upgrade_reserved_entry, NULL, &visited) == 0 && visited == last;
             if (valid)
             {
+                stage = "exclusive_inventory_lease";
                 SpinLockAcquire(&ctx.log->mutex);
                 if (ctx.g->ingress_inventory_pid == 0 && !ctx.g->ingress_pending &&
                     ctx.g->ingress_inventory_lease < UINT64_MAX)
@@ -21661,14 +21670,18 @@ pg_raft_group_dtx_driver_capability(PG_FUNCTION_ARGS)
         }
         else valid = false;
         if (valid)
+        {
+            stage = "complete_physical_prefix";
             valid = data_group_verify_rdl_physical(&ctx, (int64) last, &physical, &physical_max) &&
                     physical >= 0 && physical == physical_max &&
                     (!physical_conflict.present ||
                      (physical_conflict.group_id == gid && physical_conflict.resolved &&
                       physical_conflict.final_plsn >= physical_conflict.keep_plsn &&
                       physical_conflict.final_plsn <= physical));
+        }
         if (valid)
         {
+            stage = "unchanged_configuration_and_prefix";
             SpinLockAcquire(&ctx.log->mutex);
             valid = ctx.g->slot_generation == my_slot && ctx.g->ingress_inventory_pid == MyProcPid &&
                     ctx.g->ingress_inventory_lease == my_lease && !ctx.g->ingress_pending &&
@@ -21680,6 +21693,7 @@ pg_raft_group_dtx_driver_capability(PG_FUNCTION_ARGS)
         }
         if (valid && raft_journal_open(&ctx, &guard))
         {
+            stage = "durable_minimum_reader_format";
             valid = rdl_last_index(guard.journal, &checked_last) == 0 && checked_last == last &&
                     rdl_commit_index(guard.journal, &checked_commit) == 0 && checked_commit == commit &&
                     rdl_first_ingress(guard.journal, &first) == 0 && first == 0 &&
@@ -21713,7 +21727,10 @@ pg_raft_group_dtx_driver_capability(PG_FUNCTION_ARGS)
     if (!valid)
         ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                         errmsg("pg_raft: cannot install the local DTX driver format marker for group %lld", (long long) gid),
-                        errdetail("The complete legacy log, physical prefix, node/configuration identity or synchronization could not be verified%s%s.",
+                        errdetail("stage=%s node=%d group=%lld observed_last=%lld observed_commit=%lld physical=%lld inventory=%lld. "
+                                  "The complete legacy log, physical prefix, node/configuration identity or synchronization could not be verified%s%s.",
+                                  stage, pg_raft_node_id, (long long)gid, (long long)observed_last,
+                                  (long long)observed_commit, (long long)physical, (long long)physical_max,
                                   saved_errno ? ": " : "", saved_errno ? strerror(saved_errno) : ""),
                         errhint("Keep old postmasters and business traffic stopped; preserve the original log and resolve unknown DTX records or pending recovery before retrying.")));
     rci_format_uuid(control_cluster_uuid, cluster);
@@ -23444,6 +23461,193 @@ pg_raft_group_read_barrier(PG_FUNCTION_ARGS)
     if (!raft_hardstate_healthy(&ctx) || !restore_persistent_log_if_needed(&ctx))
         PG_RETURN_INT64(0);
     PG_RETURN_INT64(group_read_barrier(&ctx, term));
+}
+
+/* SQL routing rows are projections. Bind a cleanup request to the exact
+ * independently committed control descriptor, including its original term. */
+PG_FUNCTION_INFO_V1(pg_raft_control_replica_route_proof);
+Datum
+pg_raft_control_replica_route_proof(PG_FUNCTION_ARGS)
+{
+    int64 index = PG_GETARG_INT64(0);
+    char *payload = text_to_cstring(PG_GETARG_TEXT_PP(1));
+    RaftGroupCtx ctx;
+    RaftJournalGuard guard = {0};
+    RaftLogEntry entry;
+    uint64 commit = 0, term = 0;
+    const void *bytes;
+    size_t length;
+    volatile bool valid = false;
+    char *answer;
+
+    if (!superuser() || index <= 0)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("pg_raft: replica-route proof requires superuser and a positive control index")));
+    parse_peers();
+    if (!refresh_control_genesis() || !raft_control_ctx(&ctx) ||
+        !restore_persistent_log_if_needed(&ctx) || !raft_journal_open(&ctx, &guard))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: committed replica-route journal is unavailable")));
+    PG_TRY();
+    {
+        valid = rdl_commit_index(guard.journal, &commit) == 0 && commit >= (uint64)index &&
+            rdl_get(guard.journal, (uint64)index, &term, &bytes, &length) == 0 &&
+            raft_journal_decode((uint64)index, term, bytes, length, &entry, NULL) &&
+            !strcmp(entry.op_type, PG_RAFT_OP_PARTITION_SECONDARIES) &&
+            payload_json_equal(entry.payload, payload);
+    }
+    PG_FINALLY(); { raft_journal_close(&guard); } PG_END_TRY();
+    if (!valid)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: replica route does not match the committed control descriptor")));
+    answer = psprintf("{\"state\":\"committed_replica_route\",\"control_index\":%lld,\"control_term\":%llu}",
+                       (long long)index, (unsigned long long)term);
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(answer)));
+}
+
+/* Cleanup owns a typed record in the same durable stream as membership.
+ * The coordinator validates the original migration, exact committed route
+ * and (for RELEASE) the source's committed DROP receipt. That RPC happens
+ * without data transition/replication ownership. Append then rechecks the
+ * exact local configuration and active node incarnations. Generic proposal
+ * APIs remain unable to issue either record. */
+PG_FUNCTION_INFO_V1(pg_raft_group_cleanup_fence_propose);
+Datum
+pg_raft_group_cleanup_fence_propose(PG_FUNCTION_ARGS)
+{
+    int64 gid = PG_GETARG_INT64(0), term = 0;
+    char *begin_payload = text_to_cstring(PG_GETARG_TEXT_PP(1));
+    bool release = PG_GETARG_BOOL(2);
+    RaftCleanupFence fence;
+    CleanupRequestLookup lookup;
+    RaftGroupCtx ctx;
+    RaftMembershipMachine machine;
+    RniNodeIdentity source, target;
+    LOCKTAG transition;
+    uint64 commit = 0, index = 0;
+    int mode = -1;
+    bool owned, isnull, leader, known;
+    volatile bool valid = false;
+    char payload[RAFT_CLEANUP_RECORD_MAX];
+    Oid types[3] = {INT8OID, TEXTOID, BOOLOID};
+    Datum args[3], value;
+
+    if (!superuser() || IsTransactionBlock() || IsSubTransaction() ||
+        TransactionIdIsValid(GetTopTransactionIdIfAny()))
+        ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                        errmsg("pg_raft: cleanup fence requires standalone superuser autocommit")));
+    if (gid <= 0 || raft_cleanup_fence_decode(begin_payload, &mode, &fence) < 0 || mode ||
+        raft_cleanup_fence_encode(release, &fence, payload, sizeof(payload)) < 0)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("pg_raft: invalid immutable cleanup BEGIN request")));
+    parse_peers();
+    restore_groups_if_needed();
+    if (!refresh_control_genesis() || !raft_group_ctx(gid, &ctx))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: cleanup fence group identity is unavailable")));
+    restore_hard_state_if_needed(&ctx);
+    if (!raft_hardstate_healthy(&ctx) || !restore_persistent_log_if_needed(&ctx))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: cleanup fence journal recovery is pending")));
+    transition = raft_transition_lock(&ctx);
+    raft_transition_acquire(&transition);
+    PG_TRY();
+    {
+        valid = cleanup_request_lookup(&ctx, &fence, &lookup, &commit);
+        if (valid && !lookup.conflict)
+            index = release ? lookup.scan.release_index : lookup.scan.begin_index;
+    }
+    PG_FINALLY(); { raft_transition_release(&transition); } PG_END_TRY();
+    if (!valid || lookup.conflict)
+        ereport(ERROR, (errcode(lookup.conflict ? ERRCODE_UNIQUE_VIOLATION : ERRCODE_DATA_CORRUPTED),
+                        errmsg("pg_raft: cleanup request history is unavailable or conflicts with its original UUID")));
+    /* Resolving a completed reply needs the exact historical bytes, not a
+     * new authorization or the availability of an already removed source. */
+    if (index && index <= commit)
+        PG_RETURN_DATUM(DirectFunctionCall2(pg_raft_group_cleanup_fence_status,
+                            Int64GetDatum(gid), CStringGetTextDatum(begin_payload)));
+    SpinLockAcquire(&ctx.cons->mutex);
+    term = ctx.cons->current_term;
+    leader = ctx.cons->state == RAFT_LEADER;
+    SpinLockRelease(&ctx.cons->mutex);
+    if (!leader)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: cleanup fence awaits the current data leader quorum")));
+    /* Includes the actual minimum reader format on every current voter;
+     * reporting a version or changing an address cannot supply this proof.
+     * This endpoint itself establishes a fresh quorum barrier. Invoke its
+     * standalone guard before any earlier barrier can assign an XID while
+     * applying/rebuilding ordinary SQL projections. */
+    (void)DirectFunctionCall1(pg_raft_group_cleanup_fence_voters, Int64GetDatum(gid));
+    SpinLockAcquire(&ctx.cons->mutex);
+    term = ctx.cons->current_term;
+    SpinLockRelease(&ctx.cons->mutex);
+    args[0] = Int64GetDatum(gid);
+    args[1] = CStringGetTextDatum(begin_payload);
+    args[2] = BoolGetDatum(release);
+    if (!raft_persist_spi_begin(&owned)) elog(ERROR, "pg_raft: cleanup authority requires SPI");
+    if (SPI_execute_with_args(
+        "SELECT partdist.node_exec(current_setting('pg_raft.coordinator_node_id')::integer,"
+        "format('SELECT partdist.replica_cleanup_fence_authority(%s,%L,%L)::text',$1,$2,$3))::boolean",
+        3, types, args, NULL, false, 1) != SPI_OK_SELECT || SPI_processed != 1)
+        elog(ERROR, "pg_raft: cleanup authority returned no result");
+    value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
+    valid = !isnull && DatumGetBool(value);
+    raft_persist_spi_end(owned);
+    if (!valid)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: original migration has no confirmed cleanup authority")));
+
+    replicate_claim(&ctx);
+    PG_TRY();
+    {
+        raft_transition_acquire(&transition);
+        PG_TRY(_cleanup_append);
+        {
+            valid = refresh_control_genesis() && control_node_ledger &&
+                rni_ledger_lookup(control_node_ledger, fence.source_node, &source) == RNI_ACTIVE &&
+                rni_ledger_lookup(control_node_ledger, fence.target_node, &target) == RNI_ACTIVE &&
+                !memcmp(source.incarnation, fence.source_incarnation, 16) &&
+                !memcmp(target.incarnation, fence.target_incarnation, 16) &&
+                cleanup_request_lookup(&ctx, &fence, &lookup, &commit) && !lookup.conflict;
+            if (valid)
+            {
+                index = release ? lookup.scan.release_index : lookup.scan.begin_index;
+                SpinLockAcquire(&ctx.cons->mutex);
+                leader = ctx.cons->state == RAFT_LEADER && ctx.cons->current_term == term;
+                SpinLockRelease(&ctx.cons->mutex);
+                SpinLockAcquire(&ctx.log->mutex);
+                known = group_membership_machine_locked(&ctx, &machine);
+                valid = leader && known && !machine.has_pending &&
+                    machine.committed.phase == RAFT_MEMBERSHIP_STABLE &&
+                    machine.committed.identity.group_generation == fence.group_generation &&
+                    machine.committed.config_index == fence.config_index &&
+                    machine.committed.config_term == fence.config_term;
+                SpinLockRelease(&ctx.log->mutex);
+                if (valid && !index)
+                {
+                    int64 appended;
+                    appended = raft_journal_append_as_leader(&ctx, 0, term,
+                        release ? RAFT_OP_CLEANUP_RELEASE : RAFT_OP_CLEANUP_BEGIN,
+                        payload, NULL, NULL);
+                    valid = appended > 0;
+                    if (valid) index = (uint64)appended;
+                }
+            }
+        }
+        PG_FINALLY(_cleanup_append); { raft_transition_release(&transition); } PG_END_TRY(_cleanup_append);
+        if (valid && index)
+            (void)control_finish_membership_request(&ctx, (int64)index, term);
+    }
+    PG_FINALLY(); { replicate_release(&ctx); } PG_END_TRY();
+    if (!valid || !index)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: cleanup fence identity, configuration or append is pending"),
+                        errhint("Preserve source storage and the original request; inspect its durable fence status before retrying.")));
+    /* This re-reads the complete durable request history after replication.
+     * A pending result is UNKNOWN, never permission to drop source storage. */
+    PG_RETURN_DATUM(DirectFunctionCall2(pg_raft_group_cleanup_fence_status,
+                        Int64GetDatum(gid), CStringGetTextDatum(begin_payload)));
 }
 
 Datum

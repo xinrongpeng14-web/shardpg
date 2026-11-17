@@ -1879,6 +1879,22 @@ class StagedReplicaCliTests(unittest.TestCase):
         with self.assertRaisesRegex(cli.ScaleError,'证据缺失'):
             cli.staged_replica_command(db,self.args('cleanup-replica'))
 
+    def test_cleanup_fence_progress_retains_original_request_and_is_not_complete(self):
+        for stage,flag,message in (
+                ('cleanup_fence_pending','source_storage_retained','源存储保留'),
+                ('cleanup_release_pending','source_cleaned','已有持久清理回执')):
+            evidence={'operation_key':'move:4:0:49:51','retry_same_request':True,flag:True}
+            db=Mock(run=Mock(return_value=stage+'|'+json.dumps(evidence)))
+            with self.subTest(stage=stage),contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(cli.staged_replica_command(db,self.args('cleanup-replica')),2)
+                self.assertIn(message,output.getvalue())
+                self.assertIn('move:4:0:49:51',output.getvalue())
+                db.run.assert_called_once()
+            evidence[flag]=False
+            db=Mock(run=Mock(return_value=stage+'|'+json.dumps(evidence)))
+            with self.subTest(stage=stage,invalid=True),self.assertRaisesRegex(cli.ScaleError,'证据缺失'):
+                cli.staged_replica_command(db,self.args('cleanup-replica'))
+
     def test_completed_history_finishes_any_original_stage_without_extra_request(self):
         for action in ('prepare-replica','switch-replica','cleanup-replica'):
             db=Mock(run=Mock(return_value='complete|'+json.dumps(dict(

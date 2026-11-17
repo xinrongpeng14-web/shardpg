@@ -464,14 +464,6 @@ pg_partdist_cleanup_retired_replica(PG_FUNCTION_ARGS)
         TransactionIdIsValid(GetTopTransactionIdIfAny()) || PartWALTouchedCount() != 0)
         ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
             errmsg("retired replica cleanup requires a fresh standalone administrative transaction")));
-    /* The current coordinator observation is not a distributed fence: a
-     * different data-group leader can commit a configuration change after
-     * that observation and before this backend drops the source. Until a
-     * recovery-safe consensus fence is enforced by every member, do not
-     * turn that observation into authority to delete a physical copy. */
-    ereport(ERROR, (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-        errmsg("retired replica cleanup requires a durable cross-group cleanup fence"),
-        errhint("Retain the source relation, original removal UUID and all recovery history. Resume cleanup only after the matching consensus fence and recovery protocol are installed and verified.")));
     if (SPI_connect() != SPI_OK_CONNECT)
         elog(ERROR, "cannot open replica cleanup policy");
     if (SPI_execute_with_args("SELECT * FROM partdist.replica_cleanup_local_check($1,$2,$3)",
@@ -512,8 +504,37 @@ pg_partdist_cleanup_retired_replica(PG_FUNCTION_ARGS)
         if (isnull || DatumGetBool(value) != already)
             ereport(ERROR, (errmsg("retired replica cleanup state changed; retry the original request")));
         value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 4, &isnull);
-        if (isnull || !DatumGetBool(DirectFunctionCall2(jsonb_eq, args[3], value)))
-            ereport(ERROR, (errmsg("retired replica cleanup evidence changed; retry the original request")));
+        if (isnull) elog(ERROR, "retired replica has no locked cleanup evidence");
+        /* The fresh full verifier may observe later committed business
+         * records. A durable cleanup fence fixes the membership/removal,
+         * not the data frontier. Retain the newly verified evidence instead
+         * of requiring two independently valid observations to have equal
+         * commit/ParWAL cursors while other shards continue serving writes. */
+        MemoryContextSwitchTo(caller);
+        args[3] = datumCopy(value, false, -1);
+    }
+    /* Reject an old/incomplete SQL upgrade too. Only the fixed policy above
+     * can supply this evidence; the public C endpoint accepts no JSON proof.
+     * RELEASE cannot be authorized before this source commits its DROP
+     * receipt, so the committed same-stream BEGIN spans the whole deletion. */
+    if (SPI_execute_with_args(
+        "SELECT $4->'cleanup_fence'->>'state'='fenced' "
+        "AND $4->'cleanup_fence'->>'group_id'=$2::text "
+        "AND $4->'cleanup_fence'->>'request_id'=$3::text "
+        "AND $4->'cleanup_fence'->>'source_node'=current_setting('pg_raft.node_id') "
+        "AND $4->'cleanup_fence'->>'generation'=$4->>'generation' "
+        "AND $4->'cleanup_fence'->>'config_index'=$4->>'config_index' "
+        "AND $4->'cleanup_fence'->>'config_term'=$4->>'config_term' "
+        "AND ($4->'cleanup_fence'->>'begin_index')::bigint>0 "
+        "AND ($4->'cleanup_fence'->>'release_index')::bigint=0",
+        4, types, args, NULL, false, 1) != SPI_OK_SELECT || SPI_processed != 1)
+        elog(ERROR, "retired replica cleanup fence verifier returned no result");
+    {
+        Datum valid = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
+        if (isnull || !DatumGetBool(valid))
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                errmsg("retired replica cleanup has no matching committed data-group fence"),
+                errhint("Install matching native and SQL cleanup implementations and resume the original migration; preserve source storage.")));
     }
     SPI_finish();
     if (!already)

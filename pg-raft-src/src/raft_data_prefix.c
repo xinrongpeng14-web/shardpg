@@ -6,6 +6,7 @@
 #include <string.h>
 
 #define RDP_HEADER 96U
+#define RDP_DATA_CAPABILITIES (RDL_CAP_CLEANUP_FENCE | RDL_CAP_DTX_DRIVER)
 static uint32_t get32(const unsigned char *p)
 {
     uint32_t n=0; unsigned i;
@@ -76,19 +77,23 @@ int rdp_decode(const void *bytes,size_t length,const RaftMembershipConfig *genes
        !term || term>INT64_MAX || raft_membership_config_validate(genesis)<0 ||
        !genesis->identity.group_id || genesis->config_index || genesis->config_term ||
        genesis->phase!=RAFT_MEMBERSHIP_STABLE || genesis->old_count!=1 ||
-       genesis->new_count || genesis->learner_count || memcmp(p,"RDP1",4) || get32(p+4)!=1 ||
+       genesis->new_count || genesis->learner_count || memcmp(p,"RDP1",4) ||
+       (get32(p+4)!=1 && get32(p+4)!=2) ||
        memcmp(p+8,genesis->identity.cluster_uuid,16) || get64(p+24)!=genesis->identity.group_id ||
        get64(p+32)!=genesis->identity.group_generation || get32(p+40)!=source ||
        get32(p+44)!=target || get64(p+48)!=term || memcmp(p+64,request,16) ||
-       get64(p+80)!=length || get64(p+88) || get32(p+length-4)!=crc(p,length-4)) goto bad;
+       get64(p+80)!=length || (get32(p+4)==1 && get64(p+88)) ||
+       (get64(p+88) & ~RDP_DATA_CAPABILITIES) || get32(p+length-4)!=crc(p,length-4)) goto bad;
     for(j=0;j<16;j++) nonzero|=request[j];
     if(!nonzero) goto bad;
     tmp.source=source;tmp.target=target;tmp.term=term;tmp.committed=get64(p+56);
+    tmp.capabilities=get64(p+88);
     memcpy(tmp.request,request,16);
     if(!tmp.committed || tmp.committed>RDP_MAX_ENTRIES) goto bad;
     tmp.entries=calloc((size_t)tmp.committed,sizeof(*tmp.entries));
     if(!tmp.entries) goto done;
     if(raft_membership_replay_begin(&replay,genesis,tmp.committed,tmp.committed)<0) goto bad;
+    replay.allow_cleanup_fence=(tmp.capabilities & RDL_CAP_CLEANUP_FENCE)!=0;
     for(i=0;i<tmp.committed;i++)
     {
         RdpEntry *e=&tmp.entries[i]; uint32_t len;
@@ -121,10 +126,12 @@ int rdp_build(RaftDurableLog *log,const RaftMembershipConfig *genesis,
                 uint32_t source,uint32_t target,uint64_t term,
                 const unsigned char request[16],unsigned char **bytes,size_t *length)
 {
-    uint64_t base,bt,last,commit,i,t;const void *entry;size_t n,total=RDP_HEADER+4,off;
+    uint64_t base,bt,last,commit,i,t,caps;const void *entry;size_t n,total=RDP_HEADER+4,off;
     unsigned char *buf;RdpProof checked={0};int saved;
     if(!log || !genesis || !request || !bytes || !length) {errno=EINVAL;return -1;}
-    if(rdl_base_index(log,&base,&bt)<0 || rdl_last_index(log,&last)<0 || rdl_commit_index(log,&commit)<0) return -1;
+    if(rdl_base_index(log,&base,&bt)<0 || rdl_last_index(log,&last)<0 || rdl_commit_index(log,&commit)<0 ||
+       rdl_get_capabilities(log,&caps)<0) return -1;
+    if(caps & ~RDP_DATA_CAPABILITIES) {errno=EPROTONOSUPPORT;return -1;}
     if(base || bt || !commit || commit>last || commit>RDP_MAX_ENTRIES) {errno=ERANGE;return -1;}
     for(i=1;i<=commit;i++)
     {
@@ -133,10 +140,10 @@ int rdp_build(RaftDurableLog *log,const RaftMembershipConfig *genesis,
         total+=12+n;
     }
     buf=calloc(1,total);if(!buf) return -1;
-    memcpy(buf,"RDP1",4);put32(buf+4,1);memcpy(buf+8,genesis->identity.cluster_uuid,16);
+    memcpy(buf,"RDP1",4);put32(buf+4,caps?2:1);memcpy(buf+8,genesis->identity.cluster_uuid,16);
     put64(buf+24,genesis->identity.group_id);put64(buf+32,genesis->identity.group_generation);
     put32(buf+40,source);put32(buf+44,target);put64(buf+48,term);put64(buf+56,commit);
-    memcpy(buf+64,request,16);put64(buf+80,total);off=RDP_HEADER;
+    memcpy(buf+64,request,16);put64(buf+80,total);put64(buf+88,caps);off=RDP_HEADER;
     for(i=1;i<=commit;i++)
     {
         if(rdl_get(log,i,&t,&entry,&n)<0) goto fail;
@@ -154,12 +161,12 @@ int rdp_import_staged(RaftDurableLog *log,const RaftMembershipConfig *genesis,
                       const unsigned char request[16],const void *bytes,size_t length,
                       const void *origin,size_t origin_length,uint64_t *imported)
 {
-    RdpProof proof={0};uint64_t base,bt,last,commit,i,t;const void *old;size_t n;
+    RdpProof proof={0};uint64_t base,bt,last,commit,i,t,caps;const void *old;size_t n;
     int result=-1,saved;
     if(!log||!origin||!origin_length||!imported){errno=EINVAL;return -1;}
     if(rdp_decode(bytes,length,genesis,source,target,term,request,&proof)<0)return -1;
     if(rdl_base_index(log,&base,&bt)<0||rdl_last_index(log,&last)<0||
-       rdl_commit_index(log,&commit)<0)goto done;
+       rdl_commit_index(log,&commit)<0 || rdl_get_capabilities(log,&caps)<0)goto done;
     if(base||bt||commit>last||last>proof.committed){errno=EILSEQ;goto done;}
     /* Validate before mutation. A replayed SQL row or same numeric index is
      * not permission to replace an earlier independently durable descriptor. */
@@ -169,7 +176,15 @@ int rdp_import_staged(RaftDurableLog *log,const RaftMembershipConfig *genesis,
         if(rdl_get(log,i,&t,&old,&n)<0)goto done;
         if(t!=e->term||n!=e->length||memcmp(old,e->bytes,n)){errno=EILSEQ;goto done;}
     }
+    /* The caller has already proved the exact never-voted STAGING identity,
+     * origin and authenticated source. Publish its minimum reader format
+     * durably BEFORE importing any descriptor that depends on that format.
+     * A partial retry may add known bits, never remove an existing minimum.
+     * This grants no vote, physical baseline, replay/application progress or
+     * business authorization. Old binaries reject this journal on reopen. */
+    if(caps & ~proof.capabilities){errno=EILSEQ;goto done;}
     if(rdl_initial_context(log,origin,origin_length)<0)goto done;
+    if(proof.capabilities && rdl_enable_capabilities(log,proof.capabilities)<0)goto done;
     for(i=last+1;i<=proof.committed;i++)
     {
         RdpEntry *e=&proof.entries[i-1];

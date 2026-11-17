@@ -190,6 +190,7 @@ BEGIN
  RETURN jsonb_build_object('operation_key',p_key,'group_id',p_group,'source_node',op.source_node,
   'target_node',op.target_node,'removal_request',p_removal,'removal_index',request->'final_index',
   'target_identity',registered,'generation',proof->'generation','config_index',proof->'config_index',
+  'config_term',proof->'config_term',
   'verified_commit_index',proof->'verified_commit_index','target_physical_plsn',target->'recovery_proof'->'physical_plsn');
 END $fn$;
 REVOKE ALL ON FUNCTION partdist.replica_move_cleanup_evidence(text,bigint,uuid) FROM PUBLIC;
@@ -244,6 +245,8 @@ BEGIN
     OR auth->>'generation' IS DISTINCT FROM ident->>'group_generation' THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='source retirement and current coordinator cleanup evidence disagree';
  END IF;
+ auth:=auth||jsonb_build_object('cleanup_fence',partdist.node_exec(coordinator,
+  format('SELECT partdist.replica_cleanup_fence_current(%L,%s)::text',p_key,p_group))::jsonb);
  RETURN QUERY SELECT replica.local_oid,replica.relfilenode,false,auth;
 END $fn$;
 REVOKE ALL ON FUNCTION partdist.replica_cleanup_local_check(text,bigint,uuid) FROM PUBLIC;
@@ -256,6 +259,7 @@ REVOKE ALL ON FUNCTION partdist.cleanup_retired_replica(text,bigint,uuid) FROM P
 CREATE OR REPLACE FUNCTION shardpg.cleanup_replica_move(p_key text)
 RETURNS TABLE(step text,detail jsonb) LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
 DECLARE op partdist.scale_operation%ROWTYPE; g bigint; removal uuid; reply jsonb; retired jsonb; raw text; coord record;
+ fence jsonb; data_leader integer;
  phase text:='preflight'; cause text; why text; remote_detail text; hint text;
 BEGIN
  PERFORM partdist.dtx_assert_standalone_add();
@@ -266,12 +270,6 @@ BEGIN
  PERFORM pg_advisory_xact_lock(1936748897,1);
  reply:=partdist.replica_move_completed(p_key);
  IF reply IS NOT NULL THEN step:='complete';detail:=reply;RETURN NEXT;RETURN; END IF;
- -- A fresh observation cannot prevent another leader from changing a data
- -- configuration before source storage is dropped. Do not retire the source
- -- until a durable cross-group fence is implemented and recovery-verified.
- RAISE EXCEPTION USING ERRCODE='0A000',
-  MESSAGE='replica cleanup requires a durable cross-group cleanup fence',
-  HINT='Keep source storage and the original removal request. Retry after the matching consensus fence and recovery protocol are installed and verified.';
  SELECT * INTO STRICT op FROM partdist.scale_operation WHERE operation_key=p_key;
  SELECT hostname,port INTO STRICT coord FROM partdist.node_map
   WHERE node_id=current_setting('pg_raft.coordinator_node_id')::integer;
@@ -282,10 +280,21 @@ BEGIN
   phase:='retained_replica_verification';
   SELECT change_id INTO STRICT removal FROM partdist.scale_operation_change
    WHERE operation_key=p_key AND group_id=g AND change_action='member_remove';
+  phase:='cleanup_fence_intent';
+  fence:=partdist.addr_exec(coord.hostname,coord.port,format(
+   'SELECT partdist.replica_cleanup_fence_prepare(%L,%s,%L::uuid)::text',p_key,g,removal))::jsonb;
   -- Recheck the current target before fencing the source, unless a previous
   -- attempt has already atomically committed its local deletion receipt.
   raw:=partdist.node_exec(op.source_node,format('SELECT coalesce((SELECT to_jsonb(r)::text FROM partdist.replica_cleanup_receipt r WHERE group_id=%s AND removal_request=%L::uuid),''null'')',g,removal));
   IF raw IS NULL OR raw='null' THEN
+   phase:='cleanup_fence_begin';
+   data_leader:=partdist.group_leader_now(g,ARRAY[op.target_node]);
+   reply:=partdist.node_exec(data_leader,format(
+    'SELECT partdist.pg_raft_group_cleanup_fence_propose(%s,%L,false)::text',g,fence->>'payload'))::jsonb;
+   IF reply->>'state' IS DISTINCT FROM 'fenced' THEN
+    step:='cleanup_fence_pending';detail:=jsonb_build_object('operation_key',p_key,'group_id',g,
+     'fence',reply,'retry_same_request',true,'source_storage_retained',true);RETURN NEXT;RETURN;
+   END IF;
    -- A lost reply may have already retired this exact source incarnation.
    -- The pre-retirement proof is needed only while retirement is outstanding.
    -- The local C cleanup endpoint STILL obtains fresh coordinator quorum,
@@ -325,6 +334,14 @@ BEGIN
    format('SELECT partdist.replica_move_record_cleanup(%L,%s)::text',p_key,g))::jsonb;
   IF reply->>'operation_key' IS DISTINCT FROM p_key OR reply->>'group_id' IS DISTINCT FROM g::text THEN
    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='coordinator cleanup completion receipt is unknown; retain the source endpoint and retry';
+  END IF;
+  phase:='cleanup_fence_release';
+  data_leader:=partdist.group_leader_now(g,ARRAY[op.target_node]);
+  reply:=partdist.node_exec(data_leader,format(
+   'SELECT partdist.pg_raft_group_cleanup_fence_propose(%s,%L,true)::text',g,fence->>'payload'))::jsonb;
+  IF reply->>'state' IS DISTINCT FROM 'released' THEN
+   step:='cleanup_release_pending';detail:=jsonb_build_object('operation_key',p_key,'group_id',g,
+    'fence',reply,'source_cleaned',true,'retry_same_request',true);RETURN NEXT;RETURN;
   END IF;
  END LOOP;
  phase:='completion_journal';

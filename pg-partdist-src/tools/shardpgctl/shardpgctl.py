@@ -1814,7 +1814,7 @@ def staged_replica_command(db: Psql, args) -> int:
                     'cleanup-replica': 'cleanup_replica_move'}[args.action]
         values = sql_literal(args.operation_key)
         allowed = ({'route_committed', 'complete'} if args.action == 'switch-replica'
-                   else {'source_draining', 'complete'})
+                   else {'source_draining', 'cleanup_fence_pending', 'cleanup_release_pending', 'complete'})
         finished = 'route_committed' if args.action == 'switch-replica' else 'complete'
         retry = f'使用原操作键 {args.operation_key} 重试 {args.action}。'
     try:
@@ -1843,6 +1843,8 @@ def staged_replica_command(db: Psql, args) -> int:
         'learner_ready': {'source_cleanup_allowed': False, 'voting_granted': False},
         'route_committed': {'source_storage_retained': True, 'source_cleanup_allowed': False},
         'source_draining': {'retry_same_request': True},
+        'cleanup_fence_pending': {'retry_same_request': True, 'source_storage_retained': True},
+        'cleanup_release_pending': {'retry_same_request': True, 'source_cleaned': True},
         'complete': {'source_relations_removed': True, 'consensus_history_retained': True,
                      'archival_parwal_retained': True},
     }
@@ -1856,6 +1858,10 @@ def staged_replica_command(db: Psql, args) -> int:
         print('该迁移的源关系已清理，恢复历史保留；节点其他分片仍需逐个排空后才能缩容。')
         if detail.get('historical_completion') is True:
             print('这是原操作的持久完成记录；未访问已退出的源节点，也未重新检查目标当前健康状态。')
+    elif step == 'cleanup_fence_pending':
+        print('数据组清理栅栏尚未确认提交，源存储保留。' + retry)
+    elif step == 'cleanup_release_pending':
+        print('源副本已有持久清理回执，正在确认清理栅栏释放；请勿重新初始化或创建新操作。' + retry)
     elif step != finished:
         print('该阶段仍在进行。' + retry)
     elif step == 'learner_ready':

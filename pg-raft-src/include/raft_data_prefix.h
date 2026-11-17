@@ -18,7 +18,7 @@ typedef struct RdpEntry
 typedef struct RdpProof
 {
     uint32_t source, target;
-    uint64_t term, committed, invitation_index;
+    uint64_t term, committed, invitation_index, capabilities;
     unsigned char request[16];
     RaftMembershipConfig config;
     RdpEntry *entries;
@@ -34,6 +34,8 @@ int rdp_build(RaftDurableLog *log, const RaftMembershipConfig *genesis,
 /* genesis comes from independently committed control allocation, never from
  * the supplied prefix. Validates every descriptor and membership transition,
  * exact latest learner invitation, and a stable committed voter/learner set.
+ * Version 1 retains a zero minimum format. Version 2 carries the actual
+ * known data-journal reader minimum, including retained cleanup history.
  * A fresh authenticated source response is still required before activation.
  * Entries borrow input bytes; outputs are unchanged on failure. */
 int rdp_decode(const void *bytes, size_t length, const RaftMembershipConfig *genesis,
