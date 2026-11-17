@@ -48,3 +48,9 @@ CREATE OR REPLACE FUNCTION partdist.pg_raft_dtx_branch_command(bigint,text)
 RETURNS text LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE
 AS '$libdir/pg_raft','pg_raft_dtx_branch_command';
 REVOKE ALL ON FUNCTION partdist.pg_raft_dtx_branch_command(bigint,text) FROM PUBLIC;
+
+-- Positive local committed history; NULL is unknown, never an ABORT proof.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_dtx_driver_history(bigint,bigint)
+RETURNS jsonb LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE
+AS '$libdir/pg_raft','pg_raft_dtx_driver_history';
+REVOKE ALL ON FUNCTION partdist.pg_raft_dtx_driver_history(bigint,bigint) FROM PUBLIC;

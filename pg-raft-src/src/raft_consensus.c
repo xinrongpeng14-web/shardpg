@@ -32707,6 +32707,43 @@ pg_raft_dtx_driver_is_sealed(PG_FUNCTION_ARGS)
     PG_RETURN_BOOL(frame!=NULL);
 }
 
+/* Local immutable history for visibility and asynchronous delivery. It is
+ * not an absence/quorum probe and never drives a suffix or chooses ABORT.
+ * The inspector re-reads the native committed descriptors and exact ParWAL;
+ * no dtx_driver_state projection is returned as decision authority. */
+PG_FUNCTION_INFO_V1(pg_raft_dtx_driver_history);
+Datum
+pg_raft_dtx_driver_history(PG_FUNCTION_ARGS)
+{
+    int64 coord=PG_GETARG_INT64(0),xid=PG_GETARG_INT64(1);
+    RaftGroupCtx ctx;
+    uint64 caps;
+    bytea *frame=NULL;
+    bool legacy;
+    Jsonb *inspection;
+    if(!superuser())
+        ereport(ERROR,(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),errmsg("native driver history requires the internal administrator")));
+    if(coord<=0 || xid<=0)
+        ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("native driver history requires its original positive coordinator and transaction")));
+    if(!pg_raft_raft_enabled || RaftGroups==NULL) PG_RETURN_NULL();
+    parse_peers();restore_groups_if_needed();
+    if(!raft_group_ctx(coord,&ctx)) PG_RETURN_NULL();
+    if(!group_resolve_membership(&ctx))
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native driver history membership is unavailable")));
+    restore_hard_state_if_needed(&ctx);
+    if(!restore_persistent_log_if_needed(&ctx) || !raft_hardstate_healthy(&ctx) ||
+       !data_local_cleanup_capabilities(&ctx,&caps))
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native driver history recovery or log format is unavailable")));
+    if(!(caps&RDL_CAP_DTX_DRIVER)) PG_RETURN_NULL();
+    if(!raft_admission_healthy(&ctx))
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native driver history admission is unavailable")));
+    inspection=dtx_driver_inspect(&ctx,xid,&frame,&legacy);
+    if(!frame) PG_RETURN_NULL();
+    if(legacy)
+        ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("native driver history mixes legacy and sealed outcomes")));
+    PG_RETURN_JSONB_P(inspection);
+}
+
 typedef struct DtxDriverRemoteRequest
 {
     char gid[DTX_DRIVER_MAX_GID+1];

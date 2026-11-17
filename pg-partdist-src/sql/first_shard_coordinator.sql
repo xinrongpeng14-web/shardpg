@@ -698,6 +698,7 @@ BEGIN
         EXCEPTION WHEN OTHERS THEN NULL;
         END;
     END LOOP;
+    delivered:=delivered+partdist.dtx_dispatch_driver_terminals();
     SELECT last_id INTO cursor_id FROM partdist.dtx_dispatch_cursor WHERE singleton;
     -- The client can abort before sealing or can fail during a read. Those
     -- branches never enter PREPARE, but their independent negative votes

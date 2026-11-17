@@ -117,12 +117,21 @@ REVOKE ALL ON partdist.dtx_effective_decision FROM PUBLIC;
 CREATE OR REPLACE FUNCTION partdist.dtx_peek(p_coord_gsid bigint,p_dtxid bigint)
 RETURNS TABLE(verdict integer,commit_ts bigint)
 LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
-DECLARE local_oid oid; bound bigint; known partdist.dtx_outcome; matches boolean;
+DECLARE local_oid oid; bound bigint; known partdist.dtx_outcome; matches boolean; native_outcome record;
 BEGIN
  IF coalesce(p_coord_gsid,0)<=0 OR coalesce(p_dtxid,0)<=0 THEN RETURN; END IF;
  SELECT si.local_oid INTO local_oid FROM partdist.shard_identity si
   WHERE si.global_shard_id=p_coord_gsid;
  IF NOT FOUND THEN RETURN; END IF;
+ -- Inspect native sealed history before considering legacy locators. Only
+ -- a positive kind-10 final grants visibility; kind 7/8/9 remains unknown.
+ SELECT * INTO native_outcome FROM partdist.dtx_driver_outcome_committed(p_coord_gsid,p_dtxid);
+ IF FOUND THEN
+  IF native_outcome.decided_plsn>0 THEN
+   RETURN QUERY SELECT native_outcome.verdict::integer,native_outcome.commit_ts;
+  END IF;
+  RETURN;
+ END IF;
  -- A positive immutable decision need not wait for an unrelated outcome
  -- replay writer. The SQL row is only a locator: independently re-read its
  -- committed descriptor and exact ParWAL payload before granting visibility.

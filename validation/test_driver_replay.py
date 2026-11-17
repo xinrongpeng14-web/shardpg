@@ -229,6 +229,12 @@ try:
     sql('SELECT partdist.dtx_driver_reindex_committed(11,16384::oid,0)',reject='55000')
     sql('SELECT partdist.dtx_driver_inspect_committed(0,81)',reject='22023')
     sql('SELECT partdist.dtx_driver_inspect_committed(11,81)',reject='55000')
+    assert sql('SELECT partdist.pg_raft_dtx_driver_history(11,81)')==[(None,)]
+    assert sql('SELECT * FROM partdist.dtx_driver_outcome_committed(11,81)')==[]
+    assert sql('SELECT partdist.dtx_dispatch_driver_terminals()')==[(0,)]
+    for bad in [(0,81),(11,0)]:
+        sql('SELECT partdist.pg_raft_dtx_driver_history(%s,%s)',bad,reject='22023')
+        sql('SELECT * FROM partdist.dtx_driver_outcome_committed(%s,%s)',bad,reject='22023')
     assert sql('SELECT partdist.native_prepared_finish_verdict(%s,true)',('shardpg_fc_81_11_1',))==[(None,)]
     command_sql='SELECT partdist.pg_raft_dtx_branch_command(%s,%s)'
     command_request=(81,'shardpg_fc_81_11_1')
@@ -298,6 +304,10 @@ try:
     for wire in [prepare,vote1,choice,commit,abort]:
         sql('SELECT partdist.partwal_append_dtx_driver(16384::oid,decode(%s,\'hex\'))',(wire.hex(),),reject='55000')
     sql('CREATE ROLE unprivileged_driver_test')
+    for statement in ['SELECT partdist.pg_raft_dtx_driver_history(11,81)',
+                      'SELECT * FROM partdist.dtx_driver_outcome_committed(11,81)',
+                      'SELECT partdist.dtx_dispatch_driver_terminals()']:
+        sql('SET ROLE unprivileged_driver_test');sql(statement,reject='42501');sql('RESET ROLE')
     sql('SET ROLE unprivileged_driver_test')
     sql(seal_sql,request,reject='42501');sql('RESET ROLE')
     sql('SET ROLE unprivileged_driver_test');sql(vote_sql,(11,81,request[7]),reject='42501');sql('RESET ROLE')
@@ -416,6 +426,16 @@ try:
             assert 'native prepared branch lacks a verified durable terminal verdict' in result['queries'][-1]['error']
         assert sql('SELECT count(*) FROM pg_prepared_xacts WHERE gid=%s',(gid,))==[(1,)]
         assert sql('SELECT count(*) FROM pg_prepared_xacts WHERE gid=%s',(legacy_gid,))==[(1,)]
+        # No registration row exists for these real native PREPAREs. Delivery
+        # must discover them and retain its negative acknowledgement when the
+        # core refuses their unproved finish; an empty SQL locator is not done.
+        assert sql('SELECT count(*) FROM partdist.dtx_participant WHERE dtxid IN (81,82)')==[(0,)]
+        assert sql('SELECT partdist.dtx_pending_exists(81),partdist.dtx_pending_exists(82)')==[(False,False)]
+        for args_for_finish in [(81,11,1,42),(81,11,2,0),(82,11,2,0)]:
+            assert sql('SELECT partdist.dtx_finish_decision(%s,%s,%s,%s)',args_for_finish)==[(False,)]
+        assert sql('SELECT count(*) FROM pg_prepared_xacts WHERE gid=%s',(gid,))==[(1,)]
+        assert sql('SELECT count(*) FROM pg_prepared_xacts WHERE gid=%s',(legacy_gid,))==[(1,)]
+        result['unregistered_native_finish_discovery_refused_without_verdict']=True
         assert sql('SELECT count(*) FROM public.driver_vote_original')==[(0,)]
         result['preserved_undecided_native_fixture']=gid
         result['preserved_undecided_legacy_native_fixture']=legacy_gid
