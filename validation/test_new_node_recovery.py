@@ -15,6 +15,7 @@ import re
 import shutil
 import socket
 import subprocess
+import threading
 import time
 import traceback
 import uuid
@@ -25,14 +26,24 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--run', required=True)
 parser.add_argument('--build', required=True)
 parser.add_argument('--resume', help='Retain an earlier owned fixture and its original node/request')
+parser.add_argument('--crash-trace', type=Path, help='Owned diagnostic-only signal trace library')
+parser.add_argument('--probe-library', type=Path, help='Run actual pre-connect native workers during admission')
+parser.add_argument('--allocator-perturb', type=int, default=0, help='Diagnostic glibc allocation fill byte')
 args = parser.parse_args()
 assert re.fullmatch(r'new-node-recovery-r[0-9]+', args.run)
 assert re.fullmatch(r'driver-replay-r[0-9]+', args.build)
 assert args.resume is None or re.fullmatch(r'new-node-recovery-r[0-9]+', args.resume)
+assert 0 <= args.allocator_perturb <= 255
+assert not args.allocator_perturb or (args.crash_trace and not args.resume)
 assert socket.gethostname() == '118ac2a4668c'
 assert Path('/work/scale-e2e-v8/DISPOSABLE-SCALE-FIXTURE').read_text() == 'SHARDPG DISPOSABLE SCALE TEST ONLY\n'
 assert ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) == 0
 base = Path('/work/scale-e2e-v8/normal-current-afa936b')
+if args.crash_trace:
+    assert args.crash_trace.is_relative_to(base) and args.crash_trace.is_file()
+if args.probe_library:
+    assert not args.resume and args.crash_trace
+    assert args.probe_library.is_relative_to(base) and args.probe_library.is_file()
 prefix = base/'driver-kernel-r5/install'
 accepted = json.loads((base/args.build/'result.json').read_text())
 assert accepted['passed']
@@ -93,7 +104,16 @@ if args.resume:
 started = set()
 connections = {}
 result = {'passed': False, 'scope': __doc__, 'commands': [], 'queries': [], 'checks': {}}
+result['tested_build'] = {'run': args.build, 'artifacts': accepted['artifacts']}
 if args.resume: result['resumed_from'] = args.resume
+if args.crash_trace:
+    result['diagnostic_trace_library'] = {'path': str(args.crash_trace),
+        'sha256': hashlib.sha256(args.crash_trace.read_bytes()).hexdigest()}
+if args.probe_library:
+    result['native_probe_library'] = {'path': str(args.probe_library),
+        'sha256': hashlib.sha256(args.probe_library.read_bytes()).hexdigest()}
+result['allocator_perturb'] = args.allocator_perturb
+(root/'test-script.py').write_bytes(Path(__file__).read_bytes())
 
 
 def save():
@@ -112,8 +132,13 @@ save()
 
 def command(argv, label, check=True, timeout=45):
     argv = list(map(str, argv))
+    environment = dict(os.environ, PGPASSFILE=str(passfile))
+    if args.crash_trace and label == 'prepare-node83':
+        environment['LD_PRELOAD'] = str(args.crash_trace)
+    if args.allocator_perturb and label == 'prepare-node83':
+        environment['MALLOC_PERTURB_'] = str(args.allocator_perturb)
     r = subprocess.run(['runuser', '-u', 'postgres', '--']+argv, capture_output=True,
-                       text=True, timeout=timeout, env=dict(os.environ, PGPASSFILE=str(passfile)))
+                       text=True, timeout=timeout, env=environment)
     (root/(label+'.stdout')).write_text(r.stdout)
     (root/(label+'.stderr')).write_text(r.stderr)
     result['commands'].append({'label': label, 'argv': argv, 'returncode': r.returncode})
@@ -177,6 +202,24 @@ def elected(expected, label):
         time.sleep(.3)
 
 
+def probe_native_workers(done, observations):
+    connection = None
+    try:
+        connection = psycopg2.connect(host='127.0.0.1', port=19383, user='postgres', dbname='postgres',
+            passfile=str(passfile), connect_timeout=5, options='-c statement_timeout=5000',
+            application_name='native-preconnect-recovery-probes')
+        connection.autocommit = True
+        while not done.is_set():
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT public.shardpg_test_demux_probe()')
+                observations.append({'time': time.time(), 'registered': cursor.fetchone()[0]})
+            done.wait(.5)
+    except BaseException:
+        observations.append({'error': traceback.format_exc()})
+    finally:
+        if connection is not None: connection.close()
+
+
 try:
     if not args.resume:
         for n, original in source.items():
@@ -204,7 +247,49 @@ try:
     original_pid = (data[83]/'postmaster.pid').read_text().splitlines()[0]
     add = ['add-node', '--host', '127.0.0.1', '--port', '19383', '--node-name', 'edge83-native-recovery']
     command(cli+add+['--check'], 'add-node83-check', timeout=240)
-    command(cli+add, 'add-node83', timeout=240)
+    if args.probe_library:
+        query(83, 'BEGIN'); query(83, 'SET LOCAL citus.enable_ddl_propagation=off')
+        query(83, "CREATE FUNCTION public.shardpg_test_demux_probe() RETURNS boolean AS %s,"
+                  "'shardpg_test_demux_probe' LANGUAGE C VOLATILE", (str(args.probe_library),))
+        query(83, "CREATE FUNCTION public.shardpg_test_preconnect_contention(text) RETURNS boolean AS %s,"
+                  "'shardpg_test_preconnect_contention' LANGUAGE C VOLATILE STRICT",
+                  (str(args.probe_library),))
+        query(83, 'COMMIT')
+        backend_pid = query(83, 'SELECT pg_backend_pid()')[0][0]
+        contention_log = data[83]/'shardpgctl.log'
+        contention_offset = contention_log.stat().st_size
+        assert query(83, 'SELECT public.shardpg_test_preconnect_contention(%s)',
+                     (str(args.probe_library),)) == [(True,)]
+        assert query(83, 'SELECT pg_backend_pid()') == [(backend_pid,)]
+        assert (data[83]/'postmaster.pid').read_text().splitlines()[0] == original_pid
+        contention_marker = ('SHARDPG_TEST_PRECONNECT_CONTENTION passed: '
+                             'unknown proof, no database connection')
+        deadline = time.monotonic()+5
+        while contention_marker not in contention_log.read_text()[contention_offset:]:
+            assert time.monotonic() < deadline, contention_log.read_text()[-4000:]
+            time.sleep(.05)
+        assert 'terminated by signal' not in contention_log.read_text()[contention_offset:]
+        result['checks']['preconnect-transition-contention'] = {
+            'actual_native_provider': True, 'database_connected': False,
+            'unknown_while_lock_held': True, 'postmaster_pid': original_pid,
+            'backend_pid': backend_pid}
+        save()
+        done = threading.Event(); observations = []
+        probes = threading.Thread(target=probe_native_workers, args=(done, observations))
+        probes.start()
+        try:
+            command(cli+add, 'add-node83', timeout=240)
+        finally:
+            done.set(); probes.join(timeout=10)
+            result['native_preconnect_probes'] = observations; save()
+            assert not probes.is_alive(), 'native probe connection did not finish'
+        assert not any('error' in item for item in observations), observations[-1:]
+        deadline = time.monotonic()+15
+        while demux_processes(original_pid):
+            assert time.monotonic() < deadline, demux_processes(original_pid)
+            time.sleep(.2)
+    else:
+        command(cli+add, 'add-node83', timeout=240)
     leader = elected(list(source)+[83], 'six-voter-final-configuration')
     # Address/membership admission does not fabricate a disabled genesis.
     # Until native enrollment creates it, missing DB history stays unknown.
@@ -282,6 +367,7 @@ finally:
     result['source_unchanged'] = source_hashes() == original_hashes
     result['source_sha256'] = {name: hashlib.sha256(Path('/source', name).read_bytes()).hexdigest()
                               for name in ['pg-partdist-src/src/worker/demux_worker.c',
+                                           'pg-raft-src/src/raft_consensus.c',
                                            'validation/test_new_node_recovery.py']}
     save()
     assert result['source_unchanged']

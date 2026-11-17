@@ -31773,7 +31773,20 @@ managed_database_proof(ShardManagedDatabaseProofV1 *proof,
         ConfigReloadPending || !raft_control_ctx(&ctx))
         return -1;
     transition = raft_transition_lock(&ctx);
-    raft_transition_acquire(&transition);
+    /* Before InitPostgres, a background worker has no DEADLOCK_TIMEOUT or
+     * LOCK_TIMEOUT handler. A contended blocking LockAcquire would enter
+     * ProcSleep and arm those unregistered timers (a NULL signal callback
+     * in a non-assert build). An unavailable transition is an unknown proof,
+     * so let the original startup worker retry without selecting a database
+     * or weakening any of the history checks below. Connected callers keep
+     * their ordinary interruptible/deadlock-detected wait. */
+    if (!OidIsValid(MyDatabaseId))
+    {
+        if (LockAcquire(&transition, ExclusiveLock, true, true) == LOCKACQUIRE_NOT_AVAIL)
+            return -1;
+    }
+    else
+        raft_transition_acquire(&transition);
     PG_TRY();
     {
         do

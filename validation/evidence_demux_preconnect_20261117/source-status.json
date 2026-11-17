@@ -1,0 +1,54 @@
+{
+  "base_commit": "171c4cc307ce393758f3660935d7a5b2ae079772",
+  "scope": "Reproduced pre-InitPostgres native binding-reader lock-contention SIGSEGV, production fix, exact contention regression, native worker stress and fresh normal control-node enrollment/DB_BIND/empty recovery. No real data-group business/migration/fault-safety acceptance.",
+  "historical_status_preserved": "/home/zhanhao/shardpg-validation/demux-preconnect-fix-20261117/source-status-before-validation.json",
+  "root_cause": {
+    "native_path": "DemuxRecoveryBinding -> verified_recovery_database -> managed_database_proof -> blocking control-transition LockAcquire -> ProcSleep",
+    "postgres_lifecycle": "BackgroundWorkerMain clears/initializes timeout slots before invoking a worker. InitPostgres registers DEADLOCK_TIMEOUT and LOCK_TIMEOUT handlers after database initialization starts. The native pre-connect reader had not reached that stage.",
+    "fault": "ProcSleep arms DEADLOCK_TIMEOUT while its callback is NULL. Actual captured PC is zero; saved return offset 0x5e02ca maps to handle_sig_alarm immediately after the indirect callback call at 0x5e02c7.",
+    "original_incident_attribution": "The original 2026-11-17 03:09 demux incident has no original stack. Its code/lifecycle and symptoms match this reproduced defect; this evidence cannot uniquely attribute that historical event or exclude another crash cause."
+  },
+  "implementation": [
+    "Use a conditional session transition acquisition before MyDatabaseId is valid. A busy transition returns unknown without entering ProcSleep or choosing a database; existing worker retry subsequently performs the full native identity/history proof.",
+    "Keep normal interruptible/deadlock-detected waits for connected callers and preserve every existing DB_BIND, RLI, node identity and durability check.",
+    "Add a disposable-only real native-provider contention worker: its SQL caller owns the exact control transition while the unconnected child invokes the production provider. Require its successful unknown/unconnected marker and original backend/postmaster continuity.",
+    "Add optional fatal-signal context collection and actual DemuxWorkerMain concurrency to the isolated fixture. No consensus, identity, capability, source/provider or voting authority is replaced."
+  ],
+  "validation": {
+    "production_queries": 234,
+    "targeted_queries": 118,
+    "normal_uninstrumented_queries": 82,
+    "baseline_expected_failures": [
+      "new-node-recovery-r8",
+      "new-node-recovery-r9"
+    ],
+    "accepted": [
+      "driver-replay-r34",
+      "new-node-recovery-r10",
+      "new-node-recovery-r11"
+    ]
+  },
+  "identified_preconnect_crash_fixed": true,
+  "fresh_normal_control_admission_accepted": true,
+  "original_incident_uniquely_attributed": false,
+  "native_business_admission_accepted": false,
+  "normal_native_driver_accepted": false,
+  "current_business_migration_chain_passed": false,
+  "deployment_ready": false,
+  "remaining": [
+    "Native Citus task and worker creation authorization, fileset-intent and writer authority, used-data-node recovery and safe new-node database enrollment into an established business cluster remain incomplete.",
+    "driver_prepare_ready remains false. Full original-driver commit/rollback, final delivery and exception/unknown-result recovery on real admitted data groups remain unaccepted.",
+    "Current-version populated-target business migration, restart recovery, source cleanup, drain/shrink and their integrated retry matrix remain unaccepted.",
+    "Complete state/configuration snapshots, compacted-prefix recovery, general historical-data upgrade and the complete fault matrix remain incomplete.",
+    "Whole coherent PGDATA rollback and clone impersonation remain deferred; process crashes/simulated I/O are not real power-loss tests."
+  ],
+  "evidence": "/home/zhanhao/shardpg-validation/demux-preconnect-fix-20261117",
+  "cleanup": {
+    "postgres": [],
+    "zombies": [],
+    "compilers": [],
+    "debuggers": [],
+    "container_status": "exited",
+    "container_pid": 0
+  }
+}
