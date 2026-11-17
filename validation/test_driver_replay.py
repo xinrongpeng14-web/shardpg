@@ -190,6 +190,65 @@ try:
     connection.autocommit = True
     sql('CREATE EXTENSION citus; CREATE EXTENSION pg_partdist; CREATE EXTENSION pg_raft')
     result['checks'].append('fresh complete extension installation')
+    history_observer = root/'control-history-observer.so'
+    run(['gcc','-shared','-fPIC','-g','-O0','-Wall','-Werror',
+         '-I'+str(prefix/'include/postgresql/server'),
+         '-I'+str(prefix/'include/postgresql/internal'),
+         '-I'+str(sources['pg-raft-src']/'include'),
+         '/source/validation/control_history_observer.c',
+         sources['pg-raft-src']/'src/raft_control_data_history.c','-o',history_observer],
+        'control-history-observer-build')
+    sql("CREATE FUNCTION public.shardpg_test_control_reference(text,text,integer) RETURNS jsonb "
+        "AS %s,'shardpg_test_control_reference' LANGUAGE C STRICT VOLATILE",(str(history_observer),))
+    history_cases = [
+        ('OP_NOOP','{}',83,True,False),
+        ('OP_CONFIG','opaque-existing-native-configuration',83,True,False),
+        ('OP_UNKNOWN','{}',83,False,False),
+        ('OP_PARWAL','{}',83,False,False),
+        ('OP_GROUP_ALLOCATE','{"placement_node":2}',83,True,False),
+        ('OP_GROUP_ALLOCATE','{"placement_node":"83"}',83,True,True),
+        ('OP_GROUP_ALLOCATE','{"placement_node":65534}',65534,True,True),
+        ('OP_GROUP_ALLOCATE','{}',83,False,False),
+        ('OP_GROUP_ALLOCATE','{"placement_node":null}',83,False,False),
+        ('OP_GROUP_ALLOCATE','{"placement_node":true}',83,False,False),
+        ('OP_GROUP_ALLOCATE','{"placement_node":"083"}',83,False,False),
+        ('OP_GROUP_ALLOCATE','{"placement_node":0}',83,False,False),
+        ('OP_GROUP_ALLOCATE','{"placement_node":65535}',83,False,False),
+        ('OP_GROUP_ALLOCATE','{"placement_node":-1}',83,False,False),
+        ('OP_GROUP_ALLOCATE','{"placement_node":1.5}',83,False,False),
+        ('OP_GROUP_ALLOCATE','{"placement_node":',83,False,False),
+        ('OP_GROUP_ALLOCATE','[]',83,False,False),
+        ('OP_GROUP_ALLOCATE','null',83,False,False),
+        ('OP_PARTITION_PRIMARY','{"primary_node":83,"old_primary_node":2,"secondary_nodes":[3]}',83,True,True),
+        ('OP_PARTITION_PRIMARY','{"primary_node":2,"old_primary_node":83,"secondary_nodes":[]}',83,True,True),
+        ('OP_PARTITION_PRIMARY','{"primary_node":2,"secondary_nodes":[3,"83"]}',83,True,True),
+        ('OP_PARTITION_PRIMARY','{"primary_node":2,"old_primary_node":0}',83,True,False),
+        ('OP_PARTITION_PRIMARY','{"secondary_nodes":[2]}',83,False,False),
+        ('OP_PARTITION_PRIMARY','{"primary_node":2,"secondary_nodes":"83"}',83,False,False),
+        ('OP_PARTITION_PRIMARY','{"primary_node":83,"secondary_nodes":[true]}',83,False,False),
+        ('OP_PARTITION_SECONDARIES','{"secondary_nodes":[83]}',83,True,True),
+        ('OP_PARTITION_SECONDARIES','{"secondary_nodes":[2,3]}',83,True,False),
+        ('OP_PARTITION_SECONDARIES','{"primary_node":83,"secondary_nodes":[],"config_generation":1}',83,True,True),
+        ('OP_PARTITION_SECONDARIES','{"secondary_nodes":[],"config_generation":1}',83,False,False),
+        ('OP_PARTITION_SECONDARIES','{}',83,False,False),
+        ('OP_PARTITION_PRIMARY_BATCH','{"pp":[[11,2,1,0,[3]],[12,83,1,2,[]]]}',83,True,True),
+        ('OP_PARTITION_PRIMARY_BATCH','{"pp":[[11,2,1,83,[]]]}',83,True,True),
+        ('OP_PARTITION_PRIMARY_BATCH','{"pp":[[11,2,1,0,[83]]]}',83,True,True),
+        ('OP_PARTITION_PRIMARY_BATCH','{"pp":[[11,2,1,null,null]]}',83,True,False),
+        ('OP_PARTITION_PRIMARY_BATCH','{"pp":[[11,2,1,0,[]]]}',83,True,False),
+        ('OP_PARTITION_PRIMARY_BATCH','{"pp":[]}',83,True,False),
+        ('OP_PARTITION_PRIMARY_BATCH','{"pp":[[11,2,1,0]]}',83,False,False),
+        ('OP_PARTITION_PRIMARY_BATCH','{"pp":[false]}',83,False,False),
+        ('OP_PARTITION_PRIMARY_BATCH','{"pp":{}}',83,False,False),
+        ('OP_PARTITION_PRIMARY_BATCH','{}',83,False,False),
+        ('OP_NOOP','{}',0,False,False),
+        ('OP_NOOP','{}',-1,False,False),
+        ('OP_NOOP','{}',65535,False,False),
+    ]
+    for op,payload,target,valid,hit in history_cases:
+        assert sql('SELECT public.shardpg_test_control_reference(%s,%s,%s)',
+                   (op,payload,target))==[({'valid':valid,'referenced':hit},)]
+    result['checks'].append('unchanged production control-history parser source: malformed, legacy and versioned routes')
     assert sql('SELECT partdist.node_recovery_ready()')==[(False,)]
     for oid in [0,1,5,999999]:
         classification=sql('SELECT partdist.pg_raft_citus_database_state(%s::oid)',(oid,))[0][0]

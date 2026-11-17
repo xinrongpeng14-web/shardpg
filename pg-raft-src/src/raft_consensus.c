@@ -39,6 +39,7 @@
 #include "raft_seen_index.h"
 #include "shard_managed_database_protocol.h"
 #include "shard_empty_recovery.h"
+#include "raft_control_data_history.h"
 #include "dtx_record.h"
 #include "dtx_native_prepared.h"
 #include "commands/dbcommands.h"
@@ -772,8 +773,15 @@ static int control_database_request_lookup(RaftDurableLog *journal, const char *
                                            const char *payload, uint64 *index);
 static bool group_membership_matches_locked(RaftGroupCtx *ctx,
                                             const RaftMembershipMachine *before);
-static int control_database_pristine_entry(void *arg, uint64 index, uint64 term,
-                                           const void *bytes, size_t len);
+typedef struct ControlNodeDataHistoryScan
+{
+    uint32 target;
+    bool historical;
+} ControlNodeDataHistoryScan;
+static int control_database_target_entry(void *arg, uint64 index, uint64 term,
+                                         const void *bytes, size_t len);
+static bool control_database_target_unused(RaftDurableLog *journal, uint32 target,
+                                            uint64 prefix);
 static int control_upgrade_reserved_entry(void *arg, uint64 index, uint64 term,
                                            const void *bytes, size_t len);
 static bool database_bind_storage_pristine(void);
@@ -5853,17 +5861,42 @@ raft_journal_append_new_internal(RaftGroupCtx *ctx, int64 expected, int64 term,
                                               (uint64) index, (uint64) term, payload) == 0;
     if (eligible && control_database_operation(op))
     {
-        uint64 visited = 0;
         RniRliAnchorEvent anchor;
+        RniFeatureDisabledEvent disabled;
+        RniDatabaseBindEvent binding;
+        uint32 target = 0;
+        bool canonical = false, successor = false;
         /* A receiver accepts a canonical successor only from the ordinary
          * admitted leader RPC; the full-prefix validator below enforces its
          * exact predecessor. Local proposals additionally require the fixed
          * history API and its private, target-probed payload. */
-        bool successor = !strcmp(op, "OP_RLI_ANCHOR") &&
-                         rni_rli_anchor_decode(payload, index, term, &anchor) == 0 && anchor.sequence > 0;
-        eligible = ctx->group_id == RAFT_CONTROL_GROUP && hex == NULL &&
-                   (successor || (rdl_visit_entries(guard.journal, 1, SIZE_MAX,
-                       control_database_pristine_entry, NULL, &visited) == 0 && visited == (uint64)index - 1));
+        if (!strcmp(op, "OP_RLI_ANCHOR"))
+        {
+            canonical = rni_rli_anchor_decode(payload, index, term, &anchor) == 0;
+            if (canonical) { target = anchor.identity.node_id; successor = anchor.sequence > 0; }
+        }
+        else if (!strcmp(op, "OP_FEATURE_DISABLED"))
+        {
+            canonical = rni_feature_disabled_decode(payload, index, term, &disabled) == 0;
+            if (canonical) target = disabled.identity.node_id;
+        }
+        else
+        {
+            canonical = rni_database_bind_decode(payload, index, term, &binding) == 0;
+            if (canonical) target = binding.identity.node_id;
+        }
+        eligible = ctx->group_id == RAFT_CONTROL_GROUP && hex == NULL && canonical;
+        if (eligible && !successor)
+        {
+            /* Leader and followers inspect the same complete predecessor,
+             * including pending entries. Other nodes' data is permitted;
+             * historical assignment of this target is never inferred away. */
+            PG_TRY();
+            { eligible = control_database_target_unused(guard.journal, target, (uint64)index-1); }
+            PG_CATCH();
+            { raft_journal_close(&guard); pfree(encoded); PG_RE_THROW(); }
+            PG_END_TRY();
+        }
         if (eligible && !strcmp(op, "OP_RLI_ANCHOR"))
             eligible = rni_rli_anchor_validate_append(guard.journal, &control_node_genesis,
                                                        index, term, payload) == 0;
@@ -31156,7 +31189,7 @@ pg_raft_control_database_format(PG_FUNCTION_ARGS)
                         errhint("Keep the original request and exact control configuration; restore journal I/O and retry the format observation.")));
     PG_RETURN_DATUM(DirectFunctionCall2(jsonb_concat, observation,
         DirectFunctionCall1(jsonb_in, CStringGetDatum(psprintf(
-            "{\"database_protocol_version\":1,\"capabilities\":%llu,\"data_ready\":false}",
+            "{\"database_protocol_version\":2,\"capabilities\":%llu,\"data_ready\":false}",
             (unsigned long long)caps)))));
 }
 
@@ -31448,7 +31481,7 @@ control_database_voter_format(const RaftMembershipMachine *machine, uint32 targe
     {
         conn = control_database_connection(target);
         result = pq_exec_params_bounded(conn,
-            "SELECT coalesce(j->>'database_protocol_version'='1' AND j->>'node_id'=$3 "
+            "SELECT coalesce(j->>'database_protocol_version'='2' AND j->>'node_id'=$3 "
             "AND j->>'system_identifier'=$4 AND j->>'node_incarnation'=$5 AND j->>'cluster_uuid'=$6 "
             "AND (NOT $7::boolean OR ((j->>'capabilities')::bigint & 6)=6),false)::text "
             "FROM (SELECT partdist.pg_raft_control_database_format($1::bigint,$2::bigint,"
@@ -31504,21 +31537,34 @@ control_database_propose(RaftGroupCtx *ctx, const char *op, const char *payload)
     return result;
 }
 
-/* Initial enrollment is not an upgrade of an established business cluster.
- * Retain and inspect the complete prefix, including its uncommitted tail:
- * metadata absence after lost local files must never manufacture a genesis.
- * An existing-data upgrade must provide its own verified history protocol. */
+/* Initial enrollment concerns the target, not whether other workers have
+ * business data. Keep the complete native prefix (including its pending
+ * tail) so a missing SQL projection cannot erase this target's history. */
 static int
-control_database_pristine_entry(void *arg, uint64 index, uint64 term,
-                                const void *bytes, size_t len)
+control_database_target_entry(void *arg, uint64 index, uint64 term,
+                              const void *bytes, size_t len)
 {
+    ControlNodeDataHistoryScan *scan = arg;
     RaftLogEntry entry;
+    bool reference;
     if (!raft_journal_decode(index, term, bytes, len, &entry, NULL) ||
-        (strcmp(entry.op_type, "OP_NOOP") && strcmp(entry.op_type, RAFT_OP_CONFIG) &&
-         strcmp(entry.op_type, "OP_NODE_IDENTITY") && strcmp(entry.op_type, "OP_NODE_STATUS") &&
-         !control_database_operation(entry.op_type)))
+        !raft_control_data_reference(entry.op_type, entry.payload, scan->target, &reference))
     { errno = ENOTSUP; return -1; }
+    scan->historical |= reference;
     return 0;
+}
+
+static bool
+control_database_target_unused(RaftDurableLog *journal, uint32 target, uint64 prefix)
+{
+    ControlNodeDataHistoryScan scan = {target, false};
+    uint64 base, term, last, visited = 0;
+    return target > 0 && target < PG_UINT16_MAX && prefix <= SIZE_MAX &&
+        rdl_base_index(journal, &base, &term) == 0 && !base && !term &&
+        rdl_last_index(journal, &last) == 0 && last == prefix &&
+        rdl_visit_entries(journal, 1, prefix ? (size_t)prefix : 1,
+                           control_database_target_entry, &scan, &visited) == 0 &&
+        visited == prefix && !scan.historical;
 }
 
 /* Fixed enrollment of an UNUSED target's native database. It never changes
@@ -31597,22 +31643,21 @@ pg_raft_control_bind_database(PG_FUNCTION_ARGS)
     PG_TRY();
     {
         RaftJournalGuard guard;
-        uint64 base = 0, base_term = 0, last = 0, visited = 0;
+        uint64 last = 0;
         valid = false;
         if (raft_journal_open(&ctx, &guard))
         {
-            valid = rdl_base_index(guard.journal, &base, &base_term) == 0 && !base && !base_term &&
-                    rdl_last_index(guard.journal, &last) == 0 && last <= SIZE_MAX &&
-                    rdl_visit_entries(guard.journal, 1, SIZE_MAX,
-                        control_database_pristine_entry, NULL, &visited) == 0 && visited == last;
-            raft_journal_close(&guard);
+            PG_TRY();
+            { valid = rdl_last_index(guard.journal, &last) == 0 &&
+                      control_database_target_unused(guard.journal, target, last); }
+            PG_FINALLY(); { raft_journal_close(&guard); } PG_END_TRY();
         }
     }
     PG_FINALLY(); { raft_transition_release(&transition); } PG_END_TRY();
     if (!valid)
         ereport(ERROR, (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-                        errmsg("pg_raft: initial database binding cannot adopt existing business history"),
-                        errhint("Keep all existing data and history. This initialization endpoint is for a pristine cluster; established data requires verified history upgrade.")));
+                        errmsg("pg_raft: target %d has prior data assignments or unverifiable control history", target),
+                        errhint("Keep the target identity, original request and all files. Recover its original replica history; initial binding cannot adopt a previously used target.")));
     for (i = 0; i < machine.committed.old_count; i++)
         control_database_voter_format(&machine, machine.committed.old_voters[i], false);
     for (i = 0; i < machine.committed.old_count; i++)
@@ -34270,76 +34315,6 @@ native_empty_fresh_barrier(void)
     return false;
 }
 
-static bool
-empty_node_value(JsonbValue *value)
-{
-    char *text;
-    if(!value || value->type==jbvNull) return false;
-    if(value->type==jbvNumeric)
-        text=DatumGetCString(DirectFunctionCall1(numeric_out,NumericGetDatum(value->val.numeric)));
-    else if(value->type==jbvString) text=pnstrdup(value->val.string.val,value->val.string.len);
-    else elog(ERROR,"empty recovery found an invalid historical node reference");
-    return pg_strtoint64(text)==pg_raft_node_id;
-}
-
-static bool
-empty_node_array(JsonbValue *value)
-{
-    Jsonb *array;
-    uint32 i;
-    if(!value || value->type==jbvNull) return false;
-    array=JsonbValueToJsonb(value);
-    if(!JB_ROOT_IS_ARRAY(array) || JB_ROOT_IS_SCALAR(array))
-        elog(ERROR,"empty recovery found an invalid historical replica list");
-    for(i=0;i<JsonContainerSize(&array->root);i++)
-        if(empty_node_value(getIthJsonbValueFromContainer(&array->root,i))) return true;
-    return false;
-}
-
-typedef struct EmptyHistoryScan {bool historical;} EmptyHistoryScan;
-static int
-native_empty_visit(void *arg,uint64 index,uint64 term,const void *bytes,size_t len)
-{
-    EmptyHistoryScan *scan=arg;
-    RaftLogEntry entry;
-    Jsonb *payload;
-    if(!raft_journal_decode(index,term,bytes,len,&entry,NULL)) return -1;
-    if(strcmp(entry.op_type,PG_RAFT_OP_GROUP_ALLOCATE) &&
-       strcmp(entry.op_type,PG_RAFT_OP_PARTITION_PRIMARY) &&
-       strcmp(entry.op_type,PG_RAFT_OP_PARTITION_PRIMARY_BATCH) &&
-       strcmp(entry.op_type,PG_RAFT_OP_PARTITION_SECONDARIES)) return 0;
-    payload=DatumGetJsonbP(DirectFunctionCall1(jsonb_in,CStringGetDatum(entry.payload)));
-    if(!JB_ROOT_IS_OBJECT(payload)) return -1;
-    if(!strcmp(entry.op_type,PG_RAFT_OP_GROUP_ALLOCATE))
-    {
-        JsonbValue *target=dtx_driver_json_field(payload,"placement_node");
-        if(!target) return -1;
-        scan->historical|=empty_node_value(target);
-    }
-    else if(!strcmp(entry.op_type,PG_RAFT_OP_PARTITION_PRIMARY_BATCH))
-    {
-        JsonbValue *rows=dtx_driver_json_field(payload,"pp");
-        Jsonb *array;
-        uint32 i;
-        if(!rows) return -1;
-        array=JsonbValueToJsonb(rows);
-        if(!JB_ROOT_IS_ARRAY(array) || JB_ROOT_IS_SCALAR(array)) return -1;
-        for(i=0;i<JsonContainerSize(&array->root);i++)
-        {
-            Jsonb *row=JsonbValueToJsonb(getIthJsonbValueFromContainer(&array->root,i));
-            if(!JB_ROOT_IS_ARRAY(row) || JsonContainerSize(&row->root)!=5) return -1;
-            scan->historical|=empty_node_value(getIthJsonbValueFromContainer(&row->root,1)) ||
-                empty_node_value(getIthJsonbValueFromContainer(&row->root,3)) ||
-                empty_node_array(getIthJsonbValueFromContainer(&row->root,4));
-        }
-    }
-    else
-        scan->historical|=empty_node_value(dtx_driver_json_field(payload,"primary_node")) ||
-            empty_node_value(dtx_driver_json_field(payload,"old_primary_node")) ||
-            empty_node_array(dtx_driver_json_field(payload,"secondary_nodes"));
-    return 0;
-}
-
 /* Returns 1 for a complete zero-data history, 0 for real historical data,
  * -1 for a missing/mismatched/compacted authority. Never infer zero from SQL. */
 static int
@@ -34348,7 +34323,7 @@ native_empty_validate(const ShardManagedDatabaseProofV1 *binding)
     ShardManagedDatabaseProofV1 current;
     RniNodeLedgerEntry node;
     RaftJournalGuard guard;
-    EmptyHistoryScan scan={0};
+    ControlNodeDataHistoryScan scan={(uint32)pg_raft_node_id,false};
     char name[NAMEDATALEN],path[MAXPGPATH];
     struct stat named;
     uint64 base,term,committed,visited=0;
@@ -34366,7 +34341,7 @@ native_empty_validate(const ShardManagedDatabaseProofV1 *binding)
     {
         valid=rdl_base_index(guard.journal,&base,&term)==0 && base==0 && term==0 &&
               rdl_commit_index(guard.journal,&committed)==0 && committed>=(uint64)empty_recovery.barrier &&
-              rdl_visit_committed(guard.journal,1,RCP_MAX_ENTRIES,native_empty_visit,&scan,&visited)==0 && visited==committed;
+              rdl_visit_committed(guard.journal,1,RCP_MAX_ENTRIES,control_database_target_entry,&scan,&visited)==0 && visited==committed;
     }
     PG_FINALLY();{raft_journal_close(&guard);}PG_END_TRY();
     if(!valid) return -1;

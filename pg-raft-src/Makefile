@@ -10,6 +10,7 @@ OBJS = \
 	src/raft_membership.o \
 	src/raft_control_membership.o \
 	src/raft_control_prefix.o \
+	src/raft_control_data_history.o \
 	src/raft_data_prefix.o \
 	src/raft_learner_stage.o \
 	src/raft_node_identity.o \
