@@ -153,11 +153,11 @@ try:
         status = query(source, 'SELECT partdist.pg_raft_membership_status(%s)', (gid,))[0][0]
         assert status['learners'], status
 
-        def recovered():
+        def recovered(request=allocation):
             for retry in range(10):
                 try:
                     return query(source, 'SELECT partdist.pg_raft_mvcc_install_initial_receipt(%s,%s::uuid)',
-                                 (gid, allocation))[0][0]
+                                 (gid, request))[0][0]
                 except psycopg2.Error as error:
                     # The authority lookup can race an ordinary election or
                     # control catchup. This retry retains all original IDs.
@@ -175,8 +175,7 @@ try:
         except psycopg2.Error as error:
             assert error.pgcode == '0A000' and 'verified, locked initial-history proof' in error.diag.message_primary
         try:
-            query(source, 'SELECT partdist.pg_raft_mvcc_install_initial_receipt(%s,%s::uuid)',
-                  (gid, '11111111-2222-4333-8444-555555555555'))
+            recovered('11111111-2222-4333-8444-555555555555')
             raise AssertionError('Native MVCC accepted a different original allocation')
         except psycopg2.Error as error:
             assert error.pgcode == '22023' and 'allocation UUID differs' in error.diag.message_primary
