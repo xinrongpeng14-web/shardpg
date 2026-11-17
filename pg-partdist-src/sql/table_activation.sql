@@ -229,6 +229,17 @@ BEGIN
    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation replica tuple-layout recovery metadata is unavailable';
   END IF;
   IF members->>'role'='leader' THEN
+   -- Physical bytes and a consensus role alone do not finish the local
+   -- handover. Its callback can still be retrying a durable fileset record;
+   -- removing the table fence then would publish an active table whose
+   -- first ordinary SELECT is rejected as replica-shell access. Observe the
+   -- existing native promoted-role proof, without setting that role here.
+   IF partdist.pg_raft_group_service_ready(shard) IS DISTINCT FROM true
+      OR partdist.shard_promoted_selfheld(p_rel) IS DISTINCT FROM true THEN
+    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation leader handover is pending',
+     DETAIL=format('group=%s local_oid=%s operation=%s',shard,p_rel,p_operation),
+     HINT='Wait for the original committed primary-switch callback to complete. Retry the same activation; do not change replay flags or promoted markers.';
+   END IF;
    IF NOT partdist.pg_raft_group_local_primary_ready(shard,p_rel,physical) THEN
     RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation leader physical recovery is incomplete';
    END IF;
@@ -314,6 +325,7 @@ REVOKE ALL ON FUNCTION partdist.release_activation_fences(oid,uuid) FROM PUBLIC;
 CREATE OR REPLACE FUNCTION partdist.activate_table_oid(p_table oid)
 RETURNS TABLE(step text,detail jsonb) LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
 DECLARE op partdist.shardpg_onboarding_operation%ROWTYPE; manifest jsonb; observed jsonb; status jsonb;
+ activation_auth partdist.table_activation_authorization%ROWTYPE;
  coordinator record; participant record; item jsonb; endpoint record; voter integer; leader integer;
  idx bigint; raw text; relation_id oid; complete boolean; attempt integer;
  error_code text; error_message text; error_detail text; error_hint text;
@@ -327,6 +339,30 @@ BEGIN
  manifest:=partdist.table_activation_manifest(op.operation_id);
  SELECT n.hostname,n.port INTO STRICT coordinator FROM partdist.node_map n
  WHERE n.node_id=current_setting('pg_raft.coordinator_node_id')::integer AND n.status='active';
+ IF op.state='active' THEN
+  -- A completed request is historical completion, not a new activation or
+  -- a current-health audit. Recheck the original immutable authorization
+  -- against the independent control journal and the coordinator's atomic
+  -- fence-release receipt. Do not republish routes or make a completed retry
+  -- depend on a fresh full-cluster physical scan. Business access continues
+  -- to enforce the current leader/recovery gates independently.
+  SELECT * INTO STRICT activation_auth FROM partdist.table_activation_authorization
+   WHERE operation_id=op.operation_id;
+  IF activation_auth.payload IS DISTINCT FROM manifest
+     OR partdist.table_activation_local_check(op.table_oid,op.operation_id) IS DISTINCT FROM true THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='completed table activation identity or local receipt is inconsistent';
+  END IF;
+  leader:=(partdist.pg_raft_membership_status(0)->>'leader_node')::integer;
+  raw:=partdist.node_exec(leader,format('SELECT partdist.pg_raft_table_activation_propose(%L)::text',manifest::text));
+  IF raw IS DISTINCT FROM activation_auth.control_index::text THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='completed table activation journal confirmation is pending',
+    HINT='Retain the original table and operation. Restore control connectivity and retry the same request.';
+  END IF;
+  step:='table_active';detail:=jsonb_build_object('operation_id',op.operation_id,
+   'control_index',activation_auth.control_index,'table',format('%I.%I',op.table_schema,op.table_name),
+   'business_flow','VACU','already_active',true,'historical_completion',true,
+   'current_replica_health_checked',false,'source_cleanup_allowed',false);RETURN NEXT;RETURN;
+ END IF;
  -- Restart/leadership changes legitimately invalidate a previous route's
  -- term. Reconcile through the normal independent management endpoint before
  -- readiness; never patch partition_map or Citus placements in this caller.

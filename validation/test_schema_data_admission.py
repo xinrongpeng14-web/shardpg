@@ -458,7 +458,10 @@ try:
             # configuration and exact postmaster identity. It validates the
             # full RDL + physical prefix before syncing its minimum format.
             # It explicitly grants NO driver authorization or positive vote.
-            assert query(1,'SELECT count(*) FROM customer')==[(0,)]
+            # Install the actual reader format before the first business
+            # transaction, including a distributed SELECT. The unchanged
+            # empty-table assertion below still runs before any INSERT;
+            # this administrative upgrade grants no transaction outcome.
             result['native_format_upgrade']={'artifacts':build['artifacts'],
                 'all_old_postmasters_stopped_before_start':True,'nodes':{}}
             for n in ports:
