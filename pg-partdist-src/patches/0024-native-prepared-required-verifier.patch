@@ -1,0 +1,223 @@
+--- a/src/include/access/twophase.h
++++ b/src/include/access/twophase.h
+@@ -109,6 +109,16 @@
+ extern PGDLLIMPORT const uint32 shardpg_prepared_finish_api_version;
+ extern bool ShardpgPreparedFinishScopeHeldV1(const char *gid, uint64 full_xid);
+ 
++/* The native SHARD/info=2 record already retained in the original PREPARE
++ * requires this policy even after a restart without any extensions loaded.
++ * A verifier must explicitly authorize the same held GID/full XID/direction
++ * after verifying its durable final decision. This is a C-only completion
++ * acknowledgement, not a decision producer or SQL authorization flag. */
++#define SHARDPG_PREPARED_FINISH_POLICY_VERSION 1
++extern PGDLLIMPORT const uint32 shardpg_prepared_finish_policy_version;
++extern void ShardpgPreparedFinishAuthorizeV1(const char *gid, uint64 full_xid,
++                                           bool isCommit);
++
+ extern void PrepareRedoAdd(char *buf, XLogRecPtr start_lsn,
+ 						   XLogRecPtr end_lsn, RepOriginId origin_id);
+ extern void PrepareRedoRemove(TransactionId xid, bool giveWarning);
+--- a/src/backend/access/transam/twophase.c
++++ b/src/backend/access/transam/twophase.c
+@@ -202,6 +202,9 @@
+ static bool shardpg_prepared_image_retained = false;
+ static bool shardpg_prepared_finishing = false;
+ static uint64 shardpg_prepared_finish_full_xid = 0;
++static bool shardpg_prepared_finish_authorized = false;
++static bool shardpg_prepared_finish_is_commit = false;
++const uint32 shardpg_prepared_finish_policy_version = SHARDPG_PREPARED_FINISH_POLICY_VERSION;
+ shardpg_prepared_finish_hook_type shardpg_prepared_finish_hook = NULL;
+ const uint32 shardpg_prepared_finish_api_version = SHARDPG_PREPARED_FINISH_API_VERSION;
+ static bool shardpg_prepared_scope_callback_registered = false;
+@@ -334,6 +337,8 @@
+ {
+ 	shardpg_prepared_finishing = false;
+ 	shardpg_prepared_finish_full_xid = 0;
++	shardpg_prepared_finish_authorized = false;
++	shardpg_prepared_finish_is_commit = false;
+ 	shardpg_prepared_image_active = false;
+ 	shardpg_prepared_image_retained = false;
+ 	shardpg_prepared_scope_full_xid = 0;
+@@ -1707,6 +1712,85 @@
+ 	return held;
+ }
+ 
++/* A callback must first observe this exact original native image, verify
++ * its decision, and acknowledge while the core still owns the same GXACT. */
++void
++ShardpgPreparedFinishAuthorizeV1(const char *gid, uint64 full_xid, bool isCommit)
++{
++	if (!ShardpgPreparedFinishScopeHeldV1(gid, full_xid) ||
++		isCommit != shardpg_prepared_finish_is_commit)
++		ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
++						errmsg("native prepared authorization has no matching original finish scope")));
++	shardpg_prepared_finish_authorized = true;
++}
++
++static Size
++ShardpgPreparedPolicySkip(Size at, int32 count, Size width, Size bytes)
++{
++	Size padded;
++	if (at > bytes || count < 0 || (Size) count > (bytes - at) / width)
++		ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
++						errmsg("native prepared policy has an invalid array bound")));
++	padded = MAXALIGN((Size) count * width);
++	if (padded > bytes - at)
++		ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
++						errmsg("native prepared policy array is truncated")));
++	return at + padded;
++}
++
++/* Inspect bounded native resource records, never GID spelling, a SQL row or
++ * an optional side file. A missing extension cannot erase this obligation.
++ * The existing PG WAL/file CRC and original identity were checked first.
++ * This does not interpret or certify the extension's consensus decision. */
++static bool
++ShardpgPreparedNeedsFinishPolicy(const char *buf, Size bytes)
++{
++	const TwoPhaseFileHeader *hdr = (const TwoPhaseFileHeader *) buf;
++	Size at = MAXALIGN(sizeof(TwoPhaseFileHeader));
++	bool required = false;
++
++	at = ShardpgPreparedPolicySkip(at, hdr->gidlen, 1, bytes);
++	at = ShardpgPreparedPolicySkip(at, hdr->nsubxacts, sizeof(TransactionId), bytes);
++	at = ShardpgPreparedPolicySkip(at, hdr->ncommitrels, sizeof(RelFileLocator), bytes);
++	at = ShardpgPreparedPolicySkip(at, hdr->nabortrels, sizeof(RelFileLocator), bytes);
++	at = ShardpgPreparedPolicySkip(at, hdr->ncommitstats, sizeof(xl_xact_stats_item), bytes);
++	at = ShardpgPreparedPolicySkip(at, hdr->nabortstats, sizeof(xl_xact_stats_item), bytes);
++	at = ShardpgPreparedPolicySkip(at, hdr->ninvalmsgs, sizeof(SharedInvalidationMessage), bytes);
++	while (at < bytes)
++	{
++		TwoPhaseRecordOnDisk record;
++		Size padded;
++		if (bytes - at < MAXALIGN(sizeof(record)))
++			ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
++							errmsg("native prepared policy resource is truncated")));
++		memcpy(&record, buf + at, sizeof(record));
++		at += MAXALIGN(sizeof(record));
++		if (record.rmid == TWOPHASE_RM_END_ID)
++		{
++			if (record.len || record.info || at != bytes)
++				ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
++								errmsg("native prepared policy has an invalid end record")));
++			return required;
++		}
++		padded = MAXALIGN((Size) record.len);
++		if (record.rmid > TWOPHASE_RM_MAX_ID || padded < record.len || padded > bytes - at)
++			ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
++							errmsg("native prepared policy resource has invalid bounds or manager")));
++		if (record.rmid == TWOPHASE_RM_SHARD_ID && record.info == 2)
++		{
++			if (required)
++				ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
++								errmsg("native prepared policy contains duplicate participant seals")));
++			required = true;
++		}
++		at += padded;
++		CHECK_FOR_INTERRUPTS();
++	}
++	ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
++					errmsg("native prepared policy has no complete end record")));
++	return true;
++}
++
+ /*
+  * FinishPreparedTransaction: execute COMMIT PREPARED or ROLLBACK PREPARED
+  */
+@@ -1729,12 +1813,47 @@
+ 	xl_xact_stats_item *commitstats;
+ 	xl_xact_stats_item *abortstats;
+ 	SharedInvalidationMessage *invalmsgs;
++	int			image_length = 0;
++	bool		policy_required;
+ 
+ 	/*
+ 	 * Validate the GID, and lock the GXACT to ensure that two backends do not
+ 	 * try to commit the same GID at once.
+ 	 */
+ 	gxact = LockGXact(gid, GetUserId());
++	proc = &ProcGlobal->allProcs[gxact->pgprocno];
++	xid = gxact->xid;
++
++	/*
++	 * Read and validate 2PC state data. State data will typically be stored
++	 * in WAL files if the LSN is after the last checkpoint record, or moved
++	 * to disk if for some reason they have lived for a long time.
++	 */
++	if (gxact->ondisk)
++		buf = ReadTwoPhaseFile(xid, false);
++	else
++	{
++		XlogReadTwoPhaseData(gxact->prepare_start_lsn, &buf, &image_length);
++		if (image_length < MAXALIGN(sizeof(TwoPhaseFileHeader)))
++			ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
++							errmsg("native prepared finish image is too short")));
++	}
++
++	hdr = (TwoPhaseFileHeader *) buf;
++	if (hdr->magic != TWOPHASE_MAGIC || !TransactionIdEquals(hdr->xid, xid) ||
++		hdr->database != MyDatabaseId || hdr->owner != gxact->owner ||
++		hdr->gidlen == 0 || hdr->gidlen > GIDSIZE || hdr->total_len > MaxAllocSize ||
++		hdr->total_len < MAXALIGN(sizeof(*hdr)) + MAXALIGN(hdr->gidlen) + sizeof(pg_crc32c) ||
++		(image_length && hdr->total_len != (uint32) image_length + sizeof(pg_crc32c)) ||
++		strlen(gid) + 1 != hdr->gidlen ||
++		memcmp(buf + MAXALIGN(sizeof(*hdr)), gid, hdr->gidlen))
++		ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
++						errmsg("native prepared finish image identity or size is invalid")));
++	policy_required = ShardpgPreparedNeedsFinishPolicy(buf, hdr->total_len - sizeof(pg_crc32c));
++	if (policy_required && shardpg_prepared_finish_hook == NULL)
++		ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
++						errmsg("native sealed prepared transaction requires its durable decision verifier"),
++						errhint("Retain the original GID and load the matching pg_partdist and pg_raft extensions before retrying its original decision. No native commit or abort was written.")));
+ 	if (shardpg_prepared_finish_hook != NULL)
+ 	{
+ 		if (!shardpg_prepared_scope_callback_registered)
+@@ -1743,9 +1862,15 @@
+ 			shardpg_prepared_scope_callback_registered = true;
+ 		}
+ 		shardpg_prepared_finishing = true;
++		shardpg_prepared_finish_authorized = false;
++		shardpg_prepared_finish_is_commit = isCommit;
+ 		PG_TRY();
+ 		{
+ 			shardpg_prepared_finish_hook(gid, isCommit);
++			if (policy_required && !shardpg_prepared_finish_authorized)
++				ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
++								errmsg("native sealed prepared transaction lacks explicit finish authorization"),
++								errhint("Retain the original prepared transaction and load the matching decision verifier; a hook symbol alone cannot authorize completion.")));
+ 			if (MyLockedGxact != gxact || !gxact->valid || gxact->locking_backend != MyBackendId)
+ 				ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+ 								errmsg("native prepared finish verifier changed its original GXACT")));
+@@ -1754,28 +1879,13 @@
+ 		{
+ 			shardpg_prepared_finishing = false;
+ 			shardpg_prepared_finish_full_xid = 0;
++			shardpg_prepared_finish_authorized = false;
++			shardpg_prepared_finish_is_commit = false;
+ 		}
+ 		PG_END_TRY();
+ 	}
+-	proc = &ProcGlobal->allProcs[gxact->pgprocno];
+-	xid = gxact->xid;
+-
+-	/*
+-	 * Read and validate 2PC state data. State data will typically be stored
+-	 * in WAL files if the LSN is after the last checkpoint record, or moved
+-	 * to disk if for some reason they have lived for a long time.
+-	 */
+-	if (gxact->ondisk)
+-		buf = ReadTwoPhaseFile(xid, false);
+-	else
+-		XlogReadTwoPhaseData(gxact->prepare_start_lsn, &buf, NULL);
+-
+-
+-	/*
+-	 * Disassemble the header area
+-	 */
+-	hdr = (TwoPhaseFileHeader *) buf;
+-	Assert(TransactionIdEquals(hdr->xid, xid));
++
++	/* Disassemble the validated native header area. */
+ 	bufptr = buf + MAXALIGN(sizeof(TwoPhaseFileHeader));
+ 	bufptr += MAXALIGN(hdr->gidlen);
+ 	children = (TransactionId *) bufptr;

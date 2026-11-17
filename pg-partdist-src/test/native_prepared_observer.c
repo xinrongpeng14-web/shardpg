@@ -225,6 +225,11 @@ finish_component_verify(const char *gid,bool committed)
             elog(ERROR,"declined borrowed observer changed the original finish scope");
         (void)provider()->with_proof(gid,finish_observe,NULL);
     }
+#ifdef SHARDPG_PREPARED_FINISH_POLICY_VERSION
+    if(finish_mode>=9)
+        ShardpgPreparedFinishAuthorizeV1(finish_mode==10?"native_finish_other":gid,
+            finish_original.full_xid+(finish_mode==11?1:0),finish_mode==12?!committed:committed);
+#endif
     if(!ShardpgPreparedFinishScopeHeldV1(gid,finish_original.full_xid))
         elog(ERROR,"native finish component lost its original GXACT");
 }
@@ -236,7 +241,13 @@ test_native_finish_configure(PG_FUNCTION_ARGS)
 {
 #ifdef SHARDPG_PREPARED_FINISH_API_VERSION
     int mode=PG_GETARG_INT32(0),milliseconds=PG_GETARG_INT32(1);
-    if(!superuser() || IsSubTransaction() || mode<0 || mode>8 || milliseconds<0 || milliseconds>10000)
+    if(!superuser() || IsSubTransaction() || mode<0 ||
+#ifdef SHARDPG_PREPARED_FINISH_POLICY_VERSION
+       mode>12 ||
+#else
+       mode>8 ||
+#endif
+       milliseconds<0 || milliseconds>10000)
         elog(ERROR,"invalid native finish component configuration");
     if(shardpg_prepared_finish_hook && shardpg_prepared_finish_hook!=finish_component_verify)
         elog(ERROR,"native finish component refuses to replace a production finish hook");
@@ -245,6 +256,46 @@ test_native_finish_configure(PG_FUNCTION_ARGS)
     PG_RETURN_BOOL(true);
 #else
     ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),errmsg("native finish component requires kernel patch 0023")));
+    PG_RETURN_BOOL(false);
+#endif
+}
+
+/* A no-op verifier is deliberately incapable of authorizing a sealed image.
+ * This tests the core requirement; it cannot override a production verifier. */
+#ifdef SHARDPG_PREPARED_FINISH_POLICY_VERSION
+static void
+finish_policy_noop(const char *gid,bool committed)
+{
+    (void)gid;(void)committed;
+}
+#endif
+
+PG_FUNCTION_INFO_V1(test_native_finish_policy_noop);
+Datum
+test_native_finish_policy_noop(PG_FUNCTION_ARGS)
+{
+#ifdef SHARDPG_PREPARED_FINISH_POLICY_VERSION
+    if(!superuser() || (shardpg_prepared_finish_hook && shardpg_prepared_finish_hook!=finish_policy_noop))
+        elog(ERROR,"native policy fixture refuses to replace a production finish verifier");
+    shardpg_prepared_finish_hook=finish_policy_noop;
+    PG_RETURN_BOOL(true);
+#else
+    ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),errmsg("native finish policy fixture requires kernel patch 0024")));
+    PG_RETURN_BOOL(false);
+#endif
+}
+
+PG_FUNCTION_INFO_V1(test_native_finish_authorize_outside);
+Datum
+test_native_finish_authorize_outside(PG_FUNCTION_ARGS)
+{
+#ifdef SHARDPG_PREPARED_FINISH_POLICY_VERSION
+    if(!superuser()) elog(ERROR,"native policy fixture requires its isolated administrator");
+    ShardpgPreparedFinishAuthorizeV1(text_to_cstring(PG_GETARG_TEXT_PP(0)),
+                                    (uint64)PG_GETARG_INT64(1),PG_GETARG_BOOL(2));
+    PG_RETURN_BOOL(true);
+#else
+    ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),errmsg("native finish policy fixture requires kernel patch 0024")));
     PG_RETURN_BOOL(false);
 #endif
 }

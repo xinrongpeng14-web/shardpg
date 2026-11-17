@@ -102,6 +102,15 @@ def run(context):
             query('COMMIT PREPARED %s',(original['gid'],),reject=code)
             observed=last(original,True)
             assert inspect(original['gid'])['digest']==original['digest']
+        policy='SHARDPG_PREPARED_FINISH_POLICY_VERSION' in (context['prefix']/'include/postgresql/server/access/twophase.h').read_text()
+        if policy:
+            sql("CREATE FUNCTION public.native_authorize_outside(text,bigint,boolean) RETURNS boolean LANGUAGE C STRICT AS '%s','test_native_finish_authorize_outside'"%helper,'finish-install-policy-refusal')
+            query('SELECT public.native_authorize_outside(%s,%s,true)',(original['gid'],int(original['full_xid'])),reject='55000')
+            for mode in [10,11,12]:
+                configure(mode)
+                query('COMMIT PREPARED %s',(original['gid'],),reject='55000')
+                last(original,True)
+                assert inspect(original['gid'])['digest']==original['digest']
         configure(8)
         query('COMMIT PREPARED %s',(original['gid'],));last(original,True,2);expected.append(1)
         reused=prepare('native_finish_original',2)
@@ -125,6 +134,11 @@ def run(context):
         else:raise AssertionError('disposable PG did not recover after exact finisher SIGKILL')
         assert inspect(crashed['gid'])['digest']==crashed['digest']
         connect();configure(0);query('ROLLBACK PREPARED %s',(crashed['gid'],));last(crashed,False)
+        if policy:
+            authorized=prepare('native_finish_authorized',6)
+            configure(9);query('COMMIT PREPARED %s',(authorized['gid'],));last(authorized,True)
+            expected.append(6)
+            result['ordinary_native_policy_scope_checked']=True
         assert sql('SELECT count(*) FROM pg_prepared_xacts','finish-no-prepared-left').stdout.strip()=='0'
         actual=json.loads(sql('SELECT coalesce(json_agg(id ORDER BY id),\'[]\'::json) FROM public.native_finish_rows','finish-native-data').stdout)
         assert actual==expected,(actual,expected)

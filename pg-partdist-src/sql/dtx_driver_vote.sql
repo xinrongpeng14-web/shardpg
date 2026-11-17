@@ -94,7 +94,7 @@ CREATE OR REPLACE FUNCTION partdist.native_prepared_branch_vote_source(p_gid tex
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $vote$
 DECLARE observed jsonb; manifest jsonb; node jsonb; binding jsonb; native jsonb;
  branch jsonb; group_id bigint; receipt jsonb; receipts jsonb:='[]';
- transport bigint; original_xid numeric;
+ transport bigint; original_xid numeric; protocol jsonb;
 BEGIN
  IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname=current_user AND rolsuper) THEN
   RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='participant prepared source requires the internal administrator';
@@ -102,9 +102,11 @@ BEGIN
  IF p_gid IS NULL OR p_seal IS NULL OR octet_length(p_seal)<>32 THEN
   RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='prepared branch source requires its original GID and 32-byte seal';
  END IF;
- IF partdist.dtx_driver_protocol_status()->>'native_prepared_finish_ready' IS DISTINCT FROM 'true' THEN
+ protocol:=partdist.dtx_driver_protocol_status();
+ IF protocol->>'native_prepared_finish_ready' IS DISTINCT FROM 'true'
+    OR protocol->>'native_prepared_finish_policy_version' IS DISTINCT FROM '1' THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='prepared participant requires its installed native finish verifier',
-   HINT='Use the matching PostgreSQL 0023 patch and preloaded pg_partdist. A temporary image hold cannot protect this original PREPARE after the receipt is persisted.';
+   HINT='Use matching PostgreSQL 0023/0024 patches and preloaded pg_partdist. A temporary image hold or an optional hook cannot protect this original PREPARE after the receipt is persisted.';
  END IF;
  observed:=partdist.native_prepared_branch_scope_proof(p_gid,p_seal);
  manifest:=observed->'manifest';native:=observed->'native';
@@ -142,7 +144,7 @@ BEGIN
  IF partdist.native_prepared_scope_held(p_gid,native->>'full_xid') IS DISTINCT FROM true THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='prepared participant source lost its original native scope';
  END IF;
- RETURN observed||jsonb_build_object('shard_receipts',receipts,'source_identity',node,'source_binding',binding);
+ RETURN observed||jsonb_build_object('finish_policy_version',1,'shard_receipts',receipts,'source_identity',node,'source_binding',binding);
 END $vote$;
 REVOKE ALL ON FUNCTION partdist.native_prepared_branch_vote_source(text,bytea) FROM PUBLIC;
 

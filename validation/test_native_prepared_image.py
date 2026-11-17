@@ -26,6 +26,7 @@ parser.add_argument('--driver-seal', action='store_true')
 parser.add_argument('--branch-seal',action='store_true')
 parser.add_argument('--prepared-scope', action='store_true')
 parser.add_argument('--prepared-finish',action='store_true')
+parser.add_argument('--finish-policy',action='store_true')
 parser.add_argument('--scope-only',action='store_true')
 parser.add_argument('--kernel-build',default='driver-kernel-r2')
 args = parser.parse_args()
@@ -307,6 +308,9 @@ try:
     if args.prepared_finish:
         from test_native_prepared_finish import run as prepared_finish_tests
         prepared_finish_tests(globals())
+    if args.finish_policy:
+        from test_native_finish_policy import run as finish_policy_tests
+        finish_policy_tests(globals())
 except BaseException:
     result['passed'] = False
     result['failure'] = traceback.format_exc()

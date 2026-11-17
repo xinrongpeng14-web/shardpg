@@ -33282,6 +33282,11 @@ dtx_prepared_vote_internal(FunctionCallInfo fcinfo,const char *requested_gid,int
             native=dtx_driver_json_object(proof,"native");
             observed_hex=dtx_driver_json_scalar(proof,"branch_index");
             if(!observed_hex || strcmp(observed_hex,slot)) elog(ERROR,"native prepared image selected a different original branch");
+            value=dtx_driver_json_field(proof,"finish_policy_version");
+            if(!value || value->type!=jbvNumeric || dtx_driver_proof_number(proof,"finish_policy_version")!=1)
+                ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                               errmsg("participant source lacks the required durable native finish policy"),
+                               errhint("Install matching PostgreSQL patch 0024, pg_partdist and prepared-source SQL on the original node, then retry the same request and GID. An optional hook cannot authorize a preparation receipt.")));
             value=dtx_driver_json_field(proof,"scope_held");
             if(!value || value->type!=jbvBool || !value->val.boolean || !native ||
                dtx_driver_proof_number(proof,"scope_backend_pid")!=(uint64)PQbackendPID(source) ||

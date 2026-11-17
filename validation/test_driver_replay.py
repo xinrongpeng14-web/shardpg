@@ -307,6 +307,7 @@ try:
     for statement,parameters in [(choice_sql,(11,81,request[7])),(final_sql,(11,81,1,request[7]))]:
         sql('SET ROLE unprivileged_driver_test');sql(statement,parameters,reject='42501');sql('RESET ROLE')
     if args.kernel_build!='driver-kernel-r2':
+        policy_kernel='SHARDPG_PREPARED_FINISH_POLICY_VERSION' in (prefix/'include/postgresql/server/access/twophase.h').read_text()
         # Actual native PREPARE/scope cleanup when native node admission is
         # absent. No group/identity/baseline or positive vote is fabricated.
         from test_native_driver_seal import _frame
@@ -328,9 +329,14 @@ try:
         after=sql('SELECT partdist.native_prepared_driver_proof(%s)',(gid,))[0][0]
         assert before['native']['digest']==after['native']['digest']
         assert sql('SELECT partdist.native_prepared_scope_held(%s,%s)',(gid,before['native']['full_xid']))==[(False,)]
-        sql('ROLLBACK PREPARED %s',(gid,))
+        if policy_kernel:
+            for terminal in ['COMMIT','ROLLBACK']:
+                sql(terminal+' PREPARED %s',(gid,),reject='55000')
+                assert 'requires its durable decision verifier' in result['queries'][-1]['error']
+        else:
+            sql('ROLLBACK PREPARED %s',(gid,))
         assert sql('SELECT count(*) FROM public.driver_vote_original')[0][0]==0
-        assert sql('SELECT count(*) FROM pg_prepared_xacts')[0][0]==0
+        assert sql('SELECT count(*) FROM pg_prepared_xacts')[0][0]==(1 if policy_kernel else 0)
         result['checks'].append('native prepared vote source refuses an uninstalled native finish verifier and preserves the original PREPARE')
         # A peer's original native image must select its own manifest branch,
         # never the header's driver identity. Missing node admission remains
@@ -349,14 +355,19 @@ try:
         assert sql('SELECT partdist.native_prepared_scope_held(%s,%s)',(peer_gid,peer_before['native']['full_xid']))==[(False,)]
         peer_after=sql('SELECT partdist.native_prepared_branch_proof(%s)',(peer_gid,))[0][0]
         assert peer_before['native']['digest']==peer_after['native']['digest']
-        sql('ROLLBACK PREPARED %s',(peer_gid,))
+        if policy_kernel:
+            sql('ROLLBACK PREPARED %s',(peer_gid,),reject='55000')
+            result['preserved_undecided_peer_native_fixture']=peer_gid
+        else:
+            sql('ROLLBACK PREPARED %s',(peer_gid,))
         assert sql('SELECT count(*) FROM public.driver_vote_original')==[(0,)]
-        assert sql('SELECT count(*) FROM pg_prepared_xacts')==[(0,)]
+        assert sql('SELECT count(*) FROM pg_prepared_xacts')==[(2 if policy_kernel else 0,)]
         result['checks'].append('non-driver native branch source preserves strict driver-only role, refuses absent identity and releases only its verifier')
         # Restart only this disposable PGDATA with the real utility hook.
         # The deliberately undecided native fixture must remain prepared;
         # changing the legacy coordination GUC cannot authorize completion.
-        sql("BEGIN; SELECT public.record_driver_frame(decode(%s,'hex'),1,2); INSERT INTO public.driver_vote_original VALUES(2); PREPARE TRANSACTION %s",(original.hex(),gid))
+        if not policy_kernel:
+            sql("BEGIN; SELECT public.record_driver_frame(decode(%s,'hex'),1,2); INSERT INTO public.driver_vote_original VALUES(2); PREPARE TRANSACTION %s",(original.hex(),gid))
         legacy_gid='shardpg_fc_82_11_3'
         sql('BEGIN; INSERT INTO public.driver_vote_original VALUES(4); PREPARE TRANSACTION %s',(legacy_gid,))
         connection.close()
@@ -367,8 +378,9 @@ try:
         connection=psycopg2.connect(host='127.0.0.1',port=19422,user='postgres',dbname='postgres');connection.autocommit=True
         assert sql('SHOW pg_partdist.dtx_2pc_enabled')==[('off',)]
         finish_status=sql('SELECT partdist.dtx_driver_protocol_status()')[0][0]
-        finish_kernel='SHARDPG_PREPARED_FINISH_API_VERSION' in (prefix/'include/postgresql/server/access/twophase.h').read_text()
+        finish_kernel=policy_kernel and 'SHARDPG_PREPARED_FINISH_API_VERSION' in (prefix/'include/postgresql/server/access/twophase.h').read_text()
         assert finish_status['native_prepared_finish_ready']==finish_kernel
+        assert finish_status['native_prepared_finish_policy_version']==(1 if policy_kernel else 0)
         result['native_finish_hook_installed']=finish_status['native_prepared_finish_ready']
         # Load the actual native final reader too; this fixture has no RNI
         # admission and cannot acquire authority from an SQL registration.

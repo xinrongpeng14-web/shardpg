@@ -91,7 +91,9 @@ typedef struct DtxNativePreparedBranchProviderV1
 
 /* Native completion owns its original GXACT from before verification until
  * PG writes COMMIT/ABORT PREPARED. A borrowed image observation may not drop
- * that ownership or retain a second scope. No outcome is certified here. */
+ * that ownership or retain a second scope. No outcome is certified here.
+ * supported/installed additionally require core's persistent finish policy;
+ * an optional completion hook alone cannot protect a committed receipt. */
 typedef struct DtxNativePreparedFinishProviderV1
 {
     uint32 api_version, struct_bytes;

@@ -442,6 +442,7 @@ typedef void (*NativeFinishHookFn)(const char *,bool);
 static NativeFinishHookFn *native_finish_slot;
 static NativeFinishHookFn previous_native_finish;
 static bool (*native_finish_held)(const char *,uint64);
+static void (*native_finish_authorize)(const char *,uint64,bool);
 typedef struct NativeFinishContext
 {
     DtxNativePreparedProofV1 original;
@@ -524,17 +525,23 @@ native_finish_verify(const char *gid,bool committed)
     if(!enableFsync || ConfigReloadPending || PgReloadTime!=reload ||
        !DtxNativePreparedFinishScopeHeld(gid,context.original.full_xid))
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native prepared finish verification changed its original transaction")));
+    if(!native_finish_authorize)
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native prepared finish requires the persistent core policy verifier")));
+    native_finish_authorize(gid,context.original.full_xid,committed);
 }
 #endif
 
 bool
 DtxNativePreparedFinishSupported(void)
 {
-#ifdef SHARDPG_PREPARED_FINISH_API_VERSION
+#if defined(SHARDPG_PREPARED_FINISH_API_VERSION) && defined(SHARDPG_PREPARED_FINISH_POLICY_VERSION)
     const uint32 *version=dlsym(RTLD_DEFAULT,"shardpg_prepared_finish_api_version");
+    const uint32 *policy=dlsym(RTLD_DEFAULT,"shardpg_prepared_finish_policy_version");
     native_finish_slot=(NativeFinishHookFn *)dlsym(RTLD_DEFAULT,"shardpg_prepared_finish_hook");
     native_finish_held=(bool (*)(const char *,uint64))dlsym(RTLD_DEFAULT,"ShardpgPreparedFinishScopeHeldV1");
+    native_finish_authorize=(void (*)(const char *,uint64,bool))dlsym(RTLD_DEFAULT,"ShardpgPreparedFinishAuthorizeV1");
     return version && *version==SHARDPG_PREPARED_FINISH_API_VERSION && native_finish_slot &&
+           policy && *policy==SHARDPG_PREPARED_FINISH_POLICY_VERSION && native_finish_authorize &&
            native_finish_held && DtxNativePreparedSupported();
 #else
     return false;
