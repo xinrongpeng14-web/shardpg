@@ -164,7 +164,9 @@ try:
         receipt_path = data[source]/'pg_shard_mvcc_admission'/str(gid)
         receipt_bytes = receipt_path.read_bytes()
         status = query(source, 'SELECT partdist.pg_raft_membership_status(%s)', (gid,))[0][0]
-        assert status['learners'], status
+        # The same immutable receipt must remain observable after FINAL too;
+        # requiring a pending learner made the fixture reject actual progress.
+        assert status['local_voter'] and status['phase'] == 'stable', status
 
         def recovered(request=allocation):
             for retry in range(10):
@@ -186,7 +188,11 @@ try:
             query(source, 'SELECT partdist.shard_mvcc_onboarding_register(%s,%s::uuid)', (gid, allocation))
             raise AssertionError('Direct MVCC writer accepted an absent native proof')
         except psycopg2.Error as error:
-            assert error.pgcode == '0A000' and 'verified, locked initial-history proof' in error.diag.message_primary
+            # After FINAL/restart this original node may still be a follower.
+            # Either of these explicit guards must reject the direct writer;
+            # the native read-only DONE observation does not grant that scope.
+            assert ((error.pgcode == '0A000' and 'verified, locked initial-history proof' in error.diag.message_primary)
+                    or (error.pgcode == '55000' and 'original allocated, fenced, active data-group leader' in error.diag.message_primary))
         try:
             recovered('11111111-2222-4333-8444-555555555555')
             raise AssertionError('Native MVCC accepted a different original allocation')

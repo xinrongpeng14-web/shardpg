@@ -34853,11 +34853,10 @@ pg_raft_mvcc_install_initial_receipt(PG_FUNCTION_ARGS)
         control_local_identity_state != RNI_ACTIVE ||
         managed_database_proof(&binding, NULL, database_name) != 1 ||
         !raft_control_ctx(&control) || !restore_persistent_log_if_needed(&control) ||
-        !native_target_fresh_control_barrier(&control, &control_term, &control_barrier) ||
         !raft_group_ctx(gid, &data) || !restore_persistent_log_if_needed(&data) ||
         !raft_admission_healthy(&data))
         ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
-                        errmsg("pg_raft: initial MVCC native identity or fresh control authority is unavailable"),
+                        errmsg("pg_raft: initial MVCC native identity or recovered journal is unavailable"),
                         errhint("Preserve the original allocation. Restore identity, control quorum and data-group recovery, then retry the same request.")));
     relation = data_bootstrap_relation_candidate(gid);
     /* Relation/storage fences precede native transitions. Conditional locks
@@ -34873,16 +34872,6 @@ pg_raft_mvcc_install_initial_receipt(PG_FUNCTION_ARGS)
         control_held = LockAcquire(&control_transition, ExclusiveLock, true, true) != LOCKACQUIRE_NOT_AVAIL;
         if (!data_held || !control_held)
             ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE), errmsg("pg_raft: initial MVCC native transition is busy; retry the same allocation")));
-        SpinLockAcquire(&control.cons->mutex);
-        valid = control.cons->current_term == control_term;
-        SpinLockRelease(&control.cons->mutex);
-        if (!valid || !raft_admission_healthy(&control) || !raft_journal_open(&control, &journal))
-            elog(ERROR, "pg_raft: initial MVCC control epoch changed");
-        valid = rdl_commit_index(journal.journal, &file_commit) == 0 && file_commit >= (uint64)control_barrier;
-        raft_journal_close(&journal);
-        if (!valid)
-            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
-                            errmsg("pg_raft: initial MVCC fresh control prefix is not caught up")));
         if (!data_admission_baseline(&data, &baseline) || baseline.local_oid != relation)
             ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                             errmsg("pg_raft: original native initial placement is unavailable")));
@@ -34892,6 +34881,12 @@ pg_raft_mvcc_install_initial_receipt(PG_FUNCTION_ARGS)
         rci_format_uuid(binding.cluster.data, native_initial_mvcc.cluster);
         rci_format_uuid(binding.node_incarnation.data, native_initial_mvcc.incarnation);
         snprintf(native_initial_mvcc.system_identifier, sizeof(native_initial_mvcc.system_identifier), UINT64_FORMAT, binding.system_identifier);
+        /* A DONE receipt is a historical observation, not a new authority.
+         * Recheck its complete native identity and durable MVCC components
+         * under the relation/storage/transition fences. Do not initialize,
+         * grant readiness or publish a vote on this path. In particular a
+         * second learner must not repeat the first learner's initialization
+         * or need an unrelated new control quorum just to observe it. */
         if (recovered(gid, allocation, MyDatabaseId, relation, baseline.relfilenode,
                       (int32)binding.node_id, native_initial_mvcc.cluster,
                       native_initial_mvcc.incarnation, native_initial_mvcc.system_identifier,
@@ -34902,6 +34897,40 @@ pg_raft_mvcc_install_initial_receipt(PG_FUNCTION_ARGS)
                 "\"partwal_notification_emitted\":false}", (long long)gid, relation, baseline.relfilenode)));
         else
         {
+            /* Only actual initialization needs a fresh control majority.
+             * Release both native transitions before RPCs, since the fixed
+             * catchup endpoint sends control AppendEntries back to this node.
+             * The original relation/storage fences continue excluding local
+             * physical replacement. Revalidate all native inputs afterwards. */
+            raft_transition_release(&control_transition); control_held = false;
+            raft_transition_release(&data_transition); data_held = false;
+            if (!native_target_fresh_control_barrier(&control, &control_term, &control_barrier))
+                ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                                errmsg("pg_raft: initial MVCC fresh control majority is unavailable"),
+                                errhint("Restore the control leader's quorum, then retry the original allocation; no initialization was authorized.")));
+            data_held = LockAcquire(&data_transition, ExclusiveLock, true, true) != LOCKACQUIRE_NOT_AVAIL;
+            control_held = LockAcquire(&control_transition, ExclusiveLock, true, true) != LOCKACQUIRE_NOT_AVAIL;
+            if (!data_held || !control_held)
+                ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                                errmsg("pg_raft: initial MVCC native transition is busy; retry the same allocation")));
+            {
+                ShardManagedDatabaseProofV1 checked;
+                SpinLockAcquire(&control.cons->mutex);
+                valid = control.cons->current_term == control_term;
+                SpinLockRelease(&control.cons->mutex);
+                valid = valid && raft_admission_healthy(&control) &&
+                    managed_database_proof(&checked, NULL, database_name) == 1 &&
+                    !memcmp(&checked, &binding, sizeof(binding)) &&
+                    data_admission_baseline(&data, &baseline) && baseline.local_oid == relation &&
+                    !memcmp(baseline.allocation_request, allocation->data, UUID_LEN);
+            }
+            if (!valid || !raft_journal_open(&control, &journal))
+                elog(ERROR, "pg_raft: initial MVCC native identity or control epoch changed");
+            valid = rdl_commit_index(journal.journal, &file_commit) == 0 && file_commit >= (uint64)control_barrier;
+            raft_journal_close(&journal);
+            if (!valid)
+                ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                                errmsg("pg_raft: initial MVCC fresh control prefix is not caught up")));
             SpinLockAcquire(&data.cons->mutex);
             valid = data.cons->state == RAFT_LEADER && data.cons->leader_id == pg_raft_node_id;
             SpinLockRelease(&data.cons->mutex);
