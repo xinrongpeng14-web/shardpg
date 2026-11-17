@@ -36260,7 +36260,18 @@ native_fileset_begin(const ShardFileSet *fs)
                 !S_ISREG(native_fileset.inode.st_mode) || fcntl(native_fileset.fd, F_OFD_SETLK, &lock))
                 elog(ERROR, "pg_raft: cannot pin native fileset identity: %m");
             native_fileset.transition = raft_transition_lock(&native_fileset.ctx);
-            native_fileset.transition_held = LockAcquire(&native_fileset.transition, ExclusiveLock, true, true) != LOCKACQUIRE_NOT_AVAIL;
+            /* Join the ordinary transition wait queue. A one-shot try-lock
+             * repeatedly lost to healthy empty heartbeats and made every
+             * voting-replica proof restart its full remote scan. Bound this
+             * wait with the same internal RPC lock timeout: a concurrent
+             * schema/RLI owner must still be able to make us yield. The
+             * acquisition wrapper also handles a cancel racing a granted
+             * session lock, before this scope can mark that hold as owned.
+             * Native identity, pinned RLI, layout and held-scope validation
+             * below remain mandatory after the actual acquisition. */
+            raft_rpc_bound_lock_wait();
+            raft_transition_acquire(&native_fileset.transition);
+            native_fileset.transition_held = true;
             if (native_fileset.transition_held)
             {
                 native_fileset.fileset = *fs;
@@ -36268,8 +36279,6 @@ native_fileset_begin(const ShardFileSet *fs)
                 native_fileset.active = valid;
                 valid = valid && native_fileset_held(fs);
             }
-            else
-                ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE), errmsg("pg_raft: native fileset group transition is busy")));
         }
         else
             ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
