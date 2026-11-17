@@ -43,6 +43,9 @@ extern void ShardWriterLeasePoison(ShardWriterLease *lease);
 extern bool ShardWriterLeaseRecover(ShardWriterLease *lease, uint64 *plsn,
                                     XLogRecPtr *wal_lsn);
 extern bool ShardWriterLeaseRelease(ShardWriterLease *lease);
+/* Discard only volatile ownership after error. Durable RDL/ingress and
+ * physical files remain for mandatory reconciliation before another writer. */
+extern void ShardWriterLeaseForget(ShardWriterLease *lease);
 extern void ShardWriterLeaseInit(void);
 
 #endif

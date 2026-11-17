@@ -24,6 +24,7 @@
 
 typedef struct PartitionWALWriter
 {
+    struct PartitionWALWriter *abandoned_next;
     Oid             partition_id;
     RelFileNumber   relfilenode;         /* relfilenode of the partition table */
     int             fd;                  /* open segment file descriptor, -1 if none */
@@ -52,6 +53,8 @@ extern PartitionWALWriter *CreatePartitionWALWriter(Oid partition_id,
  * close fd, pfree.
  */
 extern void DestroyPartitionWALWriter(PartitionWALWriter *writer);
+extern void AbandonPartitionWALWriter(PartitionWALWriter *writer);
+extern void ReleaseAbandonedPartitionWALWriters(void);
 /* Only after the original IGC/FGI/RDL reconciliation provider proves and
  * synchronizes the full result. Must be called outside PartWALCtl. */
 extern bool RecoverPartitionWALWriter(PartitionWALWriter *writer);

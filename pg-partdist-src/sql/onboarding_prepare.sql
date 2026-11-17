@@ -860,7 +860,13 @@ BEGIN
    HINT='Keep both copies and the original invitation; reconcile the node incarnation before retrying.';
  END IF;
  leader:=partdist.shardpg_onboarding_leader(op.operation_id,f.shard_id);
- IF leader IS NULL THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='onboarding data group has no reachable leader'; END IF;
+ IF leader IS NULL THEN
+  step:='waiting_data_leader';detail:=jsonb_build_object('operation_id',op.operation_id,
+   'shard_id',f.shard_id,'stage',f.stage,'source_node',f.source_node,'target_node',f.target_node,
+   'invitation',f.invitation,'retry_same_operation',true,'source_cleanup_allowed',false,
+   'hint','Wait for the original data group to recover and elect its leader; inspect membership, identity and endpoint connectivity before retrying this unchanged request.');
+  RETURN NEXT;RETURN;
+ END IF;
  IF f.stage IN ('planned','mvcc_registered','invited','storage_prepared','baseline_committed','baseline_restored')
     AND leader<>f.source_node THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='original baseline source is no longer leader',

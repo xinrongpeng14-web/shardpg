@@ -7,6 +7,7 @@
 #include "utils/memutils.h"
 
 #include "shard_writer_lease.h"
+#include "partition_wal_writer.h"
 
 #define WRITER_LEASE_MAX_SUBXACTS 64
 struct ShardWriterLease
@@ -221,6 +222,28 @@ ShardWriterLeaseRelease(ShardWriterLease *lease)
 }
 
 static void
+writer_lease_discard(ShardWriterLease *lease)
+{
+    if (lease->writer) AbandonPartitionWALWriter((PartitionWALWriter *)lease->writer);
+    else ShardWriterLeaseForget(lease);
+}
+
+void
+ShardWriterLeaseForget(ShardWriterLease *lease)
+{
+    ShardWriterLease **entry;
+    LOCKTAG tag;
+    if (!lease) return;
+    for (entry = &active_leases; *entry && *entry != lease; entry = &(*entry)->next) {}
+    if (!*entry) return;
+    *entry = lease->next;
+    writer_lease_tag(&tag, lease->shard);
+    (void)LockRelease(&tag, ExclusiveLock, true);
+    lease->authority->unpin(lease->shard, lease->file, &lease->request, lease->epoch, lease->verified_plsn);
+    pfree(lease);
+}
+
+static void
 writer_lease_xact(XactEvent event, void *arg)
 {
     ShardWriterLease *item;
@@ -237,8 +260,10 @@ writer_lease_xact(XactEvent event, void *arg)
                                     errmsg("a live partition WAL writer prevents transaction commit"),
                                     errhint("Synchronize and close every writer before committing.")));
     if (event == XACT_EVENT_ABORT || event == XACT_EVENT_PARALLEL_ABORT)
-        for (item = active_leases; item != NULL; item = item->next)
-            item->poisoned = true;
+        while (active_leases) writer_lease_discard(active_leases);
+    if (event == XACT_EVENT_ABORT || event == XACT_EVENT_PARALLEL_ABORT ||
+        event == XACT_EVENT_COMMIT || event == XACT_EVENT_PARALLEL_COMMIT)
+        ReleaseAbandonedPartitionWALWriters();
 }
 
 static void
@@ -247,6 +272,17 @@ writer_lease_subxact(SubXactEvent event, SubTransactionId subid,
 {
     ShardWriterLease *item;
     int i;
+    if (event == SUBXACT_EVENT_ABORT_SUB)
+    {
+        ShardWriterLease *next;
+        for (item = active_leases; item; item = next)
+        {
+            next = item->next;
+            for (i = 0; i < WRITER_LEASE_MAX_SUBXACTS; i++)
+                if (item->touched[i] == subid) { writer_lease_discard(item); break; }
+        }
+        return;
+    }
     for (item = active_leases; item != NULL; item = item->next)
         for (i = 0; i < WRITER_LEASE_MAX_SUBXACTS; i++)
             if (item->touched[i] == subid)

@@ -25,6 +25,9 @@
 #include "pg_raft.h"
 #include "shard_initial_storage.h"
 #include "shard_mvcc_onboarding.h"
+#include "shard_native_storage.h"
+#include "shard_writer_lease.h"
+#include "partition_wal_header.h"
 #include "raft_durable_log.h"
 #include "raft_bootstrap_format.h"
 #include "raft_cluster_identity.h"
@@ -547,6 +550,12 @@ typedef struct RaftLearnerOrigin
     pg_crc32c checksum;
 } RaftLearnerOrigin;
 
+/* Backend-private, issued only after the authenticated invitation and the
+ * committed local CREATE have both been checked under the transition. */
+static const RaftLearnerOrigin *native_storage_import;
+static bool native_storage_import_initial;
+static void native_import_fileset(Oid relation);
+
 /* Immutable activation receipt for an authenticated, fully replayed learner.
  * PG catalogs and the physical baseline remain independently verified inputs;
  * this file records their exact association with the durable RDL origin. */
@@ -677,6 +686,8 @@ static bool local_history_ensure(const RliRecord *record);
 static bool local_history_node_snapshot(RniNodeLedgerEntry *out);
 static void native_empty_recovery_install(void);
 static bool native_unregistered_initial_mvcc(Oid);
+static void native_storage_install(void);
+static void native_writer_prepare(Oid);
 static bool control_genesis_address_verified(const RniNodeEvent *event, const char **why);
 static bool control_removed_identity_verified(RaftGroupCtx *ctx, const RniNodeEvent *event, const char **why);
 static bool raft_peer_allowed(int claimed_sender);
@@ -2321,6 +2332,7 @@ typedef struct VerifiedForeignRecord
 } VerifiedForeignRecord;
 
 static VerifiedForeignRecord verified_foreign_record;
+static RaftGroupCtx *native_verified_writer_ctx;
 static VerifiedForeignRecord verified_local_batch[32];
 static int verified_local_batch_count;
 
@@ -2437,6 +2449,7 @@ data_entry_verify_and_sync_origin(RaftGroupCtx *ctx, const char *payload,
     {
         if (record_permit)
         {
+            native_verified_writer_ctx = ctx;
             verified_foreign_record.active = true;
             *record_permit = (void *)data_verified_foreign_record;
             if (permit) *permit = (void *)data_verified_foreign_record;
@@ -2452,7 +2465,7 @@ data_entry_verify_and_sync_origin(RaftGroupCtx *ctx, const char *payload,
     PG_FINALLY();
     {
         if (permit) *permit = NULL;
-        if (record_permit) { *record_permit = NULL; verified_foreign_record.active = false; }
+        if (record_permit) { *record_permit = NULL; verified_foreign_record.active = false; native_verified_writer_ctx = NULL; }
     }
     PG_END_TRY();
     pfree(sql.data);
@@ -2552,6 +2565,7 @@ data_verify_local_ingress_batch(RaftGroupCtx *ctx, const RaftLogEntry *entries,
     PG_TRY();
     {
         verified_local_batch_count = count;
+        native_verified_writer_ctx = ctx;
         *permit = (void *) data_verified_local_batch_record;
         *local_permit = (void *) data_verified_local_batch_record;
         if (SPI_execute(sql.data, false, 1) == SPI_OK_SELECT && SPI_processed == 1)
@@ -2566,6 +2580,7 @@ data_verify_local_ingress_batch(RaftGroupCtx *ctx, const RaftLogEntry *entries,
         *permit = NULL;
         *local_permit = NULL;
         verified_local_batch_count = 0;
+        native_verified_writer_ctx = NULL;
         memset(verified_local_batch, 0, sizeof(verified_local_batch));
         pfree(sql.data);
         raft_persist_spi_end(owned);
@@ -4983,6 +4998,10 @@ raft_any_hardstate_lock_held(void)
 static bool
 raft_journal_acquire(LWLock *lock)
 {
+    if (LWLockHeldByMe(lock))
+        ereport(ERROR, (errcode(ERRCODE_INTERNAL_ERROR),
+                        errmsg("pg_raft: recursive durable journal acquisition"),
+                        errbacktrace()));
     if (raft_any_hardstate_lock_held())
     {
         if (!LWLockConditionalAcquire(lock, LW_EXCLUSIVE))
@@ -6488,6 +6507,7 @@ pg_raft_partwal_prepare_capture_v2(Oid partition_id)
      * held for this exact shard, including after subtransaction rollback. */
     data_storage_fence_acquire(partition_id);
     pg_raft_partwal_prepare_capture();
+    native_writer_prepare(partition_id);
 }
 
 /* RLI/RDL already bind group, generation and local replica incarnation.
@@ -7100,6 +7120,29 @@ raft_journal_commit_as_leader(RaftGroupCtx *ctx, int64 index, int64 term)
     uint64 membership_epoch = 0;
     RaftMembershipMachine membership_preview;
     volatile int result = -1;
+
+    /* Heartbeat completion runs in the consensus worker between SQL
+     * transactions. Its data commit still needs the same catalog snapshot
+     * and transaction storage fence as a client-side commit. Keep that
+     * fence through the durable RDL COMMIT, not just the identity lookup. */
+    if (ctx->group_id > RAFT_CONTROL_GROUP && !IsTransactionState())
+    {
+        StartTransactionCommand();
+        PushActiveSnapshot(GetTransactionSnapshot());
+        PG_TRY(_data_commit_transaction);
+        {
+            result = raft_journal_commit_as_leader(ctx, index, term);
+            PopActiveSnapshot();
+            CommitTransactionCommand();
+        }
+        PG_CATCH(_data_commit_transaction);
+        {
+            AbortCurrentTransaction();
+            PG_RE_THROW();
+        }
+        PG_END_TRY(_data_commit_transaction);
+        return result;
+    }
 
     raft_transition_acquire(&transition);
     PG_TRY();
@@ -23972,6 +24015,11 @@ pg_raft_group_import_learner(PG_FUNCTION_ARGS)
         memcpy(origin.cluster_uuid,identity.local.cluster_uuid,16);
         memcpy(origin.request,request->data,16);memcpy(origin.source_incarnation,identity.source.incarnation,16);
         INIT_CRC32C(origin.checksum);COMP_CRC32C(origin.checksum,&origin,offsetof(RaftLearnerOrigin,checksum));FIN_CRC32C(origin.checksum);
+        if (native_storage_import)
+            elog(ERROR, "pg_raft: nested learner storage import is not supported");
+        scratch->admitted_local_oid = local_oid;
+        scratch->cons.current_term = proof.term;
+        data_storage_fence_acquire(local_oid);
         /* No hardstate, seen marker, group slot or ACTIVE incarnation exists.
          * Interrupted first-file creation can resume only under this explicit
          * never-voted invitation proof; ordinary restart never calls it. */
@@ -23979,6 +24027,24 @@ pg_raft_group_import_learner(PG_FUNCTION_ARGS)
             ereport(ERROR,(errcode(ERRCODE_IO_ERROR),errmsg("pg_raft: cannot open staged learner journal")));
         PG_TRY(_learner_import);
         {
+            const void *retained_origin = NULL;
+            size_t retained_length = 0;
+            uint64 retained_last = 0;
+            if (rdl_get_initial_context(journal.journal, &retained_origin, &retained_length) < 0 ||
+                rdl_last_index(journal.journal, &retained_last) < 0 ||
+                (retained_length && (retained_length != sizeof(origin) || memcmp(retained_origin, &origin, sizeof(origin)))) ||
+                (!retained_length && retained_last))
+                elog(ERROR, "pg_raft: learner storage origin conflicts with its retained journal");
+            native_storage_import = &origin;
+            native_storage_import_initial = !retained_length && !retained_last;
+            /* Release the RDL LWLock before catalog/file-map initialization.
+             * The outer transition still excludes another import. Publish
+             * the checkpoint before any origin/descriptor can depend on it. */
+            raft_journal_close(&journal);
+            native_import_fileset(local_oid);
+            native_storage_import_initial = false;
+            if (!raft_journal_open(&ctx, &journal))
+                elog(ERROR, "pg_raft: learner journal unavailable after storage preparation");
             if(rdp_import_staged(journal.journal,&genesis,source,pg_raft_node_id,proof.term,
                                  request->data,bytes,length,&origin,sizeof(origin),&imported)<0)
                 ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),
@@ -23990,6 +24056,7 @@ pg_raft_group_import_learner(PG_FUNCTION_ARGS)
             raft_journal_close(&journal);
         }
         PG_END_TRY(_learner_import);
+        scratch->log.last_log_index = scratch->log.commit_index = imported;
         /* Use the same complete descriptor/physical validator as restart.
          * Historical exact aliases can occupy two immutable Raft indexes for
          * one PLSN; importing them must verify the same bytes twice, never
@@ -24006,6 +24073,8 @@ pg_raft_group_import_learner(PG_FUNCTION_ARGS)
     }
     PG_FINALLY();
     {
+        native_storage_import = NULL;
+        native_storage_import_initial = false;
         raft_transition_release(&transition);
         rdp_release(&proof);pfree(bytes);pfree(scratch);
     }
@@ -32036,6 +32105,7 @@ pg_raft_managed_database_install_hooks(void)
     slot = find_rendezvous_variable("partdist_verified_citus_database_state_v1");
     *slot = (void *)verified_citus_database_state;
     native_empty_recovery_install();
+    native_storage_install();
 }
 
 static Datum
@@ -34435,10 +34505,18 @@ static int
 native_empty_begin(const ShardManagedDatabaseProofV1 *binding)
 {
     char path[MAXPGPATH]; struct flock lock={0};
+    RniNodeLedgerEntry node;
     int decision=-1;
     void **slot=find_rendezvous_variable("partdist_recovery_try_exclusive_v1");
     if(empty_recovery.active || !binding || !IsTransactionState() || MyBackendType!=B_BG_WORKER ||
        !slot || !*slot || !raft_control_ctx(&empty_recovery.control)) return -1;
+    /* Scheduling only: an anchored historical replica cannot use the empty
+     * recovery path. Do not send repeated quorum RPCs to prove a condition
+     * already known to be false. Returning zero grants no recovery scope or
+     * readiness; the used-node path must verify its complete inventory. */
+    if (refresh_control_genesis() && local_history_node_snapshot(&node) &&
+        node.rli_anchor_present && node.rli_anchor_sequence > 0)
+        return 0;
     empty_recovery.binding=*binding;empty_recovery.active=true;
     empty_recovery.transition=raft_transition_lock(&empty_recovery.control);
     PG_TRY();
@@ -34753,4 +34831,448 @@ pg_raft_mvcc_install_initial_receipt(PG_FUNCTION_ARGS)
     }
     PG_END_TRY();
     PG_RETURN_DATUM(answer);
+}
+
+typedef struct NativeFileSetScope
+{
+    bool active, transition_held;
+    int fd;
+    struct stat inode;
+    RaftGroupCtx ctx;
+    LOCKTAG transition;
+    ShardNativeStorageOriginV1 origin;
+    ShardFileSet fileset;
+} NativeFileSetScope;
+static NativeFileSetScope native_fileset = {.fd=-1};
+static const char *native_origin_stage = "unprepared";
+/* Present only during the authenticated never-voted import below. */
+
+static void
+native_fileset_end(void)
+{
+    if (native_fileset.transition_held)
+        (void)LockRelease(&native_fileset.transition, ExclusiveLock, true);
+    if (native_fileset.fd >= 0) close(native_fileset.fd);
+    memset(&native_fileset, 0, sizeof(native_fileset)); native_fileset.fd = -1;
+}
+
+static bool
+native_storage_origin_locked(Oid relation, ShardNativeStorageOriginV1 *origin, RaftGroupCtx *ctx)
+{
+    ShardManagedDatabaseProofV1 database;
+    char name[NAMEDATALEN];
+    RliIdentity identity = {0};
+    RliRecord replica;
+    RaftInitialBaselineFile initial;
+    RaftLearnerBaselineFile learner;
+    bool owned, isnull;
+    Oid types[1] = {OIDOID};
+    Datum args[1] = {ObjectIdGetDatum(relation)}, value;
+    int64 gid = 0;
+    native_origin_stage = "managed_database_binding";
+    if (managed_database_proof(&database, NULL, name) != 1 ||
+        database.database_oid != MyDatabaseId || !raft_persist_spi_begin(&owned)) return false;
+    if (SPI_execute_with_args("SELECT global_shard_id FROM partdist.shard_identity WHERE local_oid=$1",
+        1, types, args, NULL, true, 2) == SPI_OK_SELECT && SPI_processed == 1)
+    {
+        value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
+        if (!isnull) gid = DatumGetInt64(value);
+    }
+    raft_persist_spi_end(owned);
+    identity.system_identifier = database.system_identifier; identity.node_id = database.node_id;
+    memcpy(identity.cluster_uuid, database.cluster.data, 16);
+    native_origin_stage = "local_shard_identity";
+    if (gid <= 0) return false;
+    native_origin_stage = "local_replica_incarnation";
+    if (rli_try_get(DataDir, &identity, gid, &replica) != 1 || replica.state == RLI_STATE_RETIRED) return false;
+    native_origin_stage = "committed_history_anchor";
+    if (!local_history_record_anchored(&replica)) return false;
+    memset(origin, 0, sizeof(*origin));
+    origin->version = 1; origin->bytes = sizeof(*origin); origin->database = database;
+    origin->group = gid; origin->generation = replica.group_generation; origin->incarnation = replica.local_incarnation;
+    origin->authorization_group = replica.authorization_group_id;
+    origin->index = replica.authorization_index; origin->term = replica.authorization_term;
+    origin->relation = relation;
+    if (native_storage_import && native_storage_import->group_id == (uint64)gid &&
+        native_storage_import->local_oid == relation && replica.state == RLI_STATE_STAGING &&
+        replica.authorization_group_id == (uint64)gid &&
+        !memcmp(replica.request_id, native_storage_import->request, 16))
+    {
+        memset(ctx, 0, sizeof(*ctx)); ctx->group_id = gid;
+        origin->relfilenumber = native_storage_import->relfilenode;
+        origin->source_node = native_storage_import->source_node;
+        memcpy(origin->request.data, native_storage_import->request, 16);
+        return true;
+    }
+    native_origin_stage = "active_group_slot";
+    if (replica.state != RLI_STATE_ACTIVE || !raft_group_ctx(gid, ctx)) return false;
+    native_origin_stage = "original_physical_baseline";
+    if (!replica.authorization_group_id && data_admission_baseline(ctx, &initial) && initial.local_oid == relation)
+    {
+        origin->relfilenumber = initial.relfilenode;
+        memcpy(origin->request.data, initial.allocation_request, 16);
+        return true;
+    }
+    if (replica.authorization_group_id == (uint64)gid &&
+        data_learner_admission_baseline(ctx, &learner) && learner.origin.local_oid == relation)
+    {
+        origin->relfilenumber = learner.origin.relfilenode;
+        origin->source_node = learner.origin.source_node;
+        memcpy(origin->request.data, learner.origin.request, 16);
+        return true;
+    }
+    return false;
+}
+
+static bool
+native_storage_origin(Oid relation, ShardNativeStorageOriginV1 *origin, RaftGroupCtx *ctx)
+{
+    RaftGroupCtx control;
+    LOCKTAG transition;
+    volatile bool valid = false;
+    if (!raft_control_ctx(&control)) return false;
+    transition = raft_transition_lock(&control);
+    /* Recovery can enter with a data transition already held. A control
+     * applier can need that data transition, so never wait in the inverse
+     * order. An unavailable observation authorizes no write and is retried. */
+    if (LockAcquire(&transition, ExclusiveLock, true, true) == LOCKACQUIRE_NOT_AVAIL)
+        ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                        errmsg("pg_raft: native storage control transition is busy; retry unchanged request")));
+    PG_TRY(); { valid = native_storage_origin_locked(relation, origin, ctx); }
+    PG_FINALLY(); { (void)LockRelease(&transition, ExclusiveLock, true); }
+    PG_END_TRY();
+    return valid;
+}
+
+static bool
+native_fileset_held(const ShardFileSet *fs)
+{
+    char path[MAXPGPATH]; struct stat named;
+    if (!native_fileset.active || native_fileset.fd < 0 || !fs ||
+        memcmp(fs, &native_fileset.fileset, sizeof(*fs)) || !enableFsync || ConfigReloadPending) return false;
+    snprintf(path, sizeof(path), "%s/pg_raft_local_incarnation.lock", DataDir);
+    return lstat(path, &named) == 0 && S_ISREG(named.st_mode) &&
+        named.st_dev == native_fileset.inode.st_dev && named.st_ino == native_fileset.inode.st_ino;
+}
+
+static bool
+native_fileset_begin(const ShardFileSet *fs)
+{
+    struct flock lock = {0};
+    char path[MAXPGPATH];
+    void **slot = find_rendezvous_variable("partdist_native_committed_layout_v1");
+    volatile bool valid = false;
+    if (native_fileset.active || native_fileset.fd >= 0 || !fs || !slot || !*slot ||
+        !ConditionalLockRelationOid(fs->shard_oid, AccessShareLock))
+        ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE), errmsg("pg_raft: native fileset relation or registration is busy")));
+    data_storage_fence_acquire(fs->shard_oid);
+    PG_TRY();
+    {
+        if (native_storage_origin(fs->shard_oid, &native_fileset.origin, &native_fileset.ctx))
+        {
+            snprintf(path, sizeof(path), "%s/pg_raft_local_incarnation.lock", DataDir);
+            native_fileset.fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+            lock.l_type = F_RDLCK; lock.l_whence = SEEK_SET;
+            if (native_fileset.fd < 0 || fstat(native_fileset.fd, &native_fileset.inode) ||
+                !S_ISREG(native_fileset.inode.st_mode) || fcntl(native_fileset.fd, F_OFD_SETLK, &lock))
+                elog(ERROR, "pg_raft: cannot pin native fileset identity: %m");
+            native_fileset.transition = raft_transition_lock(&native_fileset.ctx);
+            native_fileset.transition_held = LockAcquire(&native_fileset.transition, ExclusiveLock, true, true) != LOCKACQUIRE_NOT_AVAIL;
+            if (native_fileset.transition_held)
+            {
+                native_fileset.fileset = *fs;
+                valid = ((ShardNativeLayoutReaderV1)*slot)(&native_fileset.origin, fs, native_storage_import_initial);
+                native_fileset.active = valid;
+                valid = valid && native_fileset_held(fs);
+            }
+            else
+                ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE), errmsg("pg_raft: native fileset group transition is busy")));
+        }
+        else
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                errmsg("pg_raft: native fileset origin failed at %s for partition %u", native_origin_stage, fs->shard_oid)));
+    }
+    PG_CATCH(); { native_fileset_end(); PG_RE_THROW(); } PG_END_TRY();
+    if (!valid) native_fileset_end();
+    return valid;
+}
+
+static void
+native_import_fileset(Oid relation)
+{
+    void **slot = find_rendezvous_variable("partdist_native_storage_io_v1");
+    const ShardNativeStorageIOV1 *io = slot ? *slot : NULL;
+    ShardFileSet fileset;
+    PartWALCheckpointFile cp;
+    if (!native_storage_import || !io || io->version != 1 || io->bytes != sizeof(*io) ||
+        !io->build || !io->registration || !io->checkpoint || io->build(relation, &fileset) < 1)
+        elog(ERROR, "pg_raft: native learner storage provider is unavailable");
+    io->registration(&fileset);
+    if (!io->checkpoint(relation, &cp) || cp.relfilenode != native_storage_import->relfilenode)
+        elog(ERROR, "pg_raft: learner has no durable checkpoint for its committed physical layout");
+}
+
+typedef struct NativeWriterProof
+{
+    Oid relation, file;
+    RaftGroupCtx ctx;
+    LOCKTAG transition;
+    pg_uuid_t request;
+    uint64 epoch, plsn, mutation;
+    XLogRecPtr wal;
+    int64 term, last, committed;
+    int fd;
+    bool ready, pinned, scoped;
+    struct NativeWriterProof *next;
+} NativeWriterProof;
+static NativeWriterProof *native_writers;
+static const char *native_writer_stage = "unprepared";
+
+static void
+native_writer_close(NativeWriterProof *proof)
+{
+    if (proof->pinned) (void)LockRelease(&proof->transition, ExclusiveLock, true);
+    if (proof->fd >= 0) close(proof->fd);
+    proof->fd = -1; proof->pinned = proof->ready = false;
+}
+
+/* All filesystem/SPI work finishes before PartWALCtl is acquired. A pin
+ * conditionally acquires transition and rechecks the exact shared journal
+ * epoch. A concurrent capture sets ingress_pending before physical append,
+ * so it cannot silently invalidate the prepared checkpoint proof. */
+static bool
+native_writer_build(Oid relation, NativeWriterProof *out)
+{
+    void **slot = find_rendezvous_variable("partdist_native_storage_io_v1");
+    const ShardNativeStorageIOV1 *io = *slot;
+    ShardFileSet fileset;
+    ShardNativeStorageOriginV1 origin;
+    RaftGroupCtx ctx;
+    PartWALCheckpointFile cp = {0};
+    LOCKTAG node;
+    struct flock lock = {0};
+    struct stat st;
+    char path[MAXPGPATH];
+    volatile bool held = false, valid = false;
+    int64 plsn = -1, physical = -1;
+
+    memset(out, 0, sizeof(*out)); out->fd = -1;
+    native_writer_stage = "native_storage_abi";
+    if (!io || io->version != 1 || io->bytes != sizeof(*io) || !io->build ||
+        !io->registration || !io->checkpoint || !IsTransactionState()) return false;
+    native_writer_stage = "committed_replica_origin";
+    if (!native_storage_origin(relation, &origin, &ctx)) return false;
+    native_writer_stage = "physical_fileset";
+    if (io->build(relation, &fileset) < 1) return false;
+    if (native_verified_writer_ctx && native_verified_writer_ctx->group_id == (int64)origin.group)
+    { ctx = *native_verified_writer_ctx; out->scoped = true; }
+    else
+    {
+        native_writer_stage = "journal_reconciliation";
+        if (!ctx.g || !restore_persistent_log_if_needed(&ctx) || !raft_admission_healthy(&ctx)) return false;
+    }
+    /* Trusted administrative writers also serialize with node recovery, but
+     * do not publish business readiness. Business admission independently
+     * requires ShardRecoveryTryEnterTransaction and the VACU driver proof. */
+    SET_LOCKTAG_ADVISORY(node, 0, UINT32_C(0x53485047), UINT32_C(0x52454356), UINT16_C(0x4e47));
+    native_writer_stage = "node_recovery_fence";
+    if (LockAcquire(&node, ShareLock, false, true) == LOCKACQUIRE_NOT_AVAIL) return false;
+    io->registration(&fileset);
+    out->ctx = ctx; out->transition = raft_transition_lock(&ctx);
+    snprintf(path, sizeof(path), "%s/pg_raft_local_incarnation.lock", DataDir);
+    out->fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    lock.l_type = F_RDLCK; lock.l_whence = SEEK_SET;
+    PG_TRY();
+    {
+        ShardNativeStorageOriginV1 checked;
+        RaftGroupCtx checked_ctx;
+        if (out->fd < 0 || fstat(out->fd, &st) || !S_ISREG(st.st_mode) || fcntl(out->fd, F_OFD_SETLK, &lock))
+            elog(ERROR, "pg_raft: writer identity cannot be pinned: %m");
+        if (!native_storage_origin(relation, &checked, &checked_ctx) || memcmp(&checked, &origin, sizeof(origin)))
+            elog(ERROR, "pg_raft: replica incarnation changed before writer identity was pinned");
+        native_writer_stage = "group_transition_busy";
+        held = LockAcquire(&out->transition, ExclusiveLock, true, true) != LOCKACQUIRE_NOT_AVAIL;
+        if (held)
+        {
+            SpinLockAcquire(&ctx.log->mutex);
+            out->last = ctx.log->last_log_index; out->committed = ctx.log->commit_index;
+            SpinLockRelease(&ctx.log->mutex);
+            /* Exact FGI/IGC repair already owns a verified RDL record/batch.
+             * Re-entering full recovery here would recursively request the
+             * same missing tail. AppendAt still checks every authorized byte. */
+            native_writer_stage = "descriptor_physical_prefix";
+            valid = out->scoped ||
+                (data_group_verify_rdl_physical(&ctx, out->last, &plsn, &physical) && plsn == physical);
+            if (valid)
+            {
+                native_writer_stage = "durable_checkpoint";
+                valid = io->checkpoint(relation, &cp) && cp.relfilenode == origin.relfilenumber &&
+                    (out->scoped || cp.last_part_lsn == (uint64)physical);
+            }
+            if (valid)
+            {
+                out->relation = relation; out->file = origin.relfilenumber;
+                out->plsn = cp.last_part_lsn; out->wal = cp.last_wal_lsn;
+                SpinLockAcquire(&ctx.cons->mutex); out->term = ctx.cons->current_term; SpinLockRelease(&ctx.cons->mutex);
+                SpinLockAcquire(&ctx.log->mutex);
+                out->mutation = ctx.log->mutation_epoch;
+                out->last = ctx.log->last_log_index; out->committed = ctx.log->commit_index;
+                native_writer_stage = "unresolved_ingress";
+                valid = out->scoped || (!ctx.g->ingress_pending && !ctx.g->ingress_inventory_pid &&
+                    !ctx.g->ingress_inventory_recovery_required);
+                SpinLockRelease(&ctx.log->mutex);
+                out->epoch = (uint64)out->term + 1;
+                valid = valid && out->epoch && pg_strong_random(out->request.data, UUID_LEN);
+                out->ready = valid;
+            }
+        }
+    }
+    PG_FINALLY();
+    {
+        if (held) (void)LockRelease(&out->transition, ExclusiveLock, true);
+        if (!out->ready) native_writer_close(out);
+    }
+    PG_END_TRY();
+    return valid;
+}
+
+static NativeWriterProof *
+native_writer_find(Oid relation)
+{
+    NativeWriterProof *p;
+    for (p = native_writers; p; p = p->next) if (p->relation == relation) return p;
+    return NULL;
+}
+
+static void
+native_writer_prepare(Oid relation)
+{
+    NativeWriterProof *p = native_writer_find(relation), candidate;
+    if (p && p->pinned) return;
+    if (p && p->ready && p->scoped && p->fd >= 0 && native_verified_writer_ctx &&
+        native_verified_writer_ctx->g == p->ctx.g && enableFsync && !ConfigReloadPending)
+    {
+        void **slot = find_rendezvous_variable("partdist_native_storage_io_v1");
+        const ShardNativeStorageIOV1 *io = slot ? *slot : NULL;
+        PartWALCheckpointFile cp;
+        bool unchanged;
+        SpinLockAcquire(&p->ctx.cons->mutex);
+        unchanged = p->ctx.cons->current_term == p->term;
+        SpinLockRelease(&p->ctx.cons->mutex);
+        SpinLockAcquire(&p->ctx.log->mutex);
+        unchanged = unchanged && p->ctx.log->mutation_epoch == p->mutation &&
+            p->ctx.log->last_log_index == p->last && p->ctx.log->commit_index == p->committed;
+        SpinLockRelease(&p->ctx.log->mutex);
+        /* One verified RDL inventory owns the transition and keeps its RLI
+         * inode pinned. Reuse only its unconsumed preparation while the
+         * independently synchronized checkpoint is byte-for-byte unchanged.
+         * Every record still passes its exact native byte permit and full
+         * physical comparison. A real append consumes/closes this proof. */
+        if (unchanged && io && io->version == 1 && io->bytes == sizeof(*io) && io->checkpoint &&
+            io->checkpoint(relation, &cp) && cp.relfilenode == p->file &&
+            cp.last_part_lsn == p->plsn && cp.last_wal_lsn == p->wal)
+            return;
+    }
+    if (!native_writer_build(relation, &candidate))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: writer preparation failed at %s for partition %u", native_writer_stage, relation),
+                        errhint("Preserve the original group and request; complete schema registration and native log recovery, then retry.")));
+    if (!p)
+    { p = MemoryContextAllocZero(TopMemoryContext, sizeof(*p)); p->fd = -1; p->next = native_writers; native_writers = p; }
+    else native_writer_close(p);
+    candidate.next = p->next; *p = candidate;
+}
+
+static bool
+native_writer_pin(Oid relation, RelFileNumber file, pg_uuid_t *request, uint64 *epoch, uint64 *plsn)
+{
+    NativeWriterProof *p = native_writer_find(relation);
+    bool valid;
+    if (!p || !p->ready || p->pinned || p->fd < 0 || (file && file != p->file) || !enableFsync || ConfigReloadPending)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: writer token unavailable for partition %u (prepared=%s ready=%s pinned=%s requested_file=%u certified_file=%u)",
+                            relation, p ? "yes" : "no", p && p->ready ? "yes" : "no", p && p->pinned ? "yes" : "no", file, p ? p->file : 0)));
+    if (LockAcquire(&p->transition, ExclusiveLock, true, true) == LOCKACQUIRE_NOT_AVAIL)
+        ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                        errmsg("pg_raft: writer group transition is busy for partition %u; retry unchanged request", relation)));
+    p->pinned = true;
+    SpinLockAcquire(&p->ctx.cons->mutex);
+    valid = p->ctx.cons->current_term == p->term && (p->scoped ||
+        (p->ctx.g->in_use && p->ctx.g->slot_generation == p->ctx.slot_generation &&
+         !p->ctx.g->hs_failed && !p->ctx.g->physical_conflict_pending));
+    SpinLockRelease(&p->ctx.cons->mutex);
+    SpinLockAcquire(&p->ctx.log->mutex);
+    valid = valid && p->ctx.log->mutation_epoch == p->mutation && p->ctx.log->last_log_index == p->last &&
+        p->ctx.log->commit_index == p->committed && (p->scoped || !p->ctx.g->ingress_pending);
+    SpinLockRelease(&p->ctx.log->mutex);
+    valid = valid && (!p->scoped || (native_verified_writer_ctx && native_verified_writer_ctx->g == p->ctx.g));
+    if (!valid)
+    {
+        (void)LockRelease(&p->transition, ExclusiveLock, true); p->pinned = false;
+        ereport(ERROR, (errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
+            errmsg("pg_raft: writer epoch changed before pin for partition %u (term=%lld/%lld mutation=" UINT64_FORMAT "/" UINT64_FORMAT " last=%lld/%lld commit=%lld/%lld ingress=%s slot=" UINT64_FORMAT "/" UINT64_FORMAT ")",
+                relation, (long long)p->term, (long long)p->ctx.cons->current_term, p->mutation, p->ctx.log->mutation_epoch,
+                (long long)p->last, (long long)p->ctx.log->last_log_index, (long long)p->committed, (long long)p->ctx.log->commit_index,
+                p->ctx.g->ingress_pending ? "yes" : "no", p->ctx.slot_generation, p->ctx.g->slot_generation)));
+    }
+    *request = p->request; *epoch = p->epoch; *plsn = p->plsn;
+    return true;
+}
+
+static bool
+native_writer_held(Oid relation, RelFileNumber file, const pg_uuid_t *request, uint64 epoch, uint64 plsn)
+{
+    NativeWriterProof *p = native_writer_find(relation);
+    return p && p->ready && p->pinned && p->fd >= 0 && (!file || file == p->file) &&
+        epoch == p->epoch && plsn == p->plsn && !memcmp(request, &p->request, sizeof(*request)) &&
+        enableFsync && !ConfigReloadPending;
+}
+
+static void
+native_writer_unpin(Oid relation, RelFileNumber file, const pg_uuid_t *request, uint64 epoch, uint64 plsn)
+{
+    NativeWriterProof *p = native_writer_find(relation);
+    if (p && p->pinned && epoch == p->epoch && !memcmp(request, &p->request, sizeof(*request))) native_writer_close(p);
+}
+
+static bool
+native_writer_recover(Oid relation, RelFileNumber file, const pg_uuid_t *request, uint64 epoch,
+                       uint64 old_plsn, uint64 *new_epoch, uint64 *new_plsn, XLogRecPtr *wal)
+{
+    NativeWriterProof *p = native_writer_find(relation), candidate;
+    if (!p || !p->pinned || p->epoch != epoch || memcmp(request, &p->request, sizeof(*request)) ||
+        !native_writer_build(relation, &candidate)) return false;
+    if (epoch == PG_UINT64_MAX) { native_writer_close(&candidate); return false; }
+    candidate.request = *request; candidate.epoch = epoch + 1;
+    if ((file && candidate.file != file) ||
+        LockAcquire(&candidate.transition, ExclusiveLock, true, true) == LOCKACQUIRE_NOT_AVAIL)
+    { native_writer_close(&candidate); return false; }
+    candidate.pinned = true;
+    native_writer_close(p); candidate.next = p->next; *p = candidate;
+    *new_epoch = p->epoch; *new_plsn = p->plsn;
+    *wal = p->wal;
+    return true;
+}
+
+static void
+native_writer_xact(XactEvent event, void *arg)
+{
+    NativeWriterProof *p;
+    if (event == XACT_EVENT_ABORT || event == XACT_EVENT_PARALLEL_ABORT ||
+        event == XACT_EVENT_COMMIT || event == XACT_EVENT_PARALLEL_COMMIT || event == XACT_EVENT_PREPARE)
+        for (p = native_writers; p; p = p->next) native_writer_close(p);
+}
+
+static void
+native_storage_install(void)
+{
+    static const ShardNativeFileSetProviderV1 provider = {1, sizeof(ShardNativeFileSetProviderV1),
+        native_fileset_begin, native_fileset_held, native_fileset_end};
+    *find_rendezvous_variable("partdist_native_fileset_v1") = (void *)&provider;
+    {
+        static const ShardWriterAuthorityV2 writer = {2, sizeof(ShardWriterAuthorityV2),
+            native_writer_pin, native_writer_held, native_writer_unpin, native_writer_recover};
+        *find_rendezvous_variable("partdist_verified_writer_authority_v2") = (void *)&writer;
+        RegisterXactCallback(native_writer_xact, NULL);
+    }
 }

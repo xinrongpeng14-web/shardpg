@@ -94,6 +94,7 @@ def run(argv, label, check=True):
 
 def query(n, sql, params=None):
     item = {'node': n, 'sql': sql, 'parameters': params}
+    began = time.monotonic()
     result['queries'].append(item)
     try:
         with connections[n].cursor() as c:
@@ -104,7 +105,9 @@ def query(n, sql, params=None):
         item['error'] = {'sqlstate': e.pgcode, 'primary': e.diag.message_primary,
                          'detail': e.diag.message_detail, 'hint': e.diag.message_hint}
         raise
-    finally: save()
+    finally:
+        item['seconds'] = time.monotonic()-began
+        save()
 
 
 try:
@@ -191,7 +194,14 @@ try:
             'absent_proof_and_wrong_allocation_rejected': True}
     last_unconfirmed = None
     same_unconfirmed = 0
+    unconfirmed_since = None
+    # The bounded physical baseline may take longer than the short status
+    # probes on a CPU-limited five-postmaster fixture. Its original UUID and
+    # durable phase are retained; a timed-out caller is an unknown result.
+    query(1, 'SET statement_timeout=90000')
+    admission_deadline = time.monotonic()+180
     for attempt in range(0 if a.verify_mvcc_receipt else (160 if a.followers else 20)):
+        assert time.monotonic() < admission_deadline, 'Original onboarding did not progress within the bounded admission window'
         rows = query(1, 'SELECT * FROM shardpg.resume_table_onboarding(%s)', (operation,))
         result['steps'].append({'attempt': attempt, 'rows': rows})
         observed = query(1, "SELECT partdist.shardpg_onboarding_status('customer'::regclass)")[0][0]
@@ -224,11 +234,18 @@ try:
             break
         combined = json.dumps(rows)
         if any(word in combined for word in ['unknown', 'failed', 'unavailable']) or any(
-                row[0].endswith('_pending') and row[1].get('message') for row in rows):
+                (row[0].endswith('_pending') or row[0]=='pending') and row[1].get('message') for row in rows):
             result.setdefault('first_unconfirmed', {'attempt': attempt, 'rows': rows})
-            same_unconfirmed = same_unconfirmed+1 if combined == last_unconfirmed else 1
+            if combined == last_unconfirmed:
+                same_unconfirmed += 1
+            else:
+                same_unconfirmed = 1
+                unconfirmed_since = time.monotonic()
             last_unconfirmed = combined
-            if same_unconfirmed >= 3:
+            transient = any(word in combined for word in (
+                'no stable current-term committed prefix', 'fresh control',
+                'waiting for its control anchor', 'Resource temporarily unavailable'))
+            if same_unconfirmed >= 3 and (not transient or time.monotonic()-unconfirmed_since >= 30):
                 raise AssertionError('Same production stage remains unconfirmed after idempotent retries: '+combined)
         time.sleep(.3)
     assert a.verify_mvcc_receipt or result.get('initial_data_groups_admitted'), result.get('onboarding')
@@ -251,7 +268,9 @@ except BaseException:
     result['diagnostics'] = {}
     for n in connections:
         try:
+            query(n, 'SET statement_timeout=3000')
             result['diagnostics'][n] = {
+                'activity': query(n, "SELECT pid,backend_type,state,wait_event_type,wait_event,pg_blocking_pids(pid),left(query,500) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()"),
                 'recovery': query(n, 'SELECT partdist.node_recovery_ready(),partdist.demux_is_ready()'),
                 'groups': query(n, 'SELECT * FROM partdist.pg_raft_group_status()')}
         except BaseException as error:

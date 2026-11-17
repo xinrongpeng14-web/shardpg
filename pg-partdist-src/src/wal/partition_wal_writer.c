@@ -1340,6 +1340,29 @@ AppendPartWALRecordAt(PartitionWALWriter *writer, uint64 expected_partition_lsn,
 /*
  * DestroyPartitionWALWriter — flush, fsync (with checkpoint), close, pfree.
  */
+static PartitionWALWriter *abandoned_writers;
+
+void
+AbandonPartitionWALWriter(PartitionWALWriter *writer)
+{
+    if (!writer || !writer->lease) return;
+    if (writer->fd >= 0) { close(writer->fd); writer->fd = -1; }
+    ShardWriterLeaseForget(writer->lease);
+    writer->lease = NULL;
+    writer->buf_used = 0;
+    writer->abandoned_next = abandoned_writers; abandoned_writers = writer;
+}
+
+void
+ReleaseAbandonedPartitionWALWriters(void)
+{
+    while (abandoned_writers)
+    {
+        PartitionWALWriter *next = abandoned_writers->abandoned_next;
+        pfree(abandoned_writers); abandoned_writers = next;
+    }
+}
+
 void
 DestroyPartitionWALWriter(PartitionWALWriter *writer)
 {
@@ -1347,6 +1370,13 @@ DestroyPartitionWALWriter(PartitionWALWriter *writer)
     volatile bool synced = false;
     if (writer == NULL)
         return;
+    if (!writer->lease)
+    {
+        PartitionWALWriter **p;
+        for (p = &abandoned_writers; *p && *p != writer; p = &(*p)->abandoned_next) {}
+        if (*p) *p = writer->abandoned_next;
+        pfree(writer); return;
+    }
 
     FlushPartitionWALWriter(writer, true);  /* final flush with fsync + checkpoint */
 

@@ -62,6 +62,8 @@
 #include "shard_fileset.h"
 #include "shard_storage_guard.h"
 #include "partwal_pristine.h"
+#include "shard_native_storage.h"
+#include "partition_wal_writer.h"
 
 #define SCHEMA_TASK_SLOTS 128
 #define SCHEMA_TASK_BYTES 32768
@@ -983,10 +985,215 @@ initial_schema_storage(const ShardInitialStorageAuthorizationV1 *auth)
     return true;
 }
 
+typedef struct NativeLayoutFile
+{
+    uint32 magic, version;
+    ShardNativeStorageOriginV1 origin;
+    uint64 creation_xid;
+    ShardFileSet fileset;
+    pg_crc32c checksum;
+} NativeLayoutFile;
+
+static bool
+native_layout_read_exact(const char *path, void *bytes, size_t length)
+{
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    struct stat held, named;
+    size_t offset = 0;
+    if (fd < 0 && errno == ENOENT) return false;
+    if (fd < 0) elog(ERROR, "cannot open native storage certificate %s: %m", path);
+    PG_TRY();
+    {
+        if (fstat(fd, &held) || !S_ISREG(held.st_mode) || held.st_nlink != 1 || held.st_size != length)
+            elog(ERROR, "native storage certificate has an invalid extent: %s", path);
+        while (offset < length)
+        {
+            ssize_t n = read(fd, (char *)bytes + offset, length - offset);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) elog(ERROR, "native storage certificate is incomplete: %s", path);
+            offset += n;
+        }
+        if (ShardDurableSyncFd(fd) || lstat(path, &named) ||
+            held.st_dev != named.st_dev || held.st_ino != named.st_ino ||
+            !S_ISREG(named.st_mode) || named.st_nlink != 1)
+            elog(ERROR, "native storage certificate changed or could not be synchronized: %s", path);
+    }
+    PG_FINALLY(); { close(fd); } PG_END_TRY();
+    return true;
+}
+
+static void
+native_layout_write(const char *path, const void *bytes, size_t length)
+{
+    uint32 nonce;
+    char *temporary;
+    int fd;
+    size_t offset = 0;
+    if (!pg_strong_random(&nonce, sizeof(nonce))) elog(ERROR, "cannot allocate layout certificate temporary name");
+    temporary = psprintf("%s.tmp.%d.%u", path, MyProcPid, nonce);
+    fd = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) elog(ERROR, "cannot create native layout certificate: %m");
+    PG_TRY();
+    {
+        while (offset < length)
+        {
+            ssize_t n = write(fd, (const char *)bytes + offset, length - offset);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) elog(ERROR, "cannot persist native layout certificate: %m");
+            offset += n;
+        }
+        if (ShardDurableSyncFd(fd)) elog(ERROR, "cannot synchronize native layout certificate: %m");
+    }
+    PG_FINALLY(); { close(fd); } PG_END_TRY();
+    if (ShardDurableRenameSameDirectory(temporary, path))
+        elog(ERROR, "native layout certificate installation outcome is unknown: %m");
+}
+
+/* Only the never-voted, no-descriptor import may create missing storage.
+ * Once its RDL origin exists the caller sets initialize=false, including
+ * retries after a lost response. Existing history is never reset here. */
+static void
+native_learner_initialize(const ShardNativeStorageOriginV1 *origin)
+{
+    char *parent = psprintf("%s/pg_parwal", DataDir);
+    char *directory = psprintf("%s/%u", parent, origin->relation);
+    struct stat st;
+    DIR *dir;
+    struct dirent *entry;
+    if (lstat(parent, &st) || !S_ISDIR(st.st_mode))
+        elog(ERROR, "native learner ParWAL parent is missing or unsafe");
+    if (lstat(directory, &st))
+    {
+        if (errno != ENOENT || mkdir(directory, 0700))
+            elog(ERROR, "cannot create native learner ParWAL directory: %m");
+    }
+    else if (!S_ISDIR(st.st_mode))
+        elog(ERROR, "native learner ParWAL directory is unsafe");
+    dir = opendir(directory);
+    if (!dir) elog(ERROR, "cannot inspect native learner storage: %m");
+    while ((entry = readdir(dir)) != NULL)
+        if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, "..") &&
+            strcmp(entry->d_name, "checkpoint") && strcmp(entry->d_name, "tuple_schema"))
+        { closedir(dir); elog(ERROR, "new learner storage already contains historical files"); }
+    if (closedir(dir) || ShardDurableSyncDirectory(directory) ||
+        ShardDurableSyncDirectory(parent) || ShardDurableSyncDirectory(DataDir))
+        elog(ERROR, "native learner storage synchronization outcome is unknown: %m");
+    if (OidIsValid(initial_checkpoint_relation)) elog(ERROR, "another pristine checkpoint scope is active");
+    initial_checkpoint_relation = origin->relation;
+    initial_checkpoint_file = origin->relfilenumber;
+    PG_TRY();
+    {
+        if (!DatumGetBool(DirectFunctionCall1(pg_partdist_partwal_initialize_pristine,
+                                            ObjectIdGetDatum(origin->relation))))
+            elog(ERROR, "native learner pristine checkpoint was not confirmed");
+    }
+    PG_FINALLY();
+    {
+        initial_checkpoint_relation = InvalidOid;
+        initial_checkpoint_file = InvalidRelFileNumber;
+        initial_checkpoint_borrowed = false;
+    }
+    PG_END_TRY();
+    if (!DatumGetBool(DirectFunctionCall1(pg_partdist_replay_schema_ready, ObjectIdGetDatum(origin->relation))) &&
+        !DatumGetBool(DirectFunctionCall1(pg_partdist_prepare_replay_schema, ObjectIdGetDatum(origin->relation))))
+        elog(ERROR, "native learner replay tuple layout was not confirmed");
+}
+
+/* The physical map is immutable in this protocol. It derives from a prior
+ * committed CREATE, so publishing it does not depend on the registering
+ * transaction's commit/abort. A transactional layout change must use FSI. */
+static bool
+native_committed_layout(const ShardNativeStorageOriginV1 *origin,
+                         const ShardFileSet *fileset, bool initialize_learner)
+{
+    NativeLayoutFile record = {0};
+    InitialSchemaStorageFile initial;
+    ShardFileSet actual;
+    Oid relations[SHARD_FILESET_MAX_RELS];
+    pg_crc32c crc;
+    char *path, *text;
+    TransactionId creation;
+    uint64 creation_full;
+    int i;
+
+    if (!origin || origin->version != 1 || origin->bytes != sizeof(*origin) || !fileset ||
+        origin->database.database_oid != MyDatabaseId || origin->database.system_identifier != GetSystemIdentifier() ||
+        origin->relation != fileset->shard_oid || !origin->group || !origin->generation ||
+        !origin->incarnation || !origin->index || !origin->term ||
+        !ShardStorageTransactionWriteHeld(origin->relation) ||
+        BuildShardFileSetEx(origin->relation, &actual, relations) < 1 ||
+        memcmp(fileset, &actual, sizeof(actual)) || actual.rels[0].loc.relNumber != origin->relfilenumber)
+        elog(ERROR, "native immutable layout lacks its original physical and allocation identity");
+    path = psprintf("%s/pg_raft_schema_layout." UINT64_FORMAT, DataDir, origin->group);
+    if (native_layout_read_exact(path, &record, sizeof(record)))
+    {
+        INIT_CRC32C(crc); COMP_CRC32C(crc, &record, offsetof(NativeLayoutFile, checksum)); FIN_CRC32C(crc);
+        if (record.magic != UINT32_C(0x4e534c31) || record.version != 1 ||
+            !EQ_CRC32C(crc, record.checksum) || memcmp(&record.origin, origin, sizeof(*origin)) ||
+            memcmp(&record.fileset, fileset, sizeof(*fileset)))
+            elog(ERROR, "native immutable layout certificate differs from the current replica or fileset");
+        if (initialize_learner && origin->authorization_group == origin->group)
+            native_learner_initialize(origin);
+        return true;
+    }
+    require_clean_scope();
+    if (origin->authorization_group == 0)
+    {
+        char *initial_path = psprintf("%s/pg_raft_initial_storage." UINT64_FORMAT, DataDir, origin->group);
+        if (!native_layout_read_exact(initial_path, &initial, sizeof(initial)))
+            elog(ERROR, "original native schema storage receipt is missing");
+        INIT_CRC32C(crc); COMP_CRC32C(crc, &initial, offsetof(InitialSchemaStorageFile, checksum)); FIN_CRC32C(crc);
+        if (initial.magic != UINT32_C(0x53495331) || initial.version != 1 || !EQ_CRC32C(crc, initial.checksum) ||
+            memcmp(&initial.database, &origin->database, sizeof(initial.database)) ||
+            initial.group != origin->group || initial.generation != origin->generation ||
+            initial.allocation_index != origin->index || initial.allocation_term != origin->term ||
+            memcmp(&initial.allocation, &origin->request, sizeof(pg_uuid_t)) ||
+            memcmp(&initial.fileset, fileset, sizeof(*fileset)))
+            elog(ERROR, "original native CREATE does not authorize this complete layout");
+        creation_full = initial.creation_xid;
+    }
+    else
+    {
+        char *request;
+        if (!initialize_learner || origin->authorization_group != origin->group ||
+            !origin->source_node || origin->source_node == origin->database.node_id)
+            elog(ERROR, "historical learner lost its original immutable layout certificate");
+        request = DatumGetCString(DirectFunctionCall1(uuid_out, UUIDPGetDatum(&origin->request)));
+        text = spi_scalar(psprintf("SELECT xmin::text FROM partdist.learner_storage_prepare "
+            "WHERE group_id=" UINT64_FORMAT " AND invitation='%s'::uuid AND source_node=%u AND target_node=%u "
+            "AND generation=" UINT64_FORMAT " AND incarnation=" UINT64_FORMAT " AND local_oid=%u AND relfilenode=%u",
+            origin->group, request, origin->source_node, origin->database.node_id,
+            origin->generation, origin->incarnation, origin->relation, origin->relfilenumber));
+        creation_full = (uint64)pg_strtoint64(text);
+    }
+    creation = XidFromFullTransactionId(FullTransactionIdFromU64(creation_full));
+    if (!TransactionIdIsNormal(creation) || TransactionIdIsCurrentTransactionId(creation) || !TransactionIdDidCommit(creation))
+        elog(ERROR, "native immutable layout requires its original committed CREATE");
+    for (i = 0; i < actual.nrels; i++)
+    {
+        HeapTuple tuple = SearchSysCache1(RELOID, ObjectIdGetDatum(relations[i]));
+        bool matches = HeapTupleIsValid(tuple) && HeapTupleHeaderGetRawXmin(tuple->t_data) == creation;
+        if (HeapTupleIsValid(tuple)) ReleaseSysCache(tuple);
+        if (!matches) elog(ERROR, "immutable layout includes a file outside the original CREATE");
+    }
+    XLogFlush(GetXLogInsertEndRecPtr());
+    record.magic = UINT32_C(0x4e534c31); record.version = 1;
+    record.origin = *origin; record.creation_xid = creation_full; record.fileset = *fileset;
+    INIT_CRC32C(record.checksum); COMP_CRC32C(record.checksum, &record, offsetof(NativeLayoutFile, checksum)); FIN_CRC32C(record.checksum);
+    native_layout_write(path, &record, sizeof(record));
+    if (initialize_learner && origin->authorization_group == origin->group)
+        native_learner_initialize(origin);
+    return true;
+}
+
 void
 ShardSchemaCreateInit(void)
 {
+    static const ShardNativeStorageIOV1 io = {1, sizeof(ShardNativeStorageIOV1),
+        BuildShardFileSet, RegisterShardFileSet, ReadPartWALCheckpointDurable};
     *find_rendezvous_variable("partdist_initial_schema_storage_v1") = (void *)initial_schema_storage;
     *find_rendezvous_variable("partdist_verified_pristine_checkpoint_v1") = &initial_checkpoint_provider;
+    *find_rendezvous_variable("partdist_native_committed_layout_v1") = (void *)native_committed_layout;
+    *find_rendezvous_variable("partdist_native_storage_io_v1") = (void *)&io;
     RegisterXactCallback(schema_xact, NULL);
 }

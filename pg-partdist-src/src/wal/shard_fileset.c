@@ -19,6 +19,7 @@
 #include "shard_clog.h"		/* T7.4：打标身份的持久证据 */
 #include "shard_fileset.h"
 #include "shard_fileset_intent.h"
+#include "shard_native_storage.h"
 #include "partition_wal.h"
 #include "partwal_sync.h"
 #include "partwal_conflict.h"
@@ -2451,7 +2452,7 @@ fileset_begin_intent(const ShardFileSet *before, bool old_present,
 }
 
 static void
-RegisterShardFileSetUnlocked(const ShardFileSet *fs)
+RegisterShardFileSetUnlocked(const ShardFileSet *fs, bool committed_layout)
 {
     char    path[MAXPGPATH];
     char    sentinel[MAXPGPATH];
@@ -2477,7 +2478,15 @@ RegisterShardFileSetUnlocked(const ShardFileSet *fs)
         ereport(ERROR, (errcode_for_file_access(),
                         errmsg("cannot inspect shard drop sentinel \"%s\": %m", sentinel)));
 
-    fileset_reconcile_intent(fs->shard_oid, fs);
+    if (committed_layout)
+    {
+        ShardFileSetIntentV1 intent;
+        if (fileset_intent_read(fs->shard_oid, &intent))
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("native immutable layout has an unresolved mutable fileset intent"),
+                            errhint("Preserve the intent and resolve its original transaction before native registration.")));
+    }
+    else fileset_reconcile_intent(fs->shard_oid, fs);
     FileSetPath(fs->shard_oid, path, NULL);
     if (lstat(path, &st) == 0)
     {
@@ -2493,6 +2502,8 @@ RegisterShardFileSetUnlocked(const ShardFileSet *fs)
         }
         if (memcmp(&cur, fs, sizeof(*fs)) != 0)
         {
+            if (committed_layout)
+                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("persisted fileset differs from its certified immutable native layout")));
             fileset_hold_registration_until_outcome(fs->shard_oid);
             fileset_begin_intent(&cur, true, fs);
             shard_marker_write_existing(path, (const char *) fs, sizeof(*fs));
@@ -2500,8 +2511,11 @@ RegisterShardFileSetUnlocked(const ShardFileSet *fs)
     }
     else if (errno == ENOENT)
     {
-        fileset_hold_registration_until_outcome(fs->shard_oid);
-        fileset_begin_intent(NULL, false, fs);
+        if (!committed_layout)
+        {
+            fileset_hold_registration_until_outcome(fs->shard_oid);
+            fileset_begin_intent(NULL, false, fs);
+        }
         shard_marker_write_existing(path, (const char *) fs, sizeof(*fs));
     }
     else
@@ -2529,6 +2543,8 @@ void
 RegisterShardFileSet(const ShardFileSet *fs)
 {
     const ShardFileSetIntentProviderV1 *volatile provider = NULL;
+    void **native_slot = find_rendezvous_variable("partdist_native_fileset_v1");
+    const ShardNativeFileSetProviderV1 *native = *native_slot;
     volatile bool released = false;
     volatile bool registration_locked = false;
     volatile bool registration_released = true;
@@ -2543,6 +2559,17 @@ RegisterShardFileSet(const ShardFileSet *fs)
             ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
                             errmsg("shard %u fileset registration is already in progress", fs->shard_oid),
                             errhint("Retry the same registration.")));
+        if (native && native->version == 1 && native->bytes == sizeof(*native) && native->begin && native->held && native->end)
+        {
+            guarded = native->begin(fs);
+            if (!guarded)
+                ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                                errmsg("native fileset has no verified committed schema origin"),
+                                errhint("Restore its original CREATE/allocation or learner-import receipt; preserve all files.")));
+        }
+        else
+        {
+        native = NULL;
         provider = fileset_intent_provider();
         HOLD_INTERRUPTS();
         PG_TRY();
@@ -2558,13 +2585,18 @@ RegisterShardFileSet(const ShardFileSet *fs)
             ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
                             errmsg("shard %u fileset identity could not be guarded", fs->shard_oid),
                             errhint("Retry after the committed identity and epoch can be verified.")));
-        RegisterShardFileSetUnlocked(fs);
+        }
+        RegisterShardFileSetUnlocked(fs, native != NULL);
+        if (native && !native->held(fs)) elog(ERROR, "native fileset identity changed during publication");
     }
     PG_FINALLY();
     {
         PG_TRY();
         {
-            if (guarded) provider->end_guard();
+            if (guarded)
+            {
+                if (native) native->end(); else provider->end_guard();
+            }
         }
         PG_FINALLY();
         {

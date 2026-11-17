@@ -1104,7 +1104,9 @@ ReadRawWALRecordAt(XLogRecPtr start_lsn, XLogRecPtr expect_end_lsn,
 /* Group commit: returns immediately if flushed_upto >= upto_lsn.     */
 /* ================================================================== */
 
-#define PARTWAL_WRITER_CACHE_MAX  32
+#define PARTWAL_WRITER_CACHE_MAX  PARTWAL_BUFFER_SLOTS
+static Oid partwal_cached_partitions[PARTWAL_WRITER_CACHE_MAX];
+static PartitionWALWriter *partwal_cached_writers[PARTWAL_WRITER_CACHE_MAX];
 
 /*
  * 排空顺序的排序缓冲与比较器（见 PartWALFlush 里 drain_order 的长注释）。
@@ -2085,8 +2087,8 @@ static void
 PartWALFlushImpl(XLogRecPtr upto_lsn, bool write_marker, bool replicate)
 {
     int                 i;
-    Oid                 cache_partition[PARTWAL_WRITER_CACHE_MAX];
-    PartitionWALWriter *cache_writer[PARTWAL_WRITER_CACHE_MAX];
+    Oid                *cache_partition = partwal_cached_partitions;
+    PartitionWALWriter **cache_writer = partwal_cached_writers;
     int                 ncached = 0;
 #define PARTWAL_READFAIL_MAX 32
     Oid                 readfail[PARTWAL_READFAIL_MAX];  /* peer 槽位回读失败、记录未进流的分区 */
@@ -2212,7 +2214,7 @@ PartWALFlushImpl(XLogRecPtr upto_lsn, bool write_marker, bool replicate)
             if (writer == NULL)
             {
                 writer = CreatePartitionWALWriter(slot->partition_id,
-                                                  slot->relfilenode);
+                                                  InvalidRelFileNumber);
                 if (writer == NULL)
                     ereport(ERROR,
                             (errmsg("pg_partdist: could not create WAL writer "
@@ -2330,12 +2332,7 @@ PartWALFlushImpl(XLogRecPtr upto_lsn, bool write_marker, bool replicate)
         /* Close any still-open cached writers without fsync */
         for (i = 0; i < ncached; i++)
         {
-            if (cache_writer[i] != NULL && cache_writer[i]->fd >= 0)
-            {
-                close(cache_writer[i]->fd);
-                cache_writer[i]->fd = -1;
-            }
-            pfree(cache_writer[i]);
+            AbandonPartitionWALWriter(cache_writer[i]);
         }
         LWLockRelease(PartWALCtl->lock);
         /* Leave partwal_my_max_lsn set so PartWALAbort() can clean up slots */
@@ -2429,6 +2426,9 @@ PartWALFlushImpl(XLogRecPtr upto_lsn, bool write_marker, bool replicate)
      */
     if (marker_payload != NULL)
     {
+        int t;
+        for (t = 0; t < partwal_my_ntouched; t++)
+            PartWALPrepareCaptureContext(partwal_my_touched[t]);
         LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
         PG_TRY();
         {
@@ -2625,11 +2625,20 @@ PartWALAbort(void)
      * 再抛 ERROR 会升级成 FATAL。写不下去时 follower 侧只是继续把这批 xid
      * 当作未决（不可见，语义安全），下次该分区有写入时标记会被补上复制。
      */
+    LWLockRelease(PartWALCtl->lock);
+
     if (already_on_disk && payload != NULL)
     {
+        volatile bool marker_lock = false;
         PG_TRY();
         {
             int     t;
+
+            for (t = 0; t < partwal_my_ntouched; t++)
+                PartWALPrepareCaptureContext(partwal_my_touched[t]);
+
+            LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+            marker_lock = true;
 
             for (t = 0; t < partwal_my_ntouched; t++)
             {
@@ -2650,6 +2659,8 @@ PartWALAbort(void)
         {
             ErrorData *ed;
 
+            if (marker_lock) { LWLockRelease(PartWALCtl->lock); marker_lock = false; }
+
             MemoryContextSwitchTo(TopMemoryContext);
             ed = CopyErrorData();
             FlushErrorState();
@@ -2660,9 +2671,8 @@ PartWALAbort(void)
             FreeErrorData(ed);
         }
         PG_END_TRY();
+        if (marker_lock) LWLockRelease(PartWALCtl->lock);
     }
-
-    LWLockRelease(PartWALCtl->lock);
 
     if (drain_failed)
     {

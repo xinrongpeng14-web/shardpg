@@ -1668,6 +1668,7 @@ pg_partdist_partwal_verify_and_sync_record_storage_impl(PG_FUNCTION_ARGS)
 	partwal_require_exact_permit("partdist_verified_parwal_record_v1", partition_id,
 			(uint64) plsn, orig_lsn, (uint8) rmid, (uint8) info, (uint8) flags,
 			(uint64) gxid, VARDATA_ANY(data), (uint32) VARSIZE_ANY_EXHDR(data));
+	PartWALPrepareCaptureContext(partition_id);
 	if (PartWALCtl == NULL || PartWALCtl->lock == NULL)
 		ereport(ERROR, (errmsg("partwal durability: partition WAL lock is unavailable")));
 	LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
@@ -1723,6 +1724,7 @@ pg_partdist_partwal_verify_foreign_and_sync_record_storage_impl(PG_FUNCTION_ARGS
     partwal_require_exact_permit("partdist_verified_foreign_record_v1", partition_id,
             (uint64) plsn, orig_lsn, (uint8) rmid, (uint8) info, (uint8) flags,
             (uint64) gxid, VARDATA_ANY(data), (uint32) VARSIZE_ANY_EXHDR(data));
+    PartWALPrepareCaptureContext(partition_id);
     partwal_require_replay_exclusive(partition_id);
     PG_TRY();
     {
@@ -2117,6 +2119,7 @@ pg_partdist_partwal_verify_and_sync_batch_storage_impl(PG_FUNCTION_ARGS)
 	SPI_finish();
 	if (PartWALCtl == NULL || PartWALCtl->lock == NULL)
 		elog(ERROR, "partwal batch durability: partition WAL lock is unavailable");
+	PartWALPrepareCaptureContext(partition_id);
 	LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
 	PG_TRY();
 	{
@@ -2361,6 +2364,7 @@ follower_append_impl(FunctionCallInfo fcinfo, bool fresh_append)
 	 */
 	if (PartWALCtl == NULL || PartWALCtl->lock == NULL)
 		ereport(ERROR, (errmsg("follower append: partition WAL lock is unavailable")));
+	PartWALPrepareCaptureContext(partition_id);
 	partwal_require_replay_exclusive(partition_id);
 	PG_TRY();
 	{
