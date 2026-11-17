@@ -59,12 +59,14 @@
 #include "storage/proc.h"
 #include "storage/shmem.h"
 #include "utils/builtins.h"
+#include "utils/guc.h"
 #include "utils/memutils.h"
 #include "utils/pg_lsn.h"
 #include "utils/timestamp.h"
 #include "utils/snapmgr.h"
 #include "utils/uuid.h"
 #include "utils/tuplestore.h"
+#include "utils/wait_event.h"
 
 /* ================================================================== */
 /* Shared memory                                                        */
@@ -636,8 +638,11 @@ DemuxWorkerMain(Datum arg)
     pqsignal(SIGHUP, SignalHandlerForConfigReload);
     BackgroundWorkerUnblockSignals();
 
-    binding_state = DemuxRecoveryBinding(&binding);
-    if (binding_state == 0)
+    /* A prepared control node can be bound after startup. Stay asleep while
+     * native history proves never-enabled instead of unregistering the only
+     * recovery worker and requiring an operator restart after DB_BIND. No
+     * database is connected and no managed write is admitted in this state. */
+    while ((binding_state = DemuxRecoveryBinding(&binding)) == 0)
     {
         if (DemuxState != NULL)
         {
@@ -647,7 +652,23 @@ DemuxWorkerMain(Datum arg)
             DemuxState->demux_latch = NULL;
             LWLockRelease(DemuxState->lock);
         }
-        proc_exit(0);
+        ResetLatch(MyLatch);
+        if (got_sigterm) proc_exit(0);
+        (void) WaitLatch(MyLatch, WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
+                         5000L, PG_WAIT_EXTENSION);
+        if (got_sigterm) proc_exit(0);
+        CHECK_FOR_INTERRUPTS();
+        if (ConfigReloadPending)
+        {
+            ConfigReloadPending = false;
+            ProcessConfigFile(PGC_SIGHUP);
+        }
+    }
+    if (DemuxState != NULL)
+    {
+        LWLockAcquire(DemuxState->lock, LW_EXCLUSIVE);
+        DemuxState->recovery_complete = false;
+        LWLockRelease(DemuxState->lock);
     }
     if (binding_state != 1)
     {
