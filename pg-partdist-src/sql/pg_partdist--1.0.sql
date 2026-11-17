@@ -8782,6 +8782,10 @@ BEGIN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica heap or index layout is not binary-compatible with its source',
    DETAIL=format('group=%s local=%s source=%s expected=%s received=%s',p_group,p_local,p_source,expected,source->'schema');
  END IF;
+ -- Recovery can already hold a WAL-logged relation lock and therefore own
+ -- an XID. Observe the existing checked immutable tuple manifest instead
+ -- of requesting a fresh catalog publication on every schema comparison.
+ IF partdist.replay_schema_ready(p_local) THEN RETURN true; END IF;
  RETURN partdist.prepare_replay_schema(p_local);
 END $fn$;
 REVOKE ALL ON FUNCTION partdist.verify_local_replica_schema(oid,bigint,integer) FROM PUBLIC;

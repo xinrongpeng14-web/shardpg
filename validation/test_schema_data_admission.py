@@ -29,10 +29,14 @@ p.add_argument('--through-learner-storage', action='store_true')
 p.add_argument('--debug-stacks', action='store_true')
 p.add_argument('--business', action='store_true')
 p.add_argument('--continue-business-from')
+p.add_argument('--election-timeout-ms',type=int)
+p.add_argument('--poll-seconds',type=float,default=1.0)
 a = p.parse_args()
 assert not a.through_learner_storage or (a.followers and not a.verify_mvcc_receipt)
 assert not a.business or (a.followers and not a.verify_mvcc_receipt and not a.through_learner_storage)
 assert not a.continue_business_from or (a.business and re.fullmatch(r'schema-admit-r[0-9]+',a.continue_business_from))
+assert a.election_timeout_ms is None or 5000<=a.election_timeout_ms<=120000
+assert .3<=a.poll_seconds<=5
 assert re.fullmatch(r'schema-native-r[0-9]+', a.fixture)
 assert re.fullmatch(r'driver-replay-r[0-9]+', a.build)
 assert re.fullmatch(r'schema-admit-r[0-9]+', a.run)
@@ -63,6 +67,8 @@ result = {'passed': False, 'scope': __doc__, 'fixture': a.fixture,
 result['full_business_acceptance'] = False
 result['through_learner_storage_only'] = a.through_learner_storage
 result['debug_stack_permission_preload'] = a.debug_stacks
+result['election_timeout_override_ms']=a.election_timeout_ms
+result['management_poll_seconds']=a.poll_seconds
 started = set()
 connections = {}
 (root/'test-script.py').write_bytes(Path(__file__).read_bytes())
@@ -132,6 +138,8 @@ try:
             '-c dynamic_library_path='+str(prefix/'lib/postgresql'),
             '-c unix_socket_directories='+str(fixture/'socket'), '-c logging_collector=off',
             '-c external_pid_file='+str(root/f'node{n}.pid')])
+        if a.election_timeout_ms is not None:
+            options+=' -c pg_raft.election_timeout_ms='+str(a.election_timeout_ms)
         started.add(n)
         run([prefix/'bin/pg_ctl', '-D', data[n], '-l', log, '-o', options, '-w', '-t', '30', 'start'], f'start-{n}')
         c = psycopg2.connect(host='127.0.0.1', port=ports[n], user='postgres', dbname='postgres',
@@ -139,6 +147,8 @@ try:
         c.autocommit = True; connections[n] = c
         assert query(n, 'SHOW data_directory') == [(str(data[n]),)]
         assert query(n, 'SHOW shardpg.first_shard_coordinator') == [('on',)]
+        if a.election_timeout_ms is not None:
+            assert query(n,'SHOW pg_raft.election_timeout_ms')==[(str(a.election_timeout_ms),)]
         query(n, 'SET citus.override_table_visibility=off')
         rows = query(n, 'SELECT request::text,shard_id,relation_oid,relfilenumber,creation_xid::text,authorization_frame '
                         'FROM partdist.shardpg_schema_creation_receipt ORDER BY shard_id')
@@ -151,10 +161,10 @@ try:
         leaders = [n for n, s in status.items() if s and s['role'] == 'leader']
         if len(leaders) == 1 and all(s and s['phase'] == 'stable' and s['committed_voters'] == list(ports) for s in status.values()): break
         assert time.monotonic() < deadline, status
-        time.sleep(.3)
+        time.sleep(a.poll_seconds)
     for n in ports:
         query(n, 'BEGIN'); query(n, 'SET LOCAL citus.enable_ddl_propagation=off')
-        for module in ['onboarding_prepare.sql','dtx_driver_vote.sql','native_prepared_verdict.sql']:
+        for module in ['replica_schema.sql','onboarding_prepare.sql','dtx_driver_vote.sql','native_prepared_verdict.sql']:
             query(n, Path('/source/pg-partdist-src/sql',module).read_text())
         query(n, 'COMMIT')
     operation = query(1, "SELECT operation_id::text FROM partdist.shardpg_onboarding_operation WHERE table_oid='customer'::regclass")[0][0]
@@ -306,7 +316,7 @@ try:
                 'did not acknowledge group', 'current-term quorum barrier'))
             if same_unconfirmed >= 3 and (not transient or time.monotonic()-unconfirmed_since >= 30):
                 raise AssertionError('Same production stage remains unconfirmed after idempotent retries: '+combined)
-        time.sleep(.3)
+        time.sleep(a.poll_seconds)
     assert a.verify_mvcc_receipt or result.get('initial_data_groups_admitted'), result.get('onboarding')
     if not a.followers and not a.verify_mvcc_receipt:
         result['initial_checkpoints'] = {}
