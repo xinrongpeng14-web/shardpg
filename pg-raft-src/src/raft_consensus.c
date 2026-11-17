@@ -17402,10 +17402,18 @@ pg_raft_verify_committed_parwal(PG_FUNCTION_ARGS)
                     matches++;
                 }
             }
-        if (matches == 1 && data_replication_owned_elsewhere(&ctx))
+        /* A catch-up sender can own network replication while inspecting an
+         * immutable, already committed prefix is safe and necessary to close
+         * the native PREPARE it is waiting for. Serialize against actual
+         * unresolved physical ingress, not merely the sender's PID. The
+         * unchanged restore, group transition, committed RDL descriptor,
+         * historical-author and exact physical fsync checks below still run;
+         * relation/creation/replay fences reject an active baseline writer. */
+        if (matches == 1 && data_replication_owned_elsewhere(&ctx) &&
+            !data_group_inventory_quiesced(&ctx))
             ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
-                            errmsg("pg_raft: committed ParWAL inspection waits for the active replication owner"),
-                            errhint("Retry after the original baseline or transaction replication completes.")));
+                            errmsg("pg_raft: committed ParWAL inspection waits for unresolved physical ingress"),
+                            errhint("Retry after the original captured ingress is durably reconciled; keep its native PREPARE and original decision.")));
         if (matches == 1 && restore_persistent_log_if_needed(&ctx) && raft_admission_healthy(&ctx))
         {
             transition = raft_transition_lock(&ctx);

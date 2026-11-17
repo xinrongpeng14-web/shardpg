@@ -11526,7 +11526,10 @@ BEGIN
  IF components IS NULL OR p_committed IS NULL OR p_origin IS NULL OR p_origin NOT BETWEEN 1 AND 2147483647 THEN RETURN false; END IF;
  tx:=components[1]::bigint;coord:=components[2]::bigint;
  proof:=partdist.native_prepared_finish_verdict(p_gid,p_committed);
- IF proof IS NULL AND (partdist.dtx_driver_protocol_status()->>'native_prepared_finish_ready')::boolean THEN RETURN false; END IF;
+ IF proof IS NULL AND (partdist.dtx_driver_protocol_status()->>'native_prepared_finish_ready')::boolean THEN
+  RAISE LOG 'native prepared finish pending: gid=% stage=original_native_finish_scope',p_gid;
+  RETURN false;
+ END IF;
  IF proof->>'protocol'='sealed' THEN
   branch:=proof->'manifest'->'participants'->((proof->>'branch_index')::integer);
   IF branch->>'gid' IS DISTINCT FROM p_gid OR branch->>'node' IS DISTINCT FROM p_origin::text
@@ -11547,9 +11550,15 @@ BEGIN
   SELECT verdict,commit_ts INTO v,cts FROM partdist.dtx_peek(coord,tx);
   IF v IS NULL OR v=0 THEN SELECT verdict,commit_ts INTO v,cts FROM partdist.dtx_inquire(coord,tx); END IF;
  END IF;
- IF native_xid IS NULL OR native_xid<3 OR partdist.dtx_pending_exists(tx) THEN RETURN false; END IF;
+ IF native_xid IS NULL OR native_xid<3 OR partdist.dtx_pending_exists(tx) THEN
+  RAISE LOG 'native prepared finish pending: gid=% stage=native_identity_or_pending_delivery native_xid=%',p_gid,native_xid;
+  RETURN false;
+ END IF;
  IF v IS DISTINCT FROM (CASE WHEN p_committed THEN 1 ELSE 2 END)
-    OR cts IS NULL OR (p_committed AND cts<=0) OR (NOT p_committed AND cts<>0) THEN RETURN false; END IF;
+    OR cts IS NULL OR (p_committed AND cts<=0) OR (NOT p_committed AND cts<>0) THEN
+  RAISE LOG 'native prepared finish pending: gid=% stage=canonical_decision requested_commit=% verdict=% commit_ts=%',p_gid,p_committed,v,cts;
+  RETURN false;
+ END IF;
  FOREACH group_id IN ARRAY shards LOOP
   transport:=partdist.native_branch_physical_transport(group_id,tx,coord,native_xid::numeric);
   IF original_transport IS NOT NULL AND original_transport<>transport THEN RETURN false; END IF;
@@ -11557,8 +11566,12 @@ BEGIN
   SELECT local_oid INTO local_partition FROM partdist.shard_identity WHERE global_shard_id=group_id;
   IF local_partition IS NULL THEN RETURN false; END IF;
   IF NOT partdist.native_branch_verdict_verified(local_partition,tx,coord,transport,v,cts) THEN
-   IF NOT partdist.finish_readonly_branch(group_id,tx,coord,transport,v,cts)
-      OR NOT partdist.native_branch_verdict_verified(local_partition,tx,coord,transport,v,cts) THEN
+   IF NOT partdist.finish_readonly_branch(group_id,tx,coord,transport,v,cts) THEN
+    RAISE LOG 'native prepared finish pending: gid=% stage=original_readonly_terminal group=% transport=%',p_gid,group_id,transport;
+    RETURN false;
+   END IF;
+   IF NOT partdist.native_branch_verdict_verified(local_partition,tx,coord,transport,v,cts) THEN
+    RAISE LOG 'native prepared finish pending: gid=% stage=local_terminal_verification group=% transport=%',p_gid,group_id,transport;
     RETURN false;
    END IF;
   END IF;

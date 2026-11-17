@@ -218,20 +218,26 @@ try:
     if a.reuse_installed_sql_from:
         installed=json.loads((base/a.reuse_installed_sql_from/'result.json').read_text())
         assert installed['fixture']==a.fixture and not any(installed['cleanup'].values())
-        assert installed['installed_sql_modules']==result['installed_sql_modules']
+        changed=[m for m in upgrade_modules if installed['installed_sql_modules'][m]!=result['installed_sql_modules'][m]]
+        assert set(changed)<= {'native_prepared_verdict.sql'},('SQL schema change requires a separate drained upgrade',changed)
         # All nodes must have committed these EXACT module definitions in the
         # isolated fixture. A later business failure does not roll back their
         # independent installation transactions. Do not reissue ALTER TABLE
         # while an original PREPARED transaction retains its relation locks.
-        expected=[Path('/source/pg-partdist-src/sql',m).read_text() for m in upgrade_modules]
+        expected=[installed['installed_sql_modules'][m] for m in upgrade_modules]
         for n in ports:
             history=[q for q in installed['queries'] if q['node']==n]
-            first=next(i for i,q in enumerate(history) if q['sql']==expected[0])
-            assert [q['sql'] for q in history[first:first+len(expected)]]==expected
+            first=next(i for i,q in enumerate(history) if hashlib.sha256(q['sql'].encode()).hexdigest()==expected[0])
+            assert [hashlib.sha256(q['sql'].encode()).hexdigest() for q in history[first:first+len(expected)]]==expected
             assert history[first+len(expected)]['sql']=='COMMIT'
             assert all('error' not in q and 'rows' in q
                        for q in history[first:first+len(expected)+1])
             assert query(n,"SELECT to_regprocedure('partdist.dtx_driver_reindex_committed(bigint,oid,bigint)') IS NOT NULL")==[(True,)]
+            if changed:
+                query(n,'BEGIN');query(n,'SET LOCAL citus.enable_ddl_propagation=off')
+                for module in changed:query(n,Path('/source/pg-partdist-src/sql',module).read_text())
+                query(n,'COMMIT')
+        result['function_only_sql_upgrade_modules']=changed
         result['reused_committed_sql_installation']=a.reuse_installed_sql_from;save()
     else:
         for n in ports:
@@ -574,6 +580,23 @@ try:
         # Its absence before peers start is not a restart requirement. No
         # manual verdict or business re-execution is permitted here.
         await_prepared_delivery('recovered_prior_requests_before_business')
+        # This legacy fixture predates native driver orchestration. Upgrade
+        # its actual coordinator definitions after its retained PREPAREs have
+        # drained, before any new business transaction. Matching libraries
+        # and a few wrapper declarations do not make old SQL a current VACU
+        # runtime. These are the exact product modules, with ordinary atomic
+        # local DDL commits and no table/route/history edits by the fixture.
+        protocol_modules=['first_shard_coordinator.sql','dtx_outcomes.sql',
+            'dtx_driver_wire.sql','dtx_driver_replay.sql','dtx_driver_vote.sql',
+            'native_prepared_verdict.sql','dtx_driver_delivery.sql','dtx_scoped_poll.sql']
+        result['business_protocol_sql_installation']={
+            'modules':{m:hashlib.sha256(Path('/source/pg-partdist-src/sql',m).read_bytes()).hexdigest()
+                       for m in protocol_modules},'committed_nodes':[]}
+        for n in ports:
+            query(n,'BEGIN');query(n,'SET LOCAL citus.enable_ddl_propagation=off')
+            for module in protocol_modules:query(n,Path('/source/pg-partdist-src/sql',module).read_text())
+            query(n,'COMMIT')
+            result['business_protocol_sql_installation']['committed_nodes'].append(n);save()
         # Real user DML, no control capability, test hook or metadata commit
         # scope. An error/lost reply is retained and NEVER retries the write.
         if not a.continue_business_from:
