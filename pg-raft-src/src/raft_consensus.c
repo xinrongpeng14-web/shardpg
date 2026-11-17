@@ -38,6 +38,7 @@
 #include "raft_peer_auth.h"
 #include "raft_seen_index.h"
 #include "shard_managed_database_protocol.h"
+#include "shard_empty_recovery.h"
 #include "dtx_record.h"
 #include "dtx_native_prepared.h"
 #include "commands/dbcommands.h"
@@ -668,6 +669,7 @@ static bool refresh_control_genesis(void);
 static bool local_history_record_anchored(const RliRecord *record);
 static bool local_history_ensure(const RliRecord *record);
 static bool local_history_node_snapshot(RniNodeLedgerEntry *out);
+static void native_empty_recovery_install(void);
 static bool control_genesis_address_verified(const RniNodeEvent *event, const char **why);
 static bool control_removed_identity_verified(RaftGroupCtx *ctx, const RniNodeEvent *event, const char **why);
 static bool raft_peer_allowed(int claimed_sender);
@@ -31931,6 +31933,7 @@ pg_raft_managed_database_install_hooks(void)
     *slot = (void *)verified_recovery_database;
     slot = find_rendezvous_variable("partdist_verified_citus_database_state_v1");
     *slot = (void *)verified_citus_database_state;
+    native_empty_recovery_install();
 }
 
 static Datum
@@ -34134,4 +34137,310 @@ pg_raft_dtx_branch_command(PG_FUNCTION_ARGS)
     PG_FINALLY();{in_txn_replication=false;replicate_release(&ctx);}PG_END_TRY();
     if(!answer) PG_RETURN_NULL();
     PG_RETURN_TEXT_P(cstring_to_text(answer));
+}
+
+
+/* Native zero-replica recovery. This scope does not certify a used replica:
+ * those still require ordinary fileset/writer/replay recovery. Both ends
+ * establish a fresh authenticated control barrier before checking the exact
+ * native binding, complete RLI and every retained control reference. */
+typedef struct NativeEmptyRecovery
+{
+    ShardManagedDatabaseProofV1 binding;
+    RaftGroupCtx control;
+    LOCKTAG transition;
+    int fd;
+    struct stat inode;
+    bool active, control_held, node_held;
+    int64 term, barrier;
+} NativeEmptyRecovery;
+static NativeEmptyRecovery empty_recovery = {.fd=-1};
+
+static bool
+native_empty_authorized(const ShardManagedDatabaseProofV1 *binding)
+{
+    bool valid;
+    if (!binding || !empty_recovery.active || !empty_recovery.control_held || empty_recovery.fd<0 ||
+        memcmp(binding,&empty_recovery.binding,sizeof(*binding)) || !enableFsync || ConfigReloadPending)
+        return false;
+    SpinLockAcquire(&empty_recovery.control.cons->mutex);
+    valid = empty_recovery.control.cons->current_term==empty_recovery.term;
+    SpinLockRelease(&empty_recovery.control.cons->mutex);
+    return valid;
+}
+
+static bool
+native_empty_held(const ShardManagedDatabaseProofV1 *binding)
+{
+    return empty_recovery.node_held && native_empty_authorized(binding);
+}
+
+static void
+native_empty_end(void)
+{
+    if (empty_recovery.control_held)
+        (void)LockRelease(&empty_recovery.transition,ExclusiveLock,true);
+    empty_recovery.control_held=false;
+    if (empty_recovery.fd>=0) close(empty_recovery.fd);
+    empty_recovery.fd=-1;
+    if (empty_recovery.node_held)
+    {
+        void **slot=find_rendezvous_variable("partdist_recovery_end_exclusive_v1");
+        if (slot && *slot) (void)((bool (*)(void))*slot)();
+    }
+    memset(&empty_recovery,0,sizeof(empty_recovery)); empty_recovery.fd=-1;
+}
+
+static bool
+native_empty_control_lock(void)
+{
+    LockAcquireResult locked;
+    HOLD_INTERRUPTS();
+    PG_TRY();
+    {
+        locked=LockAcquire(&empty_recovery.transition,ExclusiveLock,true,true);
+        empty_recovery.control_held=locked!=LOCKACQUIRE_NOT_AVAIL;
+    }
+    PG_FINALLY(); {RESUME_INTERRUPTS();} PG_END_TRY();
+    return empty_recovery.control_held;
+}
+
+/* No task or state change is requested: the fixed authenticated control
+ * catchup call establishes a majority barrier and brings this target's
+ * committed prefix forward. Retry another reader only for this observation. */
+static bool
+native_empty_fresh_barrier(void)
+{
+    pg_uuid_t nonce;
+    char node[16],request[37];
+    const char *parameters[2]={node,request};
+    int leader,preferred=-1,pass,slot;
+    if (!pg_strong_random(nonce.data,16)) return false;
+    rci_format_uuid(nonce.data,request); snprintf(node,sizeof(node),"%d",pg_raft_node_id);
+    parse_peers();
+    SpinLockAcquire(&empty_recovery.control.cons->mutex);
+    leader=empty_recovery.control.cons->leader_id;
+    SpinLockRelease(&empty_recovery.control.cons->mutex);
+    for(slot=0;slot<n_peers;slot++) if(peers[slot].node_id==leader) preferred=slot;
+    for(pass=0;pass<n_peers+(preferred>=0?1:0);pass++)
+    {
+        PGconn *conn; PGresult *res; bool owned=false,valid=false;
+        Jsonb *reply,*membership;
+        slot=(preferred>=0 && pass==0)?preferred:pass-(preferred>=0?1:0);
+        if(slot<0 || slot>=n_peers || (preferred>=0 && pass>0 && slot==preferred)) continue;
+        conn=dtx_recovery_connection(slot,&owned);
+        if(!conn) continue;
+        res=pq_exec_params_bounded(conn,
+          "WITH pushed AS MATERIALIZED (SELECT partdist.pg_raft_control_catchup($1::integer)),"
+          " current AS MATERIALIZED (SELECT partdist.pg_raft_membership_status(0) s FROM pushed) "
+          "SELECT jsonb_build_object('nonce',$2::text,'membership',s)::text FROM current WHERE s->>'role'='leader'",
+          2,parameters);
+        if(res && PQresultStatus(res)==PGRES_TUPLES_OK && PQntuples(res)==1 && !PQgetisnull(res,0,0))
+        {
+            reply=DatumGetJsonbP(DirectFunctionCall1(jsonb_in,CStringGetDatum(PQgetvalue(res,0,0))));
+            membership=dtx_driver_json_object(reply,"membership");
+            if(membership && dtx_driver_json_scalar(reply,"nonce") &&
+               !strcmp(dtx_driver_json_scalar(reply,"nonce"),request) &&
+               dtx_driver_json_scalar(membership,"phase") &&
+               !strcmp(dtx_driver_json_scalar(membership,"phase"),"stable"))
+            {
+                empty_recovery.term=(int64)dtx_driver_proof_number(membership,"current_term");
+                empty_recovery.barrier=(int64)dtx_driver_proof_number(membership,"journal_commit_index");
+                valid=empty_recovery.term>0 && empty_recovery.barrier>0;
+            }
+        }
+        if(res) PQclear(res);
+        if(owned) PQfinish(conn);
+        else if(!res || !valid) peer_conn_reset(slot);
+        if(valid) return true;
+    }
+    return false;
+}
+
+static bool
+empty_node_value(JsonbValue *value)
+{
+    char *text;
+    if(!value || value->type==jbvNull) return false;
+    if(value->type==jbvNumeric)
+        text=DatumGetCString(DirectFunctionCall1(numeric_out,NumericGetDatum(value->val.numeric)));
+    else if(value->type==jbvString) text=pnstrdup(value->val.string.val,value->val.string.len);
+    else elog(ERROR,"empty recovery found an invalid historical node reference");
+    return pg_strtoint64(text)==pg_raft_node_id;
+}
+
+static bool
+empty_node_array(JsonbValue *value)
+{
+    Jsonb *array;
+    uint32 i;
+    if(!value || value->type==jbvNull) return false;
+    array=JsonbValueToJsonb(value);
+    if(!JB_ROOT_IS_ARRAY(array) || JB_ROOT_IS_SCALAR(array))
+        elog(ERROR,"empty recovery found an invalid historical replica list");
+    for(i=0;i<JsonContainerSize(&array->root);i++)
+        if(empty_node_value(getIthJsonbValueFromContainer(&array->root,i))) return true;
+    return false;
+}
+
+typedef struct EmptyHistoryScan {bool historical;} EmptyHistoryScan;
+static int
+native_empty_visit(void *arg,uint64 index,uint64 term,const void *bytes,size_t len)
+{
+    EmptyHistoryScan *scan=arg;
+    RaftLogEntry entry;
+    Jsonb *payload;
+    if(!raft_journal_decode(index,term,bytes,len,&entry,NULL)) return -1;
+    if(strcmp(entry.op_type,PG_RAFT_OP_GROUP_ALLOCATE) &&
+       strcmp(entry.op_type,PG_RAFT_OP_PARTITION_PRIMARY) &&
+       strcmp(entry.op_type,PG_RAFT_OP_PARTITION_PRIMARY_BATCH) &&
+       strcmp(entry.op_type,PG_RAFT_OP_PARTITION_SECONDARIES)) return 0;
+    payload=DatumGetJsonbP(DirectFunctionCall1(jsonb_in,CStringGetDatum(entry.payload)));
+    if(!JB_ROOT_IS_OBJECT(payload)) return -1;
+    if(!strcmp(entry.op_type,PG_RAFT_OP_GROUP_ALLOCATE))
+    {
+        JsonbValue *target=dtx_driver_json_field(payload,"placement_node");
+        if(!target) return -1;
+        scan->historical|=empty_node_value(target);
+    }
+    else if(!strcmp(entry.op_type,PG_RAFT_OP_PARTITION_PRIMARY_BATCH))
+    {
+        JsonbValue *rows=dtx_driver_json_field(payload,"pp");
+        Jsonb *array;
+        uint32 i;
+        if(!rows) return -1;
+        array=JsonbValueToJsonb(rows);
+        if(!JB_ROOT_IS_ARRAY(array) || JB_ROOT_IS_SCALAR(array)) return -1;
+        for(i=0;i<JsonContainerSize(&array->root);i++)
+        {
+            Jsonb *row=JsonbValueToJsonb(getIthJsonbValueFromContainer(&array->root,i));
+            if(!JB_ROOT_IS_ARRAY(row) || JsonContainerSize(&row->root)!=5) return -1;
+            scan->historical|=empty_node_value(getIthJsonbValueFromContainer(&row->root,1)) ||
+                empty_node_value(getIthJsonbValueFromContainer(&row->root,3)) ||
+                empty_node_array(getIthJsonbValueFromContainer(&row->root,4));
+        }
+    }
+    else
+        scan->historical|=empty_node_value(dtx_driver_json_field(payload,"primary_node")) ||
+            empty_node_value(dtx_driver_json_field(payload,"old_primary_node")) ||
+            empty_node_array(dtx_driver_json_field(payload,"secondary_nodes"));
+    return 0;
+}
+
+/* Returns 1 for a complete zero-data history, 0 for real historical data,
+ * -1 for a missing/mismatched/compacted authority. Never infer zero from SQL. */
+static int
+native_empty_validate(const ShardManagedDatabaseProofV1 *binding)
+{
+    ShardManagedDatabaseProofV1 current;
+    RniNodeLedgerEntry node;
+    RaftJournalGuard guard;
+    EmptyHistoryScan scan={0};
+    char name[NAMEDATALEN],path[MAXPGPATH];
+    struct stat named;
+    uint64 base,term,committed,visited=0;
+    bool valid;
+    if(!native_empty_authorized(binding) || !raft_hardstate_healthy(&empty_recovery.control) ||
+       managed_database_proof(&current,NULL,name)!=1 || memcmp(binding,&current,sizeof(current)) ||
+       !local_history_node_snapshot(&node) || !node.rli_anchor_present)
+        return -1;
+    if(node.rli_anchor_sequence) return 0;
+    snprintf(path,sizeof(path),"%s/pg_raft_local_incarnation.lock",DataDir);
+    if(lstat(path,&named) || !S_ISREG(named.st_mode) || named.st_dev!=empty_recovery.inode.st_dev ||
+       named.st_ino!=empty_recovery.inode.st_ino) return -1;
+    if(!raft_journal_open(&empty_recovery.control,&guard)) return -1;
+    PG_TRY();
+    {
+        valid=rdl_base_index(guard.journal,&base,&term)==0 && base==0 && term==0 &&
+              rdl_commit_index(guard.journal,&committed)==0 && committed>=(uint64)empty_recovery.barrier &&
+              rdl_visit_committed(guard.journal,1,RCP_MAX_ENTRIES,native_empty_visit,&scan,&visited)==0 && visited==committed;
+    }
+    PG_FINALLY();{raft_journal_close(&guard);}PG_END_TRY();
+    if(!valid) return -1;
+    if(scan.historical) return 0;
+    /* A SQL mapping cannot authorize zero, but an orphan mapping must still
+     * prevent publication. Likewise, nontransactional group files are never
+     * erased or silently treated as a new group. */
+    {
+        bool owned,isnull,found=false;
+        Datum value;
+        if(!raft_persist_spi_begin(&owned)) return -1;
+        if(SPI_execute("SELECT EXISTS(SELECT 1 FROM partdist.shard_identity)",true,1)==SPI_OK_SELECT && SPI_processed==1)
+        {value=SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull);found=!isnull&&DatumGetBool(value);}
+        else found=true;
+        raft_persist_spi_end(owned);
+        if(found) return -1;
+    }
+    {
+        DIR *directory=opendir(DataDir);struct dirent *entry;
+        if(!directory)return -1;
+        while((entry=readdir(directory))!=NULL)
+        {
+            const char *suffix;
+            if(strncmp(entry->d_name,"pg_raft_",8) || strstr(entry->d_name,".tmp."))continue;
+            /* Group zero is the control history just verified above, not
+             * evidence that this node has hosted a data replica. */
+            if(!strcmp(entry->d_name,"pg_raft_durable_log.0"))continue;
+            suffix=strrchr(entry->d_name,'.');
+            if(suffix && suffix[1] && strspn(suffix+1,"0123456789")==strlen(suffix+1))
+            {closedir(directory);return -1;}
+        }
+        if(closedir(directory))return -1;
+    }
+    return 1;
+}
+
+static int
+native_empty_begin(const ShardManagedDatabaseProofV1 *binding)
+{
+    char path[MAXPGPATH]; struct flock lock={0};
+    int decision=-1;
+    void **slot=find_rendezvous_variable("partdist_recovery_try_exclusive_v1");
+    if(empty_recovery.active || !binding || !IsTransactionState() || MyBackendType!=B_BG_WORKER ||
+       !slot || !*slot || !raft_control_ctx(&empty_recovery.control)) return -1;
+    empty_recovery.binding=*binding;empty_recovery.active=true;
+    empty_recovery.transition=raft_transition_lock(&empty_recovery.control);
+    PG_TRY();
+    {
+        if(!native_empty_fresh_barrier() || !native_empty_control_lock())
+            elog(ERROR,"empty recovery cannot establish a fresh control majority scope");
+        snprintf(path,sizeof(path),"%s/pg_raft_local_incarnation.lock",DataDir);
+        empty_recovery.fd=open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+        lock.l_type=F_RDLCK;lock.l_whence=SEEK_SET;
+#ifdef F_OFD_SETLK
+        if(empty_recovery.fd<0 || fstat(empty_recovery.fd,&empty_recovery.inode) ||
+           !S_ISREG(empty_recovery.inode.st_mode) || fcntl(empty_recovery.fd,F_OFD_SETLK,&lock))
+#else
+        if(true)
+#endif
+            elog(ERROR,"empty recovery cannot pin its exact native replica history");
+        decision=native_empty_validate(binding);
+        if(decision==1)
+        {
+            empty_recovery.node_held=((bool (*)(const ShardManagedDatabaseProofV1 *))*slot)(binding);
+            if(!empty_recovery.node_held) decision=-1;
+        }
+    }
+    PG_CATCH();{native_empty_end();PG_RE_THROW();}PG_END_TRY();
+    if(decision!=1)native_empty_end();
+    return decision;
+}
+
+static bool
+native_empty_finish(const ShardManagedDatabaseProofV1 *binding,XLogRecPtr progress)
+{
+    TimeLineID tli;
+    if(!native_empty_held(binding) || progress==InvalidXLogRecPtr || GetFlushRecPtr(&tli)<progress) return false;
+    (void)LockRelease(&empty_recovery.transition,ExclusiveLock,true);empty_recovery.control_held=false;
+    if(!native_empty_fresh_barrier() || !native_empty_control_lock()) return false;
+    return native_empty_validate(binding)==1;
+}
+
+static void
+native_empty_recovery_install(void)
+{
+    static const ShardEmptyRecoveryV1 provider={1,sizeof(ShardEmptyRecoveryV1),native_empty_begin,
+        native_empty_held,native_empty_finish,native_empty_end};
+    *find_rendezvous_variable("partdist_native_empty_recovery_v1")=(void *)&provider;
+    *find_rendezvous_variable("partdist_verified_node_recovery_scope_v1")=(void *)native_empty_authorized;
 }

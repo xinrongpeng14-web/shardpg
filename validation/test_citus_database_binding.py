@@ -22,6 +22,7 @@ import psycopg2
 parser=argparse.ArgumentParser()
 parser.add_argument('--run',required=True)
 parser.add_argument('--build',default='driver-replay-r29')
+parser.add_argument('--empty-recovery',action='store_true')
 args=parser.parse_args()
 assert re.fullmatch(r'citus-database-r[0-9]+',args.run)
 assert re.fullmatch(r'driver-replay-r[0-9]+',args.build)
@@ -55,7 +56,7 @@ root.mkdir();account=pwd.getpwnam('postgres')
 os.chown(root,account.pw_uid,account.pw_gid)
 (root/'socket').mkdir();os.chown(root/'socket',account.pw_uid,account.pw_gid)
 result={'passed':False,'scope':'Actual committed DB_BIND/RLI Citus classification, real task authorization refusal and partial-witness recovery on new offline-copy fixtures. No native creation authorization, data-group admission, clone security, business migration or power-loss acceptance.','commands':[],'queries':[],'checks':{}}
-started=set();connections={};fault=None
+started=set();connections={};fault=None;extra_directory=None
 
 def save(): (root/'result.json').write_text(json.dumps(result,indent=2,default=str))
 def source_hashes():
@@ -117,6 +118,15 @@ def classify(node,label):
   assert query(node,'SELECT partdist.pg_raft_citus_database_state(%s::oid)',(oid,))[0][0]['state']==-1
  return proof
 
+def wait_ready(node,expected,label):
+ deadline=time.monotonic()+60
+ while True:
+  ready=query(node,'SELECT partdist.node_recovery_ready(),partdist.demux_is_ready()')[0]
+  if ready==(expected,expected):
+   result['checks'][label]={'node_ready':ready[0],'demux_ready':ready[1]};save();return
+  assert time.monotonic()<deadline,(node,expected,ready)
+  time.sleep(.2)
+
 def elected(label):
  deadline=time.monotonic()+60
  while True:
@@ -142,10 +152,14 @@ try:
  install="""CREATE OR REPLACE FUNCTION partdist.pg_raft_citus_database_state(oid)
  RETURNS jsonb AS '$libdir/pg_raft','pg_raft_citus_database_state' LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
  REVOKE ALL ON FUNCTION partdist.pg_raft_citus_database_state(oid) FROM PUBLIC"""
+ if args.empty_recovery:
+  install+=';'+Path('/source/pg-partdist-src/sql/node_recovery.sql').read_text()
  for n in data:
   query(n,'BEGIN');query(n,'SET LOCAL citus.enable_ddl_propagation=off');query(n,install);query(n,'COMMIT')
   classify(n,'initial-'+str(n))
  elected('initial-fresh-five-voter-barrier')
+ if args.empty_recovery:
+  for n in data:wait_ready(n,True,'initial-native-empty-ready-'+str(n))
  rli_before={n:{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in data[n].glob('pg_raft_local_incarnation.*')} for n in data}
  table='native_citus_'+args.run.replace('-','_')
  # This local empty logical table is fixture setup only. Actual Citus task
@@ -173,16 +187,43 @@ try:
  os.rename(original,backup);fsync_directory(original.parent);fsync_directory(root);fault=(original,backup)
  start(80,'missing-witness')
  assert query(80,'SELECT partdist.pg_raft_citus_database_state(5::oid)')[0][0]['state']==-1
+ if args.empty_recovery:wait_ready(80,False,'missing-witness-not-ready')
  assert not original.exists(),'runtime recreated missing witness'
  stop(80,'stop-missing-witness')
  os.rename(backup,original);fsync_directory(original.parent);fsync_directory(root);fault=None
  start(80,'restored-original-witness');classify(80,'exact-witness-restored')
+ if args.empty_recovery:wait_ready(80,True,'restored-witness-native-ready')
  elected('after-exact-witness-restoration')
  result['checks']['partial-history-loss-is-unknown-not-disabled']=True
  for n in reversed(data):stop(n,'before-normal-restart-'+str(n))
  for n in data:start(n,'normal-restart-'+str(n))
  elected('after-normal-restart')
  for n in data:classify(n,'restart-'+str(n))
+ if args.empty_recovery:
+  for n in data:wait_ready(n,True,'restart-native-empty-ready-'+str(n))
+  stop(80,'before-unexpected-shard-directory')
+  extra_directory=data[80]/'pg_parwal/99887766';assert not extra_directory.exists()
+  extra_directory.mkdir();os.chown(extra_directory,account.pw_uid,account.pw_gid)
+  start(80,'unexpected-shard-directory')
+  deadline=time.monotonic()+30
+  while 'never-used node has unexpected ParWAL entry 99887766' not in (root/'unexpected-shard-directory.log').read_text():
+   assert time.monotonic()<deadline,'native recovery did not diagnose the unexpected directory'
+   time.sleep(.2)
+  wait_ready(80,False,'unexpected-directory-not-ready')
+  stop(80,'stop-unexpected-directory')
+  extra_directory.rmdir();extra_directory=None
+  start(80,'after-fault-directory-restoration');wait_ready(80,True,'fault-directory-restored-ready')
+  # A process can stop midway through the fixed progress scratch write.
+  # This is not a replica or decision: native history must prove zero again.
+  stop(80,'before-partial-progress-scratch')
+  progress=data[80]/'pg_parwal/.demux_progress'
+  scratch=progress.with_name('.demux_progress.tmp');assert not scratch.exists()
+  with scratch.open('wb') as stream:
+   stream.write(progress.read_bytes()[:7]);stream.flush();os.fsync(stream.fileno())
+  os.chown(scratch,account.pw_uid,account.pw_gid);fsync_directory(scratch.parent)
+  start(80,'partial-progress-scratch');wait_ready(80,True,'partial-progress-scratch-recovered')
+  assert not scratch.exists() and progress.stat().st_size==16
+  result['checks']['partial-progress-scratch-replaced-after-native-proof']=True;save()
  result['passed']=True
 except BaseException:
  result['error']=traceback.format_exc();raise
@@ -194,6 +235,7 @@ finally:
   original,backup=fault
   if not (original.parent/'postmaster.pid').exists() and not original.exists():
    os.rename(backup,original);fsync_directory(original.parent);fsync_directory(root)
+ if extra_directory and not (extra_directory.parent.parent/'postmaster.pid').exists():extra_directory.rmdir()
  for _ in range(100):
   while True:
    try:

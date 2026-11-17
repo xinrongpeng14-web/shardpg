@@ -257,6 +257,10 @@ ShardRecoveryFenceInit(void)
         (void *) ShardRecoveryLeaveSession;
     *find_rendezvous_variable("partdist_recovery_exclusive_held_v1") =
         (void *) ShardRecoveryExclusiveHeld;
+    *find_rendezvous_variable("partdist_recovery_try_exclusive_v1") =
+        (void *) ShardRecoveryTryBeginExclusive;
+    *find_rendezvous_variable("partdist_recovery_end_exclusive_v1") =
+        (void *) ShardRecoveryEndExclusive;
     RegisterXactCallback(recovery_fence_xact, NULL);
     RegisterSubXactCallback(recovery_fence_subxact, NULL);
 }

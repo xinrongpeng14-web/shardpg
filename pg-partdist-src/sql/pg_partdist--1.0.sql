@@ -247,6 +247,10 @@ CREATE OR REPLACE FUNCTION demux_is_ready()
 COMMENT ON FUNCTION demux_is_ready() IS
     'Returns true once the crash-recovery background worker has completed and the synchronous write path is active.';
 
+CREATE OR REPLACE FUNCTION node_recovery_ready()
+    RETURNS boolean LANGUAGE c VOLATILE
+    AS 'MODULE_PATHNAME', 'pg_partdist_node_recovery_ready';
+
 -- Read Demux Worker progress from shared memory.
 CREATE OR REPLACE FUNCTION demux_progress(
     OUT node_name          TEXT,

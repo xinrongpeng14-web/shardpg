@@ -190,6 +190,7 @@ try:
     connection.autocommit = True
     sql('CREATE EXTENSION citus; CREATE EXTENSION pg_partdist; CREATE EXTENSION pg_raft')
     result['checks'].append('fresh complete extension installation')
+    assert sql('SELECT partdist.node_recovery_ready()')==[(False,)]
     for oid in [0,1,5,999999]:
         classification=sql('SELECT partdist.pg_raft_citus_database_state(%s::oid)',(oid,))[0][0]
         assert classification=={'state':-1,'binding':None,'classification_only':True,'creation_authorized':False}

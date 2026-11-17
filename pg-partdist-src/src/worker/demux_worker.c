@@ -42,6 +42,7 @@
 #include "shard_durable_io.h"
 #include "shard_managed_database.h"
 #include "shard_storage_guard.h"
+#include "shard_empty_recovery.h"
 
 #include "access/xlog.h"
 #include "access/xact.h"
@@ -151,12 +152,15 @@ typedef struct DemuxProgressFile
 static bool
 SaveDemuxProgress(XLogRecPtr lsn)
 {
+    char              root[MAXPGPATH];
     char              path[MAXPGPATH];
     char              tmp[MAXPGPATH];
-    int               fd;
+    int               fd, saved;
     DemuxProgressFile pf;
+    struct stat       status;
     ssize_t           nb;
 
+    memset(&pf, 0, sizeof(pf));
     pf.magic   = DEMUX_PROGRESS_MAGIC;
     pf.version = 1;
     pf.lsn     = lsn;
@@ -164,22 +168,58 @@ SaveDemuxProgress(XLogRecPtr lsn)
     snprintf(path, MAXPGPATH, "%s/%s", DataDir, DEMUX_PROGRESS_FILE);
     snprintf(tmp,  MAXPGPATH, "%s.tmp", path);
 
-    fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    /* A native-proven never-used node has no per-shard initializer to create
+     * this directory. Persist the root before publishing any progress file.
+     * EEXIST does not establish its type or make a previous mkdir durable. */
+    snprintf(root, MAXPGPATH, "%s/%s", DataDir, PARTITION_WAL_DIR);
+    if (MakePGDirectory(root) != 0 && errno != EEXIST)
+        return false;
+    if (lstat(root, &status) != 0)
+        return false;
+    if (!S_ISDIR(status.st_mode))
+    {
+        errno = EINVAL;
+        return false;
+    }
+    if (ShardDurableSyncDirectory(root) != 0 || ShardDurableSyncDirectory(DataDir) != 0)
+        return false;
+
+    /* Reuse only the fixed private progress scratch file. Never truncate a
+     * link or another kind of entry left at that name. Progress is a hint,
+     * not authority to reconstruct a replica or admit this node. */
+    fd = open(tmp, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0)
         return false;
+    if (fstat(fd, &status) != 0)
+        goto failed;
+    if (!S_ISREG(status.st_mode) || status.st_nlink != 1 || status.st_size > sizeof(pf))
+    {
+        errno = EINVAL;
+        goto failed;
+    }
+    if (ftruncate(fd, 0) != 0)
+        goto failed;
 
     do {
         nb = write(fd, &pf, sizeof(pf));
     } while (nb < 0 && errno == EINTR);
 
-    if (nb != (ssize_t) sizeof(pf) || ShardDurableSyncFd(fd) != 0)
+    if (nb != (ssize_t) sizeof(pf))
     {
-        close(fd);
-        return false;
+        if (nb >= 0) errno = EIO;
+        goto failed;
     }
+    if (ShardDurableSyncFd(fd) != 0)
+        goto failed;
     if (close(fd) != 0)
         return false;
     return ShardDurableRenameSameDirectory(tmp, path) == 0;
+
+failed:
+    saved = errno;
+    close(fd);
+    errno = saved;
+    return false;
 }
 
 /*
@@ -520,6 +560,48 @@ DemuxCrashRecovery(Oid database_oid)
     return success;
 }
 
+/* Only after native history proved zero historical replicas. A numeric
+ * directory or registration is still an inconsistency, never swept away.
+ * Unknown root entries are preserved and diagnosed instead of ignored. */
+static bool
+DemuxEmptyInventory(void)
+{
+    char root[MAXPGPATH];
+    DIR *directory;
+    struct dirent *entry;
+    struct stat opened, named;
+    Oid any;
+    bool empty = true;
+    if (PartWALSyncListPartitions(&any,1) > 0) return false;
+    snprintf(root,sizeof(root),"%s/%s",DataDir,PARTITION_WAL_DIR);
+    directory = opendir(root);
+    if (!directory) return errno == ENOENT;
+    if (fstat(dirfd(directory),&opened) || lstat(root,&named) ||
+        !S_ISDIR(named.st_mode) || opened.st_dev != named.st_dev || opened.st_ino != named.st_ino)
+        empty = false;
+    while (empty && (entry = readdir(directory)) != NULL)
+    {
+        if (!strcmp(entry->d_name,".") || !strcmp(entry->d_name,"..")) continue;
+        if (!strcmp(entry->d_name,".demux_progress") ||
+            !strcmp(entry->d_name,".demux_progress.tmp"))
+        {
+            struct stat progress;
+            if (fstatat(dirfd(directory),entry->d_name,&progress,AT_SYMLINK_NOFOLLOW) == 0 &&
+                S_ISREG(progress.st_mode) && progress.st_nlink == 1 &&
+                (progress.st_size == sizeof(DemuxProgressFile) ||
+                 (!strcmp(entry->d_name,".demux_progress.tmp") &&
+                  progress.st_size < sizeof(DemuxProgressFile)))) continue;
+        }
+        ereport(WARNING,(errmsg("never-used node has unexpected ParWAL entry %s",entry->d_name),
+                         errhint("Preserve it and resolve its original identity; empty-node recovery cannot adopt existing shard files.")));
+        empty = false;
+    }
+    if (empty && (lstat(root,&named) || !S_ISDIR(named.st_mode) ||
+        opened.st_dev != named.st_dev || opened.st_ino != named.st_ino)) empty = false;
+    if (closedir(directory)) empty = false;
+    return empty;
+}
+
 /* ================================================================== */
 /* Signal handling                                                      */
 /* ================================================================== */
@@ -545,6 +627,9 @@ DemuxWorkerMain(Datum arg)
     volatile bool recovery_ok = false;
     ShardManagedDatabaseProofV1 binding;
     int binding_state;
+    void **empty_slot = find_rendezvous_variable("partdist_native_empty_recovery_v1");
+    const ShardEmptyRecoveryV1 *empty = empty_slot ? *empty_slot : NULL;
+    volatile bool empty_scoped = false;
 
     /* Install signal handlers */
     pqsignal(SIGTERM, DemuxSigterm);
@@ -597,7 +682,16 @@ DemuxWorkerMain(Datum arg)
         if (!DemuxDatabaseRowMatches(&binding))
             ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                             errmsg("pg_partdist demux: managed database identity conflicts with its committed binding")));
-        recovery_ok = DemuxCrashRecovery(binding.database_oid);
+        if (empty && empty->version == 1 && empty->bytes == sizeof(*empty) &&
+            empty->begin && empty->held && empty->finish && empty->end)
+        {
+            int decision = empty->begin(&binding);
+            empty_scoped = decision == 1;
+            if (decision < 0)
+                ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                               errmsg("native node recovery identity or fresh control authority is unavailable")));
+        }
+        recovery_ok = empty_scoped ? DemuxEmptyInventory() : DemuxCrashRecovery(binding.database_oid);
         if (!FlushAllWritersWithSync())
             recovery_ok = false;
         if (recovery_ok)
@@ -621,7 +715,36 @@ DemuxWorkerMain(Datum arg)
     if (recovery_ok && !SaveDemuxProgress(flush_lsn))
     {
         recovery_ok = false;
-        ereport(WARNING, (errmsg("pg_partdist: could not persist demux recovery progress")));
+        ereport(WARNING, (errmsg("pg_partdist: could not persist demux recovery progress: %m")));
+    }
+
+    if (empty_scoped)
+    {
+        PG_TRY();
+        {
+            if (recovery_ok)
+            {
+                StartTransactionCommand();
+                PushActiveSnapshot(GetTransactionSnapshot());
+                recovery_ok = DemuxDatabaseRowMatches(&binding) && DemuxEmptyInventory() &&
+                              empty->finish(&binding,flush_lsn);
+                PopActiveSnapshot();
+                if (recovery_ok) CommitTransactionCommand(); else AbortCurrentTransaction();
+                if (recovery_ok) recovery_ok = empty->held(&binding);
+            }
+            if (recovery_ok && DemuxState)
+            {
+                LWLockAcquire(DemuxState->lock,LW_EXCLUSIVE);
+                DemuxState->node_recovery_ready = true;
+                LWLockRelease(DemuxState->lock);
+            }
+        }
+        PG_CATCH();
+        {
+            EmitErrorReport(); FlushErrorState(); AbortCurrentTransaction(); recovery_ok = false;
+        }
+        PG_END_TRY();
+        empty->end();
     }
 
     /* Advance last_processed_lsn to current WAL position */
@@ -735,6 +858,20 @@ pg_partdist_demux_is_ready(PG_FUNCTION_ARGS)
     {
         LWLockAcquire(DemuxState->lock, LW_SHARED);
         ready = DemuxState->recovery_complete;
+        LWLockRelease(DemuxState->lock);
+    }
+    PG_RETURN_BOOL(ready);
+}
+
+PG_FUNCTION_INFO_V1(pg_partdist_node_recovery_ready);
+Datum
+pg_partdist_node_recovery_ready(PG_FUNCTION_ARGS)
+{
+    bool ready = false;
+    if (DemuxState)
+    {
+        LWLockAcquire(DemuxState->lock,LW_SHARED);
+        ready = DemuxState->node_recovery_ready && DemuxState->recovery_complete;
         LWLockRelease(DemuxState->lock);
     }
     PG_RETURN_BOOL(ready);

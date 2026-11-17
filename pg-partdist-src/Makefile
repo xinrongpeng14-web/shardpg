@@ -51,6 +51,7 @@ DATA += sql/native_prepared_proof.sql
 DATA += sql/dtx_driver_replay.sql
 DATA += sql/dtx_driver_vote.sql
 DATA += sql/dtx_driver_delivery.sql
+DATA += sql/node_recovery.sql
 DATA += sql/dtx_scoped_poll.sql sql/repair_branch_terminal.sql
 DATA += sql/onboarding_prepare.sql
 DATA += sql/node_metadata_sync.sql sql/replica_route.sql sql/onboarding_readiness.sql
