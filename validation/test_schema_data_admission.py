@@ -399,6 +399,15 @@ try:
             if all(value==[(True,True)] for value in recovery.values()):break
             assert time.monotonic()<recovery_deadline,('Used-node recovery is incomplete',recovery)
             time.sleep(a.poll_seconds)
+        result['recovered_follower_replay_roles']={}
+        for n in ports:
+            roles=query(n,'SELECT g.group_id,g.state,s.local_oid,r.armed '
+                        'FROM partdist.pg_raft_group_status() g '
+                        'JOIN partdist.shard_identity s ON s.global_shard_id=g.group_id '
+                        'LEFT JOIN partdist.replay_status() r ON r.shard=s.local_oid '
+                        "WHERE g.group_id>0 ORDER BY g.group_id")
+            result['recovered_follower_replay_roles'][n]=roles;save()
+            assert all(armed is True for gid,role,oid,armed in roles if role=='follower'),roles
         result['driver_protocol_before_business']=query(1,'SELECT partdist.dtx_driver_protocol_status()')[0][0]
         # Real user DML, no control capability, test hook or metadata commit
         # scope. An error/lost reply is retained and NEVER retries the write.

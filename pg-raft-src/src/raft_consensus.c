@@ -35392,10 +35392,14 @@ static int
 native_clean_prepare_replay(const RliRecord *record)
 {
     RaftGroupCtx ctx;
+    void **slot = find_rendezvous_variable("partdist_native_storage_io_v1");
+    const ShardNativeStorageIOV1 *io = slot ? *slot : NULL;
+    PartWALCheckpointFile physical;
     Oid local;
     Oid type = OIDOID;
     Datum arg, value;
     bool owned, isnull, follower, armed = true;
+    int64 replayed = -1, last, commit;
 
     native_clean_stage_group = record->group_id;
     native_clean_stage = "local_replay_progress";
@@ -35404,20 +35408,40 @@ native_clean_prepare_replay(const RliRecord *record)
     follower = ctx.cons->state == RAFT_FOLLOWER && ctx.cons->leader_id > 0 &&
                ctx.cons->leader_id != pg_raft_node_id;
     SpinLockRelease(&ctx.cons->mutex);
+    /* This is progress scheduling, not recovery certification. A leader's
+     * promotion path owns its replay, and a replica already at its physical
+     * frontier needs no extra request. The complete locked proof below still
+     * checks every durable byte, checkpoint, epoch and configuration. Avoid
+     * restarting full physical RPC checks on every already-caught-up group
+     * whenever a later group is merely busy. */
+    if (!follower) return 1;
     local = group_local_partition(&ctx);
-    if (!OidIsValid(local)) return 0;
+    if (!OidIsValid(local) || !io || io->version != 1 || io->bytes != sizeof(*io) ||
+        !io->checkpoint || !io->checkpoint(local, &physical)) return 0;
 
     if (follower)
     {
         arg = ObjectIdGetDatum(local);
         if (!raft_persist_spi_begin(&owned)) return 0;
-        if (SPI_execute_with_args("SELECT coalesce(bool_or(armed),false) "
-                                  "FROM partdist.replay_status() WHERE shard=$1",
+        if (SPI_execute_with_args("SELECT coalesce((SELECT bool_or(armed) "
+                                  "FROM partdist.replay_status() WHERE shard=$1),false),"
+                                  "(partdist.replay_recovery_catalog($1)->'baseline'->>'checkpoint_durable')::bigint",
                                   1, &type, &arg, NULL, false, 1) != SPI_OK_SELECT || SPI_processed != 1)
             elog(ERROR, "pg_raft: native clean recovery cannot inspect replay enable state");
         value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
         armed = !isnull && DatumGetBool(value);
+        value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 2, &isnull);
+        if (!isnull) replayed = DatumGetInt64(value);
         raft_persist_spi_end(owned);
+        /* A caught-up, disarmed former leader still needs its verified
+         * follower-role restoration; equal cursors cannot authorize it. */
+        if (armed && replayed >= 0 && (uint64)replayed == physical.last_part_lsn) return 1;
+        SpinLockAcquire(&ctx.log->mutex);
+        last = ctx.log->last_log_index; commit = ctx.log->commit_index;
+        SpinLockRelease(&ctx.log->mutex);
+        if (last != commit) return 0;
+        if (armed && replayed >= 0 && (uint64)replayed <= physical.last_part_lsn &&
+            data_local_epoch_verified(&ctx, last, commit, replayed)) return 1;
         if (!armed)
         {
             native_clean_stage = "verified_follower_replay_resume";
