@@ -35389,6 +35389,58 @@ native_clean_validate(const ShardManagedDatabaseProofV1 *binding)
 }
 
 static int
+native_clean_prepare_replay(const RliRecord *record)
+{
+    RaftGroupCtx ctx;
+    Oid local;
+    Oid type = OIDOID;
+    Datum arg, value;
+    bool owned, isnull, follower, armed = true;
+
+    native_clean_stage_group = record->group_id;
+    native_clean_stage = "local_replay_progress";
+    if (!raft_group_ctx(record->group_id, &ctx)) return 0;
+    SpinLockAcquire(&ctx.cons->mutex);
+    follower = ctx.cons->state == RAFT_FOLLOWER && ctx.cons->leader_id > 0 &&
+               ctx.cons->leader_id != pg_raft_node_id;
+    SpinLockRelease(&ctx.cons->mutex);
+    local = group_local_partition(&ctx);
+    if (!OidIsValid(local)) return 0;
+
+    if (follower)
+    {
+        arg = ObjectIdGetDatum(local);
+        if (!raft_persist_spi_begin(&owned)) return 0;
+        if (SPI_execute_with_args("SELECT coalesce(bool_or(armed),false) "
+                                  "FROM partdist.replay_status() WHERE shard=$1",
+                                  1, &type, &arg, NULL, false, 1) != SPI_OK_SELECT || SPI_processed != 1)
+            elog(ERROR, "pg_raft: native clean recovery cannot inspect replay enable state");
+        value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
+        armed = !isnull && DatumGetBool(value);
+        raft_persist_spi_end(owned);
+        if (!armed)
+        {
+            native_clean_stage = "verified_follower_replay_resume";
+            (void)DirectFunctionCall1(pg_raft_group_resume_verified_replay,
+                                     Int64GetDatum(record->group_id));
+        }
+    }
+    /* Trigger-mode replay advances only on an explicit request. Waiting for
+     * a foreign suffix to replay without issuing that request stranded used
+     * nodes forever. Use the actual strict native endpoint BEFORE taking the
+     * whole-node exclusion or data transitions, so its independent replay
+     * worker can run. It validates the original baseline, RLI, committed RDL,
+     * mapping, bytes and leader/configuration boundary. Its reply is not the
+     * node's recovery authority: all inputs are checked again below, including
+     * the exclusive inventory and a fresh control majority. No PG WAL cursor
+     * is inferred from foreign ParWAL, and no missing baseline is initialized. */
+    native_clean_stage = "verified_local_replay_catchup";
+    (void)DirectFunctionCall1(pg_raft_group_local_recovery_status,
+                             Int64GetDatum(record->group_id));
+    return 1;
+}
+
+static int
 native_clean_begin(const ShardManagedDatabaseProofV1 *binding)
 {
     void **slot = find_rendezvous_variable("partdist_native_clean_recovery_io_v1");
@@ -35470,6 +35522,9 @@ native_clean_begin(const ShardManagedDatabaseProofV1 *binding)
                 }
                 clean_recovery.sequence = Max(clean_recovery.sequence, r->sequence);
             }
+            if (i != clean_recovery.count) break;
+            for (i = 0; i < clean_recovery.count; i++)
+                if (!native_clean_prepare_replay(&clean_recovery.records[i])) break;
             if (i != clean_recovery.count) break;
             native_clean_stage = "fresh_control_barrier";
             native_clean_stage_group = 0;

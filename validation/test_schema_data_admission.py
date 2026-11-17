@@ -311,10 +311,21 @@ try:
             if not a.followers: break
         if a.business and (rows[0][0] in ('membership_ready','activation_pending') or
                            observed['state'] in ('activation_authorized','active')):
-            activation=query(1,"SELECT * FROM shardpg.activate_table('customer')")
+            try:
+                activation=query(1,"SELECT * FROM shardpg.activate_table('customer')")
+            except psycopg2.Error as error:
+                message=error.diag.message_primary or ''
+                if error.pgcode not in ('57014','55000','55P03','P0001') or not (
+                        error.pgcode=='57014' or any(word in message for word in
+                        ('pending','unknown','changed','quorum','busy','not physically ready'))): raise
+                activation={'outcome':'unknown_or_pending','sqlstate':error.pgcode,
+                            'message':message,'retry_same_operation':operation}
             result.setdefault('activation_steps',[]).append(activation); save()
             observed=query(1,"SELECT partdist.shardpg_onboarding_status('customer'::regclass)")[0][0]
             result['onboarding']=observed; save()
+            if observed['state']=='activation_authorized' and ('activation_authorized',) not in confirmed_progress:
+                confirmed_progress.add(('activation_authorized',))
+                admission_deadline=time.monotonic()+phase_budget
             if observed['state']!='active': continue
         if a.followers and (observed['state'] in ('activation_authorized', 'active') or
                             (not a.business and rows[0][0]=='membership_ready')):
@@ -380,6 +391,14 @@ try:
         assert result.get('learner_storage_completed') if a.through_learner_storage else result.get('followers_completed'), result.get('onboarding')
     if a.business:
         assert result['onboarding']['state']=='active',result['onboarding']
+        recovery_deadline=time.monotonic()+90
+        while True:
+            recovery={n:query(n,'SELECT partdist.node_recovery_ready(),partdist.demux_is_ready()')
+                      for n in ports}
+            result['used_node_recovery_status']=recovery;save()
+            if all(value==[(True,True)] for value in recovery.values()):break
+            assert time.monotonic()<recovery_deadline,('Used-node recovery is incomplete',recovery)
+            time.sleep(a.poll_seconds)
         result['driver_protocol_before_business']=query(1,'SELECT partdist.dtx_driver_protocol_status()')[0][0]
         # Real user DML, no control capability, test hook or metadata commit
         # scope. An error/lost reply is retained and NEVER retries the write.
