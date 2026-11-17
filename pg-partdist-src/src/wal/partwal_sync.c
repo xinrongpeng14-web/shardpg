@@ -1592,30 +1592,34 @@ PartWALAppendCtrlInternal(Oid partition_id, uint8 opcode,
     XLogRecPtr    ctrl_lsn = GetXLogInsertRecPtr();
     TransactionId my_xid   = GetCurrentTransactionIdIfAny();
     uint64        assigned_plsn = 0;
+    PartitionWALWriter *volatile writer = NULL;
 
     PartWALPrepareCaptureContext(partition_id);
     LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
     PG_TRY();
     {
-        PartitionWALWriter *w;
-
-        w = CreatePartitionWALWriter(partition_id, InvalidRelFileNumber);
-        if (w == NULL)
+        writer = CreatePartitionWALWriter(partition_id, InvalidRelFileNumber);
+        if (writer == NULL)
             ereport(ERROR,
                     (errmsg("pg_partdist: 无法为分区 %u 打开 writer 写控制记录",
                             partition_id)));
 
-        AppendPartWALRecord(w, ctrl_lsn,
+        AppendPartWALRecord(writer, ctrl_lsn,
                             PARTWAL_CTRL_RMID, opcode,
                             payload, payload_len,
                             MakeGlobalXid(PartDistLocalNodeId(), my_xid),
                             PARTWAL_FLAG_CTRL);
         /* 编号在 writer 里，销毁前取走（T6.1：基线要拿它当 base_part_lsn） */
-        assigned_plsn = w->last_partition_lsn;
-        DestroyPartitionWALWriter(w);       /* flush + fsync */
+        assigned_plsn = writer->last_partition_lsn;
+        DestroyPartitionWALWriter(writer);       /* flush + fsync */
+        writer = NULL;
     }
     PG_CATCH();
     {
+        /* A maintenance caller can catch this ERROR and keep its outer
+         * transaction alive. Do not leave a live lease into its commit;
+         * independently durable ingress remains for exact recovery. */
+        if (writer) AbandonPartitionWALWriter(writer);
         LWLockRelease(PartWALCtl->lock);
         PG_RE_THROW();
     }

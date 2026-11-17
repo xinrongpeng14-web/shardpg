@@ -1697,6 +1697,17 @@ pg_partdist_partwal_verify_and_sync_record_storage_impl(PG_FUNCTION_ARGS)
  * authored by another admitted node. Persist the foreign fence even for an
  * exact physical retry: a previous attempt may have crashed after the bytes
  * reached disk but before publishing the role evidence. */
+typedef struct PartWALVerifyRecord
+{
+	uint64 plsn;
+	XLogRecPtr orig_lsn;
+	GlobalTransactionId gxid;
+	uint8 rmid, info, flags;
+	uint32 len;
+	char *data;
+} PartWALVerifyRecord;
+static bool partwal_verify_present_batch_locked(Oid,const PartWALVerifyRecord *,int,bool,bool,uint64 *);
+
 static Datum
 pg_partdist_partwal_verify_foreign_and_sync_record_storage_impl(PG_FUNCTION_ARGS)
 {
@@ -1724,6 +1735,32 @@ pg_partdist_partwal_verify_foreign_and_sync_record_storage_impl(PG_FUNCTION_ARGS
     partwal_require_exact_permit("partdist_verified_foreign_record_v1", partition_id,
             (uint64) plsn, orig_lsn, (uint8) rmid, (uint8) info, (uint8) flags,
             (uint64) gxid, VARDATA_ANY(data), (uint32) VARSIZE_ANY_EXHDR(data));
+    /* An old foreign record already covered by the durable page/xid-map
+     * checkpoint is a read/sync operation. Re-verifying it must not announce
+     * a NEW foreign append or invalidate a later local promotion. Hold the
+     * replay fence, validate/sync the complete checkpoint and exact physical
+     * record, and change no cursor or marker. Any absent/unreplayed record
+     * retains the normal writer and foreign-before-ACK path below. */
+    partwal_require_replay_exclusive(partition_id);
+    PG_TRY();
+    {
+        ShardApplyCheckpoint checkpoint;
+        if(ReadApplyCheckpoint(partition_id,&checkpoint,NULL) && checkpoint.durable_part_lsn>=(uint64)plsn)
+        {
+            PartWALVerifyRecord record={(uint64)plsn,orig_lsn,(uint64)gxid,
+                (uint8)rmid,(uint8)info,(uint8)flags,(uint32)VARSIZE_ANY_EXHDR(data),VARDATA_ANY(data)};
+            uint64 through=0;
+            LWLockAcquire(PartWALCtl->lock,LW_EXCLUSIVE);
+            PG_TRY(_foreign_present);
+            {
+                if(partwal_verify_present_batch_locked(partition_id,&record,1,false,true,&through))
+                    result=(uint64)plsn;
+            }
+            PG_FINALLY(_foreign_present); {LWLockRelease(PartWALCtl->lock);} PG_END_TRY(_foreign_present);
+        }
+    }
+    PG_FINALLY(); {PartWALConflictReplayUnlock(partition_id,true);} PG_END_TRY();
+    if(result) PG_RETURN_INT64((int64)result);
     PartWALPrepareCaptureContext(partition_id);
     partwal_require_replay_exclusive(partition_id);
     PG_TRY();
@@ -1767,16 +1804,6 @@ pg_partdist_partwal_foreign_marker_state_storage_impl(PG_FUNCTION_ARGS)
     PG_RETURN_BOOL(ShardForeignMarkRead(partition_id));
 }
 
-typedef struct PartWALVerifyRecord
-{
-	uint64 plsn;
-	XLogRecPtr orig_lsn;
-	GlobalTransactionId gxid;
-	uint8 rmid, info, flags;
-	uint32 len;
-	char *data;
-} PartWALVerifyRecord;
-
 /* Fast path only for a completely present batch. One scan compares EVERY
  * requested header/body (including aliases), then syncs each touched segment
  * and the directory before checkpoint publication. It owns no cached proof.
@@ -1787,7 +1814,7 @@ typedef struct PartWALVerifyRecord
 static bool
 partwal_verify_present_batch_locked(Oid partition_id,
 								   const PartWALVerifyRecord *records, int count,
-								   bool append_tail, uint64 *verified_through)
+								   bool append_tail, bool present_only, uint64 *verified_through)
 {
 	PartWALCheckpointFile chk;
 	PartWALSegName *segments;
@@ -1804,15 +1831,20 @@ partwal_verify_present_batch_locked(Oid partition_id,
 
 	if (!ReadPartWALCheckpointDurable(partition_id, &chk))
 		return false;
-	PartWALDeferSyncPartition(partition_id);
-	if (!ReadPartWALCheckpointDurable(partition_id, &chk))
-		elog(ERROR, "ParWAL checkpoint disappeared during deferred synchronization");
+	if (!present_only)
+	{
+		PartWALDeferSyncPartition(partition_id);
+		if (!ReadPartWALCheckpointDurable(partition_id, &chk))
+			elog(ERROR, "ParWAL checkpoint disappeared during deferred synchronization");
+	}
 	for (j = 0; j < count; j++)
 	{
 		if (j > 0 && (records[j - 1].plsn == PG_UINT64_MAX ||
 					 records[j].plsn != records[j - 1].plsn + 1))
 			return false;
 		if (!append_tail && chk.last_part_lsn < records[j].plsn - 1)
+			return false;
+		if (present_only && chk.last_part_lsn < records[j].plsn)
 			return false;
 		if (records[j].plsn > maximum)
 		{
@@ -1913,6 +1945,20 @@ partwal_verify_present_batch_locked(Oid partition_id,
 	}
 	if (segments != NULL)
 		pfree(segments);
+	if (present_only)
+	{
+		/* Exact RDL permits and the transaction storage fence authorize this
+		 * read/sync only. No capture token is needed to compare existing
+		 * durable bytes. Never append, drain deferred state, rewrite or advance
+		 * the checkpoint in this branch. A missing/partial tail must acquire
+		 * the normal native writer authority outside PartWALCtl and retry. */
+		for (j=0;j<count;j++) complete=complete && found[j];
+		if (!complete) return false;
+		if (partwal_strict_fsync_dir(dir)!=0)
+			ereport(ERROR,(errcode_for_file_access(),errmsg("partwal present verification: directory sync failed: %m")));
+		*verified_through=maximum;
+		return true;
+	}
 	/* A flush can persist several complete, exactly authorized records before
 	 * its checkpoint is published. Advance only the contiguous prefix after
 	 * the old checkpoint, after syncing every matching segment and directory.
@@ -2052,6 +2098,7 @@ pg_partdist_partwal_verify_and_sync_batch_storage_impl(PG_FUNCTION_ARGS)
 	Datum args[2] = {PointerGetDatum(payloads), PointerGetDatum(hexes)};
 	uint64 total = 0;
 	uint64 verified_through = 0;
+	bool present=false;
 	int count, i, j;
 
 	if (!superuser())
@@ -2123,12 +2170,24 @@ pg_partdist_partwal_verify_and_sync_batch_storage_impl(PG_FUNCTION_ARGS)
 	SPI_finish();
 	if (PartWALCtl == NULL || PartWALCtl->lock == NULL)
 		elog(ERROR, "partwal batch durability: partition WAL lock is unavailable");
+	/* Most recovery/readiness invocations compare an already durable prefix.
+	 * Finish that exact read/sync before considering a new append lease; a
+	 * prepared writer otherwise reserves the group transition throughout the
+	 * inventory and prevents the heartbeats that keep its term stable. */
+	LWLockAcquire(PartWALCtl->lock,LW_EXCLUSIVE);
+	PG_TRY();
+	{
+		present=partwal_verify_present_batch_locked(partition_id,records,count,false,true,&verified_through);
+	}
+	PG_FINALLY(); {LWLockRelease(PartWALCtl->lock);} PG_END_TRY();
+	if (!present)
+	{
 	PartWALPrepareCaptureContext(partition_id);
 	LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
 	PG_TRY();
 	{
 		PartWALConflictRecoveryBegin();
-		if (!partwal_verify_present_batch_locked(partition_id, records, count, true,
+		if (!partwal_verify_present_batch_locked(partition_id, records, count, true,false,
 												 &verified_through))
 			for (i = 0; i < count; i++)
 				if (records[i].plsn > verified_through)
@@ -2142,6 +2201,7 @@ pg_partdist_partwal_verify_and_sync_batch_storage_impl(PG_FUNCTION_ARGS)
 		LWLockRelease(PartWALCtl->lock);
 	}
 	PG_END_TRY();
+	}
 	for (i = 0; i < count; i++)
 		pfree(records[i].data);
 	PG_RETURN_INT32(count);

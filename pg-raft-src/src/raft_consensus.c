@@ -731,6 +731,7 @@ static int64 compute_new_commit_index(RaftGroupCtx *ctx, int64 current_term);
 static void replicate_group_upto(RaftGroupCtx *ctx, int64 cur_plsn, Oid partition_id);
 static void restore_groups_if_needed(void);
 static bool restore_persistent_log_if_needed(RaftGroupCtx *ctx);
+static bool data_replay_cleanup_capability(RaftDurableLog *log, RaftMembershipReplay *replay);
 static bool data_ingress_reconcile(RaftGroupCtx *ctx,
                                     const RaftMembershipConfig *genesis,
                                     Oid local_oid, bool publish);
@@ -2337,6 +2338,18 @@ typedef struct VerifiedForeignRecord
 
 static VerifiedForeignRecord verified_foreign_record;
 static RaftGroupCtx *native_verified_writer_ctx;
+/* Resource lifetime only: keep one unused preparation during a bounded,
+ * entirely local physical inventory, then release it before its caller can
+ * perform network/readiness work. Exact per-batch byte permits stay separate. */
+static RaftGroupCtx *native_physical_inventory_ctx;
+typedef struct NativePhysicalRead
+{
+    int fd;
+    struct stat inode;
+    ShardNativeStorageOriginV1 origin;
+} NativePhysicalRead;
+static bool native_physical_read_begin(RaftGroupCtx *, Oid, NativePhysicalRead *);
+static bool native_physical_read_check(const NativePhysicalRead *);
 static VerifiedForeignRecord verified_local_batch[32];
 static int verified_local_batch_count;
 
@@ -2469,7 +2482,18 @@ data_entry_verify_and_sync_origin(RaftGroupCtx *ctx, const char *payload,
     PG_FINALLY();
     {
         if (permit) *permit = NULL;
-        if (record_permit) { *record_permit = NULL; verified_foreign_record.active = false; native_verified_writer_ctx = NULL; }
+        if (record_permit)
+        {
+            /* An already-present record consumes no append lease. Its
+             * prepared writer would otherwise retain a session transition
+             * and RLI pin into later readiness/network calls in this SQL
+             * transaction, despite the verifier releasing its own lock. */
+            if(native_physical_inventory_ctx!=ctx)
+                native_writer_release_preparation((Oid)local_oid);
+            *record_permit = NULL;
+            verified_foreign_record.active = false;
+            native_verified_writer_ctx = NULL;
+        }
     }
     PG_END_TRY();
     pfree(sql.data);
@@ -2583,6 +2607,8 @@ data_verify_local_ingress_batch(RaftGroupCtx *ctx, const RaftLogEntry *entries,
     }
     PG_FINALLY();
     {
+        if(native_physical_inventory_ctx!=ctx)
+            native_writer_release_preparation((Oid)local_oid);
         *permit = NULL;
         *local_permit = NULL;
         verified_local_batch_count = 0;
@@ -2614,10 +2640,10 @@ data_verify_local_batch_and_fence(RaftGroupCtx *ctx, const RaftLogEntry *entries
  * extension retains exact tail repair and rejects any byte/header conflict.
  * No RDL lock is held here, and no recovered cursor is published on ERROR. */
 static bool
-data_entries_verify_and_fence_on_error(RaftGroupCtx *ctx,
+data_entries_verify_with_origins(RaftGroupCtx *ctx,
                                        const RaftLogEntry *entries,
                                        char *const *hexes, int count,
-                                       bool local_ingress)
+                                       bool local_ingress, const bool *origins)
 {
     RaftMembershipConfig genesis;
     bool have_genesis = false;
@@ -2655,6 +2681,10 @@ data_entries_verify_and_fence_on_error(RaftGroupCtx *ctx,
              * leader/epoch checks; this is only retained-byte verification. */
             if (!local_ingress && !metadata)
             {
+                if (origins)
+                    foreign = origins[j];
+                else
+                {
                 if (!have_genesis)
                 {
                     have_genesis = data_group_replay_genesis(ctx, &genesis);
@@ -2673,6 +2703,7 @@ data_entries_verify_and_fence_on_error(RaftGroupCtx *ctx,
                     have_origin = true;
                 }
                 foreign = cached_foreign;
+                }
             }
             if (!foreign || (entry_record_flags(entries[j].payload) &
                             (PARTWAL_FLAG_CTRL | PARTWAL_FLAG_DTX)))
@@ -2683,7 +2714,7 @@ data_entries_verify_and_fence_on_error(RaftGroupCtx *ctx,
                     entries[end].index > 0 &&
                     (metadata ? (entry_record_flags(entries[end].payload) &
                                   (PARTWAL_FLAG_CTRL | PARTWAL_FLAG_DTX)) != 0 :
-                     entries[end].term == entries[j].term &&
+                     (origins ? !origins[end] : entries[end].term == entries[j].term) &&
                      (!foreign || (entry_record_flags(entries[end].payload) &
                                    (PARTWAL_FLAG_CTRL | PARTWAL_FLAG_DTX)))) &&
                     data_entry_size_matches_hex(entries[end].payload, hexes[end]) &&
@@ -2702,6 +2733,16 @@ data_entries_verify_and_fence_on_error(RaftGroupCtx *ctx,
         j++;
     }
     return true;
+}
+
+static bool
+data_entries_verify_and_fence_on_error(RaftGroupCtx *ctx,
+                                       const RaftLogEntry *entries,
+                                       char *const *hexes, int count,
+                                       bool local_ingress)
+{
+    return data_entries_verify_with_origins(ctx, entries, hexes, count,
+                                            local_ingress, NULL);
 }
 
 /*
@@ -3677,7 +3718,7 @@ static bool
 data_learner_baseline_catalog(RaftGroupCtx *ctx, const RaftLearnerBaselineFile *file)
 {
     const RaftLearnerOrigin *o = &file->origin;
-    int nest = NewGUCNestLevel();
+    int nest;
     volatile bool valid = false;
     bool owned, isnull;
     Oid types[10] = {INT8OID,OIDOID,OIDOID,UUIDOID,INT4OID,JSONBOID,INT8OID,JSONBOID,INT8OID,JSONBOID};
@@ -3693,7 +3734,15 @@ data_learner_baseline_catalog(RaftGroupCtx *ctx, const RaftLearnerBaselineFile *
     args[4]=Int32GetDatum(o->source_node);
     args[5]=DirectFunctionCall1(jsonb_in,CStringGetDatum(data_baseline_json(&file->baseline)));
     args[6]=Int64GetDatum(file->import_plsn);
-    LockRelationOid(o->local_oid,AccessShareLock);
+    /* Also used by a Raft tick while its group transition is held. A
+     * baseline emitter owns AccessExclusive and needs that same transition
+     * for its next record: waiting here reverses the established lock order. */
+    if(!ConditionalLockRelationOid(o->local_oid,AccessShareLock))
+    {
+        errno=EAGAIN;
+        return false;
+    }
+    nest=NewGUCNestLevel();
     PG_TRY();
     {
         (void)set_config_option("citus.override_table_visibility","false",PGC_SUSET,PGC_S_SESSION,GUC_ACTION_SAVE,true,ERROR,false);
@@ -7429,17 +7478,59 @@ raft_journal_projection_batch(RaftGroupCtx *ctx, int64 lo, int64 hi,
  * data record against the independent RDL and sync its exact bytes. SQL
  * raft_log rows are only a transactional projection. Snapshot-based data
  * recovery is still fenced, so the whole uncompacted prefix is available. */
+typedef struct RaftPhysicalCopy
+{
+    BufFile *file;
+    RaftMembershipReplay replay;
+    RniNodeIdentity origin;
+    uint64 commit, previous_term;
+    bool origin_found;
+} RaftPhysicalCopy;
+
 static int
 data_verification_copy_entry(void *arg, uint64 index, uint64 term,
                              const void *bytes, size_t len)
 {
-    BufFile *copy = arg;
-    uint64 envelope[2] = {term, (uint64) len};
+    RaftPhysicalCopy *copy = arg;
+    uint64 envelope[3] = {term, (uint64) len, 0};
+    RaftLogEntry entry;
+    uint32 i;
 
-    (void) index;
     CHECK_FOR_INTERRUPTS();
-    BufFileWrite(copy, envelope, sizeof(envelope));
-    BufFileWrite(copy, bytes, len);
+    if (!raft_journal_decode(index,term,bytes,len,&entry,NULL) ||
+        raft_membership_replay_entry_fenced(&copy->replay,index,term,entry.op_type,entry.payload)<0)
+        return -1;
+    if (term != copy->previous_term) copy->origin_found=false;
+    copy->previous_term=term;
+    if (index<=copy->commit && !strcmp(entry.op_type,"OP_NOOP"))
+    {
+        for (i=0;control_node_ledger && i<control_node_ledger->identity_count;i++)
+        {
+            const RniNodeIdentity *candidate=&control_node_ledger->seen_identities[i];
+            char incarnation[37],expected[256];
+            rci_format_uuid(candidate->incarnation,incarnation);
+            snprintf(expected,sizeof(expected),
+                "{\"leader_node\":%u,\"leader_term\":%llu,\"system_identifier\":\"%llu\",\"node_incarnation\":\"%s\"}",
+                candidate->node_id,(unsigned long long)term,
+                (unsigned long long)candidate->system_identifier,incarnation);
+            if(strcmp(expected,entry.payload)) continue;
+            if(raft_membership_is_voter(&copy->replay.machine.effective,candidate->node_id)!=1 ||
+               (copy->origin_found && !control_identity_equal(&copy->origin,candidate)))
+                return -1;
+            copy->origin=*candidate;copy->origin_found=true;break;
+        }
+    }
+    if(!strcmp(entry.op_type,RAFT_OP_PARWAL) &&
+       !(entry_record_flags(entry.payload)&(PARTWAL_FLAG_CTRL|PARTWAL_FLAG_DTX)))
+    {
+        if(!copy->origin_found) return -1;
+        envelope[2]=control_identity_equal(&copy->origin,&control_local_identity)?0:1;
+    }
+    /* This is a statement-private spool of exact RDL bytes and an origin
+     * derived from the SAME complete membership/epoch scan. It is neither
+     * persisted recovery state nor a caller-provided authorization. */
+    BufFileWrite(copy->file, envelope, sizeof(envelope));
+    BufFileWrite(copy->file, bytes, len);
     return 0;
 }
 
@@ -7459,11 +7550,14 @@ data_group_verify_physical_copy(RaftGroupCtx *ctx, BufFile *copy, int64 last_ind
      * below can block journal append/heartbeat behind that lock. */
     RaftLogEntry *entries;
     char *hexes[32];
+    bool origins[32];
 
     entries = palloc(sizeof(RaftLogEntry) * lengthof(hexes));
     for (idx = 1; idx <= (uint64)last_index;)
     {
-        uint64 envelope[2];
+        TimestampTz batch_started = GetCurrentTimestamp();
+        uint64 batch_first = idx;
+        uint64 envelope[3];
         char *bytes;
         size_t len, copied = 0;
         int count = 0, j;
@@ -7489,12 +7583,26 @@ data_group_verify_physical_copy(RaftGroupCtx *ctx, BufFile *copy, int64 last_ind
                 elog(ERROR, "pg_raft: incomplete private descriptor verification payload");
             valid = raft_journal_decode(idx, envelope[0], bytes, len,
                                         &entries[count], &hexes[count]);
+            valid = valid && envelope[2]<=1;
+            origins[count]=envelope[2]!=0;
             pfree(bytes);
             if (valid)
             {
                 copied += len;
-                count++;
                 idx++;
+                if (!strcmp(entries[count].op_type,RAFT_OP_PARWAL))
+                    count++;
+                else
+                {
+                    /* The complete configuration/epoch history was already
+                     * replayed while making this exact private copy. Keep
+                     * the physical batch contiguous in PLSN across NOOP and
+                     * CONFIG positions instead of preparing a writer for
+                     * each historical election. No descriptor is omitted
+                     * from membership or origin validation. */
+                    valid=hexes[count]==NULL || hexes[count][0]=='\0';
+                    if(hexes[count]) {pfree(hexes[count]);hexes[count]=NULL;}
+                }
             }
         }
         for (j = 0; j < count; j++)
@@ -7517,7 +7625,16 @@ data_group_verify_physical_copy(RaftGroupCtx *ctx, BufFile *copy, int64 last_ind
                 valid = false;
         }
         if (valid)
-            valid = data_entries_verify_and_fence_on_error(ctx, entries, hexes, count, false);
+            valid = data_entries_verify_with_origins(ctx, entries, hexes, count, false, origins);
+        if (TimestampDifferenceExceeds(batch_started, GetCurrentTimestamp(), 1000))
+        {
+            long seconds; int microseconds;
+            TimestampDifference(batch_started, GetCurrentTimestamp(), &seconds, &microseconds);
+            elog(LOG, "pg_raft: slow physical verification group %lld descriptors %llu..%llu of %lld, %ld ms, valid=%s",
+                 (long long)ctx->group_id, (unsigned long long)batch_first,
+                 (unsigned long long)(idx-1), (long long)last_index,
+                 seconds*1000 + microseconds/1000, valid ? "true" : "false");
+        }
         for (j = 0; j < count; j++)
             if (hexes[j] != NULL)
                 pfree(hexes[j]);
@@ -7596,6 +7713,11 @@ data_group_verify_rdl_physical(RaftGroupCtx *ctx, int64 last_index,
 {
     RaftJournalGuard guard = {0};
     BufFile *copy;
+    RaftPhysicalCopy proof={0};
+    RaftMembershipConfig genesis={0};
+    RaftMembershipMachine recovered;
+    RaftGroupCtx *previous_inventory=native_physical_inventory_ctx;
+    NativePhysicalRead identity={.fd=-1};
     int64 base;
     int64 local_oid;
     Oid admitted;
@@ -7624,13 +7746,25 @@ data_group_verify_rdl_physical(RaftGroupCtx *ctx, int64 last_index,
     {
         uint64 visited = 0;
 
-        if (last_index > 0)
+        valid=native_physical_read_begin(ctx,(Oid)local_oid,&identity);
+        if (valid && last_index > 0)
         {
-            valid = raft_journal_open(ctx, &guard);
+            uint64 commit=0;
+            valid = data_group_replay_genesis(ctx,&genesis) &&
+                refresh_control_genesis() && control_node_ledger && raft_journal_open(ctx, &guard);
+            proof.file=copy;
+            if(valid)
+            {
+                valid=rdl_commit_index(guard.journal,&commit)==0;
+                proof.commit=Min(commit,(uint64)last_index);
+                valid=valid && raft_membership_replay_begin(&proof.replay,&genesis,
+                    (uint64)last_index,proof.commit)==0 && data_replay_cleanup_capability(guard.journal,&proof.replay);
+            }
             if (valid)
                 valid = rdl_visit_entries(guard.journal, 1, (size_t) last_index,
-                    data_verification_copy_entry, copy, &visited) == 0 &&
-                    visited == (uint64) last_index;
+                    data_verification_copy_entry, &proof, &visited) == 0 &&
+                    visited == (uint64) last_index &&
+                    raft_membership_replay_finish(&proof.replay,&recovered)==0;
             raft_journal_close(&guard);
         }
         if (!valid)
@@ -7639,14 +7773,24 @@ data_group_verify_rdl_physical(RaftGroupCtx *ctx, int64 last_index,
         {
             if (BufFileSeek(copy, 0, 0, SEEK_SET) != 0)
                 elog(ERROR, "pg_raft: cannot rewind private descriptor verification copy");
+            native_physical_inventory_ctx=ctx;
             valid = data_group_verify_physical_copy(ctx, copy, last_index,
                                                     max_plsn, physical_max_out);
+            if(valid && !native_physical_read_check(&identity))
+            {
+                int code=errno==EAGAIN?ERRCODE_LOCK_NOT_AVAILABLE:ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE;
+                ereport(ERROR,(errcode(code),
+                    errmsg("pg_raft: physical inventory identity changed or is unavailable; retry the original request")));
+            }
         }
     }
     PG_FINALLY();
     {
         raft_journal_close(&guard);
         BufFileClose(copy);
+        native_writer_release_preparation((Oid)local_oid);
+        native_physical_inventory_ctx=previous_inventory;
+        if(identity.fd>=0) close(identity.fd);
     }
     PG_END_TRY();
     return valid;
@@ -9177,7 +9321,11 @@ data_initial_replay_catalog(RaftGroupCtx *ctx, Oid local, int64 minimum,
     if(found==0)return !require_replay;
     if(found!=1 || !committed || !plan.end_index)return false;
     args[0]=ObjectIdGetDatum(local);
-    LockRelationOid(local,AccessShareLock);
+    if(!ConditionalLockRelationOid(local,AccessShareLock))
+    {
+        errno=EAGAIN;
+        return false;
+    }
     if(!raft_persist_spi_begin(&owned))return false;
     if(SPI_execute_with_args("WITH c AS MATERIALIZED (SELECT partdist.replay_recovery_catalog($1) j) "
                              "SELECT (j->'baseline'->>'checkpoint_durable')::bigint,j FROM c",
@@ -9316,6 +9464,7 @@ data_local_epoch_verified(RaftGroupCtx *ctx, int64 last, int64 commit,
  * singleton never retroactively authorizes earlier foreign data. No marker,
  * applied cursor or membership is changed by this verifier. */
 PG_FUNCTION_INFO_V1(pg_raft_group_local_primary_ready);
+static const char *data_primary_readiness_stage="not_checked";
 Datum
 pg_raft_group_local_primary_ready(PG_FUNCTION_ARGS)
 {
@@ -9336,6 +9485,7 @@ pg_raft_group_local_primary_ready(PG_FUNCTION_ARGS)
     Oid types[1] = {OIDOID};
     Datum args[1] = {ObjectIdGetDatum(relid)}, value;
 
+    data_primary_readiness_stage="identity_and_log_recovery";
     if (!superuser() || gid <= 0 || !OidIsValid(relid) || bound < 0 ||
         !refresh_control_genesis())
         PG_RETURN_BOOL(false);
@@ -9345,10 +9495,14 @@ pg_raft_group_local_primary_ready(PG_FUNCTION_ARGS)
     restore_hard_state_if_needed(&ctx);
     if (!restore_persistent_log_if_needed(&ctx) || !raft_admission_healthy(&ctx))
         PG_RETURN_BOOL(false);
-    LockRelationOid(relid, AccessShareLock);
+    data_primary_readiness_stage="tuple_schema";
+    if(!ConditionalLockRelationOid(relid, AccessShareLock))
+        PG_RETURN_BOOL(false);
     if (!raft_persist_spi_begin(&owned))
         PG_RETURN_BOOL(false);
-    if (SPI_execute_with_args("SELECT partdist.replay_schema_ready($1)",
+    if (SPI_execute_with_args("SELECT partdist.replay_schema_ready($1) "
+                              "AND NOT partdist.shard_local_copy_broken($1) "
+                              "AND NOT partdist.shard_baseline_pending($1)",
                               1,types,args,NULL,false,1)!=SPI_OK_SELECT || SPI_processed!=1)
         elog(ERROR,"pg_raft: replica tuple-schema verifier is unavailable");
     value=SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull);
@@ -9376,13 +9530,17 @@ pg_raft_group_local_primary_ready(PG_FUNCTION_ARGS)
              * run while complete physical history is read and synced. */
             raft_transition_release(&transition);
             transition_held = false;
+            data_primary_readiness_stage="stable_local_leader_and_committed_prefix";
             if (!leader || last != commit || group_local_partition(&ctx) != relid ||
-                !data_group_replay_genesis(&ctx, &genesis) ||
-                !((data_admission_baseline(&ctx, &initial) &&
+                !data_group_replay_genesis(&ctx, &genesis))
+                break;
+            data_primary_readiness_stage="baseline_and_replay_catalog";
+            if (!((data_admission_baseline(&ctx, &initial) &&
                    data_initial_replay_catalog(&ctx,initial.local_oid,0,false)) ||
                   (data_learner_admission_baseline(&ctx, &learner) &&
                    data_learner_baseline_catalog(&ctx,&learner))))
                 break;
+            data_primary_readiness_stage="durable_replay_checkpoint";
             if (!raft_persist_spi_begin(&owned))
                 break;
             /* The checkpoint reader checks CRC/length and syncs file + directory.
@@ -9397,12 +9555,14 @@ pg_raft_group_local_primary_ready(PG_FUNCTION_ARGS)
                     checkpoint = DatumGetInt64(value);
             }
             raft_persist_spi_end(owned);
+            data_primary_readiness_stage="exact_physical_prefix";
             if (checkpoint < 0 ||
                 !data_group_verify_rdl_physical(&ctx, last, &plsn, &physical) ||
                 physical != plsn || plsn != bound || checkpoint > bound ||
                 !raft_journal_open(&ctx, &journal))
                 break;
             scan.checkpoint = checkpoint;
+            data_primary_readiness_stage="locally_authored_suffix_after_replay";
             ready = rdl_last_index(journal.journal, &file_last) == 0 && file_last == (uint64)last &&
                     rdl_commit_index(journal.journal, &file_commit) == 0 && file_commit == (uint64)commit &&
                     raft_membership_replay_begin(&scan.replay, &genesis, file_last, file_commit) == 0 &&
@@ -9420,6 +9580,7 @@ pg_raft_group_local_primary_ready(PG_FUNCTION_ARGS)
             raft_journal_close(&journal);
             if (ready)
             {
+                data_primary_readiness_stage="final_term_and_prefix_recheck";
                 raft_transition_acquire(&transition);
                 transition_held = true;
                 SpinLockAcquire(&ctx.cons->mutex);
@@ -9439,6 +9600,7 @@ pg_raft_group_local_primary_ready(PG_FUNCTION_ARGS)
             raft_transition_release(&transition);
     }
     PG_END_TRY();
+    if(ready) data_primary_readiness_stage="ready";
     PG_RETURN_BOOL(ready);
 }
 
@@ -16307,7 +16469,7 @@ ctrl_commit_tail_noop(RaftGroupCtx *ctx)
     (void) aconn_send(&ctrl_noop_aconn, query, RAFT_CONTROL_GROUP, term);
 }
 
-/* A live baseline owner may have durable local captures not yet promoted
+/* A baseline or interrupted capture may have durable local bytes not yet promoted
  * into the descriptor log. That is not authority for a vote or new commit,
  * but it must not silence the existing leader for an entire bulk transfer.
  * Read the exact independently durable committed descriptor, and queue only
@@ -16400,8 +16562,10 @@ group_tick(RaftGroupCtx *ctx)
     }
     if (!data_group_inventory_quiesced(ctx))
     {
-        if (data_replication_owned_elsewhere(ctx))
-            leader_keepalive_committed(ctx);
+        /* Retrying an unknown result can outlive the original SQL owner.
+         * The same independently proved committed floor remains eligible
+         * for an empty heartbeat; no unresolved suffix gains an ACK/vote. */
+        leader_keepalive_committed(ctx);
         data_election_wait(ctx, "complete durable ingress recovery");
         return;
     }
@@ -23028,18 +23192,49 @@ control_term_barrier(RaftGroupCtx *ctx, int64 term)
     LOCKTAG transition = raft_transition_lock(ctx);
     volatile int64 result = 0;
     int64 committed, pending;
+    int64 epoch=0;
+    char expected[256];
 
     raft_transition_acquire(&transition);
     PG_TRY();
     {
         if (control_term_progress_locked(ctx, term, &committed, &pending))
         {
+            if(ctx->group_id>RAFT_CONTROL_GROUP)
+            {
+                RaftJournalGuard journal={0};
+                uint64 last=0,index,entry_term;
+                bool valid=data_local_epoch_payload(term,expected,sizeof(expected)) &&
+                    raft_journal_open(ctx,&journal);
+                PG_TRY(_epoch_lookup);
+                {
+                    valid=valid && rdl_last_index(journal.journal,&last)==0;
+                    for(index=last;valid && index>0;index--)
+                    {
+                        const void *bytes;size_t length;RaftLogEntry entry;
+                        CHECK_FOR_INTERRUPTS();
+                        valid=rdl_get(journal.journal,index,&entry_term,&bytes,&length)==0 &&
+                            raft_journal_decode(index,entry_term,bytes,length,&entry,NULL);
+                        if(!valid || entry_term<(uint64)term) break;
+                        if(entry_term!=(uint64)term) {valid=false;break;}
+                        if(!strcmp(entry.op_type,"OP_NOOP") && !strcmp(entry.payload,expected))
+                        {epoch=(int64)index;break;}
+                    }
+                }
+                PG_FINALLY(_epoch_lookup);{raft_journal_close(&journal);}PG_END_TRY(_epoch_lookup);
+                if(valid)
+                    result=epoch>0?epoch:raft_journal_append_as_leader(ctx,0,term,"OP_NOOP",expected,NULL,NULL);
+                epoch=result;
+            }
+            else
+            {
             if (committed > 0)
                 result = committed;
             else if (pending > 0)
                 result = pending;
             else
                 result = raft_journal_append_as_leader(ctx, 0, term, "OP_NOOP", "{}", NULL, NULL);
+            }
         }
     }
     PG_FINALLY();
@@ -23054,7 +23249,16 @@ control_term_barrier(RaftGroupCtx *ctx, int64 term)
     PG_TRY();
     {
         if (control_term_progress_locked(ctx, term, &committed, &pending))
-            result = committed;
+        {
+            if(ctx->group_id>RAFT_CONTROL_GROUP)
+            {
+                RaftLogEntry entry;
+                if(epoch>0 && committed>=epoch && raft_journal_read(ctx,epoch,&entry,NULL) &&
+                   entry.term==term && !strcmp(entry.op_type,"OP_NOOP") && !strcmp(entry.payload,expected))
+                    result=committed;
+            }
+            else result = committed;
+        }
     }
     PG_FINALLY();
     {
@@ -23882,11 +24086,14 @@ pg_raft_group_prepare_original_baseline(PG_FUNCTION_ARGS)
        genesis.old_count!=1 || genesis.old_voters[0]!=target)
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("pg_raft: target is not the independently allocated original replica")));
     SpinLockAcquire(&ctx.cons->mutex);proof_term=ctx.cons->current_term;SpinLockRelease(&ctx.cons->mutex);
+    if(group_read_barrier(&ctx,proof_term)<=0)
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+            errmsg("pg_raft: original baseline source cannot establish its committed local epoch and fresh quorum barrier")));
     SpinLockAcquire(&ctx.log->mutex);proof_commit=ctx.log->commit_index;SpinLockRelease(&ctx.log->mutex);
     local=group_local_partition(&ctx);
     bound=DatumGetInt64(DirectFunctionCall1(pg_raft_group_committed_plsn,Int64GetDatum(gid)));
     if(local<=0 || !DatumGetBool(DirectFunctionCall3(pg_raft_group_local_primary_ready,Int64GetDatum(gid),ObjectIdGetDatum(local),Int64GetDatum(bound))))
-        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("pg_raft: baseline source has not proved its physical recovery")));
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("pg_raft: baseline source has not proved its physical recovery (stage=%s)",data_primary_readiness_stage)));
     transition=raft_transition_lock(&ctx);replicate_claim(&ctx);
     PG_TRY();
     {
@@ -35152,11 +35359,23 @@ native_clean_begin(const ShardManagedDatabaseProofV1 *binding)
             {
                 const RliRecord *r = &clean_recovery.records[i];
                 struct stat st;
+                RaftGroupCtx observed;
                 if (!r->group_id || r->group_id > PG_INT64_MAX || r->state != RLI_STATE_ACTIVE) break;
+                /* Negative scheduling checks only. An unfinished local
+                 * inventory or original-replica rebuild cannot pass the
+                 * final proof below. Do not repeatedly ask every control
+                 * voter for a fresh barrier while that prerequisite is
+                 * already known false. Ordinary log/replay recovery remains
+                 * independent; no readiness is granted by this shortcut. */
+                if(!raft_group_ctx(r->group_id,&observed) || !raft_log_is_restored(&observed) ||
+                   !data_group_inventory_quiesced(&observed)) break;
                 if (!r->authorization_group_id)
                 {
+                    RaftInitialBaselineFile baseline;
                     snprintf(path, sizeof(path), "%s/pg_shard_mvcc_admission/" UINT64_FORMAT, DataDir, r->group_id);
                     if (lstat(path, &st)) break;
+                    if(!data_admission_baseline(&observed,&baseline) ||
+                       !data_initial_replay_catalog(&observed,baseline.local_oid,0,false)) break;
                 }
                 clean_recovery.sequence = Max(clean_recovery.sequence, r->sequence);
             }
@@ -35236,19 +35455,68 @@ native_initial_mvcc_proof(int64 gid, const pg_uuid_t *allocation, Oid database,
         !strcmp(system_identifier, p->system_identifier);
 }
 
+typedef struct NativeInitialHistory
+{
+    ShardFileSet fileset;
+    uint64 author_term;
+} NativeInitialHistory;
+
 static int
 native_initial_mvcc_history(void *arg, uint64 index, uint64 term,
                              const void *bytes, size_t length)
 {
+    NativeInitialHistory *history=arg;
     RaftLogEntry entry;
+    DataPhysicalDescriptor descriptor;
     char expected[256];
+    char *hex=NULL,*payload=NULL;
+    size_t size;
+    bool valid=false;
     CHECK_FOR_INTERRUPTS();
-    /* A current empty heap is insufficient: reject all data, baseline,
-     * cleanup and membership records, including uncommitted history. */
-    return raft_journal_decode(index, term, bytes, length, &entry, NULL) &&
-        !strcmp(entry.op_type, "OP_NOOP") &&
-        data_local_epoch_payload((int64)term, expected, sizeof(expected)) &&
-        !strcmp(expected, entry.payload) ? 0 : -1;
+    /* A current empty heap is insufficient. Inspect ALL retained history,
+     * including an uncommitted suffix. Only our canonical author barriers
+     * and metadata for this unchanged original fileset may precede MVCC.
+     * DATA, MARKER, DTX, baseline, allocator and config work are forbidden. */
+    if(!history || !raft_journal_decode(index,term,bytes,length,&entry,&hex)) return -1;
+    if(!strcmp(entry.op_type,"OP_NOOP"))
+    {
+        valid=data_local_epoch_payload((int64)term,expected,sizeof(expected)) && !strcmp(expected,entry.payload);
+        if(valid) history->author_term=term;
+    }
+    else if(!strcmp(entry.op_type,RAFT_OP_PARWAL) && history->author_term==term &&
+            data_descriptor_parse(entry.payload,&descriptor) &&
+            descriptor.flags==PARTWAL_FLAG_CTRL && descriptor.rmid==PARTWAL_CTRL_RMID)
+    {
+        size=strlen(hex)/2;
+        payload=palloc(Max(size,(size_t)1));
+        if(hex_decode(hex,size*2,payload)!=(int)size) elog(ERROR,"pg_raft: initial metadata payload is truncated");
+        if(descriptor.info==PARTWAL_CTRL_FILESET_UPDATE && size>=sizeof(PartWALCtrlFilesetUpdate))
+        {
+            const PartWALCtrlFilesetUpdate *u=(const void *)payload;
+            valid=u->flags==PARTWAL_FSUPD_PRIMARY_HANDOVER && !u->reserved &&
+                u->nrels==(uint32)history->fileset.nrels && size==PartWALCtrlFilesetUpdateSize(u->nrels) &&
+                !memcmp(PartWALCtrlFilesetRels(u),history->fileset.rels,u->nrels*sizeof(ShardFileSetRel));
+        }
+        else if(descriptor.info==PARTWAL_CTRL_FREEZE_UPDATE && size>=sizeof(PartWALCtrlFreezeUpdate))
+        {
+            const PartWALCtrlFreezeUpdate *u=(const void *)payload;
+            uint32 i,j;
+            valid=!u->flags && u->nrels>0 && u->nrels<=SHARD_FILESET_MAX_RELS &&
+                size==PartWALCtrlFreezeUpdateSize(u->nrels);
+            for(i=0;valid && i<u->nrels;i++)
+            {
+                const PartWALFreezeEntry *r=&PartWALCtrlFreezeRels(u)[i];
+                for(j=0;j<(uint32)history->fileset.nrels;j++)
+                    if(r->role==history->fileset.rels[j].role && r->ord==history->fileset.rels[j].ord) break;
+                valid=!r->reserved && j<(uint32)history->fileset.nrels;
+                for(j=0;valid && j<i;j++)
+                    valid=r->role!=PartWALCtrlFreezeRels(u)[j].role || r->ord!=PartWALCtrlFreezeRels(u)[j].ord;
+            }
+        }
+    }
+    if(payload) pfree(payload);
+    if(hex) pfree(hex);
+    return valid?0:-1;
 }
 
 /* First election precedes explicit MVCC installation. Only the original
@@ -35265,6 +35533,9 @@ native_unregistered_initial_mvcc(Oid relation)
     RaftInitialBaselineFile baseline;
     RaftMembershipMachine membership;
     RaftJournalGuard journal = {0};
+    NativeInitialHistory history={0};
+    void **io_slot=find_rendezvous_variable("partdist_native_storage_io_v1");
+    const ShardNativeStorageIOV1 *io=io_slot?*io_slot:NULL;
     LOCKTAG transition;
     int64 gid = 0, last, committed, plsn = -1, physical = -1;
     uint64 base, base_term, file_last, file_commit, visited = 0;
@@ -35272,7 +35543,7 @@ native_unregistered_initial_mvcc(Oid relation)
     bool owned, isnull;
     volatile bool valid = false, held = false;
 
-    if (!OidIsValid(relation) || !IsTransactionState() ||
+    if (!OidIsValid(relation) || !IsTransactionState() || !io || !io->build ||
         managed_database_proof(&binding, NULL, database) != 1 ||
         binding.database_oid != MyDatabaseId || !raft_persist_spi_begin(&owned))
         return false;
@@ -35306,13 +35577,14 @@ native_unregistered_initial_mvcc(Oid relation)
             valid = valid && !membership.has_pending && membership.committed.phase == RAFT_MEMBERSHIP_STABLE &&
                 membership.committed.old_count == 1 && membership.committed.old_voters[0] == (uint32)pg_raft_node_id &&
                 !membership.committed.new_count && !membership.committed.learner_count &&
-                data_group_verify_rdl_physical(&ctx, last, &plsn, &physical) && !plsn && !physical;
+                data_group_verify_rdl_physical(&ctx, last, &plsn, &physical) && plsn>=0 && plsn==physical &&
+                io->build(relation,&history.fileset)>0;
             if (valid && raft_journal_open(&ctx, &journal))
                 valid = rdl_base_index(journal.journal, &base, &base_term) == 0 && !base && !base_term &&
                     rdl_last_index(journal.journal, &file_last) == 0 && file_last == (uint64)last &&
                     rdl_commit_index(journal.journal, &file_commit) == 0 && file_commit == (uint64)committed &&
                     rdl_ingress_count(journal.journal, &ingress) == 0 && !ingress &&
-                    rdl_visit_entries(journal.journal, 1, SIZE_MAX, native_initial_mvcc_history, NULL, &visited) == 0 && visited == file_last;
+                    rdl_visit_entries(journal.journal, 1, SIZE_MAX, native_initial_mvcc_history, &history, &visited) == 0 && visited == file_last;
             else valid = false;
         }
     }
@@ -35335,6 +35607,9 @@ pg_raft_mvcc_install_initial_receipt(PG_FUNCTION_ARGS)
     RaftMembershipMachine membership;
     RaftInitialBaselineFile baseline;
     RaftJournalGuard journal = {0};
+    NativeInitialHistory history={0};
+    void **io_slot=find_rendezvous_variable("partdist_native_storage_io_v1");
+    const ShardNativeStorageIOV1 *io=io_slot?*io_slot:NULL;
     ShardManagedDatabaseProofV1 binding;
     char database_name[NAMEDATALEN];
     LOCKTAG control_transition, data_transition;
@@ -35358,8 +35633,9 @@ pg_raft_mvcc_install_initial_receipt(PG_FUNCTION_ARGS)
     hook = (ShardpgVerifiedInitialMvccProofHook *)dlsym(RTLD_DEFAULT, "partdist_verified_initial_mvcc_onboarding_v1");
     receipt = (PGFunction)dlsym(RTLD_DEFAULT, "partdist_shard_mvcc_onboarding_register");
     recovered = (ShardpgVerifiedInitialMvccProofHook)dlsym(RTLD_DEFAULT, "ShardMvccInitialReceiptRecovered");
-    storage = find_rendezvous_variable("partdist_initial_schema_storage_v1");
-    if (!hook || !receipt || !recovered || *hook || native_initial_mvcc.active || !storage || !*storage)
+    storage = find_rendezvous_variable("partdist_original_schema_storage_v1");
+    if (!hook || !receipt || !recovered || *hook || native_initial_mvcc.active || !storage || !*storage ||
+        !io || !io->build)
         ereport(ERROR, (errmsg("pg_raft: matching initial MVCC and schema storage providers are unavailable")));
     parse_peers();
     restore_groups_if_needed();
@@ -35455,15 +35731,25 @@ pg_raft_mvcc_install_initial_receipt(PG_FUNCTION_ARGS)
             SpinLockRelease(&data.log->mutex);
             if (!valid || membership.has_pending || membership.committed.phase != RAFT_MEMBERSHIP_STABLE ||
                 membership.committed.old_count != 1 || membership.committed.old_voters[0] != (uint32)pg_raft_node_id ||
-                membership.committed.new_count || membership.committed.learner_count || last != committed ||
-                !data_group_verify_rdl_physical(&data, last, &plsn, &physical) || plsn != 0 || physical != 0 ||
-                !raft_journal_open(&data, &journal))
-                elog(ERROR, "pg_raft: initial MVCC requires the original empty singleton history");
+                membership.committed.new_count || membership.committed.learner_count || last != committed)
+                ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                    errmsg("pg_raft: initial MVCC requires a committed original singleton configuration"),
+                    errdetail("Group %lld: leader_valid=%s, last=%lld, committed=%lld.",
+                        (long long)gid,valid?"true":"false",(long long)last,(long long)committed)));
+            if (!data_group_verify_rdl_physical(&data, last, &plsn, &physical) || plsn<0 || plsn!=physical ||
+                io->build(relation,&history.fileset)<1)
+                ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                    errmsg("pg_raft: initial MVCC requires verified empty physical history"),
+                    errdetail("Group %lld: retained physical prefix=%lld, physical maximum=%lld.",
+                        (long long)gid,(long long)plsn,(long long)physical)));
+            if (!raft_journal_open(&data, &journal))
+                ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                    errmsg("pg_raft: initial MVCC journal is unavailable")));
             valid = rdl_base_index(journal.journal, &base, &base_term) == 0 && base == 0 && base_term == 0 &&
                 rdl_last_index(journal.journal, &file_last) == 0 && file_last == (uint64)last &&
                 rdl_commit_index(journal.journal, &file_commit) == 0 && file_commit == (uint64)committed &&
                 rdl_ingress_count(journal.journal, &ingress) == 0 && ingress == 0 &&
-                rdl_visit_entries(journal.journal, 1, SIZE_MAX, native_initial_mvcc_history, NULL, &visited) == 0 && visited == file_last;
+                rdl_visit_entries(journal.journal, 1, SIZE_MAX, native_initial_mvcc_history, &history, &visited) == 0 && visited == file_last;
             raft_journal_close(&journal);
             if (!valid) elog(ERROR, "pg_raft: initial MVCC history is incomplete or contains prior data/membership work");
             memset(&native_initial_mvcc, 0, sizeof(native_initial_mvcc));
@@ -35477,9 +35763,10 @@ pg_raft_mvcc_install_initial_receipt(PG_FUNCTION_ARGS)
             native_initial_mvcc.storage.allocation = *allocation;
             native_initial_mvcc.storage.relation = relation;
             native_initial_mvcc.storage.relfilenumber = baseline.relfilenode;
-            /* Rechecks the original committed native CREATE, its exact fileset,
-             * durable storage receipt, zero checkpoint and immutable tuple layout.
-             * Missing historical components cannot be created in this scope. */
+            /* Rechecks the original committed native CREATE, exact fileset,
+             * existing storage receipt and immutable tuple layout. The full
+             * history proof above permits only unchanged-layout metadata;
+             * no checkpoint or missing component is initialized here. */
             if (!((ShardInitialStorageProviderV1)*storage)(&native_initial_mvcc.storage))
                 elog(ERROR, "pg_raft: original schema storage proof is unavailable");
             rci_format_uuid(binding.cluster.data, native_initial_mvcc.cluster);
@@ -35641,6 +35928,75 @@ native_storage_origin(Oid relation, ShardNativeStorageOriginV1 *origin, RaftGrou
         return true;
     }
     return false;
+}
+
+/* Physical read/sync needs the complete native identity and immutable layout,
+ * but no append lease. Keep the exact RLI inode pinned while reading; do not
+ * reserve the group transition across a large already-present inventory. */
+static bool
+native_physical_read_check(const NativePhysicalRead *proof)
+{
+    ShardNativeStorageOriginV1 current;
+    RaftGroupCtx ctx;
+    char path[MAXPGPATH];
+    struct stat named;
+
+    if(proof->fd<0 || !enableFsync || ConfigReloadPending) return false;
+    snprintf(path,sizeof(path),"%s/pg_raft_local_incarnation.lock",DataDir);
+    return lstat(path,&named)==0 && S_ISREG(named.st_mode) &&
+        named.st_dev==proof->inode.st_dev && named.st_ino==proof->inode.st_ino &&
+        native_storage_origin(proof->origin.relation,&current,&ctx) &&
+        !memcmp(&current,&proof->origin,sizeof(current));
+}
+
+static bool
+native_physical_read_begin(RaftGroupCtx *ctx,Oid relation,NativePhysicalRead *proof)
+{
+    void **slot=find_rendezvous_variable("partdist_native_storage_io_v1");
+    const ShardNativeStorageIOV1 *io=slot?*slot:NULL;
+    ShardFileSet fileset;
+    PartWALCheckpointFile checkpoint;
+    RaftGroupCtx observed;
+    struct flock pin={0};
+    char path[MAXPGPATH];
+
+    if(!io || io->version!=1 || io->bytes!=sizeof(*io) || !io->build || !io->registration || !io->checkpoint)
+        ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),errmsg("pg_raft: native physical inventory storage ABI is unavailable")));
+    errno=0;
+    if(!native_storage_origin(relation,&proof->origin,&observed))
+    {
+        int code=errno==EAGAIN?ERRCODE_LOCK_NOT_AVAILABLE:ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE;
+        ereport(ERROR,(errcode(code),
+            errmsg("pg_raft: physical inventory origin is unavailable at %s for partition %u",native_origin_stage,relation)));
+    }
+    if(
+       proof->origin.group!=(uint64)ctx->group_id ||
+       (observed.g && (observed.g!=ctx->g || observed.slot_generation!=ctx->slot_generation)) ||
+       io->build(relation,&fileset)<1 || fileset.nrels<1 ||
+       fileset.rels[0].loc.relNumber!=proof->origin.relfilenumber)
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+            errmsg("pg_raft: physical inventory group, slot or immutable fileset differs for partition %u",relation)));
+    io->registration(&fileset);
+    if(!io->checkpoint(relation,&checkpoint) || checkpoint.relfilenode!=proof->origin.relfilenumber)
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+            errmsg("pg_raft: physical inventory checkpoint does not match its certified heap for partition %u",relation)));
+    snprintf(path,sizeof(path),"%s/pg_raft_local_incarnation.lock",DataDir);
+    proof->fd=open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+    pin.l_type=F_RDLCK;pin.l_whence=SEEK_SET;
+    if(proof->fd<0 || fstat(proof->fd,&proof->inode) || !S_ISREG(proof->inode.st_mode) ||
+       fcntl(proof->fd,F_OFD_SETLK,&pin))
+    {
+        int code=errno==EAGAIN?ERRCODE_LOCK_NOT_AVAILABLE:errcode_for_file_access();
+        ereport(ERROR,(errcode(code),
+            errmsg("pg_raft: physical inventory cannot pin its replica identity: %m")));
+    }
+    if(!native_physical_read_check(proof))
+    {
+        int code=errno==EAGAIN?ERRCODE_LOCK_NOT_AVAILABLE:ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE;
+        ereport(ERROR,(errcode(code),
+            errmsg("pg_raft: physical inventory replica origin changed before its identity pin")));
+    }
+    return true;
 }
 
 static bool

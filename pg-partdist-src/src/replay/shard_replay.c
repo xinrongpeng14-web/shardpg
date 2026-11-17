@@ -2511,6 +2511,7 @@ ApplyCtrlRecord(ShardReplayCtx *ctx, const PartWALRecord *hdr,
     {
         bool full_baseline = ReplayFullBaselineForMe(upd);   /* P7-N69：定向基线只截目标 */
         bool handover     = ((upd->flags & PARTWAL_FSUPD_PRIMARY_HANDOVER) != 0);
+        bool other_target = (upd->flags & PARTWAL_FSUPD_FULL_BASELINE) != 0 && !full_baseline;
 
         /*
          * ★ T7.3（R-P6-16）：主权交接**一个字节都不截**。
@@ -2543,7 +2544,11 @@ ApplyCtrlRecord(ShardReplayCtx *ctx, const PartWALRecord *hdr,
                                          (uint64) hdr->partition_lsn);
         }
 
-        for (i = 0; !handover && i < upd->nrels; i++)
+        /* A targeted baseline can announce a different leader's physical
+         * file numbers. Existing non-target voters translate that namespace
+         * and replay the subsequent stream, but retain their current pages.
+         * !found alone must not turn that address change into TRUNCATE. */
+        for (i = 0; !handover && !other_target && i < upd->nrels; i++)
         {
             bool found;
 

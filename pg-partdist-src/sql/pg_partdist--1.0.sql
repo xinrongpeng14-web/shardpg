@@ -5834,6 +5834,9 @@ ALTER TABLE partdist.shardpg_onboarding_shard
     CHECK (stage IN ('schema_ready','allocation_unknown','allocation_projected',
                     'identity_unknown','bootstrap_unknown','placement_prepared',
                     'admission_unknown','placement_admitted'));
+-- Initialize every original allocator before adding followers. This hint
+-- only records the native endpoint's durable receipt; it never grants votes.
+ALTER TABLE partdist.shardpg_onboarding_shard ADD COLUMN IF NOT EXISTS mvcc_registration jsonb;
 CREATE INDEX IF NOT EXISTS shardpg_onboarding_shard_operation_idx
     ON partdist.shardpg_onboarding_shard(operation_id,shard_id);
 -- PG WAL commits this logical creation receipt in the same transaction as
@@ -11618,6 +11621,120 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION partdist.shardpg_onboarding_leader(uuid,bigint) FROM PUBLIC;
 
+-- Record the recovery UUID in a separate committed invocation BEFORE any
+-- remote effect. This is a progress journal; only the original RLI and the
+-- committed OP_REBASE/FULL/END authorize the physical recovery itself.
+CREATE TABLE IF NOT EXISTS partdist.shardpg_onboarding_original_recovery (
+ operation_id uuid NOT NULL REFERENCES partdist.shardpg_onboarding_operation(operation_id),
+ shard_id bigint NOT NULL REFERENCES partdist.shardpg_onboarding_shard(shard_id),
+ target_node integer NOT NULL CHECK(target_node BETWEEN 1 AND 65534),
+ request_id uuid NOT NULL UNIQUE DEFAULT pg_catalog.gen_random_uuid(),
+ stage text NOT NULL DEFAULT 'recorded' CHECK(stage IN ('recorded','baseline_committed','restored')),
+ last_result jsonb,
+ updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(operation_id,shard_id)
+);
+REVOKE ALL ON partdist.shardpg_onboarding_original_recovery FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.shardpg_onboarding_recover_original(p_operation uuid,p_shard bigint)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
+DECLARE
+ s partdist.shardpg_onboarding_shard%ROWTYPE;
+ r partdist.shardpg_onboarding_original_recovery%ROWTYPE;
+ leader integer; candidate integer; members jsonb; proof jsonb; answer jsonb;
+ raw text; code text; message text; extra text; hint text; failures jsonb:='[]'::jsonb;
+BEGIN
+ -- The public resume entry already validated the fresh top-level call.
+ -- Its progress-row locks can now own an XID; this private nested helper
+ -- must not pretend it is another independent transaction. Every physical
+ -- endpoint still runs standalone on its own authenticated connection.
+ IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname=current_user AND rolsuper)
+    OR NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN
+  RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='original onboarding recovery must connect to the coordinator';
+ END IF;
+ PERFORM pg_advisory_xact_lock(1936748897,1);
+ SELECT * INTO STRICT s FROM partdist.shardpg_onboarding_shard WHERE operation_id=p_operation AND shard_id=p_shard;
+ SELECT * INTO r FROM partdist.shardpg_onboarding_original_recovery WHERE operation_id=p_operation AND shard_id=p_shard FOR UPDATE;
+ IF NOT FOUND THEN
+  INSERT INTO partdist.shardpg_onboarding_original_recovery(operation_id,shard_id,target_node)
+   VALUES(p_operation,p_shard,s.placement_node) RETURNING * INTO r;
+  RETURN jsonb_build_object('state','original_recovery_request_recorded','request',r.request_id,
+   'target_node',r.target_node,'remote_effect_requested',false,'source_cleanup_allowed',false);
+ END IF;
+ IF r.target_node<>s.placement_node THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='original recovery target differs from the immutable allocation'; END IF;
+ IF r.stage='restored' THEN RETURN r.last_result; END IF;
+ leader:=partdist.shardpg_onboarding_leader(p_operation,p_shard);
+ IF leader IS NULL THEN
+  RETURN jsonb_build_object('state','original_recovery_waiting_leader','request',r.request_id,'source_cleanup_allowed',false);
+ END IF;
+ BEGIN
+  members:=partdist.node_exec(leader,format('SELECT partdist.pg_raft_membership_status(%s)::text',p_shard))::jsonb;
+  IF members->>'phase' IS DISTINCT FROM 'stable' OR members->>'role' IS DISTINCT FROM 'leader'
+     OR NOT(members->'committed_voters' @> to_jsonb(ARRAY[r.target_node])) THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='original recovery requires the current stable voting configuration';
+  END IF;
+  IF leader=r.target_node THEN
+   -- A returning original can win an election before its foreign physical
+   -- suffix is replayed. Transfer only to an independently verified existing
+   -- voter. Neither an SQL route nor a successful transfer reply proves its
+   -- recovery or the next leader; rediscover the leader on the next call.
+   FOR candidate IN SELECT value::integer FROM jsonb_array_elements_text(members->'committed_voters')
+                     WHERE value::integer<>r.target_node ORDER BY value::integer LOOP
+    BEGIN
+     proof:=partdist.node_exec(candidate,format('SELECT partdist.pg_raft_group_local_recovery_status(%s)::text',p_shard))::jsonb;
+    EXCEPTION WHEN OTHERS THEN
+     GET STACKED DIAGNOSTICS code=RETURNED_SQLSTATE,message=MESSAGE_TEXT,extra=PG_EXCEPTION_DETAIL,hint=PG_EXCEPTION_HINT;
+     failures:=failures||jsonb_build_array(jsonb_build_object('node',candidate,'stage','recovery_verification',
+      'sqlstate',code,'message',message,'detail',extra,'hint',hint));
+     proof:=NULL;
+     -- A previous primary may have stopped replay on demotion. This native
+     -- entry independently proves complete retained images and the original
+     -- checkpoint before durably enabling its existing replay instruction.
+     -- It grants no readiness, vote or cursor; verify again next invocation.
+     BEGIN
+      answer:=partdist.node_exec(candidate,format('SELECT partdist.pg_raft_group_resume_verified_replay(%s)::text',p_shard))::jsonb;
+      IF answer->>'state'='replay_resumed_verified_images' THEN
+       RETURN answer||jsonb_build_object('request',r.request_id,'target_node',r.target_node,'candidate',candidate,
+        'state','original_recovery_voter_replay_resumed','source_cleanup_allowed',false);
+      END IF;
+     EXCEPTION WHEN OTHERS THEN
+      GET STACKED DIAGNOSTICS code=RETURNED_SQLSTATE,message=MESSAGE_TEXT,extra=PG_EXCEPTION_DETAIL,hint=PG_EXCEPTION_HINT;
+      failures:=failures||jsonb_build_array(jsonb_build_object('node',candidate,'stage','verified_replay_resume',
+       'sqlstate',code,'message',message,'detail',extra,'hint',hint));
+     END;
+    END;
+    IF proof->>'local_recovery_verified'='true' AND proof->>'local_node'=candidate::text
+       AND proof->'committed_voters'=members->'committed_voters' THEN
+     raw:=partdist.node_exec(leader,format('SELECT partdist.pg_raft_group_transfer_leader(%s,%s,10000)',p_shard,candidate));
+     RETURN jsonb_build_object('state','original_recovery_leadership_pending','request',r.request_id,
+      'target_node',r.target_node,'candidate',candidate,'reply',raw,'source_cleanup_allowed',false);
+    END IF;
+   END LOOP;
+   RETURN jsonb_build_object('state','original_recovery_requires_healthy_voter','request',r.request_id,
+    'target_node',r.target_node,'replica_diagnostics',failures,'hint','Recover an existing voter with its exact baseline and committed replay prefix; no identity, log or page was reset.','source_cleanup_allowed',false);
+  ELSIF r.stage='recorded' THEN
+   answer:=partdist.node_exec(leader,format('SELECT partdist.pg_raft_group_prepare_original_baseline(%s,%s,%L::uuid)::text',p_shard,r.target_node,r.request_id))::jsonb;
+   IF answer->>'state'='baseline_committed' THEN
+    UPDATE partdist.shardpg_onboarding_original_recovery SET stage='baseline_committed',last_result=answer,updated_at=clock_timestamp()
+     WHERE operation_id=p_operation AND shard_id=p_shard;
+   END IF;
+  ELSE
+   answer:=partdist.node_exec(r.target_node,format('SELECT partdist.restore_original_replica(%s,%L::uuid,60000)::text',p_shard,r.request_id))::jsonb;
+   IF answer->>'state'='original_replica_baseline_restored' THEN
+    UPDATE partdist.shardpg_onboarding_original_recovery SET stage='restored',last_result=answer,updated_at=clock_timestamp()
+     WHERE operation_id=p_operation AND shard_id=p_shard;
+   END IF;
+  END IF;
+ EXCEPTION WHEN OTHERS THEN
+  GET STACKED DIAGNOSTICS code=RETURNED_SQLSTATE,message=MESSAGE_TEXT,extra=PG_EXCEPTION_DETAIL,hint=PG_EXCEPTION_HINT;
+  RETURN jsonb_build_object('state','original_recovery_pending','stage',r.stage,'request',r.request_id,
+   'target_node',r.target_node,'leader_node',leader,'sqlstate',code,'message',message,'detail',extra,'hint',hint,
+   'retry_same_operation',true,'source_cleanup_allowed',false);
+ END;
+ RETURN answer||jsonb_build_object('request',r.request_id,'target_node',r.target_node,'retry_same_operation',true,'source_cleanup_allowed',false);
+END $fn$;
+REVOKE ALL ON FUNCTION partdist.shardpg_onboarding_recover_original(uuid,bigint) FROM PUBLIC;
+
 -- Advance one independently committed stage. Only the original request UUIDs
 -- authorize retries; stage rows are progress hints, never consensus evidence.
 CREATE OR REPLACE FUNCTION shardpg.resume_table_onboarding(p_request text)
@@ -11681,6 +11798,36 @@ BEGIN
               WHERE operation_id=op.operation_id AND stage<>'placement_admitted') THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='onboarding initial admission or write fence is missing';
  END IF;
+
+ -- Finish native MVCC initialization on all original placements first.
+ -- Otherwise unrelated singleton promotion workers repeatedly try to recover
+ -- an allocator that has not been initialized, while learner admission is
+ -- already changing other groups. The original allocation UUID is the only
+ -- initialization/retry identity, including after a lost coordinator reply.
+ FOR s IN SELECT * FROM partdist.shardpg_onboarding_shard
+           WHERE operation_id=op.operation_id AND mvcc_registration IS NULL ORDER BY shard_id LOOP
+  BEGIN
+   answer:=partdist.node_exec(s.placement_node,format(
+    'SELECT partdist.pg_raft_mvcc_install_initial_receipt(%s,%L::uuid)::text',s.shard_id,s.allocation_request))::jsonb;
+  EXCEPTION WHEN OTHERS THEN
+   GET STACKED DIAGNOSTICS error_code=RETURNED_SQLSTATE,error_message=MESSAGE_TEXT,
+    error_detail=PG_EXCEPTION_DETAIL,error_hint=PG_EXCEPTION_HINT;
+   answer:=NULL;
+  END;
+  IF answer->>'state' IS DISTINCT FROM 'registration_durable' OR answer->>'group_id' IS DISTINCT FROM s.shard_id::text THEN
+   step:='mvcc_registration_pending';detail:=jsonb_build_object('operation_id',op.operation_id,
+    'shard_id',s.shard_id,'source_node',s.placement_node,'allocation_request',s.allocation_request,
+    'result',answer,'sqlstate',error_code,'message',error_message,'detail',error_detail,'hint',error_hint,
+    'retry_same_operation',true,'source_cleanup_allowed',false);
+   RETURN NEXT;RETURN;
+  END IF;
+  UPDATE partdist.shardpg_onboarding_shard SET mvcc_registration=answer,updated_at=clock_timestamp()
+   WHERE shard_id=s.shard_id AND operation_id=op.operation_id;
+  step:='mvcc_registered';detail:=jsonb_build_object('operation_id',op.operation_id,'shard_id',s.shard_id,
+   'source_node',s.placement_node,'allocation_request',s.allocation_request,'result',answer,
+   'retry_same_operation',true,'source_cleanup_allowed',false);
+  RETURN NEXT;RETURN;
+ END LOOP;
 
  SELECT * INTO f FROM partdist.shardpg_onboarding_follower
   WHERE operation_id=op.operation_id AND stage<>'final_committed'
@@ -11832,6 +11979,16 @@ BEGIN
    'shard_id',f.shard_id,'stage',f.stage,'source_node',f.source_node,'target_node',f.target_node,
    'invitation',f.invitation,'retry_same_operation',true,'source_cleanup_allowed',false,
    'hint','Wait for the original data group to recover and elect its leader; inspect membership, identity and endpoint connectivity before retrying this unchanged request.');
+  RETURN NEXT;RETURN;
+ END IF;
+ -- Once a recovery UUID is recorded, resume that physical request before
+ -- repeating the expensive all-voter readiness scan. A later election or
+ -- barrier timeout cannot hide or replace the already-started operation.
+ IF EXISTS(SELECT FROM partdist.shardpg_onboarding_original_recovery r
+            WHERE r.operation_id=op.operation_id AND r.shard_id=f.shard_id AND r.stage<>'restored') THEN
+  answer:=partdist.shardpg_onboarding_recover_original(op.operation_id,f.shard_id);
+  step:='original_replica_recovery';detail:=jsonb_build_object('operation_id',op.operation_id,
+   'shard_id',f.shard_id,'result',answer,'retry_same_operation',true,'source_cleanup_allowed',false);
   RETURN NEXT;RETURN;
  END IF;
  IF f.stage IN ('planned','mvcc_registered','invited','storage_prepared','baseline_committed','baseline_restored')
@@ -12003,6 +12160,11 @@ BEGIN
   END;
   IF target_status->>'state' IS DISTINCT FROM 'voting_replicas_verified'
      OR target_status->'committed_voters' IS DISTINCT FROM status->'committed_voters' THEN
+   IF error_message LIKE '%original replica requires a verified replay baseline after demotion%'
+      OR error_message LIKE '%leader physical recovery proof is incomplete%' THEN
+    answer:=answer||jsonb_build_object('original_recovery',
+     partdist.shardpg_onboarding_recover_original(op.operation_id,f.shard_id));
+   END IF;
    step:='replica_recovery_pending';detail:=jsonb_build_object('operation_id',op.operation_id,
     'shard_id',f.shard_id,'request',answer,'proof',target_status,'sqlstate',error_code,
     'message',error_message,'detail',error_detail,'hint',error_hint,

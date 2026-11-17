@@ -818,7 +818,7 @@ schema_xact(XactEvent event, void *arg)
 }
 
 static bool
-initial_schema_storage(const ShardInitialStorageAuthorizationV1 *auth)
+initial_schema_storage_impl(const ShardInitialStorageAuthorizationV1 *auth, bool history_only)
 {
     InitialSchemaStorageFile expected = {0}, existing;
     ShardManagedDatabaseProofV1 database;
@@ -833,7 +833,7 @@ initial_schema_storage(const ShardInitialStorageAuthorizationV1 *auth)
     int fd, i;
     size_t offset;
 
-    if (!auth || auth->version != 1 || auth->bytes != sizeof(*auth) ||
+    if (!auth || (history_only && auth->allow_create) || auth->version != 1 || auth->bytes != sizeof(*auth) ||
         !auth->group_id || !auth->generation || !auth->allocation_index || !auth->allocation_term ||
         !OidIsValid(auth->relation) || !OidIsValid(auth->relfilenumber) ||
         !ShardStorageTransactionWriteHeld(auth->relation) ||
@@ -943,6 +943,21 @@ initial_schema_storage(const ShardInitialStorageAuthorizationV1 *auth)
         if (close(fd) || ShardDurableRenameSameDirectory(temporary, path))
             elog(ERROR, "initial storage receipt installation outcome is unknown: %m");
     }
+    /* The native caller has independently verified every retained descriptor
+     * and physical byte as original metadata-only history. Observe the exact
+     * original CREATE/storage receipt above; never initialize its checkpoint
+     * or erase/rewrite the existing ParWAL stream on this path. */
+    if (history_only)
+    {
+        if (!marker_present || !directory_present ||
+            !DatumGetBool(DirectFunctionCall1(pg_partdist_replay_schema_ready,
+                                               ObjectIdGetDatum(auth->relation))))
+            elog(ERROR, "original metadata history lacks its existing storage receipt or tuple schema");
+        if (ShardDurableSyncDirectory(directory) || ShardDurableSyncDirectory(parent) ||
+            ShardDurableSyncDirectory(DataDir))
+            elog(ERROR, "original metadata storage synchronization outcome is unknown: %m");
+        return true;
+    }
     if (!directory_present)
     {
         if (!auth->allow_create)
@@ -987,6 +1002,18 @@ initial_schema_storage(const ShardInitialStorageAuthorizationV1 *auth)
                                           ObjectIdGetDatum(auth->relation))))
         elog(ERROR, "initial replay tuple layout was not confirmed");
     return true;
+}
+
+static bool
+initial_schema_storage(const ShardInitialStorageAuthorizationV1 *auth)
+{
+    return initial_schema_storage_impl(auth, false);
+}
+
+static bool
+original_schema_storage(const ShardInitialStorageAuthorizationV1 *auth)
+{
+    return initial_schema_storage_impl(auth, true);
 }
 
 typedef struct NativeLayoutFile
@@ -1276,6 +1303,7 @@ ShardSchemaCreateInit(void)
         if (control) pfree(control);
     }
     *find_rendezvous_variable("partdist_initial_schema_storage_v1") = (void *)initial_schema_storage;
+    *find_rendezvous_variable("partdist_original_schema_storage_v1") = (void *)original_schema_storage;
     *find_rendezvous_variable("partdist_verified_pristine_checkpoint_v1") = &initial_checkpoint_provider;
     *find_rendezvous_variable("partdist_native_committed_layout_v1") = (void *)native_committed_layout;
     *find_rendezvous_variable("partdist_native_storage_io_v1") = (void *)&io;

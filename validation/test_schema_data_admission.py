@@ -27,8 +27,10 @@ p.add_argument('--followers', action='store_true')
 p.add_argument('--verify-mvcc-receipt', action='store_true')
 p.add_argument('--through-learner-storage', action='store_true')
 p.add_argument('--debug-stacks', action='store_true')
+p.add_argument('--business', action='store_true')
 a = p.parse_args()
 assert not a.through_learner_storage or (a.followers and not a.verify_mvcc_receipt)
+assert not a.business or (a.followers and not a.verify_mvcc_receipt and not a.through_learner_storage)
 assert re.fullmatch(r'schema-native-r[0-9]+', a.fixture)
 assert re.fullmatch(r'driver-replay-r[0-9]+', a.build)
 assert re.fullmatch(r'schema-admit-r[0-9]+', a.run)
@@ -222,6 +224,15 @@ try:
         rows = query(1, 'SELECT * FROM shardpg.resume_table_onboarding(%s)', (operation,))
         result['steps'].append({'attempt': attempt, 'rows': rows})
         for state, detail in rows:
+            if state=='original_replica_recovery':
+                recovery=detail.get('result') or {}
+                phase=recovery.get('state')
+                if phase in ('original_recovery_request_recorded','baseline_committed',
+                             'original_replica_baseline_restored'):
+                    key=(phase,detail.get('shard_id'),recovery.get('request'))
+                    if key not in confirmed_progress:
+                        confirmed_progress.add(key)
+                        admission_deadline=time.monotonic()+180
             if state in ('mvcc_registered', 'invited', 'storage_prepared',
                          'baseline_committed', 'baseline_restored', 'admitted',
                          'verified', 'joint_committed', 'final_committed',
@@ -235,7 +246,15 @@ try:
         if all(s['stage'] == 'placement_admitted' and s['outcome'] == 'confirmed' for s in observed['shards']):
             result['initial_data_groups_admitted'] = True
             if not a.followers: break
-        if a.followers and observed['state'] in ('activation_authorized', 'active'):
+        if a.business and (rows[0][0] in ('membership_ready','activation_pending') or
+                           observed['state'] in ('activation_authorized','active')):
+            activation=query(1,"SELECT * FROM shardpg.activate_table('customer')")
+            result.setdefault('activation_steps',[]).append(activation); save()
+            observed=query(1,"SELECT partdist.shardpg_onboarding_status('customer'::regclass)")[0][0]
+            result['onboarding']=observed; save()
+            if observed['state']!='active': continue
+        if a.followers and (observed['state'] in ('activation_authorized', 'active') or
+                            (not a.business and rows[0][0]=='membership_ready')):
             result['followers_completed'] = True
             break
         if a.through_learner_storage and rows[0][0] == 'storage_prepared':
@@ -289,6 +308,24 @@ try:
                     'relfilenumber': relation, 'pg_wal_lsn': wal_lsn, 'partition_lsn': part_lsn}
     if a.followers:
         assert result.get('learner_storage_completed') if a.through_learner_storage else result.get('followers_completed'), result.get('onboarding')
+    if a.business:
+        assert result['onboarding']['state']=='active',result['onboarding']
+        result['driver_protocol_before_business']=query(1,'SELECT partdist.dtx_driver_protocol_status()')[0][0]
+        assert query(1,'SELECT count(*) FROM customer')==[(0,)]
+        # Real user DML, no control capability, test hook or metadata commit
+        # scope. An error/lost reply is retained and NEVER retries the write.
+        query(1,'BEGIN')
+        query(1,"INSERT INTO customer(c_w_id,c_d_id,c_id,c_balance,c_data) "
+                "SELECT i,1,1,i::numeric,repeat('business-'||i::text,20) FROM generate_series(1,16) i")
+        query(1,'COMMIT')
+        assert query(1,'SELECT count(*),sum(c_balance) FROM customer')==[(16,136)]
+        query(1,'BEGIN')
+        query(1,'UPDATE customer SET c_balance=c_balance+1000')
+        query(1,'ROLLBACK')
+        assert query(1,'SELECT count(*),sum(c_balance) FROM customer')==[(16,136)]
+        result['business_commit_and_rollback']=True
+        for n in ports: assert query(n,'SELECT count(*) FROM pg_prepared_xacts')==[(0,)]
+        result['business_native_driver_and_migration_accepted']=False
     result['passed'] = True
 except BaseException:
     result['error'] = traceback.format_exc()
