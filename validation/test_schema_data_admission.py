@@ -181,7 +181,7 @@ try:
             # the production lock lifecycle fails. This is observational;
             # it changes no timeout, error handling or lock acquisition.
             options+=' -c log_error_verbosity=verbose'
-            options+=' -c backtrace_functions=LockRelease,FastPathGetRelationLockEntry,LockRefindAndRelease'
+            options+=' -c backtrace_functions=LockRelease,FastPathGetRelationLockEntry,LockRefindAndRelease,ProcessInterrupts'
         started.add(n)
         run([prefix/'bin/pg_ctl', '-D', data[n], '-l', log, '-o', options, '-w', '-t', '30', 'start'], f'start-{n}')
         c = psycopg2.connect(host='127.0.0.1', port=ports[n], user='postgres', dbname='postgres',

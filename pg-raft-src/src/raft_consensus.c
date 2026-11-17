@@ -22061,6 +22061,108 @@ control_confirm_membership_request(RaftGroupCtx *ctx, const unsigned char reques
     return confirmed;
 }
 
+typedef struct VerifiedFollowerDemotion
+{
+    RaftGroupCtx *ctx;
+    const RaftMembershipMachine *membership;
+    NativePhysicalRead *identity;
+    LOCKTAG transition;
+    Oid relation;
+    int leader;
+    int64 term, committed, checkpoint;
+    pg_uuid_t request;
+    bool active;
+} VerifiedFollowerDemotion;
+
+static VerifiedFollowerDemotion *verified_follower_demotion;
+
+static bool
+data_recovery_demote_permit(Oid relation, uint64 group, uint64 generation,
+                           uint64 term, uint64 committed, uint64 checkpoint,
+                           const unsigned char *request)
+{
+    VerifiedFollowerDemotion *p = verified_follower_demotion;
+    bool valid;
+
+    if (!p || !p->active || relation != p->relation || group != (uint64)p->ctx->group_id ||
+        generation != p->membership->committed.identity.group_generation || term != (uint64)p->term ||
+        committed != (uint64)p->committed || checkpoint != (uint64)p->checkpoint ||
+        !request || memcmp(request, p->request.data, UUID_LEN) ||
+        !LockHeldByMe(&p->transition, ExclusiveLock) || !native_physical_read_check(p->identity) ||
+        !raft_admission_healthy(p->ctx))
+        return false;
+    SpinLockAcquire(&p->ctx->cons->mutex);
+    valid = p->ctx->cons->state == RAFT_FOLLOWER && p->ctx->cons->current_term == p->term &&
+            p->ctx->cons->leader_id == p->leader && p->leader != pg_raft_node_id;
+    SpinLockRelease(&p->ctx->cons->mutex);
+    SpinLockAcquire(&p->ctx->log->mutex);
+    valid = valid && p->ctx->g->slot_generation == p->ctx->slot_generation &&
+        p->ctx->g->log_restored && p->ctx->log->last_log_index == p->committed &&
+        p->ctx->log->commit_index == p->committed && p->ctx->log->last_applied == p->committed &&
+        group_membership_matches_locked(p->ctx, p->membership);
+    SpinLockRelease(&p->ctx->log->mutex);
+    return valid;
+}
+
+/* Called only after the complete committed physical prefix and the retained
+ * baseline/map at the existing checkpoint have been verified. A former
+ * leader can remain armed across restart; armed does not remove its durable
+ * promoted flag. Restore only the conservative follower role, through the
+ * existing exact scoped partdist endpoint. No data, mapping, replay cursor,
+ * vote, transaction outcome or source-cleanup authorization is published. */
+static void
+data_restore_verified_follower_role(RaftGroupCtx *ctx, Oid relation, int leader,
+        int64 term, int64 committed, int64 checkpoint, const RaftMembershipMachine *membership)
+{
+    NativePhysicalRead identity = {.fd = -1};
+    VerifiedFollowerDemotion proof = {0};
+    void **permit = find_rendezvous_variable("partdist_verified_recovery_demote_v1");
+    volatile bool held = false;
+    bool owned, isnull;
+    Oid types[7] = {OIDOID, INT8OID, INT8OID, INT8OID, INT8OID, INT8OID, UUIDOID};
+    Datum args[7], value;
+
+    if (!permit || *permit || verified_follower_demotion || checkpoint < 0 ||
+        !pg_strong_random(proof.request.data, UUID_LEN))
+        elog(ERROR, "pg_raft: verified follower demotion scope is unavailable");
+    proof.ctx = ctx; proof.membership = membership; proof.identity = &identity;
+    proof.relation = relation; proof.leader = leader; proof.term = term;
+    proof.committed = committed; proof.checkpoint = checkpoint;
+    proof.transition = raft_transition_lock(ctx);
+    args[0] = ObjectIdGetDatum(relation); args[1] = Int64GetDatum(ctx->group_id);
+    args[2] = Int64GetDatum(membership->committed.identity.group_generation); args[3] = Int64GetDatum(term);
+    args[4] = Int64GetDatum(committed); args[5] = Int64GetDatum(checkpoint);
+    args[6] = UUIDPGetDatum(&proof.request);
+    PG_TRY();
+    {
+        (void)native_physical_read_begin(ctx, relation, &identity);
+        native_writer_release_preparation(relation);
+        raft_transition_acquire(&proof.transition); held = true;
+        verified_follower_demotion = &proof; proof.active = true;
+        *permit = (void *)data_recovery_demote_permit;
+        if (!data_recovery_demote_permit(relation, ctx->group_id, membership->committed.identity.group_generation,
+                                        term, committed, checkpoint, proof.request.data))
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                errmsg("pg_raft: follower role or recovery identity changed before demotion")));
+        if (!raft_persist_spi_begin(&owned)) elog(ERROR, "pg_raft: recovery demotion requires SPI");
+        if (SPI_execute_with_args("SELECT partdist.partwal_recovery_demote($1,$2,$3,$4,$5,$6,$7)",
+                7, types, args, NULL, false, 1) != SPI_OK_SELECT || SPI_processed != 1)
+            elog(ERROR, "pg_raft: verified follower demotion returned no result");
+        value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
+        if (isnull || !DatumGetBool(value)) elog(ERROR, "pg_raft: verified follower demotion was not confirmed");
+        raft_persist_spi_end(owned);
+        elog(LOG, "pg_raft: group %lld restored verified follower role at term %lld commit %lld checkpoint %lld; replay progress unchanged",
+             (long long)ctx->group_id, (long long)term, (long long)committed, (long long)checkpoint);
+    }
+    PG_FINALLY();
+    {
+        *permit = NULL; proof.active = false; verified_follower_demotion = NULL;
+        if (held) raft_transition_release(&proof.transition);
+        if (identity.fd >= 0) close(identity.fd);
+    }
+    PG_END_TRY();
+}
+
 /* A replica answers only for an exact, already committed data prefix. The
  * source obtains this proof outside its transition lock, then rechecks the
  * unchanged source term/configuration/prefix before appending JOINT. Thus
@@ -22077,7 +22179,7 @@ data_replica_readiness(FunctionCallInfo fcinfo, bool voting)
     RaftMembershipMachine machine;
     RaftLearnerBaselineFile baseline;
     RaftInitialBaselineFile initial;
-    bool original=false, local_epoch=false;Oid local;
+    bool original=false, local_epoch=false, promoted=false;Oid local;
     LOCKTAG transition;
     int64 last, committed, applied, physical, inventory, found_term, checkpoint=0;
     bool known, follower, learner = false;
@@ -22156,13 +22258,16 @@ data_replica_readiness(FunctionCallInfo fcinfo, bool voting)
         args[0] = ObjectIdGetDatum(local);
         args[1] = Int64GetDatum(physical);
         if (!raft_persist_spi_begin(&owned)) elog(ERROR, "pg_raft: replica readiness requires SPI");
-        if (SPI_execute_with_args("SELECT partdist.replay_schema_ready($1)",
+        if (SPI_execute_with_args("SELECT partdist.replay_schema_ready($1),"
+                                  "partdist.route_status($1) LIKE 'role=promoted %'",
                                   1,types,args,NULL,false,1)!=SPI_OK_SELECT || SPI_processed!=1)
             elog(ERROR,"pg_raft: replica tuple-schema verifier is unavailable");
         value=SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull);
         if (isnull || !DatumGetBool(value))
             ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("pg_raft: replica tuple-layout recovery metadata is missing or changed")));
-        if (original)
+        value=SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,2,&isnull);
+        promoted=!isnull && DatumGetBool(value);
+        if (original || promoted)
         {
             if (SPI_execute_with_args("SELECT (partdist.shard_baseline_status($1)->>'checkpoint_durable')::bigint",
                                       1,types,args,NULL,false,1)!=SPI_OK_SELECT || SPI_processed!=1)
@@ -22176,6 +22281,15 @@ data_replica_readiness(FunctionCallInfo fcinfo, bool voting)
         if(original && !local_epoch && !data_initial_replay_catalog(&ctx,local,0,true))
             ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("pg_raft: original replica requires a verified replay baseline after demotion"),
                            errhint("Use pg_raft_group_prepare_original_baseline on the current leader, then restore_original_replica on this original node with the same recovery UUID; preserve RLI, hardstate and all logs.")));
+        if (promoted)
+        {
+            if (checkpoint < 0 || checkpoint > physical ||
+                !(original ? data_initial_replay_catalog(&ctx, local, 0, true) :
+                             data_learner_baseline_catalog(&ctx, &baseline)))
+                ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                    errmsg("pg_raft: former leader has no verified retained replay baseline and mapping")));
+            data_restore_verified_follower_role(&ctx, local, leader, term, committed, checkpoint, &machine);
+        }
         if (!local_epoch)
         {
         if (!raft_persist_spi_begin(&owned)) elog(ERROR, "pg_raft: replica readiness requires SPI");
@@ -28541,40 +28655,6 @@ pg_raft_partwal_replicate(Oid partition_id)
                        errmsg("pg_raft: partition %u has no admitted data group for replication", partition_id),
                        errhint("Restore the shard identity and durable group before retrying.")));
 
-    /*
-     * ★ 成员集未知的数据组拒绝参与 prepare（DTX_2PC_DESIGN.md §9.2）。
-     * 先尝试从控制面 partition_map 导出；仍未知则 **ERROR 中止事务**，
-     * 而不是"跳过复制照常提交" —— 后者等于让写入在没有任何多数派保证的
-     * 情况下返回成功，正是本项目刚修掉的那类丢数据形态。
-     */
-    if (!group_resolve_membership(&ctx))
-        ereport(ERROR,
-                (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
-                 errmsg("pg_raft: 分区 %u(组 %lld)的成员集未知，写入被拒",
-                        partition_id, (long long) gid),
-                 errdetail("数据组的多数派必须按真实副本集计算；partition_map 中没有该分区的登记，"
-                           "无法确定副本集。"),
-                 errhint("先让控制面登记该分区，或在各副本节点执行 "
-                         "partdist.pg_raft_group_create(%lld, ARRAY[...]::int[])。",
-                         (long long) gid)));
-
-    restore_hard_state_if_needed(&ctx);
-    if (!restore_persistent_log_if_needed(&ctx) || !raft_hardstate_healthy(&ctx))
-        ereport(ERROR,
-                (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
-                 errmsg("pg_raft: group %lld log is not restored; replication refused",
-                        (long long) gid)));
-
-    SpinLockAcquire(&ctx.cons->mutex);
-    state = ctx.cons->state;
-    SpinLockRelease(&ctx.cons->mutex);
-    if (state != RAFT_LEADER)
-        ereport(ERROR,
-                (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
-                 errmsg("pg_raft: 分区 %u(组 %lld)的本地写入被拒：本节点不是该分区组的 leader",
-                        partition_id, (long long) gid),
-                 errdetail("分区主副本可能已切换，请经路由层重试。")));
-
     if (cur <= 0)
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                        errmsg("pg_raft: partition %u has no durable ParWAL flush position", partition_id)));
@@ -28589,6 +28669,33 @@ pg_raft_partwal_replicate(Oid partition_id)
     in_txn_replication = true;
     PG_TRY();
     {
+        /* The previous owner may be settling exactly the durable ingress
+         * produced by this transaction. Claim first: a recovery probe made
+         * before this wait deliberately refuses to race that owner, and
+         * must not turn healthy serialization into a failed PREPARE. The
+         * claim grants no log/vote authority; every original durability,
+         * committed membership and local-leader check still runs below. */
+        restore_hard_state_if_needed(&ctx);
+        if (!restore_persistent_log_if_needed(&ctx) || !raft_hardstate_healthy(&ctx))
+            ereport(ERROR,
+                    (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                     errmsg("pg_raft: group %lld log is not restored; replication refused",
+                            (long long) gid)));
+        if (!group_resolve_membership(&ctx))
+            ereport(ERROR,
+                    (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                     errmsg("pg_raft: partition %u (group %lld) has no recovered committed voter configuration",
+                            partition_id, (long long) gid),
+                     errhint("Restore the original RDL membership and replica identity; SQL routing rows cannot authorize replication.")));
+        SpinLockAcquire(&ctx.cons->mutex);
+        state = ctx.cons->state;
+        SpinLockRelease(&ctx.cons->mutex);
+        if (state != RAFT_LEADER)
+            ereport(ERROR,
+                    (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                     errmsg("pg_raft: 分区 %u(组 %lld)的本地写入被拒：本节点不是该分区组的 leader",
+                            partition_id, (long long) gid),
+                     errdetail("分区主副本可能已切换，请经路由层重试。")));
         /*
          * 增量下界必须在**进入临界区之后**重新读取：等待期间并发 backend
          * 很可能已经把这一段（含本事务的记录）复制完了，此时循环空转即返回。
