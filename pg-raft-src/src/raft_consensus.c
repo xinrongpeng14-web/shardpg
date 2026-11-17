@@ -2520,8 +2520,9 @@ data_entry_verify_origin_and_fence_on_error(RaftGroupCtx *ctx, const char *paylo
     return valid;
 }
 
-/* The caller has already verified this complete local IGC batch or local-
- * origin RDL run against its durable epoch, membership and exact bytes.
+/* The caller has verified this complete local IGC / RDL run against its
+ * durable epoch, membership and exact bytes. Foreign CTRL/DTX records also
+ * use this representation; foreign PG WAL requires its separate fence.
  * The same transition lock protects the entire physical verification.
  * Permit only those records for this one SPI call, including every byte. */
 static bool
@@ -2530,7 +2531,7 @@ data_verify_local_ingress_batch(RaftGroupCtx *ctx, const RaftLogEntry *entries,
 {
     int64 local_oid = group_local_partition(ctx);
     void **permit = find_rendezvous_variable("partdist_verified_parwal_record_v1");
-    void **local_permit = find_rendezvous_variable("partdist_verified_local_ingress_batch_v1");
+    void **local_permit = find_rendezvous_variable("partdist_verified_parwal_batch_v1");
     StringInfoData sql;
     bool owned = false;
     volatile bool valid = false;
@@ -2629,7 +2630,9 @@ data_entries_verify_and_fence_on_error(RaftGroupCtx *ctx,
     /* The caller has copied these exact descriptors from an identity-bound
      * RDL, or validated the committed epoch and anchor of local IGC captures,
      * under the same group transition. Contiguous local-origin records can
-     * use the same exact-byte batch verifier as local IGC. Foreign DATA
+     * use the same exact-byte batch verifier as local IGC. Foreign CTRL/DTX
+     * have the same exact-byte durability path (no local PG WAL redo).
+     * Foreign DATA
      * keeps its separate per-record foreign/replay fence. Every record has
      * its own byte permit; no record authorizes a different descriptor. */
     for (j = 0; j < count;)
@@ -2660,12 +2663,15 @@ data_entries_verify_and_fence_on_error(RaftGroupCtx *ctx,
                 }
                 foreign = cached_foreign;
             }
-            if (!foreign)
+            if (!foreign || (entry_record_flags(entries[j].payload) &
+                            (PARTWAL_FLAG_CTRL | PARTWAL_FLAG_DTX)))
             {
                 int end = j + 1;
                 int64 previous = entry_partition_lsn(entries[j].payload);
                 while (end < count && !strcmp(entries[end].op_type, RAFT_OP_PARWAL) &&
                     entries[end].index > 0 && entries[end].term == entries[j].term &&
+                    (!foreign || (entry_record_flags(entries[end].payload) &
+                                  (PARTWAL_FLAG_CTRL | PARTWAL_FLAG_DTX))) &&
                     data_entry_size_matches_hex(entries[end].payload, hexes[end]) &&
                     previous > 0 && previous < PG_INT64_MAX &&
                     entry_partition_lsn(entries[end].payload) == previous + 1)
@@ -11430,6 +11436,8 @@ pg_raft_consensus_apply_pending(void)
 {
     RaftGroupCtx ctx;
     bool pending;
+    bool control_pending;
+    static bool prefer_control = true;
     static int next_data_slot = 0;
     static int next_projection_slot = 0;
     int offset;
@@ -11445,10 +11453,11 @@ pg_raft_consensus_apply_pending(void)
      * must not repeatedly roll back an otherwise successful control apply.
      * The next maintenance pass repairs SQL after the apply gap is drained. */
     SpinLockAcquire(&ctx.log->mutex);
-    pending = ctx.log->last_applied < ctx.log->commit_index;
+    control_pending = ctx.log->last_applied < ctx.log->commit_index;
     SpinLockRelease(&ctx.log->mutex);
-    if (pending)
+    if (control_pending && prefer_control)
     {
+        prefer_control = false;
         group_apply_pending(&ctx);
         return true;
     }
@@ -11477,10 +11486,21 @@ pg_raft_consensus_apply_pending(void)
         SpinLockRelease(&data.log->mutex);
         if (pending)
         {
+            prefer_control = true;
             next_data_slot = (slot + 1) % RAFT_MAX_GROUPS;
             group_apply_pending(&data);
             return true;
         }
+    }
+    /* A control projection can wait for a data transition (for example a
+     * primary handover). It must not starve that group's independent apply.
+     * Alternate transactions, retaining the exact same per-group ordering
+     * and commit callback; never publish two groups in one transaction. */
+    if (control_pending)
+    {
+        prefer_control = false;
+        group_apply_pending(&ctx);
+        return true;
     }
     /* A separate transaction projects one admitted group's bounded RDL page.
      * No proposal/RPC/replicate claim shares the projection's SQL row locks.
@@ -35179,7 +35199,10 @@ native_writer_build(Oid relation, NativeWriterProof *out)
      * requires ShardRecoveryTryEnterTransaction and the VACU driver proof. */
     SET_LOCKTAG_ADVISORY(node, 0, UINT32_C(0x53485047), UINT32_C(0x52454356), UINT16_C(0x4e47));
     native_writer_stage = "node_recovery_fence";
-    if (LockAcquire(&node, ShareLock, false, true) == LOCKACQUIRE_NOT_AVAIL) return false;
+    if (LockAcquire(&node, ShareLock, false, true) == LOCKACQUIRE_NOT_AVAIL)
+        ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                        errmsg("pg_raft: node recovery is busy for partition %u", relation),
+                        errhint("Wait for the existing recovery owner, then retry the unchanged request.")));
     io->registration(&fileset);
     out->ctx = ctx; out->transition = raft_transition_lock(&ctx);
     snprintf(path, sizeof(path), "%s/pg_raft_local_incarnation.lock", DataDir);
@@ -35195,6 +35218,9 @@ native_writer_build(Oid relation, NativeWriterProof *out)
             elog(ERROR, "pg_raft: replica incarnation changed before writer identity was pinned");
         native_writer_stage = "group_transition_busy";
         held = LockAcquire(&out->transition, ExclusiveLock, true, true) != LOCKACQUIRE_NOT_AVAIL;
+        if (!held)
+            ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                            errmsg("pg_raft: writer group transition is busy for partition %u; retry unchanged request", relation)));
         if (held)
         {
             SpinLockAcquire(&ctx.log->mutex);

@@ -1136,7 +1136,18 @@ native_committed_layout(const ShardNativeStorageOriginV1 *origin,
             native_learner_initialize(origin);
         return true;
     }
-    require_clean_scope();
+    /* Certifying an already committed immutable layout is also required by
+     * the control applier's subtransaction. It creates no relation, ParWAL
+     * directory or checkpoint, and remains valid if that projection aborts.
+     * Only first-time learner storage initialization needs a clean utility
+     * transaction. Keep its stronger guard before any durable side effect. */
+    if (!enableFsync || strcmp(GetConfigOption("full_page_writes", false, false), "on"))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("native layout certification requires fsync and full_page_writes")));
+    if (initialize_learner)
+        require_clean_scope();
+    else
+        ShardDurablePinTransaction();
     if (origin->authorization_group == 0)
     {
         char *initial_path = psprintf("%s/pg_raft_initial_storage." UINT64_FORMAT, DataDir, origin->group);

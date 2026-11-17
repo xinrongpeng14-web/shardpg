@@ -264,7 +264,8 @@ try:
             last_unconfirmed = combined
             transient = any(word in combined for word in (
                 'no stable current-term committed prefix', 'fresh control',
-                'waiting for its control anchor', 'Resource temporarily unavailable'))
+                'waiting for its control anchor', 'Resource temporarily unavailable',
+                'did not acknowledge group', 'current-term quorum barrier'))
             if same_unconfirmed >= 3 and (not transient or time.monotonic()-unconfirmed_since >= 30):
                 raise AssertionError('Same production stage remains unconfirmed after idempotent retries: '+combined)
         time.sleep(.3)

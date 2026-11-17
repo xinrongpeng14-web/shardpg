@@ -2111,10 +2111,11 @@ pg_partdist_partwal_verify_and_sync_batch_storage_impl(PG_FUNCTION_ARGS)
 				records[i].plsn, records[i].orig_lsn, records[i].rmid,
 				records[i].info, records[i].flags, records[i].gxid,
 				records[i].data, records[i].len);
-		/* This batch path does not publish a foreign-record fence. It is
-         * therefore limited to exact, independently authorized local-origin
-         * records from the native IGC or retained RDL verifier. */
-		partwal_require_exact_permit("partdist_verified_local_ingress_batch_v1", partition_id,
+		/* No foreign PG WAL fence is published here. The native RDL/IGC
+         * issuer may authorize local records or foreign CTRL/DTX; foreign
+         * DATA retains the separate replay-serialized entry point. The
+         * authorization binds every header and byte, never a whole shard. */
+		partwal_require_exact_permit("partdist_verified_parwal_batch_v1", partition_id,
 				records[i].plsn, records[i].orig_lsn, records[i].rmid,
 				records[i].info, records[i].flags, records[i].gxid,
 				records[i].data, records[i].len);
