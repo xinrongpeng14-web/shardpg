@@ -446,6 +446,11 @@ try:
             result['native_format_upgrade']={'artifacts':build['artifacts'],
                 'all_old_postmasters_stopped_before_start':True,'nodes':{}}
             for n in ports:
+                # This is a full-history administrative verifier, with the
+                # same budget as the other management statements. The
+                # startup connection's short probe timeout must not cancel
+                # its independently durable format installation midway.
+                query(n,'SET statement_timeout=%s',(a.management_timeout_ms,))
                 status=query(n,'SELECT partdist.dtx_driver_protocol_status()')[0][0]
                 assert all(status.get(key) is True for key in (
                     'native_driver_hooks_installed','native_prepared_image_ready',

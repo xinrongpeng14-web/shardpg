@@ -34964,11 +34964,21 @@ native_target_fresh_control_barrier(RaftGroupCtx *control, int64 *term, int64 *b
         if(slot<0 || slot>=n_peers || (preferred>=0 && pass>0 && slot==preferred)) continue;
         conn=dtx_recovery_connection(slot,&owned);
         if(!conn) continue;
-        res=pq_exec_params_bounded(conn,
+        /* This is a complete quorum-read + target catchup operation, whose
+         * inner voter RPCs each have their own ordinary timeout. Giving the
+         * outer request that same five-second budget discarded valid work
+         * while the server was still proving its majority (observed at >15s
+         * on a healthy five-node fixture). Use the existing bounded recovery
+         * verification budget; consume ReadyForQuery before accepting any
+         * response, and preserve UNKNOWN/connection reset on timeout. This
+         * changes no heartbeat budget, commit rule, nonce or identity check. */
+        res=PQsendQueryParams(conn,
           "WITH pushed AS MATERIALIZED (SELECT partdist.pg_raft_control_catchup($1::integer)),"
           " current AS MATERIALIZED (SELECT partdist.pg_raft_membership_status(0) s FROM pushed) "
           "SELECT jsonb_build_object('nonce',$2::text,'membership',s)::text FROM current WHERE s->>'role'='leader'",
-          2,parameters);
+          2,NULL,parameters,NULL,NULL,0) ?
+          pq_result_bounded(conn,GetCurrentTimestamp(),
+            Max(RAFT_RPC_EXEC_TIMEOUT_MS,pg_raft_replica_verification_timeout_ms)) : NULL;
         if(res && PQresultStatus(res)==PGRES_TUPLES_OK && PQntuples(res)==1 && !PQgetisnull(res,0,0))
         {
             reply=DatumGetJsonbP(DirectFunctionCall1(jsonb_in,CStringGetDatum(PQgetvalue(res,0,0))));
