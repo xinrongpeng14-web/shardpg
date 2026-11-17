@@ -1333,6 +1333,20 @@ partdist_shard_claim_on_promote(PG_FUNCTION_ARGS)
 {
 	Oid			shard = PG_GETARG_OID(0);
 
+	/* An original empty placement is elected before its MVCC admission.
+	 * Claiming an unregistered relation would manufacture allocator/clog
+	 * history before the native initial receipt. Real MVCC replicas retain
+	 * their watermark or inherited clog evidence and still run recovery. */
+	if (!ShardRelIsMvcc(shard) && !ShardMvccWatermarkFileExists(shard) &&
+		!ShardClogDirExists(shard))
+	{
+		void **slot = find_rendezvous_variable("partdist_verified_unregistered_initial_mvcc_v1");
+		if (!*slot || !((bool (*)(Oid))*slot)(shard))
+			ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+						 errmsg("allocator recovery has neither MVCC evidence nor verified original empty history"),
+						 errhint("Preserve the original history and restore MVCC evidence; a missing watermark cannot authorize initialization.")));
+		PG_RETURN_INT32(0);
+	}
 	PG_RETURN_INT32((int32) ShardXidClaimOnPromote(shard));
 }
 

@@ -22,4 +22,14 @@ typedef bool (*ShardpgVerifiedInitialMvccProofHook)(
 extern PGDLLEXPORT ShardpgVerifiedInitialMvccProofHook
     partdist_verified_initial_mvcc_onboarding_v1;
 
+/* Read-only reconciliation of an already durable DONE receipt. The native
+ * caller supplies independently verified current identity and original
+ * allocation under its relation/storage/transition fences. This neither
+ * creates state nor grants service/capture/voting readiness. */
+extern PGDLLEXPORT bool ShardMvccInitialReceiptRecovered(
+    int64 group_id, const pg_uuid_t *allocation_request, Oid database_id,
+    Oid relation_id, Oid relfilenode, int32 node_id, const char *cluster_uuid,
+    const char *node_incarnation, const char *system_identifier,
+    uint64 generation, uint64 local_incarnation);
+
 #endif

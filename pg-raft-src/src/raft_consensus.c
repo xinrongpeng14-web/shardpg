@@ -24,6 +24,7 @@
  */
 #include "pg_raft.h"
 #include "shard_initial_storage.h"
+#include "shard_mvcc_onboarding.h"
 #include "raft_durable_log.h"
 #include "raft_bootstrap_format.h"
 #include "raft_cluster_identity.h"
@@ -675,6 +676,7 @@ static bool local_history_record_anchored(const RliRecord *record);
 static bool local_history_ensure(const RliRecord *record);
 static bool local_history_node_snapshot(RniNodeLedgerEntry *out);
 static void native_empty_recovery_install(void);
+static bool native_unregistered_initial_mvcc(Oid);
 static bool control_genesis_address_verified(const RniNodeEvent *event, const char **why);
 static bool control_removed_identity_verified(RaftGroupCtx *ctx, const RniNodeEvent *event, const char **why);
 static bool raft_peer_allowed(int claimed_sender);
@@ -34309,7 +34311,7 @@ native_empty_control_lock(void)
  * catchup call establishes a majority barrier and brings this target's
  * committed prefix forward. Retry another reader only for this observation. */
 static bool
-native_empty_fresh_barrier(void)
+native_target_fresh_control_barrier(RaftGroupCtx *control, int64 *term, int64 *barrier)
 {
     pg_uuid_t nonce;
     char node[16],request[37];
@@ -34318,9 +34320,10 @@ native_empty_fresh_barrier(void)
     if (!pg_strong_random(nonce.data,16)) return false;
     rci_format_uuid(nonce.data,request); snprintf(node,sizeof(node),"%d",pg_raft_node_id);
     parse_peers();
-    SpinLockAcquire(&empty_recovery.control.cons->mutex);
-    leader=empty_recovery.control.cons->leader_id;
-    SpinLockRelease(&empty_recovery.control.cons->mutex);
+    *term = *barrier = 0;
+    SpinLockAcquire(&control->cons->mutex);
+    leader=control->cons->leader_id;
+    SpinLockRelease(&control->cons->mutex);
     for(slot=0;slot<n_peers;slot++) if(peers[slot].node_id==leader) preferred=slot;
     for(pass=0;pass<n_peers+(preferred>=0?1:0);pass++)
     {
@@ -34344,9 +34347,9 @@ native_empty_fresh_barrier(void)
                dtx_driver_json_scalar(membership,"phase") &&
                !strcmp(dtx_driver_json_scalar(membership,"phase"),"stable"))
             {
-                empty_recovery.term=(int64)dtx_driver_proof_number(membership,"current_term");
-                empty_recovery.barrier=(int64)dtx_driver_proof_number(membership,"journal_commit_index");
-                valid=empty_recovery.term>0 && empty_recovery.barrier>0;
+                *term=(int64)dtx_driver_proof_number(membership,"current_term");
+                *barrier=(int64)dtx_driver_proof_number(membership,"journal_commit_index");
+                valid=*term>0 && *barrier>0;
             }
         }
         if(res) PQclear(res);
@@ -34355,6 +34358,14 @@ native_empty_fresh_barrier(void)
         if(valid) return true;
     }
     return false;
+}
+
+static bool
+native_empty_fresh_barrier(void)
+{
+    return native_target_fresh_control_barrier(&empty_recovery.control,
+                                              &empty_recovery.term,
+                                              &empty_recovery.barrier);
 }
 
 /* Returns 1 for a complete zero-data history, 0 for real historical data,
@@ -34473,4 +34484,273 @@ native_empty_recovery_install(void)
         native_empty_held,native_empty_finish,native_empty_end};
     *find_rendezvous_variable("partdist_native_empty_recovery_v1")=(void *)&provider;
     *find_rendezvous_variable("partdist_verified_node_recovery_scope_v1")=(void *)native_empty_authorized;
+    *find_rendezvous_variable("partdist_verified_unregistered_initial_mvcc_v1")=(void *)native_unregistered_initial_mvcc;
+}
+
+/* Initial MVCC is a property of the original committed, fenced empty heap,
+ * not of an administrator's SQL assertion. This private scope is borrowed by
+ * the partdist receipt writer only while both native transitions are pinned.
+ * It cannot certify a historical replica or initialize business transactions. */
+typedef struct NativeInitialMvcc
+{
+    ShardInitialStorageAuthorizationV1 storage;
+    char cluster[37], incarnation[37], system_identifier[32];
+    bool active;
+} NativeInitialMvcc;
+static NativeInitialMvcc native_initial_mvcc;
+
+static bool
+native_initial_mvcc_proof(int64 gid, const pg_uuid_t *allocation, Oid database,
+                          Oid relation, Oid relfilenode, int32 node,
+                          const char *cluster, const char *incarnation,
+                          const char *system_identifier, uint64 generation,
+                          uint64 local_incarnation)
+{
+    const NativeInitialMvcc *p = &native_initial_mvcc;
+    return p->active && allocation && cluster && incarnation && system_identifier &&
+        gid == (int64)p->storage.group_id && generation == p->storage.generation &&
+        local_incarnation == 1 && database == p->storage.database.database_oid &&
+        relation == p->storage.relation && relfilenode == p->storage.relfilenumber &&
+        node == (int32)p->storage.database.node_id &&
+        !memcmp(allocation, &p->storage.allocation, sizeof(*allocation)) &&
+        !strcmp(cluster, p->cluster) && !strcmp(incarnation, p->incarnation) &&
+        !strcmp(system_identifier, p->system_identifier);
+}
+
+static int
+native_initial_mvcc_history(void *arg, uint64 index, uint64 term,
+                             const void *bytes, size_t length)
+{
+    RaftLogEntry entry;
+    char expected[256];
+    CHECK_FOR_INTERRUPTS();
+    /* A current empty heap is insufficient: reject all data, baseline,
+     * cleanup and membership records, including uncommitted history. */
+    return raft_journal_decode(index, term, bytes, length, &entry, NULL) &&
+        !strcmp(entry.op_type, "OP_NOOP") &&
+        data_local_epoch_payload((int64)term, expected, sizeof(expected)) &&
+        !strcmp(expected, entry.payload) ? 0 : -1;
+}
+
+/* First election precedes explicit MVCC installation. Only the original
+ * fenced empty singleton with no data/ingress history may skip allocator
+ * claim; absent MVCC files on a used replica are never a fresh group proof. */
+static bool
+native_unregistered_initial_mvcc(Oid relation)
+{
+    Oid types[1] = {OIDOID};
+    Datum values[1] = {ObjectIdGetDatum(relation)}, value;
+    ShardManagedDatabaseProofV1 binding;
+    char database[NAMEDATALEN];
+    RaftGroupCtx ctx;
+    RaftInitialBaselineFile baseline;
+    RaftMembershipMachine membership;
+    RaftJournalGuard journal = {0};
+    LOCKTAG transition;
+    int64 gid = 0, last, committed, plsn = -1, physical = -1;
+    uint64 base, base_term, file_last, file_commit, visited = 0;
+    size_t ingress = 0;
+    bool owned, isnull;
+    volatile bool valid = false, held = false;
+
+    if (!OidIsValid(relation) || !IsTransactionState() ||
+        managed_database_proof(&binding, NULL, database) != 1 ||
+        binding.database_oid != MyDatabaseId || !raft_persist_spi_begin(&owned))
+        return false;
+    if (SPI_execute_with_args(
+        "SELECT s.global_shard_id FROM partdist.shard_identity s WHERE s.local_oid=$1 "
+        "AND pg_catalog.pg_relation_size(s.local_oid)=0 AND EXISTS ("
+        "SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.conrelid=s.local_oid "
+        "AND c.conname='shardpg_onboarding_write_fence' AND c.contype='c' "
+        "AND pg_catalog.pg_get_expr(c.conbin,c.conrelid)='false')",
+        1, types, values, NULL, true, 2) == SPI_OK_SELECT && SPI_processed == 1)
+    {
+        value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
+        if (!isnull) gid = DatumGetInt64(value);
+    }
+    raft_persist_spi_end(owned);
+    if (gid <= 0 || !raft_group_ctx(gid, &ctx) ||
+        !restore_persistent_log_if_needed(&ctx) || !raft_admission_healthy(&ctx))
+        return false;
+    data_storage_fence_acquire(relation);
+    transition = raft_transition_lock(&ctx);
+    PG_TRY();
+    {
+        held = LockAcquire(&transition, ExclusiveLock, true, true) != LOCKACQUIRE_NOT_AVAIL;
+        if (held && data_admission_baseline(&ctx, &baseline) && baseline.local_oid == relation)
+        {
+            SpinLockAcquire(&ctx.log->mutex);
+            last = ctx.log->last_log_index;
+            committed = ctx.log->commit_index;
+            valid = last == committed && group_membership_machine_locked(&ctx, &membership);
+            SpinLockRelease(&ctx.log->mutex);
+            valid = valid && !membership.has_pending && membership.committed.phase == RAFT_MEMBERSHIP_STABLE &&
+                membership.committed.old_count == 1 && membership.committed.old_voters[0] == (uint32)pg_raft_node_id &&
+                !membership.committed.new_count && !membership.committed.learner_count &&
+                data_group_verify_rdl_physical(&ctx, last, &plsn, &physical) && !plsn && !physical;
+            if (valid && raft_journal_open(&ctx, &journal))
+                valid = rdl_base_index(journal.journal, &base, &base_term) == 0 && !base && !base_term &&
+                    rdl_last_index(journal.journal, &file_last) == 0 && file_last == (uint64)last &&
+                    rdl_commit_index(journal.journal, &file_commit) == 0 && file_commit == (uint64)committed &&
+                    rdl_ingress_count(journal.journal, &ingress) == 0 && !ingress &&
+                    rdl_visit_entries(journal.journal, 1, SIZE_MAX, native_initial_mvcc_history, NULL, &visited) == 0 && visited == file_last;
+            else valid = false;
+        }
+    }
+    PG_FINALLY();
+    {
+        raft_journal_close(&journal);
+        if (held) raft_transition_release(&transition);
+    }
+    PG_END_TRY();
+    return valid;
+}
+
+PG_FUNCTION_INFO_V1(pg_raft_mvcc_install_initial_receipt);
+Datum
+pg_raft_mvcc_install_initial_receipt(PG_FUNCTION_ARGS)
+{
+    int64 gid = PG_GETARG_INT64(0), control_term, control_barrier, last, committed;
+    pg_uuid_t *allocation = PG_GETARG_UUID_P(1);
+    RaftGroupCtx control, data;
+    RaftMembershipMachine membership;
+    RaftInitialBaselineFile baseline;
+    RaftJournalGuard journal = {0};
+    ShardManagedDatabaseProofV1 binding;
+    char database_name[NAMEDATALEN];
+    LOCKTAG control_transition, data_transition;
+    volatile bool control_held = false, data_held = false, borrowed = false;
+    bool valid;
+    uint64 base, base_term, file_last, file_commit, visited = 0;
+    size_t ingress = 0;
+    int64 plsn = -1, physical = -1;
+    Oid relation;
+    Datum answer = (Datum)0;
+    ShardpgVerifiedInitialMvccProofHook *hook;
+    ShardpgVerifiedInitialMvccProofHook recovered;
+    PGFunction receipt;
+    void **storage;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE), errmsg("pg_raft: initial MVCC requires superuser")));
+    if (gid <= 0 || IsTransactionBlock() || IsSubTransaction() ||
+        TransactionIdIsValid(GetTopTransactionIdIfAny()))
+        ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION), errmsg("pg_raft: initial MVCC requires standalone autocommit")));
+    hook = (ShardpgVerifiedInitialMvccProofHook *)dlsym(RTLD_DEFAULT, "partdist_verified_initial_mvcc_onboarding_v1");
+    receipt = (PGFunction)dlsym(RTLD_DEFAULT, "partdist_shard_mvcc_onboarding_register");
+    recovered = (ShardpgVerifiedInitialMvccProofHook)dlsym(RTLD_DEFAULT, "ShardMvccInitialReceiptRecovered");
+    storage = find_rendezvous_variable("partdist_initial_schema_storage_v1");
+    if (!hook || !receipt || !recovered || *hook || native_initial_mvcc.active || !storage || !*storage)
+        ereport(ERROR, (errmsg("pg_raft: matching initial MVCC and schema storage providers are unavailable")));
+    parse_peers();
+    restore_groups_if_needed();
+    if (!enableFsync || !refresh_control_genesis() ||
+        control_local_identity_state != RNI_ACTIVE ||
+        managed_database_proof(&binding, NULL, database_name) != 1 ||
+        !raft_control_ctx(&control) || !restore_persistent_log_if_needed(&control) ||
+        !native_target_fresh_control_barrier(&control, &control_term, &control_barrier) ||
+        !raft_group_ctx(gid, &data) || !restore_persistent_log_if_needed(&data) ||
+        !raft_admission_healthy(&data))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: initial MVCC native identity or fresh control authority is unavailable"),
+                        errhint("Preserve the original allocation. Restore identity, control quorum and data-group recovery, then retry the same request.")));
+    relation = data_bootstrap_relation_candidate(gid);
+    /* Relation/storage fences precede native transitions. Conditional locks
+     * prevent an administration request from deadlocking an in-flight apply. */
+    if (!OidIsValid(relation) || !ConditionalLockRelationOid(relation, AccessExclusiveLock))
+        ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE), errmsg("pg_raft: initial MVCC physical relation is busy or missing")));
+    data_storage_fence_acquire(relation);
+    control_transition = raft_transition_lock(&control);
+    data_transition = raft_transition_lock(&data);
+    PG_TRY();
+    {
+        data_held = LockAcquire(&data_transition, ExclusiveLock, true, true) != LOCKACQUIRE_NOT_AVAIL;
+        control_held = LockAcquire(&control_transition, ExclusiveLock, true, true) != LOCKACQUIRE_NOT_AVAIL;
+        if (!data_held || !control_held)
+            ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE), errmsg("pg_raft: initial MVCC native transition is busy; retry the same allocation")));
+        SpinLockAcquire(&control.cons->mutex);
+        valid = control.cons->current_term == control_term;
+        SpinLockRelease(&control.cons->mutex);
+        if (!valid || !raft_admission_healthy(&control) || !raft_journal_open(&control, &journal))
+            elog(ERROR, "pg_raft: initial MVCC control epoch changed");
+        valid = rdl_commit_index(journal.journal, &file_commit) == 0 && file_commit >= (uint64)control_barrier;
+        raft_journal_close(&journal);
+        if (!valid)
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("pg_raft: initial MVCC fresh control prefix is not caught up")));
+        if (!data_admission_baseline(&data, &baseline) || baseline.local_oid != relation)
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("pg_raft: original native initial placement is unavailable")));
+        if (memcmp(baseline.allocation_request, allocation->data, UUID_LEN))
+            ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                            errmsg("pg_raft: MVCC allocation UUID differs from the original placement")));
+        rci_format_uuid(binding.cluster.data, native_initial_mvcc.cluster);
+        rci_format_uuid(binding.node_incarnation.data, native_initial_mvcc.incarnation);
+        snprintf(native_initial_mvcc.system_identifier, sizeof(native_initial_mvcc.system_identifier), UINT64_FORMAT, binding.system_identifier);
+        if (recovered(gid, allocation, MyDatabaseId, relation, baseline.relfilenode,
+                      (int32)binding.node_id, native_initial_mvcc.cluster,
+                      native_initial_mvcc.incarnation, native_initial_mvcc.system_identifier,
+                      baseline.group_generation, baseline.local_incarnation))
+            answer = DirectFunctionCall1(jsonb_in, CStringGetDatum(psprintf(
+                "{\"state\":\"registration_durable\",\"group_id\":%lld,\"relation_id\":%u,"
+                "\"relfilenode\":%u,\"already_registered\":true,\"historical_initialization\":true,"
+                "\"partwal_notification_emitted\":false}", (long long)gid, relation, baseline.relfilenode)));
+        else
+        {
+            SpinLockAcquire(&data.cons->mutex);
+            valid = data.cons->state == RAFT_LEADER && data.cons->leader_id == pg_raft_node_id;
+            SpinLockRelease(&data.cons->mutex);
+            SpinLockAcquire(&data.log->mutex);
+            last = data.log->last_log_index;
+            committed = data.log->commit_index;
+            valid = valid && group_membership_machine_locked(&data, &membership);
+            SpinLockRelease(&data.log->mutex);
+            if (!valid || membership.has_pending || membership.committed.phase != RAFT_MEMBERSHIP_STABLE ||
+                membership.committed.old_count != 1 || membership.committed.old_voters[0] != (uint32)pg_raft_node_id ||
+                membership.committed.new_count || membership.committed.learner_count || last != committed ||
+                !data_group_verify_rdl_physical(&data, last, &plsn, &physical) || plsn != 0 || physical != 0 ||
+                !raft_journal_open(&data, &journal))
+                elog(ERROR, "pg_raft: initial MVCC requires the original empty singleton history");
+            valid = rdl_base_index(journal.journal, &base, &base_term) == 0 && base == 0 && base_term == 0 &&
+                rdl_last_index(journal.journal, &file_last) == 0 && file_last == (uint64)last &&
+                rdl_commit_index(journal.journal, &file_commit) == 0 && file_commit == (uint64)committed &&
+                rdl_ingress_count(journal.journal, &ingress) == 0 && ingress == 0 &&
+                rdl_visit_entries(journal.journal, 1, SIZE_MAX, native_initial_mvcc_history, NULL, &visited) == 0 && visited == file_last;
+            raft_journal_close(&journal);
+            if (!valid) elog(ERROR, "pg_raft: initial MVCC history is incomplete or contains prior data/membership work");
+            memset(&native_initial_mvcc, 0, sizeof(native_initial_mvcc));
+            native_initial_mvcc.storage.version = 1;
+            native_initial_mvcc.storage.bytes = sizeof(ShardInitialStorageAuthorizationV1);
+            native_initial_mvcc.storage.database = binding;
+            native_initial_mvcc.storage.group_id = (uint64)gid;
+            native_initial_mvcc.storage.generation = baseline.group_generation;
+            native_initial_mvcc.storage.allocation_index = baseline.allocation_index;
+            native_initial_mvcc.storage.allocation_term = baseline.allocation_term;
+            native_initial_mvcc.storage.allocation = *allocation;
+            native_initial_mvcc.storage.relation = relation;
+            native_initial_mvcc.storage.relfilenumber = baseline.relfilenode;
+            /* Rechecks the original committed native CREATE, its exact fileset,
+             * durable storage receipt, zero checkpoint and immutable tuple layout.
+             * Missing historical components cannot be created in this scope. */
+            if (!((ShardInitialStorageProviderV1)*storage)(&native_initial_mvcc.storage))
+                elog(ERROR, "pg_raft: original schema storage proof is unavailable");
+            rci_format_uuid(binding.cluster.data, native_initial_mvcc.cluster);
+            rci_format_uuid(binding.node_incarnation.data, native_initial_mvcc.incarnation);
+            snprintf(native_initial_mvcc.system_identifier, sizeof(native_initial_mvcc.system_identifier), UINT64_FORMAT, binding.system_identifier);
+            native_initial_mvcc.active = true;
+            *hook = native_initial_mvcc_proof;
+            borrowed = true;
+            answer = DirectFunctionCall2(receipt, Int64GetDatum(gid), UUIDPGetDatum(allocation));
+        }
+    }
+    PG_FINALLY();
+    {
+        if (borrowed) *hook = NULL;
+        memset(&native_initial_mvcc, 0, sizeof(native_initial_mvcc));
+        raft_journal_close(&journal);
+        if (control_held) raft_transition_release(&control_transition);
+        if (data_held) raft_transition_release(&data_transition);
+    }
+    PG_END_TRY();
+    PG_RETURN_DATUM(answer);
 }

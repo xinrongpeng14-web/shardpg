@@ -68,6 +68,7 @@
 
 extern Datum pg_partdist_partwal_initialize_pristine(PG_FUNCTION_ARGS);
 extern Datum pg_partdist_prepare_replay_schema(PG_FUNCTION_ARGS);
+extern Datum pg_partdist_replay_schema_ready(PG_FUNCTION_ARGS);
 
 typedef struct SchemaTaskSlot
 {
@@ -974,7 +975,9 @@ initial_schema_storage(const ShardInitialStorageAuthorizationV1 *auth)
         initial_checkpoint_borrowed = false;
     }
     PG_END_TRY();
-    if (!DatumGetBool(DirectFunctionCall1(pg_partdist_prepare_replay_schema,
+    if (!DatumGetBool(DirectFunctionCall1(pg_partdist_replay_schema_ready,
+                                          ObjectIdGetDatum(auth->relation))) &&
+        !DatumGetBool(DirectFunctionCall1(pg_partdist_prepare_replay_schema,
                                           ObjectIdGetDatum(auth->relation))))
         elog(ERROR, "initial replay tuple layout was not confirmed");
     return true;

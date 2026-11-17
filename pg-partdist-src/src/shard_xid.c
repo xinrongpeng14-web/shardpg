@@ -22,6 +22,7 @@
 #include "tso.h"
 #include "shard_visibility.h"
 #include "shard_mvcc_onboarding.h"
+#include "shard_storage_guard.h"
 #include "funcapi.h"			/* T5.1 SQL 包装：复合类型返回 */
 
 #include <dirent.h>
@@ -3154,6 +3155,56 @@ shard_mvcc_evidence_empty(Oid relid)
         }
     FreeDir(dir);
     return empty;
+}
+
+bool
+ShardMvccInitialReceiptRecovered(int64 gid, const pg_uuid_t *allocation,
+    Oid database, Oid relation, Oid relfilenode, int32 node,
+    const char *cluster, const char *incarnation, const char *system_identifier,
+    uint64 generation, uint64 local_incarnation)
+{
+    ShardMvccAdmission expected = {0}, existing;
+    ShardXidDiskState disk;
+    char path[MAXPGPATH], dir[MAXPGPATH];
+
+    if (!allocation || !cluster || !incarnation || !system_identifier ||
+        gid <= 0 || database != MyDatabaseId || !OidIsValid(relation) ||
+        !OidIsValid(relfilenode) || node <= 0 || !generation || !local_incarnation ||
+        !ShardStorageTransactionWriteHeld(relation) ||
+        !CheckRelationOidLockedByMe(relation, AccessExclusiveLock, true))
+        elog(ERROR, "MVCC receipt reconciliation lacks its native relation/storage fences");
+    expected.magic = SHARD_MVCC_ADMIT_MAGIC;
+    expected.version = SHARD_MVCC_ADMIT_VERSION;
+    expected.group_id = (uint64)gid;
+    expected.generation = generation;
+    expected.local_incarnation = local_incarnation;
+    expected.database_id = database;
+    expected.relation_id = relation;
+    expected.relfilenode = relfilenode;
+    expected.node_id = node;
+    memcpy(expected.allocation, allocation->data, UUID_LEN);
+    strlcpy(expected.cluster_uuid, cluster, sizeof(expected.cluster_uuid));
+    strlcpy(expected.node_incarnation, incarnation, sizeof(expected.node_incarnation));
+    strlcpy(expected.system_identifier, system_identifier, sizeof(expected.system_identifier));
+    snprintf(dir, sizeof(dir), "%s/%s", DataDir, SHARD_MVCC_ADMIT_DIR);
+    snprintf(path, sizeof(path), "%s/" UINT64_FORMAT, dir, (uint64)gid);
+    if (!shard_mvcc_admission_read(path, &existing)) return false;
+    if (memcmp(&existing, &expected, offsetof(ShardMvccAdmission, phase)))
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("original MVCC receipt has a different native allocation or identity")));
+    if (existing.phase != SHARD_MVCC_ADMIT_DONE) return false;
+    if (!ShardMvccWatermarkFileExists(relation) || !ShardClogDirExists(relation))
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("completed MVCC admission has lost its watermark or evidence directory")));
+    /* A successful initialization remains successful after allocator claim,
+     * member changes or data writes. Validate existing watermarks, never reset
+     * them to zero to make an exact request retry resemble first admission. */
+    shard_xid_read_state(relation, &disk);
+    shard_mvcc_sync_path(path);
+    shard_mvcc_sync_path(dir);
+    snprintf(path, sizeof(path), "%s/%s/%u", DataDir, SHARD_XID_DIR, relation);
+    shard_mvcc_sync_path(path);
+    snprintf(path, sizeof(path), "%s/%s/%u", DataDir, SHARD_CLOG_DIR, relation);
+    shard_mvcc_sync_path(path);
+    return true;
 }
 
 PG_FUNCTION_INFO_V1(partdist_shard_mvcc_onboarding_register);

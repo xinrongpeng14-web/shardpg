@@ -172,6 +172,11 @@ try:
         cpp = '-I'+str(source/'include')+' -I'+str(root/'source/pg-partdist-src/include')+' -I'+str(citus_headers)+' -I'+str(prefix/'include')
         if not args.reuse_build or changed_c:
             run(['nice','-n','10','make','-C',source,'-j2','PG_CONFIG='+str(prefix/'bin/pg_config'),'PG_CPPFLAGS='+cpp], name+'-build', timeout=1200)
+            diagnostics = (root/(name+'-build.stderr')).read_text()
+            critical_warnings = (
+                '-Wint-conversion', '-Wincompatible-pointer-types',
+                '-Wimplicit-function-declaration', '-Wreturn-type', '-Wformat]')
+            assert not any(warning in diagnostics for warning in critical_warnings), diagnostics
         run(['make','-C',source,'PG_CONFIG='+str(prefix/'bin/pg_config'),'install'], name+'-private-install')
         sources[name] = source
     result['source_sha256'] = {str(p.relative_to(root/'source')):hashlib.sha256(p.read_bytes()).hexdigest()

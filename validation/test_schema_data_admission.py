@@ -24,7 +24,10 @@ p.add_argument('--fixture', required=True)
 p.add_argument('--build', required=True)
 p.add_argument('--run', required=True)
 p.add_argument('--followers', action='store_true')
+p.add_argument('--verify-mvcc-receipt', action='store_true')
+p.add_argument('--through-learner-storage', action='store_true')
 a = p.parse_args()
+assert not a.through_learner_storage or (a.followers and not a.verify_mvcc_receipt)
 assert re.fullmatch(r'schema-native-r[0-9]+', a.fixture)
 assert re.fullmatch(r'driver-replay-r[0-9]+', a.build)
 assert re.fullmatch(r'schema-admit-r[0-9]+', a.run)
@@ -52,6 +55,8 @@ os.chown(root, account.pw_uid, account.pw_gid)
 passfile = base/'admission/pgpass'
 result = {'passed': False, 'scope': __doc__, 'fixture': a.fixture,
           'build': a.build, 'queries': [], 'commands': [], 'steps': []}
+result['full_business_acceptance'] = False
+result['through_learner_storage_only'] = a.through_learner_storage
 started = set()
 connections = {}
 (root/'test-script.py').write_bytes(Path(__file__).read_bytes())
@@ -136,9 +141,58 @@ try:
         query(n, 'COMMIT')
     operation = query(1, "SELECT operation_id::text FROM partdist.shardpg_onboarding_operation WHERE table_oid='customer'::regclass")[0][0]
     result['original_operation'] = operation
+    if a.verify_mvcc_receipt:
+        source, gid, allocation = query(1,
+            'SELECT f.source_node,f.shard_id,s.allocation_request::text '
+            'FROM partdist.shardpg_onboarding_follower f '
+            'JOIN partdist.shardpg_onboarding_shard s USING(operation_id,shard_id) '
+            "WHERE f.operation_id=%s AND f.stage<>'planned' ORDER BY f.shard_id,f.target_node LIMIT 1",
+            (operation,))[0]
+        receipt_path = data[source]/'pg_shard_mvcc_admission'/str(gid)
+        receipt_bytes = receipt_path.read_bytes()
+        status = query(source, 'SELECT partdist.pg_raft_membership_status(%s)', (gid,))[0][0]
+        assert status['learners'], status
+
+        def recovered():
+            for retry in range(10):
+                try:
+                    return query(source, 'SELECT partdist.pg_raft_mvcc_install_initial_receipt(%s,%s::uuid)',
+                                 (gid, allocation))[0][0]
+                except psycopg2.Error as error:
+                    # The authority lookup can race an ordinary election or
+                    # control catchup. This retry retains all original IDs.
+                    if not any(word in (error.diag.message_primary or str(error)) for word in
+                               ['fresh control', 'control epoch changed', 'transition is busy',
+                                'physical relation is busy']): raise
+                    if retry == 9: raise
+                    time.sleep(.3)
+
+        first = recovered()
+        assert first['state'] == 'registration_durable' and first['already_registered']
+        try:
+            query(source, 'SELECT partdist.shard_mvcc_onboarding_register(%s,%s::uuid)', (gid, allocation))
+            raise AssertionError('Direct MVCC writer accepted an absent native proof')
+        except psycopg2.Error as error:
+            assert error.pgcode == '0A000' and 'verified, locked initial-history proof' in error.diag.message_primary
+        try:
+            query(source, 'SELECT partdist.pg_raft_mvcc_install_initial_receipt(%s,%s::uuid)',
+                  (gid, '11111111-2222-4333-8444-555555555555'))
+            raise AssertionError('Native MVCC accepted a different original allocation')
+        except psycopg2.Error as error:
+            assert error.pgcode == '22023' and 'allocation UUID differs' in error.diag.message_primary
+        second = recovered()
+        assert second == first and receipt_path.read_bytes() == receipt_bytes
+        after = query(source, 'SELECT partdist.pg_raft_membership_status(%s)', (gid,))[0][0]
+        assert after['committed_voters'] == status['committed_voters']
+        assert after['learners'] == status['learners']
+        result['mvcc_receipt_recovered'] = {
+            'source': source, 'group': gid, 'allocation': allocation,
+            'receipt_sha256_unchanged': hashlib.sha256(receipt_bytes).hexdigest(),
+            'first': first, 'second': second, 'membership_unchanged': True,
+            'absent_proof_and_wrong_allocation_rejected': True}
     last_unconfirmed = None
     same_unconfirmed = 0
-    for attempt in range(80 if a.followers else 20):
+    for attempt in range(0 if a.verify_mvcc_receipt else (160 if a.followers else 20)):
         rows = query(1, 'SELECT * FROM shardpg.resume_table_onboarding(%s)', (operation,))
         result['steps'].append({'attempt': attempt, 'rows': rows})
         observed = query(1, "SELECT partdist.shardpg_onboarding_status('customer'::regclass)")[0][0]
@@ -149,16 +203,37 @@ try:
         if a.followers and observed['state'] in ('activation_authorized', 'active'):
             result['followers_completed'] = True
             break
+        if a.through_learner_storage and rows[0][0] == 'storage_prepared':
+            detail = rows[0][1]
+            gid, source, target = detail['shard_id'], detail['source_node'], detail['target_node']
+            membership = query(source, 'SELECT partdist.pg_raft_membership_status(%s)', (gid,))[0][0]
+            assert membership['committed_voters'] == [source] and target in membership['learners']
+            local = query(target, 'SELECT partdist.pg_raft_local_incarnation_status(%s)', (gid,))[0][0]
+            assert local['state'] == 'staging' and local['request_id'] == detail['invitation']
+            saved = query(target,
+                'SELECT invitation::text,source_node,target_node,local_oid,relfilenode '
+                'FROM partdist.learner_storage_prepare WHERE group_id=%s', (gid,))[0]
+            assert saved[:3] == (detail['invitation'], source, target)
+            assert saved[3:] == (detail['result']['local_oid'], detail['result']['relfilenode'])
+            own = [r for r in prior['physical_receipts'][str(target)] if r[1] != gid]
+            assert own, 'Target must already have another original shard'
+            for original in own:
+                assert query(target, 'SELECT relfilenode,pg_relation_size(oid) FROM pg_class WHERE oid=%s',
+                             (original[2],)) == [(original[3], 0)]
+            result['learner_storage_completed'] = {'detail': detail, 'membership': membership,
+                'target_incarnation': local, 'original_shards_preserved': own}
+            break
         combined = json.dumps(rows)
-        if any(word in combined for word in ['unknown', 'failed', 'unavailable']):
+        if any(word in combined for word in ['unknown', 'failed', 'unavailable']) or any(
+                row[0].endswith('_pending') and row[1].get('message') for row in rows):
             result.setdefault('first_unconfirmed', {'attempt': attempt, 'rows': rows})
             same_unconfirmed = same_unconfirmed+1 if combined == last_unconfirmed else 1
             last_unconfirmed = combined
             if same_unconfirmed >= 3:
                 raise AssertionError('Same production stage remains unconfirmed after idempotent retries: '+combined)
         time.sleep(.3)
-    assert result.get('initial_data_groups_admitted'), result.get('onboarding')
-    if not a.followers:
+    assert a.verify_mvcc_receipt or result.get('initial_data_groups_admitted'), result.get('onboarding')
+    if not a.followers and not a.verify_mvcc_receipt:
         result['initial_checkpoints'] = {}
         for n, receipts in prior['physical_receipts'].items():
             for receipt in receipts:
@@ -169,7 +244,8 @@ try:
                 assert (magic, relation, wal_lsn, part_lsn) == (0x43484B50, receipt[3], 0, 0), path
                 result['initial_checkpoints'][str(path)] = {
                     'relfilenumber': relation, 'pg_wal_lsn': wal_lsn, 'partition_lsn': part_lsn}
-    if a.followers: assert result.get('followers_completed'), result.get('onboarding')
+    if a.followers:
+        assert result.get('learner_storage_completed') if a.through_learner_storage else result.get('followers_completed'), result.get('onboarding')
     result['passed'] = True
 except BaseException:
     result['error'] = traceback.format_exc()

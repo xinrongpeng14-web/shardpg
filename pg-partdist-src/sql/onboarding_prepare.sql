@@ -3,6 +3,13 @@
 -- pg_raft binaries. This script deliberately leaves protocol version 0: the
 -- learner promotion, route and cleanup protocols must also be complete.
 
+-- Native outer endpoint validates original CREATE, allocation, RLI, full
+-- empty history and fresh control authority before borrowing the MVCC writer.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_mvcc_install_initial_receipt(bigint,uuid)
+RETURNS jsonb AS '$libdir/pg_raft','pg_raft_mvcc_install_initial_receipt'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_mvcc_install_initial_receipt(bigint,uuid) FROM PUBLIC;
+
 CREATE TABLE IF NOT EXISTS partdist.shardpg_onboarding_operation (
     operation_id uuid PRIMARY KEY DEFAULT pg_catalog.gen_random_uuid(),
     table_oid oid NOT NULL UNIQUE,
