@@ -6925,9 +6925,17 @@ BEGIN
     END IF;
     PERFORM partdist.dtx_apply_decision(p_xid,p_verdict,p_cts);
     IF partdist.dtx_pending_exists(p_xid) THEN RETURN false; END IF;
-    FOR b IN SELECT p.gid FROM partdist.dtx_participant p
-             JOIN pg_prepared_xacts x USING(gid)
-             WHERE p.dtxid=p_xid AND x.database=current_database()
+    -- Registration is a locator only. Native sealed branches, including a
+    -- catalog-only driver, remain discoverable after that SQL row is lost.
+    -- The core's original GXACT verifier still authorizes each completion.
+    FOR b IN
+        SELECT p.gid FROM partdist.dtx_participant p
+        JOIN pg_prepared_xacts x USING(gid)
+        WHERE p.dtxid=p_xid AND x.database=current_database()
+        UNION
+        SELECT x.gid FROM pg_prepared_xacts x
+        WHERE x.database=current_database()
+          AND x.gid ~ format('^shardpg_fc_%s_%s_[1-9][0-9]*$',p_xid,p_coord)
     LOOP
         BEGIN
             PERFORM partdist.dtx_self(format('%s PREPARED %L',
