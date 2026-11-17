@@ -2191,6 +2191,7 @@ DtxDispatchWorkerMain(Datum arg)
     BackgroundWorkerInitializeConnection("postgres", NULL, 0);
     for (;;)
     {
+        volatile long retry_delay_ms = 5000L;
         CHECK_FOR_INTERRUPTS();
         if (ShutdownRequestPending) proc_exit(0);
         if (ConfigReloadPending)
@@ -2207,7 +2208,14 @@ DtxDispatchWorkerMain(Datum arg)
                                          PGC_S_SESSION, GUC_ACTION_LOCAL, true, 0, false);
             PushActiveSnapshot(GetTransactionSnapshot());
             SPI_connect();
-            (void) SPI_execute("SELECT partdist.dtx_dispatch()", false, 0);
+            if (SPI_execute("SELECT partdist.dtx_dispatch()", false, 0) == SPI_OK_SELECT &&
+                SPI_processed == 1 && SPI_tuptable != NULL)
+            {
+                bool isnull;
+                Datum delivered = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
+                if (!isnull && DatumGetInt32(delivered) > 0)
+                    retry_delay_ms = 1000L;
+            }
             SPI_finish();
             PopActiveSnapshot();
             CommitTransactionCommand();
@@ -2220,6 +2228,7 @@ DtxDispatchWorkerMain(Datum arg)
             error = CopyErrorData();
             FlushErrorState();
             AbortCurrentTransaction();
+            retry_delay_ms = 5000L;
             pgstat_report_activity(STATE_IDLE, NULL);
             /* Retain the original durable decision for retry, but do not
              * silently hide an unavailable proof, endpoint or SQL failure. */
@@ -2228,8 +2237,14 @@ DtxDispatchWorkerMain(Datum arg)
             FreeErrorData(error);
         }
         PG_END_TRY();
+        /* A dispatch scans and validates every local leader's durable
+         * transaction history, even before the first business transaction.
+         * Five idle nodes doing that every second can starve AppendEntries
+         * and node recovery. Back off after an empty/error pass; keep the
+         * short interval when actual deliveries made progress. This changes
+         * retry latency only, never a decision, vote, ACK or pending receipt. */
         (void) WaitLatch(MyLatch, WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
-                         1000L, PG_WAIT_EXTENSION);
+                         retry_delay_ms, PG_WAIT_EXTENSION);
         ResetLatch(MyLatch);
     }
 }
