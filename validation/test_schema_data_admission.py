@@ -325,8 +325,15 @@ try:
             transient = any(word in combined for word in (
                 'no stable current-term committed prefix', 'fresh control',
                 'waiting for its control anchor', 'Resource temporarily unavailable',
-                'did not acknowledge group', 'current-term quorum barrier'))
-            if same_unconfirmed >= 3 and (not transient or time.monotonic()-unconfirmed_since >= 30):
+                'did not acknowledge group', 'current-term quorum barrier',
+                'native fileset group transition is busy',
+                'replay or business access is busy', 'replay is busy',
+                'replica physical replay is still behind',
+                'stable applied source prefix', 'prefix or another membership change is still pending'))
+            # Conditional lock/quorum observations retain the same request.
+            # Let the existing bounded per-phase deadline govern them; three
+            # quick polls are not evidence that an active peer has failed.
+            if same_unconfirmed >= 3 and not transient:
                 raise AssertionError('Same production stage remains unconfirmed after idempotent retries: '+combined)
         time.sleep(a.poll_seconds)
     assert a.verify_mvcc_receipt or result.get('initial_data_groups_admitted'), result.get('onboarding')

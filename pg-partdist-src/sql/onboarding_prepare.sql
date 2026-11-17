@@ -1094,7 +1094,10 @@ BEGIN
   SELECT * INTO STRICT s FROM partdist.shardpg_onboarding_shard
    WHERE operation_id=f.operation_id AND shard_id=f.shard_id;
   BEGIN
-   raw:=partdist.node_exec(f.source_node,format(
+   -- Initialization belongs to the immutable CREATE placement, even when
+   -- another committed voter now leads and supplies this learner's baseline.
+   -- A learner-origin source has no original allocation receipt to observe.
+   raw:=partdist.node_exec(s.placement_node,format(
     'SELECT partdist.pg_raft_mvcc_install_initial_receipt(%s,%L::uuid)::text',
     f.shard_id,s.allocation_request));
    answer:=raw::jsonb;
