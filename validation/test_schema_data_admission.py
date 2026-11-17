@@ -31,12 +31,14 @@ p.add_argument('--business', action='store_true')
 p.add_argument('--continue-business-from')
 p.add_argument('--election-timeout-ms',type=int)
 p.add_argument('--poll-seconds',type=float,default=1.0)
+p.add_argument('--management-timeout-ms',type=int,default=300000)
 a = p.parse_args()
 assert not a.through_learner_storage or (a.followers and not a.verify_mvcc_receipt)
 assert not a.business or (a.followers and not a.verify_mvcc_receipt and not a.through_learner_storage)
 assert not a.continue_business_from or (a.business and re.fullmatch(r'schema-admit-r[0-9]+',a.continue_business_from))
 assert a.election_timeout_ms is None or 5000<=a.election_timeout_ms<=60000
 assert .3<=a.poll_seconds<=5
+assert 1000<=a.management_timeout_ms<=600000
 assert re.fullmatch(r'schema-native-r[0-9]+', a.fixture)
 assert re.fullmatch(r'driver-replay-r[0-9]+', a.build)
 assert re.fullmatch(r'schema-admit-r[0-9]+', a.run)
@@ -69,6 +71,7 @@ result['through_learner_storage_only'] = a.through_learner_storage
 result['debug_stack_permission_preload'] = a.debug_stacks
 result['election_timeout_override_ms']=a.election_timeout_ms
 result['management_poll_seconds']=a.poll_seconds
+result['management_statement_timeout_ms']=a.management_timeout_ms
 started = set()
 connections = {}
 (root/'test-script.py').write_bytes(Path(__file__).read_bytes())
@@ -140,6 +143,12 @@ try:
             '-c external_pid_file='+str(root/f'node{n}.pid')])
         if a.election_timeout_ms is not None:
             options+=' -c pg_raft.election_timeout_ms='+str(a.election_timeout_ms)
+        if a.debug_stacks:
+            # Keep the server's error location and native lock backtrace if
+            # the production lock lifecycle fails. This is observational;
+            # it changes no timeout, error handling or lock acquisition.
+            options+=' -c log_error_verbosity=verbose'
+            options+=' -c backtrace_functions=LockRelease,FastPathGetRelationLockEntry,LockRefindAndRelease'
         started.add(n)
         run([prefix/'bin/pg_ctl', '-D', data[n], '-l', log, '-o', options, '-w', '-t', '30', 'start'], f'start-{n}')
         c = psycopg2.connect(host='127.0.0.1', port=ports[n], user='postgres', dbname='postgres',
@@ -241,7 +250,11 @@ try:
     # The bounded physical baseline may take longer than the short status
     # probes on a CPU-limited five-postmaster fixture. Its original UUID and
     # durable phase are retained; a timed-out caller is an unknown result.
-    query(1, 'SET statement_timeout=90000')
+    # Match shardpgctl's ordinary 300-second management request budget.
+    # A baseline emits a whole bounded image before returning its next
+    # durable stage; the former 90-second fixture canceled it prematurely.
+    # Neither a larger budget nor partial descriptors count as acceptance.
+    query(1, 'SET statement_timeout=%s', (a.management_timeout_ms,))
     admission_deadline = time.monotonic()+180
     confirmed_progress = set()
     for attempt in range(0 if (a.verify_mvcc_receipt or a.continue_business_from) else (512 if a.followers else 20)):

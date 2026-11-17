@@ -768,6 +768,42 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION partdist.shardpg_onboarding_recover_original(uuid,bigint) FROM PUBLIC;
 
+-- Resume an established voter only through the native, image-verifying
+-- demotion endpoint. A historical promoted flag is never cleared by SQL.
+CREATE OR REPLACE FUNCTION partdist.shardpg_onboarding_resume_replay(
+ p_operation uuid,p_shard bigint,p_leader integer,p_voters jsonb)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
+DECLARE candidate integer; answer jsonb; outcomes jsonb:='[]'::jsonb;
+ code text; message text; extra text; hint text;
+BEGIN
+ IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname=current_user AND rolsuper)
+    OR NOT citus_is_coordinator()
+    OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id')
+    OR NOT EXISTS(SELECT FROM partdist.shardpg_onboarding_operation o
+       JOIN partdist.shardpg_onboarding_shard s USING(operation_id)
+       WHERE o.operation_id=p_operation AND o.state='awaiting_membership' AND s.shard_id=p_shard)
+    OR jsonb_typeof(p_voters) IS DISTINCT FROM 'array'
+    OR NOT(p_voters @> to_jsonb(ARRAY[p_leader])) THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='voter replay resume requires the original pending onboarding and observed voter set';
+ END IF;
+ FOR candidate IN SELECT value::integer FROM jsonb_array_elements_text(p_voters)
+   WHERE value::integer<>p_leader ORDER BY value::integer LOOP
+  BEGIN
+   answer:=partdist.node_exec(candidate,format(
+    'SELECT partdist.pg_raft_group_resume_verified_replay(%s)::text',p_shard))::jsonb;
+   outcomes:=outcomes||jsonb_build_array(jsonb_build_object('node',candidate,'result',answer));
+  EXCEPTION WHEN OTHERS THEN
+   GET STACKED DIAGNOSTICS code=RETURNED_SQLSTATE,message=MESSAGE_TEXT,
+    extra=PG_EXCEPTION_DETAIL,hint=PG_EXCEPTION_HINT;
+   outcomes:=outcomes||jsonb_build_array(jsonb_build_object('node',candidate,
+    'sqlstate',code,'message',message,'detail',extra,'hint',hint));
+  END;
+ END LOOP;
+ RETURN jsonb_build_object('state','voter_replay_resume_observed','replicas',outcomes,
+  'retry_same_operation',true,'source_cleanup_allowed',false);
+END $fn$;
+REVOKE ALL ON FUNCTION partdist.shardpg_onboarding_resume_replay(uuid,bigint,integer,jsonb) FROM PUBLIC;
+
 -- Advance one independently committed stage. Only the original request UUIDs
 -- authorize retries; stage rows are progress hints, never consensus evidence.
 CREATE OR REPLACE FUNCTION shardpg.resume_table_onboarding(p_request text)
@@ -966,6 +1002,8 @@ BEGIN
      IF error_message LIKE '%original replica requires a verified replay baseline after demotion%'
         OR error_message LIKE '%leader physical recovery proof is incomplete%' THEN
       answer:=partdist.shardpg_onboarding_recover_original(op.operation_id,s.shard_id);
+     ELSIF error_message LIKE '%已升主，不再回放别人的流%' THEN
+      answer:=partdist.shardpg_onboarding_resume_replay(op.operation_id,s.shard_id,leader,status->'committed_voters');
      END IF;
      step:='replica_recovery_pending';detail:=jsonb_build_object('operation_id',op.operation_id,
       'shard_id',s.shard_id,'proof',target_status,'original_recovery',answer,
@@ -1234,6 +1272,9 @@ BEGIN
       OR error_message LIKE '%leader physical recovery proof is incomplete%' THEN
     answer:=answer||jsonb_build_object('original_recovery',
      partdist.shardpg_onboarding_recover_original(op.operation_id,f.shard_id));
+   ELSIF error_message LIKE '%已升主，不再回放别人的流%' THEN
+    answer:=answer||jsonb_build_object('voter_replay',
+     partdist.shardpg_onboarding_resume_replay(op.operation_id,f.shard_id,leader,status->'committed_voters'));
    END IF;
    step:='replica_recovery_pending';detail:=jsonb_build_object('operation_id',op.operation_id,
     'shard_id',f.shard_id,'request',answer,'proof',target_status,'sqlstate',error_code,
