@@ -61,9 +61,13 @@
 #include "shard_initial_storage.h"
 #include "shard_fileset.h"
 #include "shard_storage_guard.h"
+#include "partwal_pristine.h"
 
 #define SCHEMA_TASK_SLOTS 128
 #define SCHEMA_TASK_BYTES 32768
+
+extern Datum pg_partdist_partwal_initialize_pristine(PG_FUNCTION_ARGS);
+extern Datum pg_partdist_prepare_replay_schema(PG_FUNCTION_ARGS);
 
 typedef struct SchemaTaskSlot
 {
@@ -103,6 +107,32 @@ static TransactionId source_xid;
 static SchemaWorker *worker;
 static SchemaWorker *finished;
 static bool internal_catalog_write;
+static Oid initial_checkpoint_relation;
+static RelFileNumber initial_checkpoint_file;
+static bool initial_checkpoint_borrowed;
+
+/* The native initializer has already checked the complete allocation,
+ * schema, pristine directory and storage fence before ParWALCtl is taken.
+ * These callbacks perform only bounded backend-local checks under that lock. */
+static bool
+initial_checkpoint_begin(Oid relation, RelFileNumber *file)
+{
+    if (!OidIsValid(initial_checkpoint_relation) || initial_checkpoint_borrowed ||
+        relation != initial_checkpoint_relation || !RelFileNumberIsValid(initial_checkpoint_file))
+        return false;
+    initial_checkpoint_borrowed = true;
+    *file = initial_checkpoint_file;
+    return true;
+}
+
+static void
+initial_checkpoint_end(void)
+{
+    initial_checkpoint_borrowed = false;
+}
+
+static PartWALPristineProviderV1 initial_checkpoint_provider =
+    {1, sizeof(PartWALPristineProviderV1), initial_checkpoint_begin, initial_checkpoint_end};
 
 typedef struct InitialSchemaStorageFile
 {
@@ -918,11 +948,35 @@ initial_schema_storage(const ShardInitialStorageAuthorizationV1 *auth)
         bool empty = true;
         if (!dir) elog(ERROR, "cannot inspect initial ParWAL directory: %m");
         while ((entry = readdir(dir)) != NULL)
-            if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, "..")) { empty = false; break; }
+            if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, "..") &&
+                strcmp(entry->d_name, "checkpoint") && strcmp(entry->d_name, "tuple_schema"))
+            { empty = false; break; }
         if (closedir(dir) || !empty) elog(ERROR, "initial ParWAL directory already contains history");
     }
     if (ShardDurableSyncDirectory(directory) || ShardDurableSyncDirectory(parent) || ShardDurableSyncDirectory(DataDir))
         elog(ERROR, "initial ParWAL directory synchronization outcome is unknown: %m");
+    for (i = 0; i < expected.fileset.nrels; ++i)
+        if (PartWALSyncIsRegistered(&expected.fileset.rels[i].loc))
+            elog(ERROR, "initial schema storage already has a capture registration");
+    if (OidIsValid(initial_checkpoint_relation)) elog(ERROR, "another initial checkpoint scope is active");
+    initial_checkpoint_relation = auth->relation;
+    initial_checkpoint_file = auth->relfilenumber;
+    PG_TRY();
+    {
+        if (!DatumGetBool(DirectFunctionCall1(pg_partdist_partwal_initialize_pristine,
+                                              ObjectIdGetDatum(auth->relation))))
+            elog(ERROR, "initial ParWAL checkpoint was not confirmed");
+    }
+    PG_FINALLY();
+    {
+        initial_checkpoint_relation = InvalidOid;
+        initial_checkpoint_file = InvalidRelFileNumber;
+        initial_checkpoint_borrowed = false;
+    }
+    PG_END_TRY();
+    if (!DatumGetBool(DirectFunctionCall1(pg_partdist_prepare_replay_schema,
+                                          ObjectIdGetDatum(auth->relation))))
+        elog(ERROR, "initial replay tuple layout was not confirmed");
     return true;
 }
 
@@ -930,5 +984,6 @@ void
 ShardSchemaCreateInit(void)
 {
     *find_rendezvous_variable("partdist_initial_schema_storage_v1") = (void *)initial_schema_storage;
+    *find_rendezvous_variable("partdist_verified_pristine_checkpoint_v1") = &initial_checkpoint_provider;
     RegisterXactCallback(schema_xact, NULL);
 }

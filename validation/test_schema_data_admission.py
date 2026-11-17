@@ -12,6 +12,7 @@ from pathlib import Path
 import pwd
 import re
 import socket
+import struct
 import subprocess
 import time
 import traceback
@@ -22,6 +23,7 @@ p = argparse.ArgumentParser()
 p.add_argument('--fixture', required=True)
 p.add_argument('--build', required=True)
 p.add_argument('--run', required=True)
+p.add_argument('--followers', action='store_true')
 a = p.parse_args()
 assert re.fullmatch(r'schema-native-r[0-9]+', a.fixture)
 assert re.fullmatch(r'driver-replay-r[0-9]+', a.build)
@@ -136,13 +138,16 @@ try:
     result['original_operation'] = operation
     last_unconfirmed = None
     same_unconfirmed = 0
-    for attempt in range(20):
+    for attempt in range(80 if a.followers else 20):
         rows = query(1, 'SELECT * FROM shardpg.resume_table_onboarding(%s)', (operation,))
         result['steps'].append({'attempt': attempt, 'rows': rows})
         observed = query(1, "SELECT partdist.shardpg_onboarding_status('customer'::regclass)")[0][0]
         result['onboarding'] = observed; save()
         if all(s['stage'] == 'placement_admitted' and s['outcome'] == 'confirmed' for s in observed['shards']):
             result['initial_data_groups_admitted'] = True
+            if not a.followers: break
+        if a.followers and observed['state'] in ('activation_authorized', 'active'):
+            result['followers_completed'] = True
             break
         combined = json.dumps(rows)
         if any(word in combined for word in ['unknown', 'failed', 'unavailable']):
@@ -153,9 +158,29 @@ try:
                 raise AssertionError('Same production stage remains unconfirmed after idempotent retries: '+combined)
         time.sleep(.3)
     assert result.get('initial_data_groups_admitted'), result.get('onboarding')
+    if not a.followers:
+        result['initial_checkpoints'] = {}
+        for n, receipts in prior['physical_receipts'].items():
+            for receipt in receipts:
+                path = data[int(n)]/'pg_parwal'/str(receipt[2])/'checkpoint'
+                raw = path.read_bytes()
+                assert len(raw) == struct.calcsize('@IIQQ'), path
+                magic, relation, wal_lsn, part_lsn = struct.unpack('@IIQQ', raw)
+                assert (magic, relation, wal_lsn, part_lsn) == (0x43484B50, receipt[3], 0, 0), path
+                result['initial_checkpoints'][str(path)] = {
+                    'relfilenumber': relation, 'pg_wal_lsn': wal_lsn, 'partition_lsn': part_lsn}
+    if a.followers: assert result.get('followers_completed'), result.get('onboarding')
     result['passed'] = True
 except BaseException:
     result['error'] = traceback.format_exc()
+    result['diagnostics'] = {}
+    for n in connections:
+        try:
+            result['diagnostics'][n] = {
+                'recovery': query(n, 'SELECT partdist.node_recovery_ready(),partdist.demux_is_ready()'),
+                'groups': query(n, 'SELECT * FROM partdist.pg_raft_group_status()')}
+        except BaseException as error:
+            result['diagnostics'][n] = {'error': str(error)}
     raise
 finally:
     for n in sorted(started, reverse=True):

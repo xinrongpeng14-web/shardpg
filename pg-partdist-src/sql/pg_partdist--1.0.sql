@@ -11683,10 +11683,27 @@ BEGIN
   -- the number of journal rows. Never silently accept extra voters/learners.
   FOR s IN SELECT * FROM partdist.shardpg_onboarding_shard
              WHERE operation_id=op.operation_id ORDER BY shard_id LOOP
+   -- Complete the immutable local tuple-layout metadata before asking the
+   -- original placement to report itself as a physically recovered primary.
+   -- The strict zero-prefix inventory retains its storage fence through this
+   -- RPC transaction: a missing historical directory is never recreated.
+   raw:=partdist.node_exec(s.placement_node,format(
+    'SELECT CASE WHEN partdist.replay_schema_ready(local_oid) THEN true '
+    'WHEN (partdist.partwal_verify_prefix_inventory(local_oid,0)->>''physical_max_plsn'')::bigint=0 '
+    'THEN partdist.prepare_replay_schema(local_oid) ELSE false END::text '
+    'FROM partdist.shard_identity WHERE global_shard_id=%s',s.shard_id));
+   IF raw IS DISTINCT FROM 'true' THEN
+    step:='initial_layout_pending';detail:=jsonb_build_object('operation_id',op.operation_id,
+     'shard_id',s.shard_id,'source_node',s.placement_node,
+     'hint','Recover the original tuple-layout manifest and physical prefix; no primary route or voting membership was changed.');
+    RETURN NEXT;RETURN;
+   END IF;
    leader:=partdist.shardpg_onboarding_leader(op.operation_id,s.shard_id);
    IF leader IS NULL THEN
-    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('shard %s has no reachable leader',s.shard_id),
-     HINT='Restore its committed quorum and resume the original operation.';
+    step:='waiting_data_leader';detail:=jsonb_build_object('operation_id',op.operation_id,
+     'shard_id',s.shard_id,'source_node',s.placement_node,
+     'hint','The original layout is prepared. Wait for election and verified physical promotion; if this persists, inspect the data-group promotion logs and restore its committed quorum. Retry this same operation.');
+    RETURN NEXT;RETURN;
    END IF;
    status:=partdist.node_exec(leader,format('SELECT partdist.pg_raft_membership_status(%s)::text',s.shard_id))::jsonb;
    allocation:=partdist.node_exec(s.placement_node,format(
