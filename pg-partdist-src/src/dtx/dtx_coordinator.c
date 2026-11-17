@@ -14,6 +14,7 @@
  * socket or router-local pg_dist_transaction row is required for phase two.
  */
 #include "postgres.h"
+#include "shard_schema_create.h"
 #include "dtx_coordinator.h"
 #include "dtx_participant.h"
 #include "dtx_pending.h"
@@ -1324,6 +1325,12 @@ partdist_dtx_assert_metadata_command(PG_FUNCTION_ARGS)
 static bool
 metadata_native_commit_allowed(void)
 {
+    if (ShardSchemaCreateNativeCommit())
+    {
+        if (router_started || branch_gid[0])
+            elog(ERROR, "empty schema publication unexpectedly enlisted a VACU data branch");
+        return true;
+    }
     if (!metadata_native_commit)
         return false;
     if (!superuser() || router_started || branch_gid[0] || PartWALTouchedCount() > 0)
@@ -1338,6 +1345,8 @@ static void
 router_begin(MultiConnection *connection, StringInfo command)
 {
     int64 gxid = TsoCurrentGxid();
+    if (ShardSchemaCreateNativeCommit())
+        return;
     if (driver_seal.active || branch_inventory_frozen)
         ereport(ERROR, (errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
                         errmsg("VACU cannot open a remote branch after sealing"),

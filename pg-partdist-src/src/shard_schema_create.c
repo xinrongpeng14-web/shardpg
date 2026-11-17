@@ -1,0 +1,768 @@
+/*
+ * Empty SHARD KEY schema publication. The physical relation is ordinary PG
+ * state until its committed receipt is consumed by data-group admission.
+ * No ParWAL registration, fileset publication or Raft vote occurs here.
+ *
+ * A backend-private utility scope publishes each exact Citus task in shmem.
+ * The worker obtains it over an authenticated coordinator connection, checks
+ * both native database identities, and commits a physical creation receipt
+ * in the SAME native PG transaction as CREATE. Citus owns that transaction's
+ * original 2PC/recovery. An aborted/expired source cannot issue another grant.
+ */
+#include "postgres.h"
+
+#include "access/htup_details.h"
+#include "access/table.h"
+#include "access/tableam.h"
+#include "access/transam.h"
+#include "access/xact.h"
+#include "access/xlog.h"
+#include "catalog/namespace.h"
+#include "catalog/pg_am_d.h"
+#include "catalog/pg_class.h"
+#include "catalog/pg_namespace_d.h"
+#include "catalog/pg_type_d.h"
+#include "executor/spi.h"
+#include "fmgr.h"
+#include "libpq-fe.h"
+#include "libpq/hba.h"
+#include "libpq/libpq-be.h"
+#include "mb/pg_wchar.h"
+#include "miscadmin.h"
+#include "parser/parser.h"
+#include "storage/ipc.h"
+#include "storage/lwlock.h"
+#include "storage/proc.h"
+#include "storage/procarray.h"
+#include "storage/shmem.h"
+#include "utils/builtins.h"
+#include "utils/guc.h"
+#include "utils/json.h"
+#include "utils/jsonb.h"
+#include "utils/lsyscache.h"
+#include "utils/memutils.h"
+#include "utils/numeric.h"
+#include "utils/snapmgr.h"
+#include "utils/syscache.h"
+#include "utils/uuid.h"
+#include "utils/xid8.h"
+
+#include "partwal_sync.h"
+#include "shard_durable_io.h"
+#include "shard_managed_database.h"
+#include "shard_recovery_fence.h"
+#include "shard_schema_create.h"
+
+#define SCHEMA_TASK_SLOTS 128
+#define SCHEMA_TASK_BYTES 32768
+
+typedef struct SchemaTaskSlot
+{
+    int pid;
+    int procno;
+    LocalTransactionId lxid;
+    Oid database;
+    Oid role;
+    pg_uuid_t request;
+    char frame[SCHEMA_TASK_BYTES];
+} SchemaTaskSlot;
+
+typedef struct SchemaTaskRegistry
+{
+    SchemaTaskSlot slots[SCHEMA_TASK_SLOTS];
+} SchemaTaskRegistry;
+
+typedef struct SchemaWorker
+{
+    pg_uuid_t request;
+    char *frame;
+    char schema[NAMEDATALEN];
+    char name[NAMEDATALEN];
+    List *metadata_commands;
+    uint64 shard;
+    Oid relid;
+    RelFileLocator locator;
+    bool observed;
+    bool finished;
+    struct SchemaWorker *next;
+} SchemaWorker;
+
+static SchemaTaskRegistry *registry;
+static bool source_started;
+static Oid source_relation;
+static TransactionId source_xid;
+static SchemaWorker *worker;
+static SchemaWorker *finished;
+static bool internal_catalog_write;
+
+static LWLock *
+registry_lock(void)
+{
+    return &GetNamedLWLockTranche("shardpg_schema_tasks")[0].lock;
+}
+
+void
+ShardSchemaCreateShmemRequest(void)
+{
+    RequestAddinShmemSpace(MAXALIGN(sizeof(SchemaTaskRegistry)));
+    RequestNamedLWLockTranche("shardpg_schema_tasks", 1);
+}
+
+void
+ShardSchemaCreateShmemStartup(void)
+{
+    bool found;
+    LWLockAcquire(AddinShmemInitLock, LW_EXCLUSIVE);
+    registry = ShmemInitStruct("ShardPG schema tasks v1", sizeof(*registry), &found);
+    if (!found) memset(registry, 0, sizeof(*registry));
+    LWLockRelease(AddinShmemInitLock);
+}
+
+static bool
+local_database(ShardManagedDatabaseProofV1 *proof)
+{
+    typedef int (*Provider)(Oid, ShardManagedDatabaseProofV1 *);
+    void **slot = find_rendezvous_variable("partdist_verified_citus_database_state_v1");
+    memset(proof, 0, sizeof(*proof));
+    return *slot && ((Provider)*slot)(MyDatabaseId, proof) == 1 &&
+        proof->database_oid == MyDatabaseId &&
+        proof->system_identifier == GetSystemIdentifier() &&
+        proof->control_index && proof->control_term && proof->node_id;
+}
+
+static void
+require_clean_scope(void)
+{
+    if (!enableFsync || PartWALTouchedCount() || IsSubTransaction() ||
+        strcmp(GetConfigOption("full_page_writes", false, false), "on"))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("empty schema publication cannot contain managed data work")));
+    ShardDurablePinTransaction();
+}
+
+static void
+require_authenticated_role(void)
+{
+    if (!superuser() || !MyProcPort || !MyClientConnectionInfo.authn_id ||
+        GetUserId() != GetSessionUserId() ||
+        MyClientConnectionInfo.auth_method != uaSCRAM ||
+        strcmp(MyClientConnectionInfo.authn_id,
+               GetUserNameFromId(GetSessionUserId(), false)))
+        ereport(ERROR, (errcode(ERRCODE_INVALID_AUTHORIZATION_SPECIFICATION),
+                        errmsg("schema task requires the registered SCRAM service login")));
+}
+
+void
+ShardSchemaCreateBegin(Oid relation)
+{
+    HeapTuple tuple;
+    Form_pg_class row;
+    ShardManagedDatabaseProofV1 proof;
+
+    if (!registry || source_relation || worker || finished || !superuser() ||
+        IsTransactionBlock() || !local_database(&proof) ||
+        proof.node_id != (uint32)pg_strtoint32(GetConfigOption("pg_raft.coordinator_node_id", false, false)) ||
+        !ShardRecoveryTryEnterTransaction())
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("new schema publication requires the recovered coordinator utility context"),
+                        errhint("Use a standalone CREATE TABLE ... SHARD KEY on the coordinator with matching preloaded modules.")));
+    require_clean_scope();
+    if (!OidIsValid(relation))
+    {
+        if (source_started || TransactionIdIsValid(GetTopTransactionIdIfAny()))
+            elog(ERROR, "empty schema scope requires the original fresh utility transaction");
+        source_xid = GetTopTransactionId();
+        source_started = true;
+        (void)set_config_option("synchronous_commit", "on", PGC_USERSET,
+                                PGC_S_SESSION, GUC_ACTION_LOCAL, true, 0, false);
+        return;
+    }
+    if (!source_started || GetTopTransactionIdIfAny() != source_xid)
+        elog(ERROR, "new logical relation is outside its original schema utility transaction");
+    tuple = SearchSysCache1(RELOID, ObjectIdGetDatum(relation));
+    if (!HeapTupleIsValid(tuple)) elog(ERROR, "new logical relation disappeared");
+    row = (Form_pg_class) GETSTRUCT(tuple);
+    if (row->relkind != RELKIND_RELATION || row->relpersistence != RELPERSISTENCE_PERMANENT ||
+        row->relam != HEAP_TABLE_AM_OID ||
+        !TransactionIdIsCurrentTransactionId(HeapTupleHeaderGetRawXmin(tuple->t_data)))
+        ereport(ERROR, (errmsg("schema publication requires this transaction's new permanent heap")));
+    ReleaseSysCache(tuple);
+    source_relation = relation;
+    source_xid = GetTopTransactionId();
+    (void)set_config_option("synchronous_commit", "on", PGC_USERSET,
+                            PGC_S_SESSION, GUC_ACTION_LOCAL, true, 0, false);
+}
+
+static char *
+spi_scalar(const char *query)
+{
+    char *answer = NULL;
+    MemoryContext caller = CurrentMemoryContext;
+    bool pushed = false;
+    if (SPI_connect() != SPI_OK_CONNECT) elog(ERROR, "schema task cannot connect SPI");
+    PG_TRY();
+    {
+        if (!ActiveSnapshotSet())
+        {
+            PushActiveSnapshot(GetTransactionSnapshot());
+            pushed = true;
+        }
+        if (SPI_execute(query, true, 2) != SPI_OK_SELECT || SPI_processed != 1)
+            ereport(ERROR, (errmsg("schema task does not have one verified endpoint")));
+        answer = SPI_getvalue(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1);
+        if (answer) answer = MemoryContextStrdup(caller, answer);
+    }
+    PG_FINALLY();
+    {
+        if (pushed) PopActiveSnapshot();
+        SPI_finish();
+    }
+    PG_END_TRY();
+    if (!answer) elog(ERROR, "schema task endpoint proof is missing");
+    return answer;
+}
+
+static char *
+json_string(Jsonb *json, const char *key)
+{
+    JsonbValue k, *v;
+    k.type = jbvString; k.val.string.val = (char *) key;
+    k.val.string.len = strlen(key);
+    v = findJsonbValueFromContainer(&json->root, JB_FOBJECT, &k);
+    if (v && v->type == jbvNumeric)
+        return DatumGetCString(DirectFunctionCall1(numeric_out, NumericGetDatum(v->val.numeric)));
+    if (!v || v->type != jbvString)
+        ereport(ERROR, (errmsg("schema task field %s is missing", key)));
+    return pnstrdup(v->val.string.val, v->val.string.len);
+}
+
+static uint64
+json_u64(Jsonb *json, const char *key)
+{
+    char *text = json_string(json, key), *end;
+    uint64 value;
+    errno = 0;
+    if (!text[0] || text[0] < '1' || text[0] > '9')
+        elog(ERROR, "invalid positive schema identity field %s", key);
+    value = strtou64(text, &end, 10);
+    if (errno || *end || !value) elog(ERROR, "invalid schema identity field %s", key);
+    return value;
+}
+
+bool
+ShardSchemaCreateTask(Oid relation, uint64 shard, uint32 group, List **commands)
+{
+    ShardManagedDatabaseProofV1 proof;
+    StringInfoData q, frame;
+    pg_uuid_t request;
+    char *uuid, *endpoint, *binding, *schema, *name, *suffix, *role;
+    char *cluster, *database, *incarnation;
+    Jsonb *target;
+    ListCell *lc;
+    int slot = -1, i;
+
+    if (!source_relation) return false;
+    require_clean_scope();
+    if (relation != source_relation || GetTopTransactionIdIfAny() != source_xid ||
+        !shard || !group || !commands || *commands == NIL || !local_database(&proof) ||
+        !ShardRecoveryTransactionHeld())
+        ereport(ERROR, (errmsg("Citus creation task is outside its original empty DDL scope")));
+    /* Endpoint selection uses the actual Citus task group, then obtains the
+     * remote native identity. Neither a SQL node-map row nor an address is
+     * itself authorization for physical creation. */
+    initStringInfo(&q);
+    appendStringInfo(&q,
+        "SELECT partdist.addr_exec(nodename,nodeport,"
+        "'SELECT partdist.pg_raft_recovery_database_binding()::text') "
+        "FROM pg_catalog.pg_dist_node WHERE groupid=%u AND noderole='primary' AND isactive", group);
+    endpoint = spi_scalar(q.data);
+    target = DatumGetJsonbP(DirectFunctionCall1(jsonb_in, CStringGetDatum(endpoint)));
+    binding = json_string(target, "database");
+    database = DatumGetCString(DirectFunctionCall1(uuid_out, UUIDPGetDatum(&proof.database)));
+    cluster = DatumGetCString(DirectFunctionCall1(uuid_out, UUIDPGetDatum(&proof.cluster)));
+    incarnation = DatumGetCString(DirectFunctionCall1(uuid_out, UUIDPGetDatum(&proof.node_incarnation)));
+    if (strcmp(binding, database) || strcmp(json_string(target, "cluster"), cluster))
+        ereport(ERROR, (errmsg("Citus target belongs to a different native database identity")));
+    if (!pg_strong_random(request.data, sizeof(request.data))) elog(ERROR, "schema request allocation failed");
+    request.data[6] = (request.data[6] & 0x0f) | 0x40;
+    request.data[8] = (request.data[8] & 0x3f) | 0x80;
+    uuid = DatumGetCString(DirectFunctionCall1(uuid_out, UUIDPGetDatum(&request)));
+    schema = get_namespace_name(get_rel_namespace(relation));
+    name = get_rel_name(relation);
+    suffix = psprintf("_" UINT64_FORMAT, shard);
+    name = psprintf("%.*s%s", pg_mbcliplen(name, strlen(name), NAMEDATALEN - 1 - strlen(suffix)), name, suffix);
+    role = GetUserNameFromId(GetSessionUserId(), false);
+    initStringInfo(&frame);
+    appendStringInfo(&frame, "{\"version\":1,\"request\":\"%s\",\"source_node\":\"%u\","
+                     "\"source_system_identifier\":\"" UINT64_FORMAT "\",\"source_incarnation\":\"%s\","
+                     "\"cluster_uuid\":\"%s\",\"database_uuid\":\"%s\",\"source_xid\":\"%u\","
+                     "\"shard\":\"" UINT64_FORMAT "\",\"target\":%s,\"role\":",
+                     uuid, proof.node_id, proof.system_identifier, incarnation, cluster, database,
+                     source_xid, shard, endpoint);
+    escape_json(&frame, role);
+    appendStringInfoString(&frame, ",\"schema\":"); escape_json(&frame, schema);
+    appendStringInfoString(&frame, ",\"relation\":"); escape_json(&frame, name);
+    appendStringInfoString(&frame, ",\"commands\":[");
+    foreach(lc, *commands)
+    {
+        if (lc != list_head(*commands)) appendStringInfoChar(&frame, ',');
+        escape_json(&frame, (char *)lfirst(lc));
+    }
+    appendStringInfoString(&frame, "]}");
+    if (frame.len >= SCHEMA_TASK_BYTES)
+        ereport(ERROR, (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                        errmsg("empty schema task exceeds %d bytes", SCHEMA_TASK_BYTES - 1)));
+    LWLockAcquire(registry_lock(), LW_EXCLUSIVE);
+    for (i = 0; i < SCHEMA_TASK_SLOTS; ++i)
+        if (!registry->slots[i].pid || !BackendPidGetProc(registry->slots[i].pid))
+        { slot = i; break; }
+    if (slot >= 0)
+    {
+        SchemaTaskSlot *entry = &registry->slots[slot];
+        memset(entry, 0, sizeof(*entry));
+        entry->pid = MyProcPid; entry->procno = MyProc->pgprocno;
+        entry->lxid = MyProc->lxid; entry->database = MyDatabaseId;
+        entry->role = GetSessionUserId(); entry->request = request;
+        memcpy(entry->frame, frame.data, frame.len + 1);
+    }
+    LWLockRelease(registry_lock());
+    if (slot < 0)
+        ereport(ERROR, (errcode(ERRCODE_CONFIGURATION_LIMIT_EXCEEDED),
+                        errmsg("all %d empty schema authorization slots are in use", SCHEMA_TASK_SLOTS),
+                        errhint("Wait for current CREATE transactions and retry; no task was sent.")));
+    *commands = lcons(psprintf("SELECT partdist.schema_create_begin('%s'::uuid)", uuid), *commands);
+    *commands = lappend(*commands, psprintf("SELECT partdist.schema_create_finish('%s'::uuid)", uuid));
+    return true;
+}
+
+PG_FUNCTION_INFO_V1(partdist_schema_create_grant);
+Datum
+partdist_schema_create_grant(PG_FUNCTION_ARGS)
+{
+    pg_uuid_t *request = PG_GETARG_UUID_P(0);
+    ShardManagedDatabaseProofV1 proof;
+    char *frame = NULL;
+    int i;
+    require_authenticated_role();
+    if (!registry || !local_database(&proof) ||
+        proof.node_id != (uint32)pg_strtoint32(GetConfigOption("pg_raft.coordinator_node_id", false, false)))
+        ereport(ERROR, (errmsg("schema grant requires the native coordinator identity")));
+    frame = palloc(SCHEMA_TASK_BYTES);
+    frame[0] = '\0';
+    LWLockAcquire(registry_lock(), LW_SHARED);
+    for (i = 0; i < SCHEMA_TASK_SLOTS; ++i)
+    {
+        SchemaTaskSlot *entry = &registry->slots[i];
+        PGPROC *owner;
+        if (!entry->pid || entry->database != MyDatabaseId || entry->role != GetSessionUserId() ||
+            memcmp(&entry->request, request, sizeof(*request))) continue;
+        owner = BackendPidGetProc(entry->pid);
+        if (owner && owner->pgprocno == entry->procno && owner->lxid == entry->lxid)
+            memcpy(frame, entry->frame, SCHEMA_TASK_BYTES);
+        break;
+    }
+    LWLockRelease(registry_lock());
+    if (!frame[0])
+        ereport(ERROR, (errcode(ERRCODE_INVALID_AUTHORIZATION_SPECIFICATION),
+                        errmsg("original empty schema request is absent or its producer has ended"),
+                        errhint("Do not replay a physical CREATE from an expired request. Resolve the original native Citus transaction first.")));
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(frame)));
+}
+
+static char *
+fetch_grant(const pg_uuid_t *request)
+{
+    const char *base = GetConfigOption("pg_partdist.tso_conninfo", false, false);
+    const char *keys[] = {"dbname", "connect_timeout", "options", NULL};
+    const char *values[] = {base, "5", "-c statement_timeout=10000", NULL};
+    PGconn *conn;
+    PGresult *result;
+    char *answer = NULL;
+    char *uuid = DatumGetCString(DirectFunctionCall1(uuid_out, UUIDPGetDatum(request)));
+    const char *parameters[] = {uuid};
+    if (!base || !base[0]) elog(ERROR, "schema task coordinator connection is not configured");
+    conn = PQconnectdbParams(keys, values, 1);
+    if (PQstatus(conn) != CONNECTION_OK)
+    {
+        PQfinish(conn);
+        ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE), errmsg("schema task cannot authenticate its coordinator"),
+                        errhint("Check pg_partdist.tso_conninfo, SCRAM credentials and coordinator reachability.")));
+    }
+    result = PQexecParams(conn, "SELECT partdist.schema_create_grant($1::uuid)::text", 1, NULL, parameters, NULL, NULL, 0);
+    if (PQresultStatus(result) == PGRES_TUPLES_OK && PQntuples(result) == 1 && !PQgetisnull(result, 0, 0))
+        answer = pstrdup(PQgetvalue(result, 0, 0));
+    PQclear(result); PQfinish(conn);
+    if (!answer)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_AUTHORIZATION_SPECIFICATION),
+                        errmsg("coordinator did not authorize this original schema task")));
+    return answer;
+}
+
+/* Citus publishes the new logical table's MX metadata on the same original
+ * worker connection after creating its physical placement. Authorize those
+ * exact original DDL bodies as well, rather than granting arbitrary utility
+ * access or rejecting legitimate metadata publication. */
+static List *
+schema_metadata_commands(Jsonb *frame)
+{
+    JsonbValue key, *array, value;
+    JsonbIterator *iterator;
+    JsonbIteratorToken token;
+    List *commands = NIL;
+    key.type = jbvString; key.val.string.val = "commands"; key.val.string.len = 8;
+    array = findJsonbValueFromContainer(&frame->root, JB_FOBJECT, &key);
+    if (!array || array->type != jbvBinary || !JsonContainerIsArray(array->val.binary.data))
+        elog(ERROR, "schema task has no complete original command list");
+    iterator = JsonbIteratorInit(array->val.binary.data);
+    while ((token = JsonbIteratorNext(&iterator, &value, true)) != WJB_DONE)
+    {
+        List *parsed, *ddl;
+        RawStmt *raw;
+        SelectStmt *select;
+        ResTarget *result;
+        FuncCall *function;
+        A_Const *body;
+        if (token != WJB_ELEM) continue;
+        if (value.type != jbvString) elog(ERROR, "invalid original schema task command");
+        parsed = raw_parser(pnstrdup(value.val.string.val, value.val.string.len), RAW_PARSE_DEFAULT);
+        if (list_length(parsed) != 1) elog(ERROR, "schema task command is not one original statement");
+        raw = linitial_node(RawStmt, parsed);
+        if (!IsA(raw->stmt, SelectStmt)) elog(ERROR, "schema task command is not a Citus DDL application");
+        select = (SelectStmt *) raw->stmt;
+        if (list_length(select->targetList) != 1) elog(ERROR, "schema task has an invalid DDL result list");
+        result = linitial_node(ResTarget, select->targetList);
+        if (!IsA(result->val, FuncCall)) elog(ERROR, "schema task command is not a Citus DDL function");
+        function = (FuncCall *) result->val;
+        if (strcmp(strVal(llast(function->funcname)), "worker_apply_shard_ddl_command") ||
+            (list_length(function->args) != 2 && list_length(function->args) != 3) ||
+            !IsA(llast(function->args), A_Const))
+            ereport(ERROR, (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                            errmsg("empty schema authorization does not support this Citus creation command")));
+        body = llast_node(A_Const, function->args);
+        if (body->isnull || !IsA(&body->val, String)) elog(ERROR, "schema DDL body is not a literal");
+        ddl = raw_parser(strVal(&body->val), RAW_PARSE_DEFAULT);
+        if (list_length(ddl) != 1) elog(ERROR, "schema task DDL body is not a single statement");
+        commands = lappend(commands, copyObject(linitial_node(RawStmt, ddl)->stmt));
+    }
+    if (commands == NIL) elog(ERROR, "schema task command list is empty");
+    return commands;
+}
+
+PG_FUNCTION_INFO_V1(partdist_schema_create_begin);
+Datum
+partdist_schema_create_begin(PG_FUNCTION_ARGS)
+{
+    pg_uuid_t *request = PG_GETARG_UUID_P(0);
+    ShardManagedDatabaseProofV1 proof;
+    char *frame, *uuid, *name, *schema, *cluster, *database, *incarnation;
+    Jsonb *json, *target;
+    JsonbValue key, *value;
+    SchemaWorker *item;
+    require_authenticated_role();
+    require_clean_scope();
+    if (source_started || worker || !local_database(&proof) || !ShardRecoveryTryEnterTransaction())
+        ereport(ERROR, (errmsg("schema worker is not ready for a new native creation task")));
+    frame = fetch_grant(request);
+    json = DatumGetJsonbP(DirectFunctionCall1(jsonb_in, CStringGetDatum(frame)));
+    key.type = jbvString; key.val.string.val = "target"; key.val.string.len = 6;
+    value = findJsonbValueFromContainer(&json->root, JB_FOBJECT, &key);
+    if (!value || value->type != jbvBinary) elog(ERROR, "schema target identity is missing");
+    target = JsonbValueToJsonb(value);
+    uuid = DatumGetCString(DirectFunctionCall1(uuid_out, UUIDPGetDatum(request)));
+    cluster = DatumGetCString(DirectFunctionCall1(uuid_out, UUIDPGetDatum(&proof.cluster)));
+    database = DatumGetCString(DirectFunctionCall1(uuid_out, UUIDPGetDatum(&proof.database)));
+    incarnation = DatumGetCString(DirectFunctionCall1(uuid_out, UUIDPGetDatum(&proof.node_incarnation)));
+    if (strcmp(json_string(json, "request"), uuid) ||
+        strcmp(json_string(json, "role"), GetUserNameFromId(GetSessionUserId(), false)) ||
+        strcmp(json_string(json, "cluster_uuid"), cluster) ||
+        strcmp(json_string(json, "database_uuid"), database) ||
+        json_u64(json, "source_node") !=
+            (uint32)pg_strtoint32(GetConfigOption("pg_raft.coordinator_node_id", false, false)) ||
+        strcmp(json_string(target, "cluster"), cluster) ||
+        strcmp(json_string(target, "database"), database) ||
+        strcmp(json_string(target, "node_incarnation"), incarnation) ||
+        strcmp(json_string(target, "request"), DatumGetCString(DirectFunctionCall1(uuid_out, UUIDPGetDatum(&proof.request)))) ||
+        json_u64(target, "control_index") != proof.control_index ||
+        json_u64(target, "control_term") != proof.control_term ||
+        json_u64(target, "node_id") != proof.node_id ||
+        json_u64(target, "system_identifier") != proof.system_identifier ||
+        json_u64(target, "database_oid") != MyDatabaseId)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_AUTHORIZATION_SPECIFICATION), errmsg("schema task native endpoint identity mismatch")));
+    schema = json_string(json, "schema"); name = json_string(json, "relation");
+    if (!schema[0] || !name[0] || strlen(schema) >= NAMEDATALEN || strlen(name) >= NAMEDATALEN ||
+        OidIsValid(get_relname_relid(name, get_namespace_oid(schema, false))))
+        ereport(ERROR, (errmsg("schema task target is not a new physical relation")));
+    for (item = finished; item; item = item->next)
+        if (!memcmp(&item->request, request, sizeof(*request)))
+            ereport(ERROR, (errmsg("schema task already executed in this native transaction")));
+    worker = MemoryContextAllocZero(TopTransactionContext, sizeof(*worker));
+    worker->request = *request;
+    worker->frame = MemoryContextStrdup(TopTransactionContext, frame);
+    strlcpy(worker->schema, schema, sizeof(worker->schema));
+    strlcpy(worker->name, name, sizeof(worker->name));
+    worker->shard = json_u64(json, "shard");
+    {
+        MemoryContext previous = MemoryContextSwitchTo(TopTransactionContext);
+        worker->metadata_commands = schema_metadata_commands(json);
+        MemoryContextSwitchTo(previous);
+    }
+    (void)set_config_option("synchronous_commit", "on", PGC_USERSET,
+                            PGC_S_SESSION, GUC_ACTION_LOCAL, true, 0, false);
+    PG_RETURN_VOID();
+}
+
+void
+ShardSchemaCreatePrecreate(Relation relation)
+{
+    if (!worker) return;
+    if (relation->rd_rel->relkind == RELKIND_INDEX) return;
+    if (worker->relid && relation->rd_rel->relkind == RELKIND_TOASTVALUE &&
+        RelationGetNamespace(relation) == PG_TOAST_NAMESPACE &&
+        !strcmp(RelationGetRelationName(relation), psprintf("pg_toast_%u", worker->relid)))
+        return;
+    if (worker->relid || relation->rd_rel->relkind != RELKIND_RELATION ||
+        relation->rd_rel->relam != HEAP_TABLE_AM_OID ||
+        relation->rd_rel->relpersistence != RELPERSISTENCE_PERMANENT ||
+        strcmp(get_namespace_name(RelationGetNamespace(relation)), worker->schema) ||
+        strcmp(RelationGetRelationName(relation), worker->name))
+        ereport(ERROR, (errmsg("physical schema CREATE differs from its original Citus task")));
+    worker->relid = RelationGetRelid(relation);
+    worker->locator = relation->rd_locator;
+}
+
+bool
+ShardSchemaCreateObserved(Oid relation)
+{
+    if (!worker || worker->relid != relation) return false;
+    if (worker->observed) elog(ERROR, "schema task observed duplicate heap creation");
+    worker->observed = true;
+    return true;
+}
+
+PG_FUNCTION_INFO_V1(partdist_schema_create_finish);
+Datum
+partdist_schema_create_finish(PG_FUNCTION_ARGS)
+{
+    Oid types[8] = {UUIDOID, JSONBOID, INT8OID, OIDOID, OIDOID, OIDOID, OIDOID, XID8OID};
+    Datum args[8];
+    Relation relation;
+    TableScanDesc scan;
+    TupleTableSlot *tuple;
+    bool nonempty;
+    char *check;
+    pg_uuid_t *request = PG_GETARG_UUID_P(0);
+    require_clean_scope(); require_authenticated_role();
+    if (!worker || !worker->observed || !worker->relid || worker->finished ||
+        memcmp(request, &worker->request, sizeof(*request)) || !ShardRecoveryTransactionHeld())
+        ereport(ERROR, (errmsg("schema task did not finish its original physical CREATE"),
+                        errdetail("scope=%s observed=%s relation_oid=%u finished=%s recovery_lease=%s",
+                                  worker ? "present" : "absent", worker && worker->observed ? "true" : "false",
+                                  worker ? worker->relid : InvalidOid, worker && worker->finished ? "true" : "false",
+                                  ShardRecoveryTransactionHeld() ? "held" : "absent")));
+    relation = table_open(worker->relid, AccessExclusiveLock);
+    if (!RelFileLocatorEquals(relation->rd_locator, worker->locator))
+        elog(ERROR, "schema task physical locator changed");
+    scan = table_beginscan(relation, GetLatestSnapshot(), 0, NULL);
+    tuple = table_slot_create(relation, NULL);
+    nonempty = table_scan_getnextslot(scan, ForwardScanDirection, tuple);
+    ExecDropSingleTupleTableSlot(tuple); table_endscan(scan);
+    table_close(relation, NoLock);
+    if (nonempty) elog(ERROR, "schema task unexpectedly contains business rows");
+    check = spi_scalar(psprintf("SELECT (count(*)=1)::text FROM pg_catalog.pg_constraint "
+        "WHERE conrelid=%u AND contype='c' "
+        "AND conname='shardpg_onboarding_write_fence' AND pg_catalog.pg_get_expr(conbin,conrelid)='false'", worker->relid));
+    if (strcmp(check, "true")) elog(ERROR, "schema task write fence is missing");
+    args[0] = UUIDPGetDatum(request);
+    args[1] = DirectFunctionCall1(jsonb_in, CStringGetDatum(worker->frame));
+    args[2] = Int64GetDatum((int64)worker->shard);
+    args[3] = ObjectIdGetDatum(worker->relid);
+    args[4] = ObjectIdGetDatum(worker->locator.spcOid);
+    args[5] = ObjectIdGetDatum(worker->locator.dbOid);
+    args[6] = ObjectIdGetDatum(worker->locator.relNumber);
+    args[7] = FullTransactionIdGetDatum(GetTopFullTransactionId());
+    internal_catalog_write = true;
+    if (SPI_connect() != SPI_OK_CONNECT) elog(ERROR, "cannot persist schema creation receipt");
+    PG_TRY();
+    {
+        if (SPI_execute_with_args("INSERT INTO partdist.shardpg_schema_creation_receipt "
+            "(request,authorization_frame,shard_id,relation_oid,tablespace_oid,database_oid,relfilenumber,creation_xid) "
+            "VALUES($1,$2,$3,$4,$5,$6,$7,$8)", 8, types, args, NULL, false, 0) != SPI_OK_INSERT)
+            elog(ERROR, "cannot record original schema creation receipt");
+    }
+    PG_FINALLY();
+    {
+        SPI_finish(); internal_catalog_write = false;
+    }
+    PG_END_TRY();
+    worker->finished = true; worker->next = finished; finished = worker; worker = NULL;
+    PG_RETURN_VOID();
+}
+
+bool
+ShardSchemaCreateNativeCommit(void)
+{
+    if (!source_started && !worker && !finished) return false;
+    require_clean_scope();
+    if (!ShardRecoveryTransactionHeld()) elog(ERROR, "schema publication lost its recovery lease");
+    return true;
+}
+
+void
+ShardSchemaCreatePlanGuard(Query *query)
+{
+    RangeTblEntry *rte;
+    char *schema;
+    if ((!source_started && !worker && !finished) || internal_catalog_write || !query ||
+        (query->commandType != CMD_INSERT && query->commandType != CMD_UPDATE &&
+         query->commandType != CMD_DELETE && query->commandType != CMD_MERGE)) return;
+    if (query->resultRelation <= 0 || query->resultRelation > list_length(query->rtable))
+        elog(ERROR, "schema publication cannot authorize an unknown write target");
+    rte = list_nth_node(RangeTblEntry, query->rtable, query->resultRelation - 1);
+    schema = rte->rtekind == RTE_RELATION ? get_namespace_name(get_rel_namespace(rte->relid)) : NULL;
+    if (source_started && schema && !strcmp(schema, "partdist"))
+    {
+        const char *name = get_rel_name(rte->relid);
+        if (name && (!strcmp(name, "shardpg_onboarding_operation") ||
+                     !strcmp(name, "shardpg_onboarding_shard") ||
+                     !strcmp(name, "shardpg_table_creation_receipt"))) return;
+    }
+    if (!schema || strcmp(schema, "pg_catalog"))
+        ereport(ERROR, (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                        errmsg("business row writes cannot join empty schema publication"),
+                        errhint("Finish CREATE and data-group admission before executing business transactions through VACU.")));
+}
+
+/* PL/pgSQL/SPI and PREPARE can reuse a plan compiled before this scope.
+ * Recheck its actual write inventory before any executor registration/WAL. */
+void
+ShardSchemaCreateExecutorGuard(PlannedStmt *plan)
+{
+    Query query = {0};
+    ListCell *lc;
+    if ((!source_started && !worker && !finished) || internal_catalog_write || !plan ||
+        (plan->commandType != CMD_INSERT && plan->commandType != CMD_UPDATE &&
+         plan->commandType != CMD_DELETE && plan->commandType != CMD_MERGE)) return;
+    query.commandType = plan->commandType;
+    query.rtable = plan->rtable;
+    if (plan->resultRelations != NIL)
+    {
+        foreach(lc, plan->resultRelations)
+        {
+            query.resultRelation = lfirst_int(lc);
+            ShardSchemaCreatePlanGuard(&query);
+        }
+    }
+    else
+    {
+        int index = 0;
+        foreach(lc, plan->rtable)
+        {
+            RangeTblEntry *rte = lfirst_node(RangeTblEntry, lc);
+            ++index;
+            if (rte->rtekind != RTE_RELATION) continue;
+            query.resultRelation = index;
+            ShardSchemaCreatePlanGuard(&query);
+        }
+    }
+}
+
+void
+ShardSchemaCreateUtilityGuard(Node *utility)
+{
+    RangeVar *target = NULL;
+    if ((source_started || worker || finished) && utility)
+    {
+        if ((IsA(utility, CopyStmt) && ((CopyStmt *)utility)->is_from) ||
+            IsA(utility, TruncateStmt) || IsA(utility, CreateTableAsStmt))
+            ereport(ERROR, (errmsg("row-writing utilities cannot join empty schema publication")));
+    }
+    if (source_started && utility)
+    {
+        if (IsA(utility, CreateStmt) || IsA(utility, DropStmt) || IsA(utility, RenameStmt) ||
+            IsA(utility, ClusterStmt) || IsA(utility, VacuumStmt) || IsA(utility, ReindexStmt) ||
+            IsA(utility, AlterObjectSchemaStmt))
+            ereport(ERROR, (errmsg("additional relation DDL cannot join empty schema publication")));
+        if (IsA(utility, AlterTableStmt) || IsA(utility, IndexStmt))
+        {
+            Oid relation;
+            HeapTuple tuple;
+            bool created_here;
+            target = IsA(utility, AlterTableStmt) ? ((AlterTableStmt *)utility)->relation :
+                                                   ((IndexStmt *)utility)->relation;
+            relation = RangeVarGetRelid(target, NoLock, true);
+            tuple = SearchSysCache1(RELOID, ObjectIdGetDatum(relation));
+            created_here = HeapTupleIsValid(tuple) &&
+                TransactionIdIsCurrentTransactionId(HeapTupleHeaderGetRawXmin(tuple->t_data));
+            if (HeapTupleIsValid(tuple)) ReleaseSysCache(tuple);
+            if (!created_here || (OidIsValid(source_relation) && relation != source_relation))
+                ereport(ERROR, (errmsg("empty schema publication cannot alter an existing business relation")));
+        }
+    }
+    if (!worker && finished && utility && !IsA(utility, TransactionStmt))
+    {
+        SchemaWorker *item;
+        bool allowed = false;
+        if (IsA(utility, VariableSetStmt))
+        {
+            VariableSetStmt *setting = (VariableSetStmt *) utility;
+            if (setting->kind == VAR_SET_VALUE && setting->name &&
+                !strcmp(setting->name, "citus.enable_ddl_propagation") &&
+                list_length(setting->args) == 1 && IsA(linitial(setting->args), A_Const))
+            {
+                A_Const *value = linitial_node(A_Const, setting->args);
+                allowed = !value->isnull && IsA(&value->val, String) &&
+                    !strcmp(strVal(&value->val), "off");
+            }
+        }
+        for (item = finished; !allowed && item; item = item->next)
+        {
+            ListCell *lc;
+            foreach(lc, item->metadata_commands)
+                if (equal(utility, lfirst(lc))) { allowed = true; break; }
+        }
+        if (!allowed)
+            ereport(ERROR, (errmsg("utility is outside the completed schema task and its original Citus metadata DDL"),
+                            errdetail("Utility node tag is %d.", (int)nodeTag(utility))));
+    }
+    if (!worker || !utility) return;
+    if (IsA(utility, CreateStmt)) target = ((CreateStmt *)utility)->relation;
+    else if (IsA(utility, IndexStmt)) target = ((IndexStmt *)utility)->relation;
+    else if (IsA(utility, AlterTableStmt)) target = ((AlterTableStmt *)utility)->relation;
+    else if (IsA(utility, TransactionStmt)) return;
+    else ereport(ERROR, (errmsg("utility command is not part of empty shard schema creation")));
+    if (!target || !target->schemaname || strcmp(target->schemaname, worker->schema) ||
+        strcmp(target->relname, worker->name))
+        ereport(ERROR, (errmsg("schema utility target differs from its original creation grant")));
+}
+
+static void
+schema_xact(XactEvent event, void *arg)
+{
+    int i;
+    if (event == XACT_EVENT_PRE_COMMIT || event == XACT_EVENT_PRE_PREPARE)
+    {
+        if (source_started && !OidIsValid(source_relation))
+            elog(ERROR, "empty schema scope did not create and bind its logical relation");
+        if (worker) ereport(ERROR, (errmsg("cannot commit an unfinished physical schema task")));
+        (void)ShardSchemaCreateNativeCommit();
+    }
+    if (event != XACT_EVENT_COMMIT && event != XACT_EVENT_ABORT &&
+        event != XACT_EVENT_PREPARE && event != XACT_EVENT_PARALLEL_ABORT &&
+        event != XACT_EVENT_PARALLEL_COMMIT) return;
+    if (registry)
+    {
+        LWLockAcquire(registry_lock(), LW_EXCLUSIVE);
+        for (i = 0; i < SCHEMA_TASK_SLOTS; ++i)
+            if (registry->slots[i].pid == MyProcPid && registry->slots[i].procno == MyProc->pgprocno)
+                memset(&registry->slots[i], 0, sizeof(registry->slots[i]));
+        LWLockRelease(registry_lock());
+    }
+    source_started = false; source_relation = InvalidOid; source_xid = InvalidTransactionId;
+    worker = finished = NULL; internal_catalog_write = false;
+}
+
+void
+ShardSchemaCreateInit(void)
+{
+    RegisterXactCallback(schema_xact, NULL);
+}

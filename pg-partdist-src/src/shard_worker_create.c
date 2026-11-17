@@ -35,6 +35,7 @@
 #include "shard_recovery_fence.h"
 #include "shard_durable_io.h"
 #include "shard_managed_database.h"
+#include "shard_schema_create.h"
 #include "partwal_sync.h"
 
 typedef struct WorkerCreateScope
@@ -389,6 +390,8 @@ worker_citus_task(Oid relation, uint64 shard, uint32 group, List **commands)
 
     if (!OidIsValid(relation) || shard == 0 || commands == NULL || *commands == NIL)
         ereport(ERROR, (errmsg("invalid Citus worker shard creation task")));
+    if (ShardSchemaCreateTask(relation, shard, group, commands))
+        return;
     slot = (ShardCitusTaskProviderV1 **)
         find_rendezvous_variable("partdist_verified_citus_create_task_v1");
     provider = *slot;
@@ -439,6 +442,8 @@ worker_precreate(Relation rel)
 {
     char *namespace;
     Form_pg_class row;
+
+    ShardSchemaCreatePrecreate(rel);
 
     if (scope.active)
     {

@@ -20,6 +20,7 @@ extern int  shardpg_replicas;
 /* 注册 shardpg.* 参数（_PG_init 里调） */
 extern void ShardpgDdlDefineGucs(void);
 extern bool ShardpgActivationUtilityAllowed(Node *stmt);
+extern void ShardpgOnboardingGuardQuery(Query *query);
 
 /* 执行语句本身（含 pg_partdist 的事后登记），由 pg_partdist.c 提供 */
 typedef void (*ShardpgRunChainFn) (PlannedStmt *pstmt, const char *queryString,

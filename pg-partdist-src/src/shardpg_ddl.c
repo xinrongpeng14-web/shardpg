@@ -54,6 +54,7 @@
 #include "lib/stringinfo.h"
 #include "miscadmin.h"
 #include "nodes/makefuncs.h"
+#include "nodes/nodeFuncs.h"
 #include "nodes/parsenodes.h"
 #include "nodes/value.h"
 #include "tcop/utility.h"
@@ -69,6 +70,7 @@
 #include "dtx_coordinator.h"
 #include "partwal_sync.h"
 #include "tso.h"
+#include "shard_schema_create.h"
 
 int			shardpg_shard_count = 0;		/* 0 = 等于 worker 数 */
 int			shardpg_replicas = 2;
@@ -269,6 +271,45 @@ shardpg_pending_match(Oid target, const char *schema, bool any)
 	table_endscan(scan);
 	table_close(journal, AccessShareLock);
 	return pending;
+}
+
+static bool
+shardpg_pending_query_walker(Node *node, void *context)
+{
+	if (node == NULL)
+		return false;
+	if (IsA(node, Query))
+	{
+		Query *query = (Query *) node;
+		ListCell *lc;
+
+		foreach(lc, query->rtable)
+		{
+			RangeTblEntry *rte = lfirst_node(RangeTblEntry, lc);
+			char *operation;
+
+			if (rte->rtekind != RTE_RELATION ||
+				get_rel_namespace(rte->relid) == PG_CATALOG_NAMESPACE ||
+				get_rel_namespace(rte->relid) == get_namespace_oid("partdist", true))
+				continue;
+			operation = shardpg_pending_match(rte->relid, NULL, false);
+			if (operation != NULL)
+				ereport(ERROR,
+						(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+						 errmsg("SHARD KEY table is awaiting replica onboarding (operation %s)", operation),
+						 errhint("From a coordinator connection, resume this original operation with SELECT * FROM shardpg.resume_table_onboarding(%s). Business reads and writes require completed data-group admission and activation.",
+								 quote_literal_cstr(operation))));
+		}
+		return query_tree_walker(query, shardpg_pending_query_walker, context, 0);
+	}
+	return expression_tree_walker(node, shardpg_pending_query_walker, context);
+}
+
+void
+ShardpgOnboardingGuardQuery(Query *query)
+{
+	if (query != NULL && shardpg_has_onboarding_journal())
+		(void) shardpg_pending_query_walker((Node *) query, NULL);
 }
 
 static char *
@@ -761,37 +802,24 @@ shardpg_create(PlannedStmt *pstmt, const char *queryString,
 	if (o.colocate == NULL && o.shards == 0)
 		o.shards = shardpg_shard_count > 0 ? shardpg_shard_count : nworkers;
 
-	/*
-	 * Data groups need a trusted, committed genesis followed by learner
-	 * baseline/catch-up and a committed promotion.  The former local
-	 * group-create path could wait for votes from a replica that has no
-	 * trusted history, then drop and recreate groups.  Refuse before Citus
-	 * commits even the empty schema/placement transaction.  Version 1 is
-	 * reserved for the replacement onboarding implementation, not for the
-	 * mere presence of a Raft SQL symbol.
-	 */
-	v = spi_value("SELECT pg_catalog.to_regprocedure("
-				  "'partdist.shardpg_onboarding_protocol_version()') IS NOT NULL", caller);
-	v = (v != NULL && strcmp(v, "t") == 0)
-		? spi_value("SELECT partdist.shardpg_onboarding_protocol_version()::text", caller)
-		: NULL;
-	if (v == NULL || strcmp(v, "1") != 0)
+	/* Native empty schema publication has no data-group vote or business
+	 * write. Full onboarding capability remains separate; this phase records
+	 * an immutable pending operation and keeps its write fence intact. */
+	v = spi_value("SELECT pg_catalog.to_regprocedure('partdist.schema_create_begin(uuid)') IS NOT NULL"
+				  " AND pg_catalog.to_regprocedure('partdist.schema_create_finish(uuid)') IS NOT NULL"
+				  " AND pg_catalog.to_regclass('partdist.shardpg_schema_creation_receipt') IS NOT NULL", caller);
+	if (v == NULL || strcmp(v, "t") != 0)
 		ereport(ERROR,
 				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-				 errmsg("SHARD KEY onboarding requires trusted data-group genesis and learner promotion"),
-				 errdetail("The installed onboarding protocol version is %s; version 1 is required.",
-						v ? v : "unavailable"),
-				 errhint("Install and verify the full data-group bootstrap, learner catch-up and committed membership-change implementation before creating a SHARD KEY table.")));
+				 errmsg("SHARD KEY empty schema publication is not installed"),
+				 errhint("Install the matching schema_creation.sql and preloaded modules on every node before retrying CREATE.")));
 
 	/* ---- 事务 1：建表 + 分布 ---- */
 	/*
-	 * A new SHARD KEY table has no user rows or managed shard yet. Citus
-	 * currently creates its schema and empty physical placements together.
-	 * This is not the narrowly authorised pure-node-metadata exception:
-	 * keep VACU enabled even for this transaction. The protocol capability
-	 * remains closed until physical staging, group admission and Citus
-	 * publication can be completed without a circular dependency or a
-	 * native distributed commit.
+	 * The authorised empty-DDL exception uses the original Citus native 2PC
+	 * for schema and committed physical receipts. The backend-private scope
+	 * below prevents business row writes; VACU stays enabled for subsequent
+	 * data transactions and is never changed via a GUC here.
 	 */
 	if (!shardpg_first_shard_coordinator || PartWALTouchedCount() != 0 ||
 		OidIsValid(RangeVarGetRelid(orig->relation, NoLock, true)))
@@ -815,6 +843,8 @@ shardpg_create(PlannedStmt *pstmt, const char *queryString,
 	p2 = copyObject(pstmt);
 	p2->utilityStmt = (Node *) stmt;
 	ShardDurablePinTransaction();
+	/* Fence event-trigger business writes before even the local CREATE. */
+	ShardSchemaCreateBegin(InvalidOid);
 	run_chain(p2, queryString, false, context, params, queryEnv, dest, qc);
 	CommandCounterIncrement();
 
@@ -843,6 +873,7 @@ shardpg_create(PlannedStmt *pstmt, const char *queryString,
 		shardpg_initial_fence_relation = InvalidOid;
 	}
 	PG_END_TRY();
+	ShardSchemaCreateBegin(relid);
 	SPI_connect();
 	SPI_execute("SELECT pg_catalog.set_config('citus.shard_replication_factor', '1', true)", false, 0);
 	initStringInfo(&sql);
@@ -901,10 +932,9 @@ shardpg_create(PlannedStmt *pstmt, const char *queryString,
 
 	/*
 	 * Do not send autonomous admission RPCs from this CREATE transaction.
-	 * Only the fixed standalone management entry is allowed to advance
-	 * remote effects after the operation UUID has committed. This path is
-	 * still behind the closed capability gate until the initial Citus
-	 * physical-publication protocol supports VACU and CREATE semantics.
+	 * The fixed standalone management entry advances remote effects using
+	 * this committed operation UUID. Native empty schema publication above
+	 * grants no data-group vote or business-transaction exception.
 	 */
 	{
 		ereport(ERROR,

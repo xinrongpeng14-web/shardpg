@@ -35,6 +35,7 @@
 #include "partwal_pristine.h"
 #include "shard_durable_io.h"
 #include "shard_managed_database.h"
+#include "shard_schema_create.h"
 
 #include "storage/bufmgr.h"
 
@@ -167,6 +168,11 @@ PartWALXactCallback(XactEvent event, void *arg)
     switch (event)
     {
         case XACT_EVENT_PRE_COMMIT:
+            /* Empty native schema publication has no active fileset change.
+             * Do not attach periodic ParWAL FREEZE/maintenance work from
+             * pre-existing business groups to its native DDL transaction. */
+            if (ShardSchemaCreateNativeCommit())
+                break;
             /*
              * 若本事务跑过会改 relfilenode 的 DDL，先把 fileset 变更发出去
              * （§12）：它内部会先排空旧文件号的记录，再追加 CTRL、灌新文件
@@ -259,6 +265,7 @@ partdist_shmem_request(void)
     if (prev_shmem_request_hook)
         prev_shmem_request_hook();
     pg_partdist_shmem_request_hook();
+    ShardSchemaCreateShmemRequest();
 }
 
 static void
@@ -267,6 +274,7 @@ partdist_shmem_startup(void)
     if (prev_shmem_startup_hook)
         prev_shmem_startup_hook();
     pg_partdist_shmem_startup_hook();
+    ShardSchemaCreateShmemStartup();
 }
 
 /*
@@ -292,6 +300,8 @@ static PlannedStmt *
 partdist_planner(Query *parse, const char *query_string, int cursorOptions,
                  ParamListInfo boundParams)
 {
+    ShardSchemaCreatePlanGuard(parse);
+    ShardpgOnboardingGuardQuery(parse);
     TsoEnsureRouterSnapshot(parse);
     if (parse != NULL &&
         (parse->commandType == CMD_INSERT ||
@@ -316,6 +326,7 @@ partdist_planner(Query *parse, const char *query_string, int cursorOptions,
 static void
 partdist_executor_start(QueryDesc *queryDesc, int eflags)
 {
+    ShardSchemaCreateExecutorGuard(queryDesc->plannedstmt);
     ShardWorkerCreateEnsureCitusHook();
     /* The driver's vote set is immutable once it has been sealed. */
     DtxDriverGuardPlan(queryDesc->plannedstmt);
@@ -376,6 +387,16 @@ partdist_object_access(ObjectAccessType access,
      * request need not name the protected physical heap in its parse tree. */
     if (access == OAT_DROP && classId == RelationRelationId)
         PartDistReplaySchemaDropGuard(objectId);
+
+    /* Empty native DDL is not an active data-group writer. Its receipt and
+     * physical files commit together in PG; ParWAL starts only at admission. */
+    if (access == OAT_POST_CREATE && classId == RelationRelationId && subId == 0 &&
+        ShardSchemaCreateObserved(objectId))
+    {
+        if (prev_object_access_hook)
+            prev_object_access_hook(access, classId, objectId, subId, arg);
+        return;
+    }
 
     /* A verified creation scope persists its complete physical intent before
      * any nontransactional ParWAL/fileset registration. Failures must escape. */
@@ -503,6 +524,7 @@ partdist_process_utility(PlannedStmt *pstmt,
                           QueryCompletion *qc)
 {
     DtxDriverGuardUtility(pstmt->utilityStmt);
+    ShardSchemaCreateUtilityGuard(pstmt->utilityStmt);
     ShardFreezeNoteUserActivity();
     PartDistMaybeInstallUsr2Backtrace();     /* P7-N21 取证，GUC 默认 off */
 
@@ -1167,6 +1189,7 @@ _PG_init(void)
     ShardWriterLeaseInit();
     PartWALPristineInit();
     ShardWorkerCreateInit();
+    ShardSchemaCreateInit();
     ShardFileSetIntentInit();
 
     /*

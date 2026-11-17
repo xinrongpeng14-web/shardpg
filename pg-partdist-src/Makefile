@@ -2,6 +2,7 @@ MODULE_big = pg_partdist
 OBJS = \
 	src/pg_partdist.o \
 	src/shard_worker_create.o \
+	src/shard_schema_create.o \
 	src/shard_storage_guard.o \
 	src/shard_recovery_fence.o \
 	src/shard_writer_lease.o \
@@ -54,6 +55,7 @@ DATA += sql/dtx_driver_delivery.sql
 DATA += sql/node_recovery.sql
 DATA += sql/dtx_scoped_poll.sql sql/repair_branch_terminal.sql
 DATA += sql/onboarding_prepare.sql
+DATA += sql/schema_creation.sql
 DATA += sql/node_metadata_sync.sql sql/replica_route.sql sql/onboarding_readiness.sql
 DATA += sql/learner_storage.sql sql/learner_baseline.sql sql/decision_projection_replay.sql
 DATA += sql/replica_recovery.sql
