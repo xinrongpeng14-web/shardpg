@@ -137,6 +137,22 @@ def query(n, sql, params=None):
         save()
 
 
+def await_prepared_delivery(label):
+    # Business COMMIT and asynchronous delivery have separate observations.
+    # Poll the original pending transactions; never reissue business DML or
+    # infer ABORT from a missing/late decision. Preserve the actual GIDs and
+    # require complete drainage before accepting transaction completion.
+    deadline=time.monotonic()+120
+    while True:
+        pending={n:query(n,'SELECT gid,transaction::text,owner,database FROM pg_prepared_xacts ORDER BY gid')
+                 for n in ports}
+        result.setdefault('prepared_delivery_observations',[]).append({'phase':label,'nodes':pending})
+        save()
+        if not any(pending.values()):return
+        assert time.monotonic()<deadline,('Native prepared delivery did not drain',label,pending)
+        time.sleep(.5)
+
+
 try:
     if a.debug_stacks:
         # Enable same-UID debugging in these private postmasters only. The
@@ -483,7 +499,7 @@ try:
         query(1,'ROLLBACK')
         assert query(1,'SELECT count(*),sum(c_balance) FROM customer')==[(16,136)]
         result['business_commit_and_rollback']=True
-        for n in ports: assert query(n,'SELECT count(*) FROM pg_prepared_xacts')==[(0,)]
+        await_prepared_delivery('business_commit_and_rollback')
         # Force a native PG driver with real local state and remote shard
         # branches. A router-only commit does not accept this path.
         assert query(1,'SELECT count(*) FROM public.schema_ddl_audit WHERE marker=999')==[(0,)]
@@ -501,7 +517,8 @@ try:
         assert query(1,'SELECT count(*),sum(c_balance) FROM customer')==[(32,408)]
         assert query(1,'SELECT count(*) FROM public.schema_ddl_audit WHERE marker=1000')==[(0,)]
         result['native_driver_local_and_remote_commit_and_rollback']=True
-        for n in ports: assert query(n,'SELECT count(*) FROM pg_prepared_xacts')==[(0,)]
+        await_prepared_delivery('native_driver_local_and_remote_commit_and_rollback')
+        result['native_driver_delivery_drained']=True
         result['business_native_driver_and_migration_accepted']=False
     result['passed'] = True
 except BaseException:
