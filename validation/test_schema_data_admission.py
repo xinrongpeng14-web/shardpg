@@ -34,6 +34,8 @@ p.add_argument('--continue-business-from')
 p.add_argument('--election-timeout-ms',type=int)
 p.add_argument('--poll-seconds',type=float,default=1.0)
 p.add_argument('--management-timeout-ms',type=int,default=300000)
+p.add_argument('--startup-recovery-timeout',type=int,default=300)
+p.add_argument('--no-progress-timeout',type=int,default=300)
 a = p.parse_args()
 assert not a.through_learner_storage or (a.followers and not a.verify_mvcc_receipt)
 assert not a.business or (a.followers and not a.verify_mvcc_receipt and not a.through_learner_storage)
@@ -42,6 +44,7 @@ assert not a.continue_business_from or (a.business and re.fullmatch(r'schema-adm
 assert a.election_timeout_ms is None or 5000<=a.election_timeout_ms<=60000
 assert .3<=a.poll_seconds<=5
 assert 1000<=a.management_timeout_ms<=600000
+assert 60<=a.startup_recovery_timeout<=1800 and 60<=a.no_progress_timeout<=1800
 assert re.fullmatch(r'schema-native-r[0-9]+', a.fixture)
 assert re.fullmatch(r'driver-replay-r[0-9]+', a.build)
 assert re.fullmatch(r'schema-admit-r[0-9]+', a.run)
@@ -77,6 +80,8 @@ result['management_poll_seconds']=a.poll_seconds
 result['management_statement_timeout_ms']=a.management_timeout_ms
 result['await_recovered_nodes']=a.await_recovered_nodes
 result['controlled_native_format_upgrade_requested']=a.upgrade_driver_format
+result['startup_recovery_timeout_seconds']=a.startup_recovery_timeout
+result['no_progress_timeout_seconds']=a.no_progress_timeout
 started = set()
 connections = {}
 (root/'test-script.py').write_bytes(Path(__file__).read_bytes())
@@ -189,7 +194,7 @@ try:
         # management traffic. Do not race full readiness scans against the
         # demux's exclusive recovery scope on each poll. This waits for the
         # actual production recovery workers; it installs no proof or cursor.
-        deadline=time.monotonic()+300
+        deadline=time.monotonic()+a.startup_recovery_timeout
         while True:
             recovery={n:query(n,'SELECT partdist.node_recovery_ready(),partdist.demux_is_ready()')
                       for n in ports}
@@ -274,7 +279,7 @@ try:
     # durable stage; the former 90-second fixture canceled it prematurely.
     # Neither a larger budget nor partial descriptors count as acceptance.
     query(1, 'SET statement_timeout=%s', (a.management_timeout_ms,))
-    phase_budget=max(180,a.management_timeout_ms/1000)
+    phase_budget=max(180,a.management_timeout_ms/1000,a.no_progress_timeout)
     admission_deadline = time.monotonic()+phase_budget
     confirmed_progress = set()
     for attempt in range(0 if (a.verify_mvcc_receipt or a.continue_business_from) else (512 if a.followers else 20)):

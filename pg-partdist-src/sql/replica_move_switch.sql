@@ -21,6 +21,14 @@ DECLARE leader integer; status jsonb; own jsonb; remote jsonb; node integer;
  expected_partdist jsonb := '{"api_version":1,"exact_record_scoped_proof":1,"foreign_verifier":1,"durable_conflict_intent":1,"primary_switch_scoped_proof":1,"recovery_demote_scoped_proof":1,"partwal_sql_storage_fence":1,"prepare_capture_version":2,"storage_try_hook_installed":true,"storage_held_hook_installed":true,"capture_hook_required":true,"replicate_hook_required_for_touched":true,"prepare_hook_installed":true,"capture_hook_installed":true,"replicate_hook_installed":true}'::jsonb;
  expected_driver jsonb := '{"api_version":1,"kernel_hook_slots_present":true,"citus_scoped_hook_present":true,"driver_prepare_ready":true,"remote_commits_blocked":false}'::jsonb;
  expected_worker jsonb := '{"pg_symbol_present":true,"pg_version":1,"pg_bound":true,"scram_plus_probe_present":true,"scram_plus_probe_version":1,"citus_symbol_present":true,"citus_version":2,"citus_slot_nonnull":true,"citus_consumer_installed":true,"provider_version":2,"provider_callbacks_complete":true,"branch_verifier_present":true,"branch_set_verifier_present":true,"citus_task_provider_present":true,"citus_database_state_provider_present":true,"db_bind_provider_present":true,"recovery_database_provider_present":true,"recovery_fileset_provider_present":true}'::jsonb;
+ -- The native immutable-layout implementation has its own actual callback
+ -- profile. It does not install the legacy mutable-FSI provider or advertise
+ -- that provider's callbacks as present. Both profiles require the real PG/
+ -- Citus hook consumers and native database identity/recovery providers;
+ -- typed authorization, layout, baseline and each write remain checked in
+ -- the worker. This only selects a supported implementation, never an
+ -- authorization or a reason to relax the independent VACU driver gate.
+ expected_native_worker jsonb := '{"pg_symbol_present":true,"pg_version":1,"pg_bound":true,"scram_plus_probe_present":true,"scram_plus_probe_version":1,"citus_symbol_present":true,"citus_version":2,"citus_slot_nonnull":true,"citus_consumer_installed":true,"db_bind_provider_present":true,"recovery_database_provider_present":true,"native_immutable_schema_profile_version":1}'::jsonb;
 BEGIN
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)
     OR NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id')
@@ -41,10 +49,11 @@ BEGIN
    DETAIL=left(coalesce((own->'driver')::text,'no driver capability observation'),2000),
    HINT='Keep the source replica and operation state; install and validate the complete driver PREPARE, participant seal and same-decision recovery protocol before retrying.';
  END IF;
- IF NOT(coalesce(own->'worker_create','{}'::jsonb) @> expected_worker) THEN
+ IF NOT(coalesce(own->'worker_create','{}'::jsonb) @> expected_worker)
+    AND NOT(coalesce(own->'worker_create','{}'::jsonb) @> expected_native_worker) THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: group %s worker creation prerequisites are incomplete',p_group),
    DETAIL=left(coalesce((own->'worker_create')::text,'no worker capability observation'),2000),
-   HINT='Verify PG 0018 hook binding, PG 0020 SCRAM-PLUS probe, Citus 0005 hook/version and the trusted worker provider; retain all replicas. Symbol presence alone does not prove authorization.';
+   HINT='Verify PG 0018 hook binding, PG 0020 SCRAM-PLUS probe, Citus 0005 consumers and either the complete legacy provider or native immutable schema profile v1; retain all replicas. A profile does not prove a particular creation authorization.';
  END IF;
  IF NOT(coalesce(own->'raft','{}'::jsonb) @> expected_raft)
     OR NOT(coalesce(own->'partdist','{}'::jsonb) @> expected_partdist)
