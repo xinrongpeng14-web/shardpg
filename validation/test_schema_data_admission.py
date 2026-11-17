@@ -175,7 +175,8 @@ try:
         time.sleep(a.poll_seconds)
     for n in ports:
         query(n, 'BEGIN'); query(n, 'SET LOCAL citus.enable_ddl_propagation=off')
-        for module in ['replica_schema.sql','onboarding_prepare.sql','dtx_driver_vote.sql','native_prepared_verdict.sql']:
+        for module in ['replica_schema.sql','onboarding_prepare.sql','table_activation.sql',
+                       'dtx_driver_vote.sql','native_prepared_verdict.sql']:
             query(n, Path('/source/pg-partdist-src/sql',module).read_text())
         query(n, 'COMMIT')
     operation = query(1, "SELECT operation_id::text FROM partdist.shardpg_onboarding_operation WHERE table_oid='customer'::regclass")[0][0]

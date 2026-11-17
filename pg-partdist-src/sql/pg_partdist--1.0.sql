@@ -8559,7 +8559,7 @@ AS '$libdir/pg_partdist','partdist_release_activation_fences' LANGUAGE C STRICT 
 SET citus.enable_ddl_propagation=off SET citus.override_table_visibility=false;
 REVOKE ALL ON FUNCTION partdist.release_activation_fences(oid,uuid) FROM PUBLIC;
 
-CREATE OR REPLACE FUNCTION shardpg.activate_table(p_table text)
+CREATE OR REPLACE FUNCTION partdist.activate_table_oid(p_table oid)
 RETURNS TABLE(step text,detail jsonb) LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
 DECLARE op partdist.shardpg_onboarding_operation%ROWTYPE; manifest jsonb; observed jsonb; status jsonb;
  coordinator record; participant record; item jsonb; endpoint record; voter integer; leader integer;
@@ -8569,7 +8569,7 @@ BEGIN
  IF NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table activation must connect to the Citus coordinator';
  END IF;
- SELECT * INTO STRICT op FROM partdist.shardpg_onboarding_operation WHERE table_oid=to_regclass(p_table);
+ SELECT * INTO STRICT op FROM partdist.shardpg_onboarding_operation WHERE table_oid=p_table;
  PERFORM pg_advisory_xact_lock(1936748899,(op.table_oid::bigint%2147483647)::integer);
  manifest:=partdist.table_activation_manifest(op.operation_id);
  SELECT n.hostname,n.port INTO STRICT coordinator FROM partdist.node_map n
@@ -8633,6 +8633,23 @@ BEGIN
  UPDATE partdist.shardpg_onboarding_operation SET state='active',updated_at=clock_timestamp() WHERE operation_id=op.operation_id;
  step:='table_active';detail:=jsonb_build_object('operation_id',op.operation_id,'control_index',idx,
   'table',format('%I.%I',op.table_schema,op.table_name),'business_flow','VACU','source_cleanup_allowed',false);RETURN NEXT;
+END $fn$;
+REVOKE ALL ON FUNCTION partdist.activate_table_oid(oid) FROM PUBLIC;
+
+-- Resolve a relation name in the caller's search path BEFORE entering the
+-- fixed internal policy path. Literal customer and schema-qualified names
+-- select the same immutable OID; the private implementation still checks its
+-- original table receipt, manifest, control authorization and every replica.
+CREATE OR REPLACE FUNCTION shardpg.activate_table(p_table text)
+RETURNS TABLE(step text,detail jsonb) LANGUAGE plpgsql VOLATILE AS $fn$
+DECLARE relation_id oid;
+BEGIN
+ relation_id:=pg_catalog.to_regclass(p_table)::oid;
+ IF relation_id IS NULL THEN
+  RAISE EXCEPTION USING ERRCODE='42P01',MESSAGE=pg_catalog.format('table %s does not exist in the caller search path',p_table),
+   HINT='Use the original schema-qualified table name; do not create a replacement table or operation.';
+ END IF;
+ RETURN QUERY SELECT * FROM partdist.activate_table_oid(relation_id);
 END $fn$;
 REVOKE ALL ON FUNCTION shardpg.activate_table(text) FROM PUBLIC;
 
