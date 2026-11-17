@@ -35,7 +35,7 @@ a = p.parse_args()
 assert not a.through_learner_storage or (a.followers and not a.verify_mvcc_receipt)
 assert not a.business or (a.followers and not a.verify_mvcc_receipt and not a.through_learner_storage)
 assert not a.continue_business_from or (a.business and re.fullmatch(r'schema-admit-r[0-9]+',a.continue_business_from))
-assert a.election_timeout_ms is None or 5000<=a.election_timeout_ms<=120000
+assert a.election_timeout_ms is None or 5000<=a.election_timeout_ms<=60000
 assert .3<=a.poll_seconds<=5
 assert re.fullmatch(r'schema-native-r[0-9]+', a.fixture)
 assert re.fullmatch(r'driver-replay-r[0-9]+', a.build)
@@ -155,7 +155,9 @@ try:
         assert json.loads(json.dumps(rows, default=str)) == prior['physical_receipts'][str(n)], (n, rows)
         assert query(n, 'SELECT count(*) FROM pg_prepared_xacts') == [(0,)]
     result['empty_schema_receipts_recovered_after_normal_restart'] = True
-    deadline = time.monotonic()+75
+    # Startup must allow an election at the actual configured timeout. This
+    # changes only this disposable profile's wait budget, never voter rules.
+    deadline = time.monotonic()+max(75, 30+2*(a.election_timeout_ms or 1500)/1000)
     while True:
         status = {n: query(n, 'SELECT partdist.pg_raft_membership_status(0)')[0][0] for n in ports}
         leaders = [n for n, s in status.items() if s and s['role'] == 'leader']
