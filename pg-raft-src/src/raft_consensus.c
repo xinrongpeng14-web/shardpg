@@ -35167,10 +35167,41 @@ native_clean_held(const ShardManagedDatabaseProofV1 *binding)
 }
 
 static void
-native_clean_end(void)
+native_clean_unlock_groups(void)
 {
     while (clean_recovery.held_count)
         (void)LockRelease(&clean_recovery.transitions[--clean_recovery.held_count], ExclusiveLock, true);
+}
+
+/* The node exclusion and exact RLI inode pin span both recovery phases.
+ * Group transitions additionally protect each local proof, but must not be
+ * held across a quorum/catchup RPC that can call back into these groups. */
+static bool
+native_clean_lock_groups(void)
+{
+    size_t i;
+    if(clean_recovery.held_count) return false;
+    for(i=0;i<clean_recovery.count;i++)
+    {
+        RaftGroupCtx current;
+        if(!raft_group_ctx(clean_recovery.records[i].group_id,&current) ||
+           (clean_recovery.groups[i].g &&
+             (current.g!=clean_recovery.groups[i].g ||
+              current.slot_generation!=clean_recovery.groups[i].slot_generation)))
+            return false;
+        clean_recovery.groups[i]=current;
+        clean_recovery.transitions[i]=raft_transition_lock(&current);
+        if(LockAcquire(&clean_recovery.transitions[i],ExclusiveLock,true,true)==LOCKACQUIRE_NOT_AVAIL)
+            return false;
+        clean_recovery.held_count++;
+    }
+    return true;
+}
+
+static void
+native_clean_end(void)
+{
+    native_clean_unlock_groups();
     if (clean_recovery.fd >= 0) close(clean_recovery.fd);
     if (clean_recovery.node_held)
     {
@@ -35401,14 +35432,7 @@ native_clean_begin(const ShardManagedDatabaseProofV1 *binding)
             if (!native_clean_identity(binding)) break;
             clean_recovery.node_held = ((bool (*)(const ShardManagedDatabaseProofV1 *))*exclusive)(binding);
             if (!clean_recovery.node_held) break;
-            for (i = 0; i < clean_recovery.count; i++)
-            {
-                if (!raft_group_ctx(clean_recovery.records[i].group_id, &clean_recovery.groups[i])) break;
-                clean_recovery.transitions[i] = raft_transition_lock(&clean_recovery.groups[i]);
-                if (LockAcquire(&clean_recovery.transitions[i], ExclusiveLock, true, true) == LOCKACQUIRE_NOT_AVAIL) break;
-                clean_recovery.held_count++;
-            }
-            if (i == clean_recovery.count) valid = native_clean_validate(binding);
+            if(native_clean_lock_groups()) valid = native_clean_validate(binding);
         } while (0);
     }
     PG_CATCH(); { native_clean_end(); PG_RE_THROW(); } PG_END_TRY();
@@ -35421,9 +35445,16 @@ native_clean_finish(const ShardManagedDatabaseProofV1 *binding, XLogRecPtr progr
 {
     TimeLineID tli;
     int64 term, barrier;
-    return native_clean_held(binding) && progress != InvalidXLogRecPtr && GetFlushRecPtr(&tli) >= progress &&
-        native_target_fresh_control_barrier(&clean_recovery.control, &term, &barrier) &&
-        native_clean_validate(binding);
+    if(!native_clean_held(binding) || progress==InvalidXLogRecPtr || GetFlushRecPtr(&tli)<progress)
+        return false;
+    native_clean_unlock_groups();
+    if(!native_target_fresh_control_barrier(&clean_recovery.control,&term,&barrier) ||
+       !native_clean_lock_groups())
+        return false;
+    /* Recheck every original input after the unlocked network interval.
+     * The saved slot generation is only a guard against reuse, never a
+     * cached physical/configuration/commit or application certificate. */
+    return native_clean_validate(binding);
 }
 
 static void

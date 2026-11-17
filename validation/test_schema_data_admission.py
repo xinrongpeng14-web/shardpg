@@ -246,6 +246,18 @@ try:
         assert time.monotonic() < admission_deadline, 'Original onboarding did not progress within the bounded admission window'
         rows = query(1, 'SELECT * FROM shardpg.resume_table_onboarding(%s)', (operation,))
         result['steps'].append({'attempt': attempt, 'rows': rows})
+        if a.debug_stacks and 'native fileset group transition is busy' in json.dumps(rows):
+            gid=rows[0][1].get('shard_id')
+            evidence=result.setdefault('transition_lock_evidence',{})
+            if gid and str(gid) not in evidence:
+                evidence[str(gid)]={}
+                for n in ports:
+                    evidence[str(gid)][n]=query(n,
+                        "SELECT l.pid,l.database,l.classid,l.objid,l.objsubid,l.mode,l.granted,"
+                        "a.backend_type,a.state,a.wait_event_type,a.wait_event,left(a.query,250) "
+                        "FROM pg_locks l LEFT JOIN pg_stat_activity a ON a.pid=l.pid "
+                        "WHERE l.locktype='advisory' AND l.objid=%s ORDER BY l.pid,l.granted",(gid,))
+                save()
         for state, detail in rows:
             if state=='original_replica_recovery':
                 recovery=detail.get('result') or {}
