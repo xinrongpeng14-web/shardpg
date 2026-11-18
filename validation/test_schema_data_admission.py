@@ -287,6 +287,11 @@ try:
     # either recovery or the current coordinator SQL can call those symbols.
     raft_driver_sql=Path('/source/pg-raft-src/sql/dtx_driver_seal.sql').read_text()
     native_proof_sql=Path('/source/pg-partdist-src/sql/native_prepared_proof.sql').read_text()
+    raft_installer=Path('/source/pg-raft-src/sql/pg_raft--1.0.sql').read_text()
+    promotion_start=raft_installer.index('CREATE OR REPLACE FUNCTION partdist.pg_raft_promote_prepare_ex(')
+    promotion_body=raft_installer.index('$$',promotion_start)
+    promotion_end=raft_installer.index('$$;',promotion_body+2)+3
+    promotion_sql=raft_installer[promotion_start:promotion_end]
     driver_interfaces=[
         'partdist.pg_raft_dtx_driver_seal(bigint,bigint,integer,text,bigint[],boolean,jsonb,uuid)',
         'partdist.pg_raft_group_driver_format(bigint,bigint,bigint,bigint,integer,text,uuid,uuid,uuid,oid)',
@@ -306,10 +311,11 @@ try:
         'partdist.native_prepared_branch_scope_proof(text,bytea)']
     result['raft_driver_sql_installation']={'source_sha256':hashlib.sha256(raft_driver_sql.encode()).hexdigest(),
                                           'native_proof_source_sha256':hashlib.sha256(native_proof_sql.encode()).hexdigest(),
+                                          'promotion_source_sha256':hashlib.sha256(promotion_sql.encode()).hexdigest(),
                                           'interfaces':driver_interfaces,'committed_nodes':[]}
     for n in ports:
         query(n,'BEGIN');query(n,'SET LOCAL citus.enable_ddl_propagation=off')
-        query(n,raft_driver_sql);query(n,native_proof_sql);query(n,'COMMIT')
+        query(n,raft_driver_sql);query(n,native_proof_sql);query(n,promotion_sql);query(n,'COMMIT')
         assert query(n,'SELECT bool_and(to_regprocedure(s) IS NOT NULL) FROM unnest(%s::text[]) s',
                      (driver_interfaces,))==[(True,)]
         result['raft_driver_sql_installation']['committed_nodes'].append(n);save()
