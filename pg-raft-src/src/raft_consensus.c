@@ -18514,6 +18514,38 @@ handle_append_entries(RaftGroupCtx *ctx, int64 in_term, int leader_id,
     LOCKTAG lock = raft_transition_lock(ctx);
     volatile bool result = false;
 
+    /* The authenticated, already recognized current-term leader is still
+     * alive while this follower queues behind its physical recovery/writer.
+     * Renew ONLY that follower's timer before the queue. This is scheduling,
+     * not an AppendEntries ACK: success remains zero, and term/vote, journal,
+     * physical prefix and commit still pass the complete locked path below.
+     * Unknown configurations, outgoing/removed members, new leaders and
+     * higher terms get no early renewal. */
+    if (!entry_idx && !entry_term && !entry_op && !entry_payload && !entry_data_hex &&
+        in_term > 0 && prev_idx >= 0 && prev_term >= 0 && leader_commit >= 0 &&
+        (prev_idx == 0) == (prev_term == 0) && prev_term <= in_term &&
+        enableFsync && !ConfigReloadPending && refresh_control_genesis() &&
+        group_has_member(ctx, pg_raft_node_id) && group_has_member(ctx, leader_id))
+    {
+        RaftMembershipMachine membership;
+        SpinLockAcquire(&ctx->cons->mutex);
+        SpinLockAcquire(&ctx->log->mutex);
+        if (ctx->g->in_use && ctx->g->slot_generation == ctx->slot_generation &&
+            ctx->g->hs_loaded && !ctx->g->hs_failed && ctx->g->log_restored &&
+            ctx->g->observed_higher_term <= in_term &&
+            ctx->cons->state == RAFT_FOLLOWER &&
+            ctx->cons->current_term == in_term && ctx->cons->leader_id == leader_id &&
+            group_membership_machine_locked(ctx, &membership) &&
+            raft_membership_is_voter(&membership.effective, pg_raft_node_id) == 1 &&
+            raft_membership_is_voter(&membership.effective, leader_id) == 1)
+        {
+            ctx->cons->last_leader_contact = GetCurrentTimestamp();
+            reset_election_deadline_locked(ctx);
+        }
+        SpinLockRelease(&ctx->log->mutex);
+        SpinLockRelease(&ctx->cons->mutex);
+    }
+
     raft_transition_acquire(&lock);
     PG_TRY();
     {
@@ -18965,8 +18997,8 @@ pg_raft_heartbeat_multi(PG_FUNCTION_ARGS)
 
     /*
      * 兜底：任何一组撞上锁都不许把整条合并心跳拖住（后面的组会因此超时改选）。
-     * 选举计时器在 handle_append_entries 开头就已刷新（共享内存，不随子事务回滚），
-     * 锁等超时只让这一组本轮 ok=0。
+     * 已识别的同任期 leader 仅续期 follower 计时器；新 leader/更高任期仍须走
+     * 持久化校验。计时器续期不是确认，锁等超时只让这一组本轮 ok=0。
      */
     if (LockTimeout <= 0 || LockTimeout > 300)
         (void) set_config_option("lock_timeout", "300", PGC_USERSET, PGC_S_SESSION,
