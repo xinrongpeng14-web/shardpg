@@ -11153,6 +11153,22 @@ restore_persistent_log_if_needed(RaftGroupCtx *ctx)
     return restored;
 }
 
+/* Read only an already recovered, independently committed history while an
+ * unrelated writer owns the uncommitted ingress suffix. Requiring that suffix
+ * to drain here deadlocks registration against an executing branch which is
+ * itself waiting for registration. History readers still open the identity-
+ * bound RDL and check its actual committed boundary/bytes. Status observers
+ * report the loaded consensus role, separately from service readiness. This
+ * observer grants no ACK, vote, append, physical readiness or new commit.
+ * Startup and invalidated descriptor state retain the full recovery path. */
+static bool
+restore_committed_history_if_needed(RaftGroupCtx *ctx)
+{
+    restore_hard_state_if_needed(ctx);
+    return raft_hardstate_healthy(ctx) &&
+           (raft_log_is_restored(ctx) || restore_persistent_log_if_needed(ctx));
+}
+
 /*
  * 把一条 apply 包进子事务里执行（2026-08-05 修）。
  *
@@ -17410,7 +17426,7 @@ pg_raft_group_committed_plsn(PG_FUNCTION_ARGS)
     if(!pg_raft_raft_enabled || RaftGroups==NULL || group_id<=0)
         PG_RETURN_INT64(0);
     parse_peers();restore_groups_if_needed();
-    if(!raft_group_ctx(group_id,&ctx) || !restore_persistent_log_if_needed(&ctx) ||
+    if(!raft_group_ctx(group_id,&ctx) || !restore_committed_history_if_needed(&ctx) ||
        !raft_admission_healthy(&ctx) || !raft_journal_open(&ctx,&guard))
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("pg_raft: committed physical boundary is unavailable")));
     PG_TRY();
@@ -17690,7 +17706,7 @@ raft_group_committed_data_internal(FunctionCallInfo fcinfo, bool with_descriptor
        get_call_result_type(fcinfo,NULL,&desc)!=TYPEFUNC_COMPOSITE)
         elog(ERROR,"committed data recovery requires a materialized record result");
     parse_peers();restore_groups_if_needed();
-    if(!raft_group_ctx(gid,&ctx) || !restore_persistent_log_if_needed(&ctx) ||
+    if(!raft_group_ctx(gid,&ctx) || !restore_committed_history_if_needed(&ctx) ||
        !raft_admission_healthy(&ctx))
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("committed data recovery history unavailable")));
     old=MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
@@ -21540,7 +21556,7 @@ pg_raft_membership_status(PG_FUNCTION_ARGS)
     if (!raft_group_ctx(gid, &ctx))
         PG_RETURN_NULL();
     restore_hard_state_if_needed(&ctx);
-    if (!raft_hardstate_healthy(&ctx) || !restore_persistent_log_if_needed(&ctx))
+    if (!restore_committed_history_if_needed(&ctx))
         PG_RETURN_NULL();
     SpinLockAcquire(&ctx.log->mutex);
     known = group_membership_machine_locked(&ctx, &machine);
@@ -26656,8 +26672,7 @@ pg_raft_group_status(PG_FUNCTION_ARGS)
          * 不灌就报 last_log_index = 0 —— leader 的追平通道拿它当起点，整组从 index 1 重发。
          */
         restore_hard_state_if_needed(&ctx);
-        log_restored = raft_hardstate_healthy(&ctx) &&
-                       restore_persistent_log_if_needed(&ctx);
+        log_restored = restore_committed_history_if_needed(&ctx);
 
         SpinLockAcquire(&ctx.cons->mutex);
         state = ctx.cons->state;
@@ -34127,16 +34142,22 @@ Datum
 pg_raft_dtx_driver_is_sealed(PG_FUNCTION_ARGS)
 {
     RaftGroupCtx ctx;
-    int64 local_oid;
+    int role;
     uint64 caps;
     bytea *frame;
     bool legacy;
     int64 coord=PG_GETARG_INT64(0),xid=PG_GETARG_INT64(1);
     if(!superuser())
         ereport(ERROR,(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),errmsg("driver registration inspection requires superuser")));
-    if(coord<=0 || xid<=0 || !dtx_coord_ctx(coord,&ctx,&local_oid) ||
+    parse_peers();restore_groups_if_needed();
+    if(coord<=0 || xid<=0 || !pg_raft_raft_enabled || RaftGroups==NULL ||
+       !raft_group_ctx(coord,&ctx) || !restore_committed_history_if_needed(&ctx) ||
+       !group_membership_known(&ctx) || !raft_admission_healthy(&ctx) ||
        !data_local_cleanup_capabilities(&ctx,&caps))
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("driver registration coordinator history is unavailable")));
+    SpinLockAcquire(&ctx.cons->mutex);role=ctx.cons->state;SpinLockRelease(&ctx.cons->mutex);
+    if(role!=RAFT_LEADER)
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("driver registration coordinator leadership changed")));
     if(!(caps&RDL_CAP_DTX_DRIVER)) PG_RETURN_BOOL(false);
     (void)dtx_driver_inspect(&ctx,xid,&frame,&legacy);
     PG_RETURN_BOOL(frame!=NULL);
@@ -34166,7 +34187,7 @@ pg_raft_dtx_driver_history(PG_FUNCTION_ARGS)
     if(!group_resolve_membership(&ctx))
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native driver history membership is unavailable")));
     restore_hard_state_if_needed(&ctx);
-    if(!restore_persistent_log_if_needed(&ctx) || !raft_hardstate_healthy(&ctx) ||
+    if(!restore_committed_history_if_needed(&ctx) ||
        !data_local_cleanup_capabilities(&ctx,&caps))
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("native driver history recovery or log format is unavailable")));
     if(!(caps&RDL_CAP_DTX_DRIVER)) PG_RETURN_NULL();
