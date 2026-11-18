@@ -2,7 +2,8 @@
  *
  * This deliberately supports a bounded subset: an immutable fileset, no
  * SMGR create/truncate history, and a completed full-image baseline with no
- * later changes covered by complete post-images and canonical 2PC outcomes.
+ * later changes except those covered by complete post-images and canonical
+ * 2PC outcomes.
  * Incremental redo and unlogged side effects are not inferred. Historical block references are never erased
  * by a later FULL record: an unlogged physical truncation cannot hide behind
  * a newer, shorter baseline. Every present block must equal its logged image
@@ -76,6 +77,7 @@ typedef struct ImageProof
     XLogReaderState *reader;
     bool mapped;
     uint64 base, end, selected_base, after_outcome, unsupported_effect, blocks, zero_holes, limit;
+    uint8 unsupported_rmid, unsupported_info;
 } ImageProof;
 
 /* Segment names contain the original writer's PG WAL address. That address
@@ -520,8 +522,25 @@ image_record(ImageProof *proof,const PartWALRecord *header,char *body)
     }
     if(PartWALRecordIsDtx(header))
     {
-        DtxRecordPayload *d=(void *)body;
-        if(!image_dtx_valid(header,d,proof->selected_base))
+        if (header->info >= DTX_DRIVER_PREPARE_SET && header->info <= DTX_DRIVER_FINAL)
+        {
+            DtxDriverWireInfo *frame;
+
+            if (header->version != PARTWAL_RECORD_VERSION_3 ||
+                header->rmid != RM_XACT_ID || header->flags != PARTWAL_FLAG_DTX ||
+                header->orig_lsn != InvalidXLogRecPtr || header->gxid != InvalidGlobalXid)
+                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                    errmsg("noncanonical DTX driver header in logged-image evidence"),
+                    errdetail("partition_lsn=%llu kind=%u", (unsigned long long) plsn, header->info)));
+            frame = palloc(sizeof(*frame));
+            DtxDriverWireValidate((const unsigned char *) body, header->data_len, frame);
+            if (frame->kind != header->info)
+                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                    errmsg("DTX driver frame kind differs from its logged-image header"),
+                    errdetail("partition_lsn=%llu kind=%u", (unsigned long long) plsn, header->info)));
+            pfree(frame);
+        }
+        else if(!image_dtx_valid(header,(const DtxRecordPayload *) body,proof->selected_base))
             ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),
                 errmsg("invalid or unsupported DTX record in logged-image evidence"),
                 errdetail("partition_lsn=%llu kind=%u length=%u selected_baseline=%llu",
@@ -536,6 +555,7 @@ image_record(ImageProof *proof,const PartWALRecord *header,char *body)
     {
         XLogRecord *record=(void *)body;DecodedXLogRecord *decoded;char *error=NULL;
         pg_crc32c crc;int id;
+        bool complete;
         if(header->data_len<SizeOfXLogRecord || record->xl_tot_len!=header->data_len ||
            record->xl_rmid!=header->rmid || record->xl_info!=header->info || !proof->mapped)
             elog(ERROR,"invalid or unmapped physical record in logged-image recovery");
@@ -555,7 +575,13 @@ image_record(ImageProof *proof,const PartWALRecord *header,char *body)
          * operation's unreferenced VM/FSM or structural side effects. Require
          * supported complete operations throughout the post-baseline tail,
          * not merely an image for each final visible heap page. */
-        if(!image_complete_postimage(proof->reader,record))proof->unsupported_effect=plsn;
+        complete = image_complete_postimage(proof->reader, record);
+        if (!complete)
+        {
+            proof->unsupported_effect = plsn;
+            proof->unsupported_rmid = header->rmid;
+            proof->unsupported_info = header->info;
+        }
         for(id=0;id<=decoded->max_block_id;id++)
         {
             DecodedBkpBlock *block=&decoded->blocks[id];int slot;ImageKey key;ImagePage *page;bool found;
@@ -570,7 +596,7 @@ image_record(ImageProof *proof,const PartWALRecord *header,char *body)
             if(!found){memset((char *)page+sizeof(key),0,sizeof(*page)-sizeof(key));}
             if(hash_get_num_entries(proof->pages)>proof->limit)elog(ERROR,"logged-image history exceeds maintenance memory bound");
             page->changed_at=plsn;
-            if(block->has_image && block->apply_image && image_complete_postimage(proof->reader,record))
+            if(block->has_image && block->apply_image && complete)
             {
                 PGAlignedBlock scratch;Relation rel=proof->relations[slot];
                 if(!RestoreBlockImage(proof->reader,id,scratch.data))elog(ERROR,"cannot restore logged physical image");
@@ -665,10 +691,12 @@ partdist_shard_log_image_status(PG_FUNCTION_ARGS)
            proof->after_outcome>proof->end || proof->unsupported_effect>proof->end)
             ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                 errmsg("logged-image evidence requires an intact baseline and supported outcome history"),
-                errdetail("shard=%u next_plsn=%llu verified_boundary=%lld baseline_full=%llu baseline_end=%llu last_outcome=%llu",
+                errdetail("shard=%u next_plsn=%llu verified_boundary=%lld baseline_full=%llu baseline_end=%llu last_outcome=%llu unsupported_plsn=%llu unsupported_rmid=%u unsupported_info=%u",
                     shard,(unsigned long long)next,(long long)boundary,
                     (unsigned long long)proof->base,(unsigned long long)proof->end,
-                    (unsigned long long)proof->after_outcome),
+                    (unsigned long long)proof->after_outcome,
+                    (unsigned long long)proof->unsupported_effect,
+                    proof->unsupported_rmid,proof->unsupported_info),
                 errhint("Keep the original warning, pages and retained logs. Unsupported physical or outcome history requires another verified recovery; never remove the marker manually.")));
         for(i=0;i<proof->local.nrels;i++)
         {
