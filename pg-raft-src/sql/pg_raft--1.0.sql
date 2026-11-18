@@ -657,6 +657,17 @@ BEGIN
     END IF;
 
     IF bound > app THEN
+        -- A previous physical-primary marker survives a normal restart.
+        -- If the independent local-history proof above cannot account for
+        -- the unreplayed tail, replay correctly refuses to overwrite a
+        -- promoted relation. Yield this election so the existing verified
+        -- follower-demotion/replay path can restore it. Do not wait forever
+        -- as leader, clear a role marker here, or waive the physical proof.
+        IF partdist.route_status(loid) LIKE 'role=promoted %' THEN
+            RAISE LOG 'pg_raft: shard % (group %) retains a previous primary role with an unverified unreplayed tail (applied=%, committed=%); yielding for verified follower recovery',
+                      loid,p_group_id,app,bound;
+            RETURN -1;
+        END IF;
         BEGIN
             got := partdist.replay_catchup(loid::regclass, bound, p_timeout_ms);
         EXCEPTION WHEN OTHERS THEN
