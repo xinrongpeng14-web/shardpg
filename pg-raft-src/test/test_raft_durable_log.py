@@ -26,6 +26,7 @@ class DurableLogTest(unittest.TestCase):
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -82,6 +83,28 @@ int main(int argc,char **argv) {
     c^=1;assert(pwrite(fd,&c,1,0)==1);assert(!fsync(fd));close(fd);
     errno=0;l=rdl_reuse_open(&parked,path,&id,1,&busy);
     assert(!l && !busy && !parked && errno==EILSEQ);
+    /* Ordinary baselines exceed 1 MiB on disk. An explicitly budgeted
+     * resident view may reuse them; the default small-view owner still
+     * rejects an oversized allocation. No durability checks are skipped. */
+    {
+        char dir[1024],large_path[1200];size_t length=1536*1024;
+        unsigned char *body=malloc(length);const void *actual;size_t actual_length;
+        assert(body);memset(body,0x5a,length);
+        snprintf(dir,sizeof(dir),"%s/large",argv[1]);assert(!mkdir(dir,0700));
+        snprintf(large_path,sizeof(large_path),"%s/log",dir);id.group=9;id.generation=10;
+        l=rdl_create(large_path,&id);assert(l);
+        assert(!rdl_append(l,1,1,body,length) && !rdl_commit(l,1));
+        assert(rdl_reuse_charge(l)>=length && rdl_reuse_charge(l)<2*length);
+        rdl_reuse_park(&parked,l);assert(!parked);
+        l=rdl_open(large_path,&id,1);assert(l);
+        rdl_reuse_park_bounded(&parked,l,2*length);assert(parked);n=syncs;
+        l=rdl_reuse_open(&parked,large_path,&id,1,&busy);assert(l && syncs==n);
+        assert(!rdl_get(l,1,&value,&actual,&actual_length) && actual_length==length &&
+               !memcmp(actual,body,length));
+        rdl_reuse_park_bounded(&parked,l,1);assert(!parked);
+        n=syncs;l=rdl_open(large_path,&id,1);assert(l && syncs>n);
+        rdl_close(l);free(body);
+    }
     puts("PASS synced view reuse and mandatory recovery after change/error/truncate/snapshot/fork");
     return 0;
 }

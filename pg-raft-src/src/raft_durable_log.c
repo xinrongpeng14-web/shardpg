@@ -1393,10 +1393,35 @@ rdl_reuse_open_checked(RaftDurableLog **parked, const char *path,
 void
 rdl_reuse_park(RaftDurableLog **parked, RaftDurableLog *log)
 {
+    rdl_reuse_park_bounded(parked, log, 1024 * 1024);
+}
+
+uint64_t
+rdl_reuse_charge(const RaftDurableLog *log)
+{
+    uint64_t charge;
+    size_t i;
+
+    if (!log) return 0;
+    if (log->poisoned || log->reuse_invalidated) return UINT64_MAX;
+    charge = sizeof(*log) + strlen(log->dir_path) + 1 + strlen(log->filename) + 1 +
+        log->snapshot_len + log->config_len + log->initial_context_len +
+        log->capacity * sizeof(*log->entries) +
+        log->ingress_capacity * sizeof(*log->ingress) +
+        log->follower_conflict_capacity * sizeof(*log->follower_conflicts);
+    for (i = 0; i < log->last - log->base; i++) charge += log->entries[i].len;
+    for (i = 0; i < log->ingress_count; i++) charge += log->ingress[i].len;
+    return charge;
+}
+
+void
+rdl_reuse_park_bounded(RaftDurableLog **parked, RaftDurableLog *log,
+                       uint64_t max_retained_bytes)
+{
     int saved = errno;
 
     if (!parked || !log || log->poisoned || log->reuse_invalidated ||
-        log->offset > 1024 * 1024 || check_ownership(log) < 0 ||
+        rdl_reuse_charge(log) > max_retained_bytes || check_ownership(log) < 0 ||
         fstat(log->fd, &log->reuse_data) < 0 ||
         fstat(log->lock_fd, &log->reuse_manifest) < 0 ||
         flock(log->fd, LOCK_UN) < 0 ||

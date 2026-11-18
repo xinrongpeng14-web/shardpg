@@ -5238,14 +5238,16 @@ typedef struct RaftJournalGuard
  * journal LWLock and permanent OS manifest lock. No shared log position,
  * physical certificate, SQL row, vote or ACK is manufactured by this cache. */
 #define RAFT_JOURNAL_VIEWS 8
+#define RAFT_JOURNAL_VIEW_BYTES (UINT64_C(8) * 1024 * 1024)
 static struct
 {
     int64 gid;
-    uint64 generation, serial;
+    uint64 generation, serial, last_used;
     bool busy;
     RaftDurableLog *parked;
 } raft_journal_views[RAFT_JOURNAL_VIEWS];
 static unsigned raft_journal_view_next;
+static uint64 raft_journal_view_clock;
 
 static void
 raft_journal_views_forget(RaftGroupCtx *ctx)
@@ -5269,6 +5271,7 @@ raft_journal_view_reserve(RaftGroupCtx *ctx)
             raft_journal_views[i].generation == ctx->slot_generation)
         {
             raft_journal_views[i].busy = true;
+            raft_journal_views[i].last_used = ++raft_journal_view_clock;
             return i;
         }
     for (i = 0; i < RAFT_JOURNAL_VIEWS; i++)
@@ -5281,6 +5284,7 @@ raft_journal_view_reserve(RaftGroupCtx *ctx)
         raft_journal_views[at].generation = ctx->slot_generation;
         raft_journal_views[at].serial++;
         raft_journal_views[at].busy = true;
+        raft_journal_views[at].last_used = ++raft_journal_view_clock;
         raft_journal_view_next = (at + 1) % RAFT_JOURNAL_VIEWS;
         return (int)at;
     }
@@ -5380,8 +5384,38 @@ raft_journal_close(RaftJournalGuard *guard)
     if (guard->journal != NULL)
     {
         int at = guard->cached ? guard->cache_slot : -1;
-        if (at >= 0 && raft_journal_views[at].serial == guard->cache_serial)
-            rdl_reuse_park(&raft_journal_views[at].parked, guard->journal);
+        if (at >= 0 && raft_journal_views[at].serial == guard->cache_serial &&
+            rdl_reuse_charge(guard->journal) <= RAFT_JOURNAL_VIEW_BYTES)
+        {
+            uint64 retained = rdl_reuse_charge(guard->journal);
+            int i;
+
+            for (i = 0; i < RAFT_JOURNAL_VIEWS; i++)
+                retained += rdl_reuse_charge(raft_journal_views[i].parked);
+            /* Bound the SUM of retained allocations per backend. The old
+             * 1 MiB file-size cutoff repeatedly reparsed ordinary baseline
+             * histories even when their actual resident view was small.
+             * Evict only unlocked, inactive views; an in-flight guard keeps
+             * its own locks/serial and cannot be closed by this policy. */
+            while (retained > RAFT_JOURNAL_VIEW_BYTES)
+            {
+                int oldest = -1;
+                for (i = 0; i < RAFT_JOURNAL_VIEWS; i++)
+                    if (i != at && !raft_journal_views[i].busy && raft_journal_views[i].parked &&
+                        (oldest < 0 || raft_journal_views[i].last_used < raft_journal_views[oldest].last_used))
+                        oldest = i;
+                if (oldest < 0) break;
+                retained -= rdl_reuse_charge(raft_journal_views[oldest].parked);
+                rdl_close(raft_journal_views[oldest].parked);
+                raft_journal_views[oldest].parked = NULL;
+                raft_journal_views[oldest].serial++;
+            }
+            if (retained <= RAFT_JOURNAL_VIEW_BYTES)
+                rdl_reuse_park_bounded(&raft_journal_views[at].parked, guard->journal,
+                                        RAFT_JOURNAL_VIEW_BYTES);
+            else
+                rdl_close(guard->journal);
+        }
         else
             rdl_close(guard->journal);
         if (at >= 0) raft_journal_views[at].busy = false;

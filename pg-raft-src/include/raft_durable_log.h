@@ -198,6 +198,13 @@ RaftDurableLog *rdl_reuse_open_checked(RaftDurableLog **parked, const char *path
                                       uint64_t required_commit_floor, int *lock_busy,
                                       int *unchanged);
 void rdl_reuse_park(RaftDurableLog **parked, RaftDurableLog *log);
+/* Retained allocation charge, NOT a durability/identity proof. UINT64_MAX
+ * denotes an ineligible (poisoned/truncated/snapshotted) view. Callers with
+ * multiple parked handles must enforce their aggregate budget separately.
+ * The ordinary park API retains its 1 MiB per-view allocation limit. */
+uint64_t rdl_reuse_charge(const RaftDurableLog *log);
+void rdl_reuse_park_bounded(RaftDurableLog **parked, RaftDurableLog *log,
+                             uint64_t max_retained_bytes);
 
 /* Zero means the event is durably synced. -1 means failure, with errno set;
  * an event write/fsync error makes the handle permanently unusable. The file may
