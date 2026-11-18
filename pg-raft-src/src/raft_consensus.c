@@ -12094,6 +12094,7 @@ pg_raft_peers_check_hook(char **newval, void **extra, GucSource source)
 static bool
 refresh_control_node_identity(void)
 {
+    static RniLedgerRecoveryCache *identity_view;
     RniGenesis certificate;
     RniNodeLedger *candidate;
     RniNodeIdentity local, persisted_local;
@@ -12198,9 +12199,9 @@ refresh_control_node_identity(void)
         free(candidate);
         return false;
     }
-    result = rni_ledger_recover_all(journal, &journal_identity, &certificate,
+    result = rni_ledger_refresh_rdl(&identity_view, journal, &journal_identity, &certificate,
                                     voters, (size_t) control_genesis_count,
-                                    floor, candidate, &commit, &last);
+                                    &persisted_local, floor, candidate, &commit, &last, &state);
     saved = errno;
     LWLockRelease(raft_journal_lock(&ctx));
     errno = saved;

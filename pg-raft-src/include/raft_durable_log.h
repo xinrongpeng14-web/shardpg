@@ -189,6 +189,14 @@ void rdl_close(RaftDurableLog *log);
 RaftDurableLog *rdl_reuse_open(RaftDurableLog **parked, const char *path,
                               const RdlIdentity *identity,
                               uint64_t required_commit_floor, int *lock_busy);
+/* unchanged is set only after the SAME process reacquires both locks and
+ * verifies the exact already-synced data/manifest inodes and change stamps.
+ * Full recovery, replacement, truncation, fork and identity changes return
+ * zero. A derived read-only view also needs its own exact identity key. */
+RaftDurableLog *rdl_reuse_open_checked(RaftDurableLog **parked, const char *path,
+                                      const RdlIdentity *identity,
+                                      uint64_t required_commit_floor, int *lock_busy,
+                                      int *unchanged);
 void rdl_reuse_park(RaftDurableLog **parked, RaftDurableLog *log);
 
 /* Zero means the event is durably synced. -1 means failure, with errno set;

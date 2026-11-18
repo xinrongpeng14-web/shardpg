@@ -14,6 +14,15 @@ c = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <unistd.h>
+static int sync_calls,fail_sync;
+int __real_fdatasync(int fd);
+int __wrap_fdatasync(int fd) {
+    sync_calls++;
+    if(fail_sync){errno=EIO;return -1;}
+    return __real_fdatasync(fd);
+}
 static void put32(unsigned char *p,uint32_t x){for(int i=0;i<4;i++)p[i]=(x>>(8*i))&255;}
 static void append(RaftDurableLog *l,uint64_t index,const char *op,const char *payload) {
     unsigned char b[1024]={0};size_t a=strlen(op),n=strlen(payload);
@@ -73,6 +82,37 @@ int main(int argc,char **argv) {
     assert((out->durable_capabilities&RDL_CAP_CONTROL_AUTH)!=0);
     assert(rni_ledger_auth_principal(out,&g.voters[0],principal,sizeof principal)==1);
     assert(!strcmp(principal,"node_1_service"));
+    {
+        RniLedgerRecoveryCache *view=NULL;RniNodeIdentity local=g.voters[0],wrong=local;
+        int state,before;uint64_t keep_commit,keep_last;
+        assert(!rni_ledger_refresh_rdl(&view,path,&id,&g,voters,1,&local,3,out,&committed,&last,&state));
+        assert(state==RNI_ACTIVE && committed==3 && last==3);
+        before=sync_calls;
+        for(int i=0;i<20;i++) {
+            assert(!rni_ledger_refresh_rdl(&view,path,&id,&g,voters,1,&local,3,out,&committed,&last,&state));
+            assert(rni_ledger_auth_principal(out,&local,principal,sizeof principal)==1);
+        }
+        assert(sync_calls==before); /* no full open/sync for unchanged heartbeats */
+        log=rdl_open(path,&id,3);assert(log);append(log,4,"OP_NOOP","{}");rdl_close(log);
+        before=sync_calls;
+        assert(!rni_ledger_refresh_rdl(&view,path,&id,&g,voters,1,&local,3,out,&committed,&last,&state));
+        assert(sync_calls>before && committed==3 && last==4);
+        log=rdl_open(path,&id,3);assert(log);assert(!rdl_truncate(log,3));rdl_close(log);
+        before=sync_calls;
+        assert(!rni_ledger_refresh_rdl(&view,path,&id,&g,voters,1,&local,3,out,&committed,&last,&state));
+        assert(sync_calls>before && last==3); /* external truncation invalidates */
+        wrong.incarnation[0]++;
+        before=sync_calls;keep_commit=committed;keep_last=last;
+        assert(rni_ledger_refresh_rdl(&view,path,&id,&g,voters,1,&wrong,3,out,&committed,&last,&state)<0);
+        assert(sync_calls>before && committed==keep_commit && last==keep_last);
+        assert(!rni_ledger_refresh_rdl(&view,path,&id,&g,voters,1,&local,3,out,&committed,&last,&state));
+        rni_ledger_recovery_forget(&view);assert(!view);
+        fail_sync=1; /* restart/full recovery cannot reuse an old ledger on I/O error */
+        assert(rni_ledger_refresh_rdl(&view,path,&id,&g,voters,1,&local,3,out,&committed,&last,&state)<0);
+        fail_sync=0;
+        assert(!rni_ledger_refresh_rdl(&view,path,&id,&g,voters,1,&local,3,out,&committed,&last,&state));
+        rni_ledger_recovery_forget(&view);
+    }
     free(out);return 0;
 }
 '''
@@ -84,6 +124,6 @@ with tempfile.TemporaryDirectory(prefix='rni-auth-rdl-') as tmp:
              'raft_membership.c', 'raft_membership_replay.c', 'raft_control_membership.c']
     subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-I' + str(root / 'include'),
                     str(tmp / 'test.c'), *(str(root / 'src' / name) for name in files),
-                    '-o', str(tmp / 'test')], check=True)
+                    '-Wl,--wrap=fdatasync', '-o', str(tmp / 'test')], check=True)
     subprocess.run([str(tmp / 'test'), str(tmp)], check=True)
 print('node auth real durable-log replay and exact-request tests passed')

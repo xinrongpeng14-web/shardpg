@@ -1322,11 +1322,20 @@ RaftDurableLog *
 rdl_reuse_open(RaftDurableLog **parked, const char *path,
                const RdlIdentity *identity, uint64_t floor, int *lock_busy)
 {
+    return rdl_reuse_open_checked(parked, path, identity, floor, lock_busy, NULL);
+}
+
+RaftDurableLog *
+rdl_reuse_open_checked(RaftDurableLog **parked, const char *path,
+                       const RdlIdentity *identity, uint64_t floor, int *lock_busy,
+                       int *unchanged)
+{
     RaftDurableLog *log = parked ? *parked : NULL;
     struct stat data, manifest;
     size_t dirlen = log ? strlen(log->dir_path) : 0;
 
     if (lock_busy) *lock_busy = 0;
+    if (unchanged) *unchanged = 0;
     if (log && path && identity && log->reuse_ready && !log->poisoned &&
         log->reuse_pid == getpid() && reuse_identity_equal(&log->identity, identity) &&
         strlen(path) == dirlen + 1 + strlen(log->filename) &&
@@ -1372,6 +1381,7 @@ rdl_reuse_open(RaftDurableLog **parked, const char *path,
         {
             *parked = NULL;
             log->reuse_ready = false;
+            if (unchanged) *unchanged = 1;
             return log;
         }
     }

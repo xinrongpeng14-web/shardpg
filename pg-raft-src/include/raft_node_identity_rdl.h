@@ -30,6 +30,21 @@ int rni_ledger_recover_all(const char *journal_path, const RdlIdentity *rdl_iden
                            const RniGenesis *genesis, const uint32_t *expected_voters,
                            size_t voter_count, uint64_t required_commit_floor,
                            RniNodeLedger *out, uint64_t *commit_out, uint64_t *last_out);
+/* Bounded process-local read view for repeated peer/heartbeat admission.
+ * The caller still reads/validates the real local and genesis certificates
+ * and serializes journal access on EVERY call. Only unchanged, independently
+ * synced RDL bytes and the exact genesis/voters/local identity can reuse the
+ * previous complete reducer result. All other cases use complete recovery.
+ * No locks are retained between calls. The cache grants neither a vote nor
+ * physical-data authority. Outputs remain untouched on failure. */
+typedef struct RniLedgerRecoveryCache RniLedgerRecoveryCache;
+int rni_ledger_refresh_rdl(RniLedgerRecoveryCache **cache,
+                           const char *journal_path, const RdlIdentity *rdl_identity,
+                           const RniGenesis *genesis, const uint32_t *expected_voters,
+                           size_t voter_count, const RniNodeIdentity *local_identity,
+                           uint64_t required_commit_floor, RniNodeLedger *out,
+                           uint64_t *commit_out, uint64_t *last_out, int *local_state);
+void rni_ledger_recovery_forget(RniLedgerRecoveryCache **cache);
 /* Verify a committed OP_NODE_STATUS descriptor at its exact independent RDL
  * index, term and payload and reconstruct the identity ledger immediately
  * BEFORE that descriptor.  All preceding descriptors, including the control

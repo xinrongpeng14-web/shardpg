@@ -98,6 +98,29 @@ typedef struct IdentityRecovery
     const RniGenesis *genesis;
     RniLedgerReplay *replay;
 } IdentityRecovery;
+
+struct RniLedgerRecoveryCache
+{
+    RaftDurableLog *parked;
+    RniNodeLedger ledger;
+    RniNodeIdentity local;
+    unsigned char certificate[RNI_CERT_MAX_BYTES];
+    size_t certificate_length, voter_count;
+    uint32_t voters[RNI_MAX_NODES];
+    uint64_t commit, last;
+    int valid;
+};
+
+void rni_ledger_recovery_forget(RniLedgerRecoveryCache **cache)
+{
+    int saved=errno;
+    if(cache && *cache) {
+        rdl_close((*cache)->parked);
+        free(*cache);
+        *cache=NULL;
+    }
+    errno=saved;
+}
 /* Legacy logs may contain an arbitrary formerly-unknown operation with this
  * name. Replay its meaning only after the identity-bound capability marker. */
 static int enable_database_bind_replay(RaftDurableLog *log,RniLedgerReplay *replay) {
@@ -133,18 +156,29 @@ static int replay_committed_identity(void *arg, uint64_t index, uint64_t term,
 static int recover_rdl(const char *path,const RdlIdentity *identity,
                        const RniGenesis *genesis,const uint32_t *voters,size_t voter_count,
                        const RniNodeIdentity *local,uint64_t required_floor,RniNodeLedger *out,
-                       uint64_t *commit_out,uint64_t *last_out,int *local_state) {
+                       uint64_t *commit_out,uint64_t *last_out,int *local_state,
+                       RniLedgerRecoveryCache *cache) {
     RaftDurableLog *log=NULL;RniNodeLedger *tmp=NULL;RniLedgerReplay replay;
     uint64_t base,base_term,commit,last,visited,caps;
-    int state,result=-1,saved;IdentityRecovery recovery;
+    int state,result=-1,saved,unchanged=0;IdentityRecovery recovery;
     if(!path || !identity || !genesis || !voters || !out || !commit_out || !last_out ||
        ((local==NULL)!=(local_state==NULL)) ||
        identity->group!=0 || identity->generation!=1 || identity->node_id || identity->local_incarnation ||
        required_floor>INT64_MAX || memcmp(identity->cluster_uuid,genesis->cluster_uuid,16) ||
        rni_genesis_check_bootstrap(genesis,identity->cluster_uuid,voters,voter_count)<0)
     {errno=EINVAL;return -1;}
-    tmp=malloc(sizeof(*tmp));if(!tmp)return -1;
-    log=rdl_open(path,identity,required_floor);if(!log)goto done;
+    log=cache ? rdl_reuse_open_checked(&cache->parked,path,identity,required_floor,NULL,&unchanged) :
+                rdl_open(path,identity,required_floor);
+    if(!log) {if(cache)cache->valid=0;goto done;}
+    if(cache && unchanged && cache->valid) {
+        state=local ? rni_ledger_state(&cache->ledger,local) : 0;
+        if(state<0)goto done;
+        *out=cache->ledger;*commit_out=cache->commit;*last_out=cache->last;
+        if(local_state)*local_state=state;
+        result=0;goto done;
+    }
+    if(cache)cache->valid=0;
+    tmp=malloc(sizeof(*tmp));if(!tmp)goto done;
     if(rdl_base_index(log,&base,&base_term)<0 || base!=0 || base_term!=0 ||
        rdl_commit_index(log,&commit)<0 || rdl_last_index(log,&last)<0 ||
        rdl_get_capabilities(log,&caps)<0 ||
@@ -159,20 +193,54 @@ static int recover_rdl(const char *path,const RdlIdentity *identity,
     state=0;
     if(local) {state=rni_ledger_state(tmp,local);if(state<0)goto done;}
     tmp->durable_capabilities=caps;
+    if(cache) {cache->ledger=*tmp;cache->commit=commit;cache->last=last;cache->valid=1;}
     *out=*tmp;*commit_out=commit;*last_out=last;if(local_state)*local_state=state;result=0;
-done:saved=errno;if(log)rdl_close(log);free(tmp);errno=saved;return result;
+done:saved=errno;
+    if(log) {if(cache && result==0)rdl_reuse_park(&cache->parked,log);else rdl_close(log);}
+    if(cache && result<0)cache->valid=0;
+    free(tmp);errno=saved;return result;
 }
 int rni_ledger_recover_rdl(const char *path,const RdlIdentity *identity,
                            const RniGenesis *genesis,const uint32_t *voters,size_t count,
                            const RniNodeIdentity *local,uint64_t floor,RniNodeLedger *out,
                            uint64_t *commit_out,uint64_t *last_out,int *local_state) {
     if(!local || !local_state){errno=EINVAL;return -1;}
-    return recover_rdl(path,identity,genesis,voters,count,local,floor,out,commit_out,last_out,local_state);
+    return recover_rdl(path,identity,genesis,voters,count,local,floor,out,commit_out,last_out,local_state,NULL);
 }
 int rni_ledger_recover_all(const char *path,const RdlIdentity *identity,
                            const RniGenesis *genesis,const uint32_t *voters,size_t count,
                            uint64_t floor,RniNodeLedger *out,uint64_t *commit_out,uint64_t *last_out) {
-    return recover_rdl(path,identity,genesis,voters,count,NULL,floor,out,commit_out,last_out,NULL);
+    return recover_rdl(path,identity,genesis,voters,count,NULL,floor,out,commit_out,last_out,NULL,NULL);
+}
+
+int rni_ledger_refresh_rdl(RniLedgerRecoveryCache **cache,const char *path,const RdlIdentity *identity,
+                           const RniGenesis *genesis,const uint32_t *voters,size_t count,
+                           const RniNodeIdentity *local,uint64_t floor,RniNodeLedger *out,
+                           uint64_t *commit_out,uint64_t *last_out,int *local_state)
+{
+    unsigned char certificate[RNI_CERT_MAX_BYTES];size_t length;
+    RniLedgerRecoveryCache *view;
+    if(!cache || !genesis || !voters || !local || !local_state ||
+       !count || count>RNI_MAX_NODES ||
+       rni_genesis_encode(genesis,certificate,sizeof(certificate),&length)<0)
+    {errno=EINVAL;return -1;}
+    view=*cache;
+    if(view && (view->certificate_length!=length || memcmp(view->certificate,certificate,length) ||
+                view->voter_count!=count || memcmp(view->voters,voters,count*sizeof(*voters)) ||
+                view->local.node_id!=local->node_id ||
+                view->local.system_identifier!=local->system_identifier ||
+                memcmp(view->local.incarnation,local->incarnation,16))) {
+        /* Identity changes force reopen AND complete reducer verification. */
+        rni_ledger_recovery_forget(cache);view=NULL;
+    }
+    if(!view) {
+        view=calloc(1,sizeof(*view));if(!view)return -1;
+        memcpy(view->certificate,certificate,length);view->certificate_length=length;
+        memcpy(view->voters,voters,count*sizeof(*voters));view->voter_count=count;view->local=*local;
+        *cache=view;
+    }
+    return recover_rdl(path,identity,genesis,voters,count,local,floor,out,
+                        commit_out,last_out,local_state,view);
 }
 
 int rni_ledger_before_status(RaftDurableLog *log,const RniGenesis *genesis,
