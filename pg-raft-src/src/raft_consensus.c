@@ -34528,16 +34528,19 @@ dtx_driver_scope_query(PGconn *conn,const char *sql,int nparams,
     return dtx_driver_scope_query_internal(conn,sql,nparams,values,expected,expected_result,stage,false);
 }
 
-/* Clone connection parameters from the existing identity-checked control
- * connection, then select the native bound database explicitly. No connection
- * string is interpolated, logged, or reused for replication while holding a
- * GXACT. AUTH-enabled clusters must pass their real pair verifier too. */
+/* Transfer an idle, identity-checked connection to the private verifier when
+ * it already uses the native bound database. Remove borrowed peer connections
+ * from the process-local pool before acquiring any GXACT scope: replication
+ * must never reuse that session, including through a nested recovery call.
+ * A different database still requires a new connection. Both paths freshly
+ * verify the native node/database binding and the real pair credential. */
 static PGconn *
 dtx_driver_source_connection(const RniNodeLedgerEntry *target)
 {
     PGconn *base,*volatile conn=NULL;
     PQconninfoOption *volatile options=NULL;
-    bool owned=false;
+    volatile bool owned=false;
+    bool base_owned=false;
     const char **keys,**values;
     const char *parameters[7];
     char node[16],system[32],oid[16],incarnation[37],cluster[37],database[37];
@@ -34545,23 +34548,41 @@ dtx_driver_source_connection(const RniNodeLedgerEntry *target)
     int slot,n=0,i;
 
     for(slot=0;slot<n_peers;slot++) if(peers[slot].node_id==(int)target->identity.node_id) break;
-    if(slot==n_peers || !(base=dtx_recovery_connection(slot,&owned)))
+    if(slot==n_peers || !(base=dtx_recovery_connection(slot,&base_owned)))
         ereport(ERROR,(errcode(ERRCODE_CONNECTION_FAILURE),errmsg("driver source control identity connection is unavailable")));
+    owned=base_owned;
     PG_TRY();
     {
-        options=PQconninfo(base);
-        if(!options) elog(ERROR,"cannot copy driver source connection parameters");
-        while(options[n].keyword)n++;
-        keys=palloc0(sizeof(char *)*(n+1));values=palloc0(sizeof(char *)*(n+1));
-        for(i=0;i<n;i++)
+        if(PQstatus(base)==CONNECTION_OK && PQtransactionStatus(base)==PQTRANS_IDLE &&
+           !PQisBusy(base) && PQdb(base) && !strcmp(PQdb(base),target->database_name) &&
+           (owned || peer_conn[slot]==base))
         {
-            keys[i]=options[i].keyword;values[i]=options[i].val;
-            if(!strcmp(keys[i],"dbname"))values[i]=target->database_name;
-            else if(!strcmp(keys[i],"application_name"))values[i]="pg_raft_driver_prepare_scope";
-            else if(!strcmp(keys[i],"connect_timeout"))values[i]="1";
-            else if(!strcmp(keys[i],"password") && PQpass(base) && *PQpass(base))values[i]=PQpass(base);
+            conn=base;
+            if(!owned)
+            {
+                /* Clear credentials/identity/format bookkeeping without
+                 * closing the session whose ownership is transferred. */
+                peer_conn[slot]=NULL;
+                peer_conn_reset(slot);
+            }
+            owned=false;
         }
-        conn=PQconnectdbParams(keys,values,0);
+        else
+        {
+            options=PQconninfo(base);
+            if(!options) elog(ERROR,"cannot copy driver source connection parameters");
+            while(options[n].keyword)n++;
+            keys=palloc0(sizeof(char *)*(n+1));values=palloc0(sizeof(char *)*(n+1));
+            for(i=0;i<n;i++)
+            {
+                keys[i]=options[i].keyword;values[i]=options[i].val;
+                if(!strcmp(keys[i],"dbname"))values[i]=target->database_name;
+                else if(!strcmp(keys[i],"application_name"))values[i]="pg_raft_driver_prepare_scope";
+                else if(!strcmp(keys[i],"connect_timeout"))values[i]="1";
+                else if(!strcmp(keys[i],"password") && PQpass(base) && *PQpass(base))values[i]=PQpass(base);
+            }
+            conn=PQconnectdbParams(keys,values,0);
+        }
         if(!conn || PQstatus(conn)!=CONNECTION_OK)
             ereport(ERROR,(errcode(ERRCODE_CONNECTION_FAILURE),errmsg("driver source bound database connection failed"),
                            errdetail("Node %u, database %s. %s",target->identity.node_id,target->database_name,
@@ -34594,7 +34615,8 @@ dtx_driver_source_connection(const RniNodeLedgerEntry *target)
         PG_RE_THROW();
     }
     PG_END_TRY();
-    PQconninfoFree(options);if(owned)PQfinish(base);
+    if(options)PQconninfoFree(options);
+    if(owned)PQfinish(base);
     return conn;
 }
 

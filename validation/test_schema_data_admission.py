@@ -38,6 +38,7 @@ p.add_argument('--continue-business-from')
 p.add_argument('--continue-committed-business-from')
 p.add_argument('--continue-native-business-from')
 p.add_argument('--reconcile-prior-business-from')
+p.add_argument('--inspect-native-request-from')
 p.add_argument('--election-timeout-ms',type=int)
 p.add_argument('--heartbeat-ms',type=int)
 p.add_argument('--prepare-timeout-ms',type=int)
@@ -47,6 +48,8 @@ p.add_argument('--management-timeout-ms',type=int,default=300000)
 p.add_argument('--startup-recovery-timeout',type=int,default=300)
 p.add_argument('--no-progress-timeout',type=int,default=300)
 a = p.parse_args()
+assert not a.inspect_native_request_from or (not a.business and
+    re.fullmatch(r'schema-admit-r[0-9]+',a.inspect_native_request_from))
 if a.default_timeouts:
     assert all(v is None for v in [a.election_timeout_ms,a.heartbeat_ms,
                                   a.prepare_timeout_ms,a.coordinate_timeout_ms])
@@ -123,6 +126,10 @@ connections = {}
 business_observers = []
 business_observers_stop = threading.Event()
 (root/'test-script.py').write_bytes(Path(__file__).read_bytes())
+
+
+class NativeInspectionComplete(Exception):
+    pass
 
 
 def save():
@@ -312,6 +319,30 @@ try:
         if len(leaders) == 1 and all(s and s['phase'] == 'stable' and s['committed_voters'] == list(ports) for s in status.values()): break
         assert time.monotonic() < deadline, status
         time.sleep(a.poll_seconds)
+    if a.inspect_native_request_from:
+        previous=json.loads((base/a.inspect_native_request_from/'result.json').read_text())
+        assert previous['fixture']==a.fixture and not any(previous['cleanup'].values())
+        original=re.findall(r'Original VACU driver ([^,]+), request ([0-9a-f-]+), gxid ([0-9]+), coordinator ([0-9]+)',previous['error'])
+        assert len(set(original))==1
+        gid,request,gxid,coord=original[0]
+        inspection={'prior_run':a.inspect_native_request_from,'gid':gid,'request':request,
+                    'gxid':int(gxid),'coordinator':int(coord),'native_full_xid':previous['mixed_native_driver_full_xid'],
+                    'no_business_reexecution':True,'nodes':{}}
+        result['unknown_native_request_inspection']=inspection;save()
+        inspection['driver_pg_status']=query(1,'SELECT pg_xact_status(%s::xid8)',
+                                             (inspection['native_full_xid'],))
+        inspection['driver_local_business']=query(1,'SELECT marker FROM public.schema_ddl_audit WHERE marker IN (999,1000) ORDER BY marker')
+        for n in ports:
+            state={'prepared':query(n,'SELECT gid,transaction::text FROM pg_prepared_xacts ORDER BY gid')}
+            inspection['nodes'][n]=state;save()
+            if query(n,'SELECT EXISTS(SELECT FROM partdist.shard_identity WHERE global_shard_id=%s)',(int(coord),))[0][0]:
+                try:
+                    state['native_history']=query(n,'SELECT partdist.pg_raft_dtx_driver_history(%s,%s)',(int(coord),int(gxid)))
+                except psycopg2.Error as error:
+                    state['history_error']={'sqlstate':error.pgcode,'message':error.diag.message_primary}
+            save()
+        result['scope']='Inspect original unknown native request after restart; no business DML, verdict, PREPARE completion or migration is issued.'
+        raise NativeInspectionComplete()
     # Matching C libraries do not register new SQL entry points in an old
     # database. Install the actual native first-shard interface module before
     # either recovery or the current coordinator SQL can call those symbols.
@@ -915,6 +946,8 @@ try:
         result['native_driver_restart_recovery_verified']=bool(a.continue_native_business_from)
         result['business_native_driver_and_migration_accepted']=False
     result['passed'] = True
+except NativeInspectionComplete:
+    result['passed']=True
 except BaseException:
     result['error'] = traceback.format_exc()
     result['diagnostics'] = {}
