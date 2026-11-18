@@ -65,6 +65,14 @@ def run_cycle(*, query, business_read, run, save, result, ports, data,
         return rows
 
     evidence['business_before']=dataset();save()
+    deadline=time.monotonic()+120
+    while True:
+        pending={node:query(node,'SELECT gid,transaction::text FROM pg_prepared_xacts ORDER BY gid')
+                 for node in ports}
+        evidence.setdefault('before_management_delivery',[]).append(pending);save()
+        if not any(pending.values()):break
+        assert time.monotonic()<deadline,('Business reads retained PREPARE before management DDL',pending)
+        time.sleep(1)
     for node in ports:upgrade(node)
     # Controlled production format installation: exact current configuration
     # and postmaster identity, no business traffic, independently verified RDL.
