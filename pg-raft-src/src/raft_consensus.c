@@ -18594,7 +18594,21 @@ handle_append_entries(RaftGroupCtx *ctx, int64 in_term, int leader_id,
         SpinLockRelease(&ctx->cons->mutex);
     }
 
-    raft_transition_acquire(&lock);
+    /* The batch is a background heartbeat, not the standalone replication
+     * or read-barrier RPC. A busy group's transition must not consume the
+     * reply budget of every later group in this peer's batch. In particular,
+     * zero term here means no observation, not a same-term log mismatch. */
+    if (raft_in_hb_multi)
+    {
+        if (LockAcquire(&lock, ExclusiveLock, true, true) == LOCKACQUIRE_NOT_AVAIL)
+        {
+            *out_term = 0;
+            *success = 0;
+            return true;
+        }
+    }
+    else
+        raft_transition_acquire(&lock);
     PG_TRY();
     {
         if (refresh_control_genesis())
