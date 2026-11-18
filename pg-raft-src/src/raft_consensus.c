@@ -36650,10 +36650,12 @@ native_fileset_begin(const ShardFileSet *fs)
     char path[MAXPGPATH];
     void **slot = find_rendezvous_variable("partdist_native_committed_layout_v1");
     volatile bool valid = false;
+    int nest;
     if (native_fileset.active || native_fileset.fd >= 0 || !fs || !slot || !*slot ||
         !ConditionalLockRelationOid(fs->shard_oid, AccessShareLock))
         ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE), errmsg("pg_raft: native fileset relation or registration is busy")));
     data_storage_fence_acquire(fs->shard_oid);
+    nest = NewGUCNestLevel();
     PG_TRY();
     {
         if (native_storage_origin(fs->shard_oid, &native_fileset.origin, &native_fileset.ctx))
@@ -36689,8 +36691,15 @@ native_fileset_begin(const ShardFileSet *fs)
             ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                 errmsg("pg_raft: native fileset origin failed at %s for partition %u", native_origin_stage, fs->shard_oid)));
     }
-    PG_CATCH(); { native_fileset_end(); PG_RE_THROW(); } PG_END_TRY();
-    if (!valid) native_fileset_end();
+    PG_FINALLY();
+    {
+        /* This bound belongs to this internal fileset proof only. Leaving
+         * GUC_ACTION_LOCAL on the caller's transaction imposed a hidden
+         * one-second timeout on its later PREPARE/quorum reconciliation. */
+        AtEOXact_GUC(false, nest);
+        if (!valid) native_fileset_end();
+    }
+    PG_END_TRY();
     return valid;
 }
 

@@ -14,6 +14,7 @@ import re
 import socket
 import struct
 import subprocess
+import threading
 import time
 import traceback
 
@@ -96,6 +97,8 @@ result['startup_recovery_timeout_seconds']=a.startup_recovery_timeout
 result['no_progress_timeout_seconds']=a.no_progress_timeout
 started = set()
 connections = {}
+business_observers = []
+business_observers_stop = threading.Event()
 (root/'test-script.py').write_bytes(Path(__file__).read_bytes())
 
 
@@ -163,6 +166,39 @@ def await_prepared_delivery(label):
         if not any(pending.values()):return
         assert time.monotonic()<deadline,('Native prepared delivery did not drain',label,pending)
         time.sleep(.5)
+
+
+def observe_business_locks(n):
+    # Separate read-only diagnostic connection: never share the business
+    # socket or call status functions which reconcile physical history.
+    conn = None
+    try:
+        conn = psycopg2.connect(host='127.0.0.1', port=ports[n], user='postgres',
+            dbname='postgres', passfile=str(passfile), connect_timeout=3,
+            application_name='isolated_business_lock_observer',
+            options='-c statement_timeout=3000 -c default_transaction_read_only=on')
+        conn.autocommit = True
+        with (root/f'business-locks-node{n}.jsonl').open('w') as out:
+            while not business_observers_stop.is_set():
+                with conn.cursor() as c:
+                    c.execute("SELECT a.pid,a.backend_type,a.state,a.wait_event_type,a.wait_event,"
+                        "pg_blocking_pids(a.pid),left(a.query,500),"
+                        "(SELECT jsonb_agg(jsonb_build_object('type',l.locktype,'mode',l.mode,"
+                        "'granted',l.granted,'database',l.database,'classid',l.classid,"
+                        "'objid',l.objid,'objsubid',l.objsubid,'transactionid',l.transactionid)) "
+                        "FROM pg_locks l WHERE l.pid=a.pid AND "
+                        "(l.locktype='advisory' OR NOT l.granted)) "
+                        "FROM pg_stat_activity a WHERE a.datname=current_database() "
+                        "AND a.pid<>pg_backend_pid() AND a.state='active'")
+                    out.write(json.dumps({'time':time.time(),'activity':c.fetchall()},default=str)+'\n')
+                    out.flush()
+                business_observers_stop.wait(1)
+    except Exception as e:
+        # A diagnostic failure is evidence, never a reason to repeat DML.
+        (root/f'business-locks-node{n}-error.json').write_text(json.dumps(
+            {'class':type(e).__name__,'sqlstate':getattr(e,'pgcode',None)}))
+    finally:
+        if conn:conn.close()
 
 
 try:
@@ -643,6 +679,10 @@ try:
             for module in protocol_modules:query(n,Path('/source/pg-partdist-src/sql',module).read_text())
             query(n,'COMMIT')
             result['business_protocol_sql_installation']['committed_nodes'].append(n);save()
+        if a.debug_stacks:
+            for n in ports:
+                observer=threading.Thread(target=observe_business_locks,args=(n,),daemon=True)
+                observer.start();business_observers.append(observer)
         # Real user DML, no control capability, test hook or metadata commit
         # scope. An error/lost reply is retained and NEVER retries the write.
         if not a.continue_business_from:
@@ -740,6 +780,8 @@ except BaseException:
             result['diagnostics'][n] = {'error': str(error)}
     raise
 finally:
+    business_observers_stop.set()
+    for observer in business_observers:observer.join(10)
     for n in sorted(started, reverse=True):
         if n in connections: connections.pop(n).close()
         if not (data[n]/'postmaster.pid').exists(): continue
