@@ -36844,21 +36844,26 @@ native_writer_build_impl(Oid relation, NativeWriterProof *out)
     io->registration(&fileset);
     out->ctx = ctx; out->transition = raft_transition_lock(&ctx);
     snprintf(path, sizeof(path), "%s/pg_raft_local_incarnation.lock", DataDir);
-    out->fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     lock.l_type = F_RDLCK; lock.l_whence = SEEK_SET;
     PG_TRY();
     {
         ShardNativeStorageOriginV1 checked;
         RaftGroupCtx checked_ctx;
+
+        /* A present-record reader or heartbeat may briefly own this group
+         * without owning its replication claim. Queue before PartWALCtl and
+         * before pinning RLI: a one-shot try turned healthy serialization
+         * into a negative business PREPARE. Waiting with the RLI read pin
+         * would invert a retirement publisher's transition -> RLI order.
+         * Recheck the complete identity/prefix only after both holds exist. */
+        native_writer_stage = "group_transition_wait";
+        raft_transition_acquire(&out->transition);
+        held = true;
+        out->fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
         if (out->fd < 0 || fstat(out->fd, &st) || !S_ISREG(st.st_mode) || fcntl(out->fd, F_OFD_SETLK, &lock))
             elog(ERROR, "pg_raft: writer identity cannot be pinned: %m");
         if (!native_storage_origin(relation, &checked, &checked_ctx) || memcmp(&checked, &origin, sizeof(origin)))
             elog(ERROR, "pg_raft: replica incarnation changed before writer identity was pinned");
-        native_writer_stage = "group_transition_busy";
-        held = LockAcquire(&out->transition, ExclusiveLock, true, true) != LOCKACQUIRE_NOT_AVAIL;
-        if (!held)
-            ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
-                            errmsg("pg_raft: writer group transition is busy for partition %u; retry unchanged request", relation)));
         if (held)
         {
             SpinLockAcquire(&ctx.log->mutex);

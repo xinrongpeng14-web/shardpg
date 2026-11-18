@@ -33,6 +33,7 @@ p.add_argument('--await-recovered-nodes', action='store_true')
 p.add_argument('--upgrade-driver-format', action='store_true')
 p.add_argument('--reuse-installed-sql-from')
 p.add_argument('--continue-business-from')
+p.add_argument('--reconcile-prior-business-from')
 p.add_argument('--election-timeout-ms',type=int)
 p.add_argument('--heartbeat-ms',type=int)
 p.add_argument('--prepare-timeout-ms',type=int)
@@ -46,6 +47,8 @@ assert not a.through_learner_storage or (a.followers and not a.verify_mvcc_recei
 assert not a.business or (a.followers and not a.verify_mvcc_receipt and not a.through_learner_storage)
 assert not a.upgrade_driver_format or a.business
 assert not a.continue_business_from or (a.business and re.fullmatch(r'schema-admit-r[0-9]+',a.continue_business_from))
+assert not a.reconcile_prior_business_from or (a.business and not a.continue_business_from and
+    re.fullmatch(r'schema-admit-r[0-9]+',a.reconcile_prior_business_from))
 assert not a.reuse_installed_sql_from or re.fullmatch(r'schema-admit-r[0-9]+',a.reuse_installed_sql_from)
 assert a.election_timeout_ms is None or 5000<=a.election_timeout_ms<=60000
 assert a.heartbeat_ms is None or 50<=a.heartbeat_ms<=10000
@@ -683,6 +686,26 @@ try:
             for n in ports:
                 observer=threading.Thread(target=observe_business_locks,args=(n,),daemon=True)
                 observer.start();business_observers.append(observer)
+        if a.reconcile_prior_business_from:
+            previous=json.loads((base/a.reconcile_prior_business_from/'result.json').read_text())
+            assert previous['fixture']==a.fixture and not any(previous['cleanup'].values())
+            failed=[q for q in previous['queries'] if q['node']==1 and q['sql']=='COMMIT' and 'error' in q]
+            identities=re.findall(r'VACU transaction ([0-9]+), coordinator shard ([0-9]+)',previous['error'])
+            assert len(failed)==1 and len(set(identities))==1
+            gxid,coord=map(int,identities[0])
+            recovered={'prior_run':a.reconcile_prior_business_from,'gxid':gxid,
+                       'coordinator':coord,'outcomes':{}}
+            result['prior_business_outcome_reconciliation']=recovered;save()
+            for n in ports:
+                if query(n,'SELECT EXISTS(SELECT FROM partdist.shard_identity WHERE global_shard_id=%s)',(coord,))[0][0]:
+                    # dtx_peek validates committed RDL and exact physical
+                    # decision bytes. A SQL locator or absence is insufficient.
+                    rows=query(n,'SELECT * FROM partdist.dtx_peek(%s,%s)',(coord,gxid))
+                    recovered['outcomes'][n]=rows;save()
+                    assert not rows or rows==[(2,0)],('Prior write requires outcome-specific continuation',recovered)
+            assert any(rows==[(2,0)] for rows in recovered['outcomes'].values()),(
+                'Original write has no verified ABORT; preserve it without repeating DML',recovered)
+            recovered['verified_abort_before_new_write']=True;save()
         # Real user DML, no control capability, test hook or metadata commit
         # scope. An error/lost reply is retained and NEVER retries the write.
         if not a.continue_business_from:
