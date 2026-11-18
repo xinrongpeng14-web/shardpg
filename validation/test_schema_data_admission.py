@@ -288,10 +288,17 @@ try:
     raft_driver_sql=Path('/source/pg-raft-src/sql/dtx_driver_seal.sql').read_text()
     native_proof_sql=Path('/source/pg-partdist-src/sql/native_prepared_proof.sql').read_text()
     raft_installer=Path('/source/pg-raft-src/sql/pg_raft--1.0.sql').read_text()
-    promotion_start=re.search(r'CREATE OR REPLACE FUNCTION partdist\.pg_raft_promote_prepare_ex\s*\(',raft_installer).start()
-    promotion_body=raft_installer.index('$$',promotion_start)
-    promotion_end=raft_installer.index('$$;',promotion_body+2)+3
+    promotion_match=re.search(r'CREATE OR REPLACE FUNCTION (?:partdist\.)?pg_raft_promote_prepare_ex\s*\(',raft_installer)
+    assert promotion_match,'Canonical promotion definition is missing'
+    promotion_start=promotion_match.start()
+    promotion_delimiter=re.search(r'\bAS\s+(\$[A-Za-z_0-9]*\$)',raft_installer[promotion_start:])
+    assert promotion_delimiter,'Canonical promotion body delimiter is missing'
+    promotion_tag=promotion_delimiter.group(1)
+    promotion_body=promotion_start+promotion_delimiter.end()
+    promotion_end=raft_installer.index(promotion_tag+';',promotion_body)+len(promotion_tag)+1
     promotion_sql=raft_installer[promotion_start:promotion_end]
+    promotion_sql=re.sub(r'^(CREATE OR REPLACE FUNCTION )(?:partdist\.)?pg_raft_promote_prepare_ex',
+                         r'\1partdist.pg_raft_promote_prepare_ex',promotion_sql,count=1)
     driver_interfaces=[
         'partdist.pg_raft_dtx_driver_seal(bigint,bigint,integer,text,bigint[],boolean,jsonb,uuid)',
         'partdist.pg_raft_group_driver_format(bigint,bigint,bigint,bigint,integer,text,uuid,uuid,uuid,oid)',
