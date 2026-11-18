@@ -31,6 +31,7 @@ p.add_argument('--debug-stacks', action='store_true')
 p.add_argument('--default-timeouts', action='store_true')
 p.add_argument('--business', action='store_true')
 p.add_argument('--await-recovered-nodes', action='store_true')
+p.add_argument('--recover-original-shard',type=int,action='append',default=[])
 p.add_argument('--upgrade-driver-format', action='store_true')
 p.add_argument('--reuse-installed-sql-from')
 p.add_argument('--continue-business-from')
@@ -56,6 +57,9 @@ if a.default_timeouts:
 assert not a.through_learner_storage or (a.followers and not a.verify_mvcc_receipt)
 assert not a.business or (a.followers and not a.verify_mvcc_receipt and not a.through_learner_storage)
 assert not a.upgrade_driver_format or a.business
+assert not a.recover_original_shard or (a.business and a.await_recovered_nodes and
+    all(g>0 for g in a.recover_original_shard) and
+    len(set(a.recover_original_shard))==len(a.recover_original_shard))
 assert not a.continue_business_from or (a.business and re.fullmatch(r'schema-admit-r[0-9]+',a.continue_business_from))
 assert not a.continue_committed_business_from or (a.business and not a.continue_business_from and
     not a.continue_native_business_from and not a.reconcile_prior_business_from and
@@ -399,6 +403,26 @@ try:
             for module in upgrade_modules:
                 query(n, Path('/source/pg-partdist-src/sql',module).read_text())
             query(n, 'COMMIT')
+    operation = query(1, "SELECT operation_id::text FROM partdist.shardpg_onboarding_operation WHERE table_oid='customer'::regclass")[0][0]
+    result['original_operation'] = operation;save()
+    for shard in a.recover_original_shard:
+        # Explicit controlled recovery of an ORIGINAL placement after a
+        # demotion, using the existing production journal/OP_REBASE/FULL/END
+        # protocol. The test neither edits progress rows nor invents a plan,
+        # identity, vote, cursor, baseline, source marker or transaction verdict.
+        deadline=time.monotonic()+a.startup_recovery_timeout
+        original_request=None
+        while True:
+            recovery=query(1,'SELECT partdist.shardpg_onboarding_recover_original(%s::uuid,%s)',
+                           (operation,shard))[0][0]
+            result.setdefault('explicit_original_replica_recovery',[]).append({'shard':shard,'result':recovery});save()
+            request=recovery.get('request')
+            if request:
+                if original_request is None:original_request=request
+                assert request==original_request
+            if recovery.get('state')=='original_replica_baseline_restored':break
+            assert time.monotonic()<deadline,('Original replica recovery remains pending',shard,recovery)
+            time.sleep(1)
     if a.await_recovered_nodes:
         # Startup readiness is a prerequisite for this test's business and
         # management traffic. Do not race full readiness scans against the
@@ -412,8 +436,6 @@ try:
             if all(value==[(True,True)] for value in recovery.values()):break
             assert time.monotonic()<deadline,('Native startup recovery did not finish',recovery)
             time.sleep(2)
-    operation = query(1, "SELECT operation_id::text FROM partdist.shardpg_onboarding_operation WHERE table_oid='customer'::regclass")[0][0]
-    result['original_operation'] = operation
     continued=a.continue_native_business_from or a.continue_business_from or a.continue_committed_business_from
     if continued:
         preceding=json.loads((base/continued/'result.json').read_text())
