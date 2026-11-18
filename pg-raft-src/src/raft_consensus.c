@@ -29289,7 +29289,8 @@ dtx_decision_barrier(RaftGroupCtx *ctx)
  * 不是 leader 返回 false（调用方应返回 NULL，由上层按 partition_map 重新寻址）。
  */
 static bool
-dtx_coord_ctx(int64 coord_gsid, RaftGroupCtx *ctx, int64 *local_oid)
+dtx_coord_ctx(int64 coord_gsid, RaftGroupCtx *ctx, int64 *local_oid,
+              bool reconcile_ingress)
 {
     int state;
 
@@ -29309,8 +29310,13 @@ dtx_coord_ctx(int64 coord_gsid, RaftGroupCtx *ctx, int64 *local_oid)
                  errmsg("pg_raft: 协调组 %lld 的成员集未知，无法做决议",
                         (long long) coord_gsid)));
 
-    restore_hard_state_if_needed(ctx);
-    if (!restore_persistent_log_if_needed(ctx) || !raft_hardstate_healthy(ctx))
+    if (reconcile_ingress)
+    {
+        restore_hard_state_if_needed(ctx);
+        if (!restore_persistent_log_if_needed(ctx) || !raft_hardstate_healthy(ctx))
+            return false;
+    }
+    else if (!restore_committed_history_if_needed(ctx))
         return false;
 
     SpinLockAcquire(&ctx->cons->mutex);
@@ -29391,7 +29397,7 @@ pg_raft_dtx_decide(PG_FUNCTION_ARGS)
                 (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
                  errmsg("pg_raft: verdict 必须是 1(COMMIT) 或 2(ABORT)")));
 
-    if (!dtx_coord_ctx(coord_gsid, &ctx, &local_oid))
+    if (!dtx_coord_ctx(coord_gsid, &ctx, &local_oid, false))
         PG_RETURN_NULL();
 
     dtx_lock_transaction(dtxid);
@@ -29411,6 +29417,16 @@ pg_raft_dtx_decide(PG_FUNCTION_ARGS)
     in_txn_replication = true;
     PG_TRY();
     {
+        /* A concurrent capture can temporarily own the physical suffix.
+         * Wait for its claim before reconciling ingress. Treating recovery
+         * contention as loss of leadership strands the already chosen
+         * COMMIT before its timestamp. The decision barrier below still
+         * verifies leadership and quorum before resolving the outcome. */
+        if (!restore_persistent_log_if_needed(&ctx) || !raft_hardstate_healthy(&ctx))
+            ereport(ERROR,
+                    (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                     errmsg("DTX decision requires reconciled coordinator ingress"),
+                     errhint("Retry the original transaction outcome after coordinator recovery.")));
         dtx_decision_barrier(&ctx);
         dtx_reject_legacy_driver_decision(&ctx, dtxid);
         dtx_validate_retained_request(coord_gsid, dtxid, verdict == 1 ? parts_sql : NULL);
@@ -29465,7 +29481,7 @@ pg_raft_dtx_choose_commit(PG_FUNCTION_ARGS)
     if (coord <= 0 || id <= 0 || ARR_NDIM(parts) != 1 ||
         ArrayGetNItems(ARR_NDIM(parts), ARR_DIMS(parts)) <= 0 || ARR_HASNULL(parts))
         elog(ERROR, "COMMIT decision requires a coordinator, transaction and participants");
-    if (!dtx_coord_ctx(coord, &ctx, &oid)) PG_RETURN_NULL();
+    if (!dtx_coord_ctx(coord, &ctx, &oid, true)) PG_RETURN_NULL();
     dtx_lock_transaction(id);
     parts_sql = dtx_participants_sql(parts);
     replicate_claim(&ctx);
@@ -29518,7 +29534,7 @@ pg_raft_dtx_refresh(PG_FUNCTION_ARGS)
 {
     RaftGroupCtx ctx;
     int64 oid;
-    if (!dtx_coord_ctx(PG_GETARG_INT64(0), &ctx, &oid)) PG_RETURN_BOOL(false);
+    if (!dtx_coord_ctx(PG_GETARG_INT64(0), &ctx, &oid, true)) PG_RETURN_BOOL(false);
     /* Background projection repair must neither queue behind a foreground
      * PREPARE nor take over replication of its uncommitted physical tail.
      * Real decision writers still use dtx_decision_barrier above. */
@@ -29549,7 +29565,7 @@ pg_raft_dtx_refresh_required(PG_FUNCTION_ARGS)
     RaftGroupCtx ctx;
     int64 oid;
 
-    if (!dtx_coord_ctx(PG_GETARG_INT64(0), &ctx, &oid))
+    if (!dtx_coord_ctx(PG_GETARG_INT64(0), &ctx, &oid, true))
         ereport(ERROR,
                 (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                  errmsg("DTX committed-index refresh requires a healthy coordinator leader"),
@@ -29703,7 +29719,7 @@ pg_raft_dtx_status(PG_FUNCTION_ARGS)
     if (coord_gsid <= 0 || dtxid <= 0)
         elog(ERROR, "DTX status requires positive coordinator and transaction IDs");
 
-    if (!dtx_coord_ctx(coord_gsid, &ctx, &local_oid))
+    if (!dtx_coord_ctx(coord_gsid, &ctx, &local_oid, true))
         PG_RETURN_NULL();
 
     dtx_lock_transaction(dtxid);
@@ -30763,7 +30779,7 @@ pg_raft_dtx_ack(PG_FUNCTION_ARGS)
     bool         row_exists = false;
     bool         complete = false;
 
-    if (!dtx_coord_ctx(coord_gsid, &ctx, &local_oid))
+    if (!dtx_coord_ctx(coord_gsid, &ctx, &local_oid, true))
         PG_RETURN_NULL();
 
     gsids_sql = dtx_participants_sql(arr);
@@ -34365,7 +34381,7 @@ pg_raft_dtx_driver_seal(PG_FUNCTION_ARGS)
     raft_persist_spi_end(owned);
     for(i=0;i<wanted->shard_count;i++) if(wanted->shards[i]==(uint64)coord) coordinator_present=true;
     if(!coordinator_present) elog(ERROR,"original participant inventory does not contain the coordinator shard");
-    if(!dtx_coord_ctx(coord,&ctx,&local_oid)) PG_RETURN_NULL();
+    if(!dtx_coord_ctx(coord,&ctx,&local_oid,true)) PG_RETURN_NULL();
     if(managed_database_proof(&database,NULL,name)!=1 || database.database_oid!=MyDatabaseId)
         elog(ERROR,"driver coordinator requires its native managed database binding");
     dtx_lock_transaction(xid);
@@ -34766,7 +34782,7 @@ dtx_prepared_vote_internal(FunctionCallInfo fcinfo,const char *requested_gid,int
            parsed_xid!=(uint64)xid || parsed_coord!=(uint64)coord)
             ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("participant vote GID differs from its original transaction or coordinator")));
     }
-    if(!dtx_coord_ctx(coord,&ctx,&local_oid)) PG_RETURN_NULL();
+    if(!dtx_coord_ctx(coord,&ctx,&local_oid,true)) PG_RETURN_NULL();
     dtx_lock_transaction(xid);replicate_claim(&ctx);in_txn_replication=true;
     PG_TRY();
     {
@@ -34941,7 +34957,7 @@ dtx_driver_decision_internal(FunctionCallInfo fcinfo,bool final)
     if(coord<=0 || xid<=0 || !uuid_or || (verdict!=DTX_VERDICT_COMMIT && verdict!=DTX_VERDICT_ABORT))
         ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("sealed-driver decision requires its original coordinator, transaction, request UUID and valid verdict")));
     codec=dtx_driver_codec();
-    if(!dtx_coord_ctx(coord,&ctx,&local_oid)) PG_RETURN_NULL();
+    if(!dtx_coord_ctx(coord,&ctx,&local_oid,true)) PG_RETURN_NULL();
     dtx_lock_transaction(xid);replicate_claim(&ctx);in_txn_replication=true;
     PG_TRY();
     {
@@ -35523,7 +35539,7 @@ pg_raft_dtx_branch_command(PG_FUNCTION_ARGS)
     memcpy(gid,VARDATA_ANY(input),length);gid[length]='\0';
     if(xid<=0 || !dtx_driver_codec()->parse_gid(gid,&parsed_xid,&coord,&connection) || parsed_xid!=(uint64)xid)
         ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("native branch command GID differs from its original transaction")));
-    if(!dtx_coord_ctx((int64)coord,&ctx,&oid)) PG_RETURN_NULL();
+    if(!dtx_coord_ctx((int64)coord,&ctx,&oid,true)) PG_RETURN_NULL();
     dtx_lock_transaction(xid);replicate_claim(&ctx);in_txn_replication=true;
     PG_TRY();
     {
