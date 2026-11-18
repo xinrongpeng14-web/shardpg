@@ -1096,6 +1096,23 @@ ShardCommitClosePrepared(Oid shard, TransactionId sxid, TransactionId native_xid
     LWLockRelease(ShardCommitLock);
 }
 
+TransactionId
+ShardCommitPreparedNativeXid(Oid shard, TransactionId sxid)
+{
+    ShardCommitKey key = {shard, sxid};
+    ShardCommitEntry *entry;
+    TransactionId native_xid = InvalidTransactionId;
+
+    if (ShardCommitHash == NULL)
+        return native_xid;
+    LWLockAcquire(ShardCommitLock, LW_SHARED);
+    entry = hash_search(ShardCommitHash, &key, HASH_FIND, NULL);
+    if (entry && entry->prepared)
+        native_xid = entry->native_xid;
+    LWLockRelease(ShardCommitLock);
+    return native_xid;
+}
+
 bool
 ShardCommitHasActiveShard(Oid shard)
 {

@@ -11231,6 +11231,11 @@ RETURNS boolean LANGUAGE C STRICT IMMUTABLE PARALLEL SAFE
 AS '$libdir/pg_partdist','pg_partdist_marker_branch_matches';
 REVOKE ALL ON FUNCTION partdist.marker_branch_matches(bytea,bigint,bigint,bigint) FROM PUBLIC;
 
+CREATE OR REPLACE FUNCTION partdist.pending_finish_native_terminal(bigint)
+RETURNS boolean LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE
+AS '$libdir/pg_partdist','partdist_pending_finish_native_terminal';
+REVOKE ALL ON FUNCTION partdist.pending_finish_native_terminal(bigint) FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION partdist.pending_verdict_replayed(
  p_oid oid,p_gxid bigint,p_sxid bigint,p_sts bigint,p_verdict integer,p_cts bigint,
  p_dtxid bigint,p_coord bigint)
@@ -11313,6 +11318,11 @@ BEGIN
       OR partdist.terminal_marker_replayed(p_oid,r.plsn,data,transport_xid,p_sxid,p_sts,p_verdict,p_cts) THEN
     RETURN true;
    END IF;
+   -- A former leader may still hold the original native PREPARE.
+   -- Its heap changes are already protected by PG WAL. Finish just its
+   -- logical slot under the original pending/native writer proof; ordinary
+   -- physical replay remains necessary before this replica serves traffic.
+   IF partdist.pending_finish_native_terminal(transport_xid) THEN RETURN true; END IF;
    -- Followers replay lazily. An original native PREPARE has no client read
    -- routed here to trigger that work. Drive the normal replay worker only
    -- through this independently committed physical position, preserving all

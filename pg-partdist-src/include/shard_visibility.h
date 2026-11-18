@@ -44,6 +44,7 @@ extern bool ShardCommitBlocksRange(Oid shard, TransactionId from, TransactionId 
 extern void ShardCommitDecisionPin(Oid shard, TransactionId sxid);
 extern void ShardCommitDecisionUnpin(Oid shard, TransactionId sxid);
 extern void ShardCommitSetPrepared(Oid shard, TransactionId sxid, TransactionId native_xid);
+extern TransactionId ShardCommitPreparedNativeXid(Oid shard, TransactionId sxid);
 extern void ShardCommitClosePrepared(Oid shard, TransactionId sxid, TransactionId native_xid);
 extern void ShardCommitRemove(Oid shard, TransactionId sxid);
 extern void ShardCommitRegisterRunning(Oid shard, TransactionId sxid,

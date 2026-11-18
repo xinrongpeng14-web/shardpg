@@ -10,7 +10,9 @@
 #include "dtx_pending.h"
 #include "shard_clog.h"
 #include "shard_twophase.h"
+#include "shard_visibility.h"
 #include "shard_xid.h"
+#include "global_mvcc.h"
 #include "gxid.h"					/* T7.1：从 gxid 还原本地 xid */
 #include "partwal_sync.h"			/* T7.1：判决标记补发 */
 #include "partition_wal_header.h"	/* T7.1：XLOG_XACT_* / MARKER 载荷 */
@@ -22,6 +24,7 @@
 #include "funcapi.h"
 #include "libpq-fe.h"
 #include "miscadmin.h"
+#include "postmaster/interrupt.h"
 #include "postmaster/postmaster.h"	/* PostPortNumber */
 #include "storage/fd.h"
 #include "storage/lwlock.h"
@@ -34,6 +37,7 @@
 #include "catalog/pg_type.h"
 #include "utils/guc.h"			/* P7-N12：GetConfigOption 读 pg_raft.node_id */
 #include "access/xact.h"
+#include "access/xlog.h"
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -1002,12 +1006,65 @@ dtx_pending_branch_moved(Oid shard)
     return moved;
 }
 
+typedef struct DtxPendingReplayScope
+{
+    const DtxPendingEntry *entry;
+    int pair;
+    int verdict;
+    int64 cts;
+} DtxPendingReplayScope;
+
+static const DtxPendingReplayScope *pending_replay_scope;
+
+/* Invoked by the pending-delivery verifier after comparing and syncing the
+ * exact committed PREPARE and terminal ParWAL records. The original native
+ * writer already owns the prepared heap changes and their PG WAL. It can
+ * persist the matching verdict while its native PREPARE still prevents
+ * physical role restoration. Other replicas must finish physical replay.
+ * This updates no replay checkpoint and grants no service readiness. */
+PG_FUNCTION_INFO_V1(partdist_pending_finish_native_terminal);
+Datum
+partdist_pending_finish_native_terminal(PG_FUNCTION_ARGS)
+{
+    const DtxPendingReplayScope *scope = pending_replay_scope;
+    uint64 transport = (uint64) PG_GETARG_INT64(0);
+    Oid shard;
+    TransactionId sxid, native_xid;
+    uint16 node;
+    ShardClogSlot slot;
+    bool committed;
+    TimestampTz reload = PgReloadTime;
+
+    if (!scope || !superuser() || !enableFsync || ConfigReloadPending)
+        PG_RETURN_BOOL(false);
+    shard = scope->entry->pairs[2 * scope->pair];
+    sxid = scope->entry->pairs[2 * scope->pair + 1];
+    native_xid = ShardCommitPreparedNativeXid(shard, sxid);
+    node = PartDistLocalNodeId();
+    if (!node || !TransactionIdIsNormal(native_xid) ||
+        transport != MakeGlobalXid(node, native_xid) ||
+        !ShardClogReadSlotRaw(shard, sxid, &slot) ||
+        slot.start_ts != (uint64) scope->entry->start_ts || slot.parent_xid ||
+        (slot.global_xid != (uint64) scope->entry->gxid && slot.global_xid != transport))
+        PG_RETURN_BOOL(false);
+    committed = scope->verdict == 1;
+    if (slot.status == TXN_RUNNING &&
+        !ShardXidDecisionWrite(shard, sxid, slot.global_xid, committed, scope->cts))
+        PG_RETURN_BOOL(false);
+    PG_RETURN_BOOL(ShardClogVerifyAndSyncVerdict(shard, sxid, scope->entry->gxid,
+                   transport, slot.start_ts, committed, scope->cts) &&
+                   enableFsync && !ConfigReloadPending && PgReloadTime == reload);
+}
+
 static bool
 dtx_pending_branch_replayed(const DtxPendingEntry *ent, int pair, int verdict, int64 cts)
 {
 	char q[320];
 	volatile bool proved = false;
+    DtxPendingReplayScope scope = {ent, pair, verdict, cts};
+    const DtxPendingReplayScope *previous = pending_replay_scope;
 	if (SPI_connect() != SPI_OK_CONNECT) return false;
+    pending_replay_scope = &scope;
 	PG_TRY();
 	{
 		bool isnull;
@@ -1021,7 +1078,7 @@ dtx_pending_branch_replayed(const DtxPendingEntry *ent, int pair, int verdict, i
 			proved=!isnull && DatumGetBool(d);
 		}
 	}
-	PG_FINALLY(); { SPI_finish(); } PG_END_TRY();
+	PG_FINALLY(); { pending_replay_scope = previous; SPI_finish(); } PG_END_TRY();
 	return proved;
 }
 
