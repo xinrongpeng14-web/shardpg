@@ -312,6 +312,12 @@ try:
     # either recovery or the current coordinator SQL can call those symbols.
     raft_driver_sql=Path('/source/pg-raft-src/sql/dtx_driver_seal.sql').read_text()
     native_proof_sql=Path('/source/pg-partdist-src/sql/native_prepared_proof.sql').read_text()
+    readonly_finish_sql=Path('/source/pg-partdist-src/sql/readonly_branch_finish.sql').read_text()
+    readonly_bodies=dict(re.findall(r'CREATE OR REPLACE FUNCTION partdist\.([a-z_]+)\(.*?AS \$fn\$(.*?)\$fn\$;',
+                                   readonly_finish_sql,re.S))
+    assert set(readonly_bodies)=={'readonly_branch_prepare','finish_readonly_branch_identity','finish_readonly_branch'}
+    result['readonly_finish_sql_installation']={'source_sha256':hashlib.sha256(readonly_finish_sql.encode()).hexdigest(),
+                                               'prior_definitions':{},'committed_nodes':[]}
     raft_installer=Path('/source/pg-raft-src/sql/pg_raft--1.0.sql').read_text()
     promotion_match=re.search(r'CREATE OR REPLACE FUNCTION (?:partdist\.)?pg_raft_promote_prepare_ex\s*\(',raft_installer)
     assert promotion_match,'Canonical promotion definition is missing'
@@ -347,7 +353,14 @@ try:
                                           'interfaces':driver_interfaces,'committed_nodes':[]}
     for n in ports:
         query(n,'BEGIN');query(n,'SET LOCAL citus.enable_ddl_propagation=off')
-        query(n,raft_driver_sql);query(n,native_proof_sql);query(n,promotion_sql);query(n,'COMMIT')
+        prior_definitions=query(n,"SELECT p.proname,p.prosrc FROM pg_proc p JOIN pg_namespace ns ON ns.oid=p.pronamespace "
+            "WHERE ns.nspname='partdist' AND p.proname=ANY(%s) ORDER BY p.proname",(list(readonly_bodies),))
+        result['readonly_finish_sql_installation']['prior_definitions'][n]=[
+            {'name':name,'body':body,'matches_current':body.strip()==readonly_bodies[name].strip()}
+            for name,body in prior_definitions]
+        query(n,raft_driver_sql);query(n,native_proof_sql);query(n,promotion_sql)
+        query(n,readonly_finish_sql);query(n,'COMMIT')
+        result['readonly_finish_sql_installation']['committed_nodes'].append(n);save()
         assert query(n,'SELECT bool_and(to_regprocedure(s) IS NOT NULL) FROM unnest(%s::text[]) s',
                      (driver_interfaces,))==[(True,)]
         result['raft_driver_sql_installation']['committed_nodes'].append(n);save()
