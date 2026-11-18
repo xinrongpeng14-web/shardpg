@@ -488,21 +488,28 @@ try:
             result.setdefault('startup_recovery_observations',[]).append(recovery);save()
             if all(value==[(True,True)] for value in recovery.values()):break
             if a.recover_originals_on_demand:
-                originals=query(1,'SELECT shard_id,placement_node FROM partdist.shardpg_onboarding_shard WHERE operation_id=%s ORDER BY shard_id',(operation,))
-                for shard,node in originals:
-                    if recovery[node]==[(True,True)]:continue
-                    requested=[x for x in result.get('on_demand_original_recovery',[]) if x['group']==shard]
-                    pending=requested and requested[-1]['receipt'].get('state')!='original_replica_baseline_restored'
-                    if not pending:
+                originals=query(1,'SELECT s.shard_id,s.placement_node,r.stage '
+                    'FROM partdist.shardpg_onboarding_shard s '
+                    'LEFT JOIN partdist.shardpg_onboarding_original_recovery r USING(operation_id,shard_id) '
+                    'WHERE s.operation_id=%s ORDER BY s.shard_id',(operation,))
+                for shard,node,stage in originals:
+                    # The test's own observation history is lost on restart.
+                    # Resume persistent requests even when their incomplete
+                    # baseline causes the local readiness probe to fail early.
+                    # Once restored, let demux certify the node without
+                    # taking competing relation locks in this polling loop.
+                    if stage=='restored':continue
+                    if stage is None:
+                        if recovery[node]==[(True,True)]:continue
                         try:
                             query(node,'SELECT partdist.pg_raft_group_local_recovery_status(%s)',(shard,))
                             continue
                         except psycopg2.Error as error:
                             if error.pgcode!='55000' or 'original replica requires a verified replay baseline after demotion' not in (error.diag.message_primary or ''):
                                 continue
-                    if pending or not requested:
-                        receipt=query(1,'SELECT partdist.shardpg_onboarding_recover_original(%s::uuid,%s)',(operation,shard))[0][0]
-                        result.setdefault('on_demand_original_recovery',[]).append({'node':node,'group':shard,'receipt':receipt});save()
+                    receipt=query(1,'SELECT partdist.shardpg_onboarding_recover_original(%s::uuid,%s)',(operation,shard))[0][0]
+                    result.setdefault('on_demand_original_recovery',[]).append(
+                        {'node':node,'group':shard,'prior_stage':stage,'receipt':receipt});save()
             assert time.monotonic()<deadline,('Native startup recovery did not finish',recovery)
             time.sleep(2)
     continued=(a.continue_native_business_from or a.continue_business_from or
