@@ -205,9 +205,9 @@ try:
         if a.heartbeat_ms is not None:
             assert query(n,'SHOW pg_raft.heartbeat_ms')==[(str(a.heartbeat_ms),)]
         if a.prepare_timeout_ms is not None:
-            assert query(n,'SHOW shardpg.prepare_timeout_ms')==[(str(a.prepare_timeout_ms),)]
+            assert query(n,"SELECT setting::integer FROM pg_settings WHERE name='shardpg.prepare_timeout_ms'")==[(a.prepare_timeout_ms,)]
         if a.coordinate_timeout_ms is not None:
-            assert query(n,'SHOW shardpg.coordinate_timeout_ms')==[(str(a.coordinate_timeout_ms),)]
+            assert query(n,"SELECT setting::integer FROM pg_settings WHERE name='shardpg.coordinate_timeout_ms'")==[(a.coordinate_timeout_ms,)]
         query(n, 'SET citus.override_table_visibility=off')
         rows = query(n, 'SELECT request::text,shard_id,relation_oid,relfilenumber,creation_xid::text,authorization_frame '
                         'FROM partdist.shardpg_schema_creation_receipt ORDER BY shard_id')
