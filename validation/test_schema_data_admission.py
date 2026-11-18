@@ -34,6 +34,8 @@ p.add_argument('--reuse-installed-sql-from')
 p.add_argument('--continue-business-from')
 p.add_argument('--election-timeout-ms',type=int)
 p.add_argument('--heartbeat-ms',type=int)
+p.add_argument('--prepare-timeout-ms',type=int)
+p.add_argument('--coordinate-timeout-ms',type=int)
 p.add_argument('--poll-seconds',type=float,default=1.0)
 p.add_argument('--management-timeout-ms',type=int,default=300000)
 p.add_argument('--startup-recovery-timeout',type=int,default=300)
@@ -46,6 +48,9 @@ assert not a.continue_business_from or (a.business and re.fullmatch(r'schema-adm
 assert not a.reuse_installed_sql_from or re.fullmatch(r'schema-admit-r[0-9]+',a.reuse_installed_sql_from)
 assert a.election_timeout_ms is None or 5000<=a.election_timeout_ms<=60000
 assert a.heartbeat_ms is None or 50<=a.heartbeat_ms<=10000
+assert a.prepare_timeout_ms is None or 100<=a.prepare_timeout_ms<=600000
+assert a.coordinate_timeout_ms is None or 1000<=a.coordinate_timeout_ms<=3600000
+assert a.prepare_timeout_ms is None or a.coordinate_timeout_ms is None or a.coordinate_timeout_ms>=a.prepare_timeout_ms
 assert .3<=a.poll_seconds<=5
 assert 1000<=a.management_timeout_ms<=600000
 assert 60<=a.startup_recovery_timeout<=1800 and 60<=a.no_progress_timeout<=1800
@@ -81,6 +86,8 @@ result['through_learner_storage_only'] = a.through_learner_storage
 result['debug_stack_permission_preload'] = a.debug_stacks
 result['election_timeout_override_ms']=a.election_timeout_ms
 result['heartbeat_override_ms']=a.heartbeat_ms
+result['prepare_timeout_override_ms']=a.prepare_timeout_ms
+result['coordinate_timeout_override_ms']=a.coordinate_timeout_ms
 result['management_poll_seconds']=a.poll_seconds
 result['management_statement_timeout_ms']=a.management_timeout_ms
 result['await_recovered_nodes']=a.await_recovered_nodes
@@ -176,6 +183,10 @@ try:
             options+=' -c pg_raft.election_timeout_ms='+str(a.election_timeout_ms)
         if a.heartbeat_ms is not None:
             options+=' -c pg_raft.heartbeat_ms='+str(a.heartbeat_ms)
+        if a.prepare_timeout_ms is not None:
+            options+=' -c shardpg.prepare_timeout_ms='+str(a.prepare_timeout_ms)
+        if a.coordinate_timeout_ms is not None:
+            options+=' -c shardpg.coordinate_timeout_ms='+str(a.coordinate_timeout_ms)
         if a.debug_stacks:
             # Keep the server's error location and native lock backtrace if
             # the production lock lifecycle fails. This is observational;
@@ -193,6 +204,10 @@ try:
             assert query(n,'SHOW pg_raft.election_timeout_ms')==[(str(a.election_timeout_ms),)]
         if a.heartbeat_ms is not None:
             assert query(n,'SHOW pg_raft.heartbeat_ms')==[(str(a.heartbeat_ms),)]
+        if a.prepare_timeout_ms is not None:
+            assert query(n,'SHOW shardpg.prepare_timeout_ms')==[(str(a.prepare_timeout_ms),)]
+        if a.coordinate_timeout_ms is not None:
+            assert query(n,'SHOW shardpg.coordinate_timeout_ms')==[(str(a.coordinate_timeout_ms),)]
         query(n, 'SET citus.override_table_visibility=off')
         rows = query(n, 'SELECT request::text,shard_id,relation_oid,relfilenumber,creation_xid::text,authorization_frame '
                         'FROM partdist.shardpg_schema_creation_receipt ORDER BY shard_id')

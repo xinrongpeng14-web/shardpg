@@ -36719,7 +36719,7 @@ typedef struct NativeWriterProof
     XLogRecPtr wal;
     int64 term, last, committed;
     int fd;
-    bool ready, pinned, reserved, scoped;
+    bool ready, pinned, reserved, scoped, replication_owned;
     struct NativeWriterProof *next;
 } NativeWriterProof;
 static NativeWriterProof *native_writers;
@@ -36730,6 +36730,11 @@ native_writer_close(NativeWriterProof *proof)
 {
     if (proof->pinned || proof->reserved) (void)LockRelease(&proof->transition, ExclusiveLock, true);
     if (proof->fd >= 0) close(proof->fd);
+    if (proof->replication_owned)
+    {
+        replicate_release(&proof->ctx);
+        proof->replication_owned = false;
+    }
     proof->fd = -1; proof->pinned = proof->reserved = proof->ready = false;
 }
 
@@ -36738,7 +36743,7 @@ native_writer_close(NativeWriterProof *proof)
  * exact shared journal epoch. A concurrent capture sets ingress_pending
  * before physical append, invalidating an unrelated prepared checkpoint. */
 static bool
-native_writer_build(Oid relation, NativeWriterProof *out)
+native_writer_build_impl(Oid relation, NativeWriterProof *out)
 {
     void **slot = find_rendezvous_variable("partdist_native_storage_io_v1");
     const ShardNativeStorageIOV1 *io = *slot;
@@ -36770,6 +36775,17 @@ native_writer_build(Oid relation, NativeWriterProof *out)
 
         native_writer_stage = "journal_reconciliation";
         if (!ctx.g) return false;
+        /* Join the same per-group queue as the original coordinator reads
+         * and catch-up sender BEFORE inspecting captured ingress. Keep that
+         * ownership through this physical writer token. A command reader
+         * cannot repeatedly start a full inventory between preparation and
+         * append, and a healthy in-flight owner is not a negative PREPARE.
+         * Exact-RDL repair already executes inside its caller's owner and
+         * must not acquire a second cross-group scheduling scope. */
+        out->ctx = ctx;
+        native_writer_stage = "replication_owner";
+        replicate_claim(&ctx);
+        out->replication_owned = true;
         for (;;)
         {
             bool pending, busy;
@@ -36880,6 +36896,20 @@ native_writer_build(Oid relation, NativeWriterProof *out)
     }
     PG_END_TRY();
     return valid;
+}
+
+static bool
+native_writer_build(Oid relation, NativeWriterProof *out)
+{
+    volatile bool built = false;
+
+    /* Include errors before the inner function opens its RLI descriptor or
+     * transition reservation. No failed/cancelled preparation may retain a
+     * replication claim into a later request or PREPARE. */
+    memset(out, 0, sizeof(*out)); out->fd = -1;
+    PG_TRY(); { built = native_writer_build_impl(relation, out); }
+    PG_FINALLY(); { if (!built) native_writer_close(out); } PG_END_TRY();
+    return built;
 }
 
 static NativeWriterProof *
