@@ -511,17 +511,20 @@ try:
             if not a.followers: break
         if a.business and (rows[0][0] in ('membership_ready','activation_pending') or
                            observed['state'] in ('activation_authorized','active')):
+            assert observed['operation_id']==operation
             try:
                 activation=query(1,"SELECT * FROM shardpg.activate_table('customer')")
             except psycopg2.Error as error:
                 message=error.diag.message_primary or ''
                 if error.pgcode not in ('57014','55000','55P03','P0001') or not (
                         error.pgcode=='57014' or any(word in message for word in
-                        ('pending','unknown','changed','quorum','busy','not physically ready'))): raise
+                        ('pending','unknown','changed','quorum','busy','not physically ready',
+                         'replica route requires the stable committed data leader configuration'))): raise
                 activation={'outcome':'unknown_or_pending','sqlstate':error.pgcode,
                             'message':message,'retry_same_operation':operation}
             result.setdefault('activation_steps',[]).append(activation); save()
             observed=query(1,"SELECT partdist.shardpg_onboarding_status('customer'::regclass)")[0][0]
+            assert observed['operation_id']==operation
             result['onboarding']=observed; save()
             if observed['state']=='activation_authorized' and ('activation_authorized',) not in confirmed_progress:
                 confirmed_progress.add(('activation_authorized',))
