@@ -33,6 +33,7 @@ p.add_argument('--await-recovered-nodes', action='store_true')
 p.add_argument('--upgrade-driver-format', action='store_true')
 p.add_argument('--reuse-installed-sql-from')
 p.add_argument('--continue-business-from')
+p.add_argument('--continue-native-business-from')
 p.add_argument('--reconcile-prior-business-from')
 p.add_argument('--election-timeout-ms',type=int)
 p.add_argument('--heartbeat-ms',type=int)
@@ -47,7 +48,9 @@ assert not a.through_learner_storage or (a.followers and not a.verify_mvcc_recei
 assert not a.business or (a.followers and not a.verify_mvcc_receipt and not a.through_learner_storage)
 assert not a.upgrade_driver_format or a.business
 assert not a.continue_business_from or (a.business and re.fullmatch(r'schema-admit-r[0-9]+',a.continue_business_from))
-assert not a.reconcile_prior_business_from or (a.business and not a.continue_business_from and
+assert not a.continue_native_business_from or (a.business and not a.continue_business_from and
+    re.fullmatch(r'schema-admit-r[0-9]+',a.continue_native_business_from))
+assert not a.reconcile_prior_business_from or (a.business and not a.continue_business_from and not a.continue_native_business_from and
     re.fullmatch(r'schema-admit-r[0-9]+',a.reconcile_prior_business_from))
 assert not a.reuse_installed_sql_from or re.fullmatch(r'schema-admit-r[0-9]+',a.reuse_installed_sql_from)
 assert a.election_timeout_ms is None or 5000<=a.election_timeout_ms<=60000
@@ -345,8 +348,9 @@ try:
             time.sleep(2)
     operation = query(1, "SELECT operation_id::text FROM partdist.shardpg_onboarding_operation WHERE table_oid='customer'::regclass")[0][0]
     result['original_operation'] = operation
-    if a.continue_business_from:
-        preceding=json.loads((base/a.continue_business_from/'result.json').read_text())
+    continued=a.continue_native_business_from or a.continue_business_from
+    if continued:
+        preceding=json.loads((base/continued/'result.json').read_text())
         assert preceding['fixture']==a.fixture and preceding['original_operation']==operation
         assert preceding.get('business_commit_and_rollback') and not any(preceding['cleanup'].values())
         assert preceding['onboarding']['state']=='active'
@@ -354,7 +358,11 @@ try:
         assert result['onboarding']['state']=='active'
         result['initial_data_groups_admitted']=True
         result['followers_completed']=True
-        result['continuing_confirmed_business_run']=a.continue_business_from
+        result['continuing_confirmed_business_run']=continued
+        if a.continue_native_business_from:
+            assert preceding.get('native_driver_original_prepare_choice_and_final_verified')
+            assert preceding.get('native_driver_delivery_drained')
+            result['mixed_native_driver_full_xid']=preceding['mixed_native_driver_full_xid']
     if a.verify_mvcc_receipt:
         source, gid, allocation = query(1,
             'SELECT f.source_node,f.shard_id,s.allocation_request::text '
@@ -423,7 +431,7 @@ try:
     phase_budget=max(180,a.management_timeout_ms/1000,a.no_progress_timeout)
     admission_deadline = time.monotonic()+phase_budget
     confirmed_progress = set()
-    for attempt in range(0 if (a.verify_mvcc_receipt or a.continue_business_from) else (512 if a.followers else 20)):
+    for attempt in range(0 if (a.verify_mvcc_receipt or continued) else (512 if a.followers else 20)):
         assert time.monotonic() < admission_deadline, 'Original onboarding did not progress within the bounded admission window'
         try:
             rows = query(1, 'SELECT * FROM shardpg.resume_table_onboarding(%s)', (operation,))
@@ -708,39 +716,47 @@ try:
             recovered['verified_abort_before_new_write']=True;save()
         # Real user DML, no control capability, test hook or metadata commit
         # scope. An error/lost reply is retained and NEVER retries the write.
-        if not a.continue_business_from:
-            assert query(1,'SELECT count(*) FROM customer')==[(0,)]
+        if not a.continue_native_business_from:
+            if not a.continue_business_from:
+                assert query(1,'SELECT count(*) FROM customer')==[(0,)]
+                query(1,'BEGIN')
+                query(1,"INSERT INTO customer(c_w_id,c_d_id,c_id,c_balance,c_data) "
+                        "SELECT i,1,1,i::numeric,repeat('business-'||i::text,20) FROM generate_series(1,16) i")
+                query(1,'COMMIT')
+            assert query(1,'SELECT count(*),sum(c_balance) FROM customer')==[(16,136)]
+            assert query(1,"SELECT c_w_id,c_d_id,c_id,c_balance,c_data FROM customer ORDER BY c_w_id")==[
+                (i,1,1,i,('business-'+str(i))*20) for i in range(1,17)]
             query(1,'BEGIN')
+            query(1,'UPDATE customer SET c_balance=c_balance+1000')
+            query(1,'ROLLBACK')
+            assert query(1,'SELECT count(*),sum(c_balance) FROM customer')==[(16,136)]
+            result['business_commit_and_rollback']=True
+            await_prepared_delivery('business_commit_and_rollback')
+            # Force a native PG driver with real local state and remote shard
+            # branches. A router-only commit does not accept this path.
+            assert query(1,'SELECT count(*) FROM public.schema_ddl_audit WHERE marker=999')==[(0,)]
+            query(1,'BEGIN')
+            query(1,'INSERT INTO public.schema_ddl_audit VALUES(999)')
             query(1,"INSERT INTO customer(c_w_id,c_d_id,c_id,c_balance,c_data) "
-                    "SELECT i,1,1,i::numeric,repeat('business-'||i::text,20) FROM generate_series(1,16) i")
+                    "SELECT i,1,2,(2*i)::numeric,repeat('native-'||i::text,20) FROM generate_series(1,16) i")
+            result['mixed_native_driver_full_xid']=query(1,'SELECT pg_current_xact_id()::text')[0][0]
+            save()
             query(1,'COMMIT')
-        assert query(1,'SELECT count(*),sum(c_balance) FROM customer')==[(16,136)]
-        assert query(1,"SELECT c_w_id,c_d_id,c_id,c_balance,c_data FROM customer ORDER BY c_w_id")==[
-            (i,1,1,i,('business-'+str(i))*20) for i in range(1,17)]
-        query(1,'BEGIN')
-        query(1,'UPDATE customer SET c_balance=c_balance+1000')
-        query(1,'ROLLBACK')
-        assert query(1,'SELECT count(*),sum(c_balance) FROM customer')==[(16,136)]
-        result['business_commit_and_rollback']=True
-        await_prepared_delivery('business_commit_and_rollback')
-        # Force a native PG driver with real local state and remote shard
-        # branches. A router-only commit does not accept this path.
-        assert query(1,'SELECT count(*) FROM public.schema_ddl_audit WHERE marker=999')==[(0,)]
-        query(1,'BEGIN')
-        query(1,'INSERT INTO public.schema_ddl_audit VALUES(999)')
-        query(1,"INSERT INTO customer(c_w_id,c_d_id,c_id,c_balance,c_data) "
-                "SELECT i,1,2,(2*i)::numeric,repeat('native-'||i::text,20) FROM generate_series(1,16) i")
-        result['mixed_native_driver_full_xid']=query(1,'SELECT pg_current_xact_id()::text')[0][0]
-        save()
-        query(1,'COMMIT')
+            assert query(1,'SELECT count(*),sum(c_balance) FROM customer')==[(32,408)]
+            assert query(1,'SELECT count(*) FROM public.schema_ddl_audit WHERE marker=999')==[(1,)]
+            query(1,'BEGIN')
+            query(1,'INSERT INTO public.schema_ddl_audit VALUES(1000)')
+            query(1,'UPDATE customer SET c_balance=c_balance+2000')
+            query(1,'ROLLBACK')
+        # On the restart path, re-read the committed data and exact original
+        # native history below, without issuing either original INSERT again.
         assert query(1,'SELECT count(*),sum(c_balance) FROM customer')==[(32,408)]
+        assert query(1,'SELECT c_w_id,c_d_id,c_id,c_balance,c_data FROM customer ORDER BY c_w_id,c_d_id,c_id')==[
+            (i,1,cid,cid*i,(('business-' if cid==1 else 'native-')+str(i))*20)
+            for i in range(1,17) for cid in (1,2)]
         assert query(1,'SELECT count(*) FROM public.schema_ddl_audit WHERE marker=999')==[(1,)]
-        query(1,'BEGIN')
-        query(1,'INSERT INTO public.schema_ddl_audit VALUES(1000)')
-        query(1,'UPDATE customer SET c_balance=c_balance+2000')
-        query(1,'ROLLBACK')
-        assert query(1,'SELECT count(*),sum(c_balance) FROM customer')==[(32,408)]
         assert query(1,'SELECT count(*) FROM public.schema_ddl_audit WHERE marker=1000')==[(0,)]
+        result['business_commit_and_rollback']=True
         result['native_driver_local_and_remote_commit_and_rollback']=True
         await_prepared_delivery('native_driver_local_and_remote_commit_and_rollback')
         result['native_driver_delivery_drained']=True
@@ -785,6 +801,7 @@ try:
         assert native_evidence,'Mixed business rows alone cannot prove native PREPARE and decision delivery'
         assert len({(e['coordinator'],e['gxid']) for e in native_evidence})==1,native_evidence
         result['native_driver_original_prepare_choice_and_final_verified']=True
+        result['native_driver_restart_recovery_verified']=bool(a.continue_native_business_from)
         result['business_native_driver_and_migration_accepted']=False
     result['passed'] = True
 except BaseException:
