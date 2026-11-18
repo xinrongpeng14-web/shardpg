@@ -12492,8 +12492,14 @@ BEGIN
   RETURN NEXT;RETURN;
  END IF;
  IF next_stage='final_committed' THEN
-  status:=partdist.node_exec(leader,format('SELECT partdist.pg_raft_membership_status(%s)::text',f.shard_id))::jsonb;
-  target_status:=partdist.node_exec(f.target_node,format('SELECT partdist.pg_raft_membership_status(%s)::text',f.shard_id))::jsonb;
+  BEGIN
+   status:=nullif(partdist.node_exec(leader,format('SELECT partdist.pg_raft_membership_status(%s)::text',f.shard_id)),'')::jsonb;
+   target_status:=nullif(partdist.node_exec(f.target_node,format('SELECT partdist.pg_raft_membership_status(%s)::text',f.shard_id)),'')::jsonb;
+  EXCEPTION WHEN OTHERS THEN
+   GET STACKED DIAGNOSTICS error_code=RETURNED_SQLSTATE,error_message=MESSAGE_TEXT,
+    error_detail=PG_EXCEPTION_DETAIL,error_hint=PG_EXCEPTION_HINT;
+   status:=NULL;target_status:=NULL;
+  END;
   IF status->>'role' IS DISTINCT FROM 'leader' OR status->>'phase' IS DISTINCT FROM 'stable'
      OR target_status->>'phase' IS DISTINCT FROM 'stable'
      OR status->'committed_voters' IS DISTINCT FROM target_status->'committed_voters'
@@ -12501,6 +12507,8 @@ BEGIN
      OR target_status->>'local_voter' IS DISTINCT FROM 'true' THEN
    step:='final_configuration_pending';detail:=jsonb_build_object('operation_id',op.operation_id,
     'shard_id',f.shard_id,'leader_status',status,'target_status',target_status,'request',answer,
+    'stage','final_configuration_observation','sqlstate',error_code,'message',error_message,
+    'detail',error_detail,'retry_same_operation',true,'source_cleanup_allowed',false,
     'hint','The final record may already be committed. Retry this same operation after the target catches up.');
    RETURN NEXT;RETURN;
   END IF;
