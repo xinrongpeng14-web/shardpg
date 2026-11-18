@@ -776,7 +776,7 @@ typedef bool (*RaftGroupRoleFn) (int64 group_id, bool *is_leader, int64 *term,
 typedef bool (*RaftGroupServiceFn) (int64 group_id, int64 *term);
 
 static void
-ShardLeaderGate(Oid relid, const char *what)
+ShardLeaderGate(Oid relid, const char *what, bool replica_shell)
 {
     static RaftGroupRoleFn role_fn = NULL;
     static RaftGroupServiceFn service_fn = NULL;
@@ -806,11 +806,19 @@ ShardLeaderGate(Oid relid, const char *what)
     if (gid <= 0)
         return;
     if (!role_fn(gid, &is_leader, &term, NULL))
+    {
+        if (replica_shell)
+            return;             /* Keep the shell's unconditional refusal. */
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
             errmsg("managed shard %lld has no active recovered local Raft role",(long long)gid),
             errhint("Use the current primary route. A removed, retired or unrecovered local copy cannot serve business access.")));
+    }
     if (is_leader)
     {
+        /* The shell gate still requires physical promotion. Here we only
+         * classify a known nonleader as a retryable stale route. */
+        if (replica_shell)
+            return;
         if (service_fn == NULL)
         {
             void **rv = find_rendezvous_variable("pg_raft_data_group_service_ready_fn");
@@ -887,7 +895,7 @@ ShardReplicaAccessGate(Oid relid, const char *what)
         return;
     if (!ShardReplicaIsLocal(relid))
     {
-        ShardLeaderGate(relid, what);
+        ShardLeaderGate(relid, what, false);
         return;
     }
 
@@ -935,13 +943,17 @@ ShardReplicaAccessGate(Oid relid, const char *what)
         pg_usleep(20000L);
         if (!ShardReplicaIsLocal(relid))
         {
-            ShardLeaderGate(relid, what);
+            ShardLeaderGate(relid, what, false);
             return;
         }
     }
 
     /* A demoted copy has no read lease. A time grace period cannot prove
-     * freshness after another member starts accepting transactions. */
+     * freshness after another member starts accepting transactions. During
+     * handover a task planned on the old route can arrive after demotion.
+     * Give it the same retryable rejection as before the shell flag changed.
+     * A shell with any other role retains the error below. */
+    ShardLeaderGate(relid, what, true);
 
     ereport(ERROR,
             (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),

@@ -39,6 +39,7 @@ p.add_argument('--reuse-installed-sql-from')
 p.add_argument('--continue-business-from')
 p.add_argument('--continue-committed-business-from')
 p.add_argument('--continue-native-business-from')
+p.add_argument('--continue-before-first-write-from')
 p.add_argument('--reconcile-prior-business-from')
 p.add_argument('--reconcile-prior-branch-gid')
 p.add_argument('--inspect-native-request-from')
@@ -55,6 +56,10 @@ a = p.parse_args()
 assert not a.inspect_native_request_from or (not a.business and
     re.fullmatch(r'schema-admit-r[0-9]+',a.inspect_native_request_from))
 assert not a.normal_scale_cycle or (a.business and a.continue_native_business_from)
+assert not a.continue_before_first_write_from or (a.business and not any((
+    a.continue_native_business_from, a.continue_business_from,
+    a.continue_committed_business_from, a.reconcile_prior_business_from)) and
+    re.fullmatch(r'schema-admit-r[0-9]+',a.continue_before_first_write_from))
 assert not a.recover_originals_on_demand or (a.business and a.await_recovered_nodes)
 assert not a.reconcile_prior_branch_gid or (a.reconcile_prior_business_from and
     re.fullmatch(r'shardpg_fc_[1-9][0-9]*_[1-9][0-9]*_[1-9][0-9]*',a.reconcile_prior_branch_gid))
@@ -499,12 +504,21 @@ try:
                         result.setdefault('on_demand_original_recovery',[]).append({'node':node,'group':shard,'receipt':receipt});save()
             assert time.monotonic()<deadline,('Native startup recovery did not finish',recovery)
             time.sleep(2)
-    continued=a.continue_native_business_from or a.continue_business_from or a.continue_committed_business_from
+    continued=(a.continue_native_business_from or a.continue_business_from or
+               a.continue_committed_business_from or a.continue_before_first_write_from)
     if continued:
         preceding=json.loads((base/continued/'result.json').read_text())
         assert preceding['fixture']==a.fixture and preceding['original_operation']==operation
         assert not any(preceding['cleanup'].values())
-        if a.continue_committed_business_from:
+        if a.continue_before_first_write_from:
+            assert preceding['followers_completed'] and not preceding['passed']
+            assert any(q['node']==1 and q['sql']=='SELECT count(*) FROM customer' and
+                       'error' in q for q in preceding['queries'])
+            assert not any(q['node']==1 and q['sql'].startswith(
+                ('INSERT INTO customer','UPDATE customer','INSERT INTO public.schema_ddl_audit'))
+                for q in preceding['queries'])
+            result['continued_before_first_write_from']=continued
+        elif a.continue_committed_business_from:
             old_queries=preceding['queries']
             writes=[i for i,q in enumerate(old_queries) if q['node']==1 and
                     q['sql'].startswith('INSERT INTO customer')]
