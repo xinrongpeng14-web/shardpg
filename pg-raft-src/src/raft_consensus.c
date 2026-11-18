@@ -18561,6 +18561,7 @@ handle_append_entries(RaftGroupCtx *ctx, int64 in_term, int leader_id,
 {
     LOCKTAG lock = raft_transition_lock(ctx);
     volatile bool result = false;
+    bool liveness_only = false;
 
     /* The authenticated, already recognized current-term leader is still
      * alive while this follower queues behind its physical recovery/writer.
@@ -18589,9 +18590,27 @@ handle_append_entries(RaftGroupCtx *ctx, int64 in_term, int leader_id,
         {
             ctx->cons->last_leader_contact = GetCurrentTimestamp();
             reset_election_deadline_locked(ctx);
+            liveness_only = raft_in_hb_multi && leader_commit > 0 &&
+                prev_idx == leader_commit && ctx->log->commit_index == leader_commit &&
+                ctx->log->last_log_index == leader_commit &&
+                !ctx->g->physical_conflict_pending && !ctx->g->ingress_pending &&
+                ctx->g->ingress_inventory_pid == 0 &&
+                !ctx->g->ingress_inventory_recovery_required;
         }
         SpinLockRelease(&ctx->log->mutex);
         SpinLockRelease(&ctx->cons->mutex);
+    }
+
+    /* The recognized leader and this settled follower already report the
+     * same committed boundary. This background message only renews the
+     * election timer. It returns no term/ACK that could advance match,
+     * commit or a read barrier. All catch-up and standalone requests still
+     * take the synchronized validation path. */
+    if (liveness_only)
+    {
+        *out_term = 0;
+        *success = 0;
+        return true;
     }
 
     /* The batch is a background heartbeat, not the standalone replication
