@@ -205,7 +205,8 @@ def business_read(sql):
             save();return rows
         except psycopg2.Error as error:
             message=error.diag.message_primary or ''
-            recoverable=(error.pgcode=='40001' or (error.pgcode=='55000' and
+            recoverable=(error.pgcode=='40001' or (error.pgcode=='08006' and
+                not connections[1].closed and connections[1].get_transaction_status()==psycopg2.extensions.TRANSACTION_STATUS_IDLE) or (error.pgcode=='55000' and
                 any(t in message for t in ('has not completed current-term physical recovery',
                                            'has no active recovered local Raft role'))))
             if not recoverable or time.monotonic()-began>=60:raise
