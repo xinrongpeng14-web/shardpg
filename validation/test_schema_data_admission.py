@@ -370,6 +370,10 @@ try:
     raft_driver_sql=Path('/source/pg-raft-src/sql/dtx_driver_seal.sql').read_text()
     native_proof_sql=Path('/source/pg-partdist-src/sql/native_prepared_proof.sql').read_text()
     readonly_finish_sql=Path('/source/pg-partdist-src/sql/readonly_branch_finish.sql').read_text()
+    replayed_verdict_sql=Path('/source/pg-partdist-src/sql/replayed_verdict.sql').read_text()
+    result['replayed_verdict_sql_installation']={
+        'source_sha256':hashlib.sha256(replayed_verdict_sql.encode()).hexdigest(),
+        'committed_nodes':[]}
     readonly_bodies=dict(re.findall(r'CREATE OR REPLACE FUNCTION partdist\.([a-z_]+)\(.*?AS \$fn\$(.*?)\$fn\$;',
                                    readonly_finish_sql,re.S))
     assert set(readonly_bodies)=={'readonly_branch_prepare','finish_readonly_branch_identity','finish_readonly_branch'}
@@ -403,7 +407,8 @@ try:
         'partdist.native_prepared_driver_scope_proof(text,bytea)',
         'partdist.native_prepared_scope_held(text,text)',
         'partdist.native_prepared_branch_proof(text,bytea)',
-        'partdist.native_prepared_branch_scope_proof(text,bytea)']
+        'partdist.native_prepared_branch_scope_proof(text,bytea)',
+        'partdist.pending_finish_native_terminal(bigint)']
     result['raft_driver_sql_installation']={'source_sha256':hashlib.sha256(raft_driver_sql.encode()).hexdigest(),
                                           'native_proof_source_sha256':hashlib.sha256(native_proof_sql.encode()).hexdigest(),
                                           'promotion_source_sha256':hashlib.sha256(promotion_sql.encode()).hexdigest(),
@@ -416,7 +421,13 @@ try:
             {'name':name,'body':body,'matches_current':body.strip()==readonly_bodies[name].strip()}
             for name,body in prior_definitions]
         query(n,raft_driver_sql);query(n,native_proof_sql);query(n,promotion_sql)
+        # Copied catalogs predate native-writer terminal recovery. Updating
+        # these fixed function definitions is safe with original PREPAREs
+        # still held and keeps the actual delivery path in sync with the C
+        # binary. It issues no decision, replay or physical write.
+        query(n,replayed_verdict_sql)
         query(n,readonly_finish_sql);query(n,'COMMIT')
+        result['replayed_verdict_sql_installation']['committed_nodes'].append(n)
         result['readonly_finish_sql_installation']['committed_nodes'].append(n);save()
         assert query(n,'SELECT bool_and(to_regprocedure(s) IS NOT NULL) FROM unnest(%s::text[]) s',
                      (driver_interfaces,))==[(True,)]
