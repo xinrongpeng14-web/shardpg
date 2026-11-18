@@ -381,7 +381,7 @@ BEGIN
       OR error_message LIKE '%transition is busy%'
       OR error_message LIKE '%changed while verifying replica route%'
       OR error_message LIKE '%metadata projections are pending or superseded%'
-      OR error_message LIKE '%replica route requires the stable committed data leader configuration%'
+       OR error_message LIKE '%replica route requires the stable committed data leader configuration%'
       OR error_message LIKE '%changed during replica-route publication%') THEN RAISE; END IF;
    step:='activation_pending';detail:=jsonb_build_object('operation_id',op.operation_id,
     'stage','replica_route','shard_id',(item->>0)::bigint,'outcome','pending',

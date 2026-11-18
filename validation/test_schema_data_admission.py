@@ -34,6 +34,7 @@ p.add_argument('--await-recovered-nodes', action='store_true')
 p.add_argument('--upgrade-driver-format', action='store_true')
 p.add_argument('--reuse-installed-sql-from')
 p.add_argument('--continue-business-from')
+p.add_argument('--continue-committed-business-from')
 p.add_argument('--continue-native-business-from')
 p.add_argument('--reconcile-prior-business-from')
 p.add_argument('--election-timeout-ms',type=int)
@@ -56,6 +57,9 @@ assert not a.through_learner_storage or (a.followers and not a.verify_mvcc_recei
 assert not a.business or (a.followers and not a.verify_mvcc_receipt and not a.through_learner_storage)
 assert not a.upgrade_driver_format or a.business
 assert not a.continue_business_from or (a.business and re.fullmatch(r'schema-admit-r[0-9]+',a.continue_business_from))
+assert not a.continue_committed_business_from or (a.business and not a.continue_business_from and
+    not a.continue_native_business_from and not a.reconcile_prior_business_from and
+    re.fullmatch(r'schema-admit-r[0-9]+',a.continue_committed_business_from))
 assert not a.continue_native_business_from or (a.business and not a.continue_business_from and
     re.fullmatch(r'schema-admit-r[0-9]+',a.continue_native_business_from))
 assert not a.reconcile_prior_business_from or (a.business and not a.continue_business_from and not a.continue_native_business_from and
@@ -181,6 +185,27 @@ def await_prepared_delivery(label):
         if not any(pending.values()):return
         assert time.monotonic()<deadline,('Native prepared delivery did not drain',label,pending)
         time.sleep(.5)
+
+
+def business_read(sql):
+    # Only autocommit reads can be retried here. An INSERT/COMMIT with an
+    # unknown outcome must retain its original identity and is never replayed.
+    assert sql.startswith('SELECT ') and connections[1].autocommit
+    began=time.monotonic(); attempts=0
+    while True:
+        attempts+=1
+        try:
+            rows=query(1,sql)
+            result.setdefault('business_read_observations',[]).append(
+                {'sql':sql,'attempts':attempts,'seconds':time.monotonic()-began})
+            save();return rows
+        except psycopg2.Error as error:
+            message=error.diag.message_primary or ''
+            recoverable=(error.pgcode=='40001' or (error.pgcode=='55000' and
+                any(t in message for t in ('has not completed current-term physical recovery',
+                                           'has no active recovered local Raft role'))))
+            if not recoverable or time.monotonic()-began>=60:raise
+            time.sleep(1)
 
 
 def observe_business_locks(n):
@@ -376,11 +401,26 @@ try:
             time.sleep(2)
     operation = query(1, "SELECT operation_id::text FROM partdist.shardpg_onboarding_operation WHERE table_oid='customer'::regclass")[0][0]
     result['original_operation'] = operation
-    continued=a.continue_native_business_from or a.continue_business_from
+    continued=a.continue_native_business_from or a.continue_business_from or a.continue_committed_business_from
     if continued:
         preceding=json.loads((base/continued/'result.json').read_text())
         assert preceding['fixture']==a.fixture and preceding['original_operation']==operation
-        assert preceding.get('business_commit_and_rollback') and not any(preceding['cleanup'].values())
+        assert not any(preceding['cleanup'].values())
+        if a.continue_committed_business_from:
+            old_queries=preceding['queries']
+            writes=[i for i,q in enumerate(old_queries) if q['node']==1 and
+                    q['sql'].startswith('INSERT INTO customer')]
+            assert len(writes)==1
+            i=writes[0];write=old_queries[i];commit=old_queries[i+1]
+            assert "SELECT i,1,1,i::numeric" in write['sql'] and 'error' not in write and 'rows' in write
+            assert commit['node']==1 and commit['sql']=='COMMIT' and 'error' not in commit and 'rows' in commit
+            assert not any(q['node']==1 and q['sql'].startswith(
+                ('INSERT INTO customer','UPDATE customer','INSERT INTO public.schema_ddl_audit'))
+                for q in old_queries[i+2:])
+            result['continuing_original_successful_write_commit']={'run':continued,'commit':commit}
+            result['normal_path_timings_seconds']=preceding['normal_path_timings_seconds']
+        else:
+            assert preceding.get('business_commit_and_rollback')
         assert preceding['onboarding']['state']=='active'
         result['onboarding']=query(1,"SELECT partdist.shardpg_onboarding_status('customer'::regclass)")[0][0]
         assert result['onboarding']['state']=='active'
@@ -748,27 +788,27 @@ try:
         # Real user DML, no control capability, test hook or metadata commit
         # scope. An error/lost reply is retained and NEVER retries the write.
         if not a.continue_native_business_from:
-            if not a.continue_business_from:
-                assert query(1,'SELECT count(*) FROM customer')==[(0,)]
-                result['normal_path_timings_seconds']={'empty_distributed_read':result['queries'][-1]['seconds']};save()
+            if not (a.continue_business_from or a.continue_committed_business_from):
+                assert business_read('SELECT count(*) FROM customer')==[(0,)]
+                result['normal_path_timings_seconds']={'empty_distributed_read':result['business_read_observations'][-1]['seconds']};save()
                 query(1,'BEGIN')
                 query(1,"INSERT INTO customer(c_w_id,c_d_id,c_id,c_balance,c_data) "
                         "SELECT i,1,1,i::numeric,repeat('business-'||i::text,20) FROM generate_series(1,16) i")
                 result['normal_path_timings_seconds']['initial_insert_execution']=result['queries'][-1]['seconds'];save()
                 query(1,'COMMIT')
                 result['normal_path_timings_seconds']['initial_write_commit']=result['queries'][-1]['seconds'];save()
-            assert query(1,'SELECT count(*),sum(c_balance) FROM customer')==[(16,136)]
-            assert query(1,"SELECT c_w_id,c_d_id,c_id,c_balance,c_data FROM customer ORDER BY c_w_id")==[
+            assert business_read('SELECT count(*),sum(c_balance) FROM customer')==[(16,136)]
+            assert business_read("SELECT c_w_id,c_d_id,c_id,c_balance,c_data FROM customer ORDER BY c_w_id")==[
                 (i,1,1,i,('business-'+str(i))*20) for i in range(1,17)]
             query(1,'BEGIN')
             query(1,'UPDATE customer SET c_balance=c_balance+1000')
             query(1,'ROLLBACK')
-            assert query(1,'SELECT count(*),sum(c_balance) FROM customer')==[(16,136)]
+            assert business_read('SELECT count(*),sum(c_balance) FROM customer')==[(16,136)]
             result['business_commit_and_rollback']=True
             await_prepared_delivery('business_commit_and_rollback')
             # Force a native PG driver with real local state and remote shard
             # branches. A router-only commit does not accept this path.
-            assert query(1,'SELECT count(*) FROM public.schema_ddl_audit WHERE marker=999')==[(0,)]
+            assert business_read('SELECT count(*) FROM public.schema_ddl_audit WHERE marker=999')==[(0,)]
             query(1,'BEGIN')
             query(1,'INSERT INTO public.schema_ddl_audit VALUES(999)')
             query(1,"INSERT INTO customer(c_w_id,c_d_id,c_id,c_balance,c_data) "
@@ -777,20 +817,20 @@ try:
             save()
             query(1,'COMMIT')
             result.setdefault('normal_path_timings_seconds',{})['mixed_native_commit']=result['queries'][-1]['seconds'];save()
-            assert query(1,'SELECT count(*),sum(c_balance) FROM customer')==[(32,408)]
-            assert query(1,'SELECT count(*) FROM public.schema_ddl_audit WHERE marker=999')==[(1,)]
+            assert business_read('SELECT count(*),sum(c_balance) FROM customer')==[(32,408)]
+            assert business_read('SELECT count(*) FROM public.schema_ddl_audit WHERE marker=999')==[(1,)]
             query(1,'BEGIN')
             query(1,'INSERT INTO public.schema_ddl_audit VALUES(1000)')
             query(1,'UPDATE customer SET c_balance=c_balance+2000')
             query(1,'ROLLBACK')
         # On the restart path, re-read the committed data and exact original
         # native history below, without issuing either original INSERT again.
-        assert query(1,'SELECT count(*),sum(c_balance) FROM customer')==[(32,408)]
-        assert query(1,'SELECT c_w_id,c_d_id,c_id,c_balance,c_data FROM customer ORDER BY c_w_id,c_d_id,c_id')==[
+        assert business_read('SELECT count(*),sum(c_balance) FROM customer')==[(32,408)]
+        assert business_read('SELECT c_w_id,c_d_id,c_id,c_balance,c_data FROM customer ORDER BY c_w_id,c_d_id,c_id')==[
             (i,1,cid,cid*i,(('business-' if cid==1 else 'native-')+str(i))*20)
             for i in range(1,17) for cid in (1,2)]
-        assert query(1,'SELECT count(*) FROM public.schema_ddl_audit WHERE marker=999')==[(1,)]
-        assert query(1,'SELECT count(*) FROM public.schema_ddl_audit WHERE marker=1000')==[(0,)]
+        assert business_read('SELECT count(*) FROM public.schema_ddl_audit WHERE marker=999')==[(1,)]
+        assert business_read('SELECT count(*) FROM public.schema_ddl_audit WHERE marker=1000')==[(0,)]
         result['business_commit_and_rollback']=True
         result['native_driver_local_and_remote_commit_and_rollback']=True
         await_prepared_delivery('native_driver_local_and_remote_commit_and_rollback')
