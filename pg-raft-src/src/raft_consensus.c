@@ -7316,7 +7316,7 @@ raft_journal_commit(RaftGroupCtx *ctx, int64 index)
  * use the same per-group transition lock, so the check remains true through
  * the durable commit. Data-group leadership remains separately fenced. */
 static int
-raft_journal_commit_as_leader(RaftGroupCtx *ctx, int64 index, int64 term)
+raft_journal_commit_as_leader(RaftGroupCtx *ctx, int64 index, int64 term, bool dont_wait)
 {
     RaftJournalGuard guard;
     LOCKTAG transition = raft_transition_lock(ctx);
@@ -7339,7 +7339,7 @@ raft_journal_commit_as_leader(RaftGroupCtx *ctx, int64 index, int64 term)
         PushActiveSnapshot(GetTransactionSnapshot());
         PG_TRY(_data_commit_transaction);
         {
-            result = raft_journal_commit_as_leader(ctx, index, term);
+            result = raft_journal_commit_as_leader(ctx, index, term, dont_wait);
             PopActiveSnapshot();
             CommitTransactionCommand();
         }
@@ -7352,7 +7352,14 @@ raft_journal_commit_as_leader(RaftGroupCtx *ctx, int64 index, int64 term)
         return result;
     }
 
-    raft_transition_acquire(&transition);
+    /* The heartbeat worker multiplexes ALL groups. A busy business/recovery
+     * owner must not suppress every other group's heartbeats. No commit is
+     * published here when busy; the next tick/client retries the same prefix. */
+    if (dont_wait) {
+        if (LockAcquire(&transition, ExclusiveLock, true, true) == LOCKACQUIRE_NOT_AVAIL)
+            return 0;
+    } else
+        raft_transition_acquire(&transition);
     PG_TRY();
     {
         if (!refresh_control_genesis() || !data_group_storage_identity_ready(ctx) ||
@@ -7434,7 +7441,7 @@ raft_journal_commit_as_leader(RaftGroupCtx *ctx, int64 index, int64 term)
  * transitions and leader commit. */
 static bool
 raft_record_peer_match(RaftGroupCtx *ctx, int slot, int64 term, int64 match,
-                       bool advance_next)
+                       bool advance_next, bool dont_wait)
 {
     LOCKTAG transition;
     volatile bool leader = false;
@@ -7443,7 +7450,13 @@ raft_record_peer_match(RaftGroupCtx *ctx, int slot, int64 term, int64 match,
         (advance_next && match == PG_INT64_MAX))
         return false;
     transition = raft_transition_lock(ctx);
-    raft_transition_acquire(&transition);
+    /* A skipped observation is not a durable ACK and advances no cursor.
+     * The next heartbeat can observe it again after the owner releases. */
+    if (dont_wait) {
+        if (LockAcquire(&transition, ExclusiveLock, true, true) == LOCKACQUIRE_NOT_AVAIL)
+            return false;
+    } else
+        raft_transition_acquire(&transition);
     PG_TRY();
     {
         SpinLockAcquire(&ctx->cons->mutex);
@@ -7476,7 +7489,7 @@ raft_record_peer_match(RaftGroupCtx *ctx, int slot, int64 term, int64 match,
 }
 
 static void
-raft_record_peer_nack(RaftGroupCtx *ctx, int slot, int64 term, int64 prev)
+raft_record_peer_nack(RaftGroupCtx *ctx, int slot, int64 term, int64 prev, bool dont_wait)
 {
     LOCKTAG transition;
     bool leader;
@@ -7484,7 +7497,13 @@ raft_record_peer_nack(RaftGroupCtx *ctx, int slot, int64 term, int64 prev)
     if (slot < 0 || slot >= RAFT_MAX_PEERS || prev <= 0 || prev == PG_INT64_MAX)
         return;
     transition = raft_transition_lock(ctx);
-    raft_transition_acquire(&transition);
+    /* A skipped observation is not a durable ACK and advances no cursor.
+     * The next heartbeat can observe it again after the owner releases. */
+    if (dont_wait) {
+        if (LockAcquire(&transition, ExclusiveLock, true, true) == LOCKACQUIRE_NOT_AVAIL)
+            return;
+    } else
+        raft_transition_acquire(&transition);
     PG_TRY();
     {
         SpinLockAcquire(&ctx->cons->mutex);
@@ -14129,7 +14148,7 @@ send_install_snapshot(RaftGroupCtx *ctx, RaftPeer *p, int64 term, int64 base_idx
         if (installed < base_idx)
             installed = base_idx;
 
-        if (!raft_record_peer_match(ctx, slot, term, installed, true))
+        if (!raft_record_peer_match(ctx, slot, term, installed, true, false))
             return false;
         elog(LOG, "pg_raft: 已向 node %d 安装组 0 快照（last_included_index=%lld）",
              p->node_id, (long long) installed);
@@ -14759,12 +14778,12 @@ replicate_to_peer(RaftGroupCtx *ctx, int peer_slot)
     if (ok_flag && rt == term)
     {
         if (has_entry)
-            (void) raft_record_peer_match(ctx, peer_slot, term, entry.index, true);
+            (void) raft_record_peer_match(ctx, peer_slot, term, entry.index, true, hb_collecting);
         else
-            (void) raft_record_peer_match(ctx, peer_slot, term, prev_idx, false);
+            (void) raft_record_peer_match(ctx, peer_slot, term, prev_idx, false, hb_collecting);
     }
     else if (rt == term)
-        raft_record_peer_nack(ctx, peer_slot, term, prev_idx);
+        raft_record_peer_nack(ctx, peer_slot, term, prev_idx, hb_collecting);
 }
 
 /* FINAL can exclude the current leader. Keep its already appended FINAL
@@ -14857,7 +14876,7 @@ leader_replicate_and_commit(RaftGroupCtx *ctx)
     ready = new_commit > ctx->log->commit_index;
     SpinLockRelease(&ctx->log->mutex);
     if (ready)
-        (void) raft_journal_commit_as_leader(ctx, new_commit, term);
+        (void) raft_journal_commit_as_leader(ctx, new_commit, term, hb_collecting);
     control_step_down_removed(ctx);
 }
 
@@ -14913,9 +14932,9 @@ hb_apply_one(int slot, const HbItem *it, bool responded, int64 rt, int ok)
     }
 
     if (ok && rt == it->term)
-        (void) raft_record_peer_match(&ctx, slot, it->term, it->prev_idx, false);
+        (void) raft_record_peer_match(&ctx, slot, it->term, it->prev_idx, false, true);
     else if (rt == it->term)
-        raft_record_peer_nack(&ctx, slot, it->term, it->prev_idx);
+        raft_record_peer_nack(&ctx, slot, it->term, it->prev_idx, true);
 }
 
 /*
@@ -15101,7 +15120,7 @@ hb_flush(void)
         leader = nc > ctx.log->commit_index;
         SpinLockRelease(&ctx.log->mutex);
         if (leader)
-            (void) raft_journal_commit_as_leader(&ctx, nc, term);
+            (void) raft_journal_commit_as_leader(&ctx, nc, term, true);
     }
 }
 
@@ -16986,7 +17005,7 @@ sync_replicate_index(RaftGroupCtx *ctx, int64 idx, int64 term)
         }
         if (ok && rt == term)
         {
-            if (!raft_record_peer_match(ctx, i, term, idx, true))
+            if (!raft_record_peer_match(ctx, i, term, idx, true, false))
                 break;
             /* An outgoing member may still receive the entry for catch-up,
              * but its ACK is not a vote in the current configuration. */
@@ -17272,7 +17291,7 @@ group_propose_impl(RaftGroupCtx *ctx, const char *op_type, const char *payload)
             break;
         pg_usleep(50000L);
     }
-    if (raft_journal_commit_as_leader(ctx, candidate_commit, term) != 1)
+    if (raft_journal_commit_as_leader(ctx, candidate_commit, term, false) != 1)
     {
         raft_spi_ctx = false;
         note_unconfirmed_entry(ctx, idx);
@@ -23480,7 +23499,7 @@ control_finish_membership_request(RaftGroupCtx *ctx, int64 index, int64 term)
     SpinLockAcquire(&ctx->log->mutex);
     candidate = compute_new_commit_index(ctx, term);
     SpinLockRelease(&ctx->log->mutex);
-    if (raft_journal_commit_as_leader(ctx, candidate, term) != 1 ||
+    if (raft_journal_commit_as_leader(ctx, candidate, term, false) != 1 ||
         !persist_hard_state_unlocked(ctx))
         return 0;
     SpinLockAcquire(&ctx->log->mutex);
@@ -27206,7 +27225,7 @@ gc_replicate_batch(RaftGroupCtx *ctx, int64 term, int64 first, int n,
             }
             if (ok && rt == term)
             {
-                if (!raft_record_peer_match(ctx, i, term, last, true))
+                if (!raft_record_peer_match(ctx, i, term, last, true, false))
                 {
                     stepped = true;
                     continue;
@@ -27467,7 +27486,7 @@ catchup_batch_to_peer(RaftGroupCtx *ctx, int slot)
     if (!ok || rt != term)
         return false;           /* 让单条路径按原规则回退 next_index */
 
-    return raft_record_peer_match(ctx, slot, term, idx[n - 1], true);
+    return raft_record_peer_match(ctx, slot, term, idx[n - 1], true, false);
 }
 
 /*
@@ -27604,7 +27623,7 @@ group_propose_batch_impl(RaftGroupCtx *ctx, int n, char **payload, char **hex)
             break;
         pg_usleep(50000L);
     }
-    if (raft_journal_commit_as_leader(ctx, candidate_commit, term) != 1)
+    if (raft_journal_commit_as_leader(ctx, candidate_commit, term, false) != 1)
     {
         raft_spi_ctx = false;
         note_unconfirmed_entry(ctx, last);
