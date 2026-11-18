@@ -2420,6 +2420,7 @@ data_entry_verify_and_sync_origin(RaftGroupCtx *ctx, const char *payload,
     long long gxid;
     int rmid, info, flags;
     void **permit = NULL, **record_permit = NULL;
+    NativePhysicalRead identity = {.fd = -1};
 
     if (local_oid <= 0 || !data_descriptor_parse(payload, &d) ||
         !data_entry_size_matches_hex(payload, rdl_hex) || d.nbytes != strlen(rdl_hex) / 2)
@@ -2470,17 +2471,24 @@ data_entry_verify_and_sync_origin(RaftGroupCtx *ctx, const char *payload,
             verified_foreign_record.active = true;
             *record_permit = (void *)data_verified_foreign_record;
             if (permit) *permit = (void *)data_verified_foreign_record;
+            /* Existing-record verification is a read/sync, not an append.
+             * Pin the exact native RLI and immutable layout independently
+             * of a writer token; a node-wide recovery writer need not evict
+             * consensus leadership just because these bytes are inspected. */
+            (void)native_physical_read_begin(ctx, (Oid)local_oid, &identity);
         }
         if (SPI_execute(sql.data, false, 1) == SPI_OK_SELECT && SPI_processed == 1)
         {
             bool isnull;
             Datum got = SPI_getbinval(SPI_tuptable->vals[0],
                                      SPI_tuptable->tupdesc, 1, &isnull);
-            ok = !isnull && DatumGetInt64(got) == plsn;
+            ok = !isnull && DatumGetInt64(got) == plsn &&
+                 (!record_permit || native_physical_read_check(&identity));
         }
     }
     PG_FINALLY();
     {
+        if (identity.fd >= 0) close(identity.fd);
         if (permit) *permit = NULL;
         if (record_permit)
         {

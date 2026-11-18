@@ -1643,6 +1643,17 @@ partwal_verify_and_sync_locked(Oid partition_id, uint64 target,
 	return target;
 }
 
+typedef struct PartWALVerifyRecord
+{
+	uint64 plsn;
+	XLogRecPtr orig_lsn;
+	GlobalTransactionId gxid;
+	uint8 rmid, info, flags;
+	uint32 len;
+	char *data;
+} PartWALVerifyRecord;
+static bool partwal_verify_present_batch_locked(Oid,const PartWALVerifyRecord *,int,bool,bool,uint64 *);
+
 static Datum
 pg_partdist_partwal_verify_and_sync_record_storage_impl(PG_FUNCTION_ARGS)
 {
@@ -1654,7 +1665,9 @@ pg_partdist_partwal_verify_and_sync_record_storage_impl(PG_FUNCTION_ARGS)
 	int32 flags = PG_GETARG_INT32(5);
 	int64 gxid = PG_GETARG_INT64(6);
 	bytea *data = PG_GETARG_BYTEA_PP(7);
-	uint64 result;
+	uint64 result, through = 0;
+	bool present = false;
+	PartWALVerifyRecord record;
 
 	if (!superuser())
 		ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
@@ -1668,9 +1681,22 @@ pg_partdist_partwal_verify_and_sync_record_storage_impl(PG_FUNCTION_ARGS)
 	partwal_require_exact_permit("partdist_verified_parwal_record_v1", partition_id,
 			(uint64) plsn, orig_lsn, (uint8) rmid, (uint8) info, (uint8) flags,
 			(uint64) gxid, VARDATA_ANY(data), (uint32) VARSIZE_ANY_EXHDR(data));
-	PartWALPrepareCaptureContext(partition_id);
 	if (PartWALCtl == NULL || PartWALCtl->lock == NULL)
 		ereport(ERROR, (errmsg("partwal durability: partition WAL lock is unavailable")));
+	record=(PartWALVerifyRecord){(uint64)plsn,orig_lsn,(uint64)gxid,
+		(uint8)rmid,(uint8)info,(uint8)flags,(uint32)VARSIZE_ANY_EXHDR(data),VARDATA_ANY(data)};
+	/* Match the bounded-batch verifier: an exact durable record needs only
+	 * physical read/sync, not a new append lease or node-recovery writer
+	 * admission. The native issuer pins RLI/layout while authorizing these
+	 * exact bytes. Missing bytes still require the full writer below. */
+	LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+	PG_TRY();
+	{
+		present=partwal_verify_present_batch_locked(partition_id,&record,1,false,true,&through);
+	}
+	PG_FINALLY(); {LWLockRelease(PartWALCtl->lock);} PG_END_TRY();
+	if (present) PG_RETURN_INT64(plsn);
+	PartWALPrepareCaptureContext(partition_id);
 	LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
 	PG_TRY();
 	{
@@ -1697,17 +1723,6 @@ pg_partdist_partwal_verify_and_sync_record_storage_impl(PG_FUNCTION_ARGS)
  * authored by another admitted node. Persist the foreign fence even for an
  * exact physical retry: a previous attempt may have crashed after the bytes
  * reached disk but before publishing the role evidence. */
-typedef struct PartWALVerifyRecord
-{
-	uint64 plsn;
-	XLogRecPtr orig_lsn;
-	GlobalTransactionId gxid;
-	uint8 rmid, info, flags;
-	uint32 len;
-	char *data;
-} PartWALVerifyRecord;
-static bool partwal_verify_present_batch_locked(Oid,const PartWALVerifyRecord *,int,bool,bool,uint64 *);
-
 static Datum
 pg_partdist_partwal_verify_foreign_and_sync_record_storage_impl(PG_FUNCTION_ARGS)
 {
