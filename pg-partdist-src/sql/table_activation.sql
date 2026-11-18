@@ -381,6 +381,7 @@ BEGIN
       OR error_message LIKE '%transition is busy%'
       OR error_message LIKE '%changed while verifying replica route%'
       OR error_message LIKE '%metadata projections are pending or superseded%'
+      OR error_message LIKE '%replica route requires the stable committed data leader configuration%'
       OR error_message LIKE '%changed during replica-route publication%') THEN RAISE; END IF;
    step:='activation_pending';detail:=jsonb_build_object('operation_id',op.operation_id,
     'stage','replica_route','shard_id',(item->>0)::bigint,'outcome','pending',
@@ -398,8 +399,12 @@ BEGIN
  FOR attempt IN 1..30 LOOP
   complete:=true;
   FOR participant IN SELECT nodename,nodeport FROM pg_dist_node WHERE isactive AND hasmetadata AND noderole='primary' LOOP
-   observed:=partdist.addr_exec(participant.nodename,participant.nodeport,format(
-    'SELECT jsonb_build_object(''payload'',payload,''control_index'',control_index)::text FROM partdist.table_activation_authorization WHERE operation_id=%L::uuid',op.operation_id::text),false)::jsonb;
+   -- An asynchronously applied authorization may not exist on this node
+   -- yet. addr_exec represents no row/NULL as empty text; it is pending
+   -- observation, never an empty JSON document or permission to activate.
+   raw:=partdist.addr_exec(participant.nodename,participant.nodeport,format(
+    'SELECT jsonb_build_object(''payload'',payload,''control_index'',control_index)::text FROM partdist.table_activation_authorization WHERE operation_id=%L::uuid',op.operation_id::text),false);
+   observed:=nullif(btrim(raw),'')::jsonb;
    IF observed->'payload' IS DISTINCT FROM manifest OR (observed->>'control_index')::bigint IS DISTINCT FROM idx THEN complete:=false; END IF;
   END LOOP;
   EXIT WHEN complete;
