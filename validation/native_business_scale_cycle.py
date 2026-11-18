@@ -17,9 +17,13 @@ def run_cycle(*, query, business_read, run, save, result, ports, data,
               connections, started, prefix, fixture, root, passfile):
     assert result.get('native_driver_original_prepare_choice_and_final_verified')
     assert result.get('native_driver_delivery_drained')
-    assert result.get('native_driver_restart_recovery_verified')
     assert set(ports)=={1,2,3,79,80}
-    evidence={'passed':False,'cli':[],'moves':[]}
+    # The migration itself still requires a verified target restart for each
+    # move. Restart recovery of the original business cluster is an independent
+    # observation and is reported even when this cycle follows a live commit.
+    evidence={'passed':False,'cli':[],'moves':[],
+              'source_cluster_native_restart_verified':
+                  result['native_driver_restart_recovery_verified']}
     result['normal_scale_cycle']=evidence;save()
     binary=Path('/source/pg-partdist-src/tools/shardpgctl/shardpgctl.py')
 
@@ -191,4 +195,4 @@ def run_cycle(*, query, business_read, run, save, result, ports, data,
                    80 not in member['committed_new_voters'] and not member['learners'] for (member,) in groups)
     evidence['passed']=True
     result['business_native_driver_and_migration_accepted']=True
-    result['full_business_acceptance']=True;save()
+    result['full_business_acceptance']=evidence['source_cluster_native_restart_verified'];save()

@@ -55,7 +55,7 @@ p.add_argument('--no-progress-timeout',type=int,default=300)
 a = p.parse_args()
 assert not a.inspect_native_request_from or (not a.business and
     re.fullmatch(r'schema-admit-r[0-9]+',a.inspect_native_request_from))
-assert not a.normal_scale_cycle or (a.business and a.continue_native_business_from)
+assert not a.normal_scale_cycle or a.business
 assert not a.continue_before_first_write_from or (a.business and not any((
     a.continue_native_business_from, a.continue_business_from,
     a.continue_committed_business_from, a.reconcile_prior_business_from)) and
