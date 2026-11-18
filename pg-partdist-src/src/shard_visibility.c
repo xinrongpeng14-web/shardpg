@@ -273,17 +273,13 @@ shard_xid_state_ex(Oid shard, TransactionId sxid, TransactionId *native_xid,
 						int			rv = DtxRecentVerdict((int64) slot.global_xid, &rcts);
 
 						/*
-						 * ★ P7-N86：本机学到过这笔的判决（登记已按它注销），槽位却还是
-						 * PREPARED —— 直接按学到的判决补落，不走要扫整条流的就地闭合（N83）。
+						 * The slot may have changed after our first read.
+						 * The retained canonical outcome suffices for this
+						 * visibility check. Persistence belongs to delivery,
+						 * outside the caller's buffer content lock.
 						 */
 						if (rv == 1 || rv == 2)
 						{
-							ShardClogSetVerdict(shard, sxid, rv == 1, rv == 1 ? rcts : 0);
-							elog(LOG, "pg_partdist: 分片 %u xid %u（gxid %lld）登记已注销而槽位仍是 IN_PROGRESS 且有 2PC 记录，"
-								 "按本机学到的判决补落 %s（P7-N86）", shard, sxid,
-								 (long long) slot.global_xid, rv == 1 ? "COMMIT" : "ABORT");
-
-
 							if (cts_out)
 								*cts_out = (rv == 1) ? rcts : 0;
 							return (rv == 1) ? SXID_COMMITTED : SXID_ABORTED;

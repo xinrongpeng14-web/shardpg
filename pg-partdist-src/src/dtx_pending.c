@@ -1393,8 +1393,10 @@ DtxReaderResolve(int64 gxid, int64 *cts_out)
 	memo = reader_memo_get(gxid, true);
 	if (verdict == 1 || verdict == 2)
 	{
-		/* 学到即回写（幂等）；复制成功才注销，否则留给清扫；memo 使同快照后续元组零 RPC */
-		(void) dtx_pending_apply_verdict(&ent, verdict, cts);
+		/* Visibility executes with the caller's buffer content lock held.
+		 * Rolling back a delivery subtransaction can release that lock.
+		 * Memoize the canonical outcome for this read. The independent
+		 * delivery worker still owns terminal replication and journal close. */
 		memo->verdict = verdict;
 		memo->cts = (verdict == 1) ? cts : 0;
 		*cts_out = memo->cts;
