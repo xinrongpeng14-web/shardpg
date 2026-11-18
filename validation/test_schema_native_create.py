@@ -22,6 +22,7 @@ import psycopg2
 p = argparse.ArgumentParser()
 p.add_argument('--run', required=True)
 p.add_argument('--build', required=True)
+p.add_argument('--default-timeouts', action='store_true')
 a = p.parse_args()
 assert re.fullmatch(r'schema-native-r[0-9]+', a.run)
 assert re.fullmatch(r'driver-replay-r[0-9]+', a.build)
@@ -128,6 +129,9 @@ def start(n):
         '-c dynamic_library_path='+str(prefix/'lib/postgresql'),
         '-c unix_socket_directories='+str(root/'socket'), '-c logging_collector=off',
         '-c log_statement=all', '-c external_pid_file='+str(root/f'node{n}.pid')])
+    if a.default_timeouts:
+        options+=' -c pg_raft.election_timeout_ms=1500 -c pg_raft.heartbeat_ms=400'
+        options+=' -c shardpg.prepare_timeout_ms=30000 -c shardpg.coordinate_timeout_ms=180000'
     started.add(n)
     run([prefix/'bin/pg_ctl', '-D', data[n], '-l', log, '-o', options, '-w', '-t', '30', 'start'], f'start-{n}')
     connect(n)
@@ -139,6 +143,12 @@ def connect(n):
     c.autocommit = True; connections[n] = c
     assert query(n, 'SHOW data_directory') == [(str(data[n]),)]
     assert query(n, 'SHOW shardpg.first_shard_coordinator') == [('on',)]
+    if a.default_timeouts:
+        profile=query(n,"SELECT name,setting::integer,boot_val::integer FROM pg_settings WHERE name IN "
+            "('pg_raft.election_timeout_ms','pg_raft.heartbeat_ms','shardpg.prepare_timeout_ms',"
+            "'shardpg.coordinate_timeout_ms') ORDER BY name")
+        assert len(profile)==4 and all(value==boot for name,value,boot in profile),profile
+        result.setdefault('observed_default_timeouts',{})[n]=profile
     query(n, 'SET citus.override_table_visibility=off')
 
 

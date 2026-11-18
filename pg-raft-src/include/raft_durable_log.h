@@ -181,6 +181,15 @@ RaftDurableLog *rdl_open(const char *path, const RdlIdentity *identity,
 RaftDurableLog *rdl_open_status(const char *path, const RdlIdentity *identity,
                                uint64_t required_commit_floor, int *lock_busy);
 void rdl_close(RaftDurableLog *log);
+/* Optional process-local reuse of an already validated, synced view. Park
+ * releases the manifest lock. Reopen reacquires it and compares identity,
+ * named inodes, size and nanosecond change stamps; any change takes the full
+ * recovery/sync path above. Failed writes, truncation and snapshots cannot
+ * be parked. Neither API grants a physical ParWAL proof or an ACK. */
+RaftDurableLog *rdl_reuse_open(RaftDurableLog **parked, const char *path,
+                              const RdlIdentity *identity,
+                              uint64_t required_commit_floor, int *lock_busy);
+void rdl_reuse_park(RaftDurableLog **parked, RaftDurableLog *log);
 
 /* Zero means the event is durably synced. -1 means failure, with errno set;
  * an event write/fsync error makes the handle permanently unusable. The file may

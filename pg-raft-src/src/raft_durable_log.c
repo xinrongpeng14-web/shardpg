@@ -70,6 +70,9 @@ struct RaftDurableLog
     int lock_fd;
     int dir_fd;
     bool poisoned;
+    bool reuse_ready, reuse_invalidated;
+    pid_t reuse_pid;
+    struct stat reuse_data, reuse_manifest;
     char *dir_path;
     char *filename;
     char lock_name[64];
@@ -1297,6 +1300,109 @@ rdl_open_status(const char *path, const RdlIdentity *identity,
     return open_impl(path, identity, required_commit_floor, false, false, false, lock_busy);
 }
 
+static bool
+reuse_stat_equal(const struct stat *a, const struct stat *b)
+{
+    return a->st_dev == b->st_dev && a->st_ino == b->st_ino &&
+        a->st_mode == b->st_mode && a->st_nlink == b->st_nlink &&
+        a->st_size == b->st_size && a->st_mtim.tv_sec == b->st_mtim.tv_sec &&
+        a->st_mtim.tv_nsec == b->st_mtim.tv_nsec &&
+        a->st_ctim.tv_sec == b->st_ctim.tv_sec && a->st_ctim.tv_nsec == b->st_ctim.tv_nsec;
+}
+
+static bool
+reuse_identity_equal(const RdlIdentity *a, const RdlIdentity *b)
+{
+    return a->group == b->group && a->generation == b->generation &&
+        a->node_id == b->node_id && a->local_incarnation == b->local_incarnation &&
+        !memcmp(a->cluster_uuid, b->cluster_uuid, sizeof(a->cluster_uuid));
+}
+
+RaftDurableLog *
+rdl_reuse_open(RaftDurableLog **parked, const char *path,
+               const RdlIdentity *identity, uint64_t floor, int *lock_busy)
+{
+    RaftDurableLog *log = parked ? *parked : NULL;
+    struct stat data, manifest;
+    size_t dirlen = log ? strlen(log->dir_path) : 0;
+
+    if (lock_busy) *lock_busy = 0;
+    if (log && path && identity && log->reuse_ready && !log->poisoned &&
+        log->reuse_pid == getpid() && reuse_identity_equal(&log->identity, identity) &&
+        strlen(path) == dirlen + 1 + strlen(log->filename) &&
+        !strncmp(path, log->dir_path, dirlen) && path[dirlen] == '/' &&
+        !strcmp(path + dirlen + 1, log->filename))
+    {
+        /* Another backend may have changed, replaced, truncated, or failed
+         * while writing this journal. Never reuse based on shared counters
+         * or a SQL projection. The permanent OS lock excludes that writer
+         * while every named inode/change stamp is compared with this exact
+         * previously synchronized view. */
+        if (flock(log->lock_fd, LOCK_EX | LOCK_NB) < 0)
+        {
+            int saved = errno;
+            if (lock_busy && (errno == EAGAIN || errno == EWOULDBLOCK))
+                *lock_busy = 1;
+            if (saved != EAGAIN && saved != EWOULDBLOCK)
+            {
+                *parked = NULL;
+                rdl_close(log);
+            }
+            errno = saved;
+            return NULL;
+        }
+        if (flock(log->fd, LOCK_EX | LOCK_NB) < 0)
+        {
+            int saved = errno;
+            if (lock_busy && (saved == EAGAIN || saved == EWOULDBLOCK))
+                *lock_busy = 1;
+            (void)flock(log->lock_fd, LOCK_UN);
+            if (saved != EAGAIN && saved != EWOULDBLOCK)
+            {
+                *parked = NULL;
+                rdl_close(log);
+            }
+            errno = saved;
+            return NULL;
+        }
+        if (check_ownership(log) == 0 && fstat(log->fd, &data) == 0 &&
+            fstat(log->lock_fd, &manifest) == 0 &&
+            reuse_stat_equal(&data, &log->reuse_data) &&
+            reuse_stat_equal(&manifest, &log->reuse_manifest) && log->committed >= floor)
+        {
+            *parked = NULL;
+            log->reuse_ready = false;
+            return log;
+        }
+    }
+    if (parked) *parked = NULL;
+    rdl_close(log);
+    return rdl_open_status(path, identity, floor, lock_busy);
+}
+
+void
+rdl_reuse_park(RaftDurableLog **parked, RaftDurableLog *log)
+{
+    int saved = errno;
+
+    if (!parked || !log || log->poisoned || log->reuse_invalidated ||
+        log->offset > 1024 * 1024 || check_ownership(log) < 0 ||
+        fstat(log->fd, &log->reuse_data) < 0 ||
+        fstat(log->lock_fd, &log->reuse_manifest) < 0 ||
+        flock(log->fd, LOCK_UN) < 0 ||
+        flock(log->lock_fd, LOCK_UN) < 0)
+    {
+        rdl_close(log);
+        errno = saved;
+        return;
+    }
+    rdl_close(*parked);
+    log->reuse_pid = getpid();
+    log->reuse_ready = true;
+    *parked = log;
+    errno = saved;
+}
+
 /* Emit an event into a private replacement image without publishing any
  * state. The caller syncs the whole image once before an atomic rename. */
 static int
@@ -1857,6 +1963,7 @@ rdl_truncate(RaftDurableLog *log, uint64_t last_index)
     if (last_index < log->committed || last_index > log->last) { errno = EINVAL; return -1; }
     if (last_index == log->last) return 0;
     if (log->follower_conflict_count) { errno = EBUSY; return -1; }
+    log->reuse_invalidated = true;
     removed = log->last - last_index;
     if (write_event(log, RDL_TRUNCATE, last_index, 0, NULL, 0, 0) < 0) return -1;
     free_entries_after(log, last_index);
@@ -1876,6 +1983,7 @@ rdl_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
     uint64_t old_base, old_last;
 
     if (!log || log->poisoned) { errno = EIO; return -1; }
+    log->reuse_invalidated = true;
     if (check_ownership(log) < 0) return -1;
     if (log->ingress_count || log->follower_conflict_count) { errno = EBUSY; return -1; }
     if (!index || !term || index < log->base ||

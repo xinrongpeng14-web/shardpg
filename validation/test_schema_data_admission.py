@@ -28,6 +28,7 @@ p.add_argument('--followers', action='store_true')
 p.add_argument('--verify-mvcc-receipt', action='store_true')
 p.add_argument('--through-learner-storage', action='store_true')
 p.add_argument('--debug-stacks', action='store_true')
+p.add_argument('--default-timeouts', action='store_true')
 p.add_argument('--business', action='store_true')
 p.add_argument('--await-recovered-nodes', action='store_true')
 p.add_argument('--upgrade-driver-format', action='store_true')
@@ -44,6 +45,13 @@ p.add_argument('--management-timeout-ms',type=int,default=300000)
 p.add_argument('--startup-recovery-timeout',type=int,default=300)
 p.add_argument('--no-progress-timeout',type=int,default=300)
 a = p.parse_args()
+if a.default_timeouts:
+    assert all(v is None for v in [a.election_timeout_ms,a.heartbeat_ms,
+                                  a.prepare_timeout_ms,a.coordinate_timeout_ms])
+    # Verify these against each actual server's boot_val below. Never use a
+    # historical PGDATA override while calling the run a default-budget test.
+    a.election_timeout_ms=1500;a.heartbeat_ms=400
+    a.prepare_timeout_ms=30000;a.coordinate_timeout_ms=180000
 assert not a.through_learner_storage or (a.followers and not a.verify_mvcc_receipt)
 assert not a.business or (a.followers and not a.verify_mvcc_receipt and not a.through_learner_storage)
 assert not a.upgrade_driver_format or a.business
@@ -53,7 +61,7 @@ assert not a.continue_native_business_from or (a.business and not a.continue_bus
 assert not a.reconcile_prior_business_from or (a.business and not a.continue_business_from and not a.continue_native_business_from and
     re.fullmatch(r'schema-admit-r[0-9]+',a.reconcile_prior_business_from))
 assert not a.reuse_installed_sql_from or re.fullmatch(r'schema-admit-r[0-9]+',a.reuse_installed_sql_from)
-assert a.election_timeout_ms is None or 5000<=a.election_timeout_ms<=60000
+assert a.election_timeout_ms is None or 200<=a.election_timeout_ms<=60000
 assert a.heartbeat_ms is None or 50<=a.heartbeat_ms<=10000
 assert a.prepare_timeout_ms is None or 100<=a.prepare_timeout_ms<=600000
 assert a.coordinate_timeout_ms is None or 1000<=a.coordinate_timeout_ms<=3600000
@@ -89,6 +97,7 @@ passfile = base/'admission/pgpass'
 result = {'passed': False, 'scope': __doc__, 'fixture': a.fixture,
           'build': a.build, 'queries': [], 'commands': [], 'steps': []}
 result['full_business_acceptance'] = False
+result['compiled_default_timeouts_requested']=a.default_timeouts
 result['through_learner_storage_only'] = a.through_learner_storage
 result['debug_stack_permission_preload'] = a.debug_stacks
 result['election_timeout_override_ms']=a.election_timeout_ms
@@ -250,6 +259,12 @@ try:
             assert query(n,"SELECT setting::integer FROM pg_settings WHERE name='shardpg.prepare_timeout_ms'")==[(a.prepare_timeout_ms,)]
         if a.coordinate_timeout_ms is not None:
             assert query(n,"SELECT setting::integer FROM pg_settings WHERE name='shardpg.coordinate_timeout_ms'")==[(a.coordinate_timeout_ms,)]
+        observed=query(n,"SELECT name,setting::integer,boot_val::integer FROM pg_settings WHERE name IN "
+            "('pg_raft.election_timeout_ms','pg_raft.heartbeat_ms','shardpg.prepare_timeout_ms',"
+            "'shardpg.coordinate_timeout_ms') ORDER BY name")
+        assert len(observed)==4
+        result.setdefault('observed_timeout_profiles',{})[n]=observed;save()
+        if a.default_timeouts:assert all(value==boot for name,value,boot in observed),observed
         query(n, 'SET citus.override_table_visibility=off')
         rows = query(n, 'SELECT request::text,shard_id,relation_oid,relfilenumber,creation_xid::text,authorization_frame '
                         'FROM partdist.shardpg_schema_creation_receipt ORDER BY shard_id')
@@ -719,10 +734,13 @@ try:
         if not a.continue_native_business_from:
             if not a.continue_business_from:
                 assert query(1,'SELECT count(*) FROM customer')==[(0,)]
+                result['normal_path_timings_seconds']={'empty_distributed_read':result['queries'][-1]['seconds']};save()
                 query(1,'BEGIN')
                 query(1,"INSERT INTO customer(c_w_id,c_d_id,c_id,c_balance,c_data) "
                         "SELECT i,1,1,i::numeric,repeat('business-'||i::text,20) FROM generate_series(1,16) i")
+                result['normal_path_timings_seconds']['initial_insert_execution']=result['queries'][-1]['seconds'];save()
                 query(1,'COMMIT')
+                result['normal_path_timings_seconds']['initial_write_commit']=result['queries'][-1]['seconds'];save()
             assert query(1,'SELECT count(*),sum(c_balance) FROM customer')==[(16,136)]
             assert query(1,"SELECT c_w_id,c_d_id,c_id,c_balance,c_data FROM customer ORDER BY c_w_id")==[
                 (i,1,1,i,('business-'+str(i))*20) for i in range(1,17)]
@@ -742,6 +760,7 @@ try:
             result['mixed_native_driver_full_xid']=query(1,'SELECT pg_current_xact_id()::text')[0][0]
             save()
             query(1,'COMMIT')
+            result.setdefault('normal_path_timings_seconds',{})['mixed_native_commit']=result['queries'][-1]['seconds'];save()
             assert query(1,'SELECT count(*),sum(c_balance) FROM customer')==[(32,408)]
             assert query(1,'SELECT count(*) FROM public.schema_ddl_audit WHERE marker=999')==[(1,)]
             query(1,'BEGIN')

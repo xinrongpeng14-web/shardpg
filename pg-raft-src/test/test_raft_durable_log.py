@@ -15,6 +15,90 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DurableLogTest(unittest.TestCase):
+    def test_reuse_preserves_full_recovery_boundaries(self):
+        cc = shutil.which(os.environ.get("CC", "cc"))
+        if cc is None:
+            self.skipTest("C compiler unavailable")
+        program = r"""
+#define _GNU_SOURCE
+#include "raft_durable_log.h"
+#include <assert.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+static int syncs, fail_sync;
+int __real_fdatasync(int);
+int __wrap_fdatasync(int fd) {
+    syncs++;
+    if (fail_sync) { errno=EIO; return -1; }
+    return __real_fdatasync(fd);
+}
+int main(int argc,char **argv) {
+    char path[1024],c; int busy,n,fd,status; uint64_t value;
+    RdlIdentity id={.group=5,.generation=6,.node_id=7,.local_incarnation=1};
+    RaftDurableLog *parked=NULL,*l,*other;
+    assert(argc==2);id.cluster_uuid[0]=1;
+    snprintf(path,sizeof(path),"%s/log",argv[1]);
+    l=rdl_create(path,&id);assert(l);
+    assert(!rdl_append(l,1,1,"one",3) && !rdl_commit(l,1));
+    rdl_reuse_park(&parked,l);assert(parked); n=syncs;
+    for(int i=0;i<20;i++) {
+        l=rdl_reuse_open(&parked,path,&id,1,&busy);assert(l && !busy && !parked);
+        assert(!rdl_commit_index(l,&value) && value==1);
+        rdl_reuse_park(&parked,l);assert(parked);
+    }
+    assert(syncs==n); /* Re-reading unchanged durable bytes does not fsync. */
+    other=rdl_open(path,&id,1);assert(other); /* Park must release flock. */
+    l=rdl_reuse_open(&parked,path,&id,1,&busy);assert(!l && busy && parked);
+    assert(!rdl_append(other,2,1,"two",3));rdl_close(other);n=syncs;
+    l=rdl_reuse_open(&parked,path,&id,1,&busy);assert(l && syncs>n);
+    assert(!rdl_last_index(l,&value) && value==2);
+    assert(!rdl_truncate(l,1));rdl_reuse_park(&parked,l);assert(!parked);
+    n=syncs;l=rdl_reuse_open(&parked,path,&id,1,&busy);assert(l && syncs>n);
+    assert(!rdl_snapshot(l,1,1,"state",5,1));
+    rdl_reuse_park(&parked,l);assert(!parked);
+    l=rdl_reuse_open(&parked,path,&id,1,&busy);assert(l);
+    rdl_reuse_park(&parked,l);assert(parked);
+    /* A different identity cannot inherit an old validated view. */
+    id.local_incarnation=2;errno=0;
+    l=rdl_reuse_open(&parked,path,&id,1,&busy);assert(!l && !busy && !parked);
+    id.local_incarnation=1;l=rdl_reuse_open(&parked,path,&id,1,&busy);assert(l);
+    fail_sync=1;assert(rdl_append(l,2,2,"unknown",7)<0);
+    rdl_reuse_park(&parked,l);assert(!parked);
+    l=rdl_reuse_open(&parked,path,&id,1,&busy);assert(!l && !busy);
+    fail_sync=0;l=rdl_reuse_open(&parked,path,&id,1,&busy);assert(l);
+    assert(!rdl_last_index(l,&value) && value==2);
+    rdl_reuse_park(&parked,l);assert(parked);
+    /* A fork cannot reuse its parent's recovered/synchronized state. */
+    assert((fd=fork())>=0);
+    if(fd==0) { n=syncs;l=rdl_reuse_open(&parked,path,&id,1,&busy);
+        assert(l && syncs>n);rdl_close(l);_exit(0); }
+    assert(waitpid(fd,&status,0)==fd && WIFEXITED(status) && !WEXITSTATUS(status));
+    fd=open(path,O_RDWR);assert(fd>=0 && pread(fd,&c,1,0)==1);
+    c^=1;assert(pwrite(fd,&c,1,0)==1);assert(!fsync(fd));close(fd);
+    errno=0;l=rdl_reuse_open(&parked,path,&id,1,&busy);
+    assert(!l && !busy && !parked && errno==EILSEQ);
+    puts("PASS synced view reuse and mandatory recovery after change/error/truncate/snapshot/fork");
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory(prefix="raft-rdl-reuse-", dir=os.environ.get("TEST_TMPDIR")) as td:
+            tmp = Path(td)
+            cfile, binary = tmp / "reuse.c", tmp / "reuse"
+            cfile.write_text(program)
+            built = subprocess.run([cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+                "-I", str(ROOT / "include"), str(cfile), str(ROOT / "src/raft_durable_log.c"),
+                "-Wl,--wrap=fdatasync", "-o", str(binary)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(built.returncode, 0, built.stdout+built.stderr)
+            ran = subprocess.run([str(binary), str(tmp)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(ran.returncode, 0, ran.stdout+ran.stderr)
+            self.assertIn("PASS synced view", ran.stdout)
+            print(ran.stdout, end="")
+
     def test_recovery_and_fault_boundaries(self):
         cc = shutil.which(os.environ.get("CC", "cc"))
         if cc is None:

@@ -5230,7 +5230,64 @@ typedef struct RaftJournalGuard
 {
     LWLock *lock;
     RaftDurableLog *journal;
+    int cache_slot;
+    uint64 cache_serial;
+    bool cached;
 } RaftJournalGuard;
+
+/* Only parsed, already synchronized RDL views are reused. Each checkout
+ * still validates the independent group identity and takes both the ordinary
+ * journal LWLock and permanent OS manifest lock. No shared log position,
+ * physical certificate, SQL row, vote or ACK is manufactured by this cache. */
+#define RAFT_JOURNAL_VIEWS 8
+static struct
+{
+    int64 gid;
+    uint64 generation, serial;
+    bool busy;
+    RaftDurableLog *parked;
+} raft_journal_views[RAFT_JOURNAL_VIEWS];
+static unsigned raft_journal_view_next;
+
+static void
+raft_journal_views_forget(RaftGroupCtx *ctx)
+{
+    int i;
+    for (i = 0; i < RAFT_JOURNAL_VIEWS; i++)
+        if (!ctx || raft_journal_views[i].gid == ctx->group_id)
+        {
+            rdl_close(raft_journal_views[i].parked);
+            raft_journal_views[i].parked = NULL;
+            raft_journal_views[i].serial++;
+        }
+}
+
+static int
+raft_journal_view_reserve(RaftGroupCtx *ctx)
+{
+    int i;
+    for (i = 0; i < RAFT_JOURNAL_VIEWS; i++)
+        if (!raft_journal_views[i].busy && raft_journal_views[i].gid == ctx->group_id &&
+            raft_journal_views[i].generation == ctx->slot_generation)
+        {
+            raft_journal_views[i].busy = true;
+            return i;
+        }
+    for (i = 0; i < RAFT_JOURNAL_VIEWS; i++)
+    {
+        unsigned at = (raft_journal_view_next + i) % RAFT_JOURNAL_VIEWS;
+        if (raft_journal_views[at].busy) continue;
+        rdl_close(raft_journal_views[at].parked);
+        raft_journal_views[at].parked = NULL;
+        raft_journal_views[at].gid = ctx->group_id;
+        raft_journal_views[at].generation = ctx->slot_generation;
+        raft_journal_views[at].serial++;
+        raft_journal_views[at].busy = true;
+        raft_journal_view_next = (at + 1) % RAFT_JOURNAL_VIEWS;
+        return (int)at;
+    }
+    return -1;
+}
 
 /* On any identity, integrity, or I/O failure, fence the group. The errno
  * may describe a partial write with unknown outcome; never reuse an index
@@ -5244,6 +5301,7 @@ raft_journal_open(RaftGroupCtx *ctx, RaftJournalGuard *guard)
     bool waited = false;
 
     memset(guard, 0, sizeof(*guard));
+    guard->cache_slot = -1;
 retry:
     if (!raft_journal_identity(ctx, &identity))
     {
@@ -5264,7 +5322,22 @@ retry:
     {
         int lock_busy = 0;
 
-        guard->journal = rdl_open_status(path, &identity, (uint64) floor, &lock_busy);
+        guard->cache_slot = raft_journal_view_reserve(ctx);
+        if (guard->cache_slot >= 0)
+        {
+            guard->cached = true;
+            guard->cache_serial = raft_journal_views[guard->cache_slot].serial;
+            guard->journal = rdl_reuse_open(&raft_journal_views[guard->cache_slot].parked,
+                                            path, &identity, (uint64)floor, &lock_busy);
+            if (!guard->journal)
+            {
+                raft_journal_views[guard->cache_slot].busy = false;
+                guard->cache_slot = -1;
+                guard->cached = false;
+            }
+        }
+        else
+            guard->journal = rdl_open_status(path, &identity, (uint64)floor, &lock_busy);
         if (guard->journal == NULL && lock_busy)
         {
             /* No journal bytes have been recovered or changed by this open.
@@ -5307,11 +5380,20 @@ static void
 raft_journal_close(RaftJournalGuard *guard)
 {
     if (guard->journal != NULL)
-        rdl_close(guard->journal);
+    {
+        int at = guard->cached ? guard->cache_slot : -1;
+        if (at >= 0 && raft_journal_views[at].serial == guard->cache_serial)
+            rdl_reuse_park(&raft_journal_views[at].parked, guard->journal);
+        else
+            rdl_close(guard->journal);
+        if (at >= 0) raft_journal_views[at].busy = false;
+    }
     if (guard->lock != NULL)
         LWLockRelease(guard->lock);
     guard->journal = NULL;
     guard->lock = NULL;
+    guard->cache_slot = -1;
+    guard->cached = false;
 }
 
 static bool
@@ -10627,6 +10709,7 @@ restore_persistent_log_under_lock(RaftGroupCtx *ctx)
     SpinLockRelease(&ctx->log->mutex);
 
     /* A caller's uncommitted SQL rows cannot establish voter history. */
+    raft_journal_views_forget(ctx);
     if (TransactionIdIsValid(GetTopTransactionIdIfAny()))
         return false;
     if (replay_data)
@@ -36704,6 +36787,14 @@ native_fileset_begin(const ShardFileSet *fs)
             if (native_fileset.fd < 0 || fstat(native_fileset.fd, &native_fileset.inode) ||
                 !S_ISREG(native_fileset.inode.st_mode) || fcntl(native_fileset.fd, F_OFD_SETLK, &lock))
                 elog(ERROR, "pg_raft: cannot pin native fileset identity: %m");
+            {
+                ShardNativeStorageOriginV1 current;
+                RaftGroupCtx current_ctx;
+                if (!native_storage_origin(fs->shard_oid, &current, &current_ctx) ||
+                    memcmp(&current, &native_fileset.origin, sizeof(current)))
+                    ereport(ERROR, (errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
+                        errmsg("pg_raft: native fileset identity changed while waiting for its transition")));
+            }
             if (native_fileset.transition_held)
             {
                 native_fileset.fileset = *fs;
@@ -37084,6 +37175,9 @@ static void
 native_writer_xact(XactEvent event, void *arg)
 {
     NativeWriterProof *p;
+    if (event == XACT_EVENT_ABORT || event == XACT_EVENT_PARALLEL_ABORT ||
+        event == XACT_EVENT_PREPARE)
+        raft_journal_views_forget(NULL);
     if (event == XACT_EVENT_ABORT || event == XACT_EVENT_PARALLEL_ABORT ||
         event == XACT_EVENT_COMMIT || event == XACT_EVENT_PARALLEL_COMMIT || event == XACT_EVENT_PREPARE)
         for (p = native_writers; p; p = p->next) native_writer_close(p);
