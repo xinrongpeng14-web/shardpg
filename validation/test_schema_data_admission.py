@@ -526,12 +526,39 @@ try:
             assert len(writes)==1
             i=writes[0];write=old_queries[i];commit=old_queries[i+1]
             assert "SELECT i,1,1,i::numeric" in write['sql'] and 'error' not in write and 'rows' in write
-            assert commit['node']==1 and commit['sql']=='COMMIT' and 'error' not in commit and 'rows' in commit
+            assert commit['node']==1 and commit['sql']=='COMMIT'
             assert not any(q['node']==1 and q['sql'].startswith(
                 ('INSERT INTO customer','UPDATE customer','INSERT INTO public.schema_ddl_audit'))
                 for q in old_queries[i+2:])
-            result['continuing_original_successful_write_commit']={'run':continued,'commit':commit}
             result['normal_path_timings_seconds']=preceding['normal_path_timings_seconds']
+            if 'error' not in commit:
+                assert 'rows' in commit
+                result['continuing_original_successful_write_commit']={'run':continued,'commit':commit}
+            else:
+                # A failed reply can be resumed only with a positive terminal
+                # result from the original coordinator's durable replicas.
+                # A chosen COMMIT without a timestamp still stops this test.
+                identities=set(re.findall(r'VACU transaction ([0-9]+), coordinator shard ([0-9]+)',
+                                          preceding['error']))
+                assert len(identities)==1, identities
+                gxid,coord=map(int,identities.pop())
+                voters=None
+                outcomes={}
+                for n in ports:
+                    members=query(n,'SELECT partdist.pg_raft_membership_status(%s)',(coord,))[0][0]
+                    if not members or not members['local_voter']:continue
+                    assert members['phase']=='stable' and n in members['committed_voters'],members
+                    if voters is None:voters=members['committed_voters']
+                    assert voters==members['committed_voters'],members
+                    outcomes[n]=query(n,'SELECT * FROM partdist.dtx_peek(%s,%s)',(coord,gxid))
+                assert voters and set(outcomes)==set(voters),outcomes
+                assert all(len(rows)==1 and rows[0][0]==1 and rows[0][1]>0
+                           for rows in outcomes.values()),outcomes
+                assert len({rows[0][1] for rows in outcomes.values()})==1,outcomes
+                result['continuing_original_recovered_write_commit']={
+                    'run':continued,'client_commit':commit,'gxid':gxid,
+                    'coordinator':coord,'voter_outcomes':outcomes}
+                save()
         else:
             assert preceding.get('business_commit_and_rollback')
         assert preceding['onboarding']['state']=='active'
