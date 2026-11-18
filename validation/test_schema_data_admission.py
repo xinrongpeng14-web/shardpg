@@ -210,6 +210,28 @@ try:
         if len(leaders) == 1 and all(s and s['phase'] == 'stable' and s['committed_voters'] == list(ports) for s in status.values()): break
         assert time.monotonic() < deadline, status
         time.sleep(a.poll_seconds)
+    # Matching C libraries do not register new SQL entry points in an old
+    # database. Install the actual native first-shard interface module before
+    # either recovery or the current coordinator SQL can call those symbols.
+    raft_driver_sql=Path('/source/pg-raft-src/sql/dtx_driver_seal.sql').read_text()
+    driver_interfaces=[
+        'partdist.pg_raft_dtx_driver_seal(bigint,bigint,integer,text,bigint[],boolean,jsonb,uuid)',
+        'partdist.pg_raft_group_driver_format(bigint,bigint,bigint,bigint,integer,text,uuid,uuid,uuid,oid)',
+        'partdist.pg_raft_dtx_driver_is_sealed(bigint,bigint)',
+        'partdist.pg_raft_dtx_driver_vote(bigint,bigint,uuid)',
+        'partdist.pg_raft_dtx_branch_vote(bigint,bigint,text,uuid)',
+        'partdist.pg_raft_dtx_driver_choose_commit(bigint,bigint,uuid)',
+        'partdist.pg_raft_dtx_driver_final(bigint,bigint,integer,uuid)',
+        'partdist.pg_raft_dtx_branch_command(bigint,text)',
+        'partdist.pg_raft_dtx_driver_history(bigint,bigint)']
+    result['raft_driver_sql_installation']={'source_sha256':hashlib.sha256(raft_driver_sql.encode()).hexdigest(),
+                                          'interfaces':driver_interfaces,'committed_nodes':[]}
+    for n in ports:
+        query(n,'BEGIN');query(n,'SET LOCAL citus.enable_ddl_propagation=off')
+        query(n,raft_driver_sql);query(n,'COMMIT')
+        assert query(n,'SELECT bool_and(to_regprocedure(s) IS NOT NULL) FROM unnest(%s::text[]) s',
+                     (driver_interfaces,))==[(True,)]
+        result['raft_driver_sql_installation']['committed_nodes'].append(n);save()
     upgrade_modules=['replica_schema.sql','onboarding_prepare.sql','replica_route.sql','table_activation.sql',
                      'dtx_driver_wire.sql','dtx_driver_replay.sql','dtx_driver_vote.sql',
                      'native_prepared_verdict.sql','dtx_driver_delivery.sql','dtx_scoped_poll.sql']
