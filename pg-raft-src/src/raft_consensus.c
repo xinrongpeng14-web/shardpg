@@ -19898,6 +19898,45 @@ raft_local_incarnation_publish(const RliIdentity *identity, uint64 gid,
     }
 }
 
+/* Publication may have synchronized the original STAGING/ACTIVE RLI before
+ * its independent control-anchor RPC lost its reply or found a busy prefix.
+ * Only resume that exact committed allocation. The existing anchor endpoint
+ * independently proves the complete successor chain and original node/DB;
+ * this neither initializes missing history nor grants physical admission. */
+static bool
+data_bootstrap_resume_history(int64 gid, uint64 generation, const unsigned char cluster[16])
+{
+    RaftGroupCtx pending = {.group_id = gid};
+    LOCKTAG transition = raft_transition_lock(&pending);
+    RliIdentity identity = {0};
+    RliRecord record;
+    int64 index = 0, term = 0;
+    unsigned char request[16];
+    Oid file;
+    volatile bool valid = false;
+
+    identity.system_identifier = GetSystemIdentifier();
+    identity.node_id = pg_raft_node_id;
+    memcpy(identity.cluster_uuid, cluster, sizeof(identity.cluster_uuid));
+    raft_transition_acquire(&transition);
+    PG_TRY();
+    {
+        if (rli_try_get(DataDir, &identity, gid, &record) == 1 &&
+            record.group_generation == generation && record.local_incarnation == 1 &&
+            record.authorization_group_id == 0 &&
+            (record.state == RLI_STATE_STAGING || record.state == RLI_STATE_ACTIVE))
+        {
+            (void)data_bootstrap_preflight(gid, generation, false, &index, &term,
+                                           request, &file, InvalidOid);
+            if (record.authorization_index == (uint64)index && record.authorization_term == (uint64)term &&
+                !memcmp(record.request_id, request, sizeof(request)))
+                valid = local_history_ensure(&record);
+        }
+    }
+    PG_FINALLY(); { raft_transition_release(&transition); } PG_END_TRY();
+    return valid;
+}
+
 Datum
 pg_raft_group_bootstrap_allocated(PG_FUNCTION_ARGS)
 {
@@ -19923,6 +19962,7 @@ pg_raft_group_bootstrap_allocated(PG_FUNCTION_ARGS)
     char path_baseline[MAXPGPATH];
     bool seen, rdl, hs, proof, was_present;
     int found;
+    int binding_state;
     char *status;
 
     if (!superuser())
@@ -19943,8 +19983,15 @@ pg_raft_group_bootstrap_allocated(PG_FUNCTION_ARGS)
         ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                         errmsg("pg_raft: local durable cluster identity is unavailable")));
 
-    if (initial_schema_storage_authority.version ||
-        managed_database_proof(&initial_database, NULL, initial_database_name) != 1 ||
+    if (initial_schema_storage_authority.version)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: bootstrap cannot reuse an active schema storage grant")));
+    errno = 0;
+    binding_state = managed_database_proof(&initial_database, NULL, initial_database_name);
+    if (binding_state != 1 && errno == EAGAIN &&
+        data_bootstrap_resume_history(gid, generation, cluster_uuid))
+        binding_state = managed_database_proof(&initial_database, NULL, initial_database_name);
+    if (binding_state != 1 ||
         initial_database.database_oid != MyDatabaseId)
         ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                         errmsg("pg_raft: bootstrap requires the native managed database binding")));
