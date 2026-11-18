@@ -313,6 +313,10 @@ try:
         assert len(observed)==4
         result.setdefault('observed_timeout_profiles',{})[n]=observed;save()
         if a.default_timeouts:assert all(value==boot for name,value,boot in observed),observed
+        # The short connection probe is not the management-phase budget.
+        # Apply the declared management limit before startup baseline recovery
+        # too; protocol PREPARE/coordinate/election defaults stay unchanged.
+        query(n,'SET statement_timeout=%s',(a.management_timeout_ms,))
         query(n, 'SET citus.override_table_visibility=off')
         rows = query(n, 'SELECT request::text,shard_id,relation_oid,relfilenumber,creation_xid::text,authorization_frame '
                         'FROM partdist.shardpg_schema_creation_receipt ORDER BY shard_id')
