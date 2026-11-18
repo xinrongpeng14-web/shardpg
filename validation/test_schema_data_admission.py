@@ -545,9 +545,19 @@ try:
             i=writes[0];write=old_queries[i];commit=old_queries[i+1]
             assert "SELECT i,1,1,i::numeric" in write['sql'] and 'error' not in write and 'rows' in write
             assert commit['node']==1 and commit['sql']=='COMMIT'
-            assert not any(q['node']==1 and q['sql'].startswith(
-                ('INSERT INTO customer','UPDATE customer','INSERT INTO public.schema_ddl_audit'))
-                for q in old_queries[i+2:])
+            later_writes=[]
+            for j,q in enumerate(old_queries[i+2:],i+2):
+                if q['node']==1 and q['sql'].startswith(
+                    ('INSERT INTO customer','UPDATE customer','INSERT INTO public.schema_ddl_audit')):
+                    later_writes.append(j)
+            if later_writes:
+                assert 'error' not in commit and len(later_writes)==1
+                j=later_writes[0]
+                transaction=old_queries[j-1:j+2]
+                assert [q['sql'] for q in transaction]==[
+                    'BEGIN','UPDATE customer SET c_balance=c_balance+1000','ROLLBACK']
+                assert all(q['node']==1 and 'error' not in q and 'rows' in q for q in transaction)
+                result['continuing_original_successful_rollback']={'run':continued,'rollback':transaction[-1]}
             result['normal_path_timings_seconds']=preceding['normal_path_timings_seconds']
             if 'error' not in commit:
                 assert 'rows' in commit
@@ -970,10 +980,11 @@ try:
             assert business_read('SELECT count(*),sum(c_balance) FROM customer')==[(16,136)]
             assert business_read("SELECT c_w_id,c_d_id,c_id,c_balance,c_data FROM customer ORDER BY c_w_id")==[
                 (i,1,1,i,('business-'+str(i))*20) for i in range(1,17)]
-            query(1,'BEGIN')
-            query(1,'UPDATE customer SET c_balance=c_balance+1000')
-            query(1,'ROLLBACK')
-            assert business_read('SELECT count(*),sum(c_balance) FROM customer')==[(16,136)]
+            if 'continuing_original_successful_rollback' not in result:
+                query(1,'BEGIN')
+                query(1,'UPDATE customer SET c_balance=c_balance+1000')
+                query(1,'ROLLBACK')
+                assert business_read('SELECT count(*),sum(c_balance) FROM customer')==[(16,136)]
             result['business_commit_and_rollback']=True
             await_prepared_delivery('business_commit_and_rollback')
             # Force a native PG driver with real local state and remote shard

@@ -807,26 +807,25 @@ ShardLeaderGate(Oid relid, const char *what, bool replica_shell)
         return;
     if (!role_fn(gid, &is_leader, &term, NULL))
     {
-        if (replica_shell)
-            return;             /* Keep the shell's unconditional refusal. */
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
             errmsg("managed shard %lld has no active recovered local Raft role",(long long)gid),
             errhint("Use the current primary route. A removed, retired or unrecovered local copy cannot serve business access.")));
     }
     if (is_leader)
     {
-        /* The shell gate still requires physical promotion. Here we only
-         * classify a known nonleader as a retryable stale route. */
-        if (replica_shell)
-            return;
-        if (service_fn == NULL)
+        /* A route may arrive before local physical promotion has completed.
+         * The current term's service certificate is usable after promotion. */
+        if (!replica_shell)
         {
-            void **rv = find_rendezvous_variable("pg_raft_data_group_service_ready_fn");
+            if (service_fn == NULL)
+            {
+                void **rv = find_rendezvous_variable("pg_raft_data_group_service_ready_fn");
 
-            service_fn = (RaftGroupServiceFn) *rv;
+                service_fn = (RaftGroupServiceFn) *rv;
+            }
+            if (service_fn != NULL && service_fn(gid, &service_term) && service_term == term)
+                return;
         }
-        if (service_fn != NULL && service_fn(gid, &service_term) && service_term == term)
-            return;
         ereport(ERROR,
                 (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                  errmsg("shard %lld leader term %lld has not completed current-term physical recovery",
@@ -951,8 +950,8 @@ ShardReplicaAccessGate(Oid relid, const char *what)
     /* A demoted copy has no read lease. A time grace period cannot prove
      * freshness after another member starts accepting transactions. During
      * handover a task planned on the old route can arrive after demotion.
-     * Give it the same retryable rejection as before the shell flag changed.
-     * A shell with any other role retains the error below. */
+     * Classify the managed shard's rejection by its current Raft role.
+     * The generic shell refusal covers copies without a recognized group. */
     ShardLeaderGate(relid, what, true);
 
     ereport(ERROR,
