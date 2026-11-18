@@ -6,6 +6,7 @@ manufactured. All admission effects must come from production commands.
 import argparse
 import ctypes
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -32,13 +33,16 @@ p.add_argument('--default-timeouts', action='store_true')
 p.add_argument('--business', action='store_true')
 p.add_argument('--await-recovered-nodes', action='store_true')
 p.add_argument('--recover-original-shard',type=int,action='append',default=[])
+p.add_argument('--recover-originals-on-demand',action='store_true')
 p.add_argument('--upgrade-driver-format', action='store_true')
 p.add_argument('--reuse-installed-sql-from')
 p.add_argument('--continue-business-from')
 p.add_argument('--continue-committed-business-from')
 p.add_argument('--continue-native-business-from')
 p.add_argument('--reconcile-prior-business-from')
+p.add_argument('--reconcile-prior-branch-gid')
 p.add_argument('--inspect-native-request-from')
+p.add_argument('--normal-scale-cycle',action='store_true')
 p.add_argument('--election-timeout-ms',type=int)
 p.add_argument('--heartbeat-ms',type=int)
 p.add_argument('--prepare-timeout-ms',type=int)
@@ -50,6 +54,10 @@ p.add_argument('--no-progress-timeout',type=int,default=300)
 a = p.parse_args()
 assert not a.inspect_native_request_from or (not a.business and
     re.fullmatch(r'schema-admit-r[0-9]+',a.inspect_native_request_from))
+assert not a.normal_scale_cycle or (a.business and a.continue_native_business_from)
+assert not a.recover_originals_on_demand or (a.business and a.await_recovered_nodes)
+assert not a.reconcile_prior_branch_gid or (a.reconcile_prior_business_from and
+    re.fullmatch(r'shardpg_fc_[1-9][0-9]*_[1-9][0-9]*_[1-9][0-9]*',a.reconcile_prior_branch_gid))
 if a.default_timeouts:
     assert all(v is None for v in [a.election_timeout_ms,a.heartbeat_ms,
                                   a.prepare_timeout_ms,a.coordinate_timeout_ms])
@@ -126,6 +134,9 @@ connections = {}
 business_observers = []
 business_observers_stop = threading.Event()
 (root/'test-script.py').write_bytes(Path(__file__).read_bytes())
+if a.normal_scale_cycle:
+    (root/'native_business_scale_cycle.py').write_bytes(
+        Path('/source/validation/native_business_scale_cycle.py').read_bytes())
 
 
 class NativeInspectionComplete(Exception):
@@ -466,6 +477,22 @@ try:
                       for n in ports}
             result.setdefault('startup_recovery_observations',[]).append(recovery);save()
             if all(value==[(True,True)] for value in recovery.values()):break
+            if a.recover_originals_on_demand:
+                originals=query(1,'SELECT shard_id,placement_node FROM partdist.shardpg_onboarding_shard WHERE operation_id=%s ORDER BY shard_id',(operation,))
+                for shard,node in originals:
+                    if recovery[node]==[(True,True)]:continue
+                    requested=[x for x in result.get('on_demand_original_recovery',[]) if x['group']==shard]
+                    pending=requested and requested[-1]['receipt'].get('state')!='original_replica_baseline_restored'
+                    if not pending:
+                        try:
+                            query(node,'SELECT partdist.pg_raft_group_local_recovery_status(%s)',(shard,))
+                            continue
+                        except psycopg2.Error as error:
+                            if error.pgcode!='55000' or 'original replica requires a verified replay baseline after demotion' not in (error.diag.message_primary or ''):
+                                continue
+                    if pending or not requested:
+                        receipt=query(1,'SELECT partdist.shardpg_onboarding_recover_original(%s::uuid,%s)',(operation,shard))[0][0]
+                        result.setdefault('on_demand_original_recovery',[]).append({'node':node,'group':shard,'receipt':receipt});save()
             assert time.monotonic()<deadline,('Native startup recovery did not finish',recovery)
             time.sleep(2)
     continued=a.continue_native_business_from or a.continue_business_from or a.continue_committed_business_from
@@ -835,8 +862,20 @@ try:
         if a.reconcile_prior_business_from:
             previous=json.loads((base/a.reconcile_prior_business_from/'result.json').read_text())
             assert previous['fixture']==a.fixture and not any(previous['cleanup'].values())
-            failed=[q for q in previous['queries'] if q['node']==1 and q['sql']=='COMMIT' and 'error' in q]
+            failed=[q for q in previous['queries'] if q['node']==1 and
+                    (q['sql']=='COMMIT' or q['sql'].startswith('INSERT INTO customer')) and 'error' in q]
             identities=re.findall(r'VACU transaction ([0-9]+), coordinator shard ([0-9]+)',previous['error'])
+            if a.reconcile_prior_branch_gid:
+                # Accept a locator only if the ORIGINAL failed runtime logged
+                # that exact GID in a production enlistment request. This does
+                # not infer an outcome; native committed ABORT is still
+                # independently required below before ANY replacement DML.
+                matches=re.fullmatch(r'shardpg_fc_([0-9]+)_([0-9]+)_([0-9]+)',a.reconcile_prior_branch_gid)
+                gxid,coord,connection=matches.groups()
+                needle=f"partdist.dtx_enlist({gxid},{coord},'{a.reconcile_prior_branch_gid}'"
+                assert any(needle in log.read_text() for log in (base/a.reconcile_prior_business_from).glob('node*.log'))
+                assert not identities or set(identities)=={(gxid,coord)}
+                identities=[(gxid,coord)]
             assert len(failed)==1 and len(set(identities))==1
             gxid,coord=map(int,identities[0])
             recovered={'prior_run':a.reconcile_prior_business_from,'gxid':gxid,
@@ -945,6 +984,13 @@ try:
         result['native_driver_original_prepare_choice_and_final_verified']=True
         result['native_driver_restart_recovery_verified']=bool(a.continue_native_business_from)
         result['business_native_driver_and_migration_accepted']=False
+        if a.normal_scale_cycle:
+            spec=importlib.util.spec_from_file_location('native_business_scale_cycle',
+                root/'native_business_scale_cycle.py')
+            module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+            module.run_cycle(query=query,business_read=business_read,run=run,save=save,
+                result=result,ports=ports,data=data,connections=connections,started=started,
+                prefix=prefix,fixture=fixture,root=root,passfile=passfile)
     result['passed'] = True
 except NativeInspectionComplete:
     result['passed']=True
