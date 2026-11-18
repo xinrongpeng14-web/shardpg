@@ -2348,7 +2348,9 @@ typedef struct NativePhysicalRead
     struct stat inode;
     ShardNativeStorageOriginV1 origin;
 } NativePhysicalRead;
+static const NativePhysicalRead *native_physical_inventory_identity;
 static bool native_physical_read_begin(RaftGroupCtx *, Oid, NativePhysicalRead *);
+static bool native_physical_read_pin_held(const NativePhysicalRead *);
 static bool native_physical_read_check(const NativePhysicalRead *);
 static VerifiedForeignRecord verified_local_batch[32];
 static int verified_local_batch_count;
@@ -2421,6 +2423,7 @@ data_entry_verify_and_sync_origin(RaftGroupCtx *ctx, const char *payload,
     int rmid, info, flags;
     void **permit = NULL, **record_permit = NULL;
     NativePhysicalRead identity = {.fd = -1};
+    const NativePhysicalRead *physical_identity = &identity;
 
     if (local_oid <= 0 || !data_descriptor_parse(payload, &d) ||
         !data_entry_size_matches_hex(payload, rdl_hex) || d.nbytes != strlen(rdl_hex) / 2)
@@ -2475,7 +2478,23 @@ data_entry_verify_and_sync_origin(RaftGroupCtx *ctx, const char *payload,
              * Pin the exact native RLI and immutable layout independently
              * of a writer token; a node-wide recovery writer need not evict
              * consensus leadership just because these bytes are inspected. */
-            (void)native_physical_read_begin(ctx, (Oid)local_oid, &identity);
+            if (native_physical_inventory_ctx == ctx && native_physical_inventory_identity &&
+                native_physical_inventory_identity->origin.group == (uint64)ctx->group_id &&
+                native_physical_inventory_identity->origin.relation == (Oid)local_oid)
+            {
+                /* The enclosing complete-prefix inventory already pins and
+                 * verifies this exact identity, and revalidates it before
+                 * returning any positive result. Borrow that same pin like
+                 * the exact-byte batch path; reopening/syncing the complete
+                 * control journal for each foreign DATA record held normal
+                 * PREPARE/recovery transitions for minutes. Per-record byte
+                 * and foreign-origin permits remain mandatory below. */
+                physical_identity = native_physical_inventory_identity;
+                if (!native_physical_read_pin_held(physical_identity))
+                    elog(ERROR, "pg_raft: enclosing physical inventory lost its identity pin");
+            }
+            else
+                (void)native_physical_read_begin(ctx, (Oid)local_oid, &identity);
         }
         if (SPI_execute(sql.data, false, 1) == SPI_OK_SELECT && SPI_processed == 1)
         {
@@ -2483,7 +2502,9 @@ data_entry_verify_and_sync_origin(RaftGroupCtx *ctx, const char *payload,
             Datum got = SPI_getbinval(SPI_tuptable->vals[0],
                                      SPI_tuptable->tupdesc, 1, &isnull);
             ok = !isnull && DatumGetInt64(got) == plsn &&
-                 (!record_permit || native_physical_read_check(&identity));
+                 (!record_permit || (physical_identity == &identity ?
+                    native_physical_read_check(physical_identity) :
+                    native_physical_read_pin_held(physical_identity)));
         }
     }
     PG_FINALLY();
@@ -7725,6 +7746,7 @@ data_group_verify_rdl_physical(RaftGroupCtx *ctx, int64 last_index,
     RaftMembershipConfig genesis={0};
     RaftMembershipMachine recovered;
     RaftGroupCtx *previous_inventory=native_physical_inventory_ctx;
+    const NativePhysicalRead *previous_identity=native_physical_inventory_identity;
     NativePhysicalRead identity={.fd=-1};
     int64 base;
     int64 local_oid;
@@ -7782,6 +7804,7 @@ data_group_verify_rdl_physical(RaftGroupCtx *ctx, int64 last_index,
             if (BufFileSeek(copy, 0, 0, SEEK_SET) != 0)
                 elog(ERROR, "pg_raft: cannot rewind private descriptor verification copy");
             native_physical_inventory_ctx=ctx;
+            native_physical_inventory_identity=&identity;
             valid = data_group_verify_physical_copy(ctx, copy, last_index,
                                                     max_plsn, physical_max_out);
             if(valid && !native_physical_read_check(&identity))
@@ -7798,6 +7821,7 @@ data_group_verify_rdl_physical(RaftGroupCtx *ctx, int64 last_index,
         BufFileClose(copy);
         native_writer_release_preparation((Oid)local_oid);
         native_physical_inventory_ctx=previous_inventory;
+        native_physical_inventory_identity=previous_identity;
         if(identity.fd>=0) close(identity.fd);
     }
     PG_END_TRY();
@@ -36567,17 +36591,24 @@ native_storage_origin(Oid relation, ShardNativeStorageOriginV1 *origin, RaftGrou
  * but no append lease. Keep the exact RLI inode pinned while reading; do not
  * reserve the group transition across a large already-present inventory. */
 static bool
-native_physical_read_check(const NativePhysicalRead *proof)
+native_physical_read_pin_held(const NativePhysicalRead *proof)
 {
-    ShardNativeStorageOriginV1 current;
-    RaftGroupCtx ctx;
     char path[MAXPGPATH];
     struct stat named;
 
     if(proof->fd<0 || !enableFsync || ConfigReloadPending) return false;
     snprintf(path,sizeof(path),"%s/pg_raft_local_incarnation.lock",DataDir);
     return lstat(path,&named)==0 && S_ISREG(named.st_mode) &&
-        named.st_dev==proof->inode.st_dev && named.st_ino==proof->inode.st_ino &&
+        named.st_dev==proof->inode.st_dev && named.st_ino==proof->inode.st_ino;
+}
+
+static bool
+native_physical_read_check(const NativePhysicalRead *proof)
+{
+    ShardNativeStorageOriginV1 current;
+    RaftGroupCtx ctx;
+
+    return native_physical_read_pin_held(proof) &&
         native_storage_origin(proof->origin.relation,&current,&ctx) &&
         !memcmp(&current,&proof->origin,sizeof(current));
 }
