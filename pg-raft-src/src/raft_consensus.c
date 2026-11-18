@@ -36741,7 +36741,7 @@ native_storage_origin(Oid relation, ShardNativeStorageOriginV1 *origin, RaftGrou
     Datum args[1] = {ObjectIdGetDatum(relation)}, value;
     int64 gid = 0;
     int binding_state;
-    native_origin_stage = "managed_database_binding";
+    native_origin_stage = "shard_storage_fence";
     /* Read immutable committed DB_BIND/allocation evidence without taking
      * the control transition underneath a data transition. Each RDL read
      * independently verifies the durable committed prefix; the exact local
@@ -36749,6 +36749,7 @@ native_storage_origin(Oid relation, ShardNativeStorageOriginV1 *origin, RaftGrou
      * This grants storage identity only. Capture/membership retain their
      * separate live-epoch checks, and node readiness is never granted here. */
     if (!data_storage_fence_held(relation)) return false;
+    native_origin_stage = "managed_database_binding";
     binding_state = managed_database_proof_internal(&database, NULL, name, false);
     if (binding_state != 1)
     {
@@ -36883,6 +36884,12 @@ native_physical_read_begin(RaftGroupCtx *ctx,Oid relation,NativePhysicalRead *pr
 
     if(!io || io->version!=1 || io->bytes!=sizeof(*io) || !io->build || !io->registration || !io->checkpoint)
         ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),errmsg("pg_raft: native physical inventory storage ABI is unavailable")));
+    /* A decision/barrier verifier can reach an existing record without a
+     * fresh capture or an enclosing inventory. Acquire the same conditional
+     * transaction fence before inspecting its origin; an absent fence is
+     * not evidence of a damaged DB_BIND. Recheck the group and slot below. */
+    if(!data_storage_fence_held(relation))
+        data_storage_fence_acquire(relation);
     errno=0;
     if(!native_storage_origin(relation,&proof->origin,&observed))
     {
