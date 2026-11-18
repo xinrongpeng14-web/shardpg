@@ -944,24 +944,32 @@ ShardXidInstallBaseline(Oid shard, TransactionId alloc, TransactionId tb,
         (alloc && ShardXidDistance(tb, alloc) >= SHARD_XID_HALF))
         ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("invalid baseline shard xid interval")));
     LWLockAcquire(ShardXidCtl->lock, LW_EXCLUSIVE);
-    memset(&state, 0, sizeof(state));
-    state.alloc = alloc; state.claim = tb ? tb : FIRST_SHARD_XID;
-    state.tb = tb; state.vx = vx; state.cleaned = tb;
-    state.alloc_plsn = state.reclaim_plsn = state.clog_plsn = plsn;
-    if (ShardCommitHasActiveShard(shard))
-        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("baseline replacement waits for local shard transactions to close")));
-    if (alloc)
-        ShardClogSetRedoFenceRange(shard, tb ? tb : FIRST_SHARD_XID, alloc, GetXLogInsertRecPtr());
-    ShardClogClearAll(shard);
-    shard_xid_write_state(shard, &state);
-    for (i = 0; i < SHARD_XID_MAX_SLOTS; i++)
+    PG_TRY();
     {
-        if (ShardXidCtl->slots[i].shard_relid == shard)
-            memset(&ShardXidCtl->slots[i], 0, sizeof(ShardXidSlot));
-        if (ShardXidCtl->shadow[i].shard_relid == shard)
-            memset(&ShardXidCtl->shadow[i], 0, sizeof(ShardXidShadow));
+        memset(&state, 0, sizeof(state));
+        state.alloc = alloc; state.claim = tb ? tb : FIRST_SHARD_XID;
+        state.tb = tb; state.vx = vx; state.cleaned = tb;
+        state.alloc_plsn = state.reclaim_plsn = state.clog_plsn = plsn;
+        if (ShardCommitHasActiveShard(shard))
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("baseline replacement waits for local shard transactions to close")));
+        if (alloc)
+            ShardClogSetRedoFenceRange(shard, tb ? tb : FIRST_SHARD_XID, alloc, GetXLogInsertRecPtr());
+        ShardClogClearAll(shard);
+        shard_xid_write_state(shard, &state);
+        for (i = 0; i < SHARD_XID_MAX_SLOTS; i++)
+        {
+            if (ShardXidCtl->slots[i].shard_relid == shard)
+                memset(&ShardXidCtl->slots[i], 0, sizeof(ShardXidSlot));
+            if (ShardXidCtl->shadow[i].shard_relid == shard)
+                memset(&ShardXidCtl->shadow[i], 0, sizeof(ShardXidShadow));
+        }
     }
-    LWLockRelease(ShardXidCtl->lock);
+    PG_FINALLY();
+    {
+        /* The replay worker catches ERROR and keeps running. */
+        LWLockRelease(ShardXidCtl->lock);
+    }
+    PG_END_TRY();
 }
 
 bool
