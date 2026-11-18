@@ -288,7 +288,7 @@ try:
     raft_driver_sql=Path('/source/pg-raft-src/sql/dtx_driver_seal.sql').read_text()
     native_proof_sql=Path('/source/pg-partdist-src/sql/native_prepared_proof.sql').read_text()
     raft_installer=Path('/source/pg-raft-src/sql/pg_raft--1.0.sql').read_text()
-    promotion_start=raft_installer.index('CREATE OR REPLACE FUNCTION partdist.pg_raft_promote_prepare_ex(')
+    promotion_start=re.search(r'CREATE OR REPLACE FUNCTION partdist\.pg_raft_promote_prepare_ex\s*\(',raft_installer).start()
     promotion_body=raft_installer.index('$$',promotion_start)
     promotion_end=raft_installer.index('$$;',promotion_body+2)+3
     promotion_sql=raft_installer[promotion_start:promotion_end]
