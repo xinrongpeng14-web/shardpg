@@ -2531,11 +2531,15 @@ data_entry_verify_and_sync_origin(RaftGroupCtx *ctx, const char *payload,
 }
 
 /* Cancellation/SQL lock contention proves neither corrupt bytes nor a
- * successful sync. Stop participation and require complete RDL/physical
- * recovery before the next vote/ACK. Do not convert a diagnostic query's
- * timeout into a permanent hardstate error. I/O and integrity errors remain
- * sticky, requiring the existing controlled recovery procedure. Caller owns
- * the data transition lock; preserve every durable term/vote/log cursor. */
+ * successful physical sync. Fence votes/ACKs/local commit until the existing
+ * ingress inventory performs its COMPLETE RDL/ParWAL reconciliation. These
+ * errors do not erase a separately recovered descriptor/configuration or a
+ * durable leader epoch. Erasing those here forced normal PREPARE/finish into
+ * repeated elections and full descriptor recovery (which cannot publish
+ * under the caller's already assigned business XID). A fenced leader may
+ * send only the independently proved committed keepalive; it cannot advance
+ * commit. Startup/truncate/identity recovery still clears its own views, and
+ * I/O/integrity failures remain sticky. */
 static void
 data_verification_error(RaftGroupCtx *ctx, int sqlerrcode)
 {
@@ -2546,15 +2550,9 @@ data_verification_error(RaftGroupCtx *ctx, int sqlerrcode)
         raft_hardstate_fail(ctx);
         return;
     }
-    SpinLockAcquire(&ctx->cons->mutex);
     SpinLockAcquire(&ctx->log->mutex);
-    ctx->g->log_restored = false;
-    ctx->g->membership_replayed = false;
-    ctx->cons->state = RAFT_FOLLOWER;
-    ctx->cons->leader_id = 0;
-    ctx->cons->campaign_pending = false;
+    ctx->g->ingress_inventory_recovery_required = true;
     SpinLockRelease(&ctx->log->mutex);
-    SpinLockRelease(&ctx->cons->mutex);
 }
 
 static bool
