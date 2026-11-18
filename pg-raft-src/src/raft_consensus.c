@@ -36681,35 +36681,29 @@ native_fileset_begin(const ShardFileSet *fs)
     char path[MAXPGPATH];
     void **slot = find_rendezvous_variable("partdist_native_committed_layout_v1");
     volatile bool valid = false;
-    int nest;
     if (native_fileset.active || native_fileset.fd >= 0 || !fs || !slot || !*slot ||
         !ConditionalLockRelationOid(fs->shard_oid, AccessShareLock))
         ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE), errmsg("pg_raft: native fileset relation or registration is busy")));
     data_storage_fence_acquire(fs->shard_oid);
-    nest = NewGUCNestLevel();
     PG_TRY();
     {
         if (native_storage_origin(fs->shard_oid, &native_fileset.origin, &native_fileset.ctx))
         {
+            native_fileset.transition = raft_transition_lock(&native_fileset.ctx);
+            /* Registration is used by ordinary native PREPARE as well as
+             * internal RPCs. Honor the caller's budget: an internal RPC
+             * already bounds its own lock wait, while a business PREPARE
+             * must queue behind a healthy preceding completion. Reserve
+             * transition before pinning RLI, matching its publisher's order.
+             * No PartWALCtl lock is held during capture preparation. */
+            raft_transition_acquire(&native_fileset.transition);
+            native_fileset.transition_held = true;
             snprintf(path, sizeof(path), "%s/pg_raft_local_incarnation.lock", DataDir);
             native_fileset.fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
             lock.l_type = F_RDLCK; lock.l_whence = SEEK_SET;
             if (native_fileset.fd < 0 || fstat(native_fileset.fd, &native_fileset.inode) ||
                 !S_ISREG(native_fileset.inode.st_mode) || fcntl(native_fileset.fd, F_OFD_SETLK, &lock))
                 elog(ERROR, "pg_raft: cannot pin native fileset identity: %m");
-            native_fileset.transition = raft_transition_lock(&native_fileset.ctx);
-            /* Join the ordinary transition wait queue. A one-shot try-lock
-             * repeatedly lost to healthy empty heartbeats and made every
-             * voting-replica proof restart its full remote scan. Bound this
-             * wait with the same internal RPC lock timeout: a concurrent
-             * schema/RLI owner must still be able to make us yield. The
-             * acquisition wrapper also handles a cancel racing a granted
-             * session lock, before this scope can mark that hold as owned.
-             * Native identity, pinned RLI, layout and held-scope validation
-             * below remain mandatory after the actual acquisition. */
-            raft_rpc_bound_lock_wait();
-            raft_transition_acquire(&native_fileset.transition);
-            native_fileset.transition_held = true;
             if (native_fileset.transition_held)
             {
                 native_fileset.fileset = *fs;
@@ -36724,10 +36718,6 @@ native_fileset_begin(const ShardFileSet *fs)
     }
     PG_FINALLY();
     {
-        /* This bound belongs to this internal fileset proof only. Leaving
-         * GUC_ACTION_LOCAL on the caller's transaction imposed a hidden
-         * one-second timeout on its later PREPARE/quorum reconciliation. */
-        AtEOXact_GUC(false, nest);
         if (!valid) native_fileset_end();
     }
     PG_END_TRY();
