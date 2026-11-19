@@ -312,6 +312,7 @@ extern void  PartWALFlushPrepareData(void);
  * Called at XACT_EVENT_ABORT.
  */
 extern void  PartWALAbort(void);
+extern void  PartWALDrainExplicitRollback(void);
 
 /*
  * PartWALEndTxn -- 清掉本事务的 backend 本地记账（已落盘 LSN + 涉及分区）。

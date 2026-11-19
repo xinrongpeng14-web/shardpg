@@ -1,0 +1,21 @@
+--- a/src/backend/access/transam/xact.c
++++ b/src/backend/access/transam/xact.c
+@@ -297,6 +297,7 @@
+ shardpg_select_driver_hook_type shardpg_select_driver_hook = NULL;
+ shardpg_prepare_remote_hook_type shardpg_prepare_remote_hook = NULL;
+ shardpg_finish_driver_hook_type shardpg_finish_driver_hook = NULL;
++PGDLLEXPORT void (*shardpg_explicit_rollback_drain_hook)(void) = NULL;
+ static bool shardpg_driver_selected = false;
+ static bool shardpg_driver_prepared = false;
+ static bool shardpg_driver_finishing = false;
+@@ -3285,6 +3286,10 @@
+ 			 * and then clean up.
+ 			 */
+ 		case TBLOCK_ABORT_PENDING:
++			/* ROLLBACK is irrevocable here, but the original transaction
++			 * still owns its catalog snapshot, identity and storage locks. */
++			if (shardpg_explicit_rollback_drain_hook)
++				shardpg_explicit_rollback_drain_hook();
+ 			AbortTransaction();
+ 			CleanupTransaction();
+ 			s->blockState = TBLOCK_DEFAULT;

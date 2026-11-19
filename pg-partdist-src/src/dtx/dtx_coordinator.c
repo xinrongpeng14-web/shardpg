@@ -465,6 +465,7 @@ static char rpc_database[NAMEDATALEN];
 
 typedef void (*BranchHook)(MultiConnection *, StringInfo);
 typedef bool (*DelegateHook)(void);
+typedef void (*RollbackDrainHook)(void);
 
 PGDLLEXPORT void DtxDispatchWorkerMain(Datum arg);
 
@@ -2283,7 +2284,10 @@ native_driver_runtime_ready(void)
     DriverStepHook *finish = dlsym(RTLD_DEFAULT, "shardpg_finish_driver_hook");
     const DtxSealAuthorityV1 *seal = *find_rendezvous_variable("partdist_dtx_seal_authority_v1");
 
-    return native_driver_hooks_installed && shardpg_first_shard_coordinator &&
+    RollbackDrainHook *rollback = dlsym(RTLD_DEFAULT, "shardpg_explicit_rollback_drain_hook");
+
+    return rollback && *rollback == PartWALDrainExplicitRollback &&
+           native_driver_hooks_installed && shardpg_first_shard_coordinator &&
            pg_partdist_dtx_2pc_enabled && enableFsync &&
            begin && *begin == router_begin && delegate && *delegate == router_commit &&
            local && *local == router_local_prepare_authorized &&
@@ -2306,6 +2310,14 @@ DtxCoordinatorInit(void)
     BackgroundWorker worker;
     void **metadata_rv = find_rendezvous_variable("partdist_metadata_native_commit_v1");
     static const DtxSealReceiverV1 receiver={1,sizeof(DtxSealReceiverV1),driver_seal_enter};
+    RollbackDrainHook *rollback = dlsym(RTLD_DEFAULT, "shardpg_explicit_rollback_drain_hook");
+
+    if (rollback)
+    {
+        if (*rollback && *rollback != PartWALDrainExplicitRollback)
+            elog(ERROR, "cannot replace an existing explicit rollback drain hook");
+        *rollback = PartWALDrainExplicitRollback;
+    }
     DtxNativePreparedInstallFinishHook();
     *find_rendezvous_variable("partdist_dtx_seal_receiver_v1")=(void *)&receiver;
     *metadata_rv = (void *) metadata_native_commit_allowed;

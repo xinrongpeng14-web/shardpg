@@ -2533,8 +2533,8 @@ PartWALEndTxn(void)
 
 #define PARTWAL_ABORT_LOST_MAX 32
 
-void
-PartWALAbort(void)
+static void
+PartWALAbortImpl(bool explicit_rollback)
 {
     int             i;
     XLogRecPtr      my_max;
@@ -2693,7 +2693,8 @@ PartWALAbort(void)
                 w = CreatePartitionWALWriter(partwal_my_touched[t],
                                              InvalidRelFileNumber);
                 if (w == NULL)
-                    continue;
+                    elog(ERROR, "could not open ParWAL writer for rollback of partition %u",
+                         partwal_my_touched[t]);
                 PartWALMarkerSetShardXid(payload, partwal_my_touched[t],
                                          InvalidTransactionId);
                 PartWALAppendTxnMarker(w, my_max, my_xid, false,
@@ -2706,6 +2707,8 @@ PartWALAbort(void)
             ErrorData *ed;
 
             if (marker_lock) { LWLockRelease(PartWALCtl->lock); marker_lock = false; }
+            if (explicit_rollback)
+                PG_RE_THROW();
 
             MemoryContextSwitchTo(TopMemoryContext);
             ed = CopyErrorData();
@@ -2760,6 +2763,27 @@ PartWALAbort(void)
     partwal_my_max_lsn = InvalidXLogRecPtr;
     PartWALEndTxn();
 }
+
+void
+PartWALAbort(void)
+{
+    PartWALAbortImpl(false);
+}
+
+void
+PartWALDrainExplicitRollback(void)
+{
+    if (partwal_my_max_lsn == InvalidXLogRecPtr &&
+        partwal_my_flushed_lsn == InvalidXLogRecPtr)
+        return;
+    /* Flush physical changes before undoing the native transaction. These
+     * records preserve heap line offsets even when their rows stay invisible.
+     * The next committing writer must replicate this ordered suffix. ROLLBACK
+     * needs no positive PREPARE vote and cannot reverse its native outcome. */
+    PartWALFlushPrepareData();
+    PartWALAbortImpl(true);
+}
+
 
 /* ================================================================== */
 /* WAL reader callbacks (used by ScanWALRangeForPartition)             */

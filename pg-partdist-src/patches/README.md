@@ -1,5 +1,7 @@
 # PostgreSQL 内核补丁
 
+在 0024 后应用 `0025-explicit-rollback-drain.patch`。显式顶层 ROLLBACK 已确定后，内核在释放原事务的存储锁前调用 ParWAL 排空钩子，让副本能回放被撤销写入留下的物理页变化。
+
 `0024-native-prepared-required-verifier.patch` 在 0023 后应用。内核直接检查原始
 PREPARE 的 SHARD/info=2 清单记录；即使重启时未加载扩展，也不能对这笔事务
 直接提交或回滚。完成核验器必须在原 GXACT 仍受保护时，对同一 GID、完整
