@@ -16,6 +16,7 @@ CREATE OR REPLACE FUNCTION partdist.replica_move_reserve(
  p_key text,p_group bigint,p_leader integer,p_source jsonb,p_target jsonb,p_invitation uuid)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
 DECLARE op partdist.scale_operation%ROWTYPE; old partdist.replica_move_intent%ROWTYPE;
+ member jsonb; history jsonb; target_state jsonb;
 BEGIN
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)
     OR NOT citus_is_coordinator()
@@ -41,6 +42,38 @@ BEGIN
  INSERT INTO partdist.replica_move_intent(operation_key,group_id,source_leader,source_identity,target_identity,invitation)
  VALUES(p_key,p_group,p_leader,p_source,p_target,p_invitation) ON CONFLICT DO NOTHING;
  SELECT * INTO STRICT old FROM partdist.replica_move_intent WHERE operation_key=p_key AND group_id=p_group;
+ -- The tentative sender can change only before the first invitation has
+ -- entered the authoritative history. Never reinterpret an imported prefix.
+ IF old.source_leader<>p_leader AND old.invitation=p_invitation
+    AND op.confirmed_stage='intent'
+    AND (old.target_identity-'ledger_commit_index')=(p_target-'ledger_commit_index')
+    AND NOT EXISTS(SELECT FROM partdist.scale_operation_event e WHERE e.operation_key=p_key
+         AND e.evidence->>'group_id'=p_group::text AND e.evidence ? 'action'
+         AND e.evidence->>'action'<>'invite') THEN
+  member:=partdist.node_exec(p_leader,format('SELECT partdist.pg_raft_membership_status(%s)::text',p_group))::jsonb;
+  IF member->>'role'='leader' AND member->>'phase'='stable'
+     AND (member->>'local_node')::integer=p_leader AND NOT(member->'learners' @> to_jsonb(ARRAY[op.target_node]))
+     AND partdist.node_exec(p_leader,format('SELECT partdist.pg_raft_group_read_barrier(%s,%s)::text',
+         p_group,(member->>'current_term')::bigint))::bigint>0 THEN
+   history:=partdist.node_exec(p_leader,format(
+     'SELECT partdist.pg_raft_group_membership_request_status(%s,%L::uuid)::text',p_group,p_invitation))::jsonb;
+   target_state:=partdist.node_exec(op.target_node,format(
+     'SELECT partdist.pg_raft_local_incarnation_status(%s)::text',p_group))::jsonb;
+   IF history->>'state'='not_observed_locally' AND (history->>'origin_index')::bigint=0
+      AND (history->>'generation')::bigint=(member->>'generation')::bigint
+      AND history->>'local_commit_index'=history->>'local_last_index'
+      AND target_state->>'status'='never_seen'
+      AND (target_state->>'node_id')::integer=op.target_node
+      AND target_state->>'cluster_uuid'=p_target->>'cluster_uuid'
+      AND target_state->>'system_identifier'=p_target->>'system_identifier' THEN
+    INSERT INTO partdist.scale_operation_event(operation_key,attempted_stage,outcome,evidence)
+      VALUES(p_key,'intent','confirmed',jsonb_build_object('group_id',p_group,'previous_sender',old.source_identity,
+       'current_sender',p_source,'invitation',p_invitation,'verified_history',history));
+    UPDATE partdist.replica_move_intent SET source_leader=p_leader,source_identity=p_source
+     WHERE operation_key=p_key AND group_id=p_group RETURNING * INTO STRICT old;
+   END IF;
+  END IF;
+ END IF;
  -- The registry's observation cursor can advance without changing identity.
  IF old.source_leader<>p_leader OR old.invitation<>p_invitation
     OR (old.source_identity-ARRAY['ledger_commit_index']) IS DISTINCT FROM (p_source-ARRAY['ledger_commit_index'])
@@ -222,12 +255,16 @@ BEGIN
    -- prefix source; never reinterpret its partial import as a fresh origin.
    current_ident:=partdist.node_exec(dst,format('SELECT partdist.pg_raft_local_incarnation_status(%s)::text',g))::jsonb;
    answer:=NULL;
-   IF current_ident->>'state' IN ('staging','active') THEN
+   IF current_ident->>'status'='never_seen' THEN
+    -- Reservation verifies quorum, the original UUID, absence of storage
+    -- requests and the target incarnation before accepting another sender.
+    origin:=leader;
+   ELSIF current_ident->>'state' IN ('staging','active') THEN
     answer:=partdist.node_exec(dst,format(
      'SELECT partdist.pg_raft_group_learner_admission_status(%s,%s,%L::uuid)::text',
      g,origin,intent->>'invitation'))::jsonb;
    END IF;
-   IF answer->>'state' IS DISTINCT FROM 'admission_recorded' THEN
+   IF origin<>leader AND answer->>'state' IS DISTINCT FROM 'admission_recorded' THEN
     RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica preparation source changed before durable admission',
      DETAIL=format('operation=%s group=%s original_source=%s current_leader=%s',key,g,origin,leader),
      HINT='Preserve the invitation and both copies. Before admission is sealed, resume after verified leadership returns to the original baseline source; do not rebind or overwrite that origin.';
