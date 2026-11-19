@@ -84,6 +84,19 @@ def run_cycle(*, query, business_read, run, save, result, ports, data,
             assert time.monotonic()<deadline,('Pending PREPARE before scale operation',pending)
             time.sleep(1)
 
+    # The copied bootstrap catalogs can predate the installed runtime. Install
+    # the same management definitions as CREATE EXTENSION on the idle fixture.
+    await_idle()
+    sql_root=Path('/source/pg-partdist-src/sql')
+    modules=('replica_move_prepare.sql','replica_move_switch.sql','replica_cleanup_fence.sql',
+             'replica_move_cleanup.sql','node_retirement.sql','node_removal.sql')
+    for node in ports:
+        query(node,'BEGIN')
+        query(node,'SET LOCAL citus.enable_ddl_propagation=off')
+        for module in modules:
+            query(node,(sql_root/module).read_text())
+        query(node,'COMMIT')
+
     # Arbitrary ID/name/port. Only a new directory beneath this disposable
     # fixture may be initialized; the fixture's finally block also owns it.
     target=81
@@ -234,10 +247,17 @@ def run_cycle(*, query, business_read, run, save, result, ports, data,
     remove=['remove-node','--host','127.0.0.1','--port',str(ports[80])]
     cli(remove+['--check'],'remove-edge80-check')
     cli(remove,'remove-edge80');cli(remove,'remove-edge80-repeat')
+    retirement=query(1,'SELECT partdist.node_removal_completed_endpoint(%s,%s)',
+                     ('127.0.0.1',ports[80]))[0][0]
+    assert retirement['state']=='complete' and retirement['retired_endpoint_sealed']
+    evidence['retirement_receipt']=retirement;save()
     evidence['survivors']={}
     for node in (1,2,3,79,target):
         member=query(node,'SELECT partdist.pg_raft_membership_status(0)')[0][0]
         assert member['phase']=='stable' and member['committed_voters']==[1,2,3,79,target]
+        identity=query(node,'SELECT partdist.pg_raft_registered_node_identity(80)')[0][0]
+        assert identity['state']=='retired'
+        assert query(node,'SELECT count(*) FROM partdist.node_map WHERE node_id=80')==[(0,)]
         assert query(node,'SELECT count(*) FROM pg_dist_node WHERE nodename=%s AND nodeport=%s',('127.0.0.1',ports[80]))==[(0,)]
         assert query(node,'SELECT count(*) FROM pg_prepared_xacts')==[(0,)]
         evidence['survivors'][node]=member;save()
