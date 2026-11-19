@@ -355,6 +355,9 @@ CONTROL_IDENTITIES_PROBE = """WITH s AS MATERIALIZED (
                           (j->'effective_old_voters') || (j->'effective_new_voters') ||
                           (j->'learners') || (j->'effective_learners')))
 SELECT jsonb_build_object('membership',(SELECT j FROM s),
+ 'retired_ids',(SELECT coalesce(jsonb_agg((entry->>'node_id')::integer),'[]'::jsonb)
+                FROM jsonb_array_elements(partdist.pg_raft_registered_node_identities()) entry
+                WHERE entry->>'state'='retired'),
  'identities',(SELECT jsonb_agg(partdist.pg_raft_registered_node_identity(id) ORDER BY id) FROM ids))::text"""
 TLS_CLASSIFICATION_PROBE = r"""SELECT json_build_object(
  'ssl_required',coalesce(current_setting('citus.node_conninfo',true),'') ~*
@@ -451,7 +454,7 @@ def join_state(coord: dict, members: dict, host: str, port: int, nid: int, alrea
             '登记状态不等于扩容完成；add-node 将按持久请求核验并续做，check 不发起变更。')
 
 
-def control_members(psql: Psql, coord: dict, members: dict, allow_resume: bool) -> tuple[dict, dict[int, dict], list[dict]]:
+def control_members(psql: Psql, coord: dict, members: dict, allow_resume: bool, target_id: int) -> tuple[dict, dict[int, dict], list[dict]]:
     own = next(n for n in members['nodes'] if str(n['id']) == str(coord['node_id']))
     print('正在读取持久控制组配置与身份；查询可能触发恢复或隔离损坏组，请保留原有文件和服务日志。'
           '该预检不会主动修改 pg_raft.peers 或发起成员变更。', file=sys.stderr, flush=True)
@@ -470,6 +473,12 @@ def control_members(psql: Psql, coord: dict, members: dict, allow_resume: bool) 
                 any(type(n) is not int or not 1 <= n <= 65534 for n in state[k]) or
                 state[k] != sorted(set(state[k])) for k in arrays) or not isinstance(rows, list)):
         raise ScaleError('持久控制组配置或身份清单缺失、损坏或格式无效；保留历史并检查恢复日志。')
+    retired = result.get('retired_ids')
+    if not isinstance(retired, list) or any(type(n) is not int or not 1 <= n <= 65534 for n in retired):
+        raise ScaleError('无法验证已退役节点号清单；请核对控制组身份账本。')
+    if target_id in retired:
+        raise ScaleError(f'目标节点号 {target_id} 在控制组身份账本中已退役；'
+                         '为全新节点选择未使用的编号，保留旧身份的目录及记录。')
     if not allow_resume and (state['phase'] != 'stable' or
             state['committed_voters'] != state['effective_old_voters'] or
             state['committed_new_voters'] != state['effective_new_voters'] or
@@ -1012,7 +1021,7 @@ def _check_add_address_inventory(psql: Psql, coord: dict, nodes: list[dict], ide
 def check_existing(psql: Psql, coord: dict, members: dict, target_host: str, target_port: int, nid: int, already: bool,
                    *, allow_resume: bool = True, verify_add_sql: bool = False) -> None:
     """Verify authoritative voters, including a committed join not yet in Citus."""
-    expected, identities, nodes = control_members(psql, coord, members, allow_resume)
+    expected, identities, nodes = control_members(psql, coord, members, allow_resume, nid)
     leaders = []
     for row in nodes:
         # node_map may already contain the target on an idempotent call or

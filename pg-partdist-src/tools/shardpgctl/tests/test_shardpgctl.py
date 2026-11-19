@@ -70,7 +70,7 @@ def control_fixture(count=2, leader=1, quorum=True):
                         role='leader' if i==leader else 'follower') for i in nodes}
     def respond(host, port, query):
         i = int(host[4:])
-        if query == cli.CONTROL_IDENTITIES_PROBE: return dict(membership=state, identities=identities)
+        if query == cli.CONTROL_IDENTITIES_PROBE: return dict(membership=state, identities=identities, retired_ids=[])
         if query == cli.CONTROL_MEMBERSHIP_PROBE: return statuses[i]
         if query == cli.BASE_PROBE: return nodes[i]
         if query == cli.HOOK_PROBE: return {'ready': True}
@@ -570,6 +570,13 @@ class PreflightTests(unittest.TestCase):
         nodes[2]['node_identity']['incarnation'] = '00000000-0000-4000-8000-000000000099'
         with self.assertRaisesRegex(cli.ScaleError, '持久身份与控制组登记不同'):
             cli.check_existing(db, self.coord, self.members, 'node3', 5434, 3, False)
+
+    def test_retired_id_rejected_even_after_removal_from_voters(self):
+        db, state, identities, _, _ = control_fixture()
+        db.json.side_effect = None
+        db.json.return_value = dict(membership=state, identities=identities, retired_ids=[81])
+        with self.assertRaisesRegex(cli.ScaleError, '81.*已退役'):
+            cli.check_existing(db, self.coord, self.members, 'edge81', 19481, 81, False)
 
     def test_group_status_recovery_notice_precedes_even_a_failed_probe(self):
         notice = io.StringIO()
