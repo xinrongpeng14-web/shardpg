@@ -713,10 +713,25 @@ tso_control(const char *sql)
 static void
 coordinator_address(int64 gsid, char *host, int *port)
 {
-    char *sql = psprintf("SELECT n.hostname,n.port FROM partdist.partition_map p "
-                         "JOIN partdist.node_map n ON n.node_id=p.primary_node "
-                         "WHERE p.partition_id=" INT64_FORMAT "::oid", gsid);
+    typedef bool (*GroupServiceReady)(int64, int64 *);
+    GroupServiceReady ready = (GroupServiceReady)
+        *find_rendezvous_variable("pg_raft_data_group_service_ready_fn");
+    int64 term = 0;
+    char *sql;
     bool isnull;
+
+    /* A worker may already serve this exact first shard in the new term
+     * while its SQL partition_map still names the demoted worker. Use the
+     * local certified leader's registered endpoint in that case. This selects
+     * only the socket: enlistment, PREPARE voting and decision arbitration
+     * still check their own original group and leadership independently. */
+    if (ready && ready(gsid, &term) && term > 0)
+        sql = pstrdup("SELECT hostname,port FROM partdist.node_map "
+                      "WHERE node_id=current_setting('pg_raft.node_id')::integer");
+    else
+        sql = psprintf("SELECT n.hostname,n.port FROM partdist.partition_map p "
+                       "JOIN partdist.node_map n ON n.node_id=p.primary_node "
+                       "WHERE p.partition_id=" INT64_FORMAT "::oid", gsid);
     if (SPI_connect() != SPI_OK_CONNECT)
         elog(ERROR, "DTX cannot open SPI");
     PushActiveSnapshot(GetTransactionSnapshot());
