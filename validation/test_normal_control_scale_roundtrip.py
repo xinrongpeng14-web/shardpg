@@ -13,7 +13,6 @@ import re
 import socket
 import subprocess
 import time
-import uuid
 
 import psycopg2
 
@@ -35,13 +34,6 @@ assert Path('/work/scale-e2e-v8/DISPOSABLE-SCALE-FIXTURE').read_text() == 'SHARD
 assert not OUT.exists()
 assert ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) == 0
 OUT.mkdir()
-WORK = ROOT / 'managed-database-onboarding'
-INTENT = WORK / f'node{TARGET}-scale-request.json'
-if not INTENT.exists():
-    with INTENT.open('x') as file:
-        json.dump({'database': json.loads((WORK / 'requests.json').read_text())['database'],
-                   'binding_request': str(uuid.uuid4())}, file)
-REQUEST = json.loads(INTENT.read_text())
 ENV = dict(os.environ, PGPASSFILE=str(ROOT / 'admission/pgpass'))
 RESULT = {'passed': False, 'commands': [], 'queries': [], 'checks': {}, 'cleanup': [], 'scope': __doc__}
 ATTEMPTED = set()
@@ -158,20 +150,11 @@ try:
             command(f'add-node{TARGET}-check', CLI + add + ['--check'])
             command(f'add-node{TARGET}', CLI + add)
             command(f'add-node{TARGET}-repeat', CLI + add)
-            leader = elected('six_voters_after_admission', list(BASE_NODES) + [TARGET])
-            result = query(leader, 'SELECT partdist.pg_raft_control_bind_database(%s,%s::uuid,%s::uuid)',
-                           (TARGET, REQUEST['database'], REQUEST['binding_request']))[0][0]
-            assert result['state'] == 'control_committed', result
-            end = time.monotonic() + 30
-            while True:
-                try:
-                    proof = query(TARGET, 'SELECT partdist.install_managed_database_binding(%s::uuid)',
-                                  (REQUEST['binding_request'],))[0][0]
-                    break
-                except psycopg2.Error as error:
-                    assert error.pgcode == '55000' and time.monotonic() < end, error
-                    time.sleep(.3)
-            RESULT['checks'][f'native_db_binding_{TARGET}'] = proof
+            elected('six_voters_after_admission', list(BASE_NODES) + [TARGET])
+            database = query(1, 'SELECT database_uuid::text FROM partdist.managed_database_identity')
+            target_database = query(TARGET, 'SELECT database_uuid::text FROM partdist.managed_database_identity')
+            assert len(database) == 1 and target_database == database
+            RESULT['checks'][f'native_db_binding_{TARGET}'] = {'database_uuid': database[0][0]}
         elif DATA[TARGET].exists():
             ctl(TARGET, 'start', f'resume-node{TARGET}')
         removal = ['remove-node', '--host', '127.0.0.1', '--port', str(TARGET_PORT)]
