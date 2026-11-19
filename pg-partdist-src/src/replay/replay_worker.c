@@ -1785,6 +1785,7 @@ void
 ReplayWorkerMain(Datum arg)
 {
     ShardReplayCtx *ctxs[REPLAY_MAX_SHARDS] = {NULL};
+    TimestampTz     retry_after[REPLAY_MAX_SHARDS] = {0};
     uint64          wait_logged[REPLAY_MAX_SHARDS] = {0};  /* T7.28：已报过"等尾部"的目标 */
     MemoryContext   work_cxt;
 
@@ -1915,6 +1916,14 @@ ReplayWorkerMain(Datum arg)
              */
             if (s->state == REPLAY_NEEDS_STRUCT)
                 continue;
+
+            /* Retrying the same damaged page every tick holds the replay
+             * lock needed for authenticated baseline recovery. A changed
+             * mapping starts immediately. Other shards continue normally. */
+            if (retry_after[i] && ctxs[i] && ctxs[i]->shard_oid == s->shard_oid &&
+                ctxs[i]->locmap_gen == s->locmap_gen && GetCurrentTimestamp() < retry_after[i])
+                continue;
+            retry_after[i] = 0;
 
             /* 惰性建 ctx（阶段一：checkpoint + locmap） */
             if (ctxs[i] == NULL || ctxs[i]->shard_oid != s->shard_oid ||
@@ -2104,6 +2113,8 @@ ReplayWorkerMain(Datum arg)
 
                     MemoryContextSwitchTo(old);
                     ed = CopyErrorData();
+                    if (ed->sqlerrcode == ERRCODE_DATA_CORRUPTED)
+                        retry_after[i] = TimestampTzPlusMilliseconds(GetCurrentTimestamp(), 5000);
                     LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
                     s->state = REPLAY_FAILED;
                     strlcpy(s->errmsg, ed->message, REPLAY_ERRMSG_LEN);

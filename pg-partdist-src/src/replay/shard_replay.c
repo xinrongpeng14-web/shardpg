@@ -847,7 +847,8 @@ ShardReplayOffnumPrecheck(ShardReplayCtx *ctx, XLogReaderState *reader,
 
 	/* 现场已落盘，现在停摆：ERROR 走外层 PG_TRY ⇒ FAILED + 游标不推进 */
 	ereport(ERROR,
-			(errmsg("pg_partdist replay [R-P4-20]: 页太短，停止该分片回放"
+			(errcode(ERRCODE_DATA_CORRUPTED),
+			 errmsg("pg_partdist replay [R-P4-20]: 页太短，停止该分片回放"
 					"（shard %u plsn=%llu %s offnum=%u 但页内 maxoff=%u）",
 					ctx->shard_oid,
 					(unsigned long long) hdr->partition_lsn,
