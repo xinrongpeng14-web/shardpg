@@ -39,10 +39,12 @@ p.add_argument('--reuse-installed-sql-from')
 p.add_argument('--continue-business-from')
 p.add_argument('--continue-committed-business-from')
 p.add_argument('--continue-native-business-from')
+p.add_argument('--retest-native-after-recovery',action='store_true')
 p.add_argument('--continue-before-first-write-from')
 p.add_argument('--reconcile-prior-business-from')
 p.add_argument('--reconcile-prior-branch-gid')
 p.add_argument('--inspect-native-request-from')
+p.add_argument('--resume-native-request',action='store_true')
 p.add_argument('--normal-scale-cycle',action='store_true')
 p.add_argument('--election-timeout-ms',type=int)
 p.add_argument('--heartbeat-ms',type=int)
@@ -55,6 +57,8 @@ p.add_argument('--no-progress-timeout',type=int,default=300)
 a = p.parse_args()
 assert not a.inspect_native_request_from or (not a.business and
     re.fullmatch(r'schema-admit-r[0-9]+',a.inspect_native_request_from))
+assert not a.resume_native_request or a.inspect_native_request_from
+assert not a.retest_native_after_recovery or a.continue_native_business_from
 assert not a.normal_scale_cycle or a.business
 assert not a.continue_before_first_write_from or (a.business and not any((
     a.continue_native_business_from, a.continue_business_from,
@@ -343,11 +347,23 @@ try:
     if a.inspect_native_request_from:
         previous=json.loads((base/a.inspect_native_request_from/'result.json').read_text())
         assert previous['fixture']==a.fixture and not any(previous['cleanup'].values())
-        original=re.findall(r'Original VACU driver ([^,]+), request ([0-9a-f-]+), gxid ([0-9]+), coordinator ([0-9]+)',previous['error'])
-        assert len(set(original))==1
-        gid,request,gxid,coord=original[0]
+        full_xid=int(previous['mixed_native_driver_full_xid'])
+        original=set(re.findall(r'Original VACU driver ([^,]+), request ([0-9a-f-]+), gxid ([0-9]+), coordinator ([0-9]+)',previous['error']))
+        if original:
+            assert len(original)==1
+            gid,request,gxid,coord=original.pop()
+        else:
+            # A backend exit can lose both the reply and its error context.
+            # Locate the original GID by the native XID captured before COMMIT.
+            # The GID locates history only. A verdict needs committed proof.
+            pending=[row[0] for row in result['prepared_at_startup'][1]
+                     if int(row[1])==(full_xid & 0xffffffff)]
+            assert len(pending)==1 and query(1,'SELECT pg_xact_status(%s::xid8)',(str(full_xid),))==[('in progress',)]
+            gid=pending[0]
+            gxid,coord,_=re.fullmatch(r'shardpg_fc_([1-9][0-9]*)_([1-9][0-9]*)_([1-9][0-9]*)',gid).groups()
+            request=None
         inspection={'prior_run':a.inspect_native_request_from,'gid':gid,'request':request,
-                    'gxid':int(gxid),'coordinator':int(coord),'native_full_xid':previous['mixed_native_driver_full_xid'],
+                    'gxid':int(gxid),'coordinator':int(coord),'native_full_xid':str(full_xid),
                     'no_business_reexecution':True,'nodes':{}}
         result['unknown_native_request_inspection']=inspection;save()
         inspection['driver_pg_status']=query(1,'SELECT pg_xact_status(%s::xid8)',
@@ -361,8 +377,65 @@ try:
                     state['native_history']=query(n,'SELECT partdist.pg_raft_dtx_driver_history(%s,%s)',(int(coord),int(gxid)))
                 except psycopg2.Error as error:
                     state['history_error']={'sqlstate':error.pgcode,'message':error.diag.message_primary}
+                else:
+                    for (history,) in state['native_history']:
+                        if not history:continue
+                        manifest=history['driver_state']['manifest']
+                        assert manifest['driver_gid']==gid and manifest['driver_node']==1
+                        if inspection['request'] is None:
+                            inspection['request']=manifest['request_uuid']
+                        assert inspection['request'].replace('-','')==manifest['request_uuid']
             save()
         result['scope']='Inspect original unknown native request after restart; no business DML, verdict, PREPARE completion or migration is issued.'
+        if a.resume_native_request:
+            result['scope']='Resume the original requested native COMMIT from its verified committed PREPARE set. No business statement is replayed.'
+            assert inspection['driver_pg_status']==[('in progress',)]
+            assert inspection['driver_local_business']==[]
+            group=int(coord);transaction=int(gxid)
+            deadline=time.monotonic()+45
+            while True:
+                voters={n:member for n in ports if (member:=query(n,
+                    'SELECT partdist.pg_raft_membership_status(%s)',(group,))[0][0]) and member['local_voter']}
+                stable=voters and all(member['phase']=='stable' and set(member['committed_voters'])==set(voters)
+                                      for member in voters.values())
+                leaders=[n for n,member in voters.items() if member['role']=='leader']
+                result.setdefault('native_resume_election',[]).append(voters);save()
+                if stable and len(leaders)==1 and len({(m['generation'],m['config_index'],m['config_term'])
+                                                       for m in voters.values()})==1:break
+                assert time.monotonic()<deadline,('Original data group did not recover a stable leader',voters)
+                time.sleep(2)
+            states=[inspection['nodes'][n]['native_history'][0][0]['driver_state'] for n in voters]
+            first=states[0]
+            manifest=first['manifest'];parts=manifest['participants']
+            assert all(s['manifest_frame']==first['manifest_frame'] and s['votes']==first['votes']
+                       and (s['terminal'] is None or s['terminal']['verdict']==1) for s in states)
+            assert sorted(int(i) for i in first['votes'])==list(range(len(parts)))
+            drivers=[i for i,p in enumerate(parts) if p['is_driver']]
+            assert len(drivers)==1 and int(first['votes'][str(drivers[0])]['native_xid'])==full_xid
+            assert inspection['request']
+            inspection['resume']={'voters':voters,'original_vote_set_verified':True};save()
+            key=(group,transaction,inspection['request'])
+            choice=query(leaders[0],'SELECT partdist.pg_raft_dtx_driver_choose_commit(%s,%s,%s::uuid)',key)[0][0]
+            inspection['resume']['choice']=choice['driver_state']['choice'];save()
+            final=query(leaders[0],'SELECT partdist.pg_raft_dtx_driver_final(%s,%s,1,%s::uuid)',key)[0][0]
+            terminal=final['driver_state']['terminal']
+            assert terminal['verdict']==1 and terminal['commit_ts']>0
+            inspection['resume']['terminal']=terminal;save()
+            deadline=time.monotonic()+120
+            while query(1,'SELECT partdist.dtx_finish_decision(%s,%s,1,%s)',
+                        (transaction,group,terminal['commit_ts']))!=[(True,)]:
+                assert time.monotonic()<deadline,'Original local prepared COMMIT did not finish'
+                time.sleep(1)
+            await_prepared_delivery('resumed_original_native_commit')
+            assert query(1,'SELECT pg_xact_status(%s::xid8)',(str(full_xid),))==[('committed',)]
+            assert query(1,'SELECT marker FROM public.schema_ddl_audit WHERE marker IN (999,1000) ORDER BY marker')==[(999,)]
+            inspection['resume']['local_original_xid_committed']=True
+            assert business_read('SELECT c_w_id,c_d_id,c_id,c_balance,c_data FROM customer ORDER BY c_w_id,c_d_id,c_id')==[
+                (i,1,cid,cid*i,(('business-' if cid==1 else 'native-')+str(i))*20)
+                for i in range(1,17) for cid in (1,2)]
+            inspection['resume']['business_rows_verified']=True
+            await_prepared_delivery('resumed_original_native_business_read')
+            save()
         raise NativeInspectionComplete()
     # Matching C libraries do not register new SQL entry points in an old
     # database. Install the actual native first-shard interface module before
@@ -527,8 +600,17 @@ try:
                a.continue_committed_business_from or a.continue_before_first_write_from)
     if continued:
         preceding=json.loads((base/continued/'result.json').read_text())
-        assert preceding['fixture']==a.fixture and preceding['original_operation']==operation
+        assert preceding['fixture']==a.fixture
         assert not any(preceding['cleanup'].values())
+        previous_admission=preceding
+        if a.retest_native_after_recovery:
+            original=preceding['unknown_native_request_inspection']
+            resumed=original['resume']
+            assert preceding['passed'] and original['no_business_reexecution']
+            assert resumed['local_original_xid_committed'] and resumed['business_rows_verified']
+            previous_admission=json.loads((base/original['prior_run']/'result.json').read_text())
+            assert previous_admission['fixture']==a.fixture
+        assert previous_admission['original_operation']==operation
         if a.continue_before_first_write_from:
             assert preceding['followers_completed'] and not preceding['passed']
             assert any(q['node']==1 and q['sql']=='SELECT count(*) FROM customer' and
@@ -587,15 +669,15 @@ try:
                     'run':continued,'client_commit':commit,'gxid':gxid,
                     'coordinator':coord,'voter_outcomes':outcomes}
                 save()
-        else:
+        elif not a.retest_native_after_recovery:
             assert preceding.get('business_commit_and_rollback')
-        assert preceding['onboarding']['state']=='active'
+        assert previous_admission['onboarding']['state']=='active'
         result['onboarding']=query(1,"SELECT partdist.shardpg_onboarding_status('customer'::regclass)")[0][0]
         assert result['onboarding']['state']=='active'
         result['initial_data_groups_admitted']=True
         result['followers_completed']=True
         result['continuing_confirmed_business_run']=continued
-        if a.continue_native_business_from:
+        if a.continue_native_business_from and not a.retest_native_after_recovery:
             assert preceding.get('native_driver_original_prepare_choice_and_final_verified')
             assert preceding.get('native_driver_delivery_drained')
             result['mixed_native_driver_full_xid']=preceding['mixed_native_driver_full_xid']
@@ -1004,12 +1086,35 @@ try:
             query(1,'INSERT INTO public.schema_ddl_audit VALUES(1000)')
             query(1,'UPDATE customer SET c_balance=c_balance+2000')
             query(1,'ROLLBACK')
+        additional_balance=0
+        if a.retest_native_after_recovery:
+            # The preceding request already committed; these are new business
+            # writes with a different audit marker and different shard effects.
+            assert business_read('SELECT count(*),sum(c_balance) FROM customer')==[(32,408)]
+            result['normal_path_timings_seconds']={'read_before_new_native_commit':
+                result['business_read_observations'][-1]['seconds']};save()
+            assert query(1,'SELECT count(*) FROM public.schema_ddl_audit WHERE marker=1001')==[(0,)]
+            query(1,'BEGIN')
+            query(1,'INSERT INTO public.schema_ddl_audit VALUES(1001)')
+            query(1,'UPDATE customer SET c_balance=c_balance+10 WHERE c_id=2')
+            result['mixed_native_driver_full_xid']=query(1,'SELECT pg_current_xact_id()::text')[0][0];save()
+            query(1,'COMMIT')
+            result['normal_path_timings_seconds']['mixed_native_commit']=result['queries'][-1]['seconds'];save()
+            additional_balance=10
+            assert business_read('SELECT count(*),sum(c_balance) FROM customer')==[(32,568)]
+            result['normal_path_timings_seconds']['read_after_new_native_commit']=result['business_read_observations'][-1]['seconds'];save()
+            assert query(1,'SELECT count(*) FROM public.schema_ddl_audit WHERE marker=1001')==[(1,)]
+            query(1,'BEGIN')
+            query(1,'INSERT INTO public.schema_ddl_audit VALUES(1000)')
+            query(1,'UPDATE customer SET c_balance=c_balance+2000')
+            query(1,'ROLLBACK')
         # On the restart path, re-read the committed data and exact original
         # native history below, without issuing either original INSERT again.
-        assert business_read('SELECT count(*),sum(c_balance) FROM customer')==[(32,408)]
-        assert business_read('SELECT c_w_id,c_d_id,c_id,c_balance,c_data FROM customer ORDER BY c_w_id,c_d_id,c_id')==[
-            (i,1,cid,cid*i,(('business-' if cid==1 else 'native-')+str(i))*20)
+        assert business_read('SELECT count(*),sum(c_balance) FROM customer')==[(32,408+16*additional_balance)]
+        expected_rows=[
+            (i,1,cid,cid*i+(additional_balance if cid==2 else 0),(('business-' if cid==1 else 'native-')+str(i))*20)
             for i in range(1,17) for cid in (1,2)]
+        assert business_read('SELECT c_w_id,c_d_id,c_id,c_balance,c_data FROM customer ORDER BY c_w_id,c_d_id,c_id')==expected_rows
         assert business_read('SELECT count(*) FROM public.schema_ddl_audit WHERE marker=999')==[(1,)]
         assert business_read('SELECT count(*) FROM public.schema_ddl_audit WHERE marker=1000')==[(0,)]
         result['business_commit_and_rollback']=True
@@ -1057,7 +1162,8 @@ try:
         assert native_evidence,'Mixed business rows alone cannot prove native PREPARE and decision delivery'
         assert len({(e['coordinator'],e['gxid']) for e in native_evidence})==1,native_evidence
         result['native_driver_original_prepare_choice_and_final_verified']=True
-        result['native_driver_restart_recovery_verified']=bool(a.continue_native_business_from)
+        result['native_driver_restart_recovery_verified']=bool(a.continue_native_business_from and not a.retest_native_after_recovery)
+        result['original_crashed_native_request_recovery_verified']=a.retest_native_after_recovery
         result['business_native_driver_and_migration_accepted']=False
         if a.normal_scale_cycle:
             spec=importlib.util.spec_from_file_location('native_business_scale_cycle',
@@ -1065,7 +1171,8 @@ try:
             module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
             module.run_cycle(query=query,business_read=business_read,run=run,save=save,
                 result=result,ports=ports,data=data,connections=connections,started=started,
-                prefix=prefix,fixture=fixture,root=root,passfile=passfile)
+                prefix=prefix,fixture=fixture,root=root,passfile=passfile,
+                expected_rows=expected_rows,expected_new_audit_marker=a.retest_native_after_recovery)
     result['passed'] = True
 except NativeInspectionComplete:
     result['passed']=True

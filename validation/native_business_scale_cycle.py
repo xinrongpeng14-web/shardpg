@@ -14,7 +14,8 @@ import psycopg2
 
 
 def run_cycle(*, query, business_read, run, save, result, ports, data,
-              connections, started, prefix, fixture, root, passfile):
+              connections, started, prefix, fixture, root, passfile,
+              expected_rows, expected_new_audit_marker):
     assert result.get('native_driver_original_prepare_choice_and_final_verified')
     assert result.get('native_driver_delivery_drained')
     assert set(ports)=={1,2,3,79,80}
@@ -62,10 +63,11 @@ def run_cycle(*, query, business_read, run, save, result, ports, data,
 
     def dataset():
         rows=business_read('SELECT c_w_id,c_d_id,c_id,c_balance,c_data FROM customer ORDER BY c_w_id,c_d_id,c_id')
-        assert rows==[(i,1,cid,cid*i,(('business-' if cid==1 else 'native-')+str(i))*20)
-                      for i in range(1,17) for cid in (1,2)]
+        assert rows==expected_rows
         assert business_read('SELECT count(*) FROM public.schema_ddl_audit WHERE marker=999')==[(1,)]
         assert business_read('SELECT count(*) FROM public.schema_ddl_audit WHERE marker=1000')==[(0,)]
+        if expected_new_audit_marker:
+            assert business_read('SELECT count(*) FROM public.schema_ddl_audit WHERE marker=1001')==[(1,)]
         return rows
 
     evidence['business_before']=dataset();save()
