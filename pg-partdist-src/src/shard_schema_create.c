@@ -1331,6 +1331,7 @@ ShardSchemaCreateInit(void)
     *find_rendezvous_variable("partdist_original_schema_storage_v1") = (void *)original_schema_storage;
     *find_rendezvous_variable("partdist_verified_pristine_checkpoint_v1") = &initial_checkpoint_provider;
     *find_rendezvous_variable("partdist_native_committed_layout_v1") = (void *)native_committed_layout;
+    *find_rendezvous_variable("partdist_verify_present_prefix_v1") = (void *)PartWALVerifyPresentPrefix;
     *find_rendezvous_variable("partdist_native_storage_io_v1") = (void *)&io;
     *find_rendezvous_variable("partdist_native_clean_recovery_io_v1") = (void *)&recovery;
     RegisterXactCallback(schema_xact, NULL);

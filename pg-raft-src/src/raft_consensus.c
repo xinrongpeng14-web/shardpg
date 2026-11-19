@@ -86,6 +86,8 @@
 #include "utils/memutils.h"           /* P7-N41：TopMemoryContext */
 #include "utils/resowner.h"           /* P7-N41：合并心跳逐组子事务 */
 #include "utils/guc.h"               /* application_name：MX 闸门（T4.4） */
+#include "storage/latch.h"
+#include "utils/wait_event.h"
 #include "port/atomics.h"            /* publish initialized group slots */
 #include "port/pg_crc32c.h"
 #include "port.h"                    /* pg_strong_random */
@@ -7701,6 +7703,75 @@ data_verification_copy_entry(void *arg, uint64 index, uint64 term,
     return 0;
 }
 
+/* The RDL spool has already passed membership and leader-origin replay.
+ * Recover a bounded array of exact expected bytes in a statement-local
+ * context. Large histories or an incomplete/unreplayed tail take the normal
+ * streamed comparison/repair path. Nothing is cached between operations. */
+static int64
+data_verify_present_copy(BufFile *copy, Oid relation, int64 last,
+                         ShardVerifyPresentPrefixV1 verify, uint64 *replay_floor, bool *needs_foreign)
+{
+    PartWALVerifyRecord *records;
+    uint64 foreign_through = 0;
+    Size total = 0;
+    int count = 0;
+    int64 index;
+
+    if (last <= 0 || last > 65536) return 0;
+    records = palloc0(sizeof(*records) * last);
+    for (index = 1; index <= last; index++)
+    {
+        uint64 envelope[3];
+        RaftLogEntry entry;
+        DataPhysicalDescriptor d;
+        char *bytes, *hex = NULL, *raw;
+        PartWALVerifyRecord *r;
+
+        CHECK_FOR_INTERRUPTS();
+        if (BufFileRead(copy, envelope, sizeof(envelope)) != sizeof(envelope) ||
+            envelope[1] > MaxAllocSize || envelope[2] > 1)
+            elog(ERROR, "pg_raft: invalid physical verification spool");
+        if (envelope[1] > 32 * 1024 * 1024 - total) return 0;
+        bytes = palloc(Max((Size)envelope[1], (Size)1));
+        if (BufFileRead(copy, bytes, envelope[1]) != envelope[1] ||
+            !raft_journal_decode(index, envelope[0], bytes, envelope[1], &entry, &hex))
+            elog(ERROR, "pg_raft: incomplete physical verification descriptor");
+        pfree(bytes);
+        if (strcmp(entry.op_type, RAFT_OP_PARWAL))
+        {
+            if (hex && hex[0]) return 0;
+            if (hex) pfree(hex);
+            continue;
+        }
+        if (!data_descriptor_parse(entry.payload, &d) || !hex ||
+            d.nbytes != strlen(hex) / 2 || (uint64)count + 1 < d.plsn || d.plsn < (uint64)count)
+            return 0;
+        raw = palloc(Max((Size)d.nbytes, (Size)1));
+        if (hex_decode(hex, strlen(hex), raw) != d.nbytes) return 0;
+        pfree(hex);
+        r = &records[d.plsn - 1];
+        if (d.plsn == (uint64)count)
+        {
+            if (r->orig_lsn != d.orig_lsn || r->gxid != d.gxid || r->rmid != d.rmid ||
+                r->info != d.info || r->flags != d.flags || r->len != d.nbytes ||
+                memcmp(r->data, raw, r->len)) return 0;
+            pfree(raw);
+        }
+        else
+        {
+            *r = (PartWALVerifyRecord){d.plsn, d.orig_lsn, d.gxid, d.rmid, d.info,
+                                       d.flags, (uint32)d.nbytes, raw};
+            total += d.nbytes;
+            count++;
+        }
+        if (envelope[2]) foreign_through = d.plsn;
+    }
+    if (!count || !verify(relation, records, count, foreign_through, replay_floor))
+        return 0;
+    *needs_foreign = foreign_through > *replay_floor;
+    return count;
+}
+
 static bool
 data_group_verify_physical_copy(RaftGroupCtx *ctx, BufFile *copy, int64 last_index,
                                 int64 *max_plsn, int64 *physical_max_out)
@@ -7719,8 +7790,39 @@ data_group_verify_physical_copy(RaftGroupCtx *ctx, BufFile *copy, int64 last_ind
     char *hexes[32];
     bool origins[32];
 
+    uint64 replay_floor = 0;
+    bool needs_foreign = false;
+    int64 present_count = 0;
+    ShardVerifyPresentPrefixV1 verify = *find_rendezvous_variable("partdist_verify_present_prefix_v1");
+    if (verify && native_physical_inventory_ctx == ctx && native_physical_inventory_identity)
+    {
+        MemoryContext parent = CurrentMemoryContext;
+        MemoryContext scratch = AllocSetContextCreate(parent, "verified physical prefix", ALLOCSET_DEFAULT_SIZES);
+
+        PG_TRY();
+        {
+            MemoryContextSwitchTo(scratch);
+            PG_TRY(_verify_present);
+            {
+                present_count = data_verify_present_copy(copy,
+                    native_physical_inventory_identity->origin.relation, last_index, verify, &replay_floor, &needs_foreign);
+            }
+            PG_CATCH(_verify_present);
+            {
+                MemoryContextSwitchTo(parent);
+                data_verification_error(ctx, geterrcode());
+                PG_RE_THROW();
+            }
+            PG_END_TRY(_verify_present);
+        }
+        PG_FINALLY(); { MemoryContextSwitchTo(parent); MemoryContextDelete(scratch); } PG_END_TRY();
+        if (!needs_foreign) previous_plsn = present_count;
+        if (!previous_plsn && BufFileSeek(copy, 0, 0, SEEK_SET) != 0)
+            elog(ERROR, "pg_raft: cannot rewind physical verification spool");
+    }
+
     entries = palloc(sizeof(RaftLogEntry) * lengthof(hexes));
-    for (idx = 1; idx <= (uint64)last_index;)
+    for (idx = previous_plsn ? (uint64)last_index + 1 : 1; idx <= (uint64)last_index;)
     {
         TimestampTz batch_started = GetCurrentTimestamp();
         uint64 batch_first = idx;
@@ -7791,7 +7893,16 @@ data_group_verify_physical_copy(RaftGroupCtx *ctx, BufFile *copy, int64 last_ind
             else if (valid && hexes[j] != NULL && hexes[j][0] != '\0')
                 valid = false;
         }
-        if (valid)
+        if (valid && present_count > 0)
+        {
+            /* Every byte has been synced and compared. Only foreign records
+             * beyond the durable page/xid checkpoint need the per-record
+             * foreign-before-ACK fence and the existing replay/writer path. */
+            for (j = 0; valid && j < count; j++)
+                if (origins[j] && (uint64)entry_partition_lsn(entries[j].payload) > replay_floor)
+                    valid = data_entry_verify_origin_and_fence_on_error(ctx, entries[j].payload, hexes[j], true);
+        }
+        else if (valid)
             valid = data_entries_verify_with_origins(ctx, entries, hexes, count, false, origins);
         if (TimestampDifferenceExceeds(batch_started, GetCurrentTimestamp(), 1000))
         {

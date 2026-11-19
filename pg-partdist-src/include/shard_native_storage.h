@@ -24,6 +24,22 @@ typedef bool (*ShardNativeLayoutReaderV1)(const ShardNativeStorageOriginV1 *,
                                          const ShardFileSet *, bool initialize_learner);
 
 struct PartWALCheckpointFile;
+/* A read-only comparison of already present records from one verified RDL
+ * prefix. This interface never appends, advances a cursor or grants a vote. */
+typedef struct PartWALVerifyRecord
+{
+    uint64 plsn;
+    XLogRecPtr orig_lsn;
+    uint64 gxid;
+    uint8 rmid, info, flags;
+    uint32 len;
+    char *data;
+} PartWALVerifyRecord;
+
+typedef bool (*ShardVerifyPresentPrefixV1)(Oid, const PartWALVerifyRecord *, int, uint64, uint64 *);
+extern bool PartWALVerifyPresentPrefix(Oid relation, const PartWALVerifyRecord *records,
+                                       int count, uint64 foreign_through, uint64 *replayed_through);
+
 typedef struct ShardNativeStorageIOV1
 {
     uint32 version, bytes;

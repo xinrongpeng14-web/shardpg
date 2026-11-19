@@ -24,6 +24,7 @@
  *       （fail-closed）。仍未实装的是路由层本身。
  */
 #include "postgres.h"
+#include "shard_native_storage.h"
 #include "dtx_coordinator.h"
 
 #include "access/htup_details.h"
@@ -1643,15 +1644,6 @@ partwal_verify_and_sync_locked(Oid partition_id, uint64 target,
 	return target;
 }
 
-typedef struct PartWALVerifyRecord
-{
-	uint64 plsn;
-	XLogRecPtr orig_lsn;
-	GlobalTransactionId gxid;
-	uint8 rmid, info, flags;
-	uint32 len;
-	char *data;
-} PartWALVerifyRecord;
 static bool partwal_verify_present_batch_locked(Oid,const PartWALVerifyRecord *,int,bool,bool,uint64 *);
 
 static Datum
@@ -1833,7 +1825,8 @@ partwal_verify_present_batch_locked(Oid partition_id,
 {
 	PartWALCheckpointFile chk;
 	PartWALSegName *segments;
-	bool found[32] = {false};
+	bool small[32] = {false};
+	bool *found = count <= (int) lengthof(small) ? small : palloc0(sizeof(bool) * count);
 	bool complete = true;
 	bool suffix_gap = false;
 	char dir[MAXPGPATH];
@@ -1843,7 +1836,8 @@ partwal_verify_present_batch_locked(Oid partition_id,
 	XLogRecPtr maximum_wal = InvalidXLogRecPtr;
 
 	*verified_through = 0;
-
+	if (!records || count < 1)
+		return false;
 	if (!ReadPartWALCheckpointDurable(partition_id, &chk))
 		return false;
 	if (!present_only)
@@ -1914,13 +1908,14 @@ partwal_verify_present_batch_locked(Oid partition_id,
 			}
 			if (rec.partition_lsn > physical_max)
 				physical_max = rec.partition_lsn;
-			for (j = 0; j < count; j++)
+			if (rec.partition_lsn >= records[0].plsn && rec.partition_lsn <= maximum)
 			{
-				const PartWALVerifyRecord *expected = &records[j];
+				/* The descriptor sequence above is strictly consecutive. */
+				const PartWALVerifyRecord *expected;
 				uint32 checked = 0;
+				j = (int)(rec.partition_lsn - records[0].plsn);
+				expected = &records[j];
 
-				if (rec.partition_lsn != expected->plsn)
-					continue;
 				if (found[j] || rec.version != PARTWAL_RECORD_VERSION_3 ||
 					rec.orig_lsn != expected->orig_lsn ||
 					rec.rmid != expected->rmid || rec.info != expected->info ||
@@ -2099,6 +2094,54 @@ partwal_verify_present_batch_locked(Oid partition_id,
 	}
 	WritePartWALCheckpoint(partition_id, chk.relfilenode, chk.last_wal_lsn, chk.last_part_lsn);
 	return true;
+}
+
+/* Compare and fsync every record in a bounded, complete present prefix in one
+ * segment pass. Use the ordinary verifier for a missing tail, an outstanding
+ * foreign replay or a non-contiguous range. The original replay checkpoint,
+ * storage fence, fsync and descriptor/header/body comparisons still apply. */
+bool
+PartWALVerifyPresentPrefix(Oid relation, const PartWALVerifyRecord *records,
+                           int count, uint64 foreign_through, uint64 *replayed_through)
+{
+    uint64 through = 0;
+    uint64 applied = 0;
+    volatile bool ok = false;
+    TimestampTz reload = PgReloadTime;
+    int i;
+
+    if (!superuser() || !OidIsValid(relation) || count < 1 || count > 65536 || !records || !replayed_through ||
+        records[0].plsn != 1 || foreign_through > (uint64) count ||
+        !enableFsync || ConfigReloadPending || !PartWALCtl || !PartWALCtl->lock)
+        return false;
+    for (i = 0; i < count; i++)
+        if (records[i].plsn != (uint64)i + 1 || !partwal_valid_record_class(records[i].flags))
+            return false;
+    ShardDurablePinTransaction();
+    if (!ShardStorageTryTransactionWriteLock(relation))
+        return false;
+    /* All page replay, promotion/demotion and conflict truncation take this
+     * fence exclusively. A read-only byte comparison may coexist with other
+     * readers. Unreplayed foreign records still require the original writer. */
+    if (!PartWALConflictReplayTryShared(relation))
+        return false;
+    PG_TRY();
+    {
+        ShardApplyCheckpoint cp;
+        if (foreign_through && ReadApplyCheckpoint(relation, &cp, NULL))
+            applied = cp.durable_part_lsn;
+        {
+            LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+            PG_TRY(_prefix);
+            {
+                ok = partwal_verify_present_batch_locked(relation, records, count, false, true, &through);
+            }
+            PG_FINALLY(_prefix); { LWLockRelease(PartWALCtl->lock); } PG_END_TRY(_prefix);
+        }
+    }
+    PG_FINALLY(); { PartWALConflictReplayUnlock(relation, false); } PG_END_TRY();
+    *replayed_through = applied;
+    return ok && through == (uint64)count && enableFsync && !ConfigReloadPending && reload == PgReloadTime;
 }
 
 PG_FUNCTION_INFO_V1(pg_partdist_partwal_verify_and_sync_batch);
