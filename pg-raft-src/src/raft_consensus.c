@@ -24667,10 +24667,12 @@ pg_raft_group_prepare_learner_baseline(PG_FUNCTION_ARGS)
             /* Election authenticates the journal, not the source heap. Pin the
              * actual files before proving their replay/locally authored tail.
              * Never wait for a writer while owning replication or run the
-             * physical verifier under the group's transition lock. */
+             * physical verifier under the group's transition lock. ShareRowExclusive
+             * excludes writers without logging an AccessExclusive standby lock
+             * (and assigning an XID before the emitter's standalone check). */
             raft_transition_release(&transition);
             transition_held = false;
-            if (local <= 0 || !ConditionalLockRelationOid((Oid)local, AccessExclusiveLock))
+            if (local <= 0 || !ConditionalLockRelationOid((Oid)local, ShareRowExclusiveLock))
                 ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
                                 errmsg("pg_raft: learner baseline source relation is unavailable or busy")));
             bound = DatumGetInt64(DirectFunctionCall1(pg_raft_group_committed_plsn,
