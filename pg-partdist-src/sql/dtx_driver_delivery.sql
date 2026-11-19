@@ -1,3 +1,15 @@
+-- Retry positions are independent scheduling hints. Upgrading an old catalog
+-- starts each new scan at zero without changing any decision or receipt.
+DO $cursor_upgrade$
+BEGIN
+ IF (SELECT count(*) FROM pg_attribute WHERE attrelid='partdist.dtx_dispatch_cursor'::regclass
+      AND attname IN ('last_rejected_id','last_chosen_id','last_driver_id') AND NOT attisdropped) <> 3 THEN
+  ALTER TABLE partdist.dtx_dispatch_cursor
+    ADD COLUMN IF NOT EXISTS last_rejected_id bigint NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS last_chosen_id bigint NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS last_driver_id bigint NOT NULL DEFAULT 0;
+ END IF;
+END $cursor_upgrade$;
 -- Native history, not dtx_driver_state, authorizes visibility and delivery.
 -- A row without decided_plsn is a sealed-but-undecided transaction; neither
 -- an absent row nor an untimestamped COMMIT choice grants visibility.
@@ -67,7 +79,7 @@ BEGIN
   RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='native driver dispatch requires the internal administrator';
  END IF;
  IF NOT pg_try_advisory_xact_lock(1936745540,2) THEN RETURN 0; END IF;
- SELECT last_id INTO STRICT cursor_id FROM partdist.dtx_dispatch_cursor WHERE singleton;
+ SELECT last_driver_id INTO STRICT cursor_id FROM partdist.dtx_dispatch_cursor WHERE singleton;
  FOR locator IN
   SELECT s.coord_gsid,s.gxid FROM partdist.dtx_driver_state s
   JOIN partdist.pg_raft_group_status() g ON g.group_id=s.coord_gsid AND g.state='leader'
@@ -78,7 +90,7 @@ BEGIN
         OR retry.next_attempt<=clock_timestamp())
   ORDER BY (s.gxid<=cursor_id),s.gxid LIMIT 1
  LOOP
-  UPDATE partdist.dtx_dispatch_cursor SET last_id=locator.gxid WHERE singleton;
+  UPDATE partdist.dtx_dispatch_cursor SET last_driver_id=locator.gxid WHERE singleton;
   BEGIN
    SELECT * INTO STRICT canonical FROM partdist.dtx_driver_outcome_committed(locator.coord_gsid,locator.gxid);
    IF canonical.decided_plsn=0 AND canonical.chosen_plsn>0 THEN

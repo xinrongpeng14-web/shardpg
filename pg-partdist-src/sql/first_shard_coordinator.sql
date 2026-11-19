@@ -277,6 +277,18 @@ CREATE TABLE IF NOT EXISTS partdist.dtx_dispatch_cursor (
     singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
     last_id bigint NOT NULL DEFAULT 0
 );
+-- Retry positions are independent scheduling hints. Upgrading an old catalog
+-- starts each new scan at zero without changing any decision or receipt.
+DO $cursor_upgrade$
+BEGIN
+ IF (SELECT count(*) FROM pg_attribute WHERE attrelid='partdist.dtx_dispatch_cursor'::regclass
+      AND attname IN ('last_rejected_id','last_chosen_id','last_driver_id') AND NOT attisdropped) <> 3 THEN
+  ALTER TABLE partdist.dtx_dispatch_cursor
+    ADD COLUMN IF NOT EXISTS last_rejected_id bigint NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS last_chosen_id bigint NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS last_driver_id bigint NOT NULL DEFAULT 0;
+ END IF;
+END $cursor_upgrade$;
 -- Delivery scheduling only, never an outcome or FORGET certificate. Older
 -- presumed ABORT records may legitimately have no participant set and must
 -- retain their canonical history. Replaying those records in a tight loop
@@ -705,7 +717,8 @@ REVOKE ALL ON FUNCTION partdist.dtx_deliver_terminal(bigint,bigint,integer,bigin
 CREATE OR REPLACE FUNCTION partdist.dtx_dispatch()
 RETURNS integer LANGUAGE plpgsql SET search_path=pg_catalog,partdist AS $$
 DECLARE d record; n record; delivered integer:=0; result text; complete boolean;
-        cursor_id bigint; rejected jsonb; rejected_shards bigint[]; target record;
+        cursor_id bigint; rejected_cursor bigint; chosen_cursor bigint; remote_detail text;
+        rejected jsonb; rejected_shards bigint[]; target record;
         registered jsonb; expected_identity jsonb; canonical record; delivery record;
 BEGIN
     IF NOT pg_try_advisory_xact_lock(1936745540,1) THEN RETURN 0; END IF;
@@ -720,7 +733,8 @@ BEGIN
         END;
     END LOOP;
     delivered:=delivered+partdist.dtx_dispatch_driver_terminals();
-    SELECT last_id INTO cursor_id FROM partdist.dtx_dispatch_cursor WHERE singleton;
+    SELECT last_id,last_rejected_id,last_chosen_id INTO STRICT cursor_id,rejected_cursor,chosen_cursor
+      FROM partdist.dtx_dispatch_cursor WHERE singleton;
     -- The client can abort before sealing or can fail during a read. Those
     -- branches never enter PREPARE, but their independent negative votes
     -- still need a durable terminal decision and ordinary dispatch cleanup.
@@ -734,9 +748,9 @@ BEGIN
                AND NOT EXISTS(SELECT FROM partdist.dtx_outcome o
                    WHERE o.dtxid=t.dtxid AND o.coord_gsid=t.coord_gsid
                      AND o.decided_plsn>0)
-             ORDER BY (t.dtxid <= cursor_id),t.dtxid LIMIT 1
+             ORDER BY (t.dtxid <= rejected_cursor),t.dtxid LIMIT 1
     LOOP
-        UPDATE partdist.dtx_dispatch_cursor SET last_id=d.dtxid WHERE singleton;
+        UPDATE partdist.dtx_dispatch_cursor SET last_rejected_id=d.dtxid WHERE singleton;
         BEGIN
             rejected:=partdist.dtx_self(format(
                 'SELECT coalesce(partdist.dtx_rejected_plan(%s)::text,''null'')',d.dtxid))::jsonb;
@@ -785,16 +799,17 @@ BEGIN
         EXCEPTION WHEN OTHERS THEN
             -- Phase/negative votes and any independently durable decision
             -- survive this retry. Never delete evidence or overwrite COMMIT.
+            GET STACKED DIAGNOSTICS remote_detail = PG_EXCEPTION_DETAIL;
             RAISE LOG 'VACU rejected transaction % awaits durable ABORT (SQLSTATE %): %',
-                d.dtxid,SQLSTATE,SQLERRM;
+                d.dtxid,SQLSTATE,SQLERRM USING DETAIL = coalesce(remote_detail,'');
         END;
     END LOOP;
     FOR d IN SELECT dd.dtxid FROM partdist.dtx_outcome dd
              JOIN partdist.pg_raft_group_status() g ON g.group_id=dd.coord_gsid
              WHERE g.state='leader' AND dd.chosen_plsn>0 AND dd.decided_plsn=0
-             ORDER BY (dd.dtxid <= cursor_id),dd.dtxid LIMIT 1
+             ORDER BY (dd.dtxid <= chosen_cursor),dd.dtxid LIMIT 1
     LOOP
-        UPDATE partdist.dtx_dispatch_cursor SET last_id=d.dtxid WHERE singleton;
+        UPDATE partdist.dtx_dispatch_cursor SET last_chosen_id=d.dtxid WHERE singleton;
         BEGIN
             PERFORM partdist.dtx_complete_commit(d.dtxid);
         EXCEPTION WHEN OTHERS THEN
@@ -817,48 +832,54 @@ BEGIN
              ORDER BY EXISTS(SELECT FROM partdist.dtx_coord_tx t WHERE t.dtxid=dd.dtxid) DESC,
                       (dd.dtxid <= cursor_id),dd.dtxid LIMIT 1
     LOOP
-        -- A former coordinator still owns its local registration/votes.
-        -- Its successor cannot delete those rows. Re-delivery of a positive
-        -- immutable outcome is safe on either node, but only after checking
-        -- the original committed descriptor and ParWAL, never just this SQL
-        -- locator. No new decision/CTS or data-group proposal is made here.
-        SELECT * INTO canonical FROM partdist.dtx_peek(d.coord_gsid,d.dtxid);
-        IF NOT FOUND OR canonical.verdict IS DISTINCT FROM d.verdict::integer
-           OR canonical.commit_ts IS DISTINCT FROM d.commit_ts THEN
-            RAISE EXCEPTION USING ERRCODE='XX001',
-                MESSAGE='coordinator delivery locator differs from its canonical committed decision';
-        END IF;
-        SELECT * INTO STRICT delivery FROM partdist.dtx_deliver_terminal(
-            d.dtxid,d.coord_gsid,d.verdict::integer,d.commit_ts);
-        complete:=delivery.complete;delivered:=delivered+delivery.delivered;
-        IF complete THEN
-            BEGIN
-                result:=partdist.dtx_tso_rpc(format(
-                    'WITH removed AS (DELETE FROM partdist.dtx_route WHERE gxid=%s AND coord_gsid=%s RETURNING 1) SELECT true',
-                    d.dtxid,d.coord_gsid));
-                IF result IS DISTINCT FROM 't' THEN
-                    RAISE EXCEPTION 'original route cleanup outcome is unknown';
-                END IF;
-                DELETE FROM partdist.dtx_coord_branch WHERE dtxid=d.dtxid;
-                DELETE FROM partdist.dtx_coord_tx WHERE dtxid=d.dtxid;
-            EXCEPTION WHEN OTHERS THEN
-                -- Keep the original retry source until route removal is
-                -- confirmed. The canonical decision is never rolled back.
-                complete:=false;
-                RAISE LOG 'VACU transaction % route cleanup awaits retry (SQLSTATE %): %',
-                    d.dtxid,SQLSTATE,SQLERRM;
-            END;
-        END IF;
-        -- Retry failures promptly; periodically revisit even a confirmed
-        -- delivery because a slow PREPARE may become visible later. No
-        -- acknowledgement, terminal decision, or source cleanup is inferred
-        -- from this timestamp. Newly registered coordinations bypass it.
-        INSERT INTO partdist.dtx_dispatch_retry(dtxid,coord_gsid,decided_plsn,next_attempt)
-        VALUES(d.dtxid,d.coord_gsid,d.decided_plsn,
-               clock_timestamp()+CASE WHEN complete THEN interval '60 seconds' ELSE interval '1 second' END)
-        ON CONFLICT(dtxid) DO UPDATE SET coord_gsid=EXCLUDED.coord_gsid,
-            decided_plsn=EXCLUDED.decided_plsn,next_attempt=EXCLUDED.next_attempt;
         UPDATE partdist.dtx_dispatch_cursor SET last_id=d.dtxid WHERE singleton;
+        BEGIN
+            -- A former coordinator still owns its local registration/votes.
+            -- Its successor cannot delete those rows. Re-delivery of a positive
+            -- immutable outcome is safe on either node, but only after checking
+            -- the original committed descriptor and ParWAL, never just this SQL
+            -- locator. No new decision/CTS or data-group proposal is made here.
+            SELECT * INTO canonical FROM partdist.dtx_peek(d.coord_gsid,d.dtxid);
+            IF NOT FOUND OR canonical.verdict IS DISTINCT FROM d.verdict::integer
+               OR canonical.commit_ts IS DISTINCT FROM d.commit_ts THEN
+                RAISE EXCEPTION USING ERRCODE='XX001',
+                    MESSAGE='coordinator delivery locator differs from its canonical committed decision';
+            END IF;
+            SELECT * INTO STRICT delivery FROM partdist.dtx_deliver_terminal(
+                d.dtxid,d.coord_gsid,d.verdict::integer,d.commit_ts);
+            complete:=delivery.complete;delivered:=delivered+delivery.delivered;
+            IF complete THEN
+                BEGIN
+                    result:=partdist.dtx_tso_rpc(format(
+                        'WITH removed AS (DELETE FROM partdist.dtx_route WHERE gxid=%s AND coord_gsid=%s RETURNING 1) SELECT true',
+                        d.dtxid,d.coord_gsid));
+                    IF result IS DISTINCT FROM 't' THEN
+                        RAISE EXCEPTION 'original route cleanup outcome is unknown';
+                    END IF;
+                    DELETE FROM partdist.dtx_coord_branch WHERE dtxid=d.dtxid;
+                    DELETE FROM partdist.dtx_coord_tx WHERE dtxid=d.dtxid;
+                EXCEPTION WHEN OTHERS THEN
+                    -- Keep the original retry source until route removal is
+                    -- confirmed. The canonical decision is never rolled back.
+                    complete:=false;
+                    RAISE LOG 'VACU transaction % route cleanup awaits retry (SQLSTATE %): %',
+                        d.dtxid,SQLSTATE,SQLERRM;
+                END;
+            END IF;
+            -- Retry failures promptly; periodically revisit even a confirmed
+            -- delivery because a slow PREPARE may become visible later. No
+            -- acknowledgement, terminal decision, or source cleanup is inferred
+            -- from this timestamp. Newly registered coordinations bypass it.
+            INSERT INTO partdist.dtx_dispatch_retry(dtxid,coord_gsid,decided_plsn,next_attempt)
+            VALUES(d.dtxid,d.coord_gsid,d.decided_plsn,
+                   clock_timestamp()+CASE WHEN complete THEN interval '60 seconds' ELSE interval '1 second' END)
+            ON CONFLICT(dtxid) DO UPDATE SET coord_gsid=EXCLUDED.coord_gsid,
+                decided_plsn=EXCLUDED.decided_plsn,next_attempt=EXCLUDED.next_attempt;
+        EXCEPTION WHEN OTHERS THEN
+            GET STACKED DIAGNOSTICS remote_detail = PG_EXCEPTION_DETAIL;
+            RAISE LOG 'VACU terminal delivery for transaction % is pending (SQLSTATE %): %',
+                d.dtxid,SQLSTATE,SQLERRM USING DETAIL = coalesce(remote_detail,'');
+        END;
     END LOOP;
     RETURN delivered;
 END $$;
