@@ -13332,6 +13332,8 @@ peer_mark_result(RaftPeer *p, bool reachable)
  * 合并」的第一步：合并的是连接，报文仍按组发），连接坏掉时丢弃重建。
  */
 static PGconn *peer_conn[RAFT_MAX_PEERS];
+/* Only the heartbeat worker may drain a late, uncounted reply. */
+static TimestampTz peer_heartbeat_pending[RAFT_MAX_PEERS];
 static RniNodeIdentity peer_conn_identity[RAFT_MAX_PEERS];
 static uint64 peer_conn_control_format[RAFT_MAX_PEERS];
 static bool peer_conn_secure[RAFT_MAX_PEERS];
@@ -13380,6 +13382,7 @@ peer_conn_reset(int slot)
         peer_conn[slot] = NULL;
     }
     memset(&peer_conn_identity[slot], 0, sizeof(peer_conn_identity[slot]));
+    peer_heartbeat_pending[slot] = 0;
     peer_conn_control_format[slot] = 0;
     peer_conn_secure[slot] = false;
 }
@@ -13624,6 +13627,11 @@ peer_conn_get(RaftPeer *p)
         peer_conn_failure_detail = "address_lookup: target has no usable address slot";
         return NULL;
     }
+
+    /* A vote, barrier or append cannot use a connection with a timed-out
+     * heartbeat still in flight. Its reply belongs to the old request. */
+    if (peer_heartbeat_pending[slot])
+        peer_conn_reset(slot);
 
     /* The local immutable identity must still be valid even when the
      * remote session was authenticated before it changed or disappeared. */
@@ -14990,6 +14998,59 @@ hb_apply_one(int slot, const HbItem *it, bool responded, int64 rt, int ok)
         raft_record_peer_nack(&ctx, slot, it->term, it->prev_idx, true);
 }
 
+/* An expired heartbeat is a failed observation. Under CPU pressure its
+ * ReadyForQuery often arrives just after the heartbeat deadline. Avoid
+ * restarting authenticated PostgreSQL sessions for all such peers on each
+ * tick. Discard every late result; only a fully idle connection may go back
+ * through the usual identity and credential checks for a NEW request. */
+static PGconn *
+hb_peer_connection(int slot)
+{
+    PGconn *conn = peer_conn[slot];
+
+    if (peer_heartbeat_pending[slot])
+    {
+        if (conn && PQstatus(conn) == CONNECTION_OK &&
+            !TimestampDifferenceExceeds(peer_heartbeat_pending[slot],
+                                       GetCurrentTimestamp(), RAFT_RPC_EXEC_TIMEOUT_MS) &&
+            PQconsumeInput(conn))
+        {
+            for (;;)
+            {
+                PGresult *res;
+                ExecStatusType status;
+
+                if (PQisBusy(conn))
+                    return NULL;
+                res = PQgetResult(conn);
+                if (res == NULL)
+                {
+                    if (PQtransactionStatus(conn) == PQTRANS_IDLE)
+                        peer_heartbeat_pending[slot] = 0;
+                    break;
+                }
+                status = PQresultStatus(res);
+                PQclear(res);
+                if (status != PGRES_TUPLES_OK && status != PGRES_FATAL_ERROR)
+                    break;
+            }
+        }
+        if (peer_heartbeat_pending[slot])
+            peer_conn_reset(slot);
+    }
+    return peer_conn_get(&peers[slot]);
+}
+
+static void
+hb_unconfirmed(int slot, PGconn *conn, bool missing_result)
+{
+    if (missing_result && conn == peer_conn[slot] && PQstatus(conn) == CONNECTION_OK &&
+        PQtransactionStatus(conn) == PQTRANS_ACTIVE)
+        peer_heartbeat_pending[slot] = GetCurrentTimestamp();
+    else
+        peer_conn_reset(slot);
+}
+
 /*
  * P7-N41：关掉收集模式，把各对端批次各用一条 RPC **并发**发出、统一收回执。
  * 回执格式：每组一行 "group_id term ok"，换行分隔。
@@ -15018,7 +15079,7 @@ hb_flush(void)
         if (hb_n[s] == 0)
             continue;
         if (peer_in_backoff(&peers[s]) ||
-            (conns[s] = peer_conn_get(&peers[s])) == NULL)
+            (conns[s] = hb_peer_connection(s)) == NULL)
         {
             if (conns[s] == NULL && !peer_in_backoff(&peers[s]))
                 peer_mark_result(&peers[s], false);
@@ -15063,10 +15124,12 @@ hb_flush(void)
     {
         PGresult   *res;
         bool        got = false;
+        bool        missing_result;
 
         if (!sent[s])
             continue;
         res = pq_result_bounded(conns[s], start, timeout_ms);
+        missing_result = res == NULL;
         if (res != NULL && PQresultStatus(res) == PGRES_TUPLES_OK &&
             PQntuples(res) == 1 && !PQgetisnull(res, 0, 0))
         {
@@ -15141,7 +15204,7 @@ hb_flush(void)
             PQclear(res);
         if (!got)
         {
-            peer_conn_reset(s);
+            hb_unconfirmed(s, conns[s], missing_result);
             peer_mark_result(&peers[s], false);
             for (k = 0; k < hb_n[s]; k++)
                 hb_apply_one(s, &hb_items[s][k], false, 0, 0);
