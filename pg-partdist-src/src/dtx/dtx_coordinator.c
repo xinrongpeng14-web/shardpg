@@ -60,6 +60,7 @@
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
 #include "utils/numeric.h"
+#include "utils/resowner.h"
 #include "utils/snapmgr.h"
 #include "utils/timestamp.h"
 #include "utils/uuid.h"
@@ -1866,6 +1867,9 @@ native_driver_finish(const char *gid)
 {
     NativeDriverContext *d = native_driver;
     MemoryContext previous;
+    ResourceOwner previous_owner = CurrentResourceOwner;
+    ResourceOwner volatile finish_owner = NULL;
+    volatile bool finished = false;
     TimestampTz started = GetCurrentTimestamp();
     ErrorContextCallback callback;
     char *request, *sql, *reply;
@@ -1880,6 +1884,11 @@ native_driver_finish(const char *gid)
     d->phase = NATIVE_DRIVER_FINISHING;
     PG_TRY();
     {
+        /* PREPARE released the original transaction owner. Wire validation
+         * uses PostgreSQL's resource-owned SHA-256 contexts here while each
+         * consensus operation runs on its own autonomous connection. */
+        finish_owner = ResourceOwnerCreate(NULL, "VACU native driver finish");
+        CurrentResourceOwner = finish_owner;
         request = DatumGetCString(DirectFunctionCall1(uuid_out,UUIDPGetDatum(&d->request)));
         sql = psprintf("SELECT partdist.pg_raft_dtx_driver_vote(" INT64_FORMAT "," INT64_FORMAT ",%s::uuid)",
                        d->coordinator,d->gxid,quote_literal_cstr(request));
@@ -1907,10 +1916,19 @@ native_driver_finish(const char *gid)
             !TransactionIdDidCommit(XidFromFullTransactionId(FullTransactionIdFromU64(d->native_xid))))
             ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
                             errmsg("native driver COMMIT is durable but original local completion is not confirmed")));
+        finished = true;
     }
     PG_FINALLY();
     {
         error_context_stack = callback.previous;
+        if (finish_owner != NULL)
+        {
+            ResourceOwnerRelease(finish_owner, RESOURCE_RELEASE_BEFORE_LOCKS, finished, true);
+            ResourceOwnerRelease(finish_owner, RESOURCE_RELEASE_LOCKS, finished, true);
+            ResourceOwnerRelease(finish_owner, RESOURCE_RELEASE_AFTER_LOCKS, finished, true);
+            CurrentResourceOwner = previous_owner;
+            ResourceOwnerDelete(finish_owner);
+        }
         MemoryContextSwitchTo(previous);
         native_driver_reset();
     }
