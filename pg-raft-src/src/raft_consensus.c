@@ -18590,22 +18590,22 @@ handle_append_entries(RaftGroupCtx *ctx, int64 in_term, int leader_id,
         {
             ctx->cons->last_leader_contact = GetCurrentTimestamp();
             reset_election_deadline_locked(ctx);
-            liveness_only = raft_in_hb_multi && leader_commit > 0 &&
-                prev_idx == leader_commit && ctx->log->commit_index == leader_commit &&
-                ctx->log->last_log_index == leader_commit &&
-                !ctx->g->physical_conflict_pending && !ctx->g->ingress_pending &&
-                ctx->g->ingress_inventory_pid == 0 &&
-                !ctx->g->ingress_inventory_recovery_required;
+            liveness_only = raft_in_hb_multi &&
+                ((leader_commit > 0 && prev_idx == leader_commit &&
+                  ctx->log->commit_index == leader_commit &&
+                  ctx->log->last_log_index == leader_commit) ||
+                 ctx->g->physical_conflict_pending || ctx->g->ingress_pending ||
+                 ctx->g->ingress_inventory_pid != 0 ||
+                 ctx->g->ingress_inventory_recovery_required);
         }
         SpinLockRelease(&ctx->log->mutex);
         SpinLockRelease(&ctx->cons->mutex);
     }
 
-    /* The recognized leader and this settled follower already report the
-     * same committed boundary. This background message only renews the
-     * election timer. It returns no term/ACK that could advance match,
-     * commit or a read barrier. All catch-up and standalone requests still
-     * take the synchronized validation path. */
+    /* For a settled prefix or one awaiting physical recovery, the recognized
+     * leader can renew the timer without blocking the batch on this group's
+     * inventory scan. Standalone catch-up and read barriers still verify the
+     * bytes. No ACK or log-mismatch hint comes from renewing the timer. */
     if (liveness_only)
     {
         *out_term = 0;
