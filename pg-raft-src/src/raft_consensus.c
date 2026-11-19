@@ -1780,6 +1780,7 @@ static RaftLogEntry *log_slot(RaftGroupCtx *ctx, int64 index);
 /* T7.20（P7-R1）：成员变更条目。payload = {"members":[a,b,c]} */
 #define RAFT_OP_CONFIG "OP_CONFIG"
 static bool original_recovery_api_active = false;
+static bool cleanup_fence_api_active = false;
 static bool table_activation_api_active = false;
 
 /* A physical baseline pauses its relation, not Raft heartbeats/elections.
@@ -6995,8 +6996,12 @@ raft_journal_append_as_leader(RaftGroupCtx *ctx, int64 expected, int64 term,
                                         errmsg("pg_raft: local ParWAL lacks an exact recoverable durable descriptor"),
                                         errhint("Reconcile the original durable local capture and retry the same record.")));
                 }
-                else if (hex != NULL || (strcmp(op, "OP_NOOP") && strcmp(op, RAFT_OP_CONFIG) &&
-                         (strcmp(op,"OP_REBASE") || !original_recovery_api_active)))
+                else if (hex != NULL ||
+                         (strcmp(op, "OP_NOOP") && strcmp(op, RAFT_OP_CONFIG) &&
+                          (strcmp(op, "OP_REBASE") || !original_recovery_api_active) &&
+                          (!cleanup_fence_api_active ||
+                           (strcmp(op, RAFT_OP_CLEANUP_BEGIN) &&
+                            strcmp(op, RAFT_OP_CLEANUP_RELEASE)))))
                     ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
                                     errmsg("pg_raft: unsupported data-group operation")));
             }
@@ -24048,10 +24053,20 @@ pg_raft_group_cleanup_fence_propose(PG_FUNCTION_ARGS)
                 SpinLockRelease(&ctx.log->mutex);
                 if (valid && !index)
                 {
-                    int64 appended;
-                    appended = raft_journal_append_as_leader(&ctx, 0, term,
-                        release ? RAFT_OP_CLEANUP_RELEASE : RAFT_OP_CLEANUP_BEGIN,
-                        payload, NULL, NULL);
+                    volatile int64 appended;
+
+                    cleanup_fence_api_active = true;
+                    PG_TRY(_fence_scope);
+                    {
+                        appended = raft_journal_append_as_leader(&ctx, 0, term,
+                            release ? RAFT_OP_CLEANUP_RELEASE : RAFT_OP_CLEANUP_BEGIN,
+                            payload, NULL, NULL);
+                    }
+                    PG_FINALLY(_fence_scope);
+                    {
+                        cleanup_fence_api_active = false;
+                    }
+                    PG_END_TRY(_fence_scope);
                     valid = appended > 0;
                     if (valid) index = (uint64)appended;
                 }
