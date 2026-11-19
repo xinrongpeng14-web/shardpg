@@ -22190,6 +22190,7 @@ pg_raft_control_anchor_capability(PG_FUNCTION_ARGS)
     LOCKTAG transition;
     uint64 caps = 0;
     volatile bool valid = false;
+    bool prefix_settled;
     volatile int saved_errno = 0;
     bool member = false;
     int i;
@@ -22216,8 +22217,8 @@ pg_raft_control_anchor_capability(PG_FUNCTION_ARGS)
         valid = group_membership_machine_locked(&ctx, &machine) && !machine.has_pending &&
                 machine.committed.phase == RAFT_MEMBERSHIP_STABLE &&
                 machine.committed.config_index == (uint64)config_index &&
-                machine.committed.config_term == (uint64)config_term &&
-                ctx.log->last_log_index == ctx.log->commit_index;
+                machine.committed.config_term == (uint64)config_term;
+        prefix_settled = ctx.log->last_log_index == ctx.log->commit_index;
         if (valid)
         {
             member = raft_membership_is_voter(&machine.committed, pg_raft_node_id) == 1;
@@ -22230,13 +22231,17 @@ pg_raft_control_anchor_capability(PG_FUNCTION_ARGS)
         {
             uint64 last = 0, visited = 0;
 
+            /* Observing an already durable format does not upgrade the journal.
+             * Its committed configuration is checked even during ordinary appends. */
             if (rdl_get_capabilities(guard.journal, &caps) < 0 ||
+                (!prefix_settled && !(caps & RDL_CAP_CONTROL_ANCHOR)) ||
                 rdl_last_index(guard.journal, &last) < 0 || last > SIZE_MAX ||
                 (enable && !(caps & RDL_CAP_CONTROL_ANCHOR) &&
                  (rdl_visit_entries(guard.journal, 1, SIZE_MAX, control_upgrade_reserved_entry,
                                     &caps, &visited) < 0 || visited != last)))
             { saved_errno = errno ? errno : EILSEQ; valid = false; }
-            if (valid && enable && rdl_enable_capabilities(guard.journal, RDL_CAP_CONTROL_ANCHOR) < 0)
+            if (valid && enable && !(caps & RDL_CAP_CONTROL_ANCHOR) &&
+                rdl_enable_capabilities(guard.journal, RDL_CAP_CONTROL_ANCHOR) < 0)
             { saved_errno = errno; valid = false; }
             if (valid && rdl_get_capabilities(guard.journal, &caps) < 0)
             { saved_errno = errno; valid = false; }
@@ -32514,6 +32519,7 @@ pg_raft_control_database_format(PG_FUNCTION_ARGS)
     RaftMembershipMachine machine;
     LOCKTAG transition;
     volatile bool valid = false;
+    bool prefix_settled;
     uint64 caps = 0, last = 0, visited = 0;
 
     observation = DirectFunctionCall4(pg_raft_control_anchor_capability,
@@ -32529,12 +32535,13 @@ pg_raft_control_database_format(PG_FUNCTION_ARGS)
         valid = group_membership_machine_locked(&ctx, &machine) && !machine.has_pending &&
                 machine.committed.phase == RAFT_MEMBERSHIP_STABLE &&
                 machine.committed.config_index == (uint64)config_index &&
-                machine.committed.config_term == (uint64)config_term &&
-                ctx.log->last_log_index == ctx.log->commit_index;
+                machine.committed.config_term == (uint64)config_term;
+        prefix_settled = ctx.log->last_log_index == ctx.log->commit_index;
         SpinLockRelease(&ctx.log->mutex);
         if (valid && raft_journal_open(&ctx, &guard))
         {
-            valid = rdl_get_capabilities(guard.journal, &caps) == 0;
+            valid = rdl_get_capabilities(guard.journal, &caps) == 0 &&
+                    (prefix_settled || (caps & RDL_CAP_CONTROL_DB_BIND));
             if (valid && enable && !(caps & RDL_CAP_CONTROL_DB_BIND))
                 valid = rdl_last_index(guard.journal, &last) == 0 && last <= SIZE_MAX &&
                         rdl_visit_entries(guard.journal, 1, SIZE_MAX,
