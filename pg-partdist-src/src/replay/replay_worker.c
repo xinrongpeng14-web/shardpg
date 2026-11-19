@@ -874,6 +874,24 @@ ReplaySlotAccessState(Oid relid, bool *invalid, bool *dirty)
         *invalid = true;
 }
 
+/* This is only a scheduling hint for a pure SELECT. The complete existing
+ * access gate runs afterwards, including replay mapping and replica-shell
+ * checks. Reconciliation errors and actual leadership changes remain fenced. */
+void
+ShardReplicaWaitReadIngress(Oid relid)
+{
+    char *name = get_rel_name(relid);
+    if (name && IsCitusShardName(name))
+    {
+        void **slot = find_rendezvous_variable("pg_raft_wait_read_ingress_v1");
+        const char *budget = GetConfigOption("shardpg.prepare_timeout_ms", true, false);
+        int ms;
+        if (*slot && budget && parse_int(budget, &ms, GUC_UNIT_MS, NULL))
+            ((void (*)(int64, Oid, int))*slot)(strtoll(strrchr(name, '_') + 1, NULL, 10), relid, ms);
+    }
+    if (name) pfree(name);
+}
+
 void
 ShardReplicaAccessGate(Oid relid, const char *what)
 {

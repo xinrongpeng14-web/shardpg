@@ -1061,6 +1061,8 @@ _PG_init(void)
         *rv = (void *) pg_raft_data_group_role;
         rv = find_rendezvous_variable("pg_raft_data_group_service_ready_fn");
         *rv = (void *) pg_raft_data_group_service_ready;
+        rv = find_rendezvous_variable("pg_raft_wait_read_ingress_v1");
+        *rv = (void *) pg_raft_wait_read_ingress;
     }
 
     /* POSTMASTER GUC 只能在 shared_preload 阶段注册；CREATE EXTENSION 会再次加载 .so */

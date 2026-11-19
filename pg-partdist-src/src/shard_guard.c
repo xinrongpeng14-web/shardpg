@@ -488,7 +488,11 @@ ShardGuardCheckPlan(PlannedStmt *pstmt)
 		RangeTblEntry *rte = (RangeTblEntry *) lfirst(lc);
 
 		if (rte != NULL && rte->rtekind == RTE_RELATION)
+		{
+			if (pstmt->commandType == CMD_SELECT && !pstmt->hasModifyingCTE && pstmt->rowMarks == NIL)
+				ShardReplicaWaitReadIngress(rte->relid);
 			ShardReplicaAccessGate(rte->relid, "查询");
+		}
 	}
 
 	/*

@@ -532,6 +532,7 @@ extern TransactionId ShardDataRecordShardXid(Oid shard_oid, const XLogRecord *re
 extern bool allow_replica_access;
 
 /* 副本壳表的本地访问闸门（fail-closed）；what 用于错误文案 */
+extern void ShardReplicaWaitReadIngress(Oid relid);
 extern void ShardReplicaAccessGate(Oid relid, const char *what);
 
 /*

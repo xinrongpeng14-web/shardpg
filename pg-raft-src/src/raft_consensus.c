@@ -28566,6 +28566,59 @@ pg_raft_data_group_consensus_role(int64 group_id, bool *is_leader, int64 *term)
     return result;
 }
 
+/*
+ * A committed leader may be temporarily fenced while its physical ingress is
+ * reconciled. Waiting here grants no access. The caller rechecks replay state,
+ * role and the current-term service proof after the wait, on the original
+ * connection and snapshot. Never wait for our own outstanding capture.
+ */
+void
+pg_raft_wait_read_ingress(int64 group_id, Oid relation, int budget_ms)
+{
+    RaftGroupCtx ctx;
+    int64 first_term = 0;
+    TimestampTz start = GetCurrentTimestamp();
+
+    if (budget_ms <= 0 || !pg_raft_raft_enabled || !RaftGroups ||
+        !IsTransactionState() || TransactionIdIsValid(GetTopTransactionIdIfAny()))
+        return;
+    raft_pins_scope_begin();
+    PG_TRY();
+    {
+        if (raft_group_ctx(group_id, &ctx))
+        {
+            for (;;)
+            {
+                bool wait, self_owner;
+                SpinLockAcquire(&ctx.cons->mutex);
+                SpinLockAcquire(&ctx.log->mutex);
+                if (!first_term) first_term = ctx.cons->current_term;
+                wait = first_term > 0 && ctx.cons->current_term == first_term &&
+                       ctx.cons->state == RAFT_LEADER && ctx.g->service_ready_term == first_term &&
+                       ctx.g->log_restored && ctx.g->hs_loaded && !ctx.g->hs_failed &&
+                       !ctx.g->physical_conflict_pending && ctx.g->admitted_local_oid == relation &&
+                       ctx.g->ingress_inventory_pid != MyProcPid &&
+                       (ctx.g->ingress_pending || ctx.g->ingress_inventory_pid ||
+                        ctx.g->ingress_inventory_recovery_required);
+                SpinLockRelease(&ctx.log->mutex);
+                SpinLockRelease(&ctx.cons->mutex);
+                SpinLockAcquire(&RaftGroups->mutex);
+                self_owner = ctx.g->closing ||
+                    (ctx.g->replicate_in_progress && ctx.g->replicate_pid == MyProcPid);
+                SpinLockRelease(&RaftGroups->mutex);
+                if (!wait || self_owner || !enableFsync || ConfigReloadPending ||
+                    TimestampDifferenceExceeds(start, GetCurrentTimestamp(), budget_ms))
+                    break;
+                CHECK_FOR_INTERRUPTS();
+                (void) WaitLatch(MyLatch, WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
+                                 25L, PG_WAIT_EXTENSION);
+                ResetLatch(MyLatch);
+            }
+        }
+    }
+    PG_FINALLY(); { raft_pins_scope_end(); } PG_END_TRY();
+}
+
 /* A historical route/promoted marker grants no current-term service. Keep
  * the ordinary role hook separate: consensus and recovery must run before
  * business service is enabled, including on the same primary after restart. */

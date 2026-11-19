@@ -141,6 +141,7 @@ extern bool pg_raft_data_group_role(int64 group_id, bool *is_leader, int64 *term
 /* Historical route reconciliation only; does not authorize serving data. */
 extern bool pg_raft_data_group_consensus_role(int64 group_id, bool *is_leader,
                                              int64 *term);
+extern void pg_raft_wait_read_ingress(int64 group_id, Oid relation, int budget_ms);
 extern bool pg_raft_data_group_service_ready(int64 group_id, int64 *term);
 
 /* DTX-2PC（DTX_2PC_DESIGN.md §9.3）：master 侧驱动 + 参与者自治登记 */
