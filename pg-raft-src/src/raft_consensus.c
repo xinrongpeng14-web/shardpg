@@ -24661,6 +24661,34 @@ pg_raft_group_prepare_learner_baseline(PG_FUNCTION_ARGS)
             Datum args[2];
             int64 local = group_local_partition(&ctx);
 
+            int64 bound;
+            bool unchanged;
+
+            /* Election authenticates the journal, not the source heap. Pin the
+             * actual files before proving their replay/locally authored tail.
+             * Never wait for a writer while owning replication or run the
+             * physical verifier under the group's transition lock. */
+            raft_transition_release(&transition);
+            transition_held = false;
+            if (local <= 0 || !ConditionalLockRelationOid((Oid)local, AccessExclusiveLock))
+                ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                                errmsg("pg_raft: learner baseline source relation is unavailable or busy")));
+            bound = DatumGetInt64(DirectFunctionCall1(pg_raft_group_committed_plsn,
+                                                      Int64GetDatum(gid)));
+            if (!DatumGetBool(DirectFunctionCall3(pg_raft_group_local_primary_ready,
+                             Int64GetDatum(gid), ObjectIdGetDatum((Oid)local), Int64GetDatum(bound))))
+                ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                                errmsg("pg_raft: learner baseline source has not proved its physical recovery (stage=%s)",
+                                       data_primary_readiness_stage)));
+            raft_transition_acquire(&transition);
+            transition_held = true;
+            SpinLockAcquire(&ctx.log->mutex);
+            unchanged = ctx.log->commit_index == (int64)proof.committed &&
+                        ctx.log->last_log_index == ctx.log->commit_index;
+            SpinLockRelease(&ctx.log->mutex);
+            if (!unchanged)
+                ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                                errmsg("pg_raft: learner baseline source prefix changed during physical verification")));
             data_baseline_scope_begin(&ctx, (int64)term);
             baseline_scoped = true;
             raft_transition_release(&transition);
