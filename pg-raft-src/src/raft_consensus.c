@@ -16430,6 +16430,10 @@ start_election(RaftGroupCtx *ctx, bool forced)
                 if (pre >= RAFT_MAX_PEERS)
                     return;
                 pre_nodes[pre++] = (uint32) peers[i].node_id;
+                /* A slow remaining voter must not hold up heartbeats for
+                 * unrelated groups once this configuration has a quorum. */
+                if (group_membership_quorum(&machine, pre_nodes, pre))
+                    break;
             }
         }
         if (!group_membership_quorum(&machine, pre_nodes, pre))
@@ -16539,6 +16543,8 @@ start_election(RaftGroupCtx *ctx, bool forced)
             if (votes >= RAFT_MAX_PEERS)
                 return;
             vote_nodes[votes++] = (uint32) peers[i].node_id;
+            if (group_membership_quorum(&machine, vote_nodes, votes))
+                break;
         }
     }
 

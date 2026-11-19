@@ -143,6 +143,7 @@ void
 pg_raft_topology_monitor_main(Datum main_arg)
 {
     TimestampTz last_probe = 0;
+    TimestampTz last_tick = 0;
 
     (void) main_arg;
 
@@ -183,6 +184,11 @@ pg_raft_topology_monitor_main(Datum main_arg)
             ? pg_raft_heartbeat_ms
             : pg_raft_probe_interval_ms;
 
+        /* The heartbeat interval is measured between ticks. A slow RPC in
+         * the preceding tick has already used part or all of that interval. */
+        if (pg_raft_raft_enabled && last_tick != 0)
+            wait_ms = Max(1L, wait_ms - TimestampDifferenceMilliseconds(
+                                      last_tick, GetCurrentTimestamp()));
         (void) WaitLatch(MyLatch,
                          WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
                          wait_ms,
@@ -203,6 +209,7 @@ pg_raft_topology_monitor_main(Datum main_arg)
              * 真 Raft：推进状态机（选举超时 / 心跳）。仅读写本节点共享内存 +
              * 通过 libpq 与对端的 pg_raft_rpc() 收发，不在 BGWorker 内做 SPI，安全。
              */
+            last_tick = GetCurrentTimestamp();
             pg_raft_consensus_tick();
         }
         else
