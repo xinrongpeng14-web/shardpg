@@ -672,6 +672,15 @@ class PreflightTests(unittest.TestCase):
         self.assertIn('inode', cli.explain_failure('ERROR: no space left on device'))
         self.assertIn('相同参数续做', cli.explain_failure('ERROR: outcome is unknown'))
 
+    def test_original_replica_recovery_hint_preserves_the_actual_stage(self):
+        detail = ('voting replica 80 is not physically ready: original replica requires '
+                  'a verified replay baseline after demotion. Recovery: preserve RLI, hardstate and all logs.')
+        message = cli.explain_failure(detail)
+        self.assertIn('同一恢复 UUID', message)
+        self.assertIn('pg_raft_group_prepare_original_baseline', message)
+        self.assertNotIn('节点或组身份历史不完整', message)
+        self.assertIn(detail, message)
+
     def test_node_admission_wait_errors_identify_the_actual_stage(self):
         cases = (
             ('node admission paused at passive control-prefix catch-up', '尚未获得投票权'),

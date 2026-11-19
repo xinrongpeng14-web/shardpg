@@ -106,6 +106,11 @@ def explain_failure(err: str) -> str:
         hint = '连接或操作超时：检查网络、节点健康、日志和 Raft 多数派。'
     elif 'no space left on device' in low or 'disk full' in low or 'max_groups' in low:
         hint = '容量不足：检查目标数据目录剩余空间、inode、pg_raft.max_groups 与后台工作进程容量；清理或扩容后按原参数续做。'
+    elif 'original replica requires a verified replay baseline after demotion' in low:
+        hint = ('原始副本卸任主节点后缺少已验证的回放基线。'
+                '在当前数据组主节点执行 pg_raft_group_prepare_original_baseline，'
+                '确认 baseline_committed 后，在报错的原始副本用同一恢复 UUID 执行 restore_original_replica。'
+                '确认恢复成功后，用原操作键续做成员切换。')
     elif 'log_unavailable' in low or 'durable log' in low or 'raft_log' in low:
         hint = 'Raft 日志恢复或持久化失败：保留 PG WAL、Raft 描述符和错误日志；不要清空硬状态或将该副本计入多数派。'
     elif 'hardstate' in low or 'seen marker' in low or 'node history' in low:
