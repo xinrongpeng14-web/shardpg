@@ -36219,7 +36219,10 @@ typedef struct NativeCleanRecovery
     ShardManagedDatabaseProofV1 binding;
     RliIdentity identity;
     RaftGroupCtx control;
-    RliRecord *records;
+    RliRecord *history;  /* Complete RLI snapshot, including retired replicas. */
+    RliRecord *records;  /* Active only, in original order for transition locks. */
+    ShardRetiredReplicaV1 *retired;
+    size_t history_count, retired_count;
     size_t count, held_count;
     RaftGroupCtx *groups;
     LOCKTAG *transitions;
@@ -36322,7 +36325,9 @@ native_clean_end(void)
         void **slot = find_rendezvous_variable("partdist_recovery_end_exclusive_v1");
         if (slot && *slot) (void)((bool (*)(void))*slot)();
     }
-    free(clean_recovery.records);
+    free(clean_recovery.history);
+    if (clean_recovery.records) pfree(clean_recovery.records);
+    if (clean_recovery.retired) pfree(clean_recovery.retired);
     if (clean_recovery.groups) pfree(clean_recovery.groups);
     if (clean_recovery.transitions) pfree(clean_recovery.transitions);
     if (clean_recovery.filesets) pfree(clean_recovery.filesets);
@@ -36353,12 +36358,12 @@ native_clean_identity(const ShardManagedDatabaseProofV1 *binding)
     if (lstat(path, &named) || !S_ISREG(named.st_mode) ||
         named.st_dev != clean_recovery.inode.st_dev || named.st_ino != clean_recovery.inode.st_ino)
         return false;
-    for (i = 0; i < clean_recovery.count; i++)
+    for (i = 0; i < clean_recovery.history_count; i++)
     {
         RliRecord current_record;
-        if (rli_try_get(DataDir, &clean_recovery.identity, clean_recovery.records[i].group_id,
+        if (rli_try_get(DataDir, &clean_recovery.identity, clean_recovery.history[i].group_id,
                         &current_record) != 1 ||
-            memcmp(&current_record, &clean_recovery.records[i], sizeof(current_record)))
+            memcmp(&current_record, &clean_recovery.history[i], sizeof(current_record)))
             return false;
     }
     return true;
@@ -36469,15 +36474,15 @@ native_clean_group(RaftGroupCtx *ctx, const RliRecord *record, ShardFileSet *fil
 static bool
 native_clean_validate(const ShardManagedDatabaseProofV1 *binding)
 {
-    void **slot = find_rendezvous_variable("partdist_native_clean_recovery_io_v1");
-    const ShardNativeCleanRecoveryIOV1 *io = slot ? *slot : NULL;
+    void **slot = find_rendezvous_variable("partdist_native_clean_recovery_io_v2");
+    const ShardNativeCleanRecoveryIOV2 *io = slot ? *slot : NULL;
     size_t i;
     bool owned, isnull, pending = true;
     Datum value;
     native_clean_stage = "node_identity_and_scope";
     native_clean_stage_group = 0;
     if (!native_clean_held(binding) || !native_clean_identity(binding) || !io ||
-        io->version != 1 || io->bytes != sizeof(*io) || !io->startup_clean || !io->inventory ||
+        io->version != 2 || io->bytes != sizeof(*io) || !io->startup_clean || !io->inventory ||
         !io->startup_clean(binding->system_identifier)) return false;
     /* This path certifies normal completed work after clean PG shutdown.
      * Prepared/native recovery must finish independently before it can open
@@ -36496,7 +36501,8 @@ native_clean_validate(const ShardManagedDatabaseProofV1 *binding)
                                  &clean_recovery.filesets[i])) return false;
     native_clean_stage = "complete_fileset_inventory";
     native_clean_stage_group = 0;
-    return native_clean_identity(binding) && io->inventory(binding, clean_recovery.filesets, clean_recovery.count);
+    return native_clean_identity(binding) && io->inventory(binding, clean_recovery.filesets, clean_recovery.count,
+                       clean_recovery.retired, clean_recovery.retired_count);
 }
 
 static int
@@ -36578,8 +36584,8 @@ native_clean_prepare_replay(const RliRecord *record)
 static int
 native_clean_begin(const ShardManagedDatabaseProofV1 *binding)
 {
-    void **slot = find_rendezvous_variable("partdist_native_clean_recovery_io_v1");
-    const ShardNativeCleanRecoveryIOV1 *io = slot ? *slot : NULL;
+    void **slot = find_rendezvous_variable("partdist_native_clean_recovery_io_v2");
+    const ShardNativeCleanRecoveryIOV2 *io = slot ? *slot : NULL;
     void **exclusive = find_rendezvous_variable("partdist_recovery_try_exclusive_v1");
     size_t i;
     int64 term, barrier;
@@ -36589,7 +36595,7 @@ native_clean_begin(const ShardManagedDatabaseProofV1 *binding)
     native_clean_stage = "startup_clean_and_provider";
     native_clean_stage_group = 0;
     if (!binding || clean_recovery.active || !IsTransactionState() || MyBackendType != B_BG_WORKER ||
-        !io || io->version != 1 || io->bytes != sizeof(*io) || !io->startup_clean ||
+        !io || io->version != 2 || io->bytes != sizeof(*io) || !io->startup_clean ||
         !exclusive || !*exclusive || !io->startup_clean(binding->system_identifier))
     {
         elog(LOG, "pg_raft: native clean recovery pending at %s", native_clean_stage);
@@ -36604,8 +36610,30 @@ native_clean_begin(const ShardManagedDatabaseProofV1 *binding)
         do
         {
             native_clean_stage = "replica_history_inventory";
-            if (rli_list(DataDir, &clean_recovery.identity, &clean_recovery.records, &clean_recovery.count) < 0 ||
-                !clean_recovery.count || clean_recovery.count > RAFT_MAX_GROUPS) break;
+            if (rli_list(DataDir, &clean_recovery.identity, &clean_recovery.history, &clean_recovery.history_count) < 0 ||
+                !clean_recovery.history_count) break;
+            clean_recovery.records = MemoryContextAllocZero(TopMemoryContext,
+                clean_recovery.history_count * sizeof(*clean_recovery.records));
+            clean_recovery.retired = MemoryContextAllocZero(TopMemoryContext,
+                clean_recovery.history_count * sizeof(*clean_recovery.retired));
+            for (i = 0; i < clean_recovery.history_count; i++)
+            {
+                const RliRecord *r = &clean_recovery.history[i];
+                if (!r->group_id || r->group_id > PG_INT64_MAX) break;
+                if (r->state == RLI_STATE_ACTIVE)
+                    clean_recovery.records[clean_recovery.count++] = *r;
+                else if (r->state == RLI_STATE_RETIRED && r->authorization_group_id == r->group_id &&
+                         r->authorization_index && r->authorization_term)
+                {
+                    ShardRetiredReplicaV1 *archive = &clean_recovery.retired[clean_recovery.retired_count++];
+                    archive->group = r->group_id;
+                    memcpy(archive->request.data, r->request_id, sizeof(archive->request.data));
+                }
+                else break;
+                clean_recovery.sequence = Max(clean_recovery.sequence, r->sequence);
+            }
+            if (i != clean_recovery.history_count || !clean_recovery.count ||
+                clean_recovery.count > RAFT_MAX_GROUPS) break;
             clean_recovery.groups = MemoryContextAllocZero(TopMemoryContext,
                 clean_recovery.count * sizeof(*clean_recovery.groups));
             clean_recovery.transitions = MemoryContextAllocZero(TopMemoryContext,
@@ -36655,7 +36683,6 @@ native_clean_begin(const ShardManagedDatabaseProofV1 *binding)
                     if(!data_admission_baseline(&observed,&baseline) ||
                        !data_initial_replay_catalog(&observed,baseline.local_oid,0,false)) break;
                 }
-                clean_recovery.sequence = Max(clean_recovery.sequence, r->sequence);
             }
             if (i != clean_recovery.count) break;
             for (i = 0; i < clean_recovery.count; i++)

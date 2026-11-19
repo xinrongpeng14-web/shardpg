@@ -145,6 +145,55 @@ PartDistReplayRetiredStoragePresent(Oid relation)
     return retired_storage_read(relation,NULL);
 }
 
+/* Used with the clean recovery RLI pin or the original cleanup request lock.
+ * Only a committed DROP receipt with its original physical marker accounts
+ * for an archival directory. It never supplies a live fileset. */
+Oid
+PartDistVerifiedRetiredArchive(uint64 group, const pg_uuid_t *request)
+{
+    Oid types[] = {INT8OID, UUIDOID};
+    Datum args[] = {Int64GetDatum((int64)group), UUIDPGetDatum(request)};
+    Oid relation = InvalidOid, filenode = InvalidOid;
+    RetiredStorageMarker marker;
+    bool pushed = false;
+
+    if (SPI_connect() != SPI_OK_CONNECT) elog(ERROR, "cannot inspect retired archive receipt");
+    PG_TRY();
+    {
+        if (!ActiveSnapshotSet())
+        {
+            PushActiveSnapshot(GetTransactionSnapshot());
+            pushed = true;
+        }
+        if (SPI_execute_with_args(
+            "SELECT r.local_oid,r.relfilenode FROM partdist.replica_cleanup_receipt r "
+            "WHERE r.group_id=$1 AND r.removal_request=$2 "
+            "AND r.local_incarnation=partdist.pg_raft_local_incarnation_status($1) "
+            "AND (partdist.pg_raft_group_lifetime_status($1)->>'present')='false' "
+            "AND NOT EXISTS (SELECT FROM pg_catalog.pg_class c WHERE c.oid=r.local_oid) "
+            "AND NOT EXISTS (SELECT FROM partdist.shard_identity i WHERE i.local_oid=r.local_oid OR i.global_shard_id=$1) "
+            "AND NOT EXISTS (SELECT FROM partdist.follower_partition_map WHERE global_shard_id=$1) "
+            "AND NOT EXISTS (SELECT FROM partdist.raft_group WHERE group_id=$1)",
+            2, types, args, NULL, true, 2) == SPI_OK_SELECT && SPI_processed == 1)
+        {
+            bool missing;
+            relation = DatumGetObjectId(SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &missing));
+            filenode = DatumGetObjectId(SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 2, &missing));
+        }
+    }
+    PG_FINALLY();
+    {
+        if (pushed) PopActiveSnapshot();
+        SPI_finish();
+    }
+    PG_END_TRY();
+    if (!OidIsValid(relation) || !OidIsValid(filenode) || !retired_storage_read(relation, &marker) ||
+        marker.group != group || marker.relfilenode != filenode ||
+        memcmp(marker.request, request->data, sizeof(marker.request)))
+        return InvalidOid;
+    return relation;
+}
+
 static void
 retired_storage_write(Oid relation, Oid filenode, int64 group, const pg_uuid_t *request)
 {
@@ -602,13 +651,9 @@ pg_partdist_cleanup_retired_replica(PG_FUNCTION_ARGS)
         if (cleanup_test_fault==3) elog(ERROR,"test-only failure after cleanup receipt, before PG commit");
 #endif
     }
-    else
-    {
-        RetiredStorageMarker marker;
-        if (!retired_storage_read(relation,&marker) || marker.relfilenode!=filenode ||
-            marker.group!=(uint64)PG_GETARG_INT64(1) || memcmp(marker.request,PG_GETARG_UUID_P(2)->data,16))
-            ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("completed cleanup lost its matching durable replay fence")));
-    }
+    else if (PartDistVerifiedRetiredArchive((uint64)PG_GETARG_INT64(1), PG_GETARG_UUID_P(2)) != relation)
+        ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),
+                       errmsg("completed cleanup lost its matching receipt, storage identity or durable replay fence")));
     /* Keep the slot's physical flush protection until PG commits the DROP.
      * The durable receipt makes a lost-reply retry perform the same release. */
     retirement_pending_forget = relation;

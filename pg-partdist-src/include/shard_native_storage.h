@@ -61,12 +61,19 @@ typedef struct ShardNativeFileSetProviderV1
  * validate its complete RLI/RDL/baseline/MVCC inventory under an exclusive
  * node scope before returning 1; these callbacks alone grant no readiness.
  * Unclean PG startup requires a separate crash-recovery implementation. */
-typedef struct ShardNativeCleanRecoveryIOV1
+typedef struct ShardRetiredReplicaV1
+{
+    uint64 group;
+    pg_uuid_t request;
+} ShardRetiredReplicaV1;
+
+typedef struct ShardNativeCleanRecoveryIOV2
 {
     uint32 version, bytes;
     bool (*startup_clean)(uint64 system_identifier);
-    bool (*inventory)(const ShardManagedDatabaseProofV1 *, const ShardFileSet *, size_t);
-} ShardNativeCleanRecoveryIOV1;
+    bool (*inventory)(const ShardManagedDatabaseProofV1 *, const ShardFileSet *, size_t,
+                      const ShardRetiredReplicaV1 *, size_t);
+} ShardNativeCleanRecoveryIOV2;
 
 typedef struct ShardNativeCleanRecoveryV1
 {

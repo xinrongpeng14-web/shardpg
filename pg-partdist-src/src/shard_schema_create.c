@@ -65,6 +65,7 @@
 #include "shard_storage_guard.h"
 #include "partwal_pristine.h"
 #include "shard_native_storage.h"
+#include "replay_schema.h"
 #include "partition_wal_writer.h"
 
 #define SCHEMA_TASK_SLOTS 128
@@ -1239,12 +1240,14 @@ native_clean_startup(uint64 system_identifier)
  * foreign PG WAL position nor initializes missing historical storage. */
 static bool
 native_clean_inventory(const ShardManagedDatabaseProofV1 *binding,
-                       const ShardFileSet *filesets, size_t count)
+                       const ShardFileSet *filesets, size_t count,
+                       const ShardRetiredReplicaV1 *retired, size_t retired_count)
 {
     char root[MAXPGPATH];
     DIR *directory;
     struct dirent *entry;
     size_t seen = 0, i;
+    Oid *archives;
     bool valid = true;
 
     if (!binding || !native_clean_startup(binding->system_identifier) ||
@@ -1260,14 +1263,27 @@ native_clean_inventory(const ShardManagedDatabaseProofV1 *binding,
             memcmp(&actual, &filesets[i], sizeof(actual)))
             return false;
     }
+    archives = palloc0(sizeof(*archives) * Max(retired_count, (size_t)1));
+    for (i = 0; i < retired_count; i++)
+    {
+        archives[i] = PartDistVerifiedRetiredArchive(retired[i].group, &retired[i].request);
+        if (!OidIsValid(archives[i])) return false;
+    }
     snprintf(root, sizeof(root), "%s/pg_parwal", DataDir);
     directory = opendir(root);
     if (!directory) return false;
-    while ((entry = readdir(directory)) != NULL)
+    for (;;)
     {
         unsigned long oid;
         char *end, canonical[32], path[MAXPGPATH];
         struct stat st;
+        errno = 0;
+        entry = readdir(directory);
+        if (!entry)
+        {
+            if (errno != 0) valid = false;
+            break;
+        }
         if (entry->d_name[0] < '0' || entry->d_name[0] > '9') continue;
         errno = 0; oid = strtoul(entry->d_name, &end, 10);
         snprintf(canonical, sizeof(canonical), "%lu", oid);
@@ -1275,12 +1291,18 @@ native_clean_inventory(const ShardManagedDatabaseProofV1 *binding,
         { valid = false; break; }
         for (i = 0; i < count && filesets[i].shard_oid != (Oid)oid; i++) {}
         snprintf(path, sizeof(path), "%s/%s", root, entry->d_name);
-        if (i == count || lstat(path, &st) || !S_ISDIR(st.st_mode))
+        if (i == count)
+        {
+            size_t archive;
+            for (archive = 0; archive < retired_count && archives[archive] != (Oid)oid; archive++) {}
+            if (archive == retired_count) { valid = false; break; }
+        }
+        if (lstat(path, &st) || !S_ISDIR(st.st_mode))
         { valid = false; break; }
         seen++;
     }
     if (closedir(directory)) valid = false;
-    return valid && seen == count;
+    return valid && seen == count + retired_count;
 }
 
 bool
@@ -1288,8 +1310,8 @@ ShardSchemaCreateInstalled(void)
 {
     const ShardNativeStorageIOV1 *io =
         *find_rendezvous_variable("partdist_native_storage_io_v1");
-    const ShardNativeCleanRecoveryIOV1 *recovery =
-        *find_rendezvous_variable("partdist_native_clean_recovery_io_v1");
+    const ShardNativeCleanRecoveryIOV2 *recovery =
+        *find_rendezvous_variable("partdist_native_clean_recovery_io_v2");
 
     /* This profile uses native committed identities and immutable layouts,
      * independently of the older mutable-FSI worker provider. Observe the
@@ -1304,7 +1326,7 @@ ShardSchemaCreateInstalled(void)
         io && io->version == 1 && io->bytes == sizeof(*io) &&
         io->build == BuildShardFileSet && io->registration == RegisterShardFileSet &&
         io->checkpoint == ReadPartWALCheckpointDurable &&
-        recovery && recovery->version == 1 && recovery->bytes == sizeof(*recovery) &&
+        recovery && recovery->version == 2 && recovery->bytes == sizeof(*recovery) &&
         recovery->startup_clean == native_clean_startup && recovery->inventory == native_clean_inventory;
 }
 
@@ -1313,7 +1335,7 @@ ShardSchemaCreateInit(void)
 {
     static const ShardNativeStorageIOV1 io = {1, sizeof(ShardNativeStorageIOV1),
         BuildShardFileSet, RegisterShardFileSet, ReadPartWALCheckpointDurable};
-    static const ShardNativeCleanRecoveryIOV1 recovery = {1, sizeof(ShardNativeCleanRecoveryIOV1),
+    static const ShardNativeCleanRecoveryIOV2 recovery = {2, sizeof(ShardNativeCleanRecoveryIOV2),
         native_clean_startup, native_clean_inventory};
     /* Observe before startup recovery changes pg_control to IN_PRODUCTION.
      * Linux postmaster children inherit this CRC-checked observation. A
@@ -1333,6 +1355,6 @@ ShardSchemaCreateInit(void)
     *find_rendezvous_variable("partdist_native_committed_layout_v1") = (void *)native_committed_layout;
     *find_rendezvous_variable("partdist_verify_present_prefix_v1") = (void *)PartWALVerifyPresentPrefix;
     *find_rendezvous_variable("partdist_native_storage_io_v1") = (void *)&io;
-    *find_rendezvous_variable("partdist_native_clean_recovery_io_v1") = (void *)&recovery;
+    *find_rendezvous_variable("partdist_native_clean_recovery_io_v2") = (void *)&recovery;
     RegisterXactCallback(schema_xact, NULL);
 }
