@@ -125,6 +125,11 @@ extern void ShardXidUtilityGuard(Node *parsetree);
  * 不变式 trunc_before <= vacuum_xid 在落盘出口统一强制。
  */
 /* U-P5-1 之二：本分片已持久化的发号水位（比 next_xid 宽一个批次，给 follower 用） */
+/* Called only under the storage, relation and replay locks after verifying
+ * the original decision and the interrupted directed baseline. */
+extern void ShardXidRestoreDirectedCommit(Oid shard, TransactionId xid,
+                                          uint64 writer, uint64 sts, uint64 cts,
+                                          uint64 reset_plsn, uint64 clog_plsn);
 extern TransactionId ShardXidAllocWatermark(Oid shard);
 
 /* U-P5-1 之二：只抬不降地落盘发号水位（follower 接住 leader 的水位用） */

@@ -11909,6 +11909,11 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION partdist.repair_branch_terminal(bigint,bigint,bigint) FROM PUBLIC;
 
+CREATE OR REPLACE FUNCTION partdist.restore_directed_baseline_commit(bigint,bigint,bigint)
+RETURNS bigint AS '$libdir/pg_partdist','partdist_restore_directed_baseline_commit'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.restore_directed_baseline_commit(bigint,bigint,bigint) FROM PUBLIC;
+
 -- Atomic replay recovery observation; release physical lock before Raft reads.
 -- A single observation under the replay/checkpoint lock. This grants no vote.
 CREATE OR REPLACE FUNCTION partdist.replay_recovery_catalog(oid)

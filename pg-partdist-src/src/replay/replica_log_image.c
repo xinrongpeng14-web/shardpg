@@ -48,6 +48,7 @@
 #include "replica_fingerprint.h"
 #include "replay_schema.h"
 #include "shard_clog.h"
+#include "shard_xid.h"
 #include "dtx_record.h"
 
 typedef struct ImageKey { uint32 relation, fork, block; } ImageKey;
@@ -801,4 +802,240 @@ partdist_shard_log_image_status(PG_FUNCTION_ARGS)
     for(i=0;i<proof->local.nrels;i++)relation_close(proof->relations[i],NoLock);
     hash_destroy(proof->pages);hash_destroy(proof->outcomes);
     PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in,CStringGetDatum(answer)));
+}
+
+/* Historical versions installed XID_STATE on all voters, even when FULL
+ * named another node. A partially replicated baseline could therefore erase
+ * a committed branch from all copies of its derived shard CLOG. Only repair
+ * the precise history we can prove: a co-located VACU decision, its exact
+ * prepared writer and terminal marker, followed by an interrupted foreign
+ * FULL whose chunks never reached this xid. No replay cursor is moved. */
+static void
+verify_directed_commit_history(ImageHistory *history, uint64 boundary, int node,
+                               TransactionId xid, const ShardClogSlot *expected,
+                               uint64 *reset_plsn, uint64 *clog_plsn)
+{
+    bool prepared = false, committed = false, full = false, reset = false;
+    bool closed_by_handover = false;
+    int i;
+
+    if ((uint64) history->count != boundary)
+        elog(ERROR, "branch recovery requires the exact committed ParWAL tail");
+    for (i = 0; i < history->count; i++)
+    {
+        ImageHistoryEntry *entry = &history->entries[i];
+        PartWALRecord *h = &entry->header;
+        if (PartWALRecordIsMarker(h))
+        {
+            TxnMarkerPayload *m;
+            TransactionId sxid;
+            uint8 op = h->info & XLOG_XACT_OPMASK;
+            if (h->data_len < sizeof(*m) || h->data_len > MaxAllocSize)
+                elog(ERROR, "invalid branch marker size");
+            m = palloc(h->data_len);
+            image_history_read(history, entry, m, h->data_len);
+            if ((m->flags & ~PARTWAL_MARKER_KNOWN_FLAGS) ||
+                m->nsubxacts > (MaxAllocSize - sizeof(*m) - 8) / sizeof(TransactionId) ||
+                h->data_len != TxnMarkerPayloadSizeEx(m->nsubxacts, m->flags))
+                elog(ERROR, "invalid branch marker in recovery history");
+            sxid = (m->flags & PARTWAL_MARKER_HAS_SHARD_XID) ? *TxnMarkerShardXidPtr(m) : 0;
+            if (sxid == xid)
+            {
+                if (m->nsubxacts || !(m->flags & PARTWAL_MARKER_STS_IS_TSO) ||
+                    m->start_ts != expected->start_ts || h->gxid != expected->global_xid)
+                    elog(ERROR, "shard xid has another historical owner");
+                if (op == XLOG_XACT_PREPARE && !m->commit_ts && !committed)
+                    prepared = true;
+                else if (prepared && op == XLOG_XACT_COMMIT && !full &&
+                         (m->flags & PARTWAL_MARKER_CTS_IS_TSO) && m->commit_ts == expected->commit_ts)
+                    committed = true;
+                else
+                    elog(ERROR, "branch markers disagree with the canonical commit");
+            }
+            pfree(m);
+            continue;
+        }
+        if (!committed || PartWALRecordIsDtx(h))
+            continue;
+        if (PartWALRecordIsCtrl(h) && h->info == PARTWAL_CTRL_FILESET_UPDATE)
+        {
+            PartWALCtrlFilesetUpdate u;
+            image_history_read(history, entry, &u, sizeof(u));
+            if (!u.nrels || u.nrels > SHARD_FILESET_MAX_RELS ||
+                h->data_len != PartWALCtrlFilesetUpdateSize(u.nrels))
+                elog(ERROR, "invalid fileset in branch recovery history");
+            if (u.flags == PARTWAL_FSUPD_PRIMARY_HANDOVER && !u.reserved)
+                closed_by_handover |= full;
+            else if (u.flags == PARTWAL_FSUPD_FULL_BASELINE && !full &&
+                     u.reserved && u.reserved < PG_UINT16_MAX && u.reserved != node)
+                full = true;
+            else
+                elog(ERROR, "branch recovery requires a single interrupted foreign baseline");
+        }
+        else if (PartWALRecordIsData(h) && full && !closed_by_handover &&
+                 h->rmid == RM_XLOG_ID && (h->info & ~XLR_INFO_MASK) == XLOG_FPI)
+            continue;
+        else if (PartWALRecordIsCtrl(h) && full && !closed_by_handover &&
+                 h->info == PARTWAL_CTRL_SHARD_XID_STATE && !reset)
+        {
+            PartWALCtrlShardXidState xs;
+            image_history_read(history, entry, &xs, sizeof(xs));
+            if (h->data_len != sizeof(xs) || xs.reserved || xs.trunc_before ||
+                xs.vacuum_xid || xs.alloc_wm <= xid)
+                elog(ERROR, "directed baseline does not cover the original unrecycled xid");
+            reset = true;
+            *reset_plsn = *clog_plsn = h->partition_lsn;
+        }
+        else if (PartWALRecordIsCtrl(h) && reset && !closed_by_handover &&
+                 h->info == PARTWAL_CTRL_SHARD_CLOG)
+        {
+            PartWALCtrlShardClog chunk;
+            image_history_read(history, entry, &chunk, sizeof(chunk));
+            if (!chunk.nslots || chunk.nslots > SHARD_CLOG_BASELINE_CHUNK ||
+                h->data_len != PartWALCtrlShardClogSize(chunk.nslots) ||
+                (uint64) chunk.first_sxid + chunk.nslots > xid)
+                elog(ERROR, "directed CLOG history extends beyond the proven missing suffix");
+            *clog_plsn = h->partition_lsn;
+        }
+        else
+            elog(ERROR, "unsupported history after branch commit at partition LSN %llu",
+                 (unsigned long long) h->partition_lsn);
+    }
+    if (!prepared || !committed || !reset || !closed_by_handover)
+        elog(ERROR, "no interrupted directed baseline after the original prepared commit");
+}
+
+/* Compare each retained physical record with the independent committed RDL
+ * stream under the replay exclusion. Positively matching a PREPARE alone is
+ * insufficient: a changed suffix could contain another owner's transaction. */
+static void
+verify_directed_recovery_prefix(ImageHistory *history, uint64 boundary, SPITupleTable *rdl,
+                                uint64 count)
+{
+    uint64 i, previous = 0;
+    for (i = 0; i < count; i++)
+    {
+        Datum v[7];
+        int column;
+        bool isnull;
+        ImageHistoryEntry *entry;
+        uint64 plsn;
+        bytea *payload;
+        char *physical;
+        for (column = 0; column < 7; column++)
+        {
+            v[column] = SPI_getbinval(rdl->vals[i], rdl->tupdesc, column + 1, &isnull);
+            if (isnull)
+                elog(ERROR, "null committed RDL field in branch recovery");
+        }
+        plsn = DatumGetInt64(v[0]);
+        if (!plsn || (plsn != previous && plsn != previous + 1) || plsn > history->count)
+            elog(ERROR, "missing committed RDL record in branch recovery");
+        previous = plsn;
+        entry = &history->entries[plsn - 1];
+        payload = DatumGetByteaPP(v[6]);
+        if (entry->header.rmid != DatumGetInt32(v[1]) || entry->header.info != DatumGetInt32(v[2]) ||
+            entry->header.flags != DatumGetInt32(v[3]) || entry->header.gxid != DatumGetInt64(v[4]) ||
+            entry->header.orig_lsn != DatumGetUInt64(v[5]) ||
+            entry->header.data_len != VARSIZE_ANY_EXHDR(payload))
+            elog(ERROR, "physical branch recovery header differs from committed RDL");
+        physical = palloc(Max(1, entry->header.data_len));
+        image_history_read(history, entry, physical, entry->header.data_len);
+        if (memcmp(physical, VARDATA_ANY(payload), entry->header.data_len) != 0)
+            elog(ERROR, "physical branch recovery bytes differ from committed RDL");
+        pfree(physical);
+    }
+    if (previous != boundary || boundary != history->count)
+        elog(ERROR, "branch recovery RDL and physical boundaries differ");
+}
+
+PG_FUNCTION_INFO_V1(partdist_restore_directed_baseline_commit);
+Datum
+partdist_restore_directed_baseline_commit(PG_FUNCTION_ARGS)
+{
+    int64 group = PG_GETARG_INT64(0), sts = PG_GETARG_INT64(2);
+    TransactionId xid = ShardXidFromSql(PG_GETARG_INT64(1));
+    Oid shard;
+    uint64 boundary, reset_plsn = 0, clog_plsn = 0;
+    ShardClogSlot expected = {0};
+    int node;
+    Datum fields[6];
+    bool isnull;
+    int i;
+    ImageHistory *history;
+
+    if (!superuser() || !enableFsync || IsTransactionBlock() || IsSubTransaction() ||
+        TransactionIdIsValid(GetTopTransactionIdIfAny()) || group <= 0 || sts <= 0 ||
+        !TransactionIdIsNormal(xid))
+        elog(ERROR, "directed baseline branch recovery requires durable standalone superuser autocommit");
+    if (SPI_connect() != SPI_OK_CONNECT)
+        elog(ERROR, "cannot inspect committed branch history");
+    if (SPI_execute_with_args(
+        "WITH proof AS MATERIALIZED (SELECT partdist.pg_raft_group_local_recovery_status($1) j) "
+        "SELECT i.local_oid,(j->>'physical_plsn')::bigint,(j->>'local_node')::int,"
+        "d.transport_gxid,d.commit_ts,j FROM proof,partdist.shard_identity i "
+        "CROSS JOIN LATERAL partdist.prepared_branch_decision(i.local_oid,$2,$3) d "
+        "WHERE i.global_shard_id=$1 AND j->>'local_voter'='true' "
+        "AND j->>'local_recovery_verified'='true' AND j->>'rdl_config_verified'='true' "
+        "AND d.coord_gsid=$1 AND d.dtxid>0 AND d.verdict=1 AND d.commit_ts>$3 "
+        "AND d.transport_gxid>0 AND NOT EXISTS(SELECT FROM pg_prepared_xacts) "
+        "AND partdist.dtx_pending_count()=0", 3,
+        (Oid[]){INT8OID,INT8OID,INT8OID}, (Datum[]){Int64GetDatum(group),Int64GetDatum(xid),Int64GetDatum(sts)},
+        NULL, false, 2) != SPI_OK_SELECT || SPI_processed != 1)
+        elog(ERROR, "original branch lacks a unique recovered voter identity and canonical VACU commit");
+    for (i = 0; i < 6; i++)
+    {
+        fields[i] = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, i + 1, &isnull);
+        if (isnull)
+            elog(ERROR, "original branch recovery has a null identity or position");
+    }
+    shard = DatumGetObjectId(fields[0]);
+    boundary = DatumGetInt64(fields[1]);
+    node = DatumGetInt32(fields[2]);
+    expected.global_xid = DatumGetInt64(fields[3]);
+    expected.start_ts = sts;
+    expected.commit_ts = DatumGetInt64(fields[4]);
+    ShardDurablePinTransaction();
+    if (!ShardStorageTryTransactionWriteLock(shard) ||
+        !ConditionalLockRelationOid(shard, AccessExclusiveLock))
+        ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                        errmsg("directed baseline recovery requires an idle replica relation")));
+    if (SPI_execute_with_args(
+        "SELECT 1 FROM partdist.shard_identity i, "
+        "LATERAL (SELECT partdist.pg_raft_membership_status($1) j) m "
+        "WHERE i.global_shard_id=$1 AND i.local_oid=$2 AND m.j->>'phase'='stable' "
+        "AND NOT EXISTS(SELECT FROM unnest(ARRAY['cluster_uuid','generation','config_index',"
+        "'config_term','current_term','local_node','role','committed_voters','last_log_index',"
+        "'last_applied','journal_commit_index']) k WHERE m.j->k IS DISTINCT FROM $3->k) "
+        "AND NOT EXISTS(SELECT FROM pg_prepared_xacts) AND partdist.dtx_pending_count()=0",
+        3, (Oid[]){INT8OID,OIDOID,JSONBOID}, (Datum[]){Int64GetDatum(group),ObjectIdGetDatum(shard),fields[5]},
+        NULL, false, 1) != SPI_OK_SELECT || SPI_processed != 1)
+        elog(ERROR, "replica identity or recovery boundary changed before branch reconstruction");
+    if (SPI_execute_with_args(
+        "SELECT plsn,(descriptor->>'rmid')::int,info,flags,(descriptor->>'gxid')::bigint,"
+        "(descriptor->>'orig_lsn')::pg_lsn,decode(record_hex,'hex') "
+        "FROM partdist.pg_raft_group_committed_records($1,0,$2) ORDER BY plsn", 2,
+        (Oid[]){INT8OID, INT8OID}, (Datum[]){Int64GetDatum(group), Int64GetDatum(boundary)},
+        NULL, false, 0) != SPI_OK_SELECT)
+        elog(ERROR, "cannot load committed data history for branch recovery");
+
+    if (!PartWALConflictReplayTryExclusive(shard))
+        ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                        errmsg("directed baseline recovery requires an idle replica")));
+    PG_TRY();
+    {
+        history = image_history_index(shard);
+        verify_directed_recovery_prefix(history, boundary, SPI_tuptable, SPI_processed);
+        verify_directed_commit_history(history, boundary, node, xid, &expected, &reset_plsn, &clog_plsn);
+        image_history_free(history);
+        ShardXidRestoreDirectedCommit(shard, xid, expected.global_xid, sts, expected.commit_ts,
+                                      reset_plsn, clog_plsn);
+    }
+    PG_FINALLY();
+    {
+        PartWALConflictReplayUnlock(shard, true);
+    }
+    PG_END_TRY();
+    SPI_finish();
+    PG_RETURN_INT64(expected.commit_ts);
 }

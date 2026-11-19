@@ -972,6 +972,48 @@ ShardXidInstallBaseline(Oid shard, TransactionId alloc, TransactionId tb,
     PG_END_TRY();
 }
 
+void
+ShardXidRestoreDirectedCommit(Oid shard, TransactionId xid, uint64 writer,
+                              uint64 sts, uint64 cts, uint64 reset_plsn, uint64 clog_plsn)
+{
+    ShardXidDiskState state;
+    ShardClogSlot wanted = {0}, actual;
+    ShardClogSlot hole = {0}, claimed = {0};
+
+    wanted.global_xid = writer;
+    wanted.start_ts = sts;
+    wanted.commit_ts = cts;
+    wanted.status = TXN_COMMITTED;
+    claimed.status = TXN_ABORTED;
+
+    LWLockAcquire(ShardXidCtl->lock, LW_EXCLUSIVE);
+    PG_TRY();
+    {
+        shard_xid_read_state(shard, &state);
+        if (!state.version || state.alloc_plsn != reset_plsn || state.reclaim_plsn != reset_plsn ||
+            state.clog_plsn != clog_plsn || state.tb || state.cleaned || state.vx ||
+            !ShardXidInRange(xid, FIRST_SHARD_XID, state.alloc) ||
+            ShardCommitHasActiveShard(shard) || ShardTwoPhaseIsPrepared(shard, xid))
+            elog(ERROR, "branch reconstruction requires an idle unrecycled shard xid");
+        (void) ShardClogReadSlotRaw(shard, xid, &actual);
+        if (memcmp(&actual, &wanted, sizeof(actual)) != 0)
+        {
+            if (memcmp(&actual, &hole, sizeof(actual)) != 0 &&
+                !(memcmp(&actual, &claimed, sizeof(actual)) == 0 &&
+                  ShardXidInRange(xid, FIRST_SHARD_XID, state.claim)))
+                elog(ERROR, "branch reconstruction conflicts with a recorded transaction identity or outcome");
+            ShardClogApplyBaselineChunk(shard, xid, (const char *) &wanted, 1);
+        }
+        if (!ShardClogVerifyAndSyncSlot(shard, xid, &wanted))
+            elog(ERROR, "restored branch outcome could not be verified and synchronized");
+    }
+    PG_FINALLY();
+    {
+        LWLockRelease(ShardXidCtl->lock);
+    }
+    PG_END_TRY();
+}
+
 bool
 ShardXidReclaimPending(Oid shard)
 {
