@@ -1501,6 +1501,52 @@ class CommandTests(unittest.TestCase):
         self.info = node(1, '1@node1:5432,2@node2:5433')
         self.info['remove_fn'] = True
 
+    def test_managed_binding_resumes_existing_and_rejects_a_different_database(self):
+        target = node(3, 'unused')
+        ident = target['node_identity']
+        source = {'node_id': 1, 'cluster': self.info['cluster_uuid'],
+                  'database': '8270d49b-335f-4ca2-9e71-d5123920a4df'}
+        proof = {**source, 'node_id': 3, 'node_incarnation': ident['incarnation'],
+                 'system_identifier': str(ident['system_identifier']), 'control_index': 18,
+                 'request': '447435d6-d643-4e65-8a7a-4bf0f16ef735'}
+        args = Mock(coordinator_host='node1', coordinator_port=5432, host='node3', port=5434)
+        db = Mock()
+        db.json.side_effect = [source, proof, proof]
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.finish_managed_node_binding(db, args, self.info, target, 3)
+        self.assertIn(proof['request'], db.json.call_args.args[2])
+        self.assertNotIn('pg_raft_control_bind_database', str(db.json.call_args_list))
+        db.reset_mock()
+        db.json.side_effect = [source, {**proof, 'database': self.info['cluster_uuid']}]
+        with self.assertRaisesRegex(cli.ScaleError, '不同的业务数据库绑定'):
+            cli.finish_managed_node_binding(db, args, self.info, target, 3)
+        self.assertEqual(db.json.call_count, 2)
+
+    def test_new_database_binding_retries_the_same_request_after_unknown_reply(self):
+        target = node(3, 'unused')
+        incarnation = target['node_identity']['incarnation']
+        database = '8270d49b-335f-4ca2-9e71-d5123920a4df'
+        request = str(cli.uuid.uuid5(cli.uuid.UUID(incarnation), 'initial-db-bind:' + database))
+        cluster = self.info['cluster_uuid']
+        source = {'node_id': 1, 'database': database, 'cluster': cluster}
+        leader = {'hostname': 'node2', 'port': 5433, 'cluster_uuid': cluster, 'state': 'active'}
+        args = Mock(coordinator_host='node1', coordinator_port=5432, host='node3', port=5434)
+        db = Mock()
+        responses = [source, None, {'state': 'unavailable'}, leader]
+        db.json.side_effect = responses + [{'state': 'outcome_unknown'}]
+        with self.assertRaisesRegex(cli.ScaleError, request):
+            cli.finish_managed_node_binding(db, args, self.info, target, 3)
+        first = db.json.call_args
+        result = {'state': 'control_committed', 'node_id': 3, 'request': request, 'database_uuid': database}
+        proof = {'node_id': 3, 'node_incarnation': incarnation, 'database': database, 'cluster': cluster,
+                 'request': request, 'control_index': 19, 'system_identifier': str(target['node_identity']['system_identifier'])}
+        db.json.side_effect = responses + [result, proof]
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.finish_managed_node_binding(db, args, self.info, target, 3)
+        self.assertEqual(db.json.call_args_list[-2], first)
+        self.assertEqual(first.args[:2], ('node2', 5433))
+        self.assertEqual(db.json.call_args.args[:2], ('node3', 5434))
+
     def test_add_and_check_refuse_different_sql_before_any_add(self):
         for action in ('add-node', 'check-node'):
             db, _, _, nodes, _ = control_fixture()
@@ -1570,7 +1616,8 @@ class CommandTests(unittest.TestCase):
         gate.assert_called_once(); links.assert_called_once(); sleep.assert_called_once()
         fake.run.assert_not_called()
 
-    def test_add_sends_once_only_after_fresh_quorum_preflight(self):
+    @patch.object(cli, 'finish_managed_node_binding')
+    def test_add_sends_once_only_after_fresh_quorum_preflight(self, binding):
         fake = Mock(); fake.json.return_value = {'password_kind': 'scram'}; fake.run.return_value = 'complete'
         checks = iter((cli._QuorumNotObserved('no quorum'), None))
         def check(*_args, **_kwargs):
@@ -1590,6 +1637,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual((coord.call_count, probe.call_count), (2, 2))
         fake.run.assert_called_once()
         self.assertIn('shardpg.add_node', fake.run.call_args.args[2])
+        binding.assert_called_once()
 
     def test_initial_quorum_recheck_exhaustion_sends_no_add(self):
         fake = Mock(); error = io.StringIO()
@@ -1692,7 +1740,8 @@ class CommandTests(unittest.TestCase):
                 fake.run.assert_not_called()
                 links.assert_not_called()
 
-    def test_registered_add_resumes_and_check_remains_observational(self):
+    @patch.object(cli, 'finish_managed_node_binding')
+    def test_registered_add_resumes_and_check_remains_observational(self, binding):
         for check in (False, True):
             fake=Mock();fake.json.return_value={'password_kind':'scram'};fake.run.return_value='complete|joined|0'
             output=io.StringIO()
@@ -1708,6 +1757,7 @@ class CommandTests(unittest.TestCase):
             self.assertIn('登记状态不等于扩容完成',output.getvalue())
             if check:fake.run.assert_not_called()
             else:self.assertIn('shardpg.add_node',fake.run.call_args.args[2])
+        binding.assert_called_once()
 
     def test_remove_cannot_bypass_failed_control_group_check(self):
         fake = Mock()
@@ -1768,7 +1818,8 @@ class CommandTests(unittest.TestCase):
                     self.assertEqual(cli.main(self.base + ['remove-node', '--host', 'node2', '--port', '5433']), 1)
                 fake.run.assert_not_called()
 
-    def test_add_mutation_explains_required_membership_protocol(self):
+    @patch.object(cli, 'finish_managed_node_binding')
+    def test_add_mutation_explains_required_membership_protocol(self, binding):
         fake = Mock()
         fake.run.return_value = 'done|ok|1'
         warning = io.StringIO()
@@ -1785,6 +1836,7 @@ class CommandTests(unittest.TestCase):
         self.assertIn('peers 只用于发现地址', warning.getvalue())
         self.assertIn('shardpg.add_node', fake.run.call_args.args[2])
         self.assertNotIn('first_shard_coordinator=off', fake.run.call_args.args[2])
+        binding.assert_called_once()
 
     def test_add_rejects_legacy_transaction_option(self):
         with contextlib.redirect_stderr(io.StringIO()):

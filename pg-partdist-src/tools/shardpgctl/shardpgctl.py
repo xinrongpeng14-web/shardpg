@@ -1268,6 +1268,63 @@ def recheck_add_preflight_quorum(psql: Psql, args, coord: dict, target: dict,
                          f'{exc}\n最近一次多数派观测：{last_error}') from None
 
 
+def finish_managed_node_binding(db: Psql, args, coord: dict, target: dict, nid: int) -> None:
+    """Use the original managed database and independently verified target identity."""
+    coord_endpoint = (args.coordinator_host, args.coordinator_port)
+    target_endpoint = (args.host, args.port)
+    projected = ("SELECT coalesce((SELECT partdist.verified_managed_database_binding(bind_request) "
+                 "FROM partdist.managed_database_identity WHERE singleton),'null'::jsonb);")
+    try:
+        source = db.json(*coord_endpoint, projected)
+        if source is None:
+            source = db.json(*coord_endpoint, 'SELECT partdist.pg_raft_recovery_database_binding();')
+            if not isinstance(source, dict) or not source.get('database'):
+                empty = db.json(*coord_endpoint,
+                    'SELECT to_jsonb(NOT EXISTS(SELECT FROM partdist.partition_map) '
+                    'AND NOT EXISTS(SELECT FROM pg_catalog.pg_dist_shard));')
+                if empty is True:
+                    print('控制组入簇完成。协调数据库尚无受管分片或已核验的业务数据库绑定。')
+                    return
+                raise ScaleError('已有分片，但协调数据库的原绑定不可验证；请先恢复原数据库身份。')
+        database = canonical_cluster_uuid(source.get('database'), '协调数据库')
+        cluster = canonical_cluster_uuid(coord['cluster_uuid'], '协调者')
+        if source.get('cluster') != cluster or int(source['node_id']) != int(coord['node_id']):
+            raise ScaleError('协调数据库绑定与本节点身份不一致。')
+        incarnation = canonical_cluster_uuid(target['node_identity']['incarnation'], '目标节点')
+        expected = {'cluster': cluster, 'database': database, 'node_incarnation': incarnation,
+                    'node_id': nid, 'system_identifier': str(target['node_identity']['system_identifier'])}
+        prior = db.json(*target_endpoint, projected)
+        if prior is None:
+            prior = db.json(*target_endpoint, 'SELECT partdist.pg_raft_recovery_database_binding();')
+        if isinstance(prior, dict) and prior.get('request'):
+            if any(prior.get(k) != v for k, v in expected.items()):
+                raise ScaleError('目标已有不同的业务数据库绑定；请核对原节点和数据库。')
+            request = canonical_cluster_uuid(prior['request'], '目标绑定请求')
+        else:
+            request = str(uuid.uuid5(uuid.UUID(incarnation), 'initial-db-bind:' + database))
+            leader = db.json(*coord_endpoint,
+                "SELECT partdist.pg_raft_registered_node_identity("
+                "(partdist.pg_raft_membership_status(0)->>'leader_node')::int);")
+            if not isinstance(leader, dict) or leader.get('state') != 'active' or leader.get('cluster_uuid') != cluster:
+                raise ScaleError('控制组暂时无法认证当前 leader，请待其恢复后续做原请求。')
+            result = db.json(leader['hostname'], int(leader['port']),
+                f"SELECT partdist.pg_raft_control_bind_database({nid},'{database}'::uuid,'{request}'::uuid);")
+            if (not isinstance(result, dict) or result.get('state') != 'control_committed'
+                    or result.get('request') != request or result.get('database_uuid') != database
+                    or result.get('node_id') != nid):
+                raise ScaleError(f'绑定尚待确认。保留请求 {request} 并按原参数重试。')
+        proof = db.json(*target_endpoint,
+            f"SELECT partdist.install_managed_database_binding('{request}'::uuid);")
+        if (not isinstance(proof, dict) or proof.get('request') != request or
+                any(proof.get(k) != v for k, v in expected.items())):
+            raise ScaleError('目标未返回匹配的数据库、节点及持久控制日志凭据。')
+        print(f'已核验目标节点 {nid} 的业务数据库绑定，控制日志索引 {proof["control_index"]}。')
+    except (ScaleError, KeyError, TypeError, ValueError) as exc:
+        raise ScaleError('节点控制组入簇已完成，业务数据库绑定阶段未确认。'
+                         '保留原数据目录，恢复控制组、认证或数据库身份后按相同 add-node 参数续做。'
+                         + str(exc)) from None
+
+
 def run_add_with_retry(psql: Psql, args, sql: str, coord: dict, target: dict, nid: int) -> str:
     """Retry only an explicit server pause, never a lost or ambiguous reply."""
     coord_identity = _admission_identity(coord, '协调者')
@@ -2065,6 +2122,7 @@ def main(argv=None) -> int:
                     raise ScaleError('节点已加入，但设置显示名的结果未知或未完成；'
                                      '检查各节点 node_map.display_name 后用相同 add-node 参数续做。'
                                      + str(exc)) from None
+            finish_managed_node_binding(db, args, info, target, nid)
             print('服务端已核验控制组配置、目标身份及 Citus 元数据；入簇不会自动迁移已有分片。')
             return 0
         # Fail closed unless a dedicated removal implementation is installed.
