@@ -830,6 +830,7 @@ try:
                 if error.pgcode not in ('57014','55000','55P03','P0001') or not (
                         error.pgcode=='57014' or any(word in message for word in
                         ('pending','unknown','changed','quorum','busy','not physically ready',
+                         'replica route is not current at',
                          'replica route requires the stable committed data leader configuration'))): raise
                 activation={'outcome':'unknown_or_pending','sqlstate':error.pgcode,
                             'message':message,'retry_same_operation':operation}
