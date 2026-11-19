@@ -152,6 +152,7 @@ static int native_driver_select(char *, Size);
 static int native_driver_prepare(const char *);
 static int native_driver_finish(const char *);
 static void native_driver_reset(void);
+static bool native_driver_runtime_ready(void);
 
 
 /* Native participant identity belongs to the authenticated Raft/DB binding.
@@ -1116,9 +1117,8 @@ router_local_state_requires_prepare(void)
            PartWALTouchedCount() > 0 || branch_gid[0] != '\0' || driver_seal.active;
 }
 
-/* Report installed orchestration separately from accepted capability. The
- * positive admitted-data-group path is still awaiting acceptance; symbols or
- * these observations alone never authorize native preparation or a vote. */
+/* Report the same live hook contract checked by the original driver. Per-group
+ * recovery, a sealed manifest and individual PREPARE proofs are checked later. */
 PG_FUNCTION_INFO_V1(partdist_dtx_driver_protocol_status);
 Datum
 partdist_dtx_driver_protocol_status(PG_FUNCTION_ARGS)
@@ -1134,7 +1134,7 @@ partdist_dtx_driver_protocol_status(PG_FUNCTION_ARGS)
         ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
                         errmsg("VACU driver status requires superuser")));
     json = psprintf("{\"api_version\":1,\"kernel_hook_slots_present\":%s,"
-                    "\"citus_scoped_hook_present\":%s,\"citus_driver_cleanup_version\":%u,\"native_driver_hooks_installed\":%s,\"native_prepared_image_ready\":%s,\"native_prepared_scope_ready\":%s,\"native_prepared_finish_ready\":%s,\"native_prepared_finish_policy_version\":%u,\"driver_prepare_ready\":false,"
+                    "\"citus_scoped_hook_present\":%s,\"citus_driver_cleanup_version\":%u,\"native_driver_hooks_installed\":%s,\"native_prepared_image_ready\":%s,\"native_prepared_scope_ready\":%s,\"native_prepared_finish_ready\":%s,\"native_prepared_finish_policy_version\":%u,\"driver_prepare_ready\":%s,"
                     "\"stateless_driver_ready\":%s,\"local_transaction_requires_prepare\":%s,"
                     "\"remote_commits_blocked\":%s}", kernel ? "true" : "false",
                     citus ? "true" : "false", cleanup ? *cleanup : 0,
@@ -1142,6 +1142,7 @@ partdist_dtx_driver_protocol_status(PG_FUNCTION_ARGS)
                     DtxNativePreparedScopeSupported() ? "true" : "false",
                     DtxNativePreparedFinishInstalled() ? "true" : "false",
                     DtxNativePreparedFinishSupported() ? 1U : 0U,
+                    native_driver_runtime_ready() ? "true" : "false",
                     hooks_installed ? "true" : "false",
                     router_local_state_requires_prepare() ? "true" : "false",
                     hooks_installed ? "false" : "true");
@@ -1511,8 +1512,7 @@ native_driver_select(char *gid, Size capacity)
         ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
                         errmsg("fixed metadata command unexpectedly enlisted business data"),
                         errhint("Keep the management operation pending; its native-commit exception cannot acquire a business driver.")));
-    if (!native_driver_hooks_installed || !pg_partdist_dtx_2pc_enabled ||
-        !DtxNativePreparedFinishInstalled() || !enableFsync || ConfigReloadPending ||
+    if (!native_driver_runtime_ready() || ConfigReloadPending ||
         IsSubTransaction() || branch_gid[0] || TsoCurrentGxid() <= 0 || TsoPeekStartTs() <= 0)
         ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                         errmsg("native driver requires its original top-level VACU transaction and matching durable runtime")));
@@ -2267,14 +2267,38 @@ DtxDispatchWorkerMain(Datum arg)
     }
 }
 
+/* A preload after ours can replace a hook without removing its symbol.
+ * Require the actual providers before both reporting and using the protocol. */
+typedef int (*SelectHook)(char *, Size);
+typedef int (*DriverStepHook)(const char *);
+
+static bool
+native_driver_runtime_ready(void)
+{
+    BranchHook *begin = dlsym(RTLD_DEFAULT, "remote_transaction_branch_hook");
+    DelegateHook *delegate = dlsym(RTLD_DEFAULT, "remote_transaction_delegate_hook");
+    DelegateHook *local = dlsym(RTLD_DEFAULT, "remote_transaction_local_prepare_hook");
+    SelectHook *select = dlsym(RTLD_DEFAULT, "shardpg_select_driver_hook");
+    DriverStepHook *prepare = dlsym(RTLD_DEFAULT, "shardpg_prepare_remote_hook");
+    DriverStepHook *finish = dlsym(RTLD_DEFAULT, "shardpg_finish_driver_hook");
+    const DtxSealAuthorityV1 *seal = *find_rendezvous_variable("partdist_dtx_seal_authority_v1");
+
+    return native_driver_hooks_installed && shardpg_first_shard_coordinator &&
+           pg_partdist_dtx_2pc_enabled && enableFsync &&
+           begin && *begin == router_begin && delegate && *delegate == router_commit &&
+           local && *local == router_local_prepare_authorized &&
+           select && *select == native_driver_select && prepare && *prepare == native_driver_prepare &&
+           finish && *finish == native_driver_finish &&
+           seal && seal->api_version == 1 && seal->struct_bytes == sizeof(*seal) && seal->adopt &&
+           DtxNativePreparedScopeSupported() && DtxNativePreparedFinishInstalled();
+}
+
 void
 DtxCoordinatorInit(void)
 {
     BranchHook *begin = (BranchHook *) dlsym(RTLD_DEFAULT, "remote_transaction_branch_hook");
     DelegateHook *delegate = (DelegateHook *) dlsym(RTLD_DEFAULT, "remote_transaction_delegate_hook");
     DelegateHook *local_prepare = (DelegateHook *) dlsym(RTLD_DEFAULT, "remote_transaction_local_prepare_hook");
-    typedef int (*SelectHook)(char *, Size);
-    typedef int (*DriverStepHook)(const char *);
     SelectHook *select_driver = (SelectHook *)dlsym(RTLD_DEFAULT,"shardpg_select_driver_hook");
     DriverStepHook *prepare_driver = (DriverStepHook *)dlsym(RTLD_DEFAULT,"shardpg_prepare_remote_hook");
     DriverStepHook *finish_driver = (DriverStepHook *)dlsym(RTLD_DEFAULT,"shardpg_finish_driver_hook");
