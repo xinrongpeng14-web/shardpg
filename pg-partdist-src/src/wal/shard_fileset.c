@@ -5193,15 +5193,20 @@ partdist_repair_diverged_shards(PG_FUNCTION_ARGS)
             }
             PG_CATCH();
             {
+                ErrorData *failure;
+
                 baseline_allow_repair_subxact = saved_allow;
                 /* 发不出去（多半不是 leader / 多数派没恢复）：留标记，报出来 */
                 MemoryContextSwitchTo(oldctx);
+                failure = CopyErrorData();
                 FlushErrorState();
                 RollbackAndReleaseCurrentSubTransaction();
                 MemoryContextSwitchTo(oldctx);
                 CurrentResourceOwner = oldowner;
                 nskipped++;
-                appendStringInfo(&out, " skipped:%u", shard);
+                appendStringInfo(&out, " skipped:%u [%s] %s", shard,
+                                 unpack_sql_state(failure->sqlerrcode), failure->message);
+                FreeErrorData(failure);
             }
             PG_END_TRY();
         }
