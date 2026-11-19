@@ -23550,7 +23550,10 @@ pg_raft_group_verify_replicas(PG_FUNCTION_ARGS)
     physical=DatumGetInt64(DirectFunctionCall1(pg_raft_group_committed_plsn,Int64GetDatum(gid)));
     if(!OidIsValid(local) || !DatumGetBool(DirectFunctionCall3(pg_raft_group_local_primary_ready,
            Int64GetDatum(gid),ObjectIdGetDatum(local),Int64GetDatum(physical))))
-        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("pg_raft: leader physical recovery proof is incomplete")));
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("pg_raft: leader physical recovery proof is incomplete"),
+                       errdetail("group=%lld node=%d relation=%u committed_plsn=%lld stage=%s",
+                                 (long long) gid, pg_raft_node_id, local, (long long) physical,
+                                 OidIsValid(local) ? data_primary_readiness_stage : "local_relation")));
     /* Never hold the transition lock while waiting for remote replay. */
     for(i=0;i<machine.committed.old_count;i++)
         if(machine.committed.old_voters[i]!=(uint32)pg_raft_node_id &&
