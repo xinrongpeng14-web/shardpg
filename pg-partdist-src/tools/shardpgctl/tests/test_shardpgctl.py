@@ -30,7 +30,7 @@ def node(nid, peers):
         'first_shard': 'on', 'preload': 'citus, pg_partdist, pg_raft',
         'protocol_timeouts': {'pg_raft.election_timeout_ms': 1500, 'pg_raft.heartbeat_ms': 400,
                               'shardpg.prepare_timeout_ms': 30000, 'shardpg.coordinate_timeout_ms': 180000},
-        'prepared': 200, 'workers': 64, 'raft_apply_workers': 1, 'tso_configured': True,
+        'prepared': 200, 'workers': 64, 'raft_apply_workers': 1, 'raft_election_workers': 1, 'tso_configured': True,
         'max_groups': 192, 'group_rows': 1, 'native_pending': 0, 'vacu_pending': 0, 'coordinator_pending': 0,
         'extensions': {'citus': '13.1', 'pg_partdist': '1.0', 'pg_raft': '1.0'},
         'node_map': True, 'dist_node': True, 'local_group': True,
@@ -113,6 +113,9 @@ class PreflightTests(unittest.TestCase):
                 info = dict(self.target, workers=workers, raft_apply_workers=running)
                 with self.assertRaises(cli.ScaleError):
                     cli.basic_check(info, '目标节点')
+        for workers, elections in ((3, 1), (64, 0), (64, 2)):
+            with self.assertRaises(cli.ScaleError):
+                cli.basic_check(dict(self.target, workers=workers, raft_election_workers=elections), '目标节点')
         cli.basic_check(dict(self.target, workers=64, raft_apply_workers=1), '目标节点')
 
     def test_add_sql_contract_checks_actual_members_and_target(self):

@@ -1015,10 +1015,19 @@ register_topology_worker(void)
     snprintf(worker.bgw_function_name, BGW_MAXLEN, "pg_raft_topology_monitor_main");
     snprintf(worker.bgw_name, BGW_MAXLEN, "pg_raft topology monitor");
     snprintf(worker.bgw_type, BGW_MAXLEN, "pg_raft");
-    worker.bgw_main_arg = Int32GetDatum(pg_raft_node_id);
+    worker.bgw_main_arg = BoolGetDatum(false);
     worker.bgw_notify_pid = 0;
-
     RegisterBackgroundWorker(&worker);
+
+    if (pg_raft_raft_enabled)
+    {
+        snprintf(worker.bgw_name, BGW_MAXLEN, "pg_raft election");
+        snprintf(worker.bgw_type, BGW_MAXLEN, "pg_raft election");
+        worker.bgw_main_arg = BoolGetDatum(true);
+        RegisterBackgroundWorker(&worker);
+    }
+    snprintf(worker.bgw_type, BGW_MAXLEN, "pg_raft");
+    worker.bgw_main_arg = Int32GetDatum(pg_raft_node_id);
 
     /*
      * 2026-10-12：探测 / 后台追平 / DTX 恢复守护这三件阻塞自连 SQL 挪到独立进程，

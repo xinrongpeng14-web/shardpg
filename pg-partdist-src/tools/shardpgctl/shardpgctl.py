@@ -212,6 +212,7 @@ SELECT json_build_object(
  'preload',current_setting('shared_preload_libraries'),
  'prepared',current_setting('max_prepared_transactions')::int,
  'workers',current_setting('max_worker_processes')::int,
+ 'raft_election_workers',(SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE backend_type='pg_raft election'),
  'raft_apply_workers',(SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE backend_type='pg_raft apply'),
  'max_groups',current_setting('pg_raft.max_groups')::int,
  'group_rows',(partdist.node_group_capacity()->>'groups')::integer,
@@ -644,8 +645,10 @@ def basic_check(info: dict, label: str) -> None:
         raise ScaleError(f'{label} 的 shared_preload_libraries 未包含 citus、pg_partdist、pg_raft；配置后须重启。')
     if info['prepared'] <= 0:
         raise ScaleError(f'{label} 的 max_prepared_transactions 为 0；分布式事务无法 PREPARE。')
-    if info['workers'] < 3:
-        raise ScaleError(f'{label} 的 max_worker_processes 不足；仅 Raft 就需要共识、维护和独立应用三个进程，还须为 Citus、回放与事务进程预留容量。')
+    if info['workers'] < 4:
+        raise ScaleError(f'{label} 的 max_worker_processes 不足；仅 Raft 就需要心跳、选举、维护和独立应用四个进程，还须为 Citus、回放与事务进程预留容量。')
+    if info.get('raft_election_workers') != 1:
+        raise ScaleError(f'{label} 未发现唯一的 pg_raft election 后台进程；检查二进制版本、max_worker_processes 和启动日志。')
     if info.get('raft_apply_workers') != 1:
         raise ScaleError(f'{label} 未发现唯一的 pg_raft apply 后台进程；检查已加载二进制是否匹配、max_worker_processes 容量和启动日志，等待进程启动或修复后复检。')
     if not isinstance(info.get('max_groups'), int) or not 2 <= info['max_groups'] <= 4096:

@@ -144,8 +144,8 @@ pg_raft_topology_monitor_main(Datum main_arg)
 {
     TimestampTz last_probe = 0;
     TimestampTz last_tick = 0;
+    bool election_worker = DatumGetBool(main_arg);
 
-    (void) main_arg;
 
     /*
      * ★ SIGHUP 必须显式接（2026-08-04 审查修正）：BGWorker 默认不处理它，
@@ -163,7 +163,8 @@ pg_raft_topology_monitor_main(Datum main_arg)
     BackgroundWorkerUnblockSignals();
     BackgroundWorkerInitializeConnection("postgres", NULL, 0);
 
-    elog(LOG, "pg_raft: topology monitor started (node_id=%d, raft=%s)",
+    elog(LOG, "pg_raft: %s started (node_id=%d, raft=%s)",
+         election_worker ? "election worker" : "topology monitor",
          pg_raft_node_id, pg_raft_raft_enabled ? "on" : "off");
 
     /*
@@ -210,7 +211,10 @@ pg_raft_topology_monitor_main(Datum main_arg)
              * 通过 libpq 与对端的 pg_raft_rpc() 收发，不在 BGWorker 内做 SPI，安全。
              */
             last_tick = GetCurrentTimestamp();
-            pg_raft_consensus_tick();
+            if (election_worker)
+                pg_raft_election_tick();
+            else
+                pg_raft_consensus_tick();
         }
         else
         {

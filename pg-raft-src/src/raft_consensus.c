@@ -12010,12 +12010,11 @@ pg_raft_consensus_apply_pending(void)
 }
 
 static void
-init_leader_replication(RaftGroupCtx *ctx)
+init_leader_replication_locked(RaftGroupCtx *ctx)
 {
     int64 last;
     int   i;
 
-    SpinLockAcquire(&ctx->log->mutex);
     last = ctx->log->last_log_index + 1;
     for (i = 0; i < RAFT_MAX_PEERS; i++)
     {
@@ -12023,6 +12022,13 @@ init_leader_replication(RaftGroupCtx *ctx)
         ctx->log->peer_match_index[i] = 0;
     }
     ctx->log->repl_inited = true;
+}
+
+static void
+init_leader_replication(RaftGroupCtx *ctx)
+{
+    SpinLockAcquire(&ctx->log->mutex);
+    init_leader_replication_locked(ctx);
     SpinLockRelease(&ctx->log->mutex);
 }
 
@@ -16631,6 +16637,7 @@ start_election(RaftGroupCtx *ctx, bool forced)
                 ctx->cons->state == RAFT_CANDIDATE &&
                 ctx->cons->current_term == term)
             {
+                init_leader_replication_locked(ctx);
                 ctx->cons->state = RAFT_LEADER;
                 ctx->cons->leader_id = pg_raft_node_id;
                 ctx->g->service_ready_term = 0;
@@ -16653,10 +16660,9 @@ start_election(RaftGroupCtx *ctx, bool forced)
              votes, group_cluster_size(ctx));
         if (!persist_hard_state_unlocked(ctx))
             return;
-        init_leader_replication(ctx);
         if (ctx->group_id != RAFT_CONTROL_GROUP)
             data_group_refresh_last_plsn(ctx);
-        send_heartbeats(ctx);
+        /* The heartbeat worker observes the published leader role directly. */
 
         /*
          * 切主重构：数据组自治选出新 leader 后须向控制面登记（分区副本/节点信息
@@ -16780,13 +16786,30 @@ leader_keepalive_committed(RaftGroupCtx *ctx)
 
 /* 单组的一次状态机推进 */
 static void
-group_tick(RaftGroupCtx *ctx)
+group_tick(RaftGroupCtx *ctx, bool election_worker)
 {
     int         state;
     int64       observed_term;
     TimestampTz deadline;
     TimestampTz now;
     bool        campaign;
+
+    /* Network waits in a campaign for one group must not interrupt another
+     * group's heartbeat stream. Only the election worker consumes campaign
+     * requests. The regular tick still restores groups and services leaders. */
+    if (election_worker)
+    {
+        bool due;
+        TimestampTz check_time = GetCurrentTimestamp();
+
+        SpinLockAcquire(&ctx->cons->mutex);
+        due = ctx->cons->state != RAFT_LEADER &&
+              (ctx->cons->campaign_pending || (ctx->cons->election_deadline > 0 &&
+               check_time >= ctx->cons->election_deadline));
+        SpinLockRelease(&ctx->cons->mutex);
+        if (!due || !raft_log_is_restored(ctx))
+            return;
+    }
 
     /* A removed leader may finish only its already appended FINAL, in the
      * original term. It cannot campaign or append subsequent user work. */
@@ -16832,7 +16855,7 @@ group_tick(RaftGroupCtx *ctx)
         /* Retrying an unknown result can outlive the original SQL owner.
          * The same independently proved committed floor remains eligible
          * for an empty heartbeat; no unresolved suffix gains an ACK/vote. */
-        leader_keepalive_committed(ctx);
+        if (!election_worker) leader_keepalive_committed(ctx);
         data_election_wait(ctx, "complete durable ingress recovery");
         return;
     }
@@ -16857,11 +16880,13 @@ group_tick(RaftGroupCtx *ctx)
         deadline = ctx->cons->election_deadline;
     }
     campaign = ctx->cons->campaign_pending;
-    ctx->cons->campaign_pending = false;
+    if (election_worker && state != RAFT_LEADER)
+        ctx->cons->campaign_pending = false;
     SpinLockRelease(&ctx->cons->mutex);
 
     if (state == RAFT_LEADER)
     {
+        if (election_worker) return;
         ctx->g->leader_seen_at = now;   /* P7-N62 */
         send_heartbeats(ctx);
         if (ctx->group_id != RAFT_CONTROL_GROUP && ctx->g->report_pending)
@@ -16870,6 +16895,8 @@ group_tick(RaftGroupCtx *ctx)
             ctrl_commit_tail_noop(ctx);     /* P7-N39 */
         return;
     }
+
+    if (!election_worker) return;
 
     /* P7-N57：已知没有本地分片的成员不主动竞选（受控切主 campaign 照旧） */
     if (!campaign && now >= deadline && ctx->group_id != RAFT_CONTROL_GROUP &&
@@ -16929,7 +16956,7 @@ pg_raft_consensus_tick_pinned(void)
             if (!raft_group_ctx_slot((int) (g - RaftGroups->groups), &ctx))
                 continue;
 
-            group_tick(&ctx);
+            group_tick(&ctx, false);
 
             t_now = GetCurrentTimestamp();
             ms = (long) ((t_now - t_prev) / 1000);
@@ -16973,6 +17000,27 @@ pg_raft_consensus_tick(void)
         raft_pins_scope_end();
     }
     PG_END_TRY();
+}
+
+/* A blocked remote vote must pin only the group which is campaigning. */
+void
+pg_raft_election_tick(void)
+{
+    int i;
+
+    if (!pg_raft_raft_enabled || RaftGroups == NULL)
+        return;
+    for (i = 0; i < RAFT_MAX_GROUPS; i++)
+    {
+        RaftGroupCtx ctx;
+        raft_pins_scope_begin();
+        PG_TRY();
+        {
+            if (!i) parse_peers();
+            if (raft_group_ctx_slot(i, &ctx)) group_tick(&ctx, true);
+        }
+        PG_FINALLY(); { raft_pins_scope_end(); } PG_END_TRY();
+    }
 }
 
 /*
