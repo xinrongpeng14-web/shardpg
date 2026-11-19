@@ -446,8 +446,21 @@ BEGIN
     SELECT array_agg(DISTINCT s ORDER BY s) INTO shards
     FROM partdist.dtx_coord_branch b CROSS JOIN LATERAL unnest(b.gsids) s
     WHERE b.dtxid=p_xid;
-    IF coalesce(cardinality(shards),0)=0 OR NOT t.coord_gsid=ANY(shards) THEN
-        RAISE EXCEPTION 'rejected transaction has no complete known participant set';
+    IF coalesce(cardinality(shards),0)=0 THEN
+        RAISE EXCEPTION 'rejected transaction has no enrolled shard';
+    END IF;
+    IF NOT t.coord_gsid=ANY(shards) THEN
+        -- Claiming the first-shard route and enrolling its branch are separate
+        -- RPCs. A different enrolled branch can already have voted against
+        -- the transaction when the first enlistment fails. Include the exact
+        -- claimed coordinator in the ABORT record, without fabricating a vote.
+        IF partdist.dtx_tso_rpc(format(
+            'SELECT coord_gsid FROM partdist.dtx_route WHERE gxid=%s',p_xid))
+            IS DISTINCT FROM t.coord_gsid::text THEN
+            RAISE EXCEPTION 'rejected transaction lacks its original first-shard route';
+        END IF;
+        SELECT array_agg(s ORDER BY s) INTO shards
+          FROM unnest(array_append(shards,t.coord_gsid)) AS u(s);
     END IF;
     UPDATE partdist.dtx_coord_tx SET phase='ABORT' WHERE dtxid=p_xid;
     RETURN jsonb_build_object('coord',t.coord_gsid,'shards',to_jsonb(shards));
