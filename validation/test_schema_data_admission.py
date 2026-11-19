@@ -40,6 +40,7 @@ p.add_argument('--continue-business-from')
 p.add_argument('--continue-committed-business-from')
 p.add_argument('--continue-native-business-from')
 p.add_argument('--retest-native-after-recovery',action='store_true')
+p.add_argument('--native-first',action='store_true')
 p.add_argument('--continue-before-first-write-from')
 p.add_argument('--reconcile-prior-business-from')
 p.add_argument('--reconcile-prior-branch-gid')
@@ -59,6 +60,9 @@ assert not a.inspect_native_request_from or (not a.business and
     re.fullmatch(r'schema-admit-r[0-9]+',a.inspect_native_request_from))
 assert not a.resume_native_request or a.inspect_native_request_from
 assert not a.retest_native_after_recovery or a.continue_native_business_from
+assert not a.native_first or (a.business and not any((a.continue_native_business_from,
+    a.continue_business_from,a.continue_committed_business_from,a.continue_before_first_write_from,
+    a.reconcile_prior_business_from)))
 assert not a.normal_scale_cycle or a.business
 assert not a.continue_before_first_write_from or (a.business and not any((
     a.continue_native_business_from, a.continue_business_from,
@@ -1049,7 +1053,7 @@ try:
             recovered['verified_abort_before_new_write']=True;save()
         # Real user DML, no control capability, test hook or metadata commit
         # scope. An error/lost reply is retained and NEVER retries the write.
-        if not a.continue_native_business_from:
+        if not a.continue_native_business_from and not a.native_first:
             if not (a.continue_business_from or a.continue_committed_business_from):
                 assert business_read('SELECT count(*) FROM customer')==[(0,)]
                 result['normal_path_timings_seconds']={'empty_distributed_read':result['business_read_observations'][-1]['seconds']};save()
@@ -1069,11 +1073,15 @@ try:
                 assert business_read('SELECT count(*),sum(c_balance) FROM customer')==[(16,136)]
             result['business_commit_and_rollback']=True
             await_prepared_delivery('business_commit_and_rollback')
+        if not a.continue_native_business_from:
             # Force a native PG driver with real local state and remote shard
             # branches. A router-only commit does not accept this path.
             assert business_read('SELECT count(*) FROM public.schema_ddl_audit WHERE marker=999')==[(0,)]
             query(1,'BEGIN')
             query(1,'INSERT INTO public.schema_ddl_audit VALUES(999)')
+            if a.native_first:
+                query(1,"INSERT INTO customer(c_w_id,c_d_id,c_id,c_balance,c_data) "
+                        "SELECT i,1,1,i::numeric,repeat('business-'||i::text,20) FROM generate_series(1,16) i")
             query(1,"INSERT INTO customer(c_w_id,c_d_id,c_id,c_balance,c_data) "
                     "SELECT i,1,2,(2*i)::numeric,repeat('native-'||i::text,20) FROM generate_series(1,16) i")
             result['mixed_native_driver_full_xid']=query(1,'SELECT pg_current_xact_id()::text')[0][0]
