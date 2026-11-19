@@ -2173,8 +2173,9 @@ ReplayFullBaselineForMe(const PartWALCtrlFilesetUpdate *upd)
     if (upd->reserved == 0)
         return true;
     v = GetConfigOption("pg_raft.node_id", true, false);
-    /* 取不到本节点编号时按"是目标"处理 —— 宁可多截一次（旧语义），也不漏截真正的目标 */
-    return (v == NULL || atoi(v) <= 0 || atoi(v) == (int) upd->reserved);
+    if (v == NULL || atoi(v) <= 0)
+        ereport(ERROR, (errmsg("directed baseline requires a configured local Raft node ID")));
+    return atoi(v) == (int) upd->reserved;
 }
 
 /*
@@ -2677,6 +2678,7 @@ typedef struct ParwalIndex
     int             nents;
     int             cap;
     ParwalIndexEnt *ents;
+    ParwalIndexEnt prior_boundary; /* last FILESET_UPDATE or END before this batch */
 } ParwalIndex;
 
 static int
@@ -2700,6 +2702,7 @@ BuildParwalIndex(ShardReplayCtx *ctx, uint64 from_plsn, ParwalIndex *idx)
     char           dirpath[MAXPGPATH];
     int            i;
 
+    memset(&idx->prior_boundary, 0, sizeof(idx->prior_boundary));
     idx->nfiles = 0;
     idx->nents  = 0;
     idx->cap    = 1024;
@@ -2746,6 +2749,11 @@ BuildParwalIndex(ShardReplayCtx *ctx, uint64 from_plsn, ParwalIndex *idx)
                 idx->nents++;
             }
 
+            else if (PartWALRecordIsCtrl(&rec) &&
+                     (rec.info == PARTWAL_CTRL_FILESET_UPDATE || rec.info == PARTWAL_CTRL_BASELINE_END) &&
+                     rec.partition_lsn > idx->prior_boundary.plsn)
+                idx->prior_boundary = (ParwalIndexEnt){rec.partition_lsn, i, off, rec};
+
             off += (off_t) (sizeof(PartWALRecord) + rec.data_len);
             if (rec.data_len > 0 &&
                 lseek(fd, off, SEEK_SET) != off)
@@ -2757,6 +2765,48 @@ BuildParwalIndex(ShardReplayCtx *ctx, uint64 from_plsn, ParwalIndex *idx)
 
     if (idx->nents > 1)
         qsort(idx->ents, idx->nents, sizeof(ParwalIndexEnt), ParwalEntCmp);
+}
+
+/* A directed FULL also owns its transaction-state chunks. The replay worker
+ * can restart between any two chunks. Resolve the enclosing boundary from
+ * the same ordered history, independent of segment names and worker memory. */
+static bool
+ReplayBaselineOwnsOutcomes(ShardReplayCtx *ctx, const char *directory,
+                          const ParwalIndex *idx, const ParwalIndexEnt *boundary)
+{
+    char path[MAXPGPATH];
+    PartWALRecord header;
+    PartWALCtrlFilesetUpdate full;
+    ShardBaselineProof proof;
+    ShardBaselineProofState state;
+    int fd;
+    bool valid;
+
+    if (!boundary->plsn || boundary->hdr.info != PARTWAL_CTRL_FILESET_UPDATE)
+        elog(ERROR, "shard %u baseline outcome record has no enclosing FULL", ctx->shard_oid);
+    snprintf(path, sizeof(path), "%s/%s", directory, idx->files[boundary->file_idx]);
+    fd = OpenTransientFile(path, O_RDONLY | PG_BINARY);
+    if (fd < 0)
+        ereport(ERROR, (errcode_for_file_access(), errmsg("cannot read baseline origin: %m")));
+    valid = pg_pread(fd, &header, sizeof(header), boundary->off) == sizeof(header) &&
+            memcmp(&header, &boundary->hdr, sizeof(header)) == 0 &&
+            header.data_len >= sizeof(full) &&
+            pg_pread(fd, &full, sizeof(full), boundary->off + sizeof(header)) == sizeof(full) &&
+            full.flags == PARTWAL_FSUPD_FULL_BASELINE && full.nrels > 0 &&
+            full.nrels <= SHARD_FILESET_MAX_RELS &&
+            header.data_len == PartWALCtrlFilesetUpdateSize(full.nrels);
+    if (CloseTransientFile(fd) != 0 || !valid)
+        elog(ERROR, "shard %u cannot verify enclosing baseline at %llu",
+             ctx->shard_oid, (unsigned long long) boundary->plsn);
+    if (!ReplayFullBaselineForMe(&full))
+        return false;
+
+    state = ShardReplayReadBaselineProof(ctx->shard_oid, &proof);
+    if (!(state == SHARD_BASELINE_OPEN || state == SHARD_BASELINE_END_SEEN ||
+          state == SHARD_BASELINE_COMPLETE) || proof.base_plsn != boundary->plsn)
+        elog(ERROR, "shard %u has no matching local baseline proof for outcome replay",
+             ctx->shard_oid);
+    return true;
 }
 
 /* ================================================================== */
@@ -2973,6 +3023,9 @@ ShardReplayRunUnfenced(ShardReplayCtx *ctx, uint64 bound)
 {
     ParwalIndex idx;
     int         pos = 0;
+    ParwalIndexEnt boundary;
+    bool        scope_checked = false;
+    bool        install_outcomes = false;
     /*
      * ★ T7.6：跨 PG_TRY/PG_FINALLY 且在 TRY 里被修改、在 TRY 外被读的局部量
      * 必须 volatile —— 否则编译器可能把它留在寄存器里，longjmp 回来读到的是
@@ -3003,6 +3056,7 @@ ShardReplayRunUnfenced(ShardReplayCtx *ctx, uint64 bound)
              DataDir, PARTITION_WAL_DIR, ctx->shard_oid);
 
     BuildParwalIndex(ctx, ctx->applied_part_lsn, &idx);
+    boundary = idx.prior_boundary;
 
     REPLAY_TRACE("TRACE Run: 索引 %d 条 (files=%d)", idx.nents, idx.nfiles);
 
@@ -3138,8 +3192,22 @@ ShardReplayRunUnfenced(ShardReplayCtx *ctx, uint64 bound)
                  * 结构栅栏：游标停在这条 CTRL **之前**。不能推进 ——
                  * 推进了就等于宣称这条控制记录已生效，而它其实没有。
                  */
-                if (!ApplyCtrlRecord(ctx, &ent->hdr, body))
+                bool outcome_chunk = ent->hdr.info == PARTWAL_CTRL_SHARD_XID_STATE ||
+                                     ent->hdr.info == PARTWAL_CTRL_SHARD_CLOG ||
+                                     ent->hdr.info == PARTWAL_CTRL_SHARD_PREPARED;
+
+                if (outcome_chunk && !scope_checked)
+                {
+                    install_outcomes = ReplayBaselineOwnsOutcomes(ctx, dirpath, &idx, &boundary);
+                    scope_checked = true;
+                }
+                if ((!outcome_chunk || install_outcomes) && !ApplyCtrlRecord(ctx, &ent->hdr, body))
                     break;
+                if (ent->hdr.info == PARTWAL_CTRL_FILESET_UPDATE || ent->hdr.info == PARTWAL_CTRL_BASELINE_END)
+                {
+                    boundary = *ent;
+                    scope_checked = false;
+                }
             }
             else if (PartWALRecordIsDtx(&ent->hdr))
             {
