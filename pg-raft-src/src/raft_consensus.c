@@ -25724,9 +25724,13 @@ group_membership_request_status(int64 gid, const pg_uuid_t *request)
     parse_peers();
     if (gid > 0)
         restore_groups_if_needed();
+    /* This endpoint observes an operation in the authenticated journal. It
+     * must not start physical ingress recovery just because an unrelated
+     * write has an open capture. Actual configuration changes still require
+     * the recovered physical prefix, quorum and fresh target proof. */
     if (gid < 0 || !pg_raft_raft_enabled || !refresh_control_genesis() ||
         !pg_raft_group_generation(gid, &generation) || !raft_group_ctx(gid, &ctx) ||
-        !restore_persistent_log_if_needed(&ctx) || !raft_admission_healthy(&ctx))
+        !restore_committed_history_if_needed(&ctx) || !raft_admission_healthy(&ctx))
         ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                         errmsg("pg_raft: local membership history for group %lld is unavailable", (long long) gid)));
     transition = raft_transition_lock(&ctx);
