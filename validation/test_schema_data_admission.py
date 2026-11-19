@@ -47,6 +47,8 @@ p.add_argument('--reconcile-prior-branch-gid')
 p.add_argument('--inspect-native-request-from')
 p.add_argument('--resume-native-request',action='store_true')
 p.add_argument('--normal-scale-cycle',action='store_true')
+p.add_argument('--scale-from-recovered-run')
+p.add_argument('--resume-scale-add-from')
 p.add_argument('--election-timeout-ms',type=int)
 p.add_argument('--heartbeat-ms',type=int)
 p.add_argument('--prepare-timeout-ms',type=int)
@@ -64,6 +66,9 @@ assert not a.native_first or (a.business and not any((a.continue_native_business
     a.continue_business_from,a.continue_committed_business_from,a.continue_before_first_write_from,
     a.reconcile_prior_business_from)))
 assert not a.normal_scale_cycle or a.business
+assert not a.resume_scale_add_from or (a.scale_from_recovered_run and re.fullmatch(r'schema-admit-r[0-9]+',a.resume_scale_add_from))
+assert not a.scale_from_recovered_run or (not a.business and not a.inspect_native_request_from and
+    re.fullmatch(r'schema-admit-r[0-9]+',a.scale_from_recovered_run))
 assert not a.continue_before_first_write_from or (a.business and not any((
     a.continue_native_business_from, a.continue_business_from,
     a.continue_committed_business_from, a.reconcile_prior_business_from)) and
@@ -147,7 +152,7 @@ connections = {}
 business_observers = []
 business_observers_stop = threading.Event()
 (root/'test-script.py').write_bytes(Path(__file__).read_bytes())
-if a.normal_scale_cycle:
+if a.normal_scale_cycle or a.scale_from_recovered_run:
     (root/'native_business_scale_cycle.py').write_bytes(
         Path('/source/validation/native_business_scale_cycle.py').read_bytes())
 
@@ -345,9 +350,21 @@ try:
     while True:
         status = {n: query(n, 'SELECT partdist.pg_raft_membership_status(0)')[0][0] for n in ports}
         leaders = [n for n, s in status.items() if s and s['role'] == 'leader']
+        if a.resume_scale_add_from and len(leaders)==1:break  # CLI validates the in-flight configuration
         if len(leaders) == 1 and all(s and s['phase'] == 'stable' and s['committed_voters'] == list(ports) for s in status.values()): break
         assert time.monotonic() < deadline, status
         time.sleep(a.poll_seconds)
+    if a.scale_from_recovered_run:
+        recovered=json.loads((base/a.scale_from_recovered_run/'result.json').read_text())
+        expected=[(i,1,cid,cid*i,(('business-' if cid==1 else 'native-')+str(i))*20)
+                  for i in range(1,17) for cid in (1,2)]
+        spec=importlib.util.spec_from_file_location('native_business_scale_cycle',root/'native_business_scale_cycle.py')
+        module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+        module.run_cycle(query=query,business_read=business_read,run=run,save=save,result=result,
+            ports=ports,data=data,connections=connections,started=started,prefix=prefix,fixture=fixture,
+            root=root,passfile=passfile,expected_rows=expected,expected_new_audit_marker=False,
+            recovered_run=recovered, resume_dir=(base/a.resume_scale_add_from if a.resume_scale_add_from else None))
+        raise NativeInspectionComplete()
     if a.inspect_native_request_from:
         previous=json.loads((base/a.inspect_native_request_from/'result.json').read_text())
         assert previous['fixture']==a.fixture and not any(previous['cleanup'].values())
