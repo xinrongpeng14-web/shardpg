@@ -9563,9 +9563,10 @@ REVOKE ALL ON FUNCTION shardpg.prepare_replica_move(text,text,integer,text,integ
 -- Check the immutable table authorization before any migration membership
 -- change. This is an eligibility check only: the physical target and current
 -- routing are still verified independently by the activation/cleanup paths.
-CREATE OR REPLACE FUNCTION partdist.replica_move_protocol_preflight(p_group bigint,p_target integer)
+CREATE OR REPLACE FUNCTION partdist.replica_move_protocol_preflight(p_group bigint,p_target integer,p_key text)
 RETURNS void LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
 DECLARE leader integer; status jsonb; own jsonb; remote jsonb; node integer;
+ old_voters jsonb; new_voters jsonb; transition record; observed jsonb;
  query text := $q$SELECT jsonb_build_object(
   'raft',partdist.pg_raft_replication_protocol(),
   'partdist',partdist.pg_partdist_replication_protocol(),
@@ -9624,7 +9625,8 @@ BEGIN
     OR NOT(coalesce(own->'partdist','{}'::jsonb) @> expected_partdist)
     OR NOT(coalesce(own->'driver','{}'::jsonb) @> expected_driver)
     OR own->'interfaces' IS DISTINCT FROM '[true,true,true,true,true,true,true,true,true,true]'::jsonb
-    OR status->>'role' IS DISTINCT FROM 'leader' OR status->>'phase' IS DISTINCT FROM 'stable'
+    OR status->>'role' IS DISTINCT FROM 'leader'
+    OR coalesce(status->>'phase','') NOT IN ('stable','joint')
     OR jsonb_typeof(status->'committed_voters') IS DISTINCT FROM 'array' THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: group %s coordinator protocol or committed voter configuration is incompatible',p_group),
    DETAIL=left(coalesce(jsonb_build_object('local_protocol',own,'leader_status',status)::text,'no observation'),2000),
@@ -9634,8 +9636,47 @@ BEGIN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: group %s has an empty committed voter set',p_group),
    HINT='Recover the verified data-group membership before retrying.';
  END IF;
+ old_voters:=status->'committed_voters';
+ new_voters:='[]'::jsonb;
+ IF status->>'phase'='joint' THEN
+  -- A fresh move cannot take over another request's JOINT. Look up the
+  -- existing UUID without allocating one, then bind the leader's committed
+  -- configuration to that request's journal entry and exact one-node delta.
+  new_voters:=status->'committed_new_voters';
+  IF jsonb_typeof(new_voters)='array' THEN
+   SELECT c.change_id, c.change_action, op.source_node INTO transition
+   FROM partdist.scale_operation op
+   JOIN partdist.scale_operation_change c USING(operation_key)
+   WHERE op.operation_key=p_key AND op.operation_kind='move_replica'
+     AND p_group=ANY(op.shard_ids) AND op.target_node=p_target AND c.group_id=p_group
+     AND ((c.change_action='learner_promote' AND NOT old_voters @> to_jsonb(ARRAY[p_target])
+           AND new_voters @> (old_voters || to_jsonb(ARRAY[p_target]))
+           AND jsonb_array_length(new_voters)=jsonb_array_length(old_voters)+1)
+       OR (c.change_action='member_remove' AND NOT new_voters @> to_jsonb(ARRAY[op.source_node])
+           AND old_voters @> (new_voters || to_jsonb(ARRAY[op.source_node]))
+           AND jsonb_array_length(old_voters)=jsonb_array_length(new_voters)+1));
+   IF FOUND THEN
+    observed:=partdist.node_exec(leader,format(
+     'SELECT partdist.pg_raft_group_membership_request_status(%s,%L::uuid)::text',p_group,transition.change_id))::jsonb;
+    IF observed->>'group_id' IS DISTINCT FROM p_group::text
+       OR observed->>'generation' IS DISTINCT FROM status->>'generation'
+       OR observed->>'origin_index' IS DISTINCT FROM status->>'config_index'
+       OR observed->>'origin_event' IS DISTINCT FROM (CASE transition.change_action WHEN 'learner_promote' THEN '2' ELSE '3' END)
+       OR observed->>'target_node' IS DISTINCT FROM (CASE transition.change_action WHEN 'learner_promote' THEN p_target ELSE transition.source_node END)::text
+       OR coalesce(observed->>'state','') NOT IN ('joint_committed','final_durable_uncommitted') THEN
+     observed:=NULL;
+    END IF;
+   END IF;
+  END IF;
+  IF observed IS NULL THEN
+   RAISE EXCEPTION USING ERRCODE='55000',
+    MESSAGE=format('replica activation preflight: group %s joint configuration does not match the original migration request',p_group),
+    DETAIL=format('leader=%s generation=%s configuration index=%s operation=%s',leader,status->>'generation',status->>'config_index',coalesce(p_key,'(none)')),
+    HINT='Resume the original migration with its existing operation key after the group leader and committed member history are available.';
+  END IF;
+ END IF;
  FOR node IN SELECT DISTINCT n FROM (
-  SELECT (value #>> '{}')::integer AS n FROM jsonb_array_elements(status->'committed_voters')
+  SELECT (value #>> '{}')::integer AS n FROM jsonb_array_elements(old_voters || new_voters)
   UNION ALL SELECT p_target) nodes ORDER BY n LOOP
   BEGIN
    remote:=partdist.node_exec(node,query)::jsonb;
@@ -9650,9 +9691,15 @@ BEGIN
   END IF;
  END LOOP;
 END $fn$;
+REVOKE ALL ON FUNCTION partdist.replica_move_protocol_preflight(bigint,integer,text) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.replica_move_protocol_preflight(p_group bigint,p_target integer)
+RETURNS void LANGUAGE sql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
+ SELECT partdist.replica_move_protocol_preflight(p_group,p_target,NULL::text)
+$fn$;
 REVOKE ALL ON FUNCTION partdist.replica_move_protocol_preflight(bigint,integer) FROM PUBLIC;
 
-CREATE OR REPLACE FUNCTION partdist.replica_move_activation_preflight(p_group bigint,p_target integer)
+CREATE OR REPLACE FUNCTION partdist.replica_move_activation_preflight(p_group bigint,p_target integer,p_key text)
 RETURNS void LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
 DECLARE logical_id oid; onboarding partdist.shardpg_onboarding_operation%ROWTYPE;
  auth partdist.table_activation_authorization%ROWTYPE; manifest jsonb; remote jsonb;
@@ -9687,7 +9734,7 @@ BEGIN
    MESSAGE=format('replica activation preflight: shard %s authorization differs from its current immutable table manifest',p_group),
    HINT='Preserve the original table, authorization and replicas; reconcile their recorded identities before retrying.';
  END IF;
- PERFORM partdist.replica_move_protocol_preflight(p_group,p_target);
+ PERFORM partdist.replica_move_protocol_preflight(p_group,p_target,p_key);
  BEGIN
   remote:=partdist.node_exec(p_target,format(
    'SELECT jsonb_build_object(''authorization'',(SELECT to_jsonb(a)-''created_at'' FROM partdist.table_activation_authorization a WHERE operation_id=%L::uuid),''control'',partdist.pg_raft_membership_status(0),''release_interface'',to_regprocedure(''partdist.release_activation_fences(oid,uuid)'') IS NOT NULL,''local_check_interface'',to_regprocedure(''partdist.table_activation_local_check(oid,uuid)'') IS NOT NULL,''local_record_interface'',to_regprocedure(''partdist.table_activation_local_record(oid,uuid)'') IS NOT NULL,''physical_interface'',to_regprocedure(''partdist.replica_physical_status(bigint)'') IS NOT NULL)::text',
@@ -9715,6 +9762,12 @@ BEGIN
    HINT='Restore target control-log recovery and matching activation metadata; retain all replicas and retry.';
  END IF;
 END $fn$;
+REVOKE ALL ON FUNCTION partdist.replica_move_activation_preflight(bigint,integer,text) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.replica_move_activation_preflight(p_group bigint,p_target integer)
+RETURNS void LANGUAGE sql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
+ SELECT partdist.replica_move_activation_preflight(p_group,p_target,NULL::text)
+$fn$;
 REVOKE ALL ON FUNCTION partdist.replica_move_activation_preflight(bigint,integer) FROM PUBLIC;
 
 -- Resume the real JOINT/FINAL protocol using the operation's immutable UUIDs.
@@ -9901,7 +9954,7 @@ BEGIN
  -- proposal. A later group's missing authorization must not strand earlier
  -- groups after their source voters have been removed.
  FOREACH g IN ARRAY op.shard_ids LOOP
-  PERFORM partdist.replica_move_activation_preflight(g,op.target_node);
+  PERFORM partdist.replica_move_activation_preflight(g,op.target_node,p_key);
  END LOOP;
  FOREACH g IN ARRAY op.shard_ids LOOP
   SELECT * INTO STRICT intent FROM partdist.replica_move_intent WHERE operation_key=p_key AND group_id=g;
