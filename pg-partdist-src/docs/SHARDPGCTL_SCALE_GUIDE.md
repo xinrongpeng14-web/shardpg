@@ -186,6 +186,8 @@ MOVE_KEY='move:4:0:49:51'
 
 `operation-status` 返回协调节点最后保存的管理阶段。续做时，协调节点向当前数据组 leader 核对原变更 UUID、组世代、联合配置索引及本次增加或移除的节点，并检查新旧两组投票成员的协议兼容性。若实际配置属于另一项变更，预检会报错。若最终配置已经提交而目标的提交与应用位置仍在追平，保留两端存储，待目标追平后重复同一个 `switch-replica`。取得 `route_committed` 后再执行上面的清理命令。
 
+以分片 102013 为例，在当前数据组 leader 上执行 `SELECT partdist.pg_raft_membership_status(102013);` 时，`committed_phase` 和 `config_index` 对应已提交配置，`phase` 和 `effective_config_index` 对应当前用于投票的配置。前者为 `stable`、后者为 `joint` 表示 JOINT 已写入但尚未提交。前者为 `joint`、后者为 `stable` 表示 FINAL 已写入但尚未提交。此时可用 `effective_change_id` 查验原请求。在换主后，应重新读取新 leader 的记录，始终用原操作键续做。
+
 若成员请求报告 `durable_uncommitted`，表示原配置已在观察节点的独立日志中持久保存，但尚未确认提交；`final_durable_uncommitted` 表示FINAL同样尚未确认，`joint_committed` 表示还需要完成原FINAL。保留相同operation key及内部UUID重试原阶段。新诊断会给出原配置/FINAL索引与观察到的提交索引，并分别保留请求错误和 `observation_error`（状态查询错误）；检查具体SQLSTATE、leader任期、旧/新投票集、持久复制和连接/锁等待。`not_observed_locally` 或状态查询失败都不能推断原请求没有执行，不要创建新请求或清理源。阶段观察不是投票证明，真正切换仍由Raft原协议验证。
 
 

@@ -21831,6 +21831,7 @@ pg_raft_membership_status(PG_FUNCTION_ARGS)
     RaftMembershipMachine machine;
     StringInfoData out;
     unsigned char *uuid;
+    char effective_change[37];
 
     if (!superuser() || gid < RAFT_CONTROL_GROUP || !pg_raft_raft_enabled ||
         RaftGroups == NULL || !refresh_control_genesis())
@@ -21869,6 +21870,7 @@ pg_raft_membership_status(PG_FUNCTION_ARGS)
 
     dynamic = raft_membership_protocol_active(gid);
     uuid = machine.committed.identity.cluster_uuid;
+    rci_format_uuid(machine.effective.change_id, effective_change);
     initStringInfo(&out);
     appendStringInfo(&out,
         "{\"group_id\":%lld,\"cluster_uuid\":\"%02x%02x%02x%02x-%02x%02x-%02x%02x-"
@@ -21888,6 +21890,10 @@ pg_raft_membership_status(PG_FUNCTION_ARGS)
         (long long) committed, (long long) last, (long long) applied, pg_raft_node_id,
         raft_membership_is_voter(&machine.effective, (uint32) pg_raft_node_id) == 1 ? "true" : "false");
     membership_json_nodes(&out, machine.committed.old_voters, machine.committed.old_count);
+    appendStringInfo(&out, ",\"committed_phase\":\"%s\",\"effective_config_index\":%llu,"
+                     "\"effective_change_id\":\"%s\"",
+                     machine.committed.phase == RAFT_MEMBERSHIP_JOINT ? "joint" : "stable",
+                     (unsigned long long) machine.effective.config_index, effective_change);
     appendStringInfoString(&out, ",\"committed_new_voters\":");
     membership_json_nodes(&out, machine.committed.new_voters, machine.committed.new_count);
     appendStringInfoString(&out, ",\"learners\":");

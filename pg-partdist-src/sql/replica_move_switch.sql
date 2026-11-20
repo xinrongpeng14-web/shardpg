@@ -5,6 +5,7 @@ CREATE OR REPLACE FUNCTION partdist.replica_move_protocol_preflight(p_group bigi
 RETURNS void LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
 DECLARE leader integer; status jsonb; own jsonb; remote jsonb; node integer;
  old_voters jsonb; new_voters jsonb; transition record; observed jsonb;
+ origin_index bigint; final_index bigint := 0; request_state text;
  query text := $q$SELECT jsonb_build_object(
   'raft',partdist.pg_raft_replication_protocol(),
   'partdist',partdist.pg_partdist_replication_protocol(),
@@ -76,6 +77,8 @@ BEGIN
     OR own->'interfaces' IS DISTINCT FROM '[true,true,true,true,true,true,true,true,true,true]'::jsonb
     OR status->>'role' IS DISTINCT FROM 'leader'
     OR coalesce(status->>'phase','') NOT IN ('stable','joint')
+    OR coalesce(status->>'committed_phase','') NOT IN ('stable','joint')
+    OR status->>'effective_config_index' IS NULL OR status->>'effective_change_id' IS NULL
     OR jsonb_typeof(status->'committed_voters') IS DISTINCT FROM 'array' THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: group %s coordinator protocol or committed voter configuration is incompatible',p_group),
    DETAIL=left(coalesce(jsonb_build_object('local_protocol',own,'leader_status',status)::text,'no observation'),2000),
@@ -87,17 +90,39 @@ BEGIN
  END IF;
  old_voters:=status->'committed_voters';
  new_voters:='[]'::jsonb;
- IF status->>'phase'='joint' THEN
-  -- A fresh move cannot take over another request's JOINT. Look up the
-  -- existing UUID without allocating one, then bind the leader's committed
-  -- configuration to that request's journal entry and exact one-node delta.
-  new_voters:=status->'committed_new_voters';
+ IF status->>'phase'='joint' OR status->>'committed_phase'='joint' THEN
+  -- The effective phase changes on append, while the committed phase
+  -- changes on commit. Check the protocol on both sets of endpoints until
+  -- FINAL commits, and match the journal positions to the original request.
+  IF status->>'committed_phase'='stable' THEN
+   request_state:='durable_uncommitted';
+   origin_index:=(status->>'effective_config_index')::bigint;
+   new_voters:=status->'effective_new_voters';
+   IF origin_index<=(status->>'journal_commit_index')::bigint
+      OR status->'effective_old_voters' IS DISTINCT FROM old_voters THEN
+    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica activation preflight: inconsistent pending JOINT on data leader';
+   END IF;
+  ELSE
+   origin_index:=(status->>'config_index')::bigint;
+   new_voters:=status->'committed_new_voters';
+   IF status->>'phase'='stable' THEN
+    request_state:='final_durable_uncommitted';
+    final_index:=(status->>'effective_config_index')::bigint;
+    IF status->'effective_old_voters' IS DISTINCT FROM new_voters
+       OR final_index<=(status->>'journal_commit_index')::bigint THEN
+     RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica activation preflight: inconsistent pending FINAL on data leader';
+    END IF;
+   ELSE
+    request_state:='joint_committed';
+   END IF;
+  END IF;
   IF jsonb_typeof(new_voters)='array' THEN
    SELECT c.change_id, c.change_action, op.source_node INTO transition
    FROM partdist.scale_operation op
    JOIN partdist.scale_operation_change c USING(operation_key)
    WHERE op.operation_key=p_key AND op.operation_kind='move_replica'
      AND p_group=ANY(op.shard_ids) AND op.target_node=p_target AND c.group_id=p_group
+     AND c.change_id::text=status->>'effective_change_id'
      AND ((c.change_action='learner_promote' AND NOT old_voters @> to_jsonb(ARRAY[p_target])
            AND new_voters @> (old_voters || to_jsonb(ARRAY[p_target]))
            AND jsonb_array_length(new_voters)=jsonb_array_length(old_voters)+1)
@@ -109,10 +134,11 @@ BEGIN
      'SELECT partdist.pg_raft_group_membership_request_status(%s,%L::uuid)::text',p_group,transition.change_id))::jsonb;
     IF observed->>'group_id' IS DISTINCT FROM p_group::text
        OR observed->>'generation' IS DISTINCT FROM status->>'generation'
-       OR observed->>'origin_index' IS DISTINCT FROM status->>'config_index'
+       OR observed->>'origin_index' IS DISTINCT FROM origin_index::text
+       OR observed->>'final_index' IS DISTINCT FROM final_index::text
        OR observed->>'origin_event' IS DISTINCT FROM (CASE transition.change_action WHEN 'learner_promote' THEN '2' ELSE '3' END)
        OR observed->>'target_node' IS DISTINCT FROM (CASE transition.change_action WHEN 'learner_promote' THEN p_target ELSE transition.source_node END)::text
-       OR coalesce(observed->>'state','') NOT IN ('joint_committed','final_durable_uncommitted') THEN
+       OR observed->>'state' IS DISTINCT FROM request_state THEN
      observed:=NULL;
     END IF;
    END IF;
@@ -120,7 +146,7 @@ BEGIN
   IF observed IS NULL THEN
    RAISE EXCEPTION USING ERRCODE='55000',
     MESSAGE=format('replica activation preflight: group %s joint configuration does not match the original migration request',p_group),
-    DETAIL=format('leader=%s generation=%s configuration index=%s operation=%s',leader,status->>'generation',status->>'config_index',coalesce(p_key,'(none)')),
+    DETAIL=format('leader=%s generation=%s expected=%s origin=%s final=%s operation=%s',leader,status->>'generation',request_state,origin_index,final_index,coalesce(p_key,'(none)')),
     HINT='Resume the original migration with its existing operation key after the group leader and committed member history are available.';
   END IF;
  END IF;
