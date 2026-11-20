@@ -481,17 +481,21 @@ copy_node_host(char *destination, const char *host)
     strlcpy(destination, host, DTX_NODE_HOST_LEN);
 }
 
-/* Wait with the caller's original deadline. Once SQL has been sent, timeout
- * is an unknown outcome, never permission to send the request a second time. */
-static void
+/* Keep the original deadline. For the fixed vote SELECT, expiry bounds an
+ * observation. For every state-changing request the outcome remains unknown. */
+static bool
 rpc_wait(PGconn *conn, int events, TimestampTz started, int timeout_ms,
-         const char *stage)
+         const char *stage, bool vote_observation)
 {
     CHECK_FOR_INTERRUPTS();
     if (TimestampDifferenceExceeds(started, GetCurrentTimestamp(), timeout_ms))
+    {
+        if (vote_observation)
+            return false;
         ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
                         errmsg("DTX control %s timed out", stage),
                         errhint("A sent request may already have committed. Inspect the original transaction before retrying.")));
+    }
     if (PQsocket(conn) < 0)
         ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
                         errmsg("DTX control %s lost its connection", stage)));
@@ -500,6 +504,7 @@ rpc_wait(PGconn *conn, int events, TimestampTz started, int timeout_ms,
         PQsocket(conn), 50L, PG_WAIT_EXTENSION);
     ResetLatch(MyLatch);
     CHECK_FOR_INTERRUPTS();
+    return true;
 }
 
 /* A connection is private to one call/poll loop. Each command must finish an
@@ -550,7 +555,7 @@ rpc_connect(const char *host, int port, const char *base, int timeout_ms)
             }
             rpc_wait(conn, status == PGRES_POLLING_WRITING ?
                      WL_SOCKET_WRITEABLE : WL_SOCKET_READABLE,
-                     started, Min(timeout_ms, 5000), "connection establishment");
+                     started, Min(timeout_ms, 5000), "connection establishment", false);
         }
         if (PQsetnonblocking(conn, 1) != 0)
             ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
@@ -566,7 +571,8 @@ rpc_connect(const char *host, int port, const char *base, int timeout_ms)
 }
 
 static char *
-rpc_execute(PGconn *conn, const char *sql, TimestampTz started, int timeout_ms)
+rpc_execute(PGconn *conn, const char *sql, TimestampTz started, int timeout_ms,
+            bool vote_observation)
 {
     char *answer = NULL;
     char *error = NULL;
@@ -577,7 +583,8 @@ rpc_execute(PGconn *conn, const char *sql, TimestampTz started, int timeout_ms)
         ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
                         errmsg("DTX control request could not be sent on an idle connection")));
     while ((flush = PQflush(conn)) == 1)
-        rpc_wait(conn, WL_SOCKET_WRITEABLE, started, timeout_ms, "request send");
+        if (!rpc_wait(conn, WL_SOCKET_WRITEABLE, started, timeout_ms, "request send", vote_observation))
+            return NULL;
     if (flush < 0)
         ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
                         errmsg("DTX control request send failed; outcome is unknown")));
@@ -591,7 +598,9 @@ rpc_execute(PGconn *conn, const char *sql, TimestampTz started, int timeout_ms)
                             errmsg("DTX control response connection failed; outcome is unknown")));
         if (PQisBusy(conn))
         {
-            rpc_wait(conn, WL_SOCKET_READABLE, started, timeout_ms, "response wait");
+            if (!rpc_wait(conn, WL_SOCKET_READABLE, started, timeout_ms, "response wait",
+                          vote_observation && error == NULL))
+                return NULL;
             continue;
         }
         res = PQgetResult(conn);
@@ -637,7 +646,7 @@ rpc_with_budget(const char *host, int port, const char *base, const char *sql,
 
     PG_TRY();
     {
-        answer = rpc_execute(conn, sql, started, timeout_ms);
+        answer = rpc_execute(conn, sql, started, timeout_ms, false);
     }
     PG_FINALLY();
     {
@@ -651,7 +660,7 @@ rpc_with_budget(const char *host, int port, const char *base, const char *sql,
  * The fixed SQL is generated internally, never an arbitrary session script. */
 static char *
 rpc_poll(const char *host, int port, const char *sql, int timeout_ms,
-         const char *waiting)
+         const char *waiting, bool vote_observation)
 {
     TimestampTz started = GetCurrentTimestamp();
     PGconn *conn = rpc_connect(host, port, NULL, timeout_ms);
@@ -661,7 +670,17 @@ rpc_poll(const char *host, int port, const char *sql, int timeout_ms,
     {
         for (;;)
         {
-            answer = rpc_execute(conn, sql, started, timeout_ms);
+            answer = rpc_execute(conn, sql, started, timeout_ms, vote_observation);
+            /* Only dtx_votes is an observation with no side effects. Its
+             * budget can expire while waiting for a reply as well as between
+             * polls. In either case the original coordinator must reach its
+             * ordinary durable decision arbitration. Discard this socket:
+             * its last SELECT may still have a reply in flight. */
+            if (answer == NULL)
+            {
+                answer = pstrdup("TIMEOUT");
+                break;
+            }
             if (strcmp(answer, waiting) != 0)
                 break;
             pfree(answer);
@@ -1015,7 +1034,7 @@ DtxHandoffUtility(Node *stmt, ProcessUtilityContext context, QueryCompletion *qc
         elog(ERROR, "DTX handoff requires a registered top-level branch");
     sql = psprintf("SELECT partdist.dtx_branch_command(" INT64_FORMAT ",%s)",
                    branch_xid, quote_literal_cstr(branch_gid));
-    command = rpc_poll(coord_host, coord_port, sql, prepare_timeout_ms, "OPEN");
+    command = rpc_poll(coord_host, coord_port, sql, prepare_timeout_ms, "OPEN", false);
     prepare = strcmp(command, "PREPARE") == 0;
     abort = strcmp(command, "ABORT") == 0;
     if(!strncmp(command,"NATIVE_",strlen("NATIVE_")))
@@ -1422,7 +1441,7 @@ native_task_command(MultiConnection *task, const char *sql, bool handoff,
         ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
                         errmsg("native driver original task connection is unavailable")));
     while ((flush = PQflush(conn)) == 1)
-        rpc_wait(conn, WL_SOCKET_WRITEABLE, started, prepare_timeout_ms, "original task send");
+        rpc_wait(conn, WL_SOCKET_WRITEABLE, started, prepare_timeout_ms, "original task send", false);
     if (flush < 0)
         elog(ERROR, "native driver task send failed; original outcome is unknown");
     for (;;)
@@ -1433,7 +1452,7 @@ native_task_command(MultiConnection *task, const char *sql, bool handoff,
             elog(ERROR, "native driver task response was lost; original outcome is unknown");
         if (PQisBusy(conn))
         {
-            rpc_wait(conn, WL_SOCKET_READABLE, started, prepare_timeout_ms, "original task response");
+            rpc_wait(conn, WL_SOCKET_READABLE, started, prepare_timeout_ms, "original task response", false);
             continue;
         }
         res = PQgetResult(conn);
@@ -1922,7 +1941,7 @@ native_driver_finish(const char *gid)
         cts = native_driver_number(native_driver_field(terminal,"commit_ts"));
         sql = psprintf("SELECT partdist.dtx_finish_decision(" INT64_FORMAT "," INT64_FORMAT ",1," INT64_FORMAT ")",
                        d->gxid,d->coordinator,cts);
-        reply = rpc_poll("127.0.0.1",PostPortNumber,sql,native_driver_remaining(started),"f");
+        reply = rpc_poll("127.0.0.1",PostPortNumber,sql,native_driver_remaining(started),"f",false);
         /* Positive canonical FINAL plus the ORIGINAL native XID's actual PG
          * CLOG completion is required. Missing SQL rows or GIDs alone are not
          * completion evidence, including after concurrent async delivery. */
@@ -2115,7 +2134,7 @@ Datum partdist_dtx_wait_votes(PG_FUNCTION_ARGS)
         ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
                         errmsg("DTX vote wait requires the original transaction and remaining prepare budget")));
     sql = psprintf("SELECT partdist.dtx_votes(" INT64_FORMAT ")", xid);
-    answer = rpc_poll("127.0.0.1", PostPortNumber, sql, timeout_ms, "WAIT");
+    answer = rpc_poll("127.0.0.1", PostPortNumber, sql, timeout_ms, "WAIT", true);
     pfree(sql);
     PG_RETURN_TEXT_P(cstring_to_text(answer));
 }
