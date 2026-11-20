@@ -13,6 +13,11 @@
  *   SHARDPG_FAULT_TRIGGER=/absolute/test/fault.trigger
  *   SHARDPG_FAULT_HIT=/absolute/test/fault.hit
  *   SHARDPG_FAULT_MODE=open_write|open_read|write|short_write|pwrite|fsync|dirty_fsync|dir_fsync|dir_fsync_existing|rename|close|read|hold_rename
+ *   rdl_exit_before_sync / rdl_exit_after_sync require TRIGGER to contain
+ *   precisely 32 lowercase hex digits of the original request. Only a
+ *   complete positional write of a matching RLE1 descriptor arms the exit.
+ *   The trigger is consumed once. Recovery or unrelated journal traffic
+ *   cannot fire it a second time.
  *   SHARDPG_FAULT_RELEASE=/absolute/test/fault.release  (hold_rename only)
  *   SHARDPG_FAULT_PID_FILE=/absolute/test/request.pid  (optional PID filter)
  *
@@ -373,86 +378,131 @@ read(int fd, void *buf, size_t count)
 
 /* RDL uses positional writes. Without these hooks dirty_fsync would never
  * fire on a real append, even though ordinary hardstate writes were covered. */
+static _Thread_local int exit_fd = -1;
+
+static bool
+matches_descriptor(const void *buf, size_t count)
+{
+    char token[33];
+    const char *trigger = getenv("SHARDPG_FAULT_TRIGGER");
+    int fd;
+    ssize_t bytes;
+
+    if (count < 32 || memcmp(buf, "RLE1", 4) != 0 ||
+        !(fault_enabled("rdl_exit_before_sync") || fault_enabled("rdl_exit_after_sync")))
+        return false;
+    if (getenv("SHARDPG_FAULT_DTX_PREPARE_ONLY"))
+    {
+        static const char type[] = "\"rmid\":1,\"info\":1,\"flags\":8,";
+        if (count < 25 || memcmp((const char *) buf + 16, "OP_PARWAL", 9) != 0 ||
+            memmem(buf, count, type, sizeof(type) - 1) == NULL)
+            return false;
+    }
+    fd = syscall(SYS_openat, AT_FDCWD, trigger, O_RDONLY | O_NOFOLLOW | O_CLOEXEC, 0);
+    if (fd < 0)
+        return false;
+    bytes = syscall(SYS_read, fd, token, sizeof(token));
+    (void) syscall(SYS_close, fd);
+    if (bytes != 32)
+        return false;
+    token[32] = 0;
+    return strspn(token, "0123456789abcdef") == 32 &&
+           memmem(buf, count, token, 32) != NULL;
+}
+
+static void
+exit_at_descriptor(const char *mode)
+{
+    if (fault_enabled(mode) &&
+        syscall(SYS_unlinkat, AT_FDCWD, getenv("SHARDPG_FAULT_TRIGGER"), 0) == 0)
+    {
+        record_hit(mode);
+        _exit(86);
+    }
+}
+
+static ssize_t
+write_at(int fd, const void *buf, size_t count, off64_t offset)
+{
+    bool matched = false;
+    ssize_t bytes;
+    if (target_fd(fd))
+    {
+        if (fault_enabled("pwrite"))
+        {
+            record_hit("pwrite");
+            errno = ENOSPC;
+            return -1;
+        }
+        if (fault_enabled("dirty_fsync"))
+            dirty_target_fd = fd;
+        matched = matches_descriptor(buf, count);
+    }
+    bytes = syscall(SYS_pwrite64, fd, buf, count, offset);
+    if (matched && bytes >= 0 && (size_t) bytes == count)
+        exit_fd = fd;
+    return bytes;
+}
+
 ssize_t
 pwrite(int fd, const void *buf, size_t count, off_t offset)
 {
-    if (target_fd(fd) && fault_enabled("pwrite"))
-    {
-        record_hit("pwrite");
-        errno = ENOSPC;
-        return -1;
-    }
-    if (target_fd(fd) && fault_enabled("dirty_fsync"))
-        dirty_target_fd = fd;
-    return syscall(SYS_pwrite64, fd, buf, count, offset);
+    return write_at(fd, buf, count, offset);
 }
 
 ssize_t
 pwrite64(int fd, const void *buf, size_t count, off64_t offset)
 {
-    if (target_fd(fd) && fault_enabled("pwrite"))
+    return write_at(fd, buf, count, offset);
+}
+
+static int
+sync_file(int fd, long operation)
+{
+    if (fd == dirty_target_fd && target_fd(fd) && fault_enabled("dirty_fsync"))
     {
-        record_hit("pwrite");
-        errno = ENOSPC;
+        dirty_target_fd = -1;
+        record_hit("dirty_fsync");
+        errno = EIO;
         return -1;
     }
-    if (target_fd(fd) && fault_enabled("dirty_fsync"))
-        dirty_target_fd = fd;
-    return syscall(SYS_pwrite64, fd, buf, count, offset);
+    if (renamed_target && target_parent_fd(fd) &&
+        (fault_enabled("dir_fsync") || fault_enabled("dir_fsync_existing")))
+    {
+        renamed_target = false;
+        record_hit(fault_enabled("dir_fsync_existing") ? "dir_fsync_existing" : "dir_fsync");
+        errno = EIO;
+        return -1;
+    }
+    if (target_fd(fd) && fault_enabled("fsync"))
+    {
+        record_hit("fsync");
+        errno = EIO;
+        return -1;
+    }
+    if (fd == exit_fd && target_fd(fd))
+    {
+        int rc;
+        exit_fd = -1;
+        exit_at_descriptor("rdl_exit_before_sync");
+        rc = (int) syscall(operation, fd);
+        if (rc == 0)
+            exit_at_descriptor("rdl_exit_after_sync");
+        return rc;
+    }
+    return (int) syscall(operation, fd);
 }
 
 int
 fsync(int fd)
 {
-    if (fd == dirty_target_fd && target_fd(fd) && fault_enabled("dirty_fsync"))
-    {
-        dirty_target_fd = -1;
-        record_hit("dirty_fsync");
-        errno = EIO;
-        return -1;
-    }
-    if (renamed_target && target_parent_fd(fd) &&
-        (fault_enabled("dir_fsync") || fault_enabled("dir_fsync_existing")))
-    {
-        renamed_target = false;
-        record_hit(fault_enabled("dir_fsync_existing") ? "dir_fsync_existing" : "dir_fsync");
-        errno = EIO;
-        return -1;
-    }
-    if (target_fd(fd) && fault_enabled("fsync"))
-    {
-        record_hit("fsync");
-        errno = EIO;
-        return -1;
-    }
-    return (int) syscall(SYS_fsync, fd);
+    return sync_file(fd, SYS_fsync);
 }
 
 int
 fdatasync(int fd)
 {
-    if (fd == dirty_target_fd && target_fd(fd) && fault_enabled("dirty_fsync"))
-    {
-        dirty_target_fd = -1;
-        record_hit("dirty_fsync");
-        errno = EIO;
-        return -1;
-    }
-    if (renamed_target && target_parent_fd(fd) &&
-        (fault_enabled("dir_fsync") || fault_enabled("dir_fsync_existing")))
-    {
-        renamed_target = false;
-        record_hit(fault_enabled("dir_fsync_existing") ? "dir_fsync_existing" : "dir_fsync");
-        errno = EIO;
-        return -1;
-    }
-    if (target_fd(fd) && fault_enabled("fsync"))
-    {
-        record_hit("fsync");
-        errno = EIO;
-        return -1;
-    }
-    return (int) syscall(SYS_fdatasync, fd);
+    return sync_file(fd, SYS_fdatasync);
 }
 
 int
@@ -496,6 +546,7 @@ renameat(int olddirfd, const char *oldpath, int newdirfd, const char *newpath)
 int
 close(int fd)
 {
+    if (fd == exit_fd) exit_fd = -1;
     bool fail = target_fd(fd) && fault_enabled("close");
     int rc;
 

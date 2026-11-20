@@ -47,6 +47,19 @@ main(int argc, char **argv)
         return 2;
     mode = argv[1];
     path = argv[2];
+    if (strcmp(mode, "rdl_descriptor") == 0 || strcmp(mode, "rdl_prepare") == 0)
+    {
+        const char *frame = strcmp(mode, "rdl_prepare") == 0
+            ? "RLE1000000000000OP_PARWAL\"rmid\":1,\"info\":1,\"flags\":8,0123456789abcdef0123456789abcdef"
+            : "RLE10123456789abcdef0123456789abcdef";
+        size_t len = strlen(frame);
+        fd = open(path, O_WRONLY | O_CREAT, 0600);
+        if (fd < 0)
+            return 1;
+        rc = pwrite(fd, frame, len, 0) != (ssize_t) len ||
+             fdatasync(fd) != 0;
+        return close(fd) != 0 || rc;
+    }
     if (snprintf(temp, sizeof(temp), "%s.tmp.%ld", path, (long) getpid()) >= (int) sizeof(temp))
         return 2;
     if (strcmp(mode, "open_read") == 0 || strcmp(mode, "read") == 0)

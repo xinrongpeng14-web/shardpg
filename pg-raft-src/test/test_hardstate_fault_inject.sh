@@ -103,4 +103,30 @@ touch "$test_dir/release"
 wait "$holder"
 holder=
 echo 'PASS deterministic rename barrier and concurrent-writer observation'
+for mode in rdl_exit_before_sync rdl_exit_after_sync; do
+  rm -f -- "$hit"
+  printf '%s' 'ffffffffffffffffffffffffffffffff' > "$trigger"
+  run_descriptor() {
+    env LD_PRELOAD="$test_dir/inject.so" SHARDPG_TEST_ISOLATED=1 \
+      SHARDPG_FAULT_TARGET="$target" SHARDPG_FAULT_TRIGGER="$trigger" \
+      SHARDPG_FAULT_HIT="$hit" SHARDPG_FAULT_MODE="$mode" \
+      "$test_dir/probe" "${1:-rdl_descriptor}" "$target"
+  }
+  run_descriptor
+  [[ ! -e "$hit" && -f "$trigger" ]]
+  printf '%s' '0123456789abcdef0123456789abcdef' > "$trigger"
+  rc=0
+  run_descriptor || rc=$?
+  [[ $rc == 86 && ! -e "$trigger" ]]
+  grep -q "^$mode pid=" "$hit"
+  run_descriptor
+  [[ $(wc -l < "$hit") == 1 ]]
+  printf '%s' '0123456789abcdef0123456789abcdef' > "$trigger"
+  SHARDPG_FAULT_DTX_PREPARE_ONLY=1 run_descriptor
+  [[ -e "$trigger" ]]
+  rc=0
+  SHARDPG_FAULT_DTX_PREPARE_ONLY=1 run_descriptor rdl_prepare || rc=$?
+  [[ $rc == 86 && ! -e "$trigger" && $(wc -l < "$hit") == 2 ]]
+  echo "PASS $mode selects the original descriptor and fires once"
+done
 echo 'PASS fault injector self-test (does not test Raft behavior)'
