@@ -39,6 +39,15 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION partdist.replica_route_evidence(bigint) FROM PUBLIC;
 
+-- A committed secondary report can precede its primary's report. Retain
+-- the entire command locally until the primary projection reaches its term.
+CREATE TABLE IF NOT EXISTS partdist.deferred_replica_route (
+ partition_id oid NOT NULL, control_index bigint NOT NULL CHECK (control_index>0),
+ control_term bigint NOT NULL CHECK (control_term>0), primary_term bigint NOT NULL,
+ payload jsonb NOT NULL, PRIMARY KEY (partition_id,control_index)
+);
+REVOKE ALL ON partdist.deferred_replica_route FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION partdist.raft_apply_replica_route(p jsonb,p_log_index bigint,p_log_term bigint)
 RETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
 DECLARE g bigint; gen bigint; ci bigint; ct bigint; pt bigint; leader integer; members integer[]; old partdist.partition_map%ROWTYPE;
@@ -64,8 +73,17 @@ BEGIN
  IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica route has no applied primary route'; END IF;
  -- A newer leader report owns the route. Delayed old-term reports are no-ops.
  IF old.primary_term>pt THEN RETURN true; END IF;
- IF old.primary_term<>pt OR old.primary_node<>leader THEN
-  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica route precedes its matching primary report';
+ IF old.primary_term<pt THEN
+  INSERT INTO partdist.deferred_replica_route(partition_id,control_index,control_term,primary_term,payload)
+  VALUES (g::oid,p_log_index,p_log_term,pt,p) ON CONFLICT DO NOTHING;
+  IF NOT EXISTS(SELECT 1 FROM partdist.deferred_replica_route
+                WHERE partition_id=g::oid AND control_index=p_log_index AND control_term=p_log_term AND payload=p) THEN
+   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='conflicting deferred route at the same control log index';
+  END IF;
+  RETURN true;
+ END IF;
+ IF old.primary_node<>leader THEN
+  RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='same primary term has conflicting data leaders';
  END IF;
  IF old.replica_generation<>0 AND old.replica_generation<>gen THEN
   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='replica route conflicts with retained group generation';
@@ -82,6 +100,32 @@ BEGIN
  RETURN true;
 END $fn$;
 REVOKE ALL ON FUNCTION partdist.raft_apply_replica_route(jsonb,bigint,bigint) FROM PUBLIC;
+
+-- Run in the transaction applying the primary report. Delayed work and the
+-- projection roll back together. Reports superseded by a higher primary term
+-- pass through the same monotone apply rule as an in-order stale report.
+CREATE OR REPLACE FUNCTION partdist.apply_deferred_replica_routes()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,partdist AS $fn$
+DECLARE item partdist.deferred_replica_route%ROWTYPE;
+BEGIN
+ FOR item IN SELECT * FROM partdist.deferred_replica_route
+  WHERE partition_id=NEW.partition_id AND primary_term<=NEW.primary_term
+  ORDER BY control_index FOR UPDATE LOOP
+  IF item.payload->>'partition_id' IS DISTINCT FROM NEW.partition_id::bigint::text
+     OR (item.payload->>'primary_term')::bigint IS DISTINCT FROM item.primary_term
+     OR (partdist.pg_raft_control_replica_route_proof(item.control_index,item.payload::text)->>'control_term')::bigint
+        IS DISTINCT FROM item.control_term THEN
+   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='deferred replica route conflicts with committed control history';
+  END IF;
+  PERFORM partdist.raft_apply_replica_route(item.payload,item.control_index,item.control_term);
+  DELETE FROM partdist.deferred_replica_route WHERE partition_id=item.partition_id AND control_index=item.control_index;
+ END LOOP;
+ RETURN NULL;
+END $fn$;
+REVOKE ALL ON FUNCTION partdist.apply_deferred_replica_routes() FROM PUBLIC;
+CREATE OR REPLACE TRIGGER apply_deferred_replica_routes
+ AFTER INSERT OR UPDATE OF primary_node,primary_term ON partdist.partition_map
+ FOR EACH ROW WHEN (NEW.primary_term>0) EXECUTE FUNCTION partdist.apply_deferred_replica_routes();
 
 -- Confirmation always re-reads exact bytes from the independent RDL through
 -- the deduplicating proposer. A SQL intent index is never a commit proof.
@@ -116,7 +160,9 @@ BEGIN
   FOR item IN SELECT nodename,nodeport FROM pg_dist_node WHERE isactive AND hasmetadata AND noderole='primary' ORDER BY nodeid LOOP
    participants:=participants+1;
    BEGIN
-    raw:=partdist.addr_exec(item.nodename,item.nodeport,'SELECT (partdist.pg_raft_membership_status(0)->>''last_applied'')',false);
+    raw:=partdist.addr_exec(item.nodename,item.nodeport,format(
+     'SELECT partdist.pg_raft_membership_status(0)->>''last_applied'' WHERE NOT EXISTS (SELECT 1 FROM partdist.deferred_replica_route WHERE partition_id=%s::oid AND control_index=%s)',
+     (p_payload->>'partition_id')::bigint,idx),false);
     applied:=raw::bigint;
    EXCEPTION WHEN OTHERS THEN applied:=NULL;
    END;
@@ -144,7 +190,7 @@ REVOKE ALL ON FUNCTION partdist.pg_raft_committed_replica_route_index(jsonb) FRO
 -- never means that the original control proposal rolled back.
 CREATE OR REPLACE FUNCTION shardpg.sync_replica_route(p_group bigint)
 RETURNS TABLE(step text,detail jsonb) LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
-DECLARE primary_id integer; primary_host text; primary_port integer; control_id integer;
+DECLARE primary_id integer; primary_epoch bigint; primary_host text; primary_port integer; control_id integer;
  evidence jsonb; identity jsonb; registered jsonb; payload jsonb; ticket jsonb; key text;
  idx bigint; raw text; item record; previous record; observed jsonb; expected jsonb; confirmed boolean; attempt integer;
 BEGIN
@@ -171,7 +217,7 @@ BEGIN
    PERFORM partdist.control_proposal_observe_remote(previous.operation_key,'OP_PARTITION_SECONDARIES',previous.payload,idx,false);
   END IF;
  END LOOP;
- SELECT m.primary_node,n.hostname,n.port INTO primary_id,primary_host,primary_port
+ SELECT m.primary_node,m.primary_term,n.hostname,n.port INTO primary_id,primary_epoch,primary_host,primary_port
  FROM partdist.partition_map m JOIN partdist.node_map n ON n.node_id=m.primary_node
  WHERE m.partition_id=p_group::oid AND n.status='active';
  IF primary_host IS NULL THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='current primary route and active address are unavailable'; END IF;
@@ -184,6 +230,10 @@ BEGIN
     OR identity->>'incarnation' IS DISTINCT FROM registered->>'incarnation'
     OR payload->>'partition_id' IS DISTINCT FROM p_group::text OR payload->>'primary_node' IS DISTINCT FROM primary_id::text THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica route evidence does not match the committed source identity';
+ END IF;
+ IF (payload->>'primary_term')::bigint IS DISTINCT FROM primary_epoch THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='current data leader term awaits its control primary report',
+   HINT='Keep the source replica and retry the original route after the primary report applies.';
  END IF;
  key:=format('replica-config:%s:%s',p_group,md5(payload::text));
  -- A lost reply followed by a real election/configuration change is resolved
@@ -215,7 +265,7 @@ BEGIN
   FOR item IN SELECT nodename,nodeport FROM pg_dist_node WHERE isactive AND hasmetadata AND noderole='primary' ORDER BY nodeid LOOP
    BEGIN
     raw:=partdist.addr_exec(item.nodename,item.nodeport,format(
-     'SELECT jsonb_build_object(''partition_id'',partition_id::bigint,''primary_node'',primary_node,''primary_term'',primary_term,''secondary_nodes'',to_jsonb(secondary_nodes),''config_generation'',replica_generation,''config_index'',replica_config_index,''config_term'',replica_config_term)::text FROM partdist.partition_map WHERE partition_id=%s::oid',p_group),false);
+     'SELECT jsonb_build_object(''partition_id'',partition_id::bigint,''primary_node'',primary_node,''primary_term'',replica_primary_term,''secondary_nodes'',to_jsonb(secondary_nodes),''config_generation'',replica_generation,''config_index'',replica_config_index,''config_term'',replica_config_term)::text FROM partdist.partition_map WHERE partition_id=%s::oid AND primary_term=replica_primary_term',p_group),false);
     observed:=raw::jsonb;
    EXCEPTION WHEN OTHERS THEN observed:=NULL;
    END;
