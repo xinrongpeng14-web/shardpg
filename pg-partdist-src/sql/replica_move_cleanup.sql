@@ -285,6 +285,7 @@ BEGIN
    'SELECT partdist.replica_cleanup_fence_prepare(%L,%s,%L::uuid)::text',p_key,g,removal))::jsonb;
   -- Recheck the current target before fencing the source, unless a previous
   -- attempt has already atomically committed its local deletion receipt.
+  phase:='source_cleanup_receipt_lookup';
   raw:=partdist.node_exec(op.source_node,format('SELECT coalesce((SELECT to_jsonb(r)::text FROM partdist.replica_cleanup_receipt r WHERE group_id=%s AND removal_request=%L::uuid),''null'')',g,removal));
   IF raw IS NULL OR raw='null' THEN
    phase:='cleanup_fence_begin';
@@ -300,6 +301,7 @@ BEGIN
    -- The local C cleanup endpoint STILL obtains fresh coordinator quorum,
    -- target-recovery and route evidence before every physical DROP attempt.
    -- A retired RLI alone never authorizes deleting storage.
+   phase:='source_incarnation_lookup';
    retired:=partdist.node_exec(op.source_node,format(
     'SELECT partdist.pg_raft_local_incarnation_status(%s)::text',g))::jsonb;
    IF retired->>'state' IS DISTINCT FROM 'retired'
@@ -308,6 +310,7 @@ BEGIN
       OR retired->>'node_id' IS DISTINCT FROM op.source_node::text
       OR retired->>'authorization_group_id' IS DISTINCT FROM g::text
       OR retired->>'request_id' IS DISTINCT FROM removal::text THEN
+    phase:='source_retirement_verification';
     PERFORM partdist.replica_move_cleanup_evidence(p_key,g,removal);
    END IF;
   END IF;

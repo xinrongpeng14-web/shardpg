@@ -684,6 +684,16 @@ class PreflightTests(unittest.TestCase):
         self.assertNotIn('节点或组身份历史不完整', message)
         self.assertIn(detail, message)
 
+    def test_cleanup_apply_lag_keeps_the_original_phase_and_progress(self):
+        detail = ('replica cleanup stopped at source_retirement_verification: '
+                  'replica has not applied the exact leader term/configuration/prefix. '
+                  'expected_commit=803 local_commit=803 local_applied=802 learner=false')
+        msg = cli.explain_failure(detail)
+        self.assertIn('核验保留副本', msg)
+        self.assertIn('cleanup-replica', msg)
+        self.assertNotIn('成员切换未确认', msg)
+        self.assertIn(detail, msg)
+
     def test_node_admission_wait_errors_identify_the_actual_stage(self):
         cases = (
             ('node admission paused at passive control-prefix catch-up', '尚未获得投票权'),

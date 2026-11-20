@@ -111,6 +111,11 @@ def explain_failure(err: str) -> str:
                 '在当前数据组主节点执行 pg_raft_group_prepare_original_baseline，'
                 '确认 baseline_committed 后，在报错的原始副本用同一恢复 UUID 执行 restore_original_replica。'
                 '确认恢复成功后，用原操作键续做成员切换。')
+    elif ('replica cleanup stopped at' in low
+          and ('replica has not applied the exact leader term/configuration/prefix' in low
+               or 'replica verification requires a stable applied source prefix' in low)):
+        hint = ('清理正在核验保留副本。请核对数据主节点的任期，以及投票副本的提交和应用位置。'
+                '待同一配置的副本追平后，用原操作键重试 cleanup-replica。')
     elif 'log_unavailable' in low or 'durable log' in low or 'raft_log' in low:
         hint = 'Raft 日志恢复或持久化失败：保留 PG WAL、Raft 描述符和错误日志；不要清空硬状态或将该副本计入多数派。'
     elif 'hardstate' in low or 'seen marker' in low or 'node history' in low:
