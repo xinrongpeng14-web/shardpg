@@ -15177,7 +15177,7 @@ hb_flush(void)
 {
     PGconn        *conns[RAFT_MAX_PEERS];
     bool           sent[RAFT_MAX_PEERS];
-    TimestampTz    start;
+    TimestampTz    sent_at[RAFT_MAX_PEERS];
     int            s;
     int            k;
     int            timeout_ms = Max(50, Min(RAFT_RPC_EXEC_TIMEOUT_MS,
@@ -15185,35 +15185,32 @@ hb_flush(void)
 
     hb_collecting = false;
 
-    /* Connection setup includes authentication and durable node identity
-     * verification. Give it its own existing bounded setup budget: a slow
-     * later peer must not consume an earlier peer's entire reply window or
-     * leave a completed heartbeat response unread in the connection pool. */
-    for (s = 0; s < n_peers && s < RAFT_MAX_PEERS; s++)
-    {
-        conns[s] = NULL;
-        sent[s] = false;
-        if (hb_n[s] == 0)
-            continue;
-        if (peer_in_backoff(&peers[s]) ||
-            (conns[s] = hb_peer_connection(s)) == NULL)
-        {
-            if (conns[s] == NULL && !peer_in_backoff(&peers[s]))
-                peer_mark_result(&peers[s], false);
-            for (k = 0; k < hb_n[s]; k++)
-                hb_apply_one(s, &hb_items[s][k], false, 0, 0);
-            continue;
-        }
-    }
-
-    start = GetCurrentTimestamp();
+    /* Dispatch each batch as soon as that peer's identity is verified.
+     * An unrelated connection setup must not hold back an already usable
+     * session. Measure the reply budget from each send. */
     for (s = 0; s < n_peers && s < RAFT_MAX_PEERS; s++)
     {
         StringInfoData sql;
 
-        if (conns[s] == NULL)
+        sent[s] = false;
+        if (hb_n[s] == 0)
             continue;
-
+        if (peer_in_backoff(&peers[s]))
+            conns[s] = NULL;
+        else
+        {
+            conns[s] = hb_peer_connection(s);
+            /* Draining a timed-out RPC is not another connection failure.
+             * The original request remains unconfirmed. */
+            if (!conns[s] && !peer_heartbeat_pending[s])
+                peer_mark_result(&peers[s], false);
+        }
+        if (!conns[s])
+        {
+            for (k = 0; k < hb_n[s]; k++)
+                hb_apply_one(s, &hb_items[s][k], false, 0, 0);
+            continue;
+        }
         initStringInfo(&sql);
         appendStringInfo(&sql, "SELECT partdist.pg_raft_heartbeat_multi(%d, '", pg_raft_node_id);
         for (k = 0; k < hb_n[s]; k++)
@@ -15226,6 +15223,7 @@ hb_flush(void)
                              (long long) it->commit);
         }
         appendStringInfoString(&sql, "')");
+        sent_at[s] = GetCurrentTimestamp();
         sent[s] = (PQsendQuery(conns[s], sql.data) == 1);
         pfree(sql.data);
         if (!sent[s])
@@ -15245,7 +15243,7 @@ hb_flush(void)
 
         if (!sent[s])
             continue;
-        res = pq_result_bounded(conns[s], start, timeout_ms);
+        res = pq_result_bounded(conns[s], sent_at[s], timeout_ms);
         missing_result = res == NULL;
         if (res != NULL && PQresultStatus(res) == PGRES_TUPLES_OK &&
             PQntuples(res) == 1 && !PQgetisnull(res, 0, 0))
@@ -15322,7 +15320,8 @@ hb_flush(void)
         if (!got)
         {
             hb_unconfirmed(s, conns[s], missing_result);
-            peer_mark_result(&peers[s], false);
+            if (!peer_heartbeat_pending[s])
+                peer_mark_result(&peers[s], false);
             for (k = 0; k < hb_n[s]; k++)
                 hb_apply_one(s, &hb_items[s][k], false, 0, 0);
         }

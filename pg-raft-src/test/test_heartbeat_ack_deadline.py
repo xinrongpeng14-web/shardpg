@@ -67,7 +67,7 @@ static PGresult *PQgetResult(PGconn *c) {
     return NULL;
 }
 static int64 now;
-static int opened,sends,acks,resets,nacks,setup_fail,delay_ms;static int64 reply_term;
+static int opened,sends,acks,resets,nacks,setup_fail,delay_ms,backoffs;static int64 reply_term;
 static TimestampTz GetCurrentTimestamp(void){return now;}
 static bool TimestampDifferenceExceeds(TimestampTz a,TimestampTz b,int ms){return b-a>(int64)ms*1000;}
 static bool raft_group_ctx_slot(int s,RaftGroupCtx*c){assert(s==0);*c=(RaftGroupCtx){&cons,&logs,42,generation};return true;}
@@ -77,13 +77,32 @@ static bool raft_record_peer_match(RaftGroupCtx*c,int s,int64 t,int64 i,bool n,b
 static void raft_record_peer_nack(RaftGroupCtx*c,int s,int64 t,int64 i,bool heartbeat){assert(c&&s<2&&t==7&&i==9&&heartbeat);nacks++;}
 static bool peer_in_backoff(Peer*p){(void)p;return false;}
 static PGconn*peer_conn_get(Peer*p){int s=p->node_id-2;opened++;now+=10000000;conns[s].slot=s;return peer_conn[s]=setup_fail==p->node_id?NULL:&conns[s];}
-static void peer_mark_result(Peer*p,bool ok){(void)p;(void)ok;}
+static void peer_mark_result(Peer*p,bool ok){(void)p;if(!ok)backoffs++;}
 static void peer_conn_reset(int s){assert(s<2);peer_heartbeat_pending[s]=0;peer_conn[s]=NULL;resets++;}
 static void initStringInfo(StringInfoData*s){s->data=calloc(1,2000);s->len=0;}
 static void appendStringInfo(StringInfoData*s,const char*f,...){va_list a;va_start(a,f);s->len+=vsnprintf(s->data+s->len,2000-s->len,f,a);va_end(a);}
 static void appendStringInfoString(StringInfoData*s,const char*p){appendStringInfo(s,"%s",p);}
-static int PQsendQuery(PGconn*c,const char*s){assert(opened==2);assert(!strcmp(s,"SELECT partdist.pg_raft_heartbeat_multi(1, '42 7 9 7 9')"));c->sent_at=now;sends++;return 1;}
-static PGresult*pq_result_bounded(PGconn*c,TimestampTz start,int ms){static PGresult r;assert(start==20000000&&ms==1000);TimestampTz ready=c->sent_at+(int64)delay_ms*1000;if(ready>start+(int64)ms*1000){now=start+(int64)ms*1000;return NULL;}if(now<ready)now=ready;snprintf(r.text,sizeof r.text,"42 %lld %d\n",(long long)reply_term,reply_term!=0);return &r;}
+static int PQsendQuery(PGconn*c,const char*s){
+    assert(opened==c->slot+1);
+    assert(!strcmp(s,"SELECT partdist.pg_raft_heartbeat_multi(1, '42 7 9 7 9')"));
+    c->sent_at=now;
+    sends++;
+    return 1;
+}
+static PGresult*pq_result_bounded(PGconn*c,TimestampTz start,int ms){
+    static PGresult r;
+    TimestampTz ready=c->sent_at+(int64)delay_ms*1000;
+    TimestampTz deadline=start+(int64)ms*1000;
+    assert(start==c->sent_at&&ms==1000);
+    /* The production reader consumes already buffered replies before waiting. */
+    if(ready>now && ready>deadline){
+        now=Max(now,deadline);
+        return NULL;
+    }
+    now=Max(now,ready);
+    snprintf(r.text,sizeof r.text,"42 %lld %d\n",(long long)reply_term,reply_term!=0);
+    return &r;
+}
 static int PQresultStatus(PGresult*r){assert(r);return PGRES_TUPLES_OK;}
 static int PQntuples(PGresult*r){assert(r);return 1;}
 static bool PQgetisnull(PGresult*r,int a,int b){assert(r&&!a&&!b);return false;}
@@ -100,14 +119,16 @@ static void reset(void){memset(peer_heartbeat_pending,0,sizeof(peer_heartbeat_pe
 int main(void){
  reset();hb_flush();assert(!hb_collecting&&opened==2&&sends==2&&acks==2&&!resets&&!nacks);
  reset();setup_fail=3;hb_flush();assert(opened==2&&sends==1&&acks==1&&!resets);
- reset();delay_ms=2000;hb_flush();assert(sends==2&&!acks&&resets==2&&now==21000000);
+ reset();delay_ms=12000;hb_flush();assert(sends==2&&!acks&&resets==2&&now==21000000);
  reset();
- delay_ms=2000;
+ delay_ms=12000;
+ backoffs=0;
  active=1;
  hb_flush();
- assert(!acks && !resets && peer_heartbeat_pending[0] && peer_heartbeat_pending[1]);
+ assert(!acks && !resets && !backoffs && peer_heartbeat_pending[0] && peer_heartbeat_pending[1]);
  busy=1;
- assert(!hb_peer_connection(0) && opened==2 && !acks);
+ hb_flush();
+ assert(opened==2 && !acks && !backoffs && sends==2);
  busy=0;
  late_results=1;
  assert(hb_peer_connection(0)==&conns[0]);
