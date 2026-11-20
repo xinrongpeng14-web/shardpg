@@ -10,6 +10,7 @@ DECLARE leader integer; status jsonb; own jsonb; remote jsonb; node integer;
   'partdist',partdist.pg_partdist_replication_protocol(),
   'driver',partdist.dtx_driver_protocol_status() - 'local_transaction_requires_prepare',
   'worker_create',partdist.worker_create_capabilities(),
+  'cleanup_lock_target',to_regprocedure('partdist.replica_cleanup_lock_target(text,bigint,uuid)') IS NOT NULL,
   'interfaces',jsonb_build_array(
    to_regprocedure('partdist.dtx_driver_protocol_status()') IS NOT NULL,
    to_regprocedure('partdist.partwal_conflict_durable_intent(oid)') IS NOT NULL,
@@ -58,6 +59,10 @@ BEGIN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: group %s worker creation prerequisites are incomplete',p_group),
    DETAIL=left(coalesce((own->'worker_create')::text,'no worker capability observation'),2000),
    HINT='Verify PG 0018 hook binding, PG 0020 SCRAM-PLUS probe, Citus 0005 consumers and either the complete legacy provider or native immutable schema profile v1; retain all replicas. A profile does not prove a particular creation authorization.';
+ END IF;
+ IF own->>'cleanup_lock_target' IS DISTINCT FROM 'true' THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica activation preflight: coordinator lacks the retired relation lookup required by source cleanup',
+   HINT='Install the matching replica_move_cleanup.sql definitions before preparing or switching replicas.';
  END IF;
  IF NOT(coalesce(own->'raft','{}'::jsonb) @> expected_raft)
     OR NOT(coalesce(own->'partdist','{}'::jsonb) @> expected_partdist)
@@ -122,6 +127,10 @@ BEGIN
    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: node %s loaded protocol check failed: %s',node,SQLERRM),
     HINT='Check this node''s installed extensions, preloaded modules, authentication and connectivity; retain the source replica.';
   END;
+  IF remote->>'cleanup_lock_target' IS DISTINCT FROM 'true' THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: node %s lacks the retired relation lookup required by source cleanup',node),
+    HINT='Install the matching replica_move_cleanup.sql definitions on this node and repeat the original operation.';
+  END IF;
   IF remote IS DISTINCT FROM own THEN
    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: node %s loaded protocol or required SQL interfaces differ from coordinator',node),
     DETAIL=left(coalesce(remote::text,'no observation'),2000),

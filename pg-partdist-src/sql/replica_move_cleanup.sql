@@ -195,14 +195,14 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION partdist.replica_move_cleanup_evidence(text,bigint,uuid) FROM PUBLIC;
 
--- Called only by the local C endpoint, before it admits one exact relation
--- through the immutable-schema DROP guard. No arbitrary relation or SQL input.
-CREATE OR REPLACE FUNCTION partdist.replica_cleanup_local_check(p_key text,p_group bigint,p_removal uuid)
-RETURNS TABLE(local_oid oid,relfilenode oid,already_cleaned boolean,evidence jsonb)
+-- Identify the retired local relation before acquiring storage and relation
+-- locks. This check cannot authorize deletion or return a recovery proof.
+CREATE OR REPLACE FUNCTION partdist.replica_cleanup_lock_target(p_key text,p_group bigint,p_removal uuid)
+RETURNS TABLE(local_oid oid,relfilenode oid,already_cleaned boolean,local_identity jsonb)
 LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist
 SET citus.override_table_visibility=false AS $fn$
 DECLARE ident jsonb; life jsonb; old partdist.replica_cleanup_receipt%ROWTYPE;
- replica partdist.shard_identity%ROWTYPE; auth jsonb; coordinator integer;
+ replica partdist.shard_identity%ROWTYPE;
 BEGIN
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)
     OR current_setting('fsync')<>'on' OR current_setting('shardpg.first_shard_coordinator')<>'on'
@@ -229,13 +229,31 @@ BEGIN
      OR EXISTS(SELECT 1 FROM partdist.follower_partition_map WHERE global_shard_id=p_group) THEN
    RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='completed source cleanup receipt conflicts with current local identity or storage';
   END IF;
-  RETURN QUERY SELECT old.local_oid,old.relfilenode,true,old.evidence;RETURN;
+  RETURN QUERY SELECT old.local_oid,old.relfilenode,true,ident;RETURN;
  END IF;
  SELECT * INTO STRICT replica FROM partdist.shard_identity WHERE global_shard_id=p_group;
  IF NOT EXISTS(SELECT 1 FROM pg_class c WHERE c.oid=replica.local_oid AND c.relfilenode=replica.relfilenode
      AND c.relname=replica.local_relname AND c.relkind='r' AND c.relpersistence='p') THEN
   RAISE EXCEPTION USING ERRCODE='XX001',MESSAGE='retired source physical identity is missing without a committed cleanup receipt';
  END IF;
+ RETURN QUERY SELECT replica.local_oid,replica.relfilenode,false,ident;
+END $fn$;
+REVOKE ALL ON FUNCTION partdist.replica_cleanup_lock_target(text,bigint,uuid) FROM PUBLIC;
+
+-- The destructive path obtains full remote evidence after both local locks.
+CREATE OR REPLACE FUNCTION partdist.replica_cleanup_local_check(p_key text,p_group bigint,p_removal uuid)
+RETURNS TABLE(local_oid oid,relfilenode oid,already_cleaned boolean,evidence jsonb)
+LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist
+SET citus.override_table_visibility=false AS $fn$
+DECLARE candidate record; ident jsonb; auth jsonb; coordinator integer;
+BEGIN
+ SELECT * INTO STRICT candidate FROM partdist.replica_cleanup_lock_target(p_key,p_group,p_removal);
+ IF candidate.already_cleaned THEN
+  RETURN QUERY SELECT candidate.local_oid,candidate.relfilenode,true,r.evidence
+   FROM partdist.replica_cleanup_receipt r WHERE r.group_id=p_group AND r.removal_request=p_removal;
+  RETURN;
+ END IF;
+ ident:=candidate.local_identity;
  coordinator:=current_setting('pg_raft.coordinator_node_id')::integer;
  auth:=partdist.node_exec(coordinator,format('SELECT partdist.replica_move_cleanup_evidence(%L,%s,%L::uuid)::text',p_key,p_group,p_removal))::jsonb;
  IF auth->>'operation_key' IS DISTINCT FROM p_key OR auth->>'group_id' IS DISTINCT FROM p_group::text
@@ -247,7 +265,7 @@ BEGIN
  END IF;
  auth:=auth||jsonb_build_object('cleanup_fence',partdist.node_exec(coordinator,
   format('SELECT partdist.replica_cleanup_fence_current(%L,%s)::text',p_key,p_group))::jsonb);
- RETURN QUERY SELECT replica.local_oid,replica.relfilenode,false,auth;
+ RETURN QUERY SELECT candidate.local_oid,candidate.relfilenode,false,auth;
 END $fn$;
 REVOKE ALL ON FUNCTION partdist.replica_cleanup_local_check(text,bigint,uuid) FROM PUBLIC;
 

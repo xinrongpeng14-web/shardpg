@@ -502,7 +502,6 @@ pg_partdist_cleanup_retired_replica(PG_FUNCTION_ARGS)
     Datum args[4] = {PG_GETARG_DATUM(0), PG_GETARG_DATUM(1), PG_GETARG_DATUM(2), 0};
     Oid relation, filenode;
     bool isnull, already;
-    Datum evidence;
     Relation rel;
     Oid toast;
     ObjectAddress object;
@@ -515,7 +514,7 @@ pg_partdist_cleanup_retired_replica(PG_FUNCTION_ARGS)
             errmsg("retired replica cleanup requires a fresh standalone administrative transaction")));
     if (SPI_connect() != SPI_OK_CONNECT)
         elog(ERROR, "cannot open replica cleanup policy");
-    if (SPI_execute_with_args("SELECT * FROM partdist.replica_cleanup_local_check($1,$2,$3)",
+    if (SPI_execute_with_args("SELECT local_oid,relfilenode,already_cleaned FROM partdist.replica_cleanup_lock_target($1,$2,$3)",
                              3, types, args, NULL, false, 1) != SPI_OK_SELECT || SPI_processed != 1)
         elog(ERROR, "replica cleanup policy returned no verified identity");
     relation = DatumGetObjectId(SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull));
@@ -524,10 +523,6 @@ pg_partdist_cleanup_retired_replica(PG_FUNCTION_ARGS)
     if (isnull || !OidIsValid(filenode)) elog(ERROR, "cleanup physical identity is missing");
     already = DatumGetBool(SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 3, &isnull));
     if (isnull) elog(ERROR, "cleanup receipt state is missing");
-    evidence = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 4, &isnull);
-    if (isnull) elog(ERROR, "cleanup recovery evidence is missing");
-    MemoryContextSwitchTo(caller);
-    args[3] = datumCopy(evidence, false, -1);
     SPI_finish();
     if (!ShardStorageTryTransactionWriteLock(relation))
         ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
@@ -554,11 +549,8 @@ pg_partdist_cleanup_retired_replica(PG_FUNCTION_ARGS)
             ereport(ERROR, (errmsg("retired replica cleanup state changed; retry the original request")));
         value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 4, &isnull);
         if (isnull) elog(ERROR, "retired replica has no locked cleanup evidence");
-        /* The fresh full verifier may observe later committed business
-         * records. A durable cleanup fence fixes the membership/removal,
-         * not the data frontier. Retain the newly verified evidence instead
-         * of requiring two independently valid observations to have equal
-         * commit/ParWAL cursors while other shards continue serving writes. */
+        /* This is the first remote authorization. Keep the evidence obtained
+         * under both locks for the transactional DROP and receipt. */
         MemoryContextSwitchTo(caller);
         args[3] = datumCopy(value, false, -1);
     }
