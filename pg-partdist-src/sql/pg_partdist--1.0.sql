@@ -9966,7 +9966,7 @@ RETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $
 DECLARE saved partdist.replica_cleanup_fence_intent%ROWTYPE;
  op partdist.scale_operation%ROWTYPE; observed jsonb; source_identity jsonb; route_json jsonb;
  route_row partdist.partition_map%ROWTYPE; intent partdist.control_proposal_intent%ROWTYPE;
- route_proof jsonb; control_leader integer; request_payload text;
+ route_proof jsonb; control_leader integer; request_payload text; route_key text; publication jsonb;
 BEGIN
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)
     OR NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id')
@@ -9996,9 +9996,27 @@ BEGIN
   'partition_id',p_group,'primary_node',route_row.primary_node,'primary_term',route_row.primary_term,
   'secondary_nodes',to_jsonb(route_row.secondary_nodes),'config_generation',route_row.replica_generation,
   'config_index',route_row.replica_config_index,'config_term',route_row.replica_config_term);
- SELECT * INTO STRICT intent FROM partdist.control_proposal_intent
-  WHERE operation_key=format('replica-config:%s:%s',p_group,md5(route_json::text))
-    AND operation_type='OP_PARTITION_SECONDARIES' AND payload=route_json AND applied AND journal_index>0;
+ route_key:=format('replica-config:%s:%s',p_group,md5(route_json::text));
+ SELECT * INTO intent FROM partdist.control_proposal_intent WHERE operation_key=route_key;
+ IF NOT FOUND OR intent.applied IS NOT TRUE THEN
+  -- An election can advance the primary term after switch-replica published
+  -- its route. Obtain a new control-log receipt for the exact live route.
+  -- The normal publisher checks the data leader, voters and projections.
+  publication:=partdist.node_exec(current_setting('pg_raft.coordinator_node_id')::integer,
+   format('SELECT detail FROM shardpg.sync_replica_route(%s)',p_group))::jsonb;
+  IF publication->>'operation_key' IS DISTINCT FROM route_key OR publication->'route' IS DISTINCT FROM route_json THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica route changed while reserving the cleanup fence',
+    DETAIL=format('group=%s expected_route_key=%s observed_route_key=%s',p_group,route_key,publication->>'operation_key'),
+    HINT='Retry the same cleanup operation after the data leader and routing projections agree.';
+  END IF;
+  SELECT * INTO intent FROM partdist.control_proposal_intent WHERE operation_key=route_key;
+ END IF;
+ IF intent.operation_type IS DISTINCT FROM 'OP_PARTITION_SECONDARIES' OR intent.payload IS DISTINCT FROM route_json
+    OR intent.applied IS NOT TRUE OR coalesce(intent.journal_index,0)<=0 THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='cleanup is waiting for the exact applied replica-route receipt',
+   DETAIL=format('group=%s route_key=%s',p_group,route_key),
+   HINT='Keep both replicas and retry the same cleanup operation after the control group applies this route.';
+ END IF;
  control_leader:=(partdist.pg_raft_membership_status(0)->>'leader_node')::integer;
  route_proof:=partdist.node_exec(control_leader,format(
   'SELECT partdist.pg_raft_control_replica_route_proof(%s,%L)::text',intent.journal_index,route_json::text))::jsonb;
