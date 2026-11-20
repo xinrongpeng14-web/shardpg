@@ -25,3 +25,9 @@ RETURNS TABLE(plsn bigint,info integer,flags integer,record_hex text,descriptor 
 AS '$libdir/pg_raft','pg_raft_group_committed_prepare_candidates'
 LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
 REVOKE ALL ON FUNCTION partdist.pg_raft_group_committed_prepare_candidates(bigint,bigint,bigint) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_committed_dtx(bigint,bigint,bigint)
+RETURNS TABLE(plsn bigint,info integer,flags integer,record_hex text)
+AS '$libdir/pg_raft','pg_raft_group_committed_dtx'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_committed_dtx(bigint,bigint,bigint) FROM PUBLIC;

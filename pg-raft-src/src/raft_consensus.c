@@ -17692,6 +17692,13 @@ pg_raft_group_committed_plsn(PG_FUNCTION_ARGS)
  * Materialize under the journal guard, then release it before the SQL reader
  * checks the corresponding physical records. The committed prefix cannot be
  * legally truncated; the group lifetime remains pinned by raft_group_ctx. */
+typedef enum CommittedDataFilter
+{
+    COMMITTED_DATA_ALL,
+    COMMITTED_DATA_PREPARES,
+    COMMITTED_DATA_DTX
+} CommittedDataFilter;
+
 typedef struct CommittedDataRead
 {
     int64 from,upto,previous;
@@ -17699,7 +17706,7 @@ typedef struct CommittedDataRead
     Tuplestorestate *store;
     bool with_descriptor;
     int64 writer;              /* zero: all writers; otherwise exact GXID bits */
-    bool prepare_candidates;   /* SQL output filter only, after prefix validation */
+    CommittedDataFilter filter; /* SQL output filter only, after prefix validation */
 } CommittedDataRead;
 
 /* Recovery may select one native writer, but malformed or missing identities
@@ -17892,8 +17899,10 @@ static int committed_data_entry(void *arg,uint64 index,uint64 term,
         if(plsn>read->from && plsn<=read->upto &&
            (read->writer==0 || read->writer==writer))
         {
-            bool selected = !read->prepare_candidates ||
-                (flags==8 && info==1) || (flags==2 && (info & 112)==16);
+            bool selected = read->filter == COMMITTED_DATA_ALL ||
+                (read->filter == COMMITTED_DATA_DTX && (flags & 8) != 0) ||
+                (read->filter == COMMITTED_DATA_PREPARES &&
+                 ((flags == 8 && info == 1) || (flags == 2 && (info & 112) == 16)));
             Datum descriptor = (Datum) 0;
 
             /* The old descriptor reader parsed every in-range descriptor,
@@ -17920,7 +17929,7 @@ static int committed_data_entry(void *arg,uint64 index,uint64 term,
 
 static Datum
 raft_group_committed_data_internal(FunctionCallInfo fcinfo, bool with_descriptor,
-                                    int64 writer, bool prepare_candidates)
+                                    int64 writer, CommittedDataFilter filter)
 {
     int64 gid=PG_GETARG_INT64(0),from=PG_GETARG_INT64(1),upto=PG_GETARG_INT64(2);
     uint64 committed,visited;
@@ -17952,7 +17961,7 @@ raft_group_committed_data_internal(FunctionCallInfo fcinfo, bool with_descriptor
         if(rdl_commit_index(guard.journal,&committed)!=0)
             elog(ERROR,"committed data recovery position unavailable");
         read=(CommittedDataRead){from,upto,0,desc,store,with_descriptor,writer,
-                                 prepare_candidates};
+                                 filter};
         if(committed>SIZE_MAX ||
            rdl_visit_committed(guard.journal,1,committed?(size_t)committed:1,
                                committed_data_entry,&read,&visited)<0 || visited!=committed)
@@ -17968,7 +17977,16 @@ PG_FUNCTION_INFO_V1(pg_raft_group_committed_data);
 Datum
 pg_raft_group_committed_data(PG_FUNCTION_ARGS)
 {
-    return raft_group_committed_data_internal(fcinfo,false,0,false);
+    return raft_group_committed_data_internal(fcinfo,false,0,COMMITTED_DATA_ALL);
+}
+
+/* Inspection still validates every committed descriptor. Only DTX payloads
+ * enter the SQL tuplestore. The caller compares each with physical ParWAL. */
+PG_FUNCTION_INFO_V1(pg_raft_group_committed_dtx);
+Datum
+pg_raft_group_committed_dtx(PG_FUNCTION_ARGS)
+{
+    return raft_group_committed_data_internal(fcinfo,false,0,COMMITTED_DATA_DTX);
 }
 
 /* Preserve the exact descriptor's gxid/origin/header when a recovered native
@@ -17977,7 +17995,7 @@ PG_FUNCTION_INFO_V1(pg_raft_group_committed_records);
 Datum
 pg_raft_group_committed_records(PG_FUNCTION_ARGS)
 {
-    return raft_group_committed_data_internal(fcinfo,true,0,false);
+    return raft_group_committed_data_internal(fcinfo,true,0,COMMITTED_DATA_ALL);
 }
 
 /* Avoid materializing unrelated heap/WAL payloads into a SQL tuplestore while
@@ -17990,7 +18008,7 @@ pg_raft_group_committed_writer_records(PG_FUNCTION_ARGS)
     int64 writer = PG_GETARG_INT64(3);
     if (writer == 0)
         ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("committed native writer must be nonzero")));
-    return raft_group_committed_data_internal(fcinfo,true,writer,false);
+    return raft_group_committed_data_internal(fcinfo,true,writer,COMMITTED_DATA_ALL);
 }
 
 /* Candidate selection does not validate a branch or its physical ParWAL;
@@ -18002,7 +18020,7 @@ PG_FUNCTION_INFO_V1(pg_raft_group_committed_prepare_candidates);
 Datum
 pg_raft_group_committed_prepare_candidates(PG_FUNCTION_ARGS)
 {
-    return raft_group_committed_data_internal(fcinfo,true,0,true);
+    return raft_group_committed_data_internal(fcinfo,true,0,COMMITTED_DATA_PREPARES);
 }
 
 int64

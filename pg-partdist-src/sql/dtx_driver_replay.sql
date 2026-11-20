@@ -216,8 +216,7 @@ BEGIN
  IF bound IS NULL OR bound<0 THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='committed driver inspection cannot determine its native log boundary';
  END IF;
- FOR r IN SELECT * FROM partdist.pg_raft_group_committed_data(p_coord,0,bound)
-           WHERE (flags & 8)<>0 ORDER BY plsn LOOP
+ FOR r IN SELECT * FROM partdist.pg_raft_group_committed_dtx(p_coord,0,bound) ORDER BY plsn LOOP
   IF r.info BETWEEN 1 AND 6 THEN
    SELECT * INTO d FROM partdist.partwal_read_dtx_record_required(local_oid,r.plsn,r.info,r.flags,decode(r.record_hex,'hex'));
    IF d.dtxid=p_xid AND d.coord_gsid=p_coord AND d.kind IN (2,5,6) THEN legacy:=true; END IF;

@@ -1655,6 +1655,12 @@ AS '$libdir/pg_raft','pg_raft_group_committed_prepare_candidates'
 LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
 REVOKE ALL ON FUNCTION partdist.pg_raft_group_committed_prepare_candidates(bigint,bigint,bigint) FROM PUBLIC;
 
+CREATE OR REPLACE FUNCTION partdist.pg_raft_group_committed_dtx(bigint,bigint,bigint)
+RETURNS TABLE(plsn bigint,info integer,flags integer,record_hex text)
+AS '$libdir/pg_raft','pg_raft_group_committed_dtx'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_group_committed_dtx(bigint,bigint,bigint) FROM PUBLIC;
+
 -- Read-only observation or proof-bearing warning archival; never grants membership.
 CREATE OR REPLACE FUNCTION partdist.pg_raft_group_reconcile_handover_warning_from_peer(bigint)
 RETURNS jsonb AS '$libdir/pg_raft','pg_raft_group_reconcile_handover_warning_from_peer'
