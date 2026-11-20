@@ -24148,6 +24148,47 @@ pg_raft_group_read_barrier(PG_FUNCTION_ARGS)
     PG_RETURN_INT64(group_read_barrier(&ctx, term));
 }
 
+/* Recover a lost SQL receipt from an exact, already committed route. A
+ * missing or pending descriptor confers no authority to publish a route. */
+PG_FUNCTION_INFO_V1(pg_raft_committed_replica_route_index);
+Datum
+pg_raft_committed_replica_route_index(PG_FUNCTION_ARGS)
+{
+    char *payload = DatumGetCString(DirectFunctionCall1(jsonb_out, PG_GETARG_DATUM(0)));
+    RaftGroupCtx ctx;
+    LOCKTAG transition;
+    int found;
+    int64 index = 0;
+    bool committed = false;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                        errmsg("pg_raft: replica-route journal lookup requires superuser")));
+    if (!raft_routing_report_operation(PG_RAFT_OP_PARTITION_SECONDARIES, payload))
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("pg_raft: expected a versioned replica-route payload")));
+    parse_peers();
+    restore_groups_if_needed();
+    if (!refresh_control_genesis() || !raft_control_ctx(&ctx) ||
+        !restore_persistent_log_if_needed(&ctx) || !raft_admission_healthy(&ctx))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: control journal is unavailable for route reconciliation")));
+    transition = raft_transition_lock(&ctx);
+    raft_transition_acquire(&transition);
+    PG_TRY();
+    {
+        found = raft_routing_report_lookup(&ctx, PG_RAFT_OP_PARTITION_SECONDARIES,
+                                           payload, &index, &committed);
+    }
+    PG_FINALLY(); { raft_transition_release(&transition); } PG_END_TRY();
+    if (found < 0)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: cannot verify committed replica-route history")));
+    if (found == 1 && committed)
+        PG_RETURN_INT64(index);
+    PG_RETURN_NULL();
+}
+
 /* SQL routing rows are projections. Bind a cleanup request to the exact
  * independently committed control descriptor, including its original term. */
 PG_FUNCTION_INFO_V1(pg_raft_control_replica_route_proof);

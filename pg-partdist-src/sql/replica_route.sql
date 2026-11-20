@@ -134,6 +134,11 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION partdist.replica_route_confirm(text,jsonb) FROM PUBLIC;
 
+CREATE OR REPLACE FUNCTION partdist.pg_raft_committed_replica_route_index(jsonb)
+RETURNS bigint AS '$libdir/pg_raft','pg_raft_committed_replica_route_index'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_committed_replica_route_index(jsonb) FROM PUBLIC;
+
 -- A routing phase after FINAL. Retry uses identical canonical payload and the
 -- independent RDL coalesces both committed and pending copies. Losing a reply
 -- never means that the original control proposal rolled back.
@@ -149,6 +154,23 @@ BEGIN
  END IF;
  IF p_group IS NULL OR p_group<=0 OR p_group>4294967295 THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid replica-route group ID'; END IF;
  PERFORM pg_advisory_xact_lock(1936748898,(p_group%2147483647)::integer);
+ -- A committed historical route remains knowable while the next data leader
+ -- is recovering. Save only the index. Current route and application still
+ -- require the physical and projection checks below.
+ FOR previous IN SELECT pending.operation_key,pending.payload
+  FROM partdist.control_proposal_intent pending
+  WHERE pending.operation_type='OP_PARTITION_SECONDARIES'
+    AND pending.journal_index IS NULL AND NOT pending.applied
+    AND pending.payload->>'partition_id'=p_group::text LOOP
+  IF previous.operation_key IS DISTINCT FROM format('replica-config:%s:%s',p_group,md5(previous.payload::text))
+     OR previous.payload->>'cluster_uuid' IS DISTINCT FROM partdist.pg_raft_cluster_uuid() THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='pending replica route has an inconsistent operation key or cluster identity';
+  END IF;
+  idx:=partdist.pg_raft_committed_replica_route_index(previous.payload);
+  IF idx IS NOT NULL THEN
+   PERFORM partdist.control_proposal_observe_remote(previous.operation_key,'OP_PARTITION_SECONDARIES',previous.payload,idx,false);
+  END IF;
+ END LOOP;
  SELECT m.primary_node,n.hostname,n.port INTO primary_id,primary_host,primary_port
  FROM partdist.partition_map m JOIN partdist.node_map n ON n.node_id=m.primary_node
  WHERE m.partition_id=p_group::oid AND n.status='active';
