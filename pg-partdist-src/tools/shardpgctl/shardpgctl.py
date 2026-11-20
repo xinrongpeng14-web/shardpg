@@ -141,6 +141,14 @@ def explain_failure(err: str) -> str:
                 '目标提交和应用位置追平本身不足以证明确认已收到。检查 Leader 与目标的连接、任期、'
                 '控制日志和持久化错误；此错误不能单独判定磁盘故障或节点离线。'
                 '远程步骤可能已部分完成，请保留原节点、操作键和请求 UUID，核对实际状态后按原参数续做。')
+    elif preparation := re.search(
+            r'\breplica preparation (invite|storage|baseline|restore|admit|verify) '
+            r'is pending or its outcome is unknown\b', low):
+        step = {'invite': '登记非投票成员邀请', 'storage': '准备目标存储',
+                'baseline': '生成物理基线', 'restore': '恢复目标基线',
+                'admit': '接纳目标非投票副本', 'verify': '核验目标副本恢复进度'}[preparation[1]]
+        hint = (f'副本准备停在“{step}”。核对详情中的分片、节点和原邀请 UUID，'
+                '保留双方数据，按相同端点重试 prepare-replica。')
     elif 'learner' in low or 'joint configuration' in low or 'membership change' in low:
         hint = '成员切换未确认：检查 learner 追平、联合配置、Leader 任期和持久请求 ID；结果未知时查询现状并用同一请求续做。'
     elif 'baseline' in low or 'parwal' in low or 'replay' in low:

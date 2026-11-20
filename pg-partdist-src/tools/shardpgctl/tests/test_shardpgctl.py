@@ -704,6 +704,16 @@ class PreflightTests(unittest.TestCase):
         self.assertNotIn('成员切换未确认', msg)
         self.assertIn(detail, msg)
 
+    def test_admission_reply_loss_is_reported_before_voter_promotion(self):
+        detail = ('ERROR: replica preparation admit is pending or its outcome is unknown\n'
+                  'DETAIL: {"node":105,"group_id":102010,'
+                  '"message":"learner activation outcome is unknown: Resource temporarily unavailable"}')
+        msg = cli.explain_failure(detail)
+        self.assertIn('接纳目标非投票副本', msg)
+        self.assertIn('prepare-replica', msg)
+        self.assertNotIn('成员切换未确认', msg)
+        self.assertIn(detail, msg)
+
     def test_node_admission_wait_errors_identify_the_actual_stage(self):
         cases = (
             ('node admission paused at passive control-prefix catch-up', '尚未获得投票权'),
