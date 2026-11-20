@@ -132,6 +132,7 @@ typedef struct NativeDriverContext
 {
     MemoryContext memory;
     NativeDriverPhase phase;
+    const char *operation;
     int64 gxid, coordinator;
     uint64 native_xid, connection, system_id;
     uint32 node;
@@ -987,7 +988,10 @@ partdist_dtx_branch_inventory(PG_FUNCTION_ARGS)
                         errmsg("branch inventory cannot omit nested outgoing Citus transactions"),
                         errhint("Retain the original transaction; nested distributed branch inventory is not supported by this entry.")));
     (void) partdist_dtx_branch_ready(fcinfo);
-    PartWALFlushPrepareData();
+    /* The next writer is the independent manifest sealer, not this
+     * backend's PRE_PREPARE callback. Settle our captured DATA before
+     * parking the task. Do not emit a transaction outcome or PREPARE vote. */
+    PartWALFlush(InvalidXLogRecPtr, false);
     if (coordinator <= 0 || !branch_nshards)
         elog(ERROR, "original branch inventory lost its coordinator or managed shards");
     memcpy(sorted, branch_shards, sizeof(int64) * branch_nshards);
@@ -1610,9 +1614,14 @@ native_driver_remaining(TimestampTz started)
 }
 
 static char *
-native_driver_control(NativeDriverContext *d, const char *sql, TimestampTz started)
+native_driver_control(NativeDriverContext *d, const char *operation, const char *sql, TimestampTz started)
 {
-    return rpc_with_budget(d->host,d->port,NULL,sql,native_driver_remaining(started));
+    char *reply;
+
+    d->operation = operation;
+    reply = rpc_with_budget(d->host,d->port,NULL,sql,native_driver_remaining(started));
+    d->operation = NULL;
+    return reply;
 }
 
 static void
@@ -1671,6 +1680,8 @@ native_driver_local_inventory(NativeDriverContext *d)
     bool pushed = false;
     int n = PartWALTouchedCount(), i, j;
     if (n > DTX_PENDING_MAX_PAIRS) elog(ERROR, "native driver local shard inventory is too large");
+    if (n > 0)
+        PartWALFlush(InvalidXLogRecPtr, false);
     d->nlocal = PartWALCopyTouched(d->local_parts,n);
     if (d->nlocal > n) elog(ERROR, "native driver local shard inventory changed during capture");
     if (SPI_connect() != SPI_OK_CONNECT) elog(ERROR, "cannot inspect native driver local shard mappings");
@@ -1791,6 +1802,8 @@ static void
 native_driver_error_context(void *arg)
 {
     NativeDriverContext *d = arg;
+    if (d->operation)
+        errcontext("VACU %s on first-shard endpoint %s:%d", d->operation, d->host, d->port);
     errcontext("Original VACU driver %s, request %s, gxid " INT64_FORMAT ", coordinator " INT64_FORMAT
                ". Preserve this request and inspect native history; do not repeat business writes after an unknown result.",
                d->gid,d->request_text,d->gxid,d->coordinator);
@@ -1843,7 +1856,7 @@ native_driver_prepare(const char *gid)
                          d->coordinator,d->gxid,d->node,quote_literal_cstr(d->gid));
         for (i = 0; i < d->nlocal; i++) appendStringInfo(&sql,"%s" INT64_FORMAT,i ? "," : "",local_sorted[i]);
         appendStringInfo(&sql,"]::bigint[],true,%s::jsonb,%s::uuid)",quote_literal_cstr(remote_json.data),quote_literal_cstr(request));
-        reply = native_driver_control(d,sql.data,started);
+        reply = native_driver_control(d,"manifest seal",sql.data,started);
         (void)native_driver_reply(d,reply); pfree(reply);
         d->phase = NATIVE_DRIVER_SEALED;
         /* Bind only this original driver, then let the native authority read
@@ -1875,7 +1888,7 @@ native_driver_prepare(const char *gid)
             resetStringInfo(&sql);
             appendStringInfo(&sql,"SELECT partdist.pg_raft_dtx_branch_vote(" INT64_FORMAT "," INT64_FORMAT ",%s,%s::uuid)",
                              d->coordinator,d->gxid,quote_literal_cstr(d->remotes[i].gid),quote_literal_cstr(request));
-            reply = native_driver_control(d,sql.data,started);
+            reply = native_driver_control(d,"branch vote",sql.data,started);
             (void)native_driver_reply(d,reply); pfree(reply);
         }
         PartDistDtxNotePrepareGid(d->gid);
@@ -1930,14 +1943,14 @@ native_driver_finish(const char *gid)
         request = DatumGetCString(DirectFunctionCall1(uuid_out,UUIDPGetDatum(&d->request)));
         sql = psprintf("SELECT partdist.pg_raft_dtx_driver_vote(" INT64_FORMAT "," INT64_FORMAT ",%s::uuid)",
                        d->coordinator,d->gxid,quote_literal_cstr(request));
-        reply = native_driver_control(d,sql,started);
+        reply = native_driver_control(d,"driver vote",sql,started);
         inspection = native_driver_reply(d,reply); native_driver_original_receipt(d,inspection);
         sql = psprintf("SELECT partdist.pg_raft_dtx_driver_choose_commit(" INT64_FORMAT "," INT64_FORMAT ",%s::uuid)",
                        d->coordinator,d->gxid,quote_literal_cstr(request));
-        reply = native_driver_control(d,sql,started); (void)native_driver_reply(d,reply);
+        reply = native_driver_control(d,"commit choice",sql,started); (void)native_driver_reply(d,reply);
         sql = psprintf("SELECT partdist.pg_raft_dtx_driver_final(" INT64_FORMAT "," INT64_FORMAT ",1,%s::uuid)",
                        d->coordinator,d->gxid,quote_literal_cstr(request));
-        reply = native_driver_control(d,sql,started); inspection = native_driver_reply(d,reply);
+        reply = native_driver_control(d,"final decision",sql,started); inspection = native_driver_reply(d,reply);
         terminal = native_driver_object(native_driver_object(inspection,"driver_state"),"terminal");
         if (native_driver_number(native_driver_field(terminal,"verdict")) != DTX_VERDICT_COMMIT)
             elog(ERROR, "native driver final did not confirm COMMIT");
