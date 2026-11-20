@@ -116,6 +116,11 @@ def explain_failure(err: str) -> str:
                or 'replica verification requires a stable applied source prefix' in low)):
         hint = ('清理正在核验保留副本。请核对数据主节点的任期，以及投票副本的提交和应用位置。'
                 '待同一配置的副本追平后，用原操作键重试 cleanup-replica。')
+    elif ('replica preparation storage is pending or its outcome is unknown' in low
+          and ('learner intent persistence outcome is uncertain' in low
+               or 'original learner history is waiting for its control anchor' in low)):
+        hint = ('准备目标存储时，非投票副本的持久身份尚待确认。请在目标节点核对本地副本身份，'
+                '检查控制组对同一邀请的身份记录。保留两个副本，用相同端点重试 prepare-replica。')
     elif 'log_unavailable' in low or 'durable log' in low or 'raft_log' in low:
         hint = 'Raft 日志恢复或持久化失败：保留 PG WAL、Raft 描述符和错误日志；不要清空硬状态或将该副本计入多数派。'
     elif 'hardstate' in low or 'seen marker' in low or 'node history' in low:

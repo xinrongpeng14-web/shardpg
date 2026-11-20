@@ -694,6 +694,16 @@ class PreflightTests(unittest.TestCase):
         self.assertNotIn('成员切换未确认', msg)
         self.assertIn(detail, msg)
 
+    def test_storage_publication_keeps_the_original_learner_invitation(self):
+        detail = ('ERROR: replica preparation storage is pending or its outcome is unknown\n'
+                  'DETAIL: {"node":105,"group_id":102010,"invitation":"0ce61d4c-b788-4d42-8c53-d692c608032b",'
+                  '"message":"learner intent persistence outcome is uncertain: Resource temporarily unavailable"}')
+        msg = cli.explain_failure(detail)
+        self.assertIn('准备目标存储', msg)
+        self.assertIn('prepare-replica', msg)
+        self.assertNotIn('成员切换未确认', msg)
+        self.assertIn(detail, msg)
+
     def test_node_admission_wait_errors_identify_the_actual_stage(self):
         cases = (
             ('node admission paused at passive control-prefix catch-up', '尚未获得投票权'),
