@@ -168,6 +168,16 @@ export PGPASSFILE=/secure/cluster.pgpass
 
 清理返回完成表示源关系及其SQL映射已删除，原组已退休，清理回执已提交。PostgreSQL可能把永久关系的裸主分叉文件名保留到下一次checkpoint：此时文件必须为零长度、零分配块，并且已无关系目录引用；这用于防止文件号过早复用，不是仍可使用的副本。不要手工删除这些占位文件。正常checkpoint或正常停机checkpoint之后应消失；非零数据文件、额外fork/segment、仍在册的关系或回执不一致都不能按这种情况解释。本次隔离验收已在源正常重启后核对全部文件名消失。
 
+迁移在联合配置期间换主或断线后，从管理机连接原协调节点，先查操作回执，再用准备阶段返回的同一个键续做。例如，沿用上面的示例键和连接参数：
+
+```sh
+MOVE_KEY='move:4:0:49:51'
+/opt/shardpg/bin/shardpgctl --coordinator-host master.example --coordinator-port 5432 --user postgres --psql /opt/shardpg/bin/psql operation-status --operation-key "$MOVE_KEY"
+/opt/shardpg/bin/shardpgctl --coordinator-host master.example --coordinator-port 5432 --user postgres --psql /opt/shardpg/bin/psql switch-replica --operation-key "$MOVE_KEY"
+```
+
+`operation-status` 返回协调节点最后保存的管理阶段。续做时，协调节点向当前数据组 leader 核对原变更 UUID、组世代、联合配置索引及本次增加或移除的节点，并检查新旧两组投票成员的协议兼容性。若实际配置属于另一项变更，预检会报错。若最终配置已经提交而目标的提交与应用位置仍在追平，保留两端存储，待目标追平后重复同一个 `switch-replica`。取得 `route_committed` 后再执行上面的清理命令。
+
 若成员请求报告 `durable_uncommitted`，表示原配置已在观察节点的独立日志中持久保存，但尚未确认提交；`final_durable_uncommitted` 表示FINAL同样尚未确认，`joint_committed` 表示还需要完成原FINAL。保留相同operation key及内部UUID重试原阶段。新诊断会给出原配置/FINAL索引与观察到的提交索引，并分别保留请求错误和 `observation_error`（状态查询错误）；检查具体SQLSTATE、leader任期、旧/新投票集、持久复制和连接/锁等待。`not_observed_locally` 或状态查询失败都不能推断原请求没有执行，不要创建新请求或清理源。阶段观察不是投票证明，真正切换仍由Raft原协议验证。
 
 
