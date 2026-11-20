@@ -388,6 +388,16 @@ matches_descriptor(const void *buf, size_t count)
     int fd;
     ssize_t bytes;
 
+    /* Follower append events put the little-endian physical LSN before
+     * the descriptor. Select that event shape explicitly so a later local
+     * leader append cannot satisfy a follower crash test after re-election. */
+    if (getenv("SHARDPG_FAULT_FOLLOWER_APPEND"))
+    {
+        if (count < 8)
+            return false;
+        buf = (const char *) buf + 8;
+        count -= 8;
+    }
     if (count < 32 || memcmp(buf, "RLE1", 4) != 0 ||
         !(fault_enabled("rdl_exit_before_sync") || fault_enabled("rdl_exit_after_sync")))
         return false;

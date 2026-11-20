@@ -127,6 +127,12 @@ for mode in rdl_exit_before_sync rdl_exit_after_sync; do
   rc=0
   SHARDPG_FAULT_DTX_PREPARE_ONLY=1 run_descriptor rdl_prepare || rc=$?
   [[ $rc == 86 && ! -e "$trigger" && $(wc -l < "$hit") == 2 ]]
+  printf '%s' '0123456789abcdef0123456789abcdef' > "$trigger"
+  SHARDPG_FAULT_FOLLOWER_APPEND=1 SHARDPG_FAULT_DTX_PREPARE_ONLY=1 run_descriptor rdl_prepare
+  [[ -e "$trigger" ]]
+  rc=0
+  SHARDPG_FAULT_FOLLOWER_APPEND=1 SHARDPG_FAULT_DTX_PREPARE_ONLY=1 run_descriptor rdl_follower_prepare || rc=$?
+  [[ $rc == 86 && ! -e "$trigger" && $(wc -l < "$hit") == 3 ]]
   echo "PASS $mode selects the original descriptor and fires once"
 done
 echo 'PASS fault injector self-test (does not test Raft behavior)'

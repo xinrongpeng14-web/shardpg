@@ -47,11 +47,14 @@ main(int argc, char **argv)
         return 2;
     mode = argv[1];
     path = argv[2];
-    if (strcmp(mode, "rdl_descriptor") == 0 || strcmp(mode, "rdl_prepare") == 0)
+    if (strcmp(mode, "rdl_descriptor") == 0 || strcmp(mode, "rdl_prepare") == 0 ||
+        strcmp(mode, "rdl_follower_prepare") == 0)
     {
         const char *frame = strcmp(mode, "rdl_prepare") == 0
             ? "RLE1000000000000OP_PARWAL\"rmid\":1,\"info\":1,\"flags\":8,0123456789abcdef0123456789abcdef"
             : "RLE10123456789abcdef0123456789abcdef";
+        if (strcmp(mode, "rdl_follower_prepare") == 0)
+            frame = "prefix08RLE1000000000000OP_PARWAL\"rmid\":1,\"info\":1,\"flags\":8,0123456789abcdef0123456789abcdef";
         size_t len = strlen(frame);
         fd = open(path, O_WRONLY | O_CREAT, 0600);
         if (fd < 0)
