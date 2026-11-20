@@ -22034,7 +22034,7 @@ pg_raft_replication_protocol(PG_FUNCTION_ARGS)
     PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(
         "{\"protocol\":1,\"rdl_data_format\":4,\"learner_prefix_format\":2,\"follower_ingress\":1,"
         "\"exact_parwal_callback\":1,\"foreign_callback\":1,"
-        "\"conflict_callback\":1,\"primary_switch_callback\":1,\"capture_required\":true}")));
+        "\"conflict_callback\":1,\"primary_switch_callback\":1,\"capture_required\":true,\"voter_local_recovery_proof\":1}")));
 }
 
 /* Local step of a controlled whole-group software upgrade. This endpoint
@@ -22981,7 +22981,9 @@ pg_raft_group_local_recovery_status(PG_FUNCTION_ARGS)
         physical = DatumGetInt64(DirectFunctionCall1(pg_raft_group_committed_plsn, Int64GetDatum(gid)));
         if (!voter || !OidIsValid(local) || !DatumGetBool(DirectFunctionCall3(pg_raft_group_local_primary_ready,
                     Int64GetDatum(gid), ObjectIdGetDatum(local), Int64GetDatum(physical))))
-            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("pg_raft: local leader recovery is incomplete")));
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("pg_raft: local leader recovery is incomplete (group=%lld node=%d term=%lld index=%lld stage=%s)",
+                        (long long) gid, pg_raft_node_id, (long long) term, (long long) committed,
+                        !voter ? "local_voter" : !OidIsValid(local) ? "local_relation" : data_primary_readiness_stage)));
         transition = raft_transition_lock(&ctx);
         raft_transition_acquire(&transition);
         PG_TRY();
@@ -23692,16 +23694,15 @@ PG_FUNCTION_INFO_V1(pg_raft_group_verify_replicas);
 Datum
 pg_raft_group_verify_replicas(PG_FUNCTION_ARGS)
 {
-    int64 gid=PG_GETARG_INT64(0), term, last, committed, applied, physical;
+    int64 gid=PG_GETARG_INT64(0), term, last, committed, applied;
     RaftGroupCtx ctx;
     RaftMembershipMachine machine;
     LOCKTAG transition;
     bool valid;
     int i;
-    Oid local;
+    Datum local_proof;
     const char *why;
     Datum status;
-    char *extra;
 
     if(!superuser())ereport(ERROR,(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),errmsg("pg_raft: superuser required")));
     if(IsTransactionBlock() || TransactionIdIsValid(GetTopTransactionIdIfAny()))
@@ -23722,14 +23723,10 @@ pg_raft_group_verify_replicas(PG_FUNCTION_ARGS)
        raft_membership_is_voter(&machine.committed,pg_raft_node_id)!=1 ||
        last!=committed || applied!=committed)
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("pg_raft: replica verification requires a stable applied source prefix")));
-    local=group_local_partition(&ctx);
-    physical=DatumGetInt64(DirectFunctionCall1(pg_raft_group_committed_plsn,Int64GetDatum(gid)));
-    if(!OidIsValid(local) || !DatumGetBool(DirectFunctionCall3(pg_raft_group_local_primary_ready,
-           Int64GetDatum(gid),ObjectIdGetDatum(local),Int64GetDatum(physical))))
-        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("pg_raft: leader physical recovery proof is incomplete"),
-                       errdetail("group=%lld node=%d relation=%u committed_plsn=%lld stage=%s",
-                                 (long long) gid, pg_raft_node_id, local, (long long) physical,
-                                 OidIsValid(local) ? data_primary_readiness_stage : "local_relation")));
+    /* The target and data leader can be the same node. Return its actual
+     * local recovery proof from this observation alongside the voter result.
+     * The final check below pins both proofs to this term and prefix. */
+    local_proof = DirectFunctionCall1(pg_raft_group_local_recovery_status, Int64GetDatum(gid));
     /* Never hold the transition lock while waiting for remote replay. */
     for(i=0;i<machine.committed.old_count;i++)
         if(machine.committed.old_voters[i]!=(uint32)pg_raft_node_id &&
@@ -23750,9 +23747,9 @@ pg_raft_group_verify_replicas(PG_FUNCTION_ARGS)
         status=DirectFunctionCall1(pg_raft_membership_status,Int64GetDatum(gid));
     }
     PG_FINALLY();{raft_transition_release(&transition);}PG_END_TRY();
-    extra=psprintf("{\"state\":\"voting_replicas_verified\",\"physical_plsn\":%lld,\"verified_commit_index\":%lld,"
-                   "\"source_cleanup_allowed\":false}",(long long)physical,(long long)committed);
-    PG_RETURN_DATUM(DirectFunctionCall2(jsonb_concat,status,DirectFunctionCall1(jsonb_in,CStringGetDatum(extra))));
+    status = DirectFunctionCall2(jsonb_concat, local_proof, status);
+    PG_RETURN_DATUM(DirectFunctionCall2(jsonb_concat, status, DirectFunctionCall1(jsonb_in,
+        CStringGetDatum("{\"state\":\"voting_replicas_verified\"}"))));
 }
 
 PG_FUNCTION_INFO_V1(pg_raft_group_verify_learner);

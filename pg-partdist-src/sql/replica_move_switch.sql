@@ -10,6 +10,7 @@ DECLARE leader integer; status jsonb; own jsonb; remote jsonb; node integer;
   'partdist',partdist.pg_partdist_replication_protocol(),
   'driver',partdist.dtx_driver_protocol_status() - 'local_transaction_requires_prepare',
   'worker_create',partdist.worker_create_capabilities(),
+  'voter_physical_status',to_regprocedure('partdist.replica_physical_status(bigint,boolean)') IS NOT NULL,
   'cleanup_lock_target',to_regprocedure('partdist.replica_cleanup_lock_target(text,bigint,uuid)') IS NOT NULL,
   'interfaces',jsonb_build_array(
    to_regprocedure('partdist.dtx_driver_protocol_status()') IS NOT NULL,
@@ -59,6 +60,11 @@ BEGIN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: group %s worker creation prerequisites are incomplete',p_group),
    DETAIL=left(coalesce((own->'worker_create')::text,'no worker capability observation'),2000),
    HINT='Verify PG 0018 hook binding, PG 0020 SCRAM-PLUS probe, Citus 0005 consumers and either the complete legacy provider or native immutable schema profile v1; retain all replicas. A profile does not prove a particular creation authorization.';
+ END IF;
+ IF own->>'voter_physical_status' IS DISTINCT FROM 'true'
+    OR own->'raft'->>'voter_local_recovery_proof' IS DISTINCT FROM '1' THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica activation preflight: coordinator lacks the combined voter and target recovery proof',
+   HINT='Install matching pg_raft and replica_recovery.sql on all participants before retrying.';
  END IF;
  IF own->>'cleanup_lock_target' IS DISTINCT FROM 'true' THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica activation preflight: coordinator lacks the retired relation lookup required by source cleanup',

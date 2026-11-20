@@ -278,8 +278,8 @@ class ScaleSQLContractTests(unittest.TestCase):
                      'partdist.partition_map_unregister'):
             with self.subTest(function=name):
                 self.assertEqual(sql_function(name), sql_function(name, upgrade))
-        for name in ('shardpg.move_replica', 'shardpg.move_replica_check'):
-            with self.subTest(function=name, overload='legacy_port_only'):
+        for name in ('shardpg.move_replica', 'shardpg.move_replica_check', 'partdist.replica_physical_status'):
+            with self.subTest(function=name, overload=1):
                 self.assertEqual(sql_function_at(name, 1), sql_function_at(name, 1, upgrade))
 
     def test_scale_journal_preserves_confirmed_stage_and_change_id(self):
@@ -418,7 +418,8 @@ END $$;
 CREATE TABLE partdist.shard_identity(
   global_shard_id bigint PRIMARY KEY, local_oid oid, relfilenode oid,
   local_relname text, logical_relid oid);
-""" + sql_function('partdist.replica_physical_status') + r"""
+""" + sql_function_at('partdist.replica_physical_status', 0) +
+            sql_function_at('partdist.replica_physical_status', 1) + r"""
 DO $$ DECLARE result jsonb; BEGIN
   result := partdist.replica_physical_status(10);
   IF result->>'reason' IS DISTINCT FROM 'local_shard_identity_missing'

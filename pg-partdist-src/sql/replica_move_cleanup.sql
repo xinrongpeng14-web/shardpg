@@ -149,9 +149,16 @@ BEGIN
  IF leader IS NULL OR leader<=0 OR leader=op.source_node THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='cleanup cannot verify a retained data leader';
  END IF;
- proof:=partdist.node_exec(leader,format('SELECT partdist.pg_raft_group_verify_replicas(%s)::text',p_group))::jsonb;
+ IF leader=op.target_node THEN
+  -- A migrated target may become leader during the move. Its voter check
+  -- already verifies its complete local physical history at the same prefix.
+  target:=partdist.node_exec(leader,format('SELECT partdist.replica_physical_status(%s,true)::text',p_group))::jsonb;
+  proof:=target->'recovery_proof';
+ ELSE
+  proof:=partdist.node_exec(leader,format('SELECT partdist.pg_raft_group_verify_replicas(%s)::text',p_group))::jsonb;
+  target:=partdist.node_exec(op.target_node,format('SELECT partdist.replica_physical_status(%s)::text',p_group))::jsonb;
+ END IF;
  request:=partdist.node_exec(leader,format('SELECT partdist.pg_raft_group_membership_request_status(%s,%L::uuid)::text',p_group,p_removal))::jsonb;
- target:=partdist.node_exec(op.target_node,format('SELECT partdist.replica_physical_status(%s)::text',p_group))::jsonb;
  IF proof->>'state' IS DISTINCT FROM 'voting_replicas_verified'
     OR proof->>'phase' IS DISTINCT FROM 'stable'
     OR NOT(proof->'committed_voters' @> to_jsonb(ARRAY[op.target_node]))

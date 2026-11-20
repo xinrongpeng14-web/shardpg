@@ -111,6 +111,9 @@ def explain_failure(err: str) -> str:
                 '在当前数据组主节点执行 pg_raft_group_prepare_original_baseline，'
                 '确认 baseline_committed 后，在报错的原始副本用同一恢复 UUID 执行 restore_original_replica。'
                 '确认恢复成功后，用原操作键续做成员切换。')
+    elif 'replica cleanup stopped at' in low and 'local leader recovery is incomplete' in low:
+        hint = ('数据组主节点尚未通过本地物理恢复核验。按详情中的分片、节点、任期和 stage '
+                '检查物理基线、回放与文件映射交接，再用同一操作键重试 cleanup-replica。')
     elif ('replica cleanup stopped at' in low
           and ('replica has not applied the exact leader term/configuration/prefix' in low
                or 'replica verification requires a stable applied source prefix' in low)):

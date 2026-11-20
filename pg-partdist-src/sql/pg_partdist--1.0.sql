@@ -942,7 +942,7 @@ COMMENT ON FUNCTION shard_fileset_status(OID) IS
 -- and uncompacted ParWAL prefix are checked together. The Raft RDL/config
 -- side still needs a separate durable API, so this can never authorize source
 -- deletion by itself.
-CREATE OR REPLACE FUNCTION partdist.replica_physical_status(p_group_id bigint)
+CREATE OR REPLACE FUNCTION partdist.replica_physical_status(p_group_id bigint, p_verify_voters boolean)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE
 SET search_path = pg_catalog, partdist
 SET citus.override_table_visibility=false AS $fn$
@@ -997,7 +997,13 @@ BEGIN
     -- This verifier requires a fresh autocommit statement. A PL/pgSQL
     -- EXCEPTION block is a subtransaction, even when it made no SQL writes.
     -- Call before diagnostic subtransactions; propagate the real failure.
-    v_recovery := partdist.pg_raft_group_local_recovery_status(p_group_id);
+    IF p_verify_voters THEN
+        -- Only the current data leader can obtain the voter proof. It includes
+        -- the native local recovery result at the same term and log boundary.
+        v_recovery := partdist.pg_raft_group_verify_replicas(p_group_id);
+    ELSE
+        v_recovery := partdist.pg_raft_group_local_recovery_status(p_group_id);
+    END IF;
 
     BEGIN
         SELECT count(*) = 1 INTO v_catalog_ok
@@ -1149,6 +1155,12 @@ BEGIN
                                      'local_copy', v_copy_error, 'divergence', v_divergence_error,
                                      'mapping', v_mapping_error));
 END $fn$;
+REVOKE ALL ON FUNCTION partdist.replica_physical_status(bigint,boolean) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.replica_physical_status(p_group_id bigint)
+RETURNS jsonb LANGUAGE sql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
+ SELECT partdist.replica_physical_status(p_group_id,false)
+$fn$;
 REVOKE ALL ON FUNCTION partdist.replica_physical_status(bigint) FROM PUBLIC;
 COMMENT ON FUNCTION partdist.replica_physical_status(bigint) IS
     'Current local physical recovery proof, including the independently durable baseline/incarnation, RDL/ParWAL, configuration and replay boundary. An observation cannot authorize source cleanup or a later membership change.';
@@ -9572,6 +9584,7 @@ DECLARE leader integer; status jsonb; own jsonb; remote jsonb; node integer;
   'partdist',partdist.pg_partdist_replication_protocol(),
   'driver',partdist.dtx_driver_protocol_status() - 'local_transaction_requires_prepare',
   'worker_create',partdist.worker_create_capabilities(),
+  'voter_physical_status',to_regprocedure('partdist.replica_physical_status(bigint,boolean)') IS NOT NULL,
   'cleanup_lock_target',to_regprocedure('partdist.replica_cleanup_lock_target(text,bigint,uuid)') IS NOT NULL,
   'interfaces',jsonb_build_array(
    to_regprocedure('partdist.dtx_driver_protocol_status()') IS NOT NULL,
@@ -9621,6 +9634,11 @@ BEGIN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: group %s worker creation prerequisites are incomplete',p_group),
    DETAIL=left(coalesce((own->'worker_create')::text,'no worker capability observation'),2000),
    HINT='Verify PG 0018 hook binding, PG 0020 SCRAM-PLUS probe, Citus 0005 consumers and either the complete legacy provider or native immutable schema profile v1; retain all replicas. A profile does not prove a particular creation authorization.';
+ END IF;
+ IF own->>'voter_physical_status' IS DISTINCT FROM 'true'
+    OR own->'raft'->>'voter_local_recovery_proof' IS DISTINCT FROM '1' THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica activation preflight: coordinator lacks the combined voter and target recovery proof',
+   HINT='Install matching pg_raft and replica_recovery.sql on all participants before retrying.';
  END IF;
  IF own->>'cleanup_lock_target' IS DISTINCT FROM 'true' THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica activation preflight: coordinator lacks the retired relation lookup required by source cleanup',
@@ -10415,9 +10433,16 @@ BEGIN
  IF leader IS NULL OR leader<=0 OR leader=op.source_node THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='cleanup cannot verify a retained data leader';
  END IF;
- proof:=partdist.node_exec(leader,format('SELECT partdist.pg_raft_group_verify_replicas(%s)::text',p_group))::jsonb;
+ IF leader=op.target_node THEN
+  -- A migrated target may become leader during the move. Its voter check
+  -- already verifies its complete local physical history at the same prefix.
+  target:=partdist.node_exec(leader,format('SELECT partdist.replica_physical_status(%s,true)::text',p_group))::jsonb;
+  proof:=target->'recovery_proof';
+ ELSE
+  proof:=partdist.node_exec(leader,format('SELECT partdist.pg_raft_group_verify_replicas(%s)::text',p_group))::jsonb;
+  target:=partdist.node_exec(op.target_node,format('SELECT partdist.replica_physical_status(%s)::text',p_group))::jsonb;
+ END IF;
  request:=partdist.node_exec(leader,format('SELECT partdist.pg_raft_group_membership_request_status(%s,%L::uuid)::text',p_group,p_removal))::jsonb;
- target:=partdist.node_exec(op.target_node,format('SELECT partdist.replica_physical_status(%s)::text',p_group))::jsonb;
  IF proof->>'state' IS DISTINCT FROM 'voting_replicas_verified'
     OR proof->>'phase' IS DISTINCT FROM 'stable'
     OR NOT(proof->'committed_voters' @> to_jsonb(ARRAY[op.target_node]))

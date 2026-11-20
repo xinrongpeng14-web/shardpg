@@ -47,7 +47,7 @@ COMMENT ON FUNCTION partdist.shard_fileset_status(oid) IS
 -- and uncompacted ParWAL prefix are checked together. The Raft RDL/config
 -- side still needs a separate durable API, so this can never authorize source
 -- deletion by itself.
-CREATE OR REPLACE FUNCTION partdist.replica_physical_status(p_group_id bigint)
+CREATE OR REPLACE FUNCTION partdist.replica_physical_status(p_group_id bigint, p_verify_voters boolean)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE
 SET search_path = pg_catalog, partdist
 SET citus.override_table_visibility=false AS $fn$
@@ -102,7 +102,13 @@ BEGIN
     -- This verifier requires a fresh autocommit statement. A PL/pgSQL
     -- EXCEPTION block is a subtransaction, even when it made no SQL writes.
     -- Call before diagnostic subtransactions; propagate the real failure.
-    v_recovery := partdist.pg_raft_group_local_recovery_status(p_group_id);
+    IF p_verify_voters THEN
+        -- Only the current data leader can obtain the voter proof. It includes
+        -- the native local recovery result at the same term and log boundary.
+        v_recovery := partdist.pg_raft_group_verify_replicas(p_group_id);
+    ELSE
+        v_recovery := partdist.pg_raft_group_local_recovery_status(p_group_id);
+    END IF;
 
     BEGIN
         SELECT count(*) = 1 INTO v_catalog_ok
@@ -254,6 +260,12 @@ BEGIN
                                      'local_copy', v_copy_error, 'divergence', v_divergence_error,
                                      'mapping', v_mapping_error));
 END $fn$;
+REVOKE ALL ON FUNCTION partdist.replica_physical_status(bigint,boolean) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.replica_physical_status(p_group_id bigint)
+RETURNS jsonb LANGUAGE sql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
+ SELECT partdist.replica_physical_status(p_group_id,false)
+$fn$;
 REVOKE ALL ON FUNCTION partdist.replica_physical_status(bigint) FROM PUBLIC;
 COMMENT ON FUNCTION partdist.replica_physical_status(bigint) IS
     'Current local physical recovery proof, including the independently durable baseline/incarnation, RDL/ParWAL, configuration and replay boundary. An observation cannot authorize source cleanup or a later membership change.';
