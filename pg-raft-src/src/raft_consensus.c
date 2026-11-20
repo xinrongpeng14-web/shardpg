@@ -24691,6 +24691,48 @@ pg_raft_group_add_learner(PG_FUNCTION_ARGS)
                                     RAFT_MEMBERSHIP_EVENT_LEARNER_ADD);
 }
 
+static int64
+data_prefix_source_preflight(int64 gid, int32 target, RaftGroupCtx *ctx,
+                             RaftMembershipConfig *genesis)
+{
+    LOCKTAG transition;
+    int64 term;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE), errmsg("pg_raft: superuser required")));
+    if (gid <= 0 || target <= 0 || target >= PG_UINT16_MAX || target == pg_raft_node_id)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("pg_raft: invalid data prefix source or target")));
+    if (IsTransactionBlock() || TransactionIdIsValid(GetTopTransactionIdIfAny()))
+        ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                        errmsg("pg_raft: data prefix evidence requires a standalone statement")));
+    parse_peers();
+    restore_groups_if_needed();
+    if (!refresh_control_genesis() || control_local_identity_state != RNI_ACTIVE ||
+        !raft_group_ctx(gid, ctx))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: source data replica or node identity is unavailable")));
+    restore_hard_state_if_needed(ctx);
+    if (!raft_hardstate_healthy(ctx) || !restore_persistent_log_if_needed(ctx) ||
+        !data_group_replay_genesis(ctx, genesis))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: data prefix source lacks verified allocation, baseline or journal recovery")));
+    transition = raft_transition_lock(ctx);
+    /* A restarted leader has a committed old-term prefix until a real term
+     * barrier is proposed. Export must establish that barrier itself instead
+     * of waiting for an unrelated business transaction or promotion worker.
+     * The repeated inspection beneath the baseline owner's transition only
+     * rechecks the barrier established by its outer preflight; never send
+     * quorum RPCs while that enclosing transition is held. */
+    SpinLockAcquire(&ctx->cons->mutex);
+    term = ctx->cons->current_term;
+    SpinLockRelease(&ctx->cons->mutex);
+    if (!LockHeldByMe(&transition, ExclusiveLock) && group_read_barrier(ctx, term) <= 0)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("pg_raft: data prefix source cannot establish its current-term quorum barrier"),
+                        errhint("Preserve the invitation and retry after the current data quorum becomes reachable.")));
+    return term;
+}
+
 /* Source-side evidence for an explicitly invited data learner. This copies
  * the exact committed RDL (including only the captured ParWAL records), not
  * the PostgreSQL WAL stream or target physical files. No target is activated
@@ -24709,45 +24751,12 @@ pg_raft_data_prefix_evidence(PG_FUNCTION_ARGS)
     RniNodeIdentity identity;
     LOCKTAG transition;
     bytea *out = NULL;
-    int64 term, commit, commit_term, invitation = 0;
+    int64 term, barrier_term, commit, commit_term, invitation = 0;
     bool leader, committed = false;
     int lookup;
 
-    if (!superuser())
-        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE), errmsg("pg_raft: superuser required")));
-    if (gid <= 0 || target <= 0 || target >= PG_UINT16_MAX || target == pg_raft_node_id)
-        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("pg_raft: invalid data prefix source or target")));
-    if (IsTransactionBlock() || TransactionIdIsValid(GetTopTransactionIdIfAny()))
-        ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
-                        errmsg("pg_raft: data prefix evidence requires a standalone statement")));
-    parse_peers();
-    restore_groups_if_needed();
-    if (!refresh_control_genesis() || control_local_identity_state != RNI_ACTIVE ||
-        !raft_group_ctx(gid, &ctx))
-        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
-                        errmsg("pg_raft: source data replica or node identity is unavailable")));
-    restore_hard_state_if_needed(&ctx);
-    if (!raft_hardstate_healthy(&ctx) || !restore_persistent_log_if_needed(&ctx) ||
-        !data_group_replay_genesis(&ctx, &genesis))
-        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
-                        errmsg("pg_raft: data prefix source lacks verified allocation, baseline or journal recovery")));
+    barrier_term = data_prefix_source_preflight(gid, target, &ctx, &genesis);
     transition = raft_transition_lock(&ctx);
-    /* A restarted leader has a committed old-term prefix until a real term
-     * barrier is proposed. Export must establish that barrier itself instead
-     * of waiting for an unrelated business transaction or promotion worker.
-     * The repeated inspection beneath the baseline owner's transition only
-     * rechecks the barrier established by its outer preflight; never send
-     * quorum RPCs while that enclosing transition is held. */
-    if (!LockHeldByMe(&transition, ExclusiveLock))
-    {
-        SpinLockAcquire(&ctx.cons->mutex);
-        term = ctx.cons->current_term;
-        SpinLockRelease(&ctx.cons->mutex);
-        if (group_read_barrier(&ctx, term) <= 0)
-            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
-                            errmsg("pg_raft: data prefix source cannot establish its current-term quorum barrier"),
-                            errhint("Preserve the invitation and retry after the current data quorum becomes reachable.")));
-    }
     raft_transition_acquire(&transition);
     PG_TRY();
     {
@@ -24763,7 +24772,7 @@ pg_raft_data_prefix_evidence(PG_FUNCTION_ARGS)
                  machine.committed.phase == RAFT_MEMBERSHIP_STABLE;
         commit = ctx.log->commit_index;
         SpinLockRelease(&ctx.log->mutex);
-        if (!leader || !raft_admission_healthy(&ctx) ||
+        if (!leader || term != barrier_term || !raft_admission_healthy(&ctx) ||
             !log_term_at(&ctx, commit, &commit_term) || commit_term != term)
             ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                             errmsg("pg_raft: current data leader has no stable current-term committed prefix"),
@@ -24891,21 +24900,17 @@ pg_raft_group_prepare_learner_baseline(PG_FUNCTION_ARGS)
     RdpProof proof = {0};
     RdpBaseline plan = {0};
     bytea *prefix;
-    uint64 term = 0;
-    int i, found = 0;
+    int64 term;
+    int found = 0;
     int64 emitted = 0;
     char *status;
     volatile bool transition_held = false;
     volatile bool baseline_scoped = false;
 
-    /* Carries the complete standalone, authorization, leader and identity
-     * preflight. Repeat under the transition lock to serialize same-UUID
-     * concurrent callers against membership and another baseline emission. */
-    prefix = DatumGetByteaP(DirectFunctionCall3(pg_raft_data_prefix_evidence,
-                             Int64GetDatum(gid), Int32GetDatum(target), UUIDPGetDatum(request)));
-    pfree(prefix);
-    if (!raft_group_ctx(gid, &ctx))
-        elog(ERROR, "pg_raft: baseline source group disappeared");
+    /* The read barrier must run before claiming replication. Build the
+     * exact invitation's export only under that claim and the transition
+     * lock; decoding below also binds it to the term of this outer barrier. */
+    term = data_prefix_source_preflight(gid, target, &ctx, &genesis);
     transition = raft_transition_lock(&ctx);
     /* Baseline emission synchronously replicates its CTRL/FPI records. The
      * catch-up owner takes replication ownership BEFORE the transition lock.
@@ -24915,12 +24920,21 @@ pg_raft_group_prepare_learner_baseline(PG_FUNCTION_ARGS)
     replicate_claim(&ctx);
     PG_TRY();
     {
+        bool same_epoch;
+
         raft_transition_acquire(&transition);
         transition_held = true;
+        SpinLockAcquire(&ctx.cons->mutex);
+        same_epoch = ctx.cons->current_term == term &&
+                     ctx.cons->state == RAFT_LEADER &&
+                     ctx.g->observed_higher_term <= term;
+        SpinLockRelease(&ctx.cons->mutex);
+        if (!same_epoch)
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("pg_raft: learner baseline source changed after its quorum barrier"),
+                            errhint("Retry the same learner invitation on its authorized source.")));
         prefix = DatumGetByteaP(DirectFunctionCall3(pg_raft_data_prefix_evidence,
                              Int64GetDatum(gid), Int32GetDatum(target), UUIDPGetDatum(request)));
-        for (i = 0; i < 8; i++)
-            term |= (uint64) ((unsigned char *) VARDATA_ANY(prefix))[48 + i] << (8 * i);
         if (!data_group_replay_genesis(&ctx, &genesis) ||
             rdp_decode(VARDATA_ANY(prefix), VARSIZE_ANY_EXHDR(prefix), &genesis,
                        pg_raft_node_id, target, term, request->data, &proof) < 0 ||
