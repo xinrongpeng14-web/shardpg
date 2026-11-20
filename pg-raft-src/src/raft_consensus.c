@@ -24019,7 +24019,7 @@ control_term_barrier(RaftGroupCtx *ctx, int64 term)
  * a readiness certificate for physical data or permission to delete storage.
  */
 static int64
-group_read_barrier(RaftGroupCtx *ctx, int64 term)
+group_read_barrier_probe(RaftGroupCtx *ctx, int64 term, bool *missing_replies)
 {
     RaftMembershipMachine machine;
     LOCKTAG transition = raft_transition_lock(ctx);
@@ -24029,6 +24029,8 @@ group_read_barrier(RaftGroupCtx *ctx, int64 term)
     volatile bool valid = false;
     volatile int64 result = 0;
 
+    if (missing_replies)
+        *missing_replies = false;
     if (term <= 0 || control_term_barrier(ctx, term) <= 0)
         return 0;
     raft_transition_acquire(&transition);
@@ -24075,7 +24077,11 @@ group_read_barrier(RaftGroupCtx *ctx, int64 term)
             responded[count++] = (uint32) peers[i].node_id;
     }
     if (!group_membership_quorum(&machine, responded, count))
+    {
+        if (missing_replies)
+            *missing_replies = true;
         return 0;
+    }
 
     raft_transition_acquire(&transition);
     PG_TRY();
@@ -24092,6 +24098,12 @@ group_read_barrier(RaftGroupCtx *ctx, int64 term)
     }
     PG_FINALLY(); { raft_transition_release(&transition); } PG_END_TRY();
     return result;
+}
+
+static int64
+group_read_barrier(RaftGroupCtx *ctx, int64 term)
+{
+    return group_read_barrier_probe(ctx, term, NULL);
 }
 
 PG_FUNCTION_INFO_V1(pg_raft_group_read_barrier);
@@ -35863,7 +35875,7 @@ pg_raft_dtx_branch_command(PG_FUNCTION_ARGS)
     uint64 parsed_xid,coord,connection,caps;
     RaftGroupCtx ctx;
     bytea *frame=NULL;
-    bool legacy;
+    bool legacy, missing_replies;
     DtxDriverWireInfo *manifest=palloc0(sizeof(*manifest));
     Jsonb *inspection,*state,*votes;
     JsonbValue *choice,*terminal;
@@ -35882,50 +35894,61 @@ pg_raft_dtx_branch_command(PG_FUNCTION_ARGS)
     PG_TRY();
     {
         SpinLockAcquire(&ctx.cons->mutex);term=ctx.cons->current_term;SpinLockRelease(&ctx.cons->mutex);
-        if(group_read_barrier(&ctx,term)<=0) elog(ERROR,"native branch command has no fresh coordinator majority");
-        /* A parked task asks only for its own command. Settle the same
-         * captured prefix as a decision writer, then inspect the committed
-         * manifest directly below. Neither command source (manifest or
-         * original registration) reads the delivery or outcome indexes.
-         * Rebuilding them here takes unrelated row locks while other
-         * participants are trying to finish PREPARE. Decision writers
-         * still refresh both indexes before using them. */
-        dtx_settle_captured_prefix(&ctx);
-        if(!data_local_cleanup_capabilities(&ctx,&caps)) elog(ERROR,"native branch command cannot establish its original log format");
-        if(caps&RDL_CAP_DTX_DRIVER)
+        if (group_read_barrier_probe(&ctx, term, &missing_replies) <= 0)
         {
-            inspection=dtx_driver_inspect(&ctx,xid,&frame,&legacy);
-            if(frame)
-            {
-                dtx_driver_codec()->validate((unsigned char *)VARDATA_ANY(frame),VARSIZE_ANY_EXHDR(frame),manifest);
-                for(i=0;i<manifest->branch_count;i++) if(!strcmp(manifest->branches[i].gid,gid))
-                {if(matched>=0)elog(ERROR,"native branch command GID is ambiguous");matched=i;}
-                if(matched<0) elog(ERROR,"native branch command is absent from the original complete manifest");
-                state=dtx_driver_json_object(inspection,"driver_state");votes=dtx_driver_json_object(state,"votes");
-                choice=dtx_driver_json_field(state,"choice");terminal=dtx_driver_json_field(state,"terminal");
-                if(!votes || !choice || !terminal || legacy) elog(ERROR,"native branch command history is incomplete");
-                rci_format_uuid(manifest->request_uuid,uuid);snprintf(slot,sizeof(slot),"%d",matched);
-                if(terminal->type!=jbvNull)
-                {
-                    Jsonb *outcome=dtx_driver_json_object(state,"terminal");
-                    answer=psprintf("NATIVE_%s:%s",dtx_driver_proof_number(outcome,"verdict")==DTX_VERDICT_ABORT?"ABORT":"RECOVER",uuid);
-                }
-                else if(choice->type!=jbvNull || dtx_driver_json_field(votes,slot)) answer=psprintf("NATIVE_RECOVER:%s",uuid);
-                else answer=psprintf("NATIVE_PREPARE:%s",uuid);
-            }
+            if (!missing_replies)
+                elog(ERROR,"native branch command has no fresh coordinator majority");
+            /* No command or vote has been issued. End this observation and
+             * release the writer and transaction locks before the original
+             * task polls again within its existing command deadline. */
+            answer = pstrdup("WAIT_QUORUM");
         }
-        if(!frame)
+        else
         {
-            bool owned,isnull;
-            Oid types[2]={INT8OID,TEXTOID};Datum values[2]={Int64GetDatum(xid),CStringGetTextDatum(gid)};
-            if(!raft_persist_spi_begin(&owned)) elog(ERROR,"branch command requires its original registration");
-            if(SPI_execute_with_args("SELECT t.phase FROM partdist.dtx_coord_tx t JOIN partdist.dtx_coord_branch b USING(dtxid) WHERE t.dtxid=$1 AND b.gid=$2",
-                2,types,values,NULL,true,1)==SPI_OK_SELECT && SPI_processed==1)
+            /* A parked task asks only for its own command. Settle the same
+             * captured prefix as a decision writer, then inspect the committed
+             * manifest directly below. Neither command source (manifest or
+             * original registration) reads the delivery or outcome indexes.
+             * Rebuilding them here takes unrelated row locks while other
+             * participants are trying to finish PREPARE. Decision writers
+             * still refresh both indexes before using them. */
+            dtx_settle_captured_prefix(&ctx);
+            if(!data_local_cleanup_capabilities(&ctx,&caps)) elog(ERROR,"native branch command cannot establish its original log format");
+            if(caps&RDL_CAP_DTX_DRIVER)
             {
-                Datum phase=SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull);
-                if(!isnull) {MemoryContext before=MemoryContextSwitchTo(TopTransactionContext);answer=TextDatumGetCString(phase);MemoryContextSwitchTo(before);}
+                inspection=dtx_driver_inspect(&ctx,xid,&frame,&legacy);
+                if(frame)
+                {
+                    dtx_driver_codec()->validate((unsigned char *)VARDATA_ANY(frame),VARSIZE_ANY_EXHDR(frame),manifest);
+                    for(i=0;i<manifest->branch_count;i++) if(!strcmp(manifest->branches[i].gid,gid))
+                    {if(matched>=0)elog(ERROR,"native branch command GID is ambiguous");matched=i;}
+                    if(matched<0) elog(ERROR,"native branch command is absent from the original complete manifest");
+                    state=dtx_driver_json_object(inspection,"driver_state");votes=dtx_driver_json_object(state,"votes");
+                    choice=dtx_driver_json_field(state,"choice");terminal=dtx_driver_json_field(state,"terminal");
+                    if(!votes || !choice || !terminal || legacy) elog(ERROR,"native branch command history is incomplete");
+                    rci_format_uuid(manifest->request_uuid,uuid);snprintf(slot,sizeof(slot),"%d",matched);
+                    if(terminal->type!=jbvNull)
+                    {
+                        Jsonb *outcome=dtx_driver_json_object(state,"terminal");
+                        answer=psprintf("NATIVE_%s:%s",dtx_driver_proof_number(outcome,"verdict")==DTX_VERDICT_ABORT?"ABORT":"RECOVER",uuid);
+                    }
+                    else if(choice->type!=jbvNull || dtx_driver_json_field(votes,slot)) answer=psprintf("NATIVE_RECOVER:%s",uuid);
+                    else answer=psprintf("NATIVE_PREPARE:%s",uuid);
+                }
             }
-            raft_persist_spi_end(owned);
+            if(!frame)
+            {
+                bool owned,isnull;
+                Oid types[2]={INT8OID,TEXTOID};Datum values[2]={Int64GetDatum(xid),CStringGetTextDatum(gid)};
+                if(!raft_persist_spi_begin(&owned)) elog(ERROR,"branch command requires its original registration");
+                if(SPI_execute_with_args("SELECT t.phase FROM partdist.dtx_coord_tx t JOIN partdist.dtx_coord_branch b USING(dtxid) WHERE t.dtxid=$1 AND b.gid=$2",
+                    2,types,values,NULL,true,1)==SPI_OK_SELECT && SPI_processed==1)
+                {
+                    Datum phase=SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull);
+                    if(!isnull) {MemoryContext before=MemoryContextSwitchTo(TopTransactionContext);answer=TextDatumGetCString(phase);MemoryContextSwitchTo(before);}
+                }
+                raft_persist_spi_end(owned);
+            }
         }
     }
     PG_FINALLY();{in_txn_replication=false;replicate_release(&ctx);}PG_END_TRY();

@@ -681,7 +681,10 @@ rpc_poll(const char *host, int port, const char *sql, int timeout_ms,
                 answer = pstrdup("TIMEOUT");
                 break;
             }
-            if (strcmp(answer, waiting) != 0)
+            /* Only the original task's command poll accepts WAIT_QUORUM.
+             * Its connection, transaction and original deadline stay fixed. */
+            if (strcmp(answer, waiting) != 0 &&
+                !(strcmp(waiting, "OPEN") == 0 && strcmp(answer, "WAIT_QUORUM") == 0))
                 break;
             pfree(answer);
             answer = NULL;
