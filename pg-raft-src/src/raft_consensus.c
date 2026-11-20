@@ -28288,16 +28288,28 @@ group_catchup_impl(bool control_only, int target_node)
             {
                 int64 hint;
                 int64 cur_next;
+                int64 acknowledged;
 
+                if (replicate_has_waiter(&ctx))
+                {
+                    yielded = true;
+                    break;
+                }
                 if ((target_node > 0 && peers[p0].node_id != target_node) ||
                     !peer_replication_target(&ctx, p0))
                     continue;
 
                 SpinLockAcquire(&ctx.log->mutex);
                 cur_next = ctx.log->peer_next_index[p0];
+                acknowledged = ctx.log->peer_match_index[p0];
                 SpinLockRelease(&ctx.log->mutex);
 
-                if (cur_next <= 1)
+                /* The hint can only lower next_index, with a floor of
+                 * match_index + 1. At that floor even the smallest reply
+                 * changes nothing. Do not make an authenticated membership
+                 * status RPC for every healthy group/peer on every sweep.
+                 * Actual replication and its durable ACK still run below. */
+                if (cur_next <= 1 || acknowledged >= cur_next - 1)
                     continue;
 
                 hint = peer_last_log_index(&ctx, &peers[p0]);
@@ -29897,10 +29909,12 @@ pg_raft_dtx_refresh(PG_FUNCTION_ARGS)
 {
     RaftGroupCtx ctx;
     int64 oid;
-    if (!dtx_coord_ctx(PG_GETARG_INT64(0), &ctx, &oid, true)) PG_RETURN_BOOL(false);
     /* Background projection repair must neither queue behind a foreground
-     * PREPARE nor take over replication of its uncommitted physical tail.
-     * Real decision writers still use dtx_decision_barrier above. */
+     * PREPARE nor reconcile its uncommitted physical tail on the way to
+     * the nonblocking claim. Cold or invalidated journals still recover.
+     * The replay functions read only the independently committed prefix. */
+    if (!dtx_coord_ctx(PG_GETARG_INT64(0), &ctx, &oid, false) ||
+        !raft_admission_healthy(&ctx)) PG_RETURN_BOOL(false);
     if (!replicate_try_claim(&ctx)) PG_RETURN_BOOL(false);
     in_txn_replication = true;
     PG_TRY();
