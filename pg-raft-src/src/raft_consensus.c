@@ -29613,7 +29613,7 @@ dtx_refresh_committed_index(RaftGroupCtx *ctx)
  * decision as ABORT or choosing COMMIT. Refreshing existing decision indexes
  * alone is not that barrier. Called under replicate_claim. */
 static void
-dtx_decision_barrier(RaftGroupCtx *ctx)
+dtx_settle_captured_prefix(RaftGroupCtx *ctx)
 {
     int64 term;
 
@@ -29638,6 +29638,12 @@ dtx_decision_barrier(RaftGroupCtx *ctx)
         if (captured > 0)
             replicate_group_upto(ctx,captured,(Oid)local);
     }
+}
+
+static void
+dtx_decision_barrier(RaftGroupCtx *ctx)
+{
+    dtx_settle_captured_prefix(ctx);
     dtx_refresh_committed_index(ctx);
 }
 
@@ -35904,7 +35910,14 @@ pg_raft_dtx_branch_command(PG_FUNCTION_ARGS)
     {
         SpinLockAcquire(&ctx.cons->mutex);term=ctx.cons->current_term;SpinLockRelease(&ctx.cons->mutex);
         if(group_read_barrier(&ctx,term)<=0) elog(ERROR,"native branch command has no fresh coordinator majority");
-        dtx_decision_barrier(&ctx);
+        /* A parked task asks only for its own command. Settle the same
+         * captured prefix as a decision writer, then inspect the committed
+         * manifest directly below. Neither command source (manifest or
+         * original registration) reads the delivery or outcome indexes.
+         * Rebuilding them here takes unrelated row locks while other
+         * participants are trying to finish PREPARE. Decision writers
+         * still refresh both indexes before using them. */
+        dtx_settle_captured_prefix(&ctx);
         if(!data_local_cleanup_capabilities(&ctx,&caps)) elog(ERROR,"native branch command cannot establish its original log format");
         if(caps&RDL_CAP_DTX_DRIVER)
         {
