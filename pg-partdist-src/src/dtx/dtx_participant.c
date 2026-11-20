@@ -337,16 +337,12 @@ PartDistDtxPrePrepareFinish(void)
                 continue;
             }
 
-            (void) AppendDtxRecord(touched[i], DTX_PREPARE,
-                                   dtx_pending_dtxid,
-                                   TsoCurrentCoordGsid(),
-                                   0 /* commit_ts */, 0 /* verdict */,
-                                   NULL, 0, xid);
-
-            /* 紧随其后的 PREPARE 标记：让 follower 的增强型 CLOG 记上这棵树 */
             if (prep_marker != NULL)
-                PartWALAppendMarkerFor(touched[i], xid, XLOG_XACT_PREPARE,
-                                       prep_marker, prep_marker_len);
+                PartWALAppendPreparePair(touched[i], xid, dtx_pending_dtxid,
+                                         TsoCurrentCoordGsid(), prep_marker, prep_marker_len);
+            else
+                (void) AppendDtxRecord(touched[i], DTX_PREPARE, dtx_pending_dtxid,
+                                       TsoCurrentCoordGsid(), 0, 0, NULL, 0, xid);
 
             /* This call adds only PREPARE metadata. Captured DATA already
              * marked the shard as physically modified; the touched set ORs

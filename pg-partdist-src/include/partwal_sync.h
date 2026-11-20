@@ -361,6 +361,9 @@ extern void  PartWALNoteMetadataPartition(Oid partition_id);
 extern char *PartWALBuildMarkerPayload(bool with_children, bool with_commit_ts,
                                        uint32 *out_len);
 
+extern void PartWALAppendPreparePair(Oid shard, TransactionId xid, int64 dtxid,
+                                     int64 coordinator, char *marker, uint32 marker_len);
+
 /*
  * 给指定分区独立追加一条 MARKER 并 fsync，标记的事务由 xid 显式给出。
  * op = XLOG_XACT_PREPARE / XLOG_XACT_COMMIT / XLOG_XACT_ABORT。

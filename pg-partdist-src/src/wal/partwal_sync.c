@@ -36,6 +36,8 @@
 
 #include "partwal_sync.h"
 #include "dtx_coordinator.h"
+#include "dtx_record.h"
+#include "partwal_pristine.h"
 #include "partition_wal.h"
 #include "partition_wal_header.h"
 #include "partition_wal_writer.h"
@@ -1384,6 +1386,61 @@ PartWALAppendMarkerFor(Oid partition_id, TransactionId xid, uint8 op,
 {
     PartWALAppendMarkerForShardXid(partition_id, xid, op, payload, payload_len,
                                    InvalidTransactionId);
+}
+
+/* Both records belong to the same original branch and shard. Keep its
+ * verified writer and physical serialization lock between them, including
+ * the flush of the logical PREPARE. Each append still captures its own
+ * durable descriptor and validates its own sealed-record authorization.
+ * The caller replicates the complete prefix before voting. */
+void
+PartWALAppendPreparePair(Oid shard, TransactionId xid, int64 dtxid,
+                         int64 coordinator, char *marker, uint32 marker_len)
+{
+    DtxRecordPayload logical = {0};
+    PartitionWALWriter *volatile writer = NULL;
+    volatile bool held = false;
+    volatile bool sealed = false;
+    uint64 origin;
+
+    if (!TransactionIdIsValid(xid) || !marker || !marker_len || !PartWALCtl)
+        elog(ERROR, "invalid ParWAL PREPARE record pair");
+    logical.dtxid = dtxid;
+    logical.coord_gsid = coordinator;
+    origin = MakeGlobalXid(PartDistLocalNodeId(), xid);
+    PartWALMarkerSetShardXid(marker, shard, InvalidTransactionId);
+    PG_TRY();
+    {
+        sealed = DtxDriverPrepareRecordEnter(shard, DTX_PREPARE, PARTWAL_FLAG_DTX,
+                                             origin, (char *)&logical, sizeof(logical));
+        PartWALPrepareCaptureContext(shard);
+        LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+        held = true;
+        PartWALRequireExistingDirectory(shard);
+        writer = CreatePartitionWALWriter(shard, InvalidRelFileNumber);
+        if (!writer)
+            elog(ERROR, "could not open PREPARE writer for partition %u", shard);
+        AppendPartWALRecord(writer, InvalidXLogRecPtr, RM_XACT_ID, DTX_PREPARE,
+                            (char *)&logical, sizeof(logical), origin, PARTWAL_FLAG_DTX);
+        FlushPartitionWALWriter(writer, true);
+        DtxDriverPrepareRecordEnd(sealed);
+        sealed = false;
+        sealed = DtxDriverPrepareRecordEnter(shard, XLOG_XACT_PREPARE, PARTWAL_FLAG_MARKER,
+                                             origin, marker, marker_len);
+        AppendPartWALRecord(writer, InvalidXLogRecPtr, RM_XACT_ID, XLOG_XACT_PREPARE,
+                            marker, marker_len, origin, PARTWAL_FLAG_MARKER);
+        DestroyPartitionWALWriter(writer);
+        writer = NULL;
+    }
+    PG_FINALLY();
+    {
+        if (writer)
+            AbandonPartitionWALWriter(writer);
+        if (held)
+            LWLockRelease(PartWALCtl->lock);
+        DtxDriverPrepareRecordEnd(sealed);
+    }
+    PG_END_TRY();
 }
 
 /*
