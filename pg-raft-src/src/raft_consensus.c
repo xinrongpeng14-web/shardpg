@@ -28564,46 +28564,17 @@ pg_raft_data_group_role_pinned(int64 group_id, bool *is_leader, int64 *term,
                         TimestampTz *leader_seen_at, bool *service_ready,
                         bool require_ready)
 {
-    int i;
+    RaftGroupCtx ctx;
+    bool ready;
 
     if (!pg_raft_raft_enabled || RaftGroups == NULL || group_id <= 0)
         return false;
-    for (i = 0; i < RAFT_MAX_GROUPS; i++)
+    if (!raft_group_ctx(group_id, &ctx))
     {
-        RaftGroupState *g = &RaftGroups->groups[i];
-        RaftGroupCtx pinctx;
-
-        if (!raft_group_ctx_slot((int) (g - RaftGroups->groups), &pinctx) || g->group_id != group_id)
-            continue;
-        {
-            bool ready;
-
-            SpinLockAcquire(&g->cons.mutex);
-            SpinLockAcquire(&g->log.mutex);
-            ready = g->log_restored && !g->ingress_pending &&
-                    g->ingress_inventory_pid == 0 && !g->ingress_inventory_recovery_required;
-            ready = ready && g->hs_loaded && enableFsync && !ConfigReloadPending &&
-                    !g->hs_failed && !g->physical_conflict_pending;
-            *is_leader = (!require_ready || ready) && g->cons.state == RAFT_LEADER;
-            *term = g->cons.current_term;
-            if (service_ready)
-                *service_ready = ready && *is_leader && *term > 0 && g->service_ready_term == *term;
-            SpinLockRelease(&g->log.mutex);
-            SpinLockRelease(&g->cons.mutex);
-            if (leader_seen_at)
-                *leader_seen_at = ready ? g->leader_seen_at : 0;
-        }
-        return true;
-    }
-
-    /*
-     * 没找到：重启后组注册表是各后端首次走 SQL 路径时惰性灌回共享内存的。读闸门恰恰
-     * 要管"刚拉起"这个窗口，所以本后端还没灌过就就地灌一次再查（需要事务 + SPI）。
-     */
-    if (!groups_restored && IsTransactionState() && !raft_role_restoring)
-    {
-        bool found;
-
+        /* A cold backend may need SPI to restore the registry. The lookup
+         * after restoration takes a lifetime pin on this exact group. */
+        if (groups_restored || !IsTransactionState() || raft_role_restoring)
+            return false;
         raft_role_restoring = true;
         PG_TRY();
         {
@@ -28615,37 +28586,25 @@ pg_raft_data_group_role_pinned(int64 group_id, bool *is_leader, int64 *term,
             raft_role_restoring = false;
         }
         PG_END_TRY();
-        found = false;
-        for (i = 0; i < RAFT_MAX_GROUPS && !found; i++)
-        {
-            RaftGroupState *g = &RaftGroups->groups[i];
-            RaftGroupCtx pinctx;
-
-            if (!raft_group_ctx_slot((int) (g - RaftGroups->groups), &pinctx) || g->group_id != group_id)
-                continue;
-            {
-                bool ready;
-
-                SpinLockAcquire(&g->cons.mutex);
-                SpinLockAcquire(&g->log.mutex);
-                ready = g->log_restored && !g->ingress_pending &&
-                        g->ingress_inventory_pid == 0 && !g->ingress_inventory_recovery_required;
-                ready = ready && g->hs_loaded && enableFsync && !ConfigReloadPending &&
-                        !g->hs_failed && !g->physical_conflict_pending;
-                *is_leader = (!require_ready || ready) && g->cons.state == RAFT_LEADER;
-                *term = g->cons.current_term;
-                if (service_ready)
-                    *service_ready = ready && *is_leader && *term > 0 && g->service_ready_term == *term;
-                SpinLockRelease(&g->log.mutex);
-                SpinLockRelease(&g->cons.mutex);
-                if (leader_seen_at)
-                    *leader_seen_at = ready ? g->leader_seen_at : 0;
-            }
-            found = true;
-        }
-        return found;
+        if (!raft_group_ctx(group_id, &ctx))
+            return false;
     }
-    return false;
+
+    SpinLockAcquire(&ctx.cons->mutex);
+    SpinLockAcquire(&ctx.log->mutex);
+    ready = ctx.g->log_restored && !ctx.g->ingress_pending &&
+            ctx.g->ingress_inventory_pid == 0 && !ctx.g->ingress_inventory_recovery_required &&
+            ctx.g->hs_loaded && enableFsync && !ConfigReloadPending &&
+            !ctx.g->hs_failed && !ctx.g->physical_conflict_pending;
+    *is_leader = (!require_ready || ready) && ctx.cons->state == RAFT_LEADER;
+    *term = ctx.cons->current_term;
+    if (service_ready)
+        *service_ready = ready && *is_leader && *term > 0 && ctx.g->service_ready_term == *term;
+    if (leader_seen_at)
+        *leader_seen_at = ready ? ctx.g->leader_seen_at : 0;
+    SpinLockRelease(&ctx.log->mutex);
+    SpinLockRelease(&ctx.cons->mutex);
+    return true;
 }
 
 bool
