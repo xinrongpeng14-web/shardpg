@@ -258,10 +258,16 @@ SELECT json_build_object(
 GROUP_PROBE = """SELECT coalesce(json_agg(row_to_json(x)), '[]'::json)::text
 FROM (SELECT state, current_term, leader_node_id, cluster_size, commit_index,
              last_applied FROM partdist.pg_raft_group_status() WHERE group_id=0) AS x"""
-QUORUM_PROBE = """SELECT json_build_object(
- 'quorum',partdist.pg_raft_group_quorum_alive(0),
- 'leader',(SELECT state='leader' FROM partdist.pg_raft_group_status() WHERE group_id=0)
-)::text"""
+# Sample the term once. The native read barrier counts durable current-term
+# acknowledgements against the effective configuration, including both JOINT
+# majorities, and rechecks leadership before returning a positive floor.
+QUORUM_PROBE = """WITH observed AS MATERIALIZED (
+ SELECT state, current_term FROM partdist.pg_raft_group_status() WHERE group_id=0
+)
+SELECT json_build_object('leader', state='leader',
+ 'quorum', CASE WHEN state='leader' THEN
+     partdist.pg_raft_group_read_barrier(0,current_term)>0 ELSE false END)::text
+FROM observed"""
 HOOK_PROBE = "SELECT json_build_object('ready',partdist.dtx_router_hooks_ready())::text"
 CITUS_ROLE_PROBE = "SELECT json_build_object('coordinator',pg_catalog.citus_is_coordinator())::text"
 SERVICE_PROBE = "SELECT partdist.pg_raft_service_connectivity()::text"
@@ -1089,7 +1095,7 @@ def check_existing(psql: Psql, coord: dict, members: dict, target_host: str, tar
         raise ScaleError(f"阶段 control_quorum：节点 {leader['id']} ({leader['host']}:{leader['port']}) "
                          '返回了无效的 Leader/多数派观测，未发起成员变更；核对服务端接口版本与日志后按原参数重试。')
     if quorum['leader'] is not True or quorum['quorum'] is not True:
-        detail = ('控制组 Leader 不稳定或近期没有观察到多数派应答；'
+        detail = ('控制组 Leader 不稳定或本次读屏障没有观察到多数派应答；'
                   f"阶段 control_quorum，节点 {leader['id']} ({leader['host']}:{leader['port']})，"
                   f"leader={quorum['leader']}，quorum={quorum['quorum']}，"
                   f"配置 index={expected.get('config_index')}、phase={expected.get('phase')}，"
