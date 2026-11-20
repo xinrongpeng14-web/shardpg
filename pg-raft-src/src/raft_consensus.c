@@ -20886,12 +20886,14 @@ pg_raft_group_campaign(PG_FUNCTION_ARGS)
         PG_RETURN_BOOL(false);
     if (group_id == RAFT_CONTROL_GROUP)
         ereport(ERROR, (errmsg("pg_raft: 控制面组 0 不走受控切主")));
-    if (!raft_group_ctx(group_id, &ctx))
-        PG_RETURN_BOOL(false);
-    if (!group_has_member(&ctx, pg_raft_node_id))
+    /* A fresh transfer or administrative connection has no process-local
+     * node ledger yet. Recover its identity before testing voting rights. */
+    if (!refresh_control_genesis() || control_local_identity_state != RNI_ACTIVE ||
+        !raft_group_ctx(group_id, &ctx))
         PG_RETURN_BOOL(false);
     restore_hard_state_if_needed(&ctx);
-    if (!restore_persistent_log_if_needed(&ctx) || !raft_hardstate_healthy(&ctx))
+    if (!restore_persistent_log_if_needed(&ctx) || !raft_hardstate_healthy(&ctx) ||
+        !group_has_member(&ctx, pg_raft_node_id))
         PG_RETURN_BOOL(false);
 
     SpinLockAcquire(&ctx.cons->mutex);
