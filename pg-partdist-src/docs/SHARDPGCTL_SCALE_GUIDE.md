@@ -155,16 +155,24 @@ export PGPASSFILE=/secure/cluster.pgpass
 ```sh
 /opt/shardpg/bin/shardpgctl \
   --coordinator-host master.example --coordinator-port 5432 --user postgres \
-  --psql /opt/shardpg/bin/psql --timeout 600 \
+  --psql /opt/shardpg/bin/psql \
   switch-replica --operation-key 'move:4:0:49:51'
 
 /opt/shardpg/bin/shardpgctl \
   --coordinator-host master.example --coordinator-port 5432 --user postgres \
-  --psql /opt/shardpg/bin/psql --timeout 600 \
+  --psql /opt/shardpg/bin/psql \
   cleanup-replica --operation-key 'move:4:0:49:51'
 ```
 
 `switch-replica` 依原 UUID 执行目标提升和源移出的 JOINT/FINAL、必要的 leader 转交、路由核验和业务栅栏释放；返回 `route_committed` 时源存储仍保留。`cleanup-replica` 重新核验保留副本、原移除 FINAL、路由与重启证据，先持久退役源 RLI、排空在途引用和回放，再在同一 PG 事务中删除精确源关系、映射及记录清理回执。返回 `source_draining`/退出码 2 时按原键续做；只有 `complete`/退出码 0 表示本次迁移清理完成。RDL、hardstate、身份历史及归档 ParWAL 保留，不能手工删除来制造“排空”。本次两组业务副本已实际完成这些阶段及同键重试；不表示已验证所有故障。协调节点已保存完整清理回执副本：全部阶段完成后，重复任意原阶段可返回历史 `complete`，不要求连接已退出的源节点；`source_probe_required=false`、`current_target_health_checked=false` 明确表示这不是目标当前健康检查。首个业务分片已经实际验证源离线时的这三种命令重试。尚未清理的源仍必须保留并参与其原请求续做。
+
+换主后若 `cleanup-replica` 返回 `local leader recovery is incomplete`，按错误中的 `group`、`node`、`term` 和 `stage` 查看该数据主节点的日志。Raft 选举、路由发布和本地文件映射交接可能先后完成。目标同时担任该分片主节点时，管理员可直接连接它，在独立的自动提交语句中执行以下核验，将示例分片号替换为实际值。这项检查会逐个联系保留投票成员，适合在诊断恢复时执行。
+
+```sql
+SELECT partdist.replica_physical_status(102013, true);
+```
+
+查看返回的 `physical_ready` 和 `recovery_proof` 中的 `state`、`current_term`、`verified_commit_index`、`physical_plsn`。投票成员全部通过时，`state` 为 `voting_replicas_verified`。回到管理机，用原操作键和协调节点连接续做清理，直至收到 `complete` 回执。
 
 清理返回完成表示源关系及其SQL映射已删除，原组已退休，清理回执已提交。PostgreSQL可能把永久关系的裸主分叉文件名保留到下一次checkpoint：此时文件必须为零长度、零分配块，并且已无关系目录引用；这用于防止文件号过早复用，不是仍可使用的副本。不要手工删除这些占位文件。正常checkpoint或正常停机checkpoint之后应消失；非零数据文件、额外fork/segment、仍在册的关系或回执不一致都不能按这种情况解释。本次隔离验收已在源正常重启后核对全部文件名消失。
 
