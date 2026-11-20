@@ -4,7 +4,7 @@ ALTER TABLE partdist.partition_map ADD COLUMN IF NOT EXISTS replica_config_index
 ALTER TABLE partdist.partition_map ADD COLUMN IF NOT EXISTS replica_config_term bigint NOT NULL DEFAULT 0;
 ALTER TABLE partdist.partition_map ADD COLUMN IF NOT EXISTS replica_primary_term bigint NOT NULL DEFAULT 0;
 
-CREATE OR REPLACE FUNCTION partdist.replica_route_evidence(p_group bigint)
+CREATE OR REPLACE FUNCTION partdist.replica_route_evidence(p_group bigint,p_expected_term bigint)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
 DECLARE a jsonb; b jsonb; ident jsonb; lo oid; bound bigint; secondary jsonb;
 BEGIN
@@ -15,6 +15,14 @@ BEGIN
     OR a->'learners' IS DISTINCT FROM a->'effective_learners' OR a->'effective_new_voters'<>'[]'::jsonb
     OR a->'committed_new_voters'<>'[]'::jsonb THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica route requires the stable committed data leader configuration';
+ END IF;
+ -- Promotion uses the same physical verifier before registering its term.
+ -- A caller still observing an older primary report cannot publish a route
+ -- for this term. Leave I/O and the journal available to promotion.
+ IF p_expected_term IS NOT NULL AND (a->>'current_term')::bigint IS DISTINCT FROM p_expected_term THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='current data leader term awaits its control primary report',
+   DETAIL=format('group=%s node=%s registered_term=%s data_term=%s',p_group,a->>'local_node',p_expected_term,a->>'current_term'),
+   HINT='Keep the source replica and retry the original route after the primary report applies.';
  END IF;
  SELECT local_oid INTO lo FROM partdist.shard_identity WHERE global_shard_id=p_group;
  bound:=partdist.pg_raft_group_committed_plsn(p_group);
@@ -37,6 +45,11 @@ BEGIN
   'primary_term',(b->>'current_term')::bigint,'secondary_nodes',secondary,
   'config_generation',(b->>'generation')::bigint,'config_index',(b->>'config_index')::bigint,'config_term',(b->>'config_term')::bigint));
 END $fn$;
+REVOKE ALL ON FUNCTION partdist.replica_route_evidence(bigint,bigint) FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.replica_route_evidence(p_group bigint)
+RETURNS jsonb LANGUAGE sql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
+ SELECT partdist.replica_route_evidence(p_group,NULL::bigint);
+$fn$;
 REVOKE ALL ON FUNCTION partdist.replica_route_evidence(bigint) FROM PUBLIC;
 
 -- A committed secondary report can precede its primary's report. Retain
@@ -221,7 +234,7 @@ BEGIN
  FROM partdist.partition_map m JOIN partdist.node_map n ON n.node_id=m.primary_node
  WHERE m.partition_id=p_group::oid AND n.status='active';
  IF primary_host IS NULL THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='current primary route and active address are unavailable'; END IF;
- evidence:=partdist.addr_exec(primary_host,primary_port,format('SELECT partdist.replica_route_evidence(%s)::text',p_group))::jsonb;
+ evidence:=partdist.addr_exec(primary_host,primary_port,format('SELECT partdist.replica_route_evidence(%s,%s)::text',p_group,primary_epoch))::jsonb;
  identity:=evidence->'identity';payload:=evidence->'payload';registered:=partdist.pg_raft_registered_node_identity(primary_id);
  IF registered IS NULL OR identity->>'node_id' IS DISTINCT FROM primary_id::text
     OR identity->>'state' IS DISTINCT FROM 'active' OR registered->>'state'<>'active'
@@ -279,7 +292,7 @@ BEGIN
    DETAIL=format('operation=%s control_index=%s',key,idx),HINT='Inspect current data membership, primary term and each metadata-node route. Preserve the source replica and retry; a committed control index alone does not authorize cleanup.';
  END IF;
  -- Configuration/leader must still match after the independent apply work.
- evidence:=partdist.addr_exec(primary_host,primary_port,format('SELECT partdist.replica_route_evidence(%s)::text',p_group))::jsonb;
+ evidence:=partdist.addr_exec(primary_host,primary_port,format('SELECT partdist.replica_route_evidence(%s,%s)::text',p_group,primary_epoch))::jsonb;
  IF evidence->'payload' IS DISTINCT FROM payload THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='data leader or membership changed during replica-route publication';
  END IF;
