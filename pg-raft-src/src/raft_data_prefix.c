@@ -132,10 +132,10 @@ int rdp_build(RaftDurableLog *log,const RaftMembershipConfig *genesis,
     if(rdl_base_index(log,&base,&bt)<0 || rdl_last_index(log,&last)<0 || rdl_commit_index(log,&commit)<0 ||
        rdl_get_capabilities(log,&caps)<0) return -1;
     if(caps & ~RDP_DATA_CAPABILITIES) {errno=EPROTONOSUPPORT;return -1;}
-    if(base || bt || !commit || commit>last || commit>RDP_MAX_ENTRIES) {errno=ERANGE;return -1;}
+    if((base && rdl_data_evidence_ready(log)<0) || (!base && bt) || !commit || commit>last || commit>RDP_MAX_ENTRIES) {errno=ERANGE;return -1;}
     for(i=1;i<=commit;i++)
     {
-        if(rdl_get(log,i,&t,&entry,&n)<0) return -1;
+        if(rdl_evidence_get(log,i,&t,&entry,&n)<0) return -1;
         if(n>RDP_MAX_BYTES-12 || total>RDP_MAX_BYTES-12-n) {errno=EFBIG;return -1;}
         total+=12+n;
     }
@@ -146,7 +146,7 @@ int rdp_build(RaftDurableLog *log,const RaftMembershipConfig *genesis,
     memcpy(buf+64,request,16);put64(buf+80,total);put64(buf+88,caps);off=RDP_HEADER;
     for(i=1;i<=commit;i++)
     {
-        if(rdl_get(log,i,&t,&entry,&n)<0) goto fail;
+        if(rdl_evidence_get(log,i,&t,&entry,&n)<0) goto fail;
         put64(buf+off,t);put32(buf+off+8,(uint32_t)n);memcpy(buf+off+12,entry,n);off+=12+n;
     }
     put32(buf+total-4,crc(buf,total-4));
@@ -288,7 +288,7 @@ int rdp_mapping_at(RaftDurableLog *log,const RdpBaseline *baseline,
     {
         const unsigned char *p;uint32_t a,b,h,nrels,j,k;uint16_t mode,destination;
         unsigned char raw[8+32*16];RdpBaseline candidate=map;
-        if(rdl_get(log,index,&term,&bytes,&length)<0||entry_decode(bytes,length,op,body)<0)return -1;
+        if(rdl_evidence_get(log,index,&term,&bytes,&length)<0||entry_decode(bytes,length,op,body)<0)return -1;
         if(strcmp(op,"OP_PARWAL"))
         {
             if(index==baseline->base_index)goto bad;
@@ -381,7 +381,7 @@ int rdp_original_recovery(RaftDurableLog *log,const RaftMembershipConfig *genesi
     proof.entries=calloc(last?last:1,sizeof(*proof.entries));if(!proof.entries)return -1;
     for(i=1;i<=last;i++)
     {
-        if(rdl_get(log,i,&term,&bytes,&length)<0||entry_decode(bytes,length,op,body)<0||
+        if(rdl_evidence_get(log,i,&term,&bytes,&length)<0||entry_decode(bytes,length,op,body)<0||
            raft_membership_replay_entry_fenced(&replay,i,term,op,body)<0)goto done;
         proof.entries[i-1].term=term;proof.entries[i-1].bytes=bytes;proof.entries[i-1].length=length;
         if(!strcmp(op,"OP_REBASE"))
@@ -408,4 +408,47 @@ int rdp_original_recovery(RaftDurableLog *log,const RaftMembershipConfig *genesi
     rc=found?(match?1:2):0;goto done;
 bad:errno=EILSEQ;
 done:saved=errno;rdp_release(&proof);errno=saved;return rc;
+}
+
+int
+rdp_original_image(RaftDurableLog *log, const RaftMembershipConfig *genesis,
+                   const unsigned char request[16], unsigned char **image, size_t *size)
+{
+    RaftMembershipReplay replay;
+    RaftMembershipMachine machine;
+    RdpBaseline plan;
+    unsigned char config[RAFT_MEMBERSHIP_MAX_BLOB];
+    uint64_t auth, caps, i;
+    size_t config_size;
+    int committed, found;
+    uint32_t target;
+
+    if (!genesis || genesis->old_count != 1 || !request || !image || !size)
+    { errno = EINVAL; return -1; }
+    target = genesis->old_voters[0];
+    found = rdp_original_recovery(log, genesis, target, request, &auth, &committed, &plan);
+    if (found < 0) return -1;
+    if (found != 1 || !committed || !plan.end_index) { errno = ENODATA; return -1; }
+    if (rdl_get_capabilities(log, &caps) < 0 ||
+        raft_membership_replay_begin(&replay, genesis, plan.end_index, plan.end_index) < 0)
+        return -1;
+    replay.allow_cleanup_fence = (caps & RDL_CAP_CLEANUP_FENCE) != 0;
+    for (i = 1; i <= plan.end_index; i++)
+    {
+        const void *bytes;
+        size_t n;
+        uint64_t term;
+        char op[32], body[768];
+        if (rdl_evidence_get(log,i,&term,&bytes,&n)<0 || entry_decode(bytes,n,op,body)<0 ||
+            raft_membership_replay_entry_fenced(&replay,i,term,op,body)<0)
+            return -1;
+    }
+    if (raft_membership_replay_finish(&replay,&machine)<0 || machine.has_pending ||
+        machine.committed.phase != RAFT_MEMBERSHIP_STABLE ||
+        raft_membership_is_voter(&machine.committed,target)!=1)
+    { errno=EILSEQ; return -1; }
+    if (raft_membership_encode_snapshot(&machine.committed,config,sizeof(config),&config_size)<0)
+        return -1;
+    return rdl_build_data_image(log,target,request,auth,plan.base_index,plan.end_index,
+                                plan.base_plsn,plan.end_plsn,config,config_size,image,size);
 }

@@ -330,4 +330,25 @@ int rdl_visit_entries(RaftDurableLog *log, uint64_t first,
                       size_t max_entries, RdlCommittedVisitor visit,
                       void *arg, uint64_t *last_visited);
 
+
+/* A data image contains a directed physical FULL..END and recovery evidence
+ * for native decisions, ownership and retries. Only the independently matched
+ * local image event can supply historical evidence. Ordinary rdl_get still
+ * returns ENOENT for removed descriptors. */
+#define RDL_DATA_IMAGE_HEADER 128U
+#define RDL_DATA_IMAGE_MAX_ENTRIES 65536U
+int rdl_data_evidence_ready(RaftDurableLog *log);
+int rdl_evidence_get(RaftDurableLog *log,uint64_t index,uint64_t *term,
+                     const void **bytes,size_t *length);
+int rdl_visit_evidence(RaftDurableLog *log,uint64_t first,size_t count,
+                       RdlCommittedVisitor visit,void *arg,uint64_t *visited);
+int rdl_visit_committed_evidence(RaftDurableLog *log,uint64_t first,size_t count,
+                                 RdlCommittedVisitor visit,void *arg,uint64_t *visited);
+int rdl_build_data_image(RaftDurableLog *log,uint32_t target,const unsigned char request[16],
+                         uint64_t authorization,uint64_t first,uint64_t cut,
+                         uint64_t first_plsn,uint64_t end_plsn,
+                         const void *config,size_t config_length,
+                         unsigned char **out,size_t *length);
+int rdl_install_matching_data_image(RaftDurableLog *log,const void *image,size_t length);
+int rdl_checkpoint_data_image(RaftDurableLog *log);
 #endif

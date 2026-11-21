@@ -87,5 +87,8 @@ int rdp_original_payload(uint32_t target,const unsigned char request[16],char ou
 int rdp_original_recovery(RaftDurableLog *log,const RaftMembershipConfig *genesis,
                            uint32_t target,const unsigned char *request,
                            uint64_t *index,int *committed,RdpBaseline *baseline);
+int
+rdp_original_image(RaftDurableLog *log, const RaftMembershipConfig *genesis,
+                   const unsigned char request[16], unsigned char **image, size_t *size);
 void rdp_release(RdpProof *proof);
 #endif

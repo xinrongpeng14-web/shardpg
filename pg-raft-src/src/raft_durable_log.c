@@ -38,6 +38,7 @@
 #define RDL_FOLLOWER_CONFLICT_COMPLETE UINT32_C(14)
 #define RDL_CAPABILITIES UINT32_C(15)
 #define RDL_CONTROL_STATE_IMAGE UINT32_C(16)
+#define RDL_DATA_STATE_IMAGE UINT32_C(17)
 #define RDL_FOLLOWER_PROOF_BYTES 108U
 #define RDL_FOLLOWER_INGRESS_HEADER 20U
 #define RDL_CONFIG_MAX 4096U
@@ -91,6 +92,10 @@ struct RaftDurableLog
     unsigned char *snapshot;
     size_t snapshot_len;
     bool control_state_image;
+    bool data_state_image;
+    RdlEntry *data_evidence;
+    size_t evidence_count;
+    size_t evidence_charge;
     uint64_t config_index;
     uint64_t config_term;
     unsigned char *config_snapshot;
@@ -366,6 +371,17 @@ ingress_remove(RaftDurableLog *log, size_t at)
     log->ingress_count--;
 }
 
+static void
+clear_data_evidence(RaftDurableLog *log)
+{
+    size_t i;
+    for (i = 0; i < log->evidence_count; i++)
+        free(log->data_evidence[i].payload);
+    free(log->data_evidence);
+    log->data_evidence = NULL;
+    log->evidence_count = log->evidence_charge = 0;
+}
+
 void
 rdl_close(RaftDurableLog *log)
 {
@@ -373,6 +389,7 @@ rdl_close(RaftDurableLog *log)
     if (!log) return;
     free_entries_after(log, log->base);
     free(log->entries);
+    clear_data_evidence(log);
     free(log->snapshot);
     free(log->config_snapshot);
     free(log->initial_context);
@@ -727,11 +744,18 @@ apply_recovered(RaftDurableLog *log, uint32_t type, uint64_t index,
         log->config_term = term;
         return 0;
     }
-    if (type == RDL_SNAPSHOT || type == RDL_CONTROL_STATE_IMAGE)
+    if (type == RDL_SNAPSHOT || type == RDL_CONTROL_STATE_IMAGE || type == RDL_DATA_STATE_IMAGE)
     {
         size_t nretain;
 
-        if ((type == RDL_CONTROL_STATE_IMAGE &&
+        if ((type == RDL_DATA_STATE_IMAGE &&
+             (!log->identity.group || !log->initial_context_len || !payload || len < RDL_DATA_IMAGE_HEADER ||
+              memcmp(payload, "DSI1", 4) || memcmp(payload+8,log->identity.cluster_uuid,16) ||
+              get64(payload+24)!=log->identity.group || get64(payload+32)!=log->identity.generation ||
+              get64(payload+40)!=index || get64(payload+48)!=term ||
+              (get64(payload+56) & ~log->capabilities))) ||
+            (log->data_state_image && type != RDL_DATA_STATE_IMAGE) ||
+            (type == RDL_CONTROL_STATE_IMAGE &&
              (log->identity.group || log->identity.generation != 1 || len < 40 ||
               !payload || memcmp(payload, "CIS1", 4) != 0)) ||
             (log->control_state_image && type != RDL_CONTROL_STATE_IMAGE))
@@ -766,10 +790,12 @@ apply_recovered(RaftDurableLog *log, uint32_t type, uint64_t index,
         }
         else if (term != log->base_term)
             goto corrupt;
+        clear_data_evidence(log);
         free(log->snapshot);
         log->snapshot = payload;
         log->snapshot_len = len;
         log->control_state_image = type == RDL_CONTROL_STATE_IMAGE;
+        log->data_state_image = type == RDL_DATA_STATE_IMAGE;
         free(log->config_snapshot);
         log->config_snapshot = NULL;
         log->config_len = 0;
@@ -859,7 +885,7 @@ recover_window(RaftDurableLog *log, off_t size, RdlReadWindow *window)
         len = get32(h + 32);
         if (get32(h) != RDL_MAGIC || get64(h + 8) != seq || seq == UINT64_MAX ||
             (type == RDL_INITIAL_CONTEXT && seq != 1) ||
-            (type != RDL_SNAPSHOT && type != RDL_CONTROL_STATE_IMAGE && get32(h + 36) != 0) || len > rdl_event_limit(type) ||
+            (type != RDL_SNAPSHOT && type != RDL_CONTROL_STATE_IMAGE && type != RDL_DATA_STATE_IMAGE && get32(h + 36) != 0) || len > rdl_event_limit(type) ||
             size - off - (off_t)sizeof(h) < (off_t)len)
         { errno = EILSEQ; return -1; }
         if (len)
@@ -1434,7 +1460,7 @@ rdl_reuse_charge(const RaftDurableLog *log)
     if (!log) return 0;
     if (log->poisoned || log->reuse_invalidated) return UINT64_MAX;
     charge = sizeof(*log) + strlen(log->dir_path) + 1 + strlen(log->filename) + 1 +
-        log->snapshot_len + log->config_len + log->initial_context_len +
+        log->snapshot_len + log->evidence_charge + log->config_len + log->initial_context_len +
         log->capacity * sizeof(*log->entries) +
         log->ingress_capacity * sizeof(*log->ingress) +
         log->follower_conflict_capacity * sizeof(*log->follower_conflicts);
@@ -1549,7 +1575,8 @@ rdl_checkpoint(RaftDurableLog *log)
     }
     if (log->base > 0 &&
         image_event(log, tmpfd, &offset, &seq,
-                    log->control_state_image ? RDL_CONTROL_STATE_IMAGE : RDL_SNAPSHOT,
+                    log->control_state_image ? RDL_CONTROL_STATE_IMAGE :
+                    log->data_state_image ? RDL_DATA_STATE_IMAGE : RDL_SNAPSHOT,
                     log->base, log->base_term, log->snapshot,
                     log->snapshot_len, 0) < 0)
         goto fail;
@@ -2051,7 +2078,7 @@ rdl_truncate(RaftDurableLog *log, uint64_t last_index)
 
 static int
 store_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
-               const void *payload, size_t payload_len, int keep_tail, bool control_image)
+               const void *payload, size_t payload_len, int keep_tail, uint32_t type)
 {
     unsigned char *copy = NULL;
     size_t nretain;
@@ -2062,7 +2089,8 @@ store_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
     log->reuse_invalidated = true;
     if (check_ownership(log) < 0) return -1;
     if (log->ingress_count || log->follower_conflict_count) { errno = EBUSY; return -1; }
-    if ((log->control_state_image && !control_image) ||
+    if ((log->control_state_image && type != RDL_CONTROL_STATE_IMAGE) ||
+        (log->data_state_image && type != RDL_DATA_STATE_IMAGE) ||
         !index || !term || index < log->base ||
         (index == log->base && term != log->base_term) ||
         (!keep_tail && index < log->committed) ||
@@ -2078,7 +2106,8 @@ store_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
      * predate this rule; this check applies to newly requested writes. */
     if (index == log->base)
     {
-        if (log->control_state_image != control_image || payload_len != log->snapshot_len ||
+        if (log->control_state_image != (type == RDL_CONTROL_STATE_IMAGE) ||
+            log->data_state_image != (type == RDL_DATA_STATE_IMAGE) || payload_len != log->snapshot_len ||
             (payload_len && memcmp(payload, log->snapshot, payload_len)))
         { errno = EEXIST; return -1; }
         /* This snapshot was already installed. Preserve any newer config
@@ -2098,7 +2127,7 @@ store_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
     }
     old_base = log->base;
     old_last = log->last;
-    if (write_event(log, control_image ? RDL_CONTROL_STATE_IMAGE : RDL_SNAPSHOT,
+    if (write_event(log, type,
                     index, term, copy, payload_len,
                     (uint32_t)keep_tail) < 0)
     { int saved = errno; free(copy); errno = saved; return -1; }
@@ -2124,10 +2153,12 @@ store_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
     }
     else if (!keep_tail)
         log->last = log->base;
+    clear_data_evidence(log);
     free(log->snapshot);
     log->snapshot = copy;
     log->snapshot_len = payload_len;
-    log->control_state_image = control_image;
+    log->control_state_image = type == RDL_CONTROL_STATE_IMAGE;
+    log->data_state_image = type == RDL_DATA_STATE_IMAGE;
     free(log->config_snapshot);
     log->config_snapshot = NULL;
     log->config_len = 0;
@@ -2146,7 +2177,7 @@ int
 rdl_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
              const void *payload, size_t payload_len, int keep_tail)
 {
-    return store_snapshot(log,index,term,payload,payload_len,keep_tail,false);
+    return store_snapshot(log,index,term,payload,payload_len,keep_tail,RDL_SNAPSHOT);
 }
 
 /* The state-machine writer has compared the candidate with the independently
@@ -2163,7 +2194,7 @@ rdl_store_local_control_image(RaftDurableLog *log, const unsigned char cluster[1
         errno=EINVAL;
         return -1;
     }
-    return store_snapshot(log,index,term,payload,length,1,true);
+    return store_snapshot(log,index,term,payload,length,1,RDL_CONTROL_STATE_IMAGE);
 }
 
 int
@@ -2364,7 +2395,7 @@ rdl_term_at(RaftDurableLog *log, uint64_t index, uint64_t *term)
 }
 
 static int
-visit_range(RaftDurableLog *log, uint64_t first, uint64_t limit,
+visit_range(RaftDurableLog *log, bool evidence, uint64_t first, uint64_t limit,
             size_t max_entries, RdlCommittedVisitor visit,
             void *arg, uint64_t *last_visited)
 {
@@ -2372,10 +2403,11 @@ visit_range(RaftDurableLog *log, uint64_t first, uint64_t limit,
 
     if (!log || log->poisoned) { errno = EIO; return -1; }
     if (!visit || !last_visited || max_entries == 0 || first == 0 ||
-        first <= log->base ||
+        (first <= log->base && (!evidence || !log->data_state_image)) ||
         (first > limit && (limit == UINT64_MAX || first != limit + 1)))
     { errno = EINVAL; return -1; }
     if (check_ownership(log) < 0) return -1;
+    if (first <= log->base && rdl_data_evidence_ready(log) < 0) return -1;
     *last_visited = first - 1;
     if (first > limit) return 0;
     end = (uint64_t)(max_entries - 1) > UINT64_MAX - first ?
@@ -2383,7 +2415,8 @@ visit_range(RaftDurableLog *log, uint64_t first, uint64_t limit,
     if (end > limit) end = limit;
     for (index = first;; index++)
     {
-        const RdlEntry *entry = &log->entries[index - log->base - 1];
+        const RdlEntry *entry = index <= log->base ? &log->data_evidence[index - 1] :
+                                &log->entries[index - log->base - 1];
         int rc;
 
         errno = 0;
@@ -2404,7 +2437,7 @@ rdl_visit_committed(RaftDurableLog *log, uint64_t first,
                     size_t max_entries, RdlCommittedVisitor visit,
                     void *arg, uint64_t *last_visited)
 {
-    return visit_range(log, first, log ? log->committed : 0,
+    return visit_range(log, false, first, log ? log->committed : 0,
                        max_entries, visit, arg, last_visited);
 }
 
@@ -2413,6 +2446,234 @@ rdl_visit_entries(RaftDurableLog *log, uint64_t first,
                   size_t max_entries, RdlCommittedVisitor visit,
                   void *arg, uint64_t *last_visited)
 {
-    return visit_range(log, first, log ? log->last : 0,
+    return visit_range(log, false, first, log ? log->last : 0,
                        max_entries, visit, arg, last_visited);
+}
+
+
+int
+rdl_visit_evidence(RaftDurableLog *log, uint64_t first, size_t count,
+                   RdlCommittedVisitor visit, void *arg, uint64_t *visited)
+{
+    return visit_range(log, true, first, log ? log->last : 0, count, visit, arg, visited);
+}
+
+int
+rdl_visit_committed_evidence(RaftDurableLog *log, uint64_t first, size_t count,
+                             RdlCommittedVisitor visit, void *arg, uint64_t *visited)
+{
+    return visit_range(log, true, first, log ? log->committed : 0, count, visit, arg, visited);
+}
+
+/* Binary physical records replace the hexadecimal transport representation.
+ * Every descriptor has an implicit absolute index and an explicit Raft term.
+ * The selected fileset, FPI, CLOG and END interval starts at header.first.
+ * Earlier records remain audit material for VACU and exact ParWAL validation.
+ * This format bounds one image, not the lifetime size of a busy shard. */
+static int
+data_image_header(RaftDurableLog *log, const unsigned char *p, size_t n)
+{
+    uint64_t cut;
+    if (!log || !p || n < RDL_DATA_IMAGE_HEADER || n > RDL_MAX_PAYLOAD ||
+        memcmp(p, "DSI1", 4) || get32(p + 4) != 1 ||
+        memcmp(log->identity.cluster_uuid, p + 8, 16) || !log->identity.group ||
+        get64(p + 24) != log->identity.group || get64(p + 32) != log->identity.generation ||
+        !(cut = get64(p + 40)) || cut > RDL_DATA_IMAGE_MAX_ENTRIES ||
+        !get64(p + 48) || (get64(p + 56) & ~log->capabilities) ||
+        !get32(p + 64) || get32(p + 64) >= UINT16_MAX ||
+        !get32(p + 68) || get32(p + 68) > RDL_CONFIG_MAX ||
+        get32(p + 68) > n - RDL_DATA_IMAGE_HEADER ||
+        !memcmp(p + 72, (unsigned char[16]){0}, 16) ||
+        !get64(p + 88) || get64(p + 88) >= get64(p + 96) || get64(p + 96) >= cut ||
+        !get64(p + 104) || get64(p + 104) >= get64(p + 112) ||
+        get32(p + 120) != n ||
+        get32(p + 124) != checksum(p, 124, p + RDL_DATA_IMAGE_HEADER, n - RDL_DATA_IMAGE_HEADER))
+    { errno = EILSEQ; return -1; }
+    return 0;
+}
+
+int
+rdl_data_evidence_ready(RaftDurableLog *log)
+{
+    const unsigned char *p, *end;
+    uint64_t previous = 0;
+    size_t i;
+    static const unsigned char hex[] = "0123456789abcdef";
+    if (!log || log->poisoned) { errno = EIO; return -1; }
+    if (check_ownership(log) < 0) return -1;
+    if (!log->base) return 0;
+    if (!log->data_state_image) { errno = ENODATA; return -1; }
+    if (log->evidence_count == log->base) return 0;
+    p = log->snapshot;
+    if (data_image_header(log, p, log->snapshot_len) < 0 ||
+        get64(p + 40) != log->base || get64(p + 48) != log->base_term)
+    { errno = EILSEQ; return -1; }
+    end = p + log->snapshot_len;
+    p += RDL_DATA_IMAGE_HEADER + get32(p + 68);
+    log->data_evidence = calloc((size_t)log->base, sizeof(RdlEntry));
+    if (!log->data_evidence) return -1;
+    log->evidence_charge = (size_t)log->base * sizeof(RdlEntry);
+    for (i = 0; i < log->base; i++)
+    {
+        RdlEntry *entry = &log->data_evidence[i];
+        size_t op, body, bytes, j;
+        unsigned char *dest;
+        if ((size_t)(end - p) < 20) goto corrupt;
+        entry->term = get64(p);
+        op = get32(p + 8); body = get32(p + 12); bytes = get32(p + 16);
+        p += 20;
+        if (!entry->term || entry->term < previous || entry->term > log->base_term ||
+            !op || op >= 32 || body >= 768 || op + body > (size_t)(end - p) ||
+            bytes > (size_t)(end - p) - op - body || bytes > (RDL_MAX_PAYLOAD - 16 - op - body) / 2 ||
+            memchr(p, 0, op + body) || (bytes && (op != 9 || memcmp(p,"OP_PARWAL",9))))
+            goto corrupt;
+        entry->len = 16 + op + body + bytes * 2;
+        dest = entry->payload = malloc(entry->len);
+        if (!dest) { clear_data_evidence(log); return -1; }
+        log->evidence_count++;
+        log->evidence_charge += entry->len;
+        memcpy(dest, "RLE1", 4); put32(dest+4,op); put32(dest+8,body); put32(dest+12,bytes*2);
+        memcpy(dest + 16, p, op + body);
+        dest += 16 + op + body; p += op + body;
+        for (j = 0; j < bytes; j++)
+        {
+            *dest++ = hex[*p >> 4];
+            *dest++ = hex[*p++ & 15];
+        }
+        previous = entry->term;
+    }
+    if (p == end && previous == log->base_term) return 0;
+corrupt:
+    clear_data_evidence(log);
+    errno = EILSEQ;
+    return -1;
+}
+
+int
+rdl_evidence_get(RaftDurableLog *log, uint64_t index,uint64_t *term,
+                 const void **payload,size_t *length)
+{
+    const RdlEntry *entry;
+    if (!log || !index || index > log->base || !log->data_state_image)
+        return rdl_get(log, index, term, payload, length);
+    if (rdl_data_evidence_ready(log) < 0) return -1;
+    entry = &log->data_evidence[index - 1];
+    if (term) *term = entry->term;
+    if (payload) *payload = entry->payload;
+    if (length) *length = entry->len;
+    return 0;
+}
+
+typedef struct DataImageWriter
+{
+    unsigned char *data;
+    size_t used, capacity;
+} DataImageWriter;
+
+static int
+data_image_nibble(unsigned char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+
+static int
+pack_data_entry(void *arg,uint64_t index,uint64_t term,const void *bytes,size_t len)
+{
+    DataImageWriter *w = arg;
+    const unsigned char *p = bytes;
+    unsigned char *out;
+    size_t op, body, h, need, j;
+    (void)index;
+    if (len < 16 || memcmp(p,"RLE1",4)) goto bad;
+    op = get32(p+4); body = get32(p+8); h = get32(p+12);
+    if (!op || op >= 32 || body >= 768 || h % 2 || (uint64_t)16+op+body+h != len ||
+        memchr(p+16,0,op+body) || (h && (op != 9 || memcmp(p+16,"OP_PARWAL",9)))) goto bad;
+    need = 20 + op + body + h/2;
+    if (need > RDL_MAX_PAYLOAD - w->used) { errno=EFBIG; return -1; }
+    if (w->capacity < w->used+need)
+    {
+        size_t cap = w->capacity*2;
+        if (cap < w->used+need) cap=w->used+need;
+        if (cap > RDL_MAX_PAYLOAD) cap=RDL_MAX_PAYLOAD;
+        out = realloc(w->data,cap);
+        if (!out) return -1;
+        w->data=out; w->capacity=cap;
+    }
+    out=w->data+w->used; put64(out,term); put32(out+8,op); put32(out+12,body); put32(out+16,h/2);
+    memcpy(out+20,p+16,op+body); out+=20+op+body; p+=16+op+body;
+    for (j=0;j<h;j+=2)
+    {
+        int a=data_image_nibble(p[j]), b=data_image_nibble(p[j+1]);
+        if (a<0 || b<0) goto bad;
+        *out++=(unsigned char)((a<<4)|b);
+    }
+    w->used+=need;
+    return 0;
+bad:
+    errno=EILSEQ;
+    return -1;
+}
+
+int
+rdl_build_data_image(RaftDurableLog *log,uint32_t target,const unsigned char request[16],
+                     uint64_t authorization,uint64_t first,uint64_t cut,
+                     uint64_t first_plsn,uint64_t end_plsn,const void *config,size_t config_length,
+                     unsigned char **out,size_t *length)
+{
+    DataImageWriter w={0};
+    uint64_t term, visited;
+    if (!log || !log->identity.group || !log->initial_context_len || !config ||
+        !request || !out || !length || !cut || cut>log->committed || cut>RDL_DATA_IMAGE_MAX_ENTRIES ||
+        !config_length || config_length>RDL_CONFIG_MAX)
+    { errno=EINVAL; return -1; }
+    if (rdl_evidence_get(log,cut,&term,NULL,NULL)<0) return -1;
+    w.capacity=w.used=RDL_DATA_IMAGE_HEADER+config_length;
+    w.data=calloc(1,w.capacity);
+    if (!w.data) return -1;
+    memcpy(w.data,"DSI1",4); put32(w.data+4,1); memcpy(w.data+8,log->identity.cluster_uuid,16);
+    put64(w.data+24,log->identity.group); put64(w.data+32,log->identity.generation);
+    put64(w.data+40,cut); put64(w.data+48,term); put64(w.data+56,log->capabilities);
+    put32(w.data+64,target); put32(w.data+68,config_length); memcpy(w.data+72,request,16);
+    put64(w.data+88,authorization); put64(w.data+96,first);
+    put64(w.data+104,first_plsn); put64(w.data+112,end_plsn);
+    memcpy(w.data+RDL_DATA_IMAGE_HEADER,config,config_length);
+    if (rdl_visit_committed_evidence(log,1,(size_t)cut,pack_data_entry,&w,&visited)<0 || visited!=cut)
+        goto fail;
+    put32(w.data+120,w.used);
+    put32(w.data+124,checksum(w.data,124,w.data+RDL_DATA_IMAGE_HEADER,w.used-RDL_DATA_IMAGE_HEADER));
+    if (data_image_header(log,w.data,w.used)<0) goto fail;
+    *out=w.data; *length=w.used;
+    return 0;
+fail:
+    free(w.data);
+    return -1;
+}
+
+int
+rdl_install_matching_data_image(RaftDurableLog *log,const void *image,size_t length)
+{
+    const unsigned char *p=image;
+    unsigned char *local;
+    size_t n;
+    int rc;
+    if (data_image_header(log,p,length)<0) return -1;
+    /* Even a well-formed packet from an admitted sender cannot replace
+     * acknowledged bytes or reconstruct a missing local prefix by itself. */
+    if (rdl_build_data_image(log,get32(p+64),p+72,get64(p+88),get64(p+96),get64(p+40),
+                             get64(p+104),get64(p+112),p+RDL_DATA_IMAGE_HEADER,get32(p+68),&local,&n)<0)
+        return -1;
+    if (n!=length || memcmp(local,p,n)) {free(local);errno=ESTALE;return -1;}
+    rc=store_snapshot(log,get64(p+40),get64(p+48),local,n,1,RDL_DATA_STATE_IMAGE);
+    free(local);
+    return rc;
+}
+
+int
+rdl_checkpoint_data_image(RaftDurableLog *log)
+{
+    if (!log || !log->data_state_image) {errno=ENODATA;return -1;}
+    if (rdl_data_evidence_ready(log)<0) return -1;
+    return log->checkpoint_base==log->base ? 0 : rdl_checkpoint(log);
 }
