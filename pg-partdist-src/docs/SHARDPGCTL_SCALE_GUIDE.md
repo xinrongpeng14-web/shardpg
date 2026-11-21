@@ -446,3 +446,38 @@ SELECT gid, prepared FROM pg_prepared_xacts ORDER BY prepared;
 崩溃恢复时，本机 `pg_wal` 缺少所需段才读取归档。归档段的系统标识、时间线、段位置和长度必须吻合。恢复仍核对原封印、连续记录及本地写入对应的已提交 Raft 记录。可通过 `DEBUG1` 日志确认具体读取了哪些归档段，也可用节点就绪、分片的提交和应用位置以及实际业务读取核对恢复结果。
 
 若日志报告缺少本机 WAL 标记、校验和错误、无法读取完整 WAL 区间，或分片原始切点不匹配，请保存报错的本机 LSN、组号、原请求号和 PGDATA。恢复被移走的文件只可使用经核对的本节点同一原件。`pg_shard_native_wal_pending` 由恢复程序在完成核对后清除。保留它可以防止故障节点经过一次正常停启便跳过原有的恢复要求。若本机和归档均缺段、存在真实不连续区间或副本身份已变更，需要另外的可信恢复来源。继续保留源副本和恢复证据。
+
+### 数据组快照与发布核验
+
+新集群在每个实例使用匹配的 PostgreSQL、Citus、pg_raft 和 pg_partdist 构建。先核对每个实例的 WAL 保留和独立归档，再接入业务。可以在管理机用 psql 分别连接每个实例的管理数据库，执行以下查询。
+
+```sql
+SELECT current_setting('archive_mode') AS archive_mode,
+       current_setting('wal_keep_size') AS wal_keep_size,
+       current_setting('pg_partdist.native_wal_archive_directory') AS local_archive;
+SELECT partdist.dtx_driver_protocol_status(), partdist.worker_create_capabilities();
+SELECT partdist.node_recovery_ready(), partdist.demux_is_ready();
+```
+
+VACU 业务要求 `driver_prepare_ready=true` 和 `remote_commits_blocked=false`。使用原生不可变表结构协议时，worker 创建能力应报告 `native_immutable_schema_profile_version=1` 以及已绑定的 PG、Citus 消费者和身份验证接口。具体关系、文件和写入权限在每次请求上核验。`pg_raft_group_membership_change_supported(0)` 检查控制组分阶段成员变更。数据组通过带请求 UUID 的 learner 接纳、追平、投票成员切换和清理流程变更成员。
+
+数据组可以在原始放置副本的定向物理基线完整提交后建立快照。在协调数据库查出原操作保存的请求 UUID。在数据组当前 leader 的管理数据库，以超级用户、自动提交分别执行以下语句。`group_id` 和 `request_id` 为 psql 变量，应取自同一条恢复记录。
+
+```sql
+-- 协调数据库
+SELECT operation_id, shard_id, target_node, request_id, stage
+FROM partdist.shardpg_onboarding_original_recovery
+WHERE shard_id = :'group_id'::bigint;
+
+-- 该数据组的 leader
+SELECT partdist.pg_raft_activate_data_snapshot(
+    partdist.pg_raft_data_state_snapshot(:'group_id'::bigint, :'request_id'::uuid)
+) AS included_index;
+
+-- 在各投票副本分别检查切点、任期、配置和应用位置
+SELECT partdist.pg_raft_membership_status(:'group_id'::bigint);
+```
+
+返回的切点是完整 FULL 至 END 所对应的末条 Raft 索引。快照保存组身份、成员配置、原恢复请求和重建所需的 ParWAL 及事务历史。传输上限为 16 MiB，切点最多覆盖 65,536 条记录。已安装快照后的日志后缀可继续增长。落后副本在正常追平时接收历史，逐条通过本地持久化和物理检查，再核验相同快照。确认回执丢失后，可用相同内容重试。原始放置副本的物理恢复仍由协调数据库用原 `operation_id` 调用 `shardpg_onboarding_recover_original` 续做。源清理继续遵循 `shardpgctl cleanup-replica` 的路由和可恢复性检查。
+
+验收时记录源与目标的 `journal_base_index`、`journal_base_term`、`journal_commit_index` 和 `last_applied`。目标重新启动后，还要核对物理回放、完整业务行及原事务决议。读取主副本的数据须先确认路由和任期。每个实例异常停止后的本机恢复仍需要本机同一时间线的连续 PG WAL；归档目录和可读段应逐节点验证。
