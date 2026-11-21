@@ -721,6 +721,7 @@ static bool data_learner_mapping_plan(RaftGroupCtx *ctx,const RaftLearnerBaselin
                                       uint64 checkpoint,RdpBaseline *out);
 static char *data_baseline_json(const RdpBaseline *plan);
 static bool data_learner_admission_baseline(RaftGroupCtx *ctx, RaftLearnerBaselineFile *out);
+static const DtxDriverCodecV1 *dtx_driver_codec(void);
 
 static bool group_membership_known(RaftGroupCtx *ctx);
 static bool group_resolve_membership(RaftGroupCtx *ctx);
@@ -21757,6 +21758,11 @@ pg_raft_group_admit_initial(PG_FUNCTION_ARGS)
                 ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                                 errmsg("pg_raft: only a verified never-voted empty placement may receive initial admission"),
                                 errhint("Preserve historical files. A used replica requires verified recovery or authorized learner rejoin.")));
+            /* This pristine group has no legacy DTX records to upgrade. Its
+             * first journal must declare the format of the installed codec,
+             * before any admission. Learners import this minimum from the
+             * authenticated prefix. The driver still probes all voters. */
+            (void) dtx_driver_codec();
             if (!raft_journal_open(&ctx, &guard))
                 ereport(ERROR, (errcode(ERRCODE_IO_ERROR), errmsg("pg_raft: admission journal cannot be opened")));
             valid = rdl_initial_voter_context(guard.journal, &baseline, sizeof(baseline)) == 0;

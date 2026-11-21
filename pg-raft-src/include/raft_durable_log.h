@@ -34,8 +34,9 @@ typedef struct RdlInitReservation RdlInitReservation;
  * replacement, control-group use or first installation after any log history
  * is rejected. Opaque payload must be independently checked during recovery. */
 int rdl_initial_context(RaftDurableLog *log, const void *payload, size_t len);
-/* For a newly created original voter, publish the same immutable receipt and
- * its cleanup reader format in one atomic journal replacement. */
+/* For a newly created original voter, publish the immutable receipt and both
+ * minimum reader formats in one atomic journal replacement. An existing
+ * receipt is never a request to upgrade a historical group. */
 int rdl_initial_voter_context(RaftDurableLog *log, const void *payload, size_t len);
 int rdl_get_initial_context(RaftDurableLog *log, const void **payload, size_t *len);
 

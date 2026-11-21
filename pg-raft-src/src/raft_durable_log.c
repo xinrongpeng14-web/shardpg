@@ -2216,7 +2216,7 @@ install_initial_context(RaftDurableLog *log, const void *payload, size_t len, bo
          * and the format. The receipt authorizes admission on cold restart. */
         log->initial_context = copy;
         log->initial_context_len = len;
-        log->capabilities |= RDL_CAP_CLEANUP_FENCE;
+        log->capabilities |= RDL_CAP_CLEANUP_FENCE | RDL_CAP_DTX_DRIVER;
         if (rdl_checkpoint(log) < 0)
         {
             int saved = errno;

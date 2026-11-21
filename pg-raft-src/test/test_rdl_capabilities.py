@@ -81,7 +81,8 @@ int main(int argc,char **argv){
  fail_dirsync=1;assert(rdl_initial_voter_context(l,"origin",6)<0 && errno==EIO);
  rdl_close(l);l=rdl_open(sibling,&id,0);assert(l);
  assert(!rdl_get_initial_context(l,&b,&n) && n==6 && !memcmp(b,"origin",6));
- assert(!rdl_get_capabilities(l,&caps) && caps==RDL_CAP_CLEANUP_FENCE);
+ assert(!rdl_get_capabilities(l,&caps) &&
+        caps==(RDL_CAP_CLEANUP_FENCE|RDL_CAP_DTX_DRIVER));
  assert(!rdl_initial_voter_context(l,"origin",6));
  assert(rdl_initial_voter_context(l,"changed",7)<0 && errno==EEXIST);
  rdl_close(l);
