@@ -93,6 +93,7 @@ RETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $
 DECLARE op partdist.scale_operation%ROWTYPE; intent partdist.replica_move_intent%ROWTYPE;
  node integer; command text; raw text; phase text; answer jsonb;
  code text; why text; detail text; hint text;
+ lag text[];
 BEGIN
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)
     OR NOT citus_is_coordinator()
@@ -146,6 +147,23 @@ BEGIN
  EXCEPTION WHEN OTHERS THEN
   GET STACKED DIAGNOSTICS code=RETURNED_SQLSTATE,why=MESSAGE_TEXT,detail=PG_EXCEPTION_DETAIL,hint=PG_EXCEPTION_HINT;
  END;
+ -- The target observed this progress while holding the group transition.
+ -- Sample it from that precise verification, not two later network requests.
+ -- An unrecognized peer diagnostic retains the normal unknown-outcome path.
+ IF p_action='verify' AND answer IS NULL THEN
+  lag:=regexp_match(why,
+   'Target replica readiness failed [(]55000[)]: pg_raft: replica has not applied the exact leader term/configuration/prefix[.] Detail: '
+   'group=([0-9]+) local_node=([0-9]+) expected_leader=([0-9]+) expected_term=([0-9]+) expected_commit=([0-9]+) '
+   'local_last=([0-9]+) local_commit=([0-9]+) local_applied=([0-9]+) expected_config=([0-9]+/[0-9]+) '
+   'local_config=([0-9]+/[0-9]+) follower_matches=true learner=true voting_required=false[.]');
+  IF lag[1]=p_group::text AND lag[2]=op.target_node::text AND lag[3]=node::text
+     AND lag[5]=lag[6] AND lag[5]=lag[7] AND lag[9]=lag[10]
+     AND lag[8]::numeric<lag[5]::numeric THEN
+   RETURN jsonb_build_object('state','learner_apply_pending','group_id',p_group,'target',op.target_node,
+       'invitation',intent.invitation,'leader',node,'term',lag[4]::numeric,
+       'commit_index',lag[5]::numeric,'last_applied',lag[8]::numeric);
+  END IF;
+ END IF;
  IF answer IS NULL OR answer='null'::jsonb OR (p_action='invite' AND
     (jsonb_typeof(answer)<>'number' OR answer::text !~ '^[1-9][0-9]*$')) THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica preparation %s is pending or its outcome is unknown',p_action),
@@ -307,6 +325,10 @@ BEGIN
   answer:=partdist.replica_move_prepare_request(key,g,'admit');
   IF answer->>'state' IS DISTINCT FROM 'learner_admitted' THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='learner admission remains unconfirmed'; END IF;
   answer:=partdist.replica_move_prepare_request(key,g,'verify');
+  IF answer->>'state'='learner_apply_pending' THEN
+   step:='baseline_pending';detail:=jsonb_build_object('operation_key',key,'group_id',g,'progress',answer,
+    'retry_same_request',true,'source_cleanup_allowed',false);RETURN NEXT;RETURN;
+  END IF;
   IF answer->>'state' IS DISTINCT FROM 'learner_verified' THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='learner recovery remains unconfirmed'; END IF;
  END LOOP;
  PERFORM partdist.scale_operation_note_remote(key,'move_replica',src,dst,bucket.sids,'baseline_replayed','confirmed',jsonb_build_object('shards',bucket.sids));
