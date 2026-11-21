@@ -218,57 +218,74 @@ static int entry_u64(const char *body,const char *key,uint64_t *value)
     *value=n;return 0;
 bad:errno=EILSEQ;return -1;
 }
+/* Consume an entry already checked by entry_decode. A partial FULL is
+ * private to the scan until the matching committed END is observed. */
+static int
+baseline_step(uint32_t wanted, uint64_t index, const unsigned char *p,
+              const char *op, const char *body, RdpBaseline *found)
+{
+    uint64_t plsn, flags, rmid, info;
+    uint32_t a,b,h,nrels,j,k;uint16_t full,target;unsigned char raw[8+32*16];
+    if(strcmp(op,"OP_PARWAL"))return 0;
+    if(entry_u64(body,"\"partition_lsn\"",&plsn)<0||
+       entry_u64(body,"\"flags\"",&flags)<0||entry_u64(body,"\"rmid\"",&rmid)<0||
+       entry_u64(body,"\"info\"",&info)<0)return -1;
+    if(!(flags&4)||rmid!=255||(info!=1&&info!=7))return 0;
+    a=get32(p+4);b=get32(p+8);h=get32(p+12);
+    if(h>sizeof(raw)*2){errno=EILSEQ;return -1;}
+    p+=16+a+b;
+    for(j=0;j<h/2;j++)
+    {
+        unsigned x=p[j*2],y=p[j*2+1];
+        raw[j]=(unsigned char)(((x<='9'?x-'0':x-'a'+10)<<4)|(y<='9'?y-'0':y-'a'+10));
+    }
+    if(info==7)
+    {
+        uint64_t base;
+        if(h!=16){errno=EILSEQ;return -1;}
+        memcpy(&base,raw,8);
+        if(found->base_plsn&&base==found->base_plsn)
+        {
+            if(plsn<=base){errno=EILSEQ;return -1;}
+            found->end_plsn=plsn;found->end_index=index;return 1;
+        }
+        return 0;
+    }
+    if(h<16){errno=EILSEQ;return -1;}
+    memcpy(&nrels,raw,4);memcpy(&full,raw+4,2);memcpy(&target,raw+6,2);
+    if(!(full&2)||target!=wanted)return 0;
+    if(full!=2||!nrels||nrels>32||h!=2*(8+nrels*16)){errno=EILSEQ;return -1;}
+    memset(found,0,sizeof(*found));found->base_plsn=plsn;found->base_index=index;found->nrels=nrels;
+    for(j=0;j<nrels;j++)
+    {
+        RdpBaselineRel *r=&found->rels[j];const unsigned char *q=raw+8+j*16;
+        memcpy(&r->spc,q,4);memcpy(&r->db,q+4,4);memcpy(&r->relnum,q+8,4);r->role=q[12];r->ord=q[13];
+        if(!r->spc||!r->db||!r->relnum||r->role>3||q[14]||q[15]){errno=EILSEQ;return -1;}
+        for(k=0;k<j;k++)if((found->rels[k].role==r->role&&found->rels[k].ord==r->ord)||
+            (found->rels[k].spc==r->spc&&found->rels[k].db==r->db&&found->rels[k].relnum==r->relnum))
+            {errno=EILSEQ;return -1;}
+    }
+    if(found->rels[0].role!=0||found->rels[0].ord!=0){errno=EILSEQ;return -1;}
+    return 0;
+}
+
 int rdp_find_baseline(const RdpProof *proof,RdpBaseline *out)
 {
-    RdpBaseline found={0};uint64_t i,plsn,flags,rmid,info;char op[32],body[768];
-    if(!proof||!proof->entries||!out){errno=EINVAL;return -1;}
-    for(i=proof->invitation_index;i<proof->committed;i++)
+    RdpBaseline found={0};
+    uint64_t i;
+    char op[32],body[768];
+    if (!proof || !proof->entries || !out) {errno=EINVAL;return -1;}
+    for (i=proof->invitation_index;i<proof->committed;i++)
     {
-        const RdpEntry *e=&proof->entries[i];const unsigned char *p=e->bytes;
-        uint32_t a,b,h,nrels,j,k;uint16_t full,target;unsigned char raw[8+32*16];
-        if(entry_decode(e->bytes,e->length,op,body)<0)return -1;
-        if(strcmp(op,"OP_PARWAL"))continue;
-        if(entry_u64(body,"\"partition_lsn\"",&plsn)<0||
-           entry_u64(body,"\"flags\"",&flags)<0||entry_u64(body,"\"rmid\"",&rmid)<0||
-           entry_u64(body,"\"info\"",&info)<0)return -1;
-        if(!(flags&4)||rmid!=255||(info!=1&&info!=7))continue;
-        a=get32(p+4);b=get32(p+8);h=get32(p+12);
-        if(h>sizeof(raw)*2){errno=EILSEQ;return -1;}
-        p+=16+a+b;
-        for(j=0;j<h/2;j++)
-        {
-            unsigned x=p[j*2],y=p[j*2+1];
-            raw[j]=(unsigned char)(((x<='9'?x-'0':x-'a'+10)<<4)|(y<='9'?y-'0':y-'a'+10));
-        }
-        if(info==7)
-        {
-            uint64_t base;
-            if(h!=16){errno=EILSEQ;return -1;}
-            memcpy(&base,raw,8);
-            if(found.base_plsn&&base==found.base_plsn)
-            {
-                if(plsn<=base){errno=EILSEQ;return -1;}
-                found.end_plsn=plsn;found.end_index=i+1;*out=found;return 1;
-            }
-            continue;
-        }
-        if(h<16){errno=EILSEQ;return -1;}
-        memcpy(&nrels,raw,4);memcpy(&full,raw+4,2);memcpy(&target,raw+6,2);
-        if(!(full&2)||target!=proof->target)continue;
-        if(full!=2||!nrels||nrels>32||h!=2*(8+nrels*16)){errno=EILSEQ;return -1;}
-        memset(&found,0,sizeof(found));found.base_plsn=plsn;found.base_index=i+1;found.nrels=nrels;
-        for(j=0;j<nrels;j++)
-        {
-            RdpBaselineRel *r=&found.rels[j];const unsigned char *q=raw+8+j*16;
-            memcpy(&r->spc,q,4);memcpy(&r->db,q+4,4);memcpy(&r->relnum,q+8,4);r->role=q[12];r->ord=q[13];
-            if(!r->spc||!r->db||!r->relnum||r->role>3||q[14]||q[15]){errno=EILSEQ;return -1;}
-            for(k=0;k<j;k++)if((found.rels[k].role==r->role&&found.rels[k].ord==r->ord)||
-                (found.rels[k].spc==r->spc&&found.rels[k].db==r->db&&found.rels[k].relnum==r->relnum))
-                {errno=EILSEQ;return -1;}
-        }
-        if(found.rels[0].role!=0||found.rels[0].ord!=0){errno=EILSEQ;return -1;}
+        const RdpEntry *e=&proof->entries[i];
+        int result;
+        if (entry_decode(e->bytes,e->length,op,body)<0) return -1;
+        result=baseline_step(proof->target,i+1,e->bytes,op,body,&found);
+        if (result<0) return -1;
+        if (result>0) {*out=found;return 1;}
     }
-    memset(out,0,sizeof(*out));return 0; /* incomplete emission grants no replay */
+    memset(out,0,sizeof(*out));
+    return 0;
 }
 
 int rdp_mapping_at(RaftDurableLog *log,const RdpBaseline *baseline,
@@ -365,25 +382,24 @@ int rdp_original_recovery(RaftDurableLog *log,const RaftMembershipConfig *genesi
                            uint32_t target,const unsigned char *request,
                            uint64_t *index,int *committed,RdpBaseline *baseline)
 {
-    uint64_t last,commit,i,term,found=0,caps;int match=1,rc=-1,saved;
+    uint64_t last,commit,i,term,found=0,caps;int match=1,rc=-1;
     char op[32],body[768],expected[64];const void *bytes;size_t length;
-    RdpProof proof={0};RaftMembershipReplay replay;RaftMembershipMachine machine;
+    RdpBaseline plan={0};RaftMembershipReplay replay;RaftMembershipMachine machine;
     if(!log||!genesis||!index||!committed||!baseline||genesis->old_count!=1||
        genesis->old_voters[0]!=target||genesis->config_index||
        (request&&rdp_original_payload(target,request,expected)<0)||
        rdl_last_index(log,&last)<0||rdl_commit_index(log,&commit)<0||
-       last>RDP_MAX_ENTRIES||commit>last||
+       last==UINT64_MAX||commit>last||
        raft_membership_replay_begin(&replay,genesis,last,commit)<0)
         {errno=EINVAL;return -1;}
     if(rdl_get_capabilities(log,&caps)<0)return -1;
     replay.allow_cleanup_fence = (caps&RDL_CAP_CLEANUP_FENCE)!=0;
-    proof.target=target;proof.committed=commit;
-    proof.entries=calloc(last?last:1,sizeof(*proof.entries));if(!proof.entries)return -1;
     for(i=1;i<=last;i++)
     {
         if(rdl_evidence_get(log,i,&term,&bytes,&length)<0||entry_decode(bytes,length,op,body)<0||
            raft_membership_replay_entry_fenced(&replay,i,term,op,body)<0)goto done;
-        proof.entries[i-1].term=term;proof.entries[i-1].bytes=bytes;proof.entries[i-1].length=length;
+        if (found && i<=commit && !plan.end_index &&
+            baseline_step(target,i,bytes,op,body,&plan)<0) goto done;
         if(!strcmp(op,"OP_REBASE"))
         {
             unsigned char uuid[16];unsigned j;char prefix[24],canonical[64];size_t n;
@@ -399,15 +415,15 @@ int rdp_original_recovery(RaftDurableLog *log,const RaftMembershipConfig *genesi
             if(rdp_original_payload(target,uuid,canonical)<0||strcmp(canonical,body)||
                replay.machine.effective.phase!=RAFT_MEMBERSHIP_STABLE||
                raft_membership_is_voter(&replay.machine.effective,target)!=1)goto bad;
-            found=i;match=!request||!strcmp(expected,body);proof.invitation_index=i;
+            found=i;match=!request||!strcmp(expected,body);
         }
     }
     if(raft_membership_replay_finish(&replay,&machine)<0)goto done;
     memset(baseline,0,sizeof(*baseline));*index=found;*committed=found&&found<=commit;
-    if(found&&*committed&&rdp_find_baseline(&proof,baseline)<0)goto done;
+    if (found && *committed && plan.end_index) *baseline=plan;
     rc=found?(match?1:2):0;goto done;
 bad:errno=EILSEQ;
-done:saved=errno;rdp_release(&proof);errno=saved;return rc;
+done:return rc;
 }
 
 int
