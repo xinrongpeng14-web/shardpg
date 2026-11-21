@@ -947,6 +947,10 @@ partdist_dtx_branch_ready(PG_FUNCTION_ARGS)
     PG_FINALLY();
     { inside_enlist = false; }
     PG_END_TRY();
+    /* Replicate the captured DATA while the original branch is still open.
+     * PRE_PREPARE retains the touched set and must independently replicate
+     * the PREPARE marker before publishing a vote. */
+    PartWALFlush(InvalidXLogRecPtr, false);
     PG_RETURN_BOOL(true);
 }
 
@@ -988,10 +992,6 @@ partdist_dtx_branch_inventory(PG_FUNCTION_ARGS)
                         errmsg("branch inventory cannot omit nested outgoing Citus transactions"),
                         errhint("Retain the original transaction; nested distributed branch inventory is not supported by this entry.")));
     (void) partdist_dtx_branch_ready(fcinfo);
-    /* The next writer is the independent manifest sealer, not this
-     * backend's PRE_PREPARE callback. Settle our captured DATA before
-     * parking the task. Do not emit a transaction outcome or PREPARE vote. */
-    PartWALFlush(InvalidXLogRecPtr, false);
     if (coordinator <= 0 || !branch_nshards)
         elog(ERROR, "original branch inventory lost its coordinator or managed shards");
     memcpy(sorted, branch_shards, sizeof(int64) * branch_nshards);
@@ -1434,13 +1434,12 @@ router_begin(MultiConnection *connection, StringInfo command)
 
 /* All task commands below use the ORIGINAL execution socket. Unlike a
  * control RPC it must remain INTRANS until handoff reaches ReadyForQuery. */
-static char *
-native_task_command(MultiConnection *task, const char *sql, bool handoff,
-                    TimestampTz started)
+static void
+task_command_start(MultiConnection *task, const char *sql, TimestampTz started,
+                   int timeout_ms)
 {
     PGconn *conn = task->pgConn;
-    char *answer = NULL, *failure = NULL;
-    int count = 0, flush;
+    int flush;
     if (!conn || task->remoteTransaction.transactionFailed ||
         PQstatus(conn) != CONNECTION_OK || PQtransactionStatus(conn) != PQTRANS_INTRANS ||
         PQsetnonblocking(conn,1) != 0 ||
@@ -1448,9 +1447,19 @@ native_task_command(MultiConnection *task, const char *sql, bool handoff,
         ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
                         errmsg("native driver original task connection is unavailable")));
     while ((flush = PQflush(conn)) == 1)
-        rpc_wait(conn, WL_SOCKET_WRITEABLE, started, prepare_timeout_ms, "original task send", false);
+        rpc_wait(conn, WL_SOCKET_WRITEABLE, started, timeout_ms, "original task send", false);
     if (flush < 0)
         elog(ERROR, "native driver task send failed; original outcome is unknown");
+}
+
+static char *
+task_command_finish(MultiConnection *task, bool handoff, bool require_value, TimestampTz started,
+                    int timeout_ms)
+{
+    PGconn *conn = task->pgConn;
+    char *answer = NULL, *failure = NULL;
+    int count = 0;
+
     for (;;)
     {
         PGresult *res;
@@ -1459,13 +1468,13 @@ native_task_command(MultiConnection *task, const char *sql, bool handoff,
             elog(ERROR, "native driver task response was lost; original outcome is unknown");
         if (PQisBusy(conn))
         {
-            rpc_wait(conn, WL_SOCKET_READABLE, started, prepare_timeout_ms, "original task response", false);
+            rpc_wait(conn, WL_SOCKET_READABLE, started, timeout_ms, "original task response", false);
             continue;
         }
         res = PQgetResult(conn);
         if (!res) break;
         count++; status = PQresultStatus(res);
-        if (status == PGRES_COMMAND_OK || (status == PGRES_TUPLES_OK &&
+        if ((!require_value && status == PGRES_COMMAND_OK) || (status == PGRES_TUPLES_OK &&
             PQntuples(res) == 1 && PQnfields(res) == 1 && !PQgetisnull(res,0,0)))
         {
             if (!answer) answer = pstrdup(status == PGRES_COMMAND_OK ? "t" : PQgetvalue(res,0,0));
@@ -1482,6 +1491,14 @@ native_task_command(MultiConnection *task, const char *sql, bool handoff,
                         errmsg("native driver original task did not finish its requested stage"),
                         errdetail_internal("%s", failure ? failure : "ReadyForQuery did not confirm the original transaction state; preserve its outcome.")));
     return answer;
+}
+
+static char *
+native_task_command(MultiConnection *task, const char *sql, bool handoff,
+                    TimestampTz started)
+{
+    task_command_start(task, sql, started, prepare_timeout_ms);
+    return task_command_finish(task, handoff, false, started, prepare_timeout_ms);
 }
 
 static JsonbValue *
@@ -1996,6 +2013,7 @@ router_commit(void)
     char *sql;
     char *result;
     int64 gsid;
+    TimestampTz ready_started;
     if (!router_started) return false;
     /* Preserve the native-driver guard for every transaction with local
      * state. A stateless router can delegate: it has no local business or
@@ -2008,30 +2026,22 @@ router_commit(void)
              errhint("Preserve the transaction outcome and upgrade only after the local PREPARE and recovery protocol is verified; no remote commit decision was requested by this path.")));
     /* Quiesce task sockets and finish enrolment, including COPY/empty branches.
      * These are execution acknowledgements, not PREPARE votes. */
+    ready_started = GetCurrentTimestamp();
     dlist_foreach(it, &InProgressTransactions)
     {
         MultiConnection *c = dlist_container(MultiConnection, transactionNode, it.cur);
-        PGresult *r;
-        if (c->remoteTransaction.transactionFailed)
-            elog(ERROR, "a distributed task failed before handoff");
-        r = PQexec(c->pgConn, "SELECT partdist.dtx_branch_ready()");
-        if (!r || PQresultStatus(r) != PGRES_TUPLES_OK)
-        {
-            char *detail = pstrdup(r ? PQresultErrorMessage(r) : PQerrorMessage(c->pgConn));
-            if (r) PQclear(r);
-            ereport(ERROR,
-                    (errmsg("a distributed branch could not register with its coordinator"),
-                     errdetail_internal("node %s:%d: %s", c->hostname, c->port, detail)));
-        }
-        if (PQntuples(r) != 1 || PQnfields(r) != 1 || PQgetisnull(r, 0, 0) ||
-            strcmp(PQgetvalue(r, 0, 0), "t") != 0)
-        {
-            PQclear(r);
+        task_command_start(c, "SELECT partdist.dtx_branch_ready()", ready_started,
+                           coordinate_timeout_ms);
+    }
+    dlist_foreach(it, &InProgressTransactions)
+    {
+        MultiConnection *c = dlist_container(MultiConnection, transactionNode, it.cur);
+        char *ready = task_command_finish(c, false, true, ready_started, coordinate_timeout_ms);
+        if (strcmp(ready, "t") != 0)
             ereport(ERROR,
                     (errmsg("a distributed branch returned an invalid registration result"),
                      errdetail("Node %s:%d did not confirm shard registration.", c->hostname, c->port)));
-        }
-        PQclear(r);
+        pfree(ready);
     }
     sql = psprintf("SELECT coord_gsid FROM partdist.dtx_route WHERE gxid=" INT64_FORMAT,
                    TsoCurrentGxid());
