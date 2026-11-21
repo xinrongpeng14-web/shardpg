@@ -348,6 +348,39 @@ ShardClogSetVerdict(Oid shard, TransactionId sxid, bool committed,
     ShardTwoPhaseForget(shard, sxid);
 }
 
+/* The PREPARED writer keeps the logical VACU identity for in-doubt reads.
+ * After the caller authenticates its decision and the original ParWAL
+ * writer, store the same terminal slot as replay of that branch. The
+ * allocator lock covers both identity checks and the write. A retry may
+ * finish the original terminal slot after a failed sync or receipt. */
+bool
+ShardClogFinishBranch(Oid shard, TransactionId sxid, uint64 logical_xid,
+                      uint64 writer, uint64 start_ts, bool committed, int64 cts)
+{
+    ShardClogSlot slot;
+    uint32 status = committed ? TXN_COMMITTED : TXN_ABORTED;
+
+    if (!logical_xid || !writer || !start_ts || (committed ? cts <= 0 : cts != 0) ||
+        !ShardClogReadSlotRaw(shard, sxid, &slot) || slot.parent_xid ||
+        slot.start_ts != start_ts ||
+        (slot.global_xid != logical_xid && slot.global_xid != writer))
+        return false;
+    if (slot.status == TXN_RUNNING)
+    {
+        if (slot.commit_ts || !ShardTwoPhaseIsPrepared(shard, sxid))
+            return false;
+    }
+    else if (slot.status != status || slot.commit_ts != (uint64) cts)
+        return false;
+
+    slot.global_xid = writer;
+    slot.status = status;
+    slot.commit_ts = cts;
+    ShardClogWriteSlot(shard, sxid, &slot, true);
+    ShardTwoPhaseForget(shard, sxid);
+    return true;
+}
+
 void
 ShardClogReplayVerdict(Oid shard, TransactionId sxid, bool committed,
                       int64 start_ts, int64 commit_ts)

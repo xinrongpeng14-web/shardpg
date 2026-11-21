@@ -848,7 +848,7 @@ dtx_pending_original_gxid(const DtxPendingEntry *ent, int pair,
 }
 
 static bool
-dtx_replicate_verdict(const DtxPendingEntry *ent, int verdict, int64 cts, uint64 *clog_identity)
+dtx_replicate_verdict(const DtxPendingEntry *ent, int verdict, int64 cts, uint64 *original_writer)
 {
 	char		   *payload = NULL;
 	uint32			payload_len = 0;
@@ -891,7 +891,7 @@ dtx_replicate_verdict(const DtxPendingEntry *ent, int verdict, int64 cts, uint64
                 (slot.global_xid!=(uint64)ent->gxid && slot.global_xid!=origin))
                 ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),
                     errmsg("pending branch clog identity differs from its committed PREPARE")));
-            *clog_identity=slot.global_xid;
+            *original_writer=origin;
 
 			PartWALAppendMarkerForOriginShardXid(shard, origin, op,
 										   payload, payload_len, sxid);
@@ -1048,8 +1048,8 @@ partdist_pending_finish_native_terminal(PG_FUNCTION_ARGS)
         (slot.global_xid != (uint64) scope->entry->gxid && slot.global_xid != transport))
         PG_RETURN_BOOL(false);
     committed = scope->verdict == 1;
-    if (slot.status == TXN_RUNNING &&
-        !ShardXidDecisionWrite(shard, sxid, slot.global_xid, committed, scope->cts))
+    if (!ShardXidDecisionWrite(shard, sxid, scope->entry->gxid, transport,
+                               slot.start_ts, committed, scope->cts))
         PG_RETURN_BOOL(false);
     PG_RETURN_BOOL(ShardClogVerifyAndSyncVerdict(shard, sxid, scope->entry->gxid,
                    transport, slot.start_ts, committed, scope->cts) &&
@@ -1152,7 +1152,7 @@ dtx_pending_apply_verdict(const DtxPendingEntry *ent, int verdict, int64 cts)
 	int			i;
 	int			nbad = 0;
     bool replayed[DTX_PENDING_MAX_PAIRS]={false};
-    uint64 clog_identity[DTX_PENDING_MAX_PAIRS]={0};
+    uint64 original_writer[DTX_PENDING_MAX_PAIRS]={0};
     if (!pending_entry_valid(ent) || (verdict!=1 && verdict!=2) ||
         (verdict==1 ? cts<=0 : cts!=0)) return false;
 
@@ -1186,13 +1186,14 @@ dtx_pending_apply_verdict(const DtxPendingEntry *ent, int verdict, int64 cts)
             memset(branch.pairs,0,sizeof(branch.pairs));
             branch.pairs[0] = ent->pairs[2*i];
             branch.pairs[1] = ent->pairs[2*i+1];
-            if (!dtx_replicate_verdict(&branch,verdict,cts,&clog_identity[i])) return false;
+            if (!dtx_replicate_verdict(&branch,verdict,cts,&original_writer[i])) return false;
         }
     }
 
 	for (i = 0; i < ent->nxids; i++)
         if (!replayed[i] && !ShardXidDecisionWrite(ent->pairs[2*i], ent->pairs[2*i+1],
-                                   clog_identity[i], verdict == 1, verdict == 1 ? cts : 0))
+                                   ent->gxid, original_writer[i], ent->start_ts,
+                                   verdict == 1, verdict == 1 ? cts : 0))
             return false;
 
 	/* P7-N86 诊断：落完立刻回读，槽位没变成终局就说出来 */

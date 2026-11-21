@@ -497,10 +497,9 @@ pg_partdist_shard_verdict_apply_storage_impl(PG_FUNCTION_ARGS)
 					 * its prepared identity and canonical CTS, then committing
 					 * this exact replacement marker. Never alter RDL history. */
 					ShardClogReplayVerdict(partition_id,sxid,true,sts,cts);
-					ok = true;
 				}
-				else ok = ShardXidDecisionWrite(partition_id, sxid, local_gxid,
-					committed, committed ? cts : 0);
+				ok = ShardXidDecisionWrite(partition_id, sxid, local_gxid, hdr_gxid,
+					sts, committed, committed ? cts : 0);
 			}
 			PG_CATCH(_verdict);
 			{

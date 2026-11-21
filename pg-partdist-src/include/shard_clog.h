@@ -77,6 +77,8 @@ extern void ShardClogSetRunning(Oid shard, TransactionId sxid, int64 start_ts);
  * P2 语义）；ABORTED 恒 0。读改写保留既有 start_ts 列（§5.3 行五列）。 */
 extern void ShardClogSetVerdict(Oid shard, TransactionId sxid, bool committed,
 								int64 commit_ts);
+extern bool ShardClogFinishBranch(Oid shard, TransactionId sxid, uint64 logical_xid,
+                                 uint64 writer, uint64 start_ts, bool committed, int64 cts);
 /* Replay has the original start timestamp even when no PREPARE was emitted. */
 extern void ShardClogReplayVerdict(Oid shard, TransactionId sxid, bool committed,
                                   int64 start_ts, int64 commit_ts);

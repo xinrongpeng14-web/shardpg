@@ -611,18 +611,22 @@ ShardXidDecisionBegin(Oid shard, TransactionId sxid, uint64 gxid)
 }
 
 bool
-ShardXidDecisionWrite(Oid shard, TransactionId sxid, uint64 gxid,
-                      bool committed, int64 cts)
+ShardXidDecisionWrite(Oid shard, TransactionId sxid, uint64 logical_xid,
+                      uint64 writer, uint64 start_ts, bool committed, int64 cts)
 {
-    ShardClogSlot slot;
     bool ok;
+
     LWLockAcquire(ShardXidCtl->lock, LW_EXCLUSIVE);
-    ok = ShardClogReadSlot(shard, sxid, &slot) && slot.global_xid == gxid &&
-        (ShardTwoPhaseIsPrepared(shard, sxid) ||
-         (slot.status == (committed ? TXN_COMMITTED : TXN_ABORTED) &&
-          slot.commit_ts == (uint64) (committed ? cts : 0)));
-    if (ok) ShardClogSetVerdict(shard, sxid, committed, cts);
-    LWLockRelease(ShardXidCtl->lock);
+    PG_TRY();
+    {
+        ok = ShardClogFinishBranch(shard, sxid, logical_xid, writer, start_ts,
+                                   committed, cts);
+    }
+    PG_FINALLY();
+    {
+        LWLockRelease(ShardXidCtl->lock);
+    }
+    PG_END_TRY();
     return ok;
 }
 

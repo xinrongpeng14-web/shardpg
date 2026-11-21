@@ -156,8 +156,8 @@ extern void ShardVacuumReplayWatermarks(Oid shard, TransactionId trunc_before,
 
 /* Durable log ordering only; these LSNs are never transaction identifiers. */
 extern bool ShardXidDecisionBegin(Oid shard, TransactionId sxid, uint64 gxid);
-extern bool ShardXidDecisionWrite(Oid shard, TransactionId sxid, uint64 gxid,
-                                 bool committed, int64 cts);
+extern bool ShardXidDecisionWrite(Oid shard, TransactionId sxid, uint64 logical_xid,
+                                  uint64 writer, uint64 start_ts, bool committed, int64 cts);
 extern bool ShardXidNativeRedoAllowed(Oid shard, TransactionId sxid,
                                      XLogRecPtr record_lsn);
 extern bool ShardXidStreamIsNew(Oid shard, uint64 plsn, bool reclamation);
