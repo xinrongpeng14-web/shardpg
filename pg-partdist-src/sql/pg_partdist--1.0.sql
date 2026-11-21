@@ -11157,7 +11157,7 @@ CREATE OR REPLACE FUNCTION shardpg.remove_node_check(p_host text,p_port integer)
 RETURNS TABLE(check_name text,ok boolean,detail text)
 LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
 DECLARE node integer; key text; n bigint; peer record; storage jsonb; observation jsonb;
- why text; registered jsonb; peer_identity jsonb; expected jsonb;
+ why text; registered jsonb; peer_identity jsonb; expected jsonb; unfinished jsonb;
 BEGIN
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)
     OR NOT citus_is_coordinator() OR current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN
@@ -11182,10 +11182,16 @@ BEGIN
  SELECT count(*) INTO n FROM pg_dist_placement p JOIN pg_dist_node d ON d.groupid=p.groupid
   WHERE d.nodename=p_host AND d.nodeport=p_port;
  RETURN QUERY SELECT 'citus_placements',n=0,format('%s Citus placements still name this node',n);
- SELECT count(*) INTO n FROM partdist.scale_operation
-  WHERE (source_node=node OR target_node=node) AND operation_key<>key AND confirmed_stage<>'complete';
+ SELECT coalesce(max(total),0),coalesce(jsonb_agg(to_jsonb(r)-'total' ORDER BY operation_key),'[]'::jsonb)
+ INTO n,unfinished
+ FROM (SELECT operation_key,operation_kind,confirmed_stage,attempted_stage,outcome,count(*) OVER () AS total
+       FROM partdist.scale_operation
+       WHERE (source_node=node OR target_node=node) AND operation_key<>key AND confirmed_stage<>'complete'
+       ORDER BY operation_key LIMIT 12) r;
  RETURN QUERY SELECT 'unfinished_scale_operations',n=0,
-  format('%s other unfinished scale requests; resume their original keys through cleanup',n);
+  CASE WHEN n=0 THEN 'No unfinished requests for this node.'
+       ELSE format('%s unfinished requests. Inspect operation-status by original key, then resume the recorded add, move or removal before draining. First 12: %s',n,unfinished)
+  END;
  SELECT count(*) INTO n FROM partdist.control_proposal_intent
   WHERE operation_type='OP_NODE_STATUS' AND NOT applied AND payload->>'node_id'=node::text
     AND payload ? 'display_name';

@@ -231,6 +231,8 @@ SELECT partdist.pg_raft_group_cleanup_fence_capability(
 
 ## 5. 缩容检查和当前限制
 
+若 `remove-node --check` 报告 `unfinished_scale_operations`，先用 `operation-status --operation-key <原键>` 查看具体请求。即使分片都已排空，该节点早先的加入请求也可能停在 `citus_registered`。此时从管理机连接协调节点，用原地址、端口及原先指定的节点名重新执行 `add-node`，确认同一键达到 `complete` 后再作缩容预检。
+
 代码中的新诊断接口 `SELECT partdist.node_retirement_storage_status();` 需连接待缩容 worker，以超级用户执行。它返回 `idle` 及具体 `blockers`，列出活跃组、分片身份、物理表、回放槽、未决事务、清理回执冲突和没有回执解释的历史文件。已退役且有匹配回执的 ParWAL/Raft 历史应保留；它们本身不等于未排空。该清单已在r135真实排空与缩容中核对；`idle=true` 不授予投票成员删除或 Citus 删除权限。
 
 ```sh
