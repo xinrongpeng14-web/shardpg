@@ -1319,9 +1319,16 @@ native_observe_startup(void)
     pfree(control);
 }
 
+static XLogRecPtr native_wal_marker(uint8 nonce[16], XLogRecPtr *start);
+
 void
 ShardNativeAdvanceWal(XLogRecPtr target, Oid relation)
 {
+    XLogRecPtr current;
+    uint64 budget;
+    uint8 nonce[16];
+
+    if (target == InvalidXLogRecPtr) return;
     /* A promotion checkpoint can recycle the very WAL this boot is still
      * authenticating. Raft may elect and replay while the node is fenced.
      * The promotion caller retries this step before it grants write service. */
@@ -1342,7 +1349,27 @@ ShardNativeAdvanceWal(XLogRecPtr target, Oid relation)
                             errhint("Preserve the local WAL seal and retry promotion after node recovery completes.")));
         }
     }
-    XLogRequestInsertPositionAdvance(target);
+    current = GetFlushRecPtr(NULL);
+    if (current > target) return;
+    /* A pointer jump creates an unreadable hole even with perfect WAL
+     * archiving. Force normal segment switches; the marker supplies a
+     * real record on an empty segment and a durable end address. */
+    budget = (uint64) Min(max_wal_size_mb, Max(128, wal_keep_size_mb)) * 1024 * 1024;
+    if (target - current >= budget)
+        ereport(ERROR, (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+            errmsg("promotion WAL distance exceeds the configured advancement budget"),
+            errdetail("Local flush %X/%08X, target %X/%08X, budget " UINT64_FORMAT " bytes.",
+                      LSN_FORMAT_ARGS(current), LSN_FORMAT_ARGS(target), budget),
+            errhint("Check the remote page LSN, available disk, wal_keep_size and max_wal_size before retrying promotion.")));
+    while (current <= target)
+    {
+        XLogRecPtr marker_start;
+        CHECK_FOR_INTERRUPTS();
+        current = native_wal_marker(nonce, &marker_start);
+        if (current > target) break;
+        (void) RequestXLogSwitch(false);
+        current = GetFlushRecPtr(NULL);
+    }
 }
 
 /* The nonce in the actual WAL record makes a cursor copied from another

@@ -1545,6 +1545,8 @@ def prepare_identity(args, cluster_uuid: str, bootstrap_voters: str,
         'tso_port': args.tso_port, 'max_prepared_transactions': args.max_prepared_transactions,
         'max_worker_processes': args.max_worker_processes, 'max_groups': args.max_groups,
     }
+    if type(getattr(args, 'wal_keep_mb', None)) is int:
+        identity['wal_keep_mb'] = args.wal_keep_mb
     if timeouts is not None:
         identity['protocol_timeouts'] = dict(timeouts)
     for filename in ('postgresql.conf', 'pg_hba.conf'):
@@ -1789,12 +1791,14 @@ def prepare_local(psql: Psql, args, coord: dict, members: dict) -> None:
         stage = '持久化集群证书与本节点 incarnation'
         initialize_node_certificate(args, binary, data, certificate, coord)
         stage = '写入节点配置'
+        keep_mb = args.wal_keep_mb if type(getattr(args, 'wal_keep_mb', None)) is int else 128
         config = [
             f'listen_addresses = {pg_quote(args.listen_address)}', f'port = {args.port}',
             "unix_socket_directories = '/tmp'",
             "shared_preload_libraries = 'citus,pg_partdist,pg_raft'",
             f'max_prepared_transactions = {args.max_prepared_transactions}',
             f'max_worker_processes = {args.max_worker_processes}',
+            f"wal_keep_size = '{keep_mb}MB'",
             f'pg_raft.max_groups = {args.max_groups}', 'pg_raft.raft_enabled = on',
             f'pg_raft.node_id = {args.node_id}',
             f'pg_raft.coordinator_node_id = {int(coord["coordinator_id"])}',
@@ -2021,6 +2025,7 @@ def main(argv=None) -> int:
     prep.add_argument('--listen-address', default='*')
     prep.add_argument('--tso-host', required=True, type=host_name)
     prep.add_argument('--tso-port', required=True, type=port_number)
+    prep.add_argument('--wal-keep-mb', type=int, help='新数据目录本地 PG WAL 最低保留量，默认 128 MB')
     prep.add_argument('--max-prepared-transactions', type=int, default=200)
     prep.add_argument('--max-worker-processes', type=int, default=64)
     prep.add_argument('--max-groups', type=int, default=192)
@@ -2056,6 +2061,8 @@ def main(argv=None) -> int:
         if args.action == 'prepare-node':
             if args.database != 'postgres':
                 raise ScaleError('节点初始化必须使用 postgres 数据库；当前供给和后台任务也依赖该数据库。')
+            if args.wal_keep_mb is not None and not 0 <= args.wal_keep_mb <= 2147483647:
+                raise ScaleError('wal-keep-mb 必须为合法的非负 MB 数。')
             if args.max_prepared_transactions < 1 or args.max_worker_processes < 1 or not 2 <= args.max_groups <= 4096:
                 raise ScaleError('max_prepared_transactions、max_worker_processes 必须为正；max_groups 范围为 2～4096。')
             prepare_local(db, args, info, members)

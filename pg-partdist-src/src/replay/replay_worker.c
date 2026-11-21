@@ -3108,11 +3108,7 @@ pg_partdist_advance_wal_past_shard(PG_FUNCTION_ARGS)
     if (XLogRecPtrIsInvalid(chk.max_orig_lsn))
         PG_RETURN_NULL();
 
-    /*
-     * 内核补丁 0010。它内部会请一次强制且立即的检查点，跳跃就发生在那次
-     * 检查点持有全部插入锁的临界区里 —— 跳完紧接着算出的 redo 落在新段内，
-     * 「跳了却没有检查点」的丢数据窗口因此为零。
-     */
+    /* Preserve a continuous, readable local PG WAL history across promotion. */
     ShardNativeAdvanceWal(chk.max_orig_lsn, relid);
 
     PG_RETURN_LSN(GetXLogInsertRecPtr());
@@ -3123,12 +3119,8 @@ PG_FUNCTION_INFO_V1(pg_partdist_advance_wal_to);
 /*
  * advance_wal_to(target pg_lsn) → pg_lsn
  *
- * FRD §11 步骤 4 点名的原语，内核补丁 0010 的直接入口。
- * advance_wal_past_shard() 只是"target 取该分片 max_orig_lsn"的薄封装。
- *
- * 单独暴露它的理由有二：① 运维取证/兜底时需要能手工推进；② 这是**唯一**能把
- * 位点跳跃与回放夹具解耦、单独验收内核补丁的手段——否则每验一次都要先搭一整套
- * leader/follower。
+ * Both promotion entry points advance through ordinary WAL records and segment switches.
+ * The native recovery fence and the configured space budget also apply here.
  *
  * 限超级用户：跳过的 WAL 段号是永久空洞，原生归档/PITR 会在此断链。
  */
