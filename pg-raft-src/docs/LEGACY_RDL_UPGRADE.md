@@ -72,3 +72,24 @@ psql "$RESTORE_CHECK_DSN" -X -v ON_ERROR_STOP=1 \
 ```
 
 验收时逐行对比独立参考，并核对列顺序、类型、非空属性和主键，再正常停启验证实例重复读取。实测归档恢复了 21 列、32 行和三列主键。`--table`、`--no-owner`、`--no-acl` 限定了以上命令的覆盖范围。该表的归档 DDL 没有记载 `SHARD KEY (c_w_id) SHARDS 4 REPLICAS 2`。还需从可信的原业务定义确认分片键、分片数、副本布局与共置关系，才能在新的分布式集群重建相应表。原集群身份、投票和未决决议不能从此逻辑归档推导。
+
+### 在新 ShardPG 集群恢复已核对的表
+
+四节点样本使用全新的节点身份和托管数据库绑定。在新协调节点用原始业务 DDL 创建 `public.customer`，保留 `SHARD KEY (c_w_id) SHARDS 4 REPLICAS 2`。如果返回等待副本接纳，读取同一个表的操作 UUID。以下管理语句在新协调节点的超级用户 psql 中分别自动提交。
+
+```sql
+SELECT partdist.shardpg_onboarding_status('public.customer'::regclass)->>'operation_id' AS request \gset
+SELECT * FROM shardpg.resume_table_onboarding(:'request');
+SELECT * FROM shardpg.activate_table('public.customer');
+```
+
+反复使用同一 UUID 续做，直到返回 `membership_ready` 再执行激活。此次四个分片各有三个投票成员。激活回执为 `table_active`，业务协议为 VACU。新集群重新选主后，如某个已在服务的组明确报告原始副本需要恢复基线，可在现任数据 leader 使用 `partdist.pg_raft_group_prepare_original_baseline(group_id, original_node_id, request_uuid)`。同一 UUID 返回 `baseline_committed` 后，在该原始节点执行 `partdist.restore_original_replica(group_id, request_uuid, 60000)`，确认回执为 `original_replica_baseline_restored`。先核实原分配节点、当前投票配置和已有恢复请求。建表续做已登记的恢复 UUID 继续沿用。
+
+将验证实例恢复出的原始行按目标分片分组，保留每批主键和提交结果。可以在新协调节点使用 `get_shard_id_for_distribution_column('public.customer'::regclass, c_w_id)` 查询仓号所属分片，再用普通参数化 INSERT 在该协调节点提交每批。导入期间独占这张新表的业务写入，各批是独立业务事务。实测 32 行一次跨四分片提交触发了默认 PREPARE 超时。对于此类结果未知的事务，使用错误中的首分片和事务 ID，在该组投票节点查询持久决议。
+
+```sql
+SELECT verdict, commit_ts FROM partdist.dtx_peek(:coord_shard, :dtxid);
+SELECT gid FROM pg_prepared_xacts;
+```
+
+实测从三个投票副本核对了该请求的持久 ABORT，并在所有节点查不到未决 GID、四个分片均确认空表后开始分批。若查到 COMMIT，核对已写入的批次。若尚无终局，保留请求与已导入的批次。再次迁入前同时核对实际数据 leader、各元数据节点的路由和 Citus placement。验收中前两批各提交 10 行，续做保留了已核对的 20 行，后三批各提交 4 行。四节点正常停启后，按分片经多数派读屏障再次核对 10、10、4、8 行的全部列，四节点的未决 GID 均为空。此结果覆盖该单表在新集群的逻辑恢复。
