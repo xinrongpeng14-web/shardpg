@@ -3093,9 +3093,15 @@ data_verified_conflict(Oid partition, uint64 group, uint64 index, uint64 keep,
            v->final_plsn == final_plsn;
 }
 
+/* The Raft conflict index can name a CONFIG or NOOP before the first
+ * discarded ParWAL record. Zero means the verified suffix contains no
+ * physical descriptor. Callers hold the group transition lock. */
+static bool raft_journal_suffix_first_plsn(RaftGroupCtx *ctx, int64 first_index,
+                                           int64 first_term, int64 *plsn);
+
 static bool
 data_group_stage_conflict(RaftGroupCtx *ctx, int64 conflict_index,
-                          int64 keep_plsn, int64 old_term,
+                          int64 *staged_keep, int64 old_term,
                           int64 replacement_term)
 {
     StringInfoData sql;
@@ -3103,8 +3109,7 @@ data_group_stage_conflict(RaftGroupCtx *ctx, int64 conflict_index,
     int64          local_oid;
     int64          observed_plsn = -1;
     bool           ok = false;
-    RaftLogEntry   old;
-    char          *old_hex = NULL;
+    int64          first_plsn, keep_plsn;
     int64          committed, applied;
     void         **permit;
 
@@ -3112,20 +3117,20 @@ data_group_stage_conflict(RaftGroupCtx *ctx, int64 conflict_index,
     committed = ctx->log->commit_index;
     applied = ctx->log->last_applied;
     SpinLockRelease(&ctx->log->mutex);
-    if (ctx->group_id <= RAFT_CONTROL_GROUP || conflict_index <= 0 ||
-        keep_plsn < 0 || keep_plsn == PG_INT64_MAX || old_term <= 0 || replacement_term <= old_term ||
-        conflict_index <= committed || conflict_index <= applied ||
-        !raft_journal_read(ctx, conflict_index, &old, &old_hex) ||
-        old.term != old_term || strcmp(old.op_type, RAFT_OP_PARWAL) ||
-        entry_partition_lsn(old.payload) != keep_plsn + 1 || !old_hex ||
+    *staged_keep = -1;
+    if (ctx->group_id <= RAFT_CONTROL_GROUP || conflict_index <= committed ||
+        conflict_index <= applied ||
+        !raft_journal_suffix_first_plsn(ctx, conflict_index, old_term, &first_plsn))
+        return false;
+    if (!first_plsn)
+        return true;
+    keep_plsn = first_plsn - 1;
+    if (replacement_term <= old_term ||
         !data_group_verify_rdl_physical(ctx, conflict_index - 1,
                                         &observed_plsn, NULL) ||
         observed_plsn != keep_plsn)
-    {
-        if (old_hex) pfree(old_hex);
         return false;
-    }
-    pfree(old_hex);
+    *staged_keep = keep_plsn;
     local_oid = group_local_partition(ctx);
     if (local_oid <= 0)
         return false;
@@ -3407,9 +3412,12 @@ data_group_reconcile_pending_conflict(RaftGroupCtx *ctx, int64 last_index,
     }
     else if (entry.term == intent.old_term)
     {
-        if (strcmp(entry.op_type, RAFT_OP_PARWAL) != 0 ||
-            hex == NULL || entry_partition_lsn(entry.payload) <= intent.keep_plsn ||
-            final_plsn <= intent.keep_plsn)
+        int64 first_plsn;
+
+        if (!raft_journal_suffix_first_plsn(ctx, intent.index, intent.old_term,
+                                            &first_plsn) ||
+            first_plsn <= 0 || first_plsn - 1 != intent.keep_plsn ||
+            final_plsn < first_plsn)
             goto corrupt;
         resolution = "restore_old";
     }
@@ -7597,6 +7605,49 @@ raft_journal_read(RaftGroupCtx *ctx, int64 index,
     }
     PG_END_TRY();
     return ok;
+}
+
+static bool
+raft_journal_suffix_first_plsn(RaftGroupCtx *ctx, int64 first_index,
+                               int64 first_term, int64 *plsn)
+{
+    RaftJournalGuard guard = {0};
+    uint64 last, commit, index;
+    volatile bool valid = false;
+
+    *plsn = 0;
+    if (first_index <= 0 || first_term <= 0 || !raft_journal_open(ctx, &guard))
+        return false;
+    PG_TRY();
+    {
+        valid = rdl_last_index(guard.journal, &last) == 0 &&
+                rdl_commit_index(guard.journal, &commit) == 0 &&
+                commit < (uint64)first_index && (uint64)first_index <= last &&
+                last <= PG_INT64_MAX;
+        for (index = (uint64)first_index; valid && index <= last; index++)
+        {
+            RaftLogEntry entry;
+            uint64 term;
+            const void *bytes;
+            size_t length;
+
+            valid = rdl_get(guard.journal, index, &term, &bytes, &length) == 0 &&
+                    (index != (uint64)first_index || term == (uint64)first_term) &&
+                    raft_journal_decode(index, term, bytes, length, &entry, NULL);
+            if (valid && strcmp(entry.op_type, RAFT_OP_PARWAL) == 0)
+            {
+                *plsn = entry_partition_lsn(entry.payload);
+                valid = *plsn > 0;
+                break;
+            }
+        }
+    }
+    PG_FINALLY();
+    {
+        raft_journal_close(&guard);
+    }
+    PG_END_TRY();
+    return valid;
 }
 
 /* Copy a bounded diagnostic batch from one validated durable view. Opening
@@ -18271,7 +18322,6 @@ handle_append_entries_inner(RaftGroupCtx *ctx, int64 in_term, int leader_id,
     volatile bool term_accepted = false;
     volatile bool term_fence_durable = false;
     volatile DataTermFence term_fence = {0};
-    int64        conflict_plsn = -1;
     int64        staged_keep_plsn = -1;
     int64        staged_old_term = 0;
     bool         staged_conflict = false;
@@ -18608,19 +18658,16 @@ handle_append_entries_inner(RaftGroupCtx *ctx, int64 in_term, int leader_id,
                      !data_entry_size_matches_hex(entry_payload,
                                                   entry_data_hex)))
                     return true;
-                if (strcmp(durable_old.op_type, RAFT_OP_PARWAL) == 0)
+                if (ctx->group_id > RAFT_CONTROL_GROUP)
                 {
-                    conflict_plsn = entry_partition_lsn(durable_old.payload);
-                    if (conflict_plsn <= 0 ||
-                        !data_group_stage_conflict(ctx, entry_idx,
-                                                   conflict_plsn - 1,
-                                                   durable_old.term,
-                                                   entry_term))
+                    if (!data_group_stage_conflict(ctx, entry_idx, &staged_keep_plsn,
+                                                   durable_old.term, entry_term))
                         return true;
-                    staged_conflict = true;
-                    staged_keep_plsn = conflict_plsn - 1;
+                    staged_conflict = staged_keep_plsn >= 0;
                     staged_old_term = durable_old.term;
                 }
+                else if (strcmp(durable_old.op_type, RAFT_OP_PARWAL) == 0)
+                    return true;
                 if (!raft_journal_truncate(ctx, entry_idx - 1))
                     return true;
                 /* T7.20：截掉的那段里若有未提交的 CONFIG，成员集必须退回 */
