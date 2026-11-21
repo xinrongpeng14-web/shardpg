@@ -13599,13 +13599,15 @@ control_identity_replication_target(int node, RniNodeIdentity *identity)
  * prefix. Building this evidence neither establishes a term barrier nor
  * promotes a learner; the ordinary election/commit paths must do that first. */
 static bool
-control_prefix_build(unsigned char **bytes, size_t *length, int64 *term_out)
+control_prefix_at_local_cut(unsigned char **bytes, size_t *length, int64 *term_out,
+                            int *observed_leader, bool compare_only)
 {
     RaftGroupCtx ctx;
     LOCKTAG transition;
     volatile bool valid = false;
     int64 term;
-    bool leader;
+    bool eligible;
+    int leader_id;
 
     *bytes = NULL; *length = 0; *term_out = 0;
     if (!pg_raft_raft_enabled || RaftGroups == NULL ||
@@ -13619,14 +13621,17 @@ control_prefix_build(unsigned char **bytes, size_t *length, int64 *term_out)
         RaftJournalGuard guard;
         SpinLockAcquire(&ctx.cons->mutex);
         term = ctx.cons->current_term;
-        leader = ctx.cons->state == RAFT_LEADER && !ctx.g->hs_failed &&
+        leader_id = ctx.cons->state == RAFT_LEADER ? pg_raft_node_id : ctx.cons->leader_id;
+        eligible = (ctx.cons->state == RAFT_LEADER ||
+                    (compare_only && ctx.cons->state == RAFT_FOLLOWER)) && !ctx.g->hs_failed &&
                  !ctx.g->physical_conflict_pending;
         SpinLockRelease(&ctx.cons->mutex);
-        if (leader && term > 0 && group_has_member(&ctx, pg_raft_node_id) &&
+        if (eligible && leader_id>0 && term > 0 && group_has_member(&ctx, pg_raft_node_id) &&
+            (leader_id==pg_raft_node_id || group_has_member(&ctx,leader_id)) &&
             raft_journal_open(&ctx, &guard))
         {
             valid = rcp_build(guard.journal, &control_node_genesis,
-                              (uint32) pg_raft_node_id, (uint64) term, bytes, length) == 0;
+                              (uint32) leader_id, (uint64) term, bytes, length) == 0;
             if (!valid)
             {
                 int saved_error = errno;
@@ -13634,7 +13639,10 @@ control_prefix_build(unsigned char **bytes, size_t *length, int64 *term_out)
                      pg_raft_node_id, (long long)term, strerror(saved_error));
             }
             raft_journal_close(&guard);
-            if (valid) *term_out = term;
+            if (valid) {
+                *term_out = term;
+                if (observed_leader) *observed_leader = leader_id;
+            }
         }
     }
     PG_FINALLY();
@@ -13643,6 +13651,12 @@ control_prefix_build(unsigned char **bytes, size_t *length, int64 *term_out)
     }
     PG_END_TRY();
     return valid;
+}
+
+static bool
+control_prefix_build(unsigned char **bytes, size_t *length, int64 *term_out)
+{
+    return control_prefix_at_local_cut(bytes,length,term_out,NULL,false);
 }
 
 PG_FUNCTION_INFO_V1(pg_raft_control_prefix_evidence);
@@ -13693,9 +13707,8 @@ pg_raft_control_prefix_evidence(PG_FUNCTION_ARGS)
  * applied boundary. The normal consensus log, node certificates and all
  * physical data groups remain in place. This payload contains no local
  * PGDATA paths, worker relation OIDs, passwords or node-local hardstate. */
-PG_FUNCTION_INFO_V1(pg_raft_control_state_image);
-Datum
-pg_raft_control_state_image(PG_FUNCTION_ARGS)
+static Datum
+capture_control_state(bool native_image, const bytea *candidate)
 {
     RaftGroupCtx ctx;
     RcpProof *proof = palloc0(sizeof(*proof));
@@ -13704,6 +13717,7 @@ pg_raft_control_state_image(PG_FUNCTION_ARGS)
     char cluster[37], hex[2 * RAFT_MEMBERSHIP_MAX_BLOB + 1];
     char genesis[RNI_CERT_MAX_BYTES * 2 + 1];
     int64 term, expected;
+    int source_leader=0;
     uint64 i;
     bool valid, owned, isnull, first = true;
     StringInfoData header;
@@ -13720,14 +13734,14 @@ pg_raft_control_state_image(PG_FUNCTION_ARGS)
     SpinLockAcquire(&ctx.cons->mutex);
     expected=ctx.cons->current_term;
     SpinLockRelease(&ctx.cons->mutex);
-    if (group_read_barrier(&ctx,expected)<=0 ||
-        !control_prefix_build(&wire,&length,&term))
+    if ((!candidate && group_read_barrier(&ctx,expected)<=0) ||
+        !control_prefix_at_local_cut(&wire,&length,&term,&source_leader,candidate!=NULL))
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
-            errmsg("control state capture needs a serving leader and a current majority")));
+            errmsg("control state snapshot requires an established local control history and current leader")));
     PG_TRY();
     {
         if (term!=expected || rcp_decode(wire,length,&control_node_genesis,
-                pg_raft_node_id,term,proof)<0 ||
+                source_leader,term,proof)<0 ||
             raft_membership_encode_snapshot(&proof->config,config,sizeof(config),&config_len)<0)
             elog(ERROR,"control image has no verified native membership boundary");
         rci_format_uuid(proof->config.identity.cluster_uuid,cluster);
@@ -13792,8 +13806,38 @@ pg_raft_control_state_image(PG_FUNCTION_ARGS)
         MemoryContextSwitchTo(caller);
         result=JsonbPGetDatum(DatumGetJsonbPCopy(result));
         raft_persist_spi_end(owned);
+        if (native_image)
+        {
+            char *projection=DatumGetCString(DirectFunctionCall1(jsonb_out,result));
+            RaftJournalGuard guard;
+            unsigned char *image=NULL;
+            size_t image_length=0;
+            int rc;
+            if (!raft_journal_open(&ctx,&guard))
+                elog(ERROR,"cannot open the control journal for state export");
+            rc=rni_control_image_build(guard.journal,&control_node_genesis,proof->committed,
+                                       term,projection,strlen(projection),&image,&image_length);
+            raft_journal_close(&guard);
+            if (rc<0) elog(ERROR,"control identity checkpoint could not be encoded");
+            PG_TRY();
+            {
+                if (candidate)
+                    result=BoolGetDatum(VARSIZE_ANY_EXHDR(candidate)==image_length &&
+                                        !memcmp(VARDATA_ANY(candidate),image,image_length));
+                else
+                {
+                    bytea *out=palloc(VARHDRSZ+image_length);
+                    SET_VARSIZE(out,VARHDRSZ+image_length);
+                    memcpy(VARDATA(out),image,image_length);
+                    result=PointerGetDatum(out);
+                }
+            }
+            PG_FINALLY(); { free(image); } PG_END_TRY();
+        }
         SpinLockAcquire(&ctx.cons->mutex);
-        valid=ctx.cons->state==RAFT_LEADER && ctx.cons->current_term==term;
+        valid=ctx.cons->current_term==term &&
+              ((ctx.cons->state==RAFT_LEADER && source_leader==pg_raft_node_id) ||
+               (candidate && ctx.cons->state==RAFT_FOLLOWER && ctx.cons->leader_id==source_leader));
         SpinLockRelease(&ctx.cons->mutex);
         SpinLockAcquire(&ctx.log->mutex);
         valid=valid && !ctx.log->apply_owner_pid && ctx.log->last_applied==(int64)proof->committed &&
@@ -13804,7 +13848,34 @@ pg_raft_control_state_image(PG_FUNCTION_ARGS)
                 errmsg("control state changed during capture")));
     }
     PG_FINALLY(); {rcp_release(proof);free(wire);} PG_END_TRY();
-    PG_RETURN_DATUM(result);
+    return result;
+}
+
+PG_FUNCTION_INFO_V1(pg_raft_control_state_image);
+Datum
+pg_raft_control_state_image(PG_FUNCTION_ARGS)
+{
+    return capture_control_state(false,NULL);
+}
+
+PG_FUNCTION_INFO_V1(pg_raft_control_state_snapshot);
+Datum
+pg_raft_control_state_snapshot(PG_FUNCTION_ARGS)
+{
+    return capture_control_state(true,NULL);
+}
+
+/* A follower can compare its own fully applied cut with a captured image.
+ * The result is local evidence only. No remote commit, vote, or compaction
+ * can be driven by this read-only function. */
+PG_FUNCTION_INFO_V1(pg_raft_control_state_snapshot_matches);
+Datum
+pg_raft_control_state_snapshot_matches(PG_FUNCTION_ARGS)
+{
+    bytea *candidate=PG_GETARG_BYTEA_PP(0);
+    if (!VARSIZE_ANY_EXHDR(candidate) || VARSIZE_ANY_EXHDR(candidate)>RCP_MAX_BYTES)
+        PG_RETURN_BOOL(false);
+    return capture_control_state(true,candidate);
 }
 
 /* Use the existing authenticated database connection. The returned target
