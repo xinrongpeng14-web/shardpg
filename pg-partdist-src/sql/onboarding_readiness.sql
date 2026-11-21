@@ -113,7 +113,22 @@ BEGIN
    END IF;
   END LOOP;
   observed:=partdist.addr_exec(endpoint.hostname,endpoint.port,format('SELECT partdist.pg_raft_membership_status(%s)::text',sh.shard_id))::jsonb;
-  IF observed IS DISTINCT FROM (proof-ARRAY['state','physical_plsn','verified_commit_index','source_cleanup_allowed']) THEN
+  -- The native verifier adds recovery evidence to the exact membership image.
+  -- Require that evidence and bind its index to the still-applied prefix.
+  -- The remaining JSON must match exactly, including the complete voter arrays.
+  IF proof->'local_recovery_verified' IS DISTINCT FROM 'true'::jsonb
+     OR proof->'baseline_incarnation_verified' IS DISTINCT FROM 'true'::jsonb
+     OR proof->'rdl_config_verified' IS DISTINCT FROM 'true'::jsonb
+     OR proof->'source_cleanup_allowed' IS DISTINCT FROM 'false'::jsonb
+     OR coalesce((proof->>'verified_commit_term')::bigint,0)<=0
+     OR coalesce((proof->>'verified_commit_index')::bigint,0)<=0
+     OR coalesce((proof->>'physical_plsn')::bigint,-1)<0
+     OR proof->'verified_commit_index' IS DISTINCT FROM observed->'last_applied'
+     OR proof->'verified_commit_index' IS DISTINCT FROM observed->'last_log_index'
+     OR proof->'verified_commit_index' IS DISTINCT FROM observed->'journal_commit_index'
+     OR observed IS DISTINCT FROM (proof-ARRAY['state','physical_plsn','verified_commit_index',
+          'verified_commit_term','source_cleanup_allowed','local_recovery_verified',
+          'baseline_incarnation_verified','rdl_config_verified']) THEN
    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('shard %s changed during table readiness verification',sh.shard_id),
     HINT='Wait for leader recovery, apply and metadata reconciliation, then retry. No write fence has been removed.';
   END IF;
