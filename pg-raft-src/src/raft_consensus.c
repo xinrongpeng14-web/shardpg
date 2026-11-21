@@ -690,6 +690,7 @@ static bool local_history_ensure(const RliRecord *record);
 static bool local_history_node_snapshot(RniNodeLedgerEntry *out);
 static void native_empty_recovery_install(void);
 static void native_clean_recovery_install(void);
+static const ShardNativeCrashRecoveryIOV2 *native_crash_io(void);
 static bool native_clean_authorized(const ShardManagedDatabaseProofV1 *);
 static bool native_unregistered_initial_mvcc(Oid);
 static void native_storage_install(void);
@@ -37352,7 +37353,10 @@ native_empty_finish(const ShardManagedDatabaseProofV1 *binding,XLogRecPtr progre
     if(!native_empty_held(binding) || progress==InvalidXLogRecPtr || GetFlushRecPtr(&tli)<progress) return false;
     (void)LockRelease(&empty_recovery.transition,ExclusiveLock,true);empty_recovery.control_held=false;
     if(!native_empty_fresh_barrier() || !native_empty_control_lock()) return false;
-    return native_empty_validate(binding)==1;
+    {
+        const ShardNativeCrashRecoveryIOV2 *crash = native_crash_io();
+        return native_empty_validate(binding)==1 && crash && crash->seal(binding, 0, NULL, 0);
+    }
 }
 
 static void
@@ -37381,6 +37385,7 @@ typedef struct NativeCleanRecovery
     RaftGroupCtx *groups;
     LOCKTAG *transitions;
     ShardFileSet *filesets;
+    ShardNativeWalCut *cuts;
     int fd;
     struct stat inode;
     bool active, node_held;
@@ -37485,6 +37490,7 @@ native_clean_end(void)
     if (clean_recovery.groups) pfree(clean_recovery.groups);
     if (clean_recovery.transitions) pfree(clean_recovery.transitions);
     if (clean_recovery.filesets) pfree(clean_recovery.filesets);
+    if (clean_recovery.cuts) pfree(clean_recovery.cuts);
     memset(&clean_recovery, 0, sizeof(clean_recovery)); clean_recovery.fd = -1;
 }
 
@@ -37524,7 +37530,8 @@ native_clean_identity(const ShardManagedDatabaseProofV1 *binding)
 }
 
 static bool
-native_clean_group(RaftGroupCtx *ctx, const RliRecord *record, ShardFileSet *fileset)
+native_clean_group(RaftGroupCtx *ctx, const RliRecord *record, ShardFileSet *fileset,
+                   ShardNativeWalCut *cut)
 {
     void **slot = find_rendezvous_variable("partdist_native_storage_io_v1");
     const ShardNativeStorageIOV1 *io = slot ? *slot : NULL;
@@ -37621,7 +37628,219 @@ native_clean_group(RaftGroupCtx *ctx, const RliRecord *record, ShardFileSet *fil
     if (!valid) return false;
     native_clean_stage = "fileset_registration";
     io->registration(fileset);
+    cut->group = ctx->group_id;
+    cut->generation = record->group_generation;
+    cut->incarnation = record->local_incarnation;
+    cut->relation = relation;
+    cut->index = last;
+    cut->term = scan.previous_term;
+    cut->plsn = physical;
     native_writer_release_preparation(relation);
+    return true;
+}
+
+static const ShardNativeCrashRecoveryIOV2 *
+native_crash_io(void)
+{
+    void **slot = find_rendezvous_variable("partdist_native_crash_recovery_io_v2");
+    const ShardNativeCrashRecoveryIOV2 *io = slot ? *slot : NULL;
+    return io && io->version == 2 && io->bytes == sizeof(*io) &&
+           io->startup && io->window && io->verify && io->inventory && io->seal ? io : NULL;
+}
+
+typedef struct NativeWalObservation
+{
+    struct NativeWalObservation *next;
+    XLogRecPtr end;
+    uint32 length;
+    uint8 rmid, info, digest[32];
+} NativeWalObservation;
+
+typedef struct NativeWalHistory
+{
+    FollowerOriginScan origin;
+    ShardNativeWalCut cut;
+    MemoryContext memory;
+    NativeWalObservation *next, *tail;
+    uint64 latest_plsn, max_origin, last_local_origin;
+    uint64 native_records, matched_records, foreign_records;
+    bool checked_cut;
+} NativeWalHistory;
+
+/* Keep one fingerprint per matching native record. The reader owns its
+ * transient raw buffers. The independent RDL walk consumes this ordered
+ * list exactly once, so an omission on either side fails recovery. */
+static bool
+native_wal_observe(void *arg, XLogRecPtr end, uint8 rmid, uint8 info,
+                   const char *raw, uint32 length)
+{
+    NativeWalHistory *h = arg;
+    NativeWalObservation *record = MemoryContextAllocZero(h->memory, sizeof(*record));
+    record->end = end;
+    record->length = length;
+    record->rmid = rmid;
+    record->info = info;
+    if (!local_history_sha256((const unsigned char *)raw, length, record->digest)) return false;
+    if (h->tail)
+    {
+        if (h->tail->end >= end) return false;
+        h->tail->next = record;
+    }
+    else h->next = record;
+    h->tail = record;
+    h->native_records++;
+    return true;
+}
+
+static bool
+native_wal_consume(NativeWalHistory *h, const DataPhysicalDescriptor *d,
+                   uint64 index, uint64 term, const void *bytes, size_t length)
+{
+    NativeWalObservation *next = h->next;
+    RaftLogEntry entry;
+    uint8 digest[32];
+    char *hex = NULL, *raw;
+    bool valid;
+
+    if (!next || next->end != d->orig_lsn || next->rmid != d->rmid ||
+        next->info != d->info || next->length != d->nbytes)
+    {
+        ereport(LOG, (errmsg("pg_raft: unmatched local WAL for group " UINT64_FORMAT
+                             " at Raft index " UINT64_FORMAT " and PLSN " UINT64_FORMAT,
+                             h->cut.group, index, d->plsn),
+                      errdetail("Original WAL end %X/%08X, next observed end %X/%08X.",
+                                LSN_FORMAT_ARGS(d->orig_lsn), LSN_FORMAT_ARGS(next ? next->end : 0))));
+        return false;
+    }
+    if (!raft_journal_decode(index, term, bytes, length, &entry, &hex)) return false;
+    raw = palloc(next->length);
+    valid = hex_decode(hex, strlen(hex), raw) == next->length &&
+            local_history_sha256((const unsigned char *)raw, next->length, digest) &&
+            memcmp(next->digest, digest, sizeof(digest)) == 0;
+    pfree(raw);
+    pfree(hex);
+    if (valid)
+    {
+        h->next = next->next;
+        h->matched_records++;
+    }
+    return valid;
+}
+
+static int
+native_wal_entry(void *arg, uint64 index, uint64 term, const void *bytes, size_t length)
+{
+    NativeWalHistory *h = arg;
+    RaftMembershipMachine *m = &h->origin.replay.machine;
+    RaftLogEntry entry;
+    DataPhysicalDescriptor d;
+    bool local;
+
+    if (h->origin.entry_term != term)
+    {
+        h->origin.found = false;
+        h->origin.entry_term = term;
+    }
+    if (data_follower_origin_visit(&h->origin, index, term, bytes, length) != 0 ||
+        !raft_journal_decode(index, term, bytes, length, &entry, NULL)) return -1;
+    if (!strcmp(entry.op_type, RAFT_OP_PARWAL))
+    {
+        if (!data_descriptor_parse(entry.payload, &d) ||
+            (d.plsn != h->latest_plsn && d.plsn != h->latest_plsn + 1)) return -1;
+        if (d.plsn > h->latest_plsn && (d.flags == PARTWAL_FLAG_DATA || d.flags == 0))
+        {
+            if (index > h->cut.index)
+            {
+                if (h->origin.found)
+                {
+                    if (raft_membership_is_voter(&m->effective, h->origin.origin.node_id) != 1) return -1;
+                    local = control_identity_equal(&h->origin.origin, &control_local_identity);
+                }
+                else if (!m->has_pending && m->committed.phase == RAFT_MEMBERSHIP_STABLE &&
+                         m->committed.old_count == 1 && m->committed.old_voters[0] == (uint32)pg_raft_node_id &&
+                         m->committed.new_count == 0)
+                    local = true;
+                else return -1;
+                /* Native redo compares page LSNs, including pages carried
+                 * by an earlier foreign writer. Establish ordering across
+                 * each local/foreign change of writer for this relation. */
+                if (local)
+                {
+                    if (d.orig_lsn <= h->max_origin ||
+                        !native_wal_consume(h, &d, index, term, bytes, length)) return -1;
+                    h->last_local_origin = d.orig_lsn;
+                }
+                else
+                {
+                    if (h->last_local_origin && d.orig_lsn <= h->last_local_origin) return -1;
+                    h->foreign_records++;
+                }
+            }
+            h->max_origin = Max(h->max_origin, d.orig_lsn);
+        }
+        h->latest_plsn = d.plsn;
+    }
+    if (index == h->cut.index)
+    {
+        h->checked_cut = term == h->cut.term && h->latest_plsn == h->cut.plsn;
+        if (!h->checked_cut) return -1;
+    }
+    return 0;
+}
+
+static bool
+native_crash_verify(const ShardManagedDatabaseProofV1 *binding, const ShardNativeCrashRecoveryIOV2 *io)
+{
+    ShardNativeWalWindow window = {0};
+    size_t i;
+    ShardNativeWalCut *cuts = NULL;
+    if (clean_recovery.count)
+    {
+        Size size = mul_size(clean_recovery.count, sizeof(*cuts));
+        cuts = palloc(size);
+        memcpy(cuts, clean_recovery.cuts, size);
+    }
+    if (!io->window(binding, clean_recovery.sequence, cuts, clean_recovery.count, &window)) return false;
+    if (!clean_recovery.count) return io->verify(&window, NULL, NULL, NULL);
+    for (i = 0; i < clean_recovery.count; i++)
+    {
+        RaftGroupCtx *ctx = &clean_recovery.groups[i];
+        RaftJournalGuard guard = {0};
+        RaftMembershipConfig genesis;
+        RaftMembershipMachine recovered;
+        NativeWalHistory history = {0};
+        volatile bool valid = false;
+        uint64 last, visited;
+        native_clean_stage_group = ctx->group_id;
+        history.cut = cuts[i];
+        history.origin.entry_index = UINT64_MAX;
+        if (!data_group_replay_genesis(ctx, &genesis) || !raft_journal_open(ctx, &guard)) return false;
+        PG_TRY();
+        {
+            history.memory = AllocSetContextCreate(CurrentMemoryContext, "native WAL evidence", ALLOCSET_DEFAULT_SIZES);
+            valid = rdl_commit_index(guard.journal, &history.origin.commit) == 0 &&
+                    rdl_last_index(guard.journal, &last) == 0 && last == history.origin.commit &&
+                    io->verify(&window, &clean_recovery.filesets[i], native_wal_observe, &history) &&
+                    raft_membership_replay_begin(&history.origin.replay, &genesis, last, last) == 0 &&
+                    data_replay_cleanup_capability(guard.journal, &history.origin.replay) &&
+                    rdl_visit_entries(guard.journal, 1, SIZE_MAX, native_wal_entry, &history, &visited) == 0 &&
+                    visited == last && history.checked_cut && history.next == NULL &&
+                    raft_membership_replay_finish(&history.origin.replay, &recovered) == 0;
+            if (history.next)
+                elog(LOG, "pg_raft: unaccounted local WAL for group " UINT64_FORMAT " at %X/%08X",
+                     history.cut.group, LSN_FORMAT_ARGS(history.next->end));
+            if (valid)
+                elog(LOG, "pg_raft: verified local crash WAL group " UINT64_FORMAT
+                     " sealed_index=" UINT64_FORMAT " committed_index=" UINT64_FORMAT
+                     " native_records=" UINT64_FORMAT " matched_records=" UINT64_FORMAT
+                     " foreign_records=" UINT64_FORMAT, history.cut.group, history.cut.index, last,
+                     history.native_records, history.matched_records, history.foreign_records);
+            MemoryContextDelete(history.memory);
+        }
+        PG_FINALLY(); { raft_journal_close(&guard); } PG_END_TRY();
+        if (!valid) return false;
+    }
+    pfree(cuts);
     return true;
 }
 
@@ -37630,15 +37849,18 @@ native_clean_validate(const ShardManagedDatabaseProofV1 *binding)
 {
     void **slot = find_rendezvous_variable("partdist_native_clean_recovery_io_v2");
     const ShardNativeCleanRecoveryIOV2 *io = slot ? *slot : NULL;
+    const ShardNativeCrashRecoveryIOV2 *crash = native_crash_io();
     size_t i;
-    bool owned, isnull, pending = true;
+    bool owned, isnull, pending = true, clean;
     Datum value;
     native_clean_stage = "node_identity_and_scope";
     native_clean_stage_group = 0;
     if (!native_clean_held(binding) || !native_clean_identity(binding) || !io ||
         io->version != 2 || io->bytes != sizeof(*io) || !io->startup_clean || !io->inventory ||
-        !io->startup_clean(binding->system_identifier)) return false;
-    /* This path certifies normal completed work after clean PG shutdown.
+        !crash) return false;
+    clean = io->startup_clean(binding->system_identifier);
+    if (!clean && !crash->startup(binding->system_identifier)) return false;
+    /* This path certifies completed work only.
      * Prepared/native recovery must finish independently before it can open
      * business admission; absence of an SQL decision is never an ABORT. */
     native_clean_stage = "prepared_transactions";
@@ -37652,11 +37874,16 @@ native_clean_validate(const ShardManagedDatabaseProofV1 *binding)
     if (pending) return false;
     for (i = 0; i < clean_recovery.count; i++)
         if (!native_clean_group(&clean_recovery.groups[i], &clean_recovery.records[i],
-                                 &clean_recovery.filesets[i])) return false;
+                                 &clean_recovery.filesets[i], &clean_recovery.cuts[i])) return false;
     native_clean_stage = "complete_fileset_inventory";
     native_clean_stage_group = 0;
-    return native_clean_identity(binding) && io->inventory(binding, clean_recovery.filesets, clean_recovery.count,
-                       clean_recovery.retired, clean_recovery.retired_count);
+    if (!native_clean_identity(binding) ||
+        !(clean ? io->inventory : crash->inventory)(binding, clean_recovery.filesets, clean_recovery.count,
+                                                   clean_recovery.retired, clean_recovery.retired_count))
+        return false;
+    if (clean) return true;
+    native_clean_stage = "local_wal_against_committed_epoch";
+    return native_crash_verify(binding, crash);
 }
 
 static int
@@ -37757,13 +37984,15 @@ native_clean_begin(const ShardManagedDatabaseProofV1 *binding)
     struct flock pin = {0};
     char path[MAXPGPATH];
     volatile bool valid = false;
-    native_clean_stage = "startup_clean_and_provider";
+    const ShardNativeCrashRecoveryIOV2 *crash = native_crash_io();
+    native_clean_stage = "startup_state_and_recovery_provider";
     native_clean_stage_group = 0;
     if (!binding || clean_recovery.active || !IsTransactionState() || MyBackendType != B_BG_WORKER ||
         !io || io->version != 2 || io->bytes != sizeof(*io) || !io->startup_clean ||
-        !exclusive || !*exclusive || !io->startup_clean(binding->system_identifier))
+        !exclusive || !*exclusive || !crash ||
+        (!io->startup_clean(binding->system_identifier) && !crash->startup(binding->system_identifier)))
     {
-        elog(LOG, "pg_raft: native clean recovery pending at %s", native_clean_stage);
+        elog(LOG, "pg_raft: native node recovery pending at %s", native_clean_stage);
         return 0;
     }
     clean_recovery.binding = *binding;
@@ -37809,6 +38038,8 @@ native_clean_begin(const ShardManagedDatabaseProofV1 *binding)
                     clean_recovery.count * sizeof(*clean_recovery.groups));
                 clean_recovery.transitions = MemoryContextAllocZero(TopMemoryContext,
                     clean_recovery.count * sizeof(*clean_recovery.transitions));
+                clean_recovery.cuts = MemoryContextAllocZero(TopMemoryContext,
+                    clean_recovery.count * sizeof(*clean_recovery.cuts));
                 clean_recovery.filesets = MemoryContextAllocZero(TopMemoryContext,
                     clean_recovery.count * sizeof(*clean_recovery.filesets));
             }
@@ -37886,7 +38117,7 @@ native_clean_begin(const ShardManagedDatabaseProofV1 *binding)
     PG_CATCH(); { native_clean_end(); PG_RE_THROW(); } PG_END_TRY();
     if (!valid)
     {
-        elog(LOG, "pg_raft: native clean recovery pending at %s group %llu",
+        elog(LOG, "pg_raft: native node recovery pending at %s group %llu",
              native_clean_stage, (unsigned long long)native_clean_stage_group);
         native_clean_end();
     }
@@ -37903,7 +38134,7 @@ native_clean_finish(const ShardManagedDatabaseProofV1 *binding, XLogRecPtr progr
     native_clean_stage_group = 0;
     if(!native_clean_held(binding) || progress==InvalidXLogRecPtr || GetFlushRecPtr(&tli)<progress)
     {
-        elog(LOG, "pg_raft: native clean recovery pending at %s", native_clean_stage);
+        elog(LOG, "pg_raft: native node recovery pending at %s", native_clean_stage);
         return false;
     }
     native_clean_unlock_groups();
@@ -37914,8 +38145,14 @@ native_clean_finish(const ShardManagedDatabaseProofV1 *binding, XLogRecPtr progr
      * The saved slot generation is only a guard against reuse, never a
      * cached physical/configuration/commit or application certificate. */
     if (valid) valid = native_clean_validate(binding);
+    if (valid)
+    {
+        const ShardNativeCrashRecoveryIOV2 *crash = native_crash_io();
+        native_clean_stage = "durable_local_wal_seal";
+        valid = crash && crash->seal(binding, clean_recovery.sequence, clean_recovery.cuts, clean_recovery.count);
+    }
     if (!valid)
-        elog(LOG, "pg_raft: native clean recovery pending at %s group %llu",
+        elog(LOG, "pg_raft: native node recovery pending at %s group %llu",
              native_clean_stage, (unsigned long long)native_clean_stage_group);
     return valid;
 }

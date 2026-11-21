@@ -397,3 +397,23 @@ print(installed, scalar("control_receiver",
 保留这次请求的镜像文件。连接中断后，使用原文件和同一接收端重试。对于已暂存的原镜像，暂存可按字节确认回执。对于当前已激活的镜像，激活返回同一索引。若报接收端投影尚未稳定，先查看控制组 leader、提交和应用位置。首次暂存要求双方仍在同一已应用边界；原镜像错过该边界时，需要另存一份新请求的镜像。不要改写原请求文件。接收端已经激活更高索引时，以当前控制组状态和对应镜像核实结果。
 
 激活后，在接收端查询 `partdist.pg_raft_membership_status(0)`。用 `journal_base_index` 和 `journal_base_term` 核对已实际截断的日志边界。单独保存成员配置时，`configuration_snapshot_index` 可大于零，而日志边界仍为零。重启后还应核对成员、提交和应用位置，以及业务分片的路由和数据。这里操作的是组 0。数据分片的堆、索引、事务状态和物理回放进度仍按前文的副本迁移、恢复及清理流程验证。
+
+## 业务节点立即停机后的检查
+
+在隔离测试机上，以每个实例的 PostgreSQL 系统用户执行 `pg_ctl -D "$PGDATA" -m immediate -w stop`。全节点模拟停电时，同时向各个独立实例发出这条命令，等所有命令退出后再启动。沿用原来的 PGDATA、端口、配置和启动选项。PostgreSQL 会在启动日志中记录崩溃恢复的起止 WAL 位置。该试验保留操作系统和磁盘供电。
+
+在管理机上直连每个节点的管理数据库，检查就绪状态、控制组和未决事务。分片成员状态和事务决议应在该分片的各投票节点上查。下面的分片号和事务号使用现场原请求的值。
+
+```sql
+SELECT partdist.node_recovery_ready(), partdist.demux_is_ready();
+SELECT partdist.pg_raft_membership_status(0);
+SELECT partdist.pg_raft_membership_status(102011);
+SELECT verdict, commit_ts FROM partdist.dtx_peek(102011, 20481);
+SELECT gid, prepared FROM pg_prepared_xacts ORDER BY prepared;
+```
+
+已使用的数据节点在整节点恢复核验完成时，将本机 PG WAL 标记、检查点、节点与数据库身份，以及各数据组的世代、Raft 索引、任期和物理 PLSN 同步到 `PGDATA/pg_shard_native_wal_seal`。异常停机后，恢复程序从这个标记读取本机 WAL，按真实文件标识识别分片记录，并与已提交 Raft 日志中由本节点产生的物理记录逐条核对。外来记录按所属任期、成员配置、ParWAL 和本地物理回放进度核对。有决议的事务仍按原事务号收尾。正常提交不触发这次整节点扫描。
+
+两个就绪值都为真后，检查各数据组的成员、已提交及已应用位置，再通过当期主副本读屏障核对业务数据。分片决议存在而节点尚未就绪时，保留原操作键并等待恢复。向管理入口查询原 `operation-status`，按其已确认阶段续做迁移或缩容。对已经返回或结果未知的业务提交，先查原首分片和原事务号。
+
+若日志报告缺少本机 WAL 标记、校验和错误、无法读取完整 WAL 区间，或分片原始切点不匹配，请保存报错的本机 LSN、组号、原请求号和 PGDATA。恢复被移走的文件只可使用经核对的本节点同一原件。`pg_shard_native_wal_pending` 由恢复程序在完成核对后清除。保留它可以防止故障节点经过一次正常停启便跳过原有的恢复要求。若所需本机 WAL 已回收、已出现不连续区间或副本身份已变更，需要另外的可信恢复来源。继续保留源副本和恢复证据。

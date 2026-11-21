@@ -22,6 +22,9 @@
 #include "access/transam.h"
 #include "access/xact.h"
 #include "access/xlog.h"
+#include "access/xloginsert.h"
+#include "access/xlogrecovery.h"
+#include "access/xlog_internal.h"
 #include "catalog/namespace.h"
 #include "catalog/pg_am_d.h"
 #include "catalog/pg_class.h"
@@ -38,6 +41,7 @@
 #include "miscadmin.h"
 #include "parser/parser.h"
 #include "port/pg_crc32c.h"
+#include "postmaster/bgwriter.h"
 #include "storage/ipc.h"
 #include "storage/lwlock.h"
 #include "storage/proc.h"
@@ -117,6 +121,10 @@ static Oid initial_checkpoint_relation;
 static RelFileNumber initial_checkpoint_file;
 static bool initial_checkpoint_borrowed;
 static bool native_startup_was_clean;
+static bool native_startup_was_interrupted;
+static TimeLineID native_startup_timeline;
+static XLogRecPtr native_startup_redo;
+static void native_observe_startup(void);
 static uint64 native_startup_system_identifier;
 
 /* The native initializer has already checked the complete allocation,
@@ -173,6 +181,7 @@ ShardSchemaCreateShmemStartup(void)
     registry = ShmemInitStruct("ShardPG schema tasks v1", sizeof(*registry), &found);
     if (!found) memset(registry, 0, sizeof(*registry));
     LWLockRelease(AddinShmemInitLock);
+    if (!IsUnderPostmaster) native_observe_startup();
 }
 
 static bool
@@ -1232,14 +1241,247 @@ native_committed_layout(const ShardNativeStorageOriginV1 *origin,
 static bool
 native_clean_startup(uint64 system_identifier)
 {
-    return native_startup_was_clean && native_startup_system_identifier == system_identifier;
+    return native_startup_was_clean && native_startup_system_identifier == system_identifier &&
+           !RecoveryInProgress() && GetXLogReplayRecPtr(NULL) == InvalidXLogRecPtr;
+}
+
+typedef struct NativeWalSeal
+{
+    uint32 magic, version;
+    ShardManagedDatabaseProofV1 binding;
+    uint64 rli_sequence;
+    TimeLineID timeline;
+    XLogRecPtr start, end, checkpoint_redo;
+    uint8 nonce[16];
+    uint32 count;
+    pg_crc32c crc;
+    ShardNativeWalCut cuts[FLEXIBLE_ARRAY_MEMBER];
+} NativeWalSeal;
+
+static bool
+native_crash_startup(uint64 system_identifier)
+{
+    return native_startup_was_interrupted && enableFsync && fullPageWrites &&
+           !RecoveryInProgress() && system_identifier == native_startup_system_identifier &&
+           GetWALInsertionTimeLine() == native_startup_timeline;
+}
+
+/* The postmaster also reinitializes shared memory after an abnormal child
+ * exit. Observe pg_control on each such start. A subsequent fast shutdown
+ * of a still-fenced node must not convert an unresolved crash into a clean
+ * start. Keep that requirement durable until the full proof is resealed. */
+static void
+native_observe_startup(void)
+{
+    bool crc_ok = false;
+    ControlFileData *control = get_controlfile(DataDir, &crc_ok);
+    char latch[MAXPGPATH], seal[MAXPGPATH], history[MAXPGPATH];
+    struct stat st;
+    uint64 pending = 0;
+    bool has_latch, has_seal, has_history;
+
+    native_startup_was_clean = native_startup_was_interrupted = false;
+    native_startup_system_identifier = 0;
+    native_startup_timeline = 0;
+    native_startup_redo = InvalidXLogRecPtr;
+    if (!crc_ok || !control ||
+        (control->state != DB_SHUTDOWNED && control->state != DB_IN_PRODUCTION &&
+         control->state != DB_IN_CRASH_RECOVERY && control->state != DB_SHUTDOWNING))
+    {
+        if (control) pfree(control);
+        return;
+    }
+    snprintf(latch, sizeof(latch), "%s/pg_shard_native_wal_pending", DataDir);
+    snprintf(seal, sizeof(seal), "%s/pg_shard_native_wal_seal", DataDir);
+    has_latch = native_layout_read_exact(latch, &pending, sizeof(pending));
+    if (has_latch && ShardDurableSyncDirectory(DataDir))
+        elog(ERROR, "cannot synchronize pending node crash recovery: %m");
+    has_seal = lstat(seal, &st) == 0;
+    if (!has_seal && errno != ENOENT)
+        elog(ERROR, "cannot inspect native recovery WAL seal: %m");
+    snprintf(history, sizeof(history), "%s/pg_raft_local_incarnation.history", DataDir);
+    has_history = lstat(history, &st) == 0;
+    if (!has_history && errno != ENOENT)
+        elog(ERROR, "cannot inspect native replica history: %m");
+    if (has_latch && pending != control->system_identifier)
+        elog(ERROR, "pending native crash recovery belongs to another database system");
+    if ((has_seal || has_history) && control->state != DB_SHUTDOWNED && !has_latch)
+    {
+        pending = control->system_identifier;
+        native_layout_write(latch, &pending, sizeof(pending));
+        has_latch = true;
+    }
+    native_startup_was_clean = control->state == DB_SHUTDOWNED && !has_latch;
+    native_startup_was_interrupted = control->state != DB_SHUTDOWNED || has_latch;
+    native_startup_system_identifier = control->system_identifier;
+    native_startup_timeline = control->checkPointCopy.ThisTimeLineID;
+    native_startup_redo = control->checkPointCopy.redo;
+    pfree(control);
+}
+
+void
+ShardNativeAdvanceWal(XLogRecPtr target)
+{
+    /* A promotion checkpoint can recycle the very WAL this boot is still
+     * authenticating. Raft may elect and replay while the node is fenced.
+     * The promotion caller retries this step before it grants write service. */
+    if (native_startup_was_interrupted && target != InvalidXLogRecPtr)
+    {
+        if (!RecoveryInProgress() && GetFlushRecPtr(NULL) > target) return;
+        if (!ShardRecoveryTryEnterTransaction())
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("native WAL advancement is waiting for node crash recovery"),
+                            errhint("Preserve the local WAL seal and retry promotion after node recovery completes.")));
+    }
+    XLogRequestInsertPositionAdvance(target);
+}
+
+/* The nonce in the actual WAL record makes a cursor copied from another
+ * boot or timeline insufficient. PostgreSQL ignores XLOG_NOOP during redo. */
+static XLogRecPtr
+native_wal_marker(uint8 nonce[16], XLogRecPtr *start)
+{
+    XLogRecPtr end;
+    if (!pg_strong_random(nonce, 16))
+        elog(ERROR, "could not generate native crash-recovery marker");
+    XLogBeginInsert();
+    XLogRegisterData((char *)nonce, 16);
+    end = XLogInsert(RM_XLOG_ID, XLOG_NOOP);
+    *start = ProcLastRecPtr;
+    XLogFlush(end);
+    return end;
+}
+
+static bool
+native_wal_seal(const ShardManagedDatabaseProofV1 *binding, uint64 sequence,
+                const ShardNativeWalCut *cuts, size_t count)
+{
+    NativeWalSeal *seal;
+    Size size;
+    char path[MAXPGPATH];
+    bool crc_ok = false;
+    ControlFileData *control;
+    ShardNativeWalWindow published = {0};
+    uint8 nonce[16];
+    XLogRecPtr start;
+    if (!binding || !enableFsync || !ShardRecoveryExclusiveHeld(binding) ||
+        binding->system_identifier != GetSystemIdentifier() || RecoveryInProgress())
+        return false;
+    if (!sequence)
+    {
+        /* The caller proved no historical data group under the same node
+         * fence. Never discard an existing used-node seal on this path. */
+        struct stat st;
+        snprintf(path, sizeof(path), "%s/pg_shard_native_wal_seal", DataDir);
+        if (lstat(path, &st) == 0 || errno != ENOENT) return false;
+        snprintf(path, sizeof(path), "%s/pg_shard_native_wal_pending", DataDir);
+        if (!native_startup_was_interrupted) return true;
+        if (unlink(path) != 0 && errno != ENOENT) return false;
+        return ShardDurableSyncDirectory(DataDir) == 0;
+    }
+    size = add_size(offsetof(NativeWalSeal, cuts), mul_size(count, sizeof(*cuts)));
+    seal = palloc0(size);
+    seal->count = count;
+    if (count) memcpy(seal->cuts, cuts, sizeof(*cuts) * count);
+    seal->magic = UINT32_C(0x57534333);
+    seal->version = 3;
+    seal->binding = *binding;
+    seal->rli_sequence = sequence;
+    seal->timeline = GetWALInsertionTimeLine();
+    seal->end = native_wal_marker(seal->nonce, &seal->start);
+    /* A restart must not replay older local page updates across the
+     * physical state already certified under the node and relation fences. */
+    RequestCheckpoint(CHECKPOINT_IMMEDIATE | CHECKPOINT_FORCE | CHECKPOINT_WAIT);
+    control = get_controlfile(DataDir, &crc_ok);
+    if (!control || !crc_ok || !control->checkPointCopy.fullPageWrites || control->system_identifier != binding->system_identifier ||
+        control->checkPointCopy.ThisTimeLineID != seal->timeline ||
+        control->checkPointCopy.redo < seal->end)
+    {
+        if (control) pfree(control);
+        return false;
+    }
+    seal->checkpoint_redo = control->checkPointCopy.redo;
+    pfree(control);
+    /* A checkpoint may also satisfy a previously requested promotion
+     * advance. Publish only a marker still connected to the current WAL. */
+    published.start = seal->start;
+    published.first_end = seal->end;
+    memcpy(published.nonce, seal->nonce, sizeof(published.nonce));
+    published.end = native_wal_marker(nonce, &start);
+    if (!PartWALVerifyNativeWindow(&published, NULL, NULL, NULL)) return false;
+    INIT_CRC32C(seal->crc);
+    COMP_CRC32C(seal->crc, seal, offsetof(NativeWalSeal, crc));
+    COMP_CRC32C(seal->crc, seal->cuts, count * sizeof(*cuts));
+    FIN_CRC32C(seal->crc);
+    snprintf(path, sizeof(path), "%s/pg_shard_native_wal_seal", DataDir);
+    native_layout_write(path, seal, size);
+    pfree(seal);
+    if (native_startup_was_interrupted)
+    {
+        snprintf(path, sizeof(path), "%s/pg_shard_native_wal_pending", DataDir);
+        if ((unlink(path) != 0 && errno != ENOENT) || ShardDurableSyncDirectory(DataDir))
+            elog(ERROR, "could not durably finish native crash recovery: %m");
+    }
+    return true;
+}
+
+static bool
+native_wal_window(const ShardManagedDatabaseProofV1 *binding, uint64 sequence,
+                  ShardNativeWalCut *cuts, size_t count, ShardNativeWalWindow *window)
+{
+    NativeWalSeal *seal;
+    Size size;
+    size_t i;
+    pg_crc32c crc;
+    char path[MAXPGPATH];
+    uint8 nonce[16];
+    XLogRecPtr start;
+    if (!binding || !window || !ShardRecoveryExclusiveHeld(binding) ||
+        !native_crash_startup(binding->system_identifier))
+        return false;
+    snprintf(path, sizeof(path), "%s/pg_shard_native_wal_seal", DataDir);
+    size = add_size(offsetof(NativeWalSeal, cuts), mul_size(count, sizeof(*cuts)));
+    seal = palloc0(size);
+    if (!native_layout_read_exact(path, seal, size))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("native crash recovery has no verified local WAL seal"),
+                        errhint("Retain the node and its original recovery evidence. A foreign ParWAL position cannot initialize this seal->")));
+    if (ShardDurableSyncDirectory(DataDir))
+        elog(ERROR, "could not synchronize the directory of the native crash recovery seal: %m");
+    INIT_CRC32C(crc);
+    COMP_CRC32C(crc, seal, offsetof(NativeWalSeal, crc));
+    COMP_CRC32C(crc, seal->cuts, count * sizeof(*cuts));
+    FIN_CRC32C(crc);
+    if (seal->magic != UINT32_C(0x57534333) || seal->version != 3 || seal->count != count ||
+        !EQ_CRC32C(seal->crc, crc) || memcmp(&seal->binding, binding, sizeof(*binding)) ||
+        seal->rli_sequence != sequence || seal->timeline != native_startup_timeline ||
+        !seal->start || seal->end <= seal->start || seal->checkpoint_redo < seal->end ||
+        native_startup_redo < seal->checkpoint_redo || seal->end > GetFlushRecPtr(NULL))
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("native crash recovery WAL seal does not match this node's durable identity, timeline or replica history")));
+    for (i = 0; i < count; i++)
+    {
+        const ShardNativeWalCut *old = &seal->cuts[i];
+        if (old->group != cuts[i].group || old->generation != cuts[i].generation ||
+            old->incarnation != cuts[i].incarnation || old->relation != cuts[i].relation ||
+            !old->index || !old->term || old->index > cuts[i].index || old->plsn > cuts[i].plsn)
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("native crash recovery WAL seal conflicts with the original replica cut")));
+        cuts[i] = *old;
+    }
+    window->start = seal->start;
+    window->first_end = seal->end;
+    memcpy(window->nonce, seal->nonce, sizeof(window->nonce));
+    pfree(seal);
+    window->end = native_wal_marker(nonce, &start);
+    return window->end > window->first_end;
 }
 
 /* Native RLI supplies the complete inventory; directory enumeration can
  * reject an orphan, never invent a replica. This callback neither replays a
  * foreign PG WAL position nor initializes missing historical storage. */
 static bool
-native_clean_inventory(const ShardManagedDatabaseProofV1 *binding,
+native_used_inventory(const ShardManagedDatabaseProofV1 *binding,
                        const ShardFileSet *filesets, size_t count,
                        const ShardRetiredReplicaV1 *retired, size_t retired_count)
 {
@@ -1250,7 +1492,8 @@ native_clean_inventory(const ShardManagedDatabaseProofV1 *binding,
     Oid *archives;
     bool valid = true;
 
-    if (!binding || !native_clean_startup(binding->system_identifier) ||
+    if (!binding || (!native_clean_startup(binding->system_identifier) &&
+                     !native_crash_startup(binding->system_identifier)) ||
         !ShardRecoveryExclusiveHeld(binding) || binding->database_oid != MyDatabaseId)
         return false;
     if ((uint64)pg_strtoint64(spi_scalar("SELECT count(*)::text FROM partdist.shard_identity")) != count)
@@ -1305,6 +1548,15 @@ native_clean_inventory(const ShardManagedDatabaseProofV1 *binding,
     return valid && seen == count + retired_count;
 }
 
+static bool
+native_clean_inventory(const ShardManagedDatabaseProofV1 *binding,
+                       const ShardFileSet *filesets, size_t count,
+                       const ShardRetiredReplicaV1 *retired, size_t retired_count)
+{
+    return binding && native_clean_startup(binding->system_identifier) &&
+           native_used_inventory(binding, filesets, count, retired, retired_count);
+}
+
 bool
 ShardSchemaCreateInstalled(void)
 {
@@ -1312,6 +1564,9 @@ ShardSchemaCreateInstalled(void)
         *find_rendezvous_variable("partdist_native_storage_io_v1");
     const ShardNativeCleanRecoveryIOV2 *recovery =
         *find_rendezvous_variable("partdist_native_clean_recovery_io_v2");
+
+    const ShardNativeCrashRecoveryIOV2 *crash =
+        *find_rendezvous_variable("partdist_native_crash_recovery_io_v2");
 
     /* This profile uses native committed identities and immutable layouts,
      * independently of the older mutable-FSI worker provider. Observe the
@@ -1327,7 +1582,11 @@ ShardSchemaCreateInstalled(void)
         io->build == BuildShardFileSet && io->registration == RegisterShardFileSet &&
         io->checkpoint == ReadPartWALCheckpointDurable &&
         recovery && recovery->version == 2 && recovery->bytes == sizeof(*recovery) &&
-        recovery->startup_clean == native_clean_startup && recovery->inventory == native_clean_inventory;
+        recovery->startup_clean == native_clean_startup && recovery->inventory == native_clean_inventory &&
+        crash && crash->version == 2 && crash->bytes == sizeof(*crash) &&
+        crash->startup == native_crash_startup && crash->window == native_wal_window &&
+        crash->verify == PartWALVerifyNativeWindow && crash->inventory == native_used_inventory &&
+        crash->seal == native_wal_seal;
 }
 
 void
@@ -1337,18 +1596,9 @@ ShardSchemaCreateInit(void)
         BuildShardFileSet, RegisterShardFileSet, ReadPartWALCheckpointDurable};
     static const ShardNativeCleanRecoveryIOV2 recovery = {2, sizeof(ShardNativeCleanRecoveryIOV2),
         native_clean_startup, native_clean_inventory};
-    /* Observe before startup recovery changes pg_control to IN_PRODUCTION.
-     * Linux postmaster children inherit this CRC-checked observation. A
-     * dynamically loaded module has no such evidence and cannot grant it. */
-    if (process_shared_preload_libraries_in_progress && !IsUnderPostmaster)
-    {
-        bool crc_ok = false;
-        ControlFileData *control = get_controlfile(DataDir, &crc_ok);
-        native_startup_was_clean = crc_ok && control && control->state == DB_SHUTDOWNED;
-        if (native_startup_was_clean)
-            native_startup_system_identifier = control->system_identifier;
-        if (control) pfree(control);
-    }
+    static const ShardNativeCrashRecoveryIOV2 crash = {2, sizeof(ShardNativeCrashRecoveryIOV2),
+        native_crash_startup, native_wal_window, PartWALVerifyNativeWindow,
+        native_used_inventory, native_wal_seal};
     *find_rendezvous_variable("partdist_initial_schema_storage_v1") = (void *)initial_schema_storage;
     *find_rendezvous_variable("partdist_original_schema_storage_v1") = (void *)original_schema_storage;
     *find_rendezvous_variable("partdist_verified_pristine_checkpoint_v1") = &initial_checkpoint_provider;
@@ -1356,5 +1606,6 @@ ShardSchemaCreateInit(void)
     *find_rendezvous_variable("partdist_verify_present_prefix_v1") = (void *)PartWALVerifyPresentPrefix;
     *find_rendezvous_variable("partdist_native_storage_io_v1") = (void *)&io;
     *find_rendezvous_variable("partdist_native_clean_recovery_io_v2") = (void *)&recovery;
+    *find_rendezvous_variable("partdist_native_crash_recovery_io_v2") = (void *)&crash;
     RegisterXactCallback(schema_xact, NULL);
 }

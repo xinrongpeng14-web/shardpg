@@ -43,6 +43,7 @@
 #include "partition_wal_writer.h"
 #include "demux_worker.h"
 #include "shard_fileset.h"
+#include "shard_native_storage.h"
 #include "shard_xid.h"		/* U-P5-1：MARKER 携带分片 xid */
 #include "shard_worker_create.h"
 #include "global_mvcc.h"		/* T7.32：中止路径禁读 catalog 取节点号 */
@@ -51,6 +52,7 @@
 #include "access/rmgr.h"
 #include "access/xact.h"
 #include "catalog/storage_xlog.h"
+#include "catalog/pg_control.h"
 #include "access/xlog.h"
 #include "access/xlog_internal.h"
 #include "access/xloginsert.h"
@@ -3100,6 +3102,114 @@ PartWALScanNativeRange(XLogRecPtr start_lsn, XLogRecPtr end_lsn,
     }
     PG_END_TRY();
     return last_read;
+}
+
+typedef struct NativeWindowScan
+{
+    const ShardNativeWalWindow *window;
+    const ShardFileSet *fileset;
+    ShardNativeWalMatch match;
+    void *arg;
+    bool marker_seen;
+} NativeWindowScan;
+
+static bool
+native_window_locator(const ShardFileSet *set, RelFileLocator loc)
+{
+    int i;
+    for (i = 0; i < set->nrels; i++)
+        if (RelFileLocatorEquals(set->rels[i].loc, loc)) return true;
+    return false;
+}
+
+static void
+native_window_record(XLogReaderState *reader, void *arg)
+{
+    NativeWindowScan *scan = arg;
+    uint8 rmid = XLogRecGetRmid(reader), info = XLogRecGetInfo(reader);
+    int block;
+    bool matched = false;
+    uint32 length;
+    char *raw;
+    if (!scan->marker_seen)
+    {
+        if (reader->ReadRecPtr != scan->window->start ||
+            reader->EndRecPtr != scan->window->first_end || rmid != RM_XLOG_ID ||
+            (info & ~XLR_INFO_MASK) != XLOG_NOOP || XLogRecGetDataLen(reader) != 16 ||
+            memcmp(XLogRecGetData(reader), scan->window->nonce, 16))
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("native recovery seal is absent from the local WAL interval")));
+        scan->marker_seen = true;
+        return;
+    }
+    if (rmid == RM_XLOG_ID && (info & ~XLR_INFO_MASK) == XLOG_FPW_CHANGE)
+    {
+        bool enabled;
+        if (XLogRecGetDataLen(reader) != sizeof(enabled))
+            elog(ERROR, "invalid full-page-write transition in native WAL");
+        memcpy(&enabled, XLogRecGetData(reader), sizeof(enabled));
+        if (!enabled)
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("native recovery WAL interval crossed disabled full_page_writes")));
+    }
+    if (!scan->fileset || (rmid == RM_HEAP_ID && (info & ~XLR_INFO_MASK) == XLOG_HEAP_CONFIRM))
+        return;
+    for (block = 0; block <= XLogRecMaxBlockId(reader); block++)
+    {
+        RelFileLocator loc;
+        ForkNumber fork;
+        BlockNumber blk;
+        if (XLogRecGetBlockTagExtended(reader, (uint8)block, &loc, &fork, &blk, NULL) &&
+            native_window_locator(scan->fileset, loc))
+        {
+            matched = true;
+            break;
+        }
+    }
+    if (!XLogRecHasAnyBlockRefs(reader) && rmid == RM_SMGR_ID)
+    {
+        RelFileLocator loc;
+        uint8 op = info & XLR_RMGR_INFO_MASK;
+        if (op == XLOG_SMGR_TRUNCATE && XLogRecGetDataLen(reader) >= sizeof(xl_smgr_truncate))
+        {
+            xl_smgr_truncate rec;
+            memcpy(&rec, XLogRecGetData(reader), sizeof(rec));
+            loc = rec.rlocator;
+        }
+        else if (op == XLOG_SMGR_CREATE && XLogRecGetDataLen(reader) >= sizeof(xl_smgr_create))
+        {
+            xl_smgr_create rec;
+            memcpy(&rec, XLogRecGetData(reader), sizeof(rec));
+            loc = rec.rlocator;
+        }
+        else
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("unrecognized storage WAL during native recovery")));
+        matched = native_window_locator(scan->fileset, loc);
+    }
+    if (!matched) return;
+    length = XLogRecGetTotalLen(reader);
+    raw = AssembleRawWALRecord(reader, reader->ReadRecPtr, length);
+    if (!raw || !scan->match(scan->arg, reader->EndRecPtr, rmid, info, raw, length))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("native WAL at %X/%08X for relation %u has no matching locally authored committed Raft record",
+                               LSN_FORMAT_ARGS(reader->EndRecPtr), scan->fileset->shard_oid),
+                        errdetail("Resource manager %u, info %u, length %u.", rmid, info, length)));
+    pfree(raw);
+}
+
+bool
+PartWALVerifyNativeWindow(const ShardNativeWalWindow *window, const ShardFileSet *fileset,
+                          ShardNativeWalMatch match, void *arg)
+{
+    NativeWindowScan scan = {window, fileset, match, arg, false};
+    if (!window || !window->start || window->first_end <= window->start ||
+        window->end <= window->first_end ||
+        (fileset && (!match || fileset->magic != SHARD_FILESET_MAGIC ||
+                     fileset->nrels < 1 || fileset->nrels > SHARD_FILESET_MAX_RELS)))
+        return false;
+    return PartWALScanNativeRange(window->start, window->end, native_window_record, &scan)
+           == window->end && scan.marker_seen;
 }
 
 typedef struct PartWALRecoveryScan

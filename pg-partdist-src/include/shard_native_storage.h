@@ -75,6 +75,40 @@ typedef struct ShardNativeCleanRecoveryIOV2
                       const ShardRetiredReplicaV1 *, size_t);
 } ShardNativeCleanRecoveryIOV2;
 
+/* A crash window starts at a durable marker produced under the previous
+ * complete node recovery fence. Both ends refer to this PostgreSQL system.
+ * The consumer must prove every matching WAL record against the locally
+ * authored, committed RDL and the independently checked physical prefix. */
+typedef struct ShardNativeWalWindow
+{
+    XLogRecPtr start, first_end, end;
+    uint8 nonce[16];
+} ShardNativeWalWindow;
+
+typedef struct ShardNativeWalCut
+{
+    uint64 group, generation, incarnation, index, term, plsn;
+    Oid relation;
+} ShardNativeWalCut;
+
+typedef bool (*ShardNativeWalMatch)(void *, XLogRecPtr, uint8, uint8,
+                                    const char *, uint32);
+
+typedef struct ShardNativeCrashRecoveryIOV2
+{
+    uint32 version, bytes;
+    bool (*startup)(uint64);
+    bool (*window)(const ShardManagedDatabaseProofV1 *, uint64, ShardNativeWalCut *, size_t,
+                   ShardNativeWalWindow *);
+    bool (*verify)(const ShardNativeWalWindow *, const ShardFileSet *, ShardNativeWalMatch, void *);
+    bool (*inventory)(const ShardManagedDatabaseProofV1 *, const ShardFileSet *, size_t,
+                      const ShardRetiredReplicaV1 *, size_t);
+    bool (*seal)(const ShardManagedDatabaseProofV1 *, uint64, const ShardNativeWalCut *, size_t);
+} ShardNativeCrashRecoveryIOV2;
+
+extern bool PartWALVerifyNativeWindow(const ShardNativeWalWindow *, const ShardFileSet *,
+                                      ShardNativeWalMatch, void *);
+
 typedef struct ShardNativeCleanRecoveryV1
 {
     uint32 version, bytes;

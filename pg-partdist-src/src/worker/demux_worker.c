@@ -636,6 +636,7 @@ DemuxWorkerMain(Datum arg)
     void **clean_slot = find_rendezvous_variable("partdist_native_clean_recovery_v1");
     const ShardNativeCleanRecoveryV1 *clean = clean_slot ? *clean_slot : NULL;
     volatile bool clean_scoped = false;
+    bool native_recovery_attempted = false;
 
     /* Install signal handlers */
     pqsignal(SIGTERM, DemuxSigterm);
@@ -718,12 +719,15 @@ DemuxWorkerMain(Datum arg)
         }
         if (!empty_scoped && clean && clean->version == 1 && clean->bytes == sizeof(*clean) &&
             clean->begin && clean->held && clean->finish && clean->end)
+        {
+            native_recovery_attempted = true;
             clean_scoped = clean->begin(&binding) == 1;
-        /* Native used-node recovery validated the complete identity-bound
+        }
+        /* Native used-node recovery validates the complete identity-bound
          * inventory itself. In particular, never feed a foreign orig_lsn
          * checkpoint to the legacy scan of this node's unrelated PG WAL. */
         recovery_ok = empty_scoped ? DemuxEmptyInventory() :
-                      clean_scoped ? true : DemuxCrashRecovery(binding.database_oid);
+                      native_recovery_attempted ? clean_scoped : DemuxCrashRecovery(binding.database_oid);
         if (!FlushAllWritersWithSync())
             recovery_ok = false;
         if (recovery_ok)
