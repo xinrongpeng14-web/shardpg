@@ -13689,6 +13689,124 @@ pg_raft_control_prefix_evidence(PG_FUNCTION_ARGS)
     PG_RETURN_BYTEA_P(out);
 }
 
+/* Capture the SQL projection and its original control authorizations at one
+ * applied boundary. The normal consensus log, node certificates and all
+ * physical data groups remain in place. This payload contains no local
+ * PGDATA paths, worker relation OIDs, passwords or node-local hardstate. */
+PG_FUNCTION_INFO_V1(pg_raft_control_state_image);
+Datum
+pg_raft_control_state_image(PG_FUNCTION_ARGS)
+{
+    RaftGroupCtx ctx;
+    RcpProof *proof = palloc0(sizeof(*proof));
+    unsigned char *wire = NULL, config[RAFT_MEMBERSHIP_MAX_BLOB];
+    size_t length, config_len;
+    char cluster[37], hex[2 * RAFT_MEMBERSHIP_MAX_BLOB + 1];
+    char genesis[RNI_CERT_MAX_BYTES * 2 + 1];
+    int64 term, expected;
+    uint64 i;
+    bool valid, owned, isnull, first = true;
+    StringInfoData header;
+    Datum result = (Datum)0;
+    MemoryContext caller = CurrentMemoryContext;
+
+    if (!superuser() || IsTransactionBlock() || IsSubTransaction() ||
+        TransactionIdIsValid(GetTopTransactionIdIfAny()) || IsolationUsesXactSnapshot())
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+            errmsg("control state capture requires standalone read-committed administrator access")));
+    parse_peers();
+    if (!raft_control_ctx(&ctx))
+        elog(ERROR,"control group is unavailable for state capture");
+    SpinLockAcquire(&ctx.cons->mutex);
+    expected=ctx.cons->current_term;
+    SpinLockRelease(&ctx.cons->mutex);
+    if (group_read_barrier(&ctx,expected)<=0 ||
+        !control_prefix_build(&wire,&length,&term))
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+            errmsg("control state capture needs a serving leader and a current majority")));
+    PG_TRY();
+    {
+        if (term!=expected || rcp_decode(wire,length,&control_node_genesis,
+                pg_raft_node_id,term,proof)<0 ||
+            raft_membership_encode_snapshot(&proof->config,config,sizeof(config),&config_len)<0)
+            elog(ERROR,"control image has no verified native membership boundary");
+        rci_format_uuid(proof->config.identity.cluster_uuid,cluster);
+        hex_encode((const char *)config,config_len,hex);
+        hex[config_len*2]='\0';
+        if (!control_node_cert_len || control_node_cert_len>RNI_CERT_MAX_BYTES)
+            elog(ERROR,"control image has no immutable genesis certificate");
+        hex_encode((const char *)control_node_cert,control_node_cert_len,genesis);
+        genesis[2*control_node_cert_len]='\0';
+        initStringInfo(&header);
+        appendStringInfo(&header,"{\"format\":\"control_state_image_v1\",\"cluster_uuid\":\"%s\","
+            "\"group_id\":0,\"generation\":%llu,\"included_index\":%llu,\"included_term\":%lld,"
+            "\"capabilities\":%llu,\"configuration_hex\":\"%s\",\"genesis_hex\":\"%s\",\"receipts\":[",
+            cluster,(unsigned long long)proof->config.identity.group_generation,
+            (unsigned long long)proof->committed,(long long)term,
+            (unsigned long long)proof->capabilities,hex,genesis);
+        for (i=0;i<proof->committed;i++)
+        {
+            RcpEntry *item=&proof->entries[i];
+            RaftLogEntry entry;
+            bool referenced;
+            CHECK_FOR_INTERRUPTS();
+            if (!raft_journal_decode(i+1,item->term,item->bytes,item->length,&entry,NULL) ||
+                !raft_control_data_reference(entry.op_type,entry.payload,pg_raft_node_id,&referenced))
+                ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                    errmsg("unknown control state operation at index %llu",(unsigned long long)i+1)));
+            if (!strcmp(entry.op_type,PG_RAFT_OP_NOOP)) continue;
+            if (!first) appendStringInfoChar(&header,',');
+            first=false;
+            appendStringInfo(&header,"[%llu,%llu,",(unsigned long long)i+1,(unsigned long long)item->term);
+            escape_json(&header,entry.op_type);
+            appendStringInfoChar(&header,',');
+            escape_json(&header,entry.payload);
+            appendStringInfoChar(&header,']');
+        }
+        appendStringInfoString(&header,"]}");
+        if (!raft_persist_spi_begin(&owned)) elog(ERROR,"control projection capture requires SPI");
+        if (SPI_execute("LOCK TABLE partdist.node_map,partdist.partition_map,"
+                        "partdist.raft_group_genesis,partdist.table_activation_authorization "
+                        "IN SHARE MODE NOWAIT",false,0)!=SPI_OK_UTILITY)
+            elog(ERROR,"cannot pin the control projections for capture");
+        /* Check after acquiring all locks. A committed apply callback must
+         * already have published this exact cursor. Do not wait or reuse a
+         * transaction snapshot taken before the projection became visible. */
+        SpinLockAcquire(&ctx.log->mutex);
+        valid=!ctx.log->apply_owner_pid && ctx.log->last_applied==(int64)proof->committed &&
+              ctx.log->commit_index==ctx.log->last_applied && ctx.log->last_log_index==ctx.log->commit_index;
+        SpinLockRelease(&ctx.log->mutex);
+        if (!valid)
+            ereport(ERROR,(errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
+                errmsg("control projection has not settled at the captured journal boundary")));
+        if (SPI_execute_with_args(
+            "SELECT $1 || jsonb_build_object('node_map',(SELECT coalesce(jsonb_agg(to_jsonb(n)-'last_heartbeat' ORDER BY node_id),'[]') FROM partdist.node_map n),"
+            "'partition_map',(SELECT coalesce(jsonb_agg(to_jsonb(p)-'updated_at' ORDER BY partition_id),'[]') FROM partdist.partition_map p),"
+            "'allocations',(SELECT coalesce(jsonb_agg(to_jsonb(g)-'created_at'-'deleted_at' ORDER BY group_id),'[]') FROM partdist.raft_group_genesis g),"
+            "'activations',(SELECT coalesce(jsonb_agg(to_jsonb(a)-'created_at' ORDER BY control_index),'[]') FROM partdist.table_activation_authorization a))",
+            1,(Oid[]){JSONBOID},(Datum[]){DirectFunctionCall1(jsonb_in,CStringGetDatum(header.data))},
+            NULL,false,1)!=SPI_OK_SELECT || SPI_processed!=1)
+            elog(ERROR,"control projection capture did not return one state");
+        result=SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull);
+        if (isnull) elog(ERROR,"control projection capture returned a null state");
+        MemoryContextSwitchTo(caller);
+        result=JsonbPGetDatum(DatumGetJsonbPCopy(result));
+        raft_persist_spi_end(owned);
+        SpinLockAcquire(&ctx.cons->mutex);
+        valid=ctx.cons->state==RAFT_LEADER && ctx.cons->current_term==term;
+        SpinLockRelease(&ctx.cons->mutex);
+        SpinLockAcquire(&ctx.log->mutex);
+        valid=valid && !ctx.log->apply_owner_pid && ctx.log->last_applied==(int64)proof->committed &&
+              ctx.log->commit_index==ctx.log->last_applied && ctx.log->last_log_index==ctx.log->commit_index;
+        SpinLockRelease(&ctx.log->mutex);
+        if (!valid || !raft_admission_healthy(&ctx))
+            ereport(ERROR,(errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
+                errmsg("control state changed during capture")));
+    }
+    PG_FINALLY(); {rcp_release(proof);free(wire);} PG_END_TRY();
+    PG_RETURN_DATUM(result);
+}
+
 /* Use the existing authenticated database connection. The returned target
  * incarnation must match the locally committed address/identity ledger,
  * exactly as with ordinary hello. No address or voter metadata is patched. */
