@@ -2634,7 +2634,10 @@ rdl_build_data_image(RaftDurableLog *log,uint32_t target,const unsigned char req
     if (!w.data) return -1;
     memcpy(w.data,"DSI1",4); put32(w.data+4,1); memcpy(w.data+8,log->identity.cluster_uuid,16);
     put64(w.data+24,log->identity.group); put64(w.data+32,log->identity.generation);
-    put64(w.data+40,cut); put64(w.data+48,term); put64(w.data+56,log->capabilities);
+    put64(w.data+40,cut); put64(w.data+48,term);
+    /* Format upgrades in a later suffix cannot change an installed image. */
+    put64(w.data+56, log->data_state_image && cut==log->base ?
+          get64(log->snapshot+56) : log->capabilities);
     put32(w.data+64,target); put32(w.data+68,config_length); memcpy(w.data+72,request,16);
     put64(w.data+88,authorization); put64(w.data+96,first);
     put64(w.data+104,first_plsn); put64(w.data+112,end_plsn);

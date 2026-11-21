@@ -25,7 +25,7 @@ int main(int argc,char **argv){
  assert(argc==2);id.cluster_uuid[0]=9;id.group=102012;id.generation=102013;id.node_id=2;id.local_incarnation=1;
  memcpy(g.identity.cluster_uuid,id.cluster_uuid,16);g.identity.group_id=id.group;g.identity.group_generation=id.generation;
  g.phase=RAFT_MEMBERSHIP_STABLE;g.old_count=1;g.old_voters[0]=2;
- l=rdl_create(argv[1],&id);assert(l);append(l,1,1,"OP_NOOP","{}",NULL);assert(!rdl_commit(l,1));
+ l=rdl_create(argv[1],&id);assert(l);assert(!rdl_initial_context(l,"origin",6));append(l,1,1,"OP_NOOP","{}",NULL);assert(!rdl_commit(l,1));
  assert(rdp_original_recovery(l,&g,2,request,&idx,&committed,&plan)==0&&!idx&&!committed&&!plan.end_index);
  assert(!rdp_original_payload(2,request,payload));puts(payload);append(l,2,1,"OP_REBASE",payload,NULL);
  assert(rdp_original_recovery(l,&g,2,request,&idx,&committed,&plan)==1&&idx==2&&!committed&&!plan.end_index);
@@ -46,6 +46,27 @@ int main(int argc,char **argv){
  rdl_close(l);l=rdl_open(argv[1],&id,4);assert(l);
  assert(rdp_original_recovery(l,&g,2,NULL,&idx,&committed,&plan)==1&&plan.end_plsn==2);
  assert(rdp_original_recovery(l,&g,3,request,&idx,&committed,&plan)<0);
+ /* Checkpointing must not erase the authority for physical replay. */
+ {
+  unsigned char *image=NULL;
+  size_t size=0;
+  assert(rdp_original_image(l,&g,wrong,&image,&size)<0);
+  assert(!rdp_original_image(l,&g,request,&image,&size) && size>RDL_DATA_IMAGE_HEADER);
+  image[size-1]^=1;
+  assert(rdl_install_matching_data_image(l,image,size)<0);
+  image[size-1]^=1;
+  assert(!rdl_install_matching_data_image(l,image,size));
+  rdl_close(l);l=rdl_open(argv[1],&id,4);assert(l);
+  assert(!rdl_checkpoint_data_image(l));
+  rdl_close(l);l=rdl_open(argv[1],&id,4);assert(l);
+  assert(rdl_get(l,2,NULL,NULL,NULL)<0 && errno==ENOENT);
+  assert(!rdl_enable_capabilities(l,RDL_CAP_DTX_DRIVER));
+  assert(!rdl_install_matching_data_image(l,image,size));
+  assert(rdp_original_recovery(l,&g,2,request,&idx,&committed,&plan)==1 &&
+         idx==2 && committed && plan.base_index==3 && plan.end_index==4);
+  assert(rdp_original_recovery(l,&g,2,wrong,&idx,&committed,&plan)==2);
+  free(image);
+ }
  /* Duplicate/replaced intent cannot silently authorize another rebuild. */
  append(l,5,3,"OP_REBASE",payload,NULL);assert(rdp_original_recovery(l,&g,2,request,&idx,&committed,&plan)<0);
  assert(!rdl_truncate(l,4));append(l,5,3,"OP_REBASE","RBR1:2:bad",NULL);assert(rdp_original_recovery(l,&g,2,request,&idx,&committed,&plan)<0);
