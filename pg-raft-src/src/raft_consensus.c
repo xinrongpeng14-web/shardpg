@@ -688,6 +688,7 @@ static void parse_peers(void);
 static bool raft_retirement_transactions_idle(void);
 static bool refresh_control_genesis(void);
 static bool local_history_record_anchored(const RliRecord *record);
+static bool local_history_activation_pending(const RliRecord *record);
 static bool local_history_ensure(const RliRecord *record);
 static bool local_history_node_snapshot(RniNodeLedgerEntry *out);
 static void native_empty_recovery_install(void);
@@ -9751,10 +9752,21 @@ restore_groups_if_needed(void)
                 {
                     RaftLearnerBaselineFile learner;
                     if (!data_learner_admission_baseline(&ctx, &learner))
-                        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
-                                        errmsg("pg_raft: group %lld learner baseline or local identity is unavailable",
-                                               (long long)ctx.group_id)));
-                    if (!raft_group_ensure(ctx.group_id, NULL, 0, &ctx, true))
+                    {
+                        /* ACTIVE is durable before its independent control anchor.
+                         * Leave this slot unpublished so the original invitation
+                         * can finish its anchor through the management entry point. */
+                        if (!local_history_activation_pending(&current) ||
+                            !data_learner_baseline_read(ctx.group_id, &identity, &current, &learner) ||
+                            !data_learner_baseline_catalog(&ctx, &learner))
+                            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                                            errmsg("pg_raft: group %lld learner baseline or local identity is unavailable",
+                                                   (long long)ctx.group_id)));
+                        complete = false;
+                        elog(DEBUG1, "pg_raft: learner group %lld is waiting for its original activation anchor",
+                             (long long)ctx.group_id);
+                    }
+                    else if (!raft_group_ensure(ctx.group_id, NULL, 0, &ctx, true))
                         complete = false;
                 }
                 else if (current.state == RLI_STATE_ACTIVE)
@@ -35029,29 +35041,42 @@ local_history_node_snapshot(RniNodeLedgerEntry *out)
 }
 
 static bool
-local_history_record_anchored(const RliRecord *record)
+local_history_anchor_matches(const RniNodeLedgerEntry *node)
 {
-    RniNodeLedgerEntry node;
     RliIdentity identity = {0};
     unsigned char *bytes = NULL;
     size_t length;
     uint8 digest[32];
     bool valid;
 
-    if (!record || !record->sequence || !local_history_node_snapshot(&node) ||
-        record->sequence > node.rli_anchor_sequence)
-        return false;
     identity.system_identifier = GetSystemIdentifier(); identity.node_id = pg_raft_node_id;
     memcpy(identity.cluster_uuid, control_cluster_uuid, 16);
-    if (rli_export_history_prefix_shared(DataDir, &identity, node.rli_anchor_sequence, &bytes, &length) < 0)
+    if (rli_export_history_prefix_shared(DataDir, &identity, node->rli_anchor_sequence, &bytes, &length) < 0)
         return false;
     PG_TRY();
     {
         valid = local_history_sha256(bytes, length, digest) &&
-                !memcmp(digest, node.rli_anchor_sha256, 32);
+                !memcmp(digest, node->rli_anchor_sha256, 32);
     }
     PG_FINALLY(); { free(bytes); } PG_END_TRY();
     return valid;
+}
+
+static bool
+local_history_record_anchored(const RliRecord *record)
+{
+    RniNodeLedgerEntry node;
+    return record && record->sequence && local_history_node_snapshot(&node) &&
+           record->sequence <= node.rli_anchor_sequence && local_history_anchor_matches(&node);
+}
+
+static bool
+local_history_activation_pending(const RliRecord *record)
+{
+    RniNodeLedgerEntry node;
+    return record && record->sequence > 1 && local_history_node_snapshot(&node) &&
+           node.database_oid == MyDatabaseId && node.rli_anchor_sequence == record->sequence - 1 &&
+           local_history_anchor_matches(&node);
 }
 
 /* Pins the actual target RLI inode across an independently committed control
