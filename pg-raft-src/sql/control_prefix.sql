@@ -45,6 +45,15 @@ CREATE TABLE IF NOT EXISTS partdist.control_snapshot_stage (
     image bytea NOT NULL
 );
 REVOKE ALL ON TABLE partdist.control_snapshot_stage FROM PUBLIC;
+CREATE TABLE IF NOT EXISTS partdist.control_snapshot_active
+    (LIKE partdist.control_snapshot_stage INCLUDING ALL);
+REVOKE ALL ON TABLE partdist.control_snapshot_active FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.pg_raft_activate_control_snapshot(candidate bytea)
+RETURNS bigint AS '$libdir/pg_raft','pg_raft_activate_control_snapshot'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_activate_control_snapshot(bytea) FROM PUBLIC;
+COMMENT ON FUNCTION partdist.pg_raft_activate_control_snapshot(bytea) IS
+'Activate an independently committed, locally matched control snapshot on its receiving management database. Retry the same bytes to confirm the current installed cut.';
 CREATE OR REPLACE FUNCTION partdist.pg_raft_stage_control_snapshot(candidate bytea)
 RETURNS bigint AS '$libdir/pg_raft','pg_raft_stage_control_snapshot'
 LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;

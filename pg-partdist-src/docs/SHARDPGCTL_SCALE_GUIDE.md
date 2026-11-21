@@ -19,7 +19,7 @@
 
 **超时配置边界：** 默认`shardpg.prepare_timeout_ms=30000`下已发生上述真实失败，证据保留。后续专用五节点夹具单独使用`120000`进行验收，`coordinate_timeout_ms`及共识确认要求保持原值；较长预算下的结果不代表默认配置通过。目前仍不满足部署条件。
 
-当前配置快照是保留完整独立日志前缀的检查点，尚不支持压缩后的完整状态 InstallSnapshot。旧 PGDATA 的通用安全导入/升级尚未完成，SQL 安装脚本不能替代它；禁止给历史目录补造空身份或混跑旧二进制。历史 CONFIG、未应用日志或恢复失败必须按原记录处理，不能快进游标。整套 PGDATA 回滚和复制 PGDATA 冒充原节点属于本轮明确暂缓的边界。
+成员配置检查点与完整状态快照用途不同。已追平的控制组成员可以暂存并激活自己核验的控制快照，从已截断的控制前缀恢复。数据组在前缀已删除后的完整物理快照重建仍缺少验收。旧 PGDATA 的原地升级已排除在本轮支持范围外。禁止给历史目录补造空身份或混跑旧二进制。历史 CONFIG、未应用日志或恢复失败必须按原记录处理，不能快进游标。整套 PGDATA 回滚和复制 PGDATA 冒充原节点属于本轮明确暂缓的边界。
 
 ## 1. 准备
 
@@ -337,3 +337,44 @@ SELECT partdist.pg_raft_group_verify_replicas(102013);
 ```
 
 已有的历史分叉标记仍须通过正式恢复证明归档；开关恢复成功不会自行删除标记。迁移操作仍要通过 `switch-replica`、`cleanup-replica` 的原操作键完成配置、路由、可恢复性和清理收据检查。
+
+## 在已追平的控制组成员上激活快照
+
+控制组 leader 提供快照。接收端必须已经应用到同一边界，且从本机创始证书、独立日志与管理数据库投影重算出的内容完全一致。由管理机分别连接这两个实例的已绑定数据库，以管理员身份执行。每次调用使用独立的自动提交语句。以下示例使用 libpq 服务名和 psycopg2，服务名及认证由操作者配置。
+
+```python
+import os
+from contextlib import closing
+from pathlib import Path
+import psycopg2
+
+image_path = Path("control-snapshot.cis")
+
+def scalar(service, statement, args=()):
+    with closing(psycopg2.connect(service=service)) as connection:
+        connection.autocommit = True
+        with connection.cursor() as cursor:
+            cursor.execute(statement, args)
+            return cursor.fetchone()[0]
+
+if not image_path.exists():
+    image = bytes(scalar("control_leader",
+                         "SELECT partdist.pg_raft_control_state_snapshot()"))
+    with open(image_path, "xb", opener=lambda path, flags: os.open(path, flags, 0o600)) as stream:
+        stream.write(image)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+image = (psycopg2.Binary(image_path.read_bytes()),)
+staged = scalar("control_receiver",
+                "SELECT partdist.pg_raft_stage_control_snapshot(%s)", image)
+installed = scalar("control_receiver",
+                   "SELECT partdist.pg_raft_activate_control_snapshot(%s)", image)
+assert installed == staged
+print(installed, scalar("control_receiver",
+                        "SELECT partdist.pg_raft_membership_status(0)"))
+```
+
+保留这次请求的镜像文件。连接中断后，使用原文件和同一接收端重试。对于已暂存的原镜像，暂存可按字节确认回执。对于当前已激活的镜像，激活返回同一索引。若报接收端投影尚未稳定，先查看控制组 leader、提交和应用位置。首次暂存要求双方仍在同一已应用边界；原镜像错过该边界时，需要另存一份新请求的镜像。不要改写原请求文件。接收端已经激活更高索引时，以当前控制组状态和对应镜像核实结果。
+
+激活后核对成员、提交和应用位置，以及业务分片的路由和数据。这里操作的是组 0。数据分片的堆、索引、事务状态和物理回放进度仍按前文的副本迁移、恢复及清理流程验证。

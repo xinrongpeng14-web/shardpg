@@ -47,6 +47,8 @@
 #include "raft_control_data_history.h"
 #include "dtx_record.h"
 #include "dtx_native_prepared.h"
+#include "catalog/namespace.h"
+#include "utils/lsyscache.h"
 #include "commands/dbcommands.h"
 #include <dlfcn.h>                    /* optional, versioned core SCRAM-PLUS proof */
 
@@ -804,7 +806,7 @@ typedef struct ControlNodeDataHistoryScan
 } ControlNodeDataHistoryScan;
 static int control_database_target_entry(void *arg, uint64 index, uint64 term,
                                          const void *bytes, size_t len);
-static bool control_database_target_unused(RaftDurableLog *journal, uint32 target,
+static bool control_database_target_unused(RaftGroupCtx *ctx,RaftDurableLog *journal, uint32 target,
                                             uint64 prefix);
 static int control_upgrade_reserved_entry(void *arg, uint64 index, uint64 term,
                                            const void *bytes, size_t len);
@@ -4285,7 +4287,7 @@ cached_hardstate_matches(RaftGroupCtx *ctx, const unsigned char *expected,
 }
 
 static bool
-persist_hard_state_unlocked(RaftGroupCtx *ctx)
+persist_hard_state_cut(RaftGroupCtx *ctx, int64 old_base, int64 cut, int64 cut_term)
 {
     LWLock *lock = raft_hardstate_lock(ctx->group_id);
     volatile bool success = false;
@@ -4342,6 +4344,20 @@ persist_hard_state_unlocked(RaftGroupCtx *ctx)
             hs.last_applied = ctx->log->last_applied;
             hs.base_index = ctx->log->base_index;
             hs.base_term = ctx->log->base_term;
+            if (cut>0)
+            {
+                if (ctx->group_id!=RAFT_CONTROL_GROUP || ctx->g->log_restored ||
+                    hs.base_index!=old_base || cut<=old_base || cut_term<=0 ||
+                    cut_term<hs.base_term || cut_term>hs.current_term ||
+                    cut>hs.last_applied || hs.last_applied>hs.commit_index)
+                {
+                    SpinLockRelease(&ctx->log->mutex);
+                    SpinLockRelease(&ctx->cons->mutex);
+                    elog(ERROR,"control snapshot activation lost its validated hardstate boundary");
+                }
+                hs.base_index=cut;
+                hs.base_term=cut_term;
+            }
             unchanged = ctx->g->hs_saved_valid &&
                 ctx->g->hs_saved_term == hs.current_term &&
                 ctx->g->hs_saved_vote == hs.voted_for &&
@@ -4367,6 +4383,13 @@ persist_hard_state_unlocked(RaftGroupCtx *ctx)
                     ctx->g->hs_saved_applied = hs.last_applied;
                     ctx->g->hs_saved_base_index = hs.base_index;
                     ctx->g->hs_saved_base_term = hs.base_term;
+                    if (cut>0)
+                    {
+                        SpinLockAcquire(&ctx->log->mutex);
+                        ctx->log->base_index=cut;
+                        ctx->log->base_term=cut_term;
+                        SpinLockRelease(&ctx->log->mutex);
+                    }
                 }
                 SpinLockRelease(&ctx->cons->mutex);
                 if (!ok)
@@ -4394,6 +4417,12 @@ persist_hard_state_unlocked(RaftGroupCtx *ctx)
         return false;
     }
     return success;
+}
+
+static bool
+persist_hard_state_unlocked(RaftGroupCtx *ctx)
+{
+    return persist_hard_state_cut(ctx,0,0,0);
 }
 
 /* Local RSI and its witness can be rolled back together. An independent,
@@ -5883,6 +5912,213 @@ raft_allocation_has_citus_placement(const RaftAllocationRequest *request)
     return ok;
 }
 
+/* Locally applied control receipts are an application index, never a source of
+ * AppendEntries or election log bytes. Missing positions in the projected
+ * prefix are NOOPs and have no application receipt. Only the typed RDL image
+ * ratified by this node's recovery path can supply an indexed operation. */
+typedef struct ControlOpReceipt
+{
+    int64 index,term;
+    int op_length,body_length;
+    const char *op,*body;
+} ControlOpReceipt;
+
+typedef struct ControlReceiptView
+{
+    MemoryContext context;
+    unsigned char *wire;
+    size_t length;
+    ControlOpReceipt *items;
+    int count;
+} ControlReceiptView;
+
+static ControlReceiptView control_receipt_cache;
+
+static JsonbValue *
+control_json_field(JsonbContainer *object,const char *name)
+{
+    return getKeyJsonValueFromContainer(object,name,strlen(name),NULL);
+}
+
+static bool
+control_json_index(JsonbValue *value,int64 *index)
+{
+    if (!value || value->type!=jbvNumeric) return false;
+    *index=DatumGetInt64(DirectFunctionCall1(numeric_int8,NumericGetDatum(value->val.numeric)));
+    return *index>0;
+}
+
+static bool
+control_receipt_decode(const unsigned char *wire,size_t len,uint64 cut,uint64 term,
+                       ControlReceiptView *view)
+{
+    uint32 projection;
+    Jsonb *json;
+    JsonbValue *array,*format;
+    int64 index,epoch,last=0,last_term=0;
+    if (len<40 || len>RCP_MAX_BYTES || memcmp(wire,"CIS1",4) ||
+        raft_journal_get64(wire+8)!=cut || raft_journal_get64(wire+16)!=term)
+        return false;
+    projection=raft_journal_get32(wire+36);
+    if (!projection || projection>len-40 || memchr(wire+len-projection,0,projection))
+        return false;
+    json=DatumGetJsonbP(DirectFunctionCall1(jsonb_in,
+        CStringGetDatum(pnstrdup((const char *)wire+len-projection,projection))));
+    format=control_json_field(&json->root,"format");
+    if (!format || format->type!=jbvString ||
+        format->val.string.len!=strlen("control_state_image_v1") ||
+        memcmp(format->val.string.val,"control_state_image_v1",format->val.string.len) ||
+        !control_json_index(control_json_field(&json->root,"included_index"),&index) ||
+        !control_json_index(control_json_field(&json->root,"included_term"),&epoch) ||
+        (uint64)index!=cut || (uint64)epoch!=term)
+        return false;
+    array=control_json_field(&json->root,"receipts");
+    if (!array || array->type!=jbvBinary || !JsonContainerIsArray(array->val.binary.data))
+        return false;
+    view->count=JsonContainerSize(array->val.binary.data);
+    if ((uint64)view->count>cut) return false;
+    view->items=palloc0(sizeof(ControlOpReceipt)*Max(1,view->count));
+    for (int n=0;n<view->count;n++)
+    {
+        JsonbValue *row=getIthJsonbValueFromContainer(array->val.binary.data,n);
+        JsonbContainer *elements;
+        JsonbValue *op,*body;
+        ControlOpReceipt *item=&view->items[n];
+        if (!row || row->type!=jbvBinary || !JsonContainerIsArray(row->val.binary.data) ||
+            JsonContainerSize(row->val.binary.data)!=4) return false;
+        elements=row->val.binary.data;
+        op=getIthJsonbValueFromContainer(elements,2);
+        body=getIthJsonbValueFromContainer(elements,3);
+        if (!control_json_index(getIthJsonbValueFromContainer(elements,0),&item->index) ||
+            !control_json_index(getIthJsonbValueFromContainer(elements,1),&item->term) ||
+            item->index<=last || (uint64)item->index>cut || item->term<last_term ||
+            (uint64)item->term>term || !op || op->type!=jbvString ||
+            op->val.string.len<=0 || op->val.string.len>=RAFT_OP_LEN ||
+            !body || body->type!=jbvString || body->val.string.len>=RAFT_PAYLOAD_MAX)
+            return false;
+        item->op=op->val.string.val; item->op_length=op->val.string.len;
+        item->body=body->val.string.val; item->body_length=body->val.string.len;
+        last=item->index; last_term=item->term;
+    }
+    return true;
+}
+
+static int
+control_snapshot_receipt(RaftGroupCtx *ctx,RaftDurableLog *log,uint64 index,RaftLogEntry *out)
+{
+    const void *wire;
+    size_t len;
+    uint64 cut,term;
+    bool active;
+    int lo=0,hi;
+    if (ctx->group_id!=RAFT_CONTROL_GROUP ||
+        rdl_get_local_control_image(log,&cut,&term,&wire,&len)<0 || !wire || !index || index>cut)
+        return -1;
+    SpinLockAcquire(&ctx->log->mutex);
+    active=ctx->g->log_restored && ctx->log->base_index==(int64)cut && ctx->log->base_term==(int64)term;
+    SpinLockRelease(&ctx->log->mutex);
+    if (!active) return -1;
+    if (!control_receipt_cache.wire || len!=control_receipt_cache.length ||
+        memcmp(control_receipt_cache.wire,wire,len))
+    {
+        ControlReceiptView view={0};
+        MemoryContext caller=CurrentMemoryContext;
+        volatile bool ok=false;
+        view.context=AllocSetContextCreate(TopMemoryContext,"control snapshot receipts",ALLOCSET_DEFAULT_SIZES);
+        PG_TRY();
+        {
+            MemoryContextSwitchTo(view.context);
+            ok=control_receipt_decode(wire,len,cut,term,&view);
+            if (ok)
+            {
+                view.wire=palloc(len);
+                memcpy(view.wire,wire,len);
+                view.length=len;
+            }
+            MemoryContextSwitchTo(caller);
+        }
+        PG_FINALLY();
+        {
+            MemoryContextSwitchTo(caller);
+            if (!ok || !view.wire) MemoryContextDelete(view.context);
+        }
+        PG_END_TRY();
+        if (!ok) return -1;
+        if (control_receipt_cache.context) MemoryContextDelete(control_receipt_cache.context);
+        control_receipt_cache=view;
+    }
+    hi=control_receipt_cache.count;
+    while (lo<hi)
+    {
+        int mid=lo+(hi-lo)/2;
+        if (control_receipt_cache.items[mid].index<(int64)index) lo=mid+1;
+        else hi=mid;
+    }
+    if (lo==control_receipt_cache.count || control_receipt_cache.items[lo].index!=(int64)index)
+        return 0;
+    {
+        ControlOpReceipt *item=&control_receipt_cache.items[lo];
+        memset(out,0,sizeof(*out)); out->index=item->index; out->term=item->term;
+        memcpy(out->op_type,item->op,item->op_length); memcpy(out->payload,item->body,item->body_length);
+    }
+    return 1;
+}
+
+typedef bool (*ControlReceiptVisitor)(void *,const RaftLogEntry *);
+
+static bool
+control_visit_installed_receipts(RaftGroupCtx *ctx,RaftDurableLog *log,uint64 base,
+                                 ControlReceiptVisitor visit,void *arg)
+{
+    RaftLogEntry entry;
+    if (base==0) return true;
+    if (control_snapshot_receipt(ctx,log,base,&entry)<0) return false;
+    for (int n=0;n<control_receipt_cache.count;n++)
+    {
+        ControlOpReceipt *item=&control_receipt_cache.items[n];
+        CHECK_FOR_INTERRUPTS();
+        memset(&entry,0,sizeof(entry));
+        entry.index=item->index; entry.term=item->term;
+        memcpy(entry.op_type,item->op,item->op_length);
+        memcpy(entry.payload,item->body,item->body_length);
+        if (!visit(arg,&entry)) return false;
+    }
+    return true;
+}
+
+static int
+control_applied_operation(RaftGroupCtx *ctx,RaftDurableLog *log,uint64 base,
+                          uint64 index,RaftLogEntry *out)
+{
+    const void *bytes;
+    size_t len;
+    uint64 term;
+    if (index<=base) return control_snapshot_receipt(ctx,log,index,out);
+    return rdl_get(log,index,&term,&bytes,&len)==0 &&
+           raft_journal_decode(index,term,bytes,len,out,NULL) ? 1 : -1;
+}
+
+/* Semantic queries for allocations, enrollment and previously committed
+ * configuration changes. This never returns a fabricated AppendEntries. */
+static bool
+read_applied_operation(RaftGroupCtx *ctx,int64 index,RaftLogEntry *out)
+{
+    RaftJournalGuard guard;
+    uint64 base,epoch,commit;
+    volatile bool valid=false;
+    if (ctx->group_id!=RAFT_CONTROL_GROUP)
+        return raft_journal_read(ctx,index,out,NULL);
+    if (index<=0 || !raft_journal_open(ctx,&guard)) return false;
+    PG_TRY();
+    {
+        valid=rdl_base_index(guard.journal,&base,&epoch)==0 &&
+            rdl_commit_index(guard.journal,&commit)==0 && (uint64)index<=commit &&
+            control_applied_operation(ctx,guard.journal,base,(uint64)index,out)==1;
+    }
+    PG_FINALLY(); {raft_journal_close(&guard);} PG_END_TRY();
+    return valid;
+}
+
 /* Called with the control transition advisory lock held. Read bounded pages
  * under the journal LWLock, then release it before parsing JSON through SPI.
  * No committed allocation snapshot exists yet, so a compacted prefix cannot
@@ -5902,9 +6138,7 @@ raft_allocation_lookup(RaftGroupCtx *ctx, const RaftAllocationRequest *wanted,
     for (;;)
     {
         RaftJournalGuard guard;
-        uint64 base, base_term, last, commit, term, end, idx;
-        const void *bytes;
-        size_t len;
+        uint64 base, base_term, last, commit, end, idx;
         int count = 0, i;
         bool valid;
 
@@ -5913,7 +6147,7 @@ raft_allocation_lookup(RaftGroupCtx *ctx, const RaftAllocationRequest *wanted,
             result = -1;
             break;
         }
-        valid = rdl_base_index(guard.journal, &base, &base_term) == 0 && base == 0 &&
+        valid = rdl_base_index(guard.journal, &base, &base_term) == 0 &&
                 rdl_last_index(guard.journal, &last) == 0 && last <= PG_INT64_MAX &&
                 rdl_commit_index(guard.journal, &commit) == 0 && commit <= last;
         if (valid && !first)
@@ -5929,10 +6163,10 @@ raft_allocation_lookup(RaftGroupCtx *ctx, const RaftAllocationRequest *wanted,
         {
             RaftLogEntry entry;
 
-            if (rdl_get(guard.journal, idx, &term, &bytes, &len) != 0 ||
-                !raft_journal_decode(idx, term, bytes, len, &entry, NULL))
+            int rc=control_applied_operation(ctx,guard.journal,base,idx,&entry);
+            if (rc<0)
                 valid = false;
-            else if (strcmp(entry.op_type, PG_RAFT_OP_GROUP_ALLOCATE) == 0)
+            else if (rc==1 && strcmp(entry.op_type, PG_RAFT_OP_GROUP_ALLOCATE) == 0)
                 entries[count++] = entry;
         }
         raft_journal_close(&guard);
@@ -6184,7 +6418,7 @@ raft_journal_append_new_internal(RaftGroupCtx *ctx, int64 expected, int64 term,
              * including pending entries. Other nodes' data is permitted;
              * historical assignment of this target is never inferred away. */
             PG_TRY();
-            { eligible = control_database_target_unused(guard.journal, target, (uint64)index-1); }
+            { eligible = control_database_target_unused(ctx,guard.journal, target, (uint64)index-1); }
             PG_CATCH();
             { raft_journal_close(&guard); pfree(encoded); PG_RE_THROW(); }
             PG_END_TRY();
@@ -6311,12 +6545,21 @@ raft_routing_report_lookup(RaftGroupCtx *ctx, const char *op, const char *payloa
         !raft_routing_report_operation(op, payload) ||
         !raft_journal_open(ctx, &guard))
         return -1;
-    valid = rdl_base_index(guard.journal, &base, &base_term) == 0 && base == 0 &&
+    valid = rdl_base_index(guard.journal, &base, &base_term) == 0 &&
             rdl_last_index(guard.journal, &last) == 0 && last <= PG_INT64_MAX &&
             rdl_commit_index(guard.journal, &commit) == 0 && commit <= last;
     if (valid)
     {
-        valid = rdl_visit_entries(guard.journal, 1, SIZE_MAX,
+        for (uint64 index=1;index<=base && scan.found==0;index++)
+        {
+            RaftLogEntry entry;
+            int rc=control_snapshot_receipt(ctx,guard.journal,index,&entry);
+            if (rc<0) {valid=false;break;}
+            if (rc==1 && !strcmp(entry.op_type,op) && !strcmp(entry.payload,payload))
+                scan.found=index;
+        }
+        if (valid && scan.found==0)
+            valid = rdl_visit_entries(guard.journal, base+1, SIZE_MAX,
                                  raft_routing_report_visit, &scan, &visited) == 0 &&
                 (scan.found > 0 || visited == last);
         if (valid && scan.found > 0)
@@ -6341,9 +6584,7 @@ raft_routing_report_committed(RaftGroupCtx *ctx, int64 index,
                               const char *op, const char *payload)
 {
     RaftJournalGuard guard;
-    uint64 commit, term;
-    const void *bytes;
-    size_t len;
+    uint64 commit,base;
     RaftLogEntry entry;
     bool valid;
 
@@ -6351,8 +6592,8 @@ raft_routing_report_committed(RaftGroupCtx *ctx, int64 index,
         return false;
     valid = rdl_commit_index(guard.journal, &commit) == 0 &&
             (uint64)index <= commit &&
-            rdl_get(guard.journal, (uint64)index, &term, &bytes, &len) == 0 &&
-            raft_journal_decode((uint64)index, term, bytes, len, &entry, NULL) &&
+            rdl_base_index(guard.journal,&base,NULL)==0 &&
+            control_applied_operation(ctx,guard.journal,base,index,&entry)==1 &&
             !strcmp(entry.op_type, op) && !strcmp(entry.payload, payload);
     raft_journal_close(&guard);
     return valid;
@@ -7296,7 +7537,7 @@ raft_journal_config_snapshot(RaftDurableLog *journal,
 {
     unsigned char encoded[RAFT_MEMBERSHIP_MAX_BLOB];
     RaftMembershipConfig prior;
-    uint64 commit, last, old_index, old_term, term;
+    uint64 commit, last, old_index, old_term, term, base;
     const void *old_bytes, *entry;
     size_t len, old_len, entry_len;
 
@@ -7322,7 +7563,10 @@ raft_journal_config_snapshot(RaftDurableLog *journal,
     }
     if (commit == 0)
         return old_index == 0;
-    return rdl_get(journal, commit, &term, &entry, &entry_len) == 0 &&
+    if (rdl_base_index(journal,&base,&term)<0 ||
+        (commit!=base && rdl_get(journal,commit,&term,&entry,&entry_len)<0))
+        return false;
+    return
            raft_membership_validate_snapshot_context(&machine->committed,
                &machine->committed.identity, commit, term) == 0 &&
            rdl_config_snapshot(journal, commit, term, encoded, len) == 0;
@@ -8159,9 +8403,8 @@ pg_raft_verify_group_allocation(PG_FUNCTION_ARGS)
 {
     int64 gid = PG_GETARG_INT64(0);
     int64 index, term;
-    uint64 committed, record_term;
-    const void *bytes;
-    size_t len;
+    uint64 committed, base;
+
     bool spi_owned, isnull, ok = false;
     RaftGroupCtx control;
     RaftJournalGuard guard;
@@ -8194,9 +8437,9 @@ pg_raft_verify_group_allocation(PG_FUNCTION_ARGS)
      * consistent durable observation. A compacted/missing entry is rejected. */
     ok = rdl_commit_index(guard.journal, &committed) == 0 &&
          committed >= (uint64) index &&
-         rdl_get(guard.journal, (uint64) index, &record_term, &bytes, &len) == 0 &&
-         record_term == (uint64) term &&
-         raft_journal_decode((uint64) index, record_term, bytes, len, &entry, NULL) &&
+         rdl_base_index(guard.journal,&base,NULL)==0 &&
+         control_applied_operation(&control,guard.journal,base,(uint64)index,&entry)==1 &&
+         entry.term==term &&
          strcmp(entry.op_type, "OP_GROUP_ALLOCATE") == 0;
     raft_journal_close(&guard);
     if (!ok)
@@ -8233,9 +8476,7 @@ pg_raft_reconcile_group_allocations(PG_FUNCTION_ARGS)
     static uint64 next_index = 1;
     static uint64 sweep_end = 0;
     int limit = PG_GETARG_INT32(0);
-    uint64 base, base_term, committed, index, start, finish, term;
-    const void *bytes;
-    size_t len;
+    uint64 base, base_term, committed, index, start, finish;
     RaftGroupCtx control;
     RaftJournalGuard guard;
     RaftLogEntry *entries;
@@ -8261,10 +8502,22 @@ pg_raft_reconcile_group_allocations(PG_FUNCTION_ARGS)
     }
     valid = rdl_base_index(guard.journal, &base, &base_term) == 0 &&
             rdl_commit_index(guard.journal, &committed) == 0;
-    /* RSN2 allocation state is not integrated. A compacted prefix cannot be
-     * skipped without proving its allocation/tombstone snapshot contents. */
-    if (valid && base != 0)
-        valid = false;
+    if (valid && base>0)
+    {
+        bool published;
+        SpinLockAcquire(&control.log->mutex);
+        published=control.g->log_restored && control.log->base_index==(int64)base &&
+            control.log->base_term==(int64)base_term;
+        SpinLockRelease(&control.log->mutex);
+        if (!published)
+        {
+            /* Maintenance can start before the managed database has verified
+             * its receipt. It must leave recovery and its scan cursor alone. */
+            raft_journal_close(&guard);
+            pfree(entries);
+            PG_RETURN_INT32(0);
+        }
+    }
     if (valid && sweep_end > 0 && committed < sweep_end)
     {
         valid = false;
@@ -8294,14 +8547,14 @@ pg_raft_reconcile_group_allocations(PG_FUNCTION_ARGS)
             {
                 RaftLogEntry entry;
 
-                if (rdl_get(guard.journal, index, &term, &bytes, &len) != 0 ||
-                    !raft_journal_decode(index, term, bytes, len, &entry, NULL))
+                int rc=control_applied_operation(&control,guard.journal,base,index,&entry);
+                if (rc<0)
                 {
                     valid = false;
                     corrupted = true;
                     break;
                 }
-                if (strcmp(entry.op_type, PG_RAFT_OP_GROUP_ALLOCATE) == 0)
+                if (rc==1 && strcmp(entry.op_type, PG_RAFT_OP_GROUP_ALLOCATE) == 0)
                     entries[count++] = entry;
             }
         }
@@ -8487,31 +8740,36 @@ typedef struct ControlSwitchProof
 
 static ControlSwitchProof control_switch_proof;
 
-static int
-control_switch_history_visit(void *arg, uint64 index, uint64 term,
-                             const void *bytes, size_t len)
+static bool
+control_switch_history_receipt(void *arg,const RaftLogEntry *entry)
 {
-    ControlSwitchProof *proof = arg;
-    RaftLogEntry entry;
+    ControlSwitchProof *proof=arg;
     ControlRouteHistory *item;
-
-    if (!raft_journal_decode(index, term, bytes, len, &entry, NULL)) return -1;
-    if (index == (uint64)proof->current.index)
+    if (entry->index==proof->current.index)
     {
-        proof->current_seen = term == (uint64)proof->current.term &&
-            !strcmp(entry.op_type, proof->current.op_type) &&
-            payload_json_equal(entry.payload, proof->current.payload);
-        return proof->current_seen ? 0 : -1;
+        proof->current_seen=entry->term==proof->current.term &&
+            !strcmp(entry->op_type,proof->current.op_type) &&
+            payload_json_equal(entry->payload,proof->current.payload);
+        return proof->current_seen;
     }
-    if (strcmp(entry.op_type, PG_RAFT_OP_PARTITION_PRIMARY) &&
-        strcmp(entry.op_type, PG_RAFT_OP_PARTITION_PRIMARY_BATCH) &&
-        strcmp(entry.op_type, PG_RAFT_OP_PARTITION_DROP)) return 0;
-    item = palloc0(sizeof(*item));
-    item->entry = entry;
-    if (proof->last) proof->last->next = item;
-    else proof->first = item;
-    proof->last = item;
-    return 0;
+    if (entry->index>proof->current.index) return false;
+    if (strcmp(entry->op_type,PG_RAFT_OP_PARTITION_PRIMARY) &&
+        strcmp(entry->op_type,PG_RAFT_OP_PARTITION_PRIMARY_BATCH) &&
+        strcmp(entry->op_type,PG_RAFT_OP_PARTITION_DROP)) return true;
+    item=palloc0(sizeof(*item));
+    item->entry=*entry;
+    if (proof->last) proof->last->next=item;
+    else proof->first=item;
+    proof->last=item;
+    return true;
+}
+
+static int
+control_switch_history_visit(void *arg,uint64 index,uint64 term,const void *bytes,size_t len)
+{
+    RaftLogEntry entry;
+    return raft_journal_decode(index,term,bytes,len,&entry,NULL) &&
+        control_switch_history_receipt(arg,&entry) ? 0 : -1;
 }
 
 /* Extract one partition from a committed routing entry. The old-primary
@@ -8674,9 +8932,10 @@ apply_one_entry(RaftGroupCtx *ctx, const RaftLogEntry *e)
                 switch_owned = true;
                 control_switch_proof.current = *e;
                 valid = e->index > 0 && e->term > 0 &&
-                        rdl_base_index(guard.journal, &base, &base_term) == 0 && !base && !base_term &&
-                        rdl_commit_index(guard.journal, &commit) == 0 && commit >= (uint64)e->index &&
-                        rdl_visit_committed(guard.journal, 1, (size_t)e->index,
+                        rdl_base_index(guard.journal,&base,&base_term)==0 && (uint64)e->index>base &&
+                        rdl_commit_index(guard.journal,&commit)==0 && commit>=(uint64)e->index &&
+                        control_visit_installed_receipts(ctx,guard.journal,base,control_switch_history_receipt,&control_switch_proof) &&
+                        rdl_visit_committed(guard.journal,base+1,(size_t)((uint64)e->index-base),
                             control_switch_history_visit, &control_switch_proof, &visited) == 0 &&
                         visited == (uint64)e->index && control_switch_proof.current_seen;
                 raft_journal_close(&guard);
@@ -10908,6 +11167,71 @@ data_ingress_reconcile(RaftGroupCtx *ctx, const RaftMembershipConfig *genesis,
  * This is intentionally called only from SQL/client backend paths, not from
  * the Raft BGWorker, because restoring requires SPI and Citus hooks.
  */
+static const char control_projection_query[] =
+"SELECT $1 || jsonb_build_object('node_map',(SELECT coalesce(jsonb_agg(to_jsonb(n)-'last_heartbeat' ORDER BY node_id),'[]') FROM partdist.node_map n),"
+            "'partition_map',(SELECT coalesce(jsonb_agg(to_jsonb(p)-'updated_at' ORDER BY partition_id),'[]') FROM partdist.partition_map p),"
+            "'allocations',(SELECT coalesce(jsonb_agg(to_jsonb(g)-'created_at'-'deleted_at' ORDER BY group_id),'[]') FROM partdist.raft_group_genesis g),"
+            "'activations',(SELECT coalesce(jsonb_agg(to_jsonb(a)-'created_at' ORDER BY control_index),'[]') FROM partdist.table_activation_authorization a))";
+
+/* A snapshot event can be durable before replacement of the hardstate.
+ * The receiver must have previously committed the same bytes in PostgreSQL,
+ * in this incarnation and database. Never advance commit/applied or change
+ * a vote using the source's cut. SQL is accessed outside the journal lock. */
+static bool
+control_cut_receipt(bytea *image, int64 cut, int64 term, bool compare_projection)
+{
+    RniNodeLedgerEntry binding;
+    pg_uuid_t cluster,incarnation;
+    char sysid[32];
+    Oid types[]={UUIDOID,INT4OID,UUIDOID,TEXTOID,OIDOID,INT8OID,INT8OID,BYTEAOID};
+    Datum args[8];
+    bool owned,isnull,ok=false;
+    if (!local_history_node_snapshot(&binding) || binding.database_oid!=MyDatabaseId ||
+        control_local_identity.system_identifier!=GetSystemIdentifier())
+        return false;
+    memcpy(cluster.data,control_cluster_uuid,16);
+    memcpy(incarnation.data,control_local_identity.incarnation,16);
+    snprintf(sysid,sizeof(sysid),UINT64_FORMAT,GetSystemIdentifier());
+    args[0]=UUIDPGetDatum(&cluster); args[1]=Int32GetDatum(pg_raft_node_id);
+    args[2]=UUIDPGetDatum(&incarnation); args[3]=CStringGetTextDatum(sysid);
+    args[4]=ObjectIdGetDatum(MyDatabaseId); args[5]=Int64GetDatum(cut);
+    args[6]=Int64GetDatum(term); args[7]=PointerGetDatum(image);
+    if (!raft_persist_spi_begin(&owned)) return false;
+    for (int slot=0;slot<2 && !ok;slot++)
+    {
+        const char *relation=slot ? "control_snapshot_active" : "control_snapshot_stage";
+        Oid namespace=get_namespace_oid("partdist",true);
+        if (OidIsValid(namespace) && OidIsValid(get_relname_relid(relation,namespace)))
+        {
+            char *query=psprintf("SELECT 1 FROM partdist.%s WHERE singleton AND cluster_uuid=$1 "
+                "AND receiver_node=$2 AND receiver_incarnation=$3 AND system_identifier=$4 "
+                "AND database_oid=$5 AND included_index=$6 AND included_term=$7 AND image=$8",relation);
+            ok=SPI_execute_with_args(query,8,types,args,NULL,true,1)==SPI_OK_SELECT && SPI_processed==1;
+        }
+    }
+    if (ok && compare_projection)
+    {
+        const unsigned char *wire=(const unsigned char *)VARDATA(image);
+        size_t total=VARSIZE(image)-VARHDRSZ;
+        uint32 projection=total>=40 ? raft_journal_get32(wire+36) : 0;
+        ok=false;
+        if (projection && projection<=total-40 &&
+            !memchr(wire+total-projection,0,projection))
+        {
+            Datum captured=DirectFunctionCall1(jsonb_in,CStringGetDatum(
+                        pnstrdup((const char *)wire+total-projection,projection)));
+            if (SPI_execute_with_args(control_projection_query,1,(Oid[]){JSONBOID},
+                                      &captured,NULL,true,1)==SPI_OK_SELECT && SPI_processed==1)
+            {
+                Datum current=SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull);
+                ok=!isnull && DatumGetBool(DirectFunctionCall2(jsonb_eq,current,captured));
+            }
+        }
+    }
+    raft_persist_spi_end(owned);
+    return ok;
+}
+
 static bool
 restore_persistent_log_under_lock(RaftGroupCtx *ctx)
 {
@@ -10931,6 +11255,7 @@ restore_persistent_log_under_lock(RaftGroupCtx *ctx)
                           raft_membership_protocol_active(ctx->group_id);
     bool replay_membership = replay_data || replay_control;
     bool data_admitted = false;
+    bytea *control_image = NULL;
     RaftInitialBaselineFile data_baseline;
     RaftLearnerBaselineFile learner_baseline;
     bool learner_origin = false;
@@ -11012,7 +11337,10 @@ restore_persistent_log_under_lock(RaftGroupCtx *ctx)
               rdl_commit_index(guard.journal, &commit_u) != 0 ||
               base_u > PG_INT64_MAX || base_term_u > PG_INT64_MAX ||
               last_u > PG_INT64_MAX || commit_u > PG_INT64_MAX ||
-              base_u != (uint64) base || base_term_u != (uint64) base_term ||
+              (base_u!=(uint64)base &&
+               (!replay_control || base_u<(uint64)base || base_u>(uint64)applied ||
+                base_u>(uint64)commit || base_term_u<(uint64)base_term)) ||
+              (base_u==(uint64)base && base_term_u!=(uint64)base_term) ||
               commit_u < (uint64) commit || last_u < commit_u ||
               (uint64) applied > commit_u;
     if (changed)
@@ -11031,14 +11359,42 @@ restore_persistent_log_under_lock(RaftGroupCtx *ctx)
     expected_base_term_u = base_term_u;
     expected_last_u = last_u;
     expected_commit_u = commit_u;
-    if (replay_membership && base_u > 0)
+    if (base_u > 0)
     {
-        /* A compacted group needs verified snapshot-config recovery; data
-         * groups additionally require a physical baseline proof. */
+        const void *bytes=NULL;
+        size_t length=0;
+        uint64 image_index,image_term;
+        if (!replay_control || base_u>(uint64)applied ||
+            rdl_get_local_control_image(guard.journal,&image_index,&image_term,&bytes,&length)<0 ||
+            image_index!=base_u || image_term!=base_term_u || !bytes || length<40 || length>RCP_MAX_BYTES)
+        {
+            raft_journal_close(&guard);
+            raft_hardstate_fail(ctx);
+            pfree(staged);
+            return false;
+        }
+        control_image=palloc(VARHDRSZ+length);
+        SET_VARSIZE(control_image,VARHDRSZ+length);
+        memcpy(VARDATA(control_image),bytes,length);
         raft_journal_close(&guard);
-        raft_hardstate_fail(ctx);
-        pfree(staged);
-        return false;
+        if (!control_cut_receipt(control_image,base_u,base_term_u,(uint64)applied==base_u))
+        {
+            /* A connection to another DB, or a missing receipt, is never
+             * authority to rewrite hardstate. Leave the cut pending. */
+            elog(LOG,"pg_raft: control snapshot at %llu awaits its matching durable receiver projection",
+                 (unsigned long long)base_u);
+            pfree(control_image); pfree(staged);
+            return false;
+        }
+        if (!raft_journal_open(ctx,&guard)) {pfree(control_image); pfree(staged); return false;}
+        if (rdl_get_local_control_image(guard.journal,&image_index,&image_term,&bytes,&length)<0 ||
+            image_index!=base_u || image_term!=base_term_u || length!=VARSIZE(control_image)-VARHDRSZ ||
+            memcmp(bytes,VARDATA(control_image),length))
+        {
+            raft_journal_close(&guard); raft_hardstate_fail(ctx);
+            pfree(control_image); pfree(staged); return false;
+        }
+        pfree(control_image);
     }
     if (replay_membership &&
         (replay_data ? raft_membership_replay_begin(&replay, &genesis, last_u, commit_u) :
@@ -11048,6 +11404,15 @@ restore_persistent_log_under_lock(RaftGroupCtx *ctx)
         raft_hardstate_fail(ctx);
         pfree(staged);
         return false;
+    }
+    if (base_u && replay_control)
+    {
+        if (rni_control_membership_at(guard.journal,&control_node_genesis,base_u,&replay.machine)<0)
+        {
+            raft_journal_close(&guard); raft_hardstate_fail(ctx); pfree(staged); return false;
+        }
+        replay.next_index=base_u+1;
+        replay.previous_term=base_term_u;
     }
     if (replay_data && !data_replay_cleanup_capability(guard.journal, &replay))
     {
@@ -11094,7 +11459,9 @@ restore_persistent_log_under_lock(RaftGroupCtx *ctx)
                       raft_membership_validate_snapshot_context(&config_checkpoint,
                           &genesis.identity, config_checkpoint_index, config_checkpoint_term) == 0));
         }
-        for (idx = (uint64) base + 1; valid && idx <= last_u; idx++)
+        if (valid && base_u && config_checkpoint_index==base_u)
+            valid=raft_membership_replay_checkpoint(&replay,&config_checkpoint,base_u,base_term_u)==0;
+        for (idx = base_u + 1; valid && idx <= last_u; idx++)
         {
             RaftLogEntry e;
             uint64 entry_term;
@@ -11232,6 +11599,15 @@ restore_persistent_log_under_lock(RaftGroupCtx *ctx)
         return false;
     }
 
+    if (expected_base_u!=(uint64)base)
+    {
+        if (!persist_hard_state_cut(ctx,base,(int64)expected_base_u,(int64)expected_base_term_u))
+        {
+            pfree(staged); return false;
+        }
+        base=(int64)expected_base_u;
+        base_term=(int64)expected_base_term_u;
+    }
     /* Do not overwrite a concurrent publication. */
     SpinLockAcquire(&ctx->log->mutex);
     changed = ctx->g->log_restored ||
@@ -13703,6 +14079,90 @@ pg_raft_control_prefix_evidence(PG_FUNCTION_ARGS)
     PG_RETURN_BYTEA_P(out);
 }
 
+static bool
+capture_control_receipt(void *arg,const RaftLogEntry *entry)
+{
+    StringInfo receipts=arg;
+    bool referenced;
+    if (!raft_control_data_reference(entry->op_type,entry->payload,pg_raft_node_id,&referenced))
+        ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+            errmsg("unknown control state operation at index %lld",(long long)entry->index)));
+    if (strcmp(entry->op_type,PG_RAFT_OP_NOOP)==0) return true;
+    if (receipts->len) appendStringInfoChar(receipts,',');
+    appendStringInfo(receipts,"[%lld,%lld,",(long long)entry->index,(long long)entry->term);
+    escape_json(receipts,entry->op_type);
+    appendStringInfoChar(receipts,',');
+    escape_json(receipts,entry->payload);
+    appendStringInfoChar(receipts,']');
+    return true;
+}
+
+/* A subsequent image inherits the installed application receipts and adds the
+ * actual suffix. The native identity and membership reducers independently
+ * read the typed journal image and suffix; application receipts never supply
+ * missing consensus descriptors or authorize a term. */
+static bool
+capture_control_after_cut(RaftGroupCtx *ctx,int64 term,bool compare_only,int *leader,
+                          RcpProof *proof,StringInfo receipts)
+{
+    LOCKTAG transition=raft_transition_lock(ctx);
+    RaftJournalGuard guard;
+    volatile bool valid=false;
+    bool eligible;
+    if (!refresh_control_genesis() || control_local_identity_state!=RNI_ACTIVE ||
+        !raft_log_is_restored(ctx)) return false;
+    raft_transition_acquire(&transition);
+    PG_TRY();
+    {
+        SpinLockAcquire(&ctx->cons->mutex);
+        *leader=ctx->cons->state==RAFT_LEADER ? pg_raft_node_id : ctx->cons->leader_id;
+        eligible=ctx->cons->current_term==term && (ctx->cons->state==RAFT_LEADER ||
+            (compare_only && ctx->cons->state==RAFT_FOLLOWER)) && !ctx->g->hs_failed &&
+            !ctx->g->physical_conflict_pending;
+        SpinLockRelease(&ctx->cons->mutex);
+        if (eligible && *leader>0 && group_has_member(ctx,pg_raft_node_id) &&
+            rni_ledger_lookup(control_node_ledger,*leader,&proof->identity)==RNI_ACTIVE &&
+            raft_journal_open(ctx,&guard))
+        {
+            PG_TRY();
+            {
+                uint64 base,epoch=0,tail,commit,current;
+                RaftMembershipMachine machine;
+                RaftLogEntry entry;
+                const void *bytes;
+                size_t length;
+                valid=rdl_base_index(guard.journal,&base,&epoch)==0 && base>0 &&
+                    rdl_commit_index(guard.journal,&commit)==0 && commit>=base && commit<=RCP_MAX_ENTRIES &&
+                    rdl_last_index(guard.journal,&tail)==0 && tail==commit &&
+                    rdl_get_capabilities(guard.journal,&proof->capabilities)==0 &&
+                    rni_control_membership_at(guard.journal,&control_node_genesis,commit,&machine)==0 &&
+                    !machine.has_pending && raft_membership_is_voter(&machine.committed,*leader)==1 &&
+                    control_snapshot_receipt(ctx,guard.journal,base,&entry)>=0;
+                current=epoch;
+                if (valid && commit>base)
+                    valid=rdl_get(guard.journal,commit,&current,&bytes,&length)==0;
+                valid=valid && current==(uint64)term;
+                if (valid)
+                {
+                    proof->config=machine.committed;
+                    proof->committed=commit;
+                    valid=control_visit_installed_receipts(ctx,guard.journal,base,capture_control_receipt,receipts);
+                    for (uint64 idx=base+1;valid && idx<=commit;idx++)
+                    {
+                        CHECK_FOR_INTERRUPTS();
+                        if (control_applied_operation(ctx,guard.journal,base,idx,&entry)!=1)
+                        { valid=false; break; }
+                        capture_control_receipt(receipts,&entry);
+                    }
+                }
+            }
+            PG_FINALLY(); {raft_journal_close(&guard);} PG_END_TRY();
+        }
+    }
+    PG_FINALLY(); {raft_transition_release(&transition);} PG_END_TRY();
+    return valid;
+}
+
 /* Capture the SQL projection and its original control authorizations at one
  * applied boundary. The normal consensus log, node certificates and all
  * physical data groups remain in place. This payload contains no local
@@ -13719,8 +14179,8 @@ capture_control_state(bool native_image, const bytea *candidate)
     int64 term, expected;
     int source_leader=0;
     uint64 i;
-    bool valid, owned, isnull, first = true;
-    StringInfoData header;
+    bool valid, owned, isnull, compacted;
+    StringInfoData header,receipts;
     Datum result = (Datum)0;
     MemoryContext caller = CurrentMemoryContext;
 
@@ -13734,14 +14194,20 @@ capture_control_state(bool native_image, const bytea *candidate)
     SpinLockAcquire(&ctx.cons->mutex);
     expected=ctx.cons->current_term;
     SpinLockRelease(&ctx.cons->mutex);
+    initStringInfo(&receipts);
+    SpinLockAcquire(&ctx.log->mutex);
+    compacted=ctx.log->base_index>0;
+    SpinLockRelease(&ctx.log->mutex);
+    term=expected;
     if ((!candidate && group_read_barrier(&ctx,expected)<=0) ||
-        !control_prefix_at_local_cut(&wire,&length,&term,&source_leader,candidate!=NULL))
+        !(compacted ? capture_control_after_cut(&ctx,term,candidate!=NULL,&source_leader,proof,&receipts) :
+          control_prefix_at_local_cut(&wire,&length,&term,&source_leader,candidate!=NULL)))
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
             errmsg("control state snapshot requires an established local control history and current leader")));
     PG_TRY();
     {
-        if (term!=expected || rcp_decode(wire,length,&control_node_genesis,
-                source_leader,term,proof)<0 ||
+        if (term!=expected || (!compacted && rcp_decode(wire,length,&control_node_genesis,
+                source_leader,term,proof)<0) ||
             raft_membership_encode_snapshot(&proof->config,config,sizeof(config),&config_len)<0)
             elog(ERROR,"control image has no verified native membership boundary");
         rci_format_uuid(proof->config.identity.cluster_uuid,cluster);
@@ -13758,25 +14224,16 @@ capture_control_state(bool native_image, const bytea *candidate)
             cluster,(unsigned long long)proof->config.identity.group_generation,
             (unsigned long long)proof->committed,(long long)term,
             (unsigned long long)proof->capabilities,hex,genesis);
-        for (i=0;i<proof->committed;i++)
+        for (i=0;!compacted && i<proof->committed;i++)
         {
             RcpEntry *item=&proof->entries[i];
             RaftLogEntry entry;
-            bool referenced;
             CHECK_FOR_INTERRUPTS();
-            if (!raft_journal_decode(i+1,item->term,item->bytes,item->length,&entry,NULL) ||
-                !raft_control_data_reference(entry.op_type,entry.payload,pg_raft_node_id,&referenced))
-                ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-                    errmsg("unknown control state operation at index %llu",(unsigned long long)i+1)));
-            if (!strcmp(entry.op_type,PG_RAFT_OP_NOOP)) continue;
-            if (!first) appendStringInfoChar(&header,',');
-            first=false;
-            appendStringInfo(&header,"[%llu,%llu,",(unsigned long long)i+1,(unsigned long long)item->term);
-            escape_json(&header,entry.op_type);
-            appendStringInfoChar(&header,',');
-            escape_json(&header,entry.payload);
-            appendStringInfoChar(&header,']');
+            if (!raft_journal_decode(i+1,item->term,item->bytes,item->length,&entry,NULL))
+                elog(ERROR,"cannot decode control entry at index %llu",(unsigned long long)i+1);
+            capture_control_receipt(&receipts,&entry);
         }
+        appendStringInfoString(&header,receipts.data);
         appendStringInfoString(&header,"]}");
         if (!raft_persist_spi_begin(&owned)) elog(ERROR,"control projection capture requires SPI");
         if (SPI_execute("LOCK TABLE partdist.node_map,partdist.partition_map,"
@@ -13794,10 +14251,7 @@ capture_control_state(bool native_image, const bytea *candidate)
             ereport(ERROR,(errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
                 errmsg("control projection has not settled at the captured journal boundary")));
         if (SPI_execute_with_args(
-            "SELECT $1 || jsonb_build_object('node_map',(SELECT coalesce(jsonb_agg(to_jsonb(n)-'last_heartbeat' ORDER BY node_id),'[]') FROM partdist.node_map n),"
-            "'partition_map',(SELECT coalesce(jsonb_agg(to_jsonb(p)-'updated_at' ORDER BY partition_id),'[]') FROM partdist.partition_map p),"
-            "'allocations',(SELECT coalesce(jsonb_agg(to_jsonb(g)-'created_at'-'deleted_at' ORDER BY group_id),'[]') FROM partdist.raft_group_genesis g),"
-            "'activations',(SELECT coalesce(jsonb_agg(to_jsonb(a)-'created_at' ORDER BY control_index),'[]') FROM partdist.table_activation_authorization a))",
+            control_projection_query,
             1,(Oid[]){JSONBOID},(Datum[]){DirectFunctionCall1(jsonb_in,CStringGetDatum(header.data))},
             NULL,false,1)!=SPI_OK_SELECT || SPI_processed!=1)
             elog(ERROR,"control projection capture did not return one state");
@@ -13958,6 +14412,61 @@ pg_raft_stage_control_snapshot(PG_FUNCTION_ARGS)
             errmsg("snapshot differs from the receiver's independently applied control state")));
     ForceSyncCommit();
     if (!raft_persist_spi_begin(&owned)) elog(ERROR,"cannot write the snapshot staging slot");
+    /* Pin the last installed receipt before replacing the staging slot.
+     * The stage lock also serializes activation. Both SQL writes commit
+     * together, so a crash always leaves the current RDL cut attestable. */
+    {
+        RaftGroupCtx ctx;
+        RaftJournalGuard guard;
+        uint64 base,epoch;
+        bytea *installed=NULL;
+        bool valid;
+        if (!raft_control_ctx(&ctx) || !raft_journal_open(&ctx,&guard))
+            elog(ERROR,"cannot inspect the installed snapshot before restaging");
+        PG_TRY();
+        {
+            valid=rdl_base_index(guard.journal,&base,&epoch)==0;
+            if (valid && base>0)
+            {
+                uint64 included,term_at_cut;
+                size_t bytes;
+                const void *raw;
+                valid=rdl_get_local_control_image(guard.journal,&included,&term_at_cut,&raw,&bytes)==0 &&
+                    included==base && term_at_cut==epoch && raw && bytes>=40 && bytes<=RCP_MAX_BYTES;
+                if (valid)
+                {
+                    installed=palloc(VARHDRSZ+bytes);
+                    SET_VARSIZE(installed,VARHDRSZ+bytes);
+                    memcpy(VARDATA(installed),raw,bytes);
+                }
+            }
+        }
+        PG_FINALLY(); {raft_journal_close(&guard);} PG_END_TRY();
+        if (!valid) elog(ERROR,"cannot inspect the installed control cut");
+        if (installed)
+        {
+            Datum retained[8];
+            memcpy(retained,values,sizeof(retained));
+            retained[5]=Int64GetDatum(base);retained[6]=Int64GetDatum(epoch);
+            retained[7]=PointerGetDatum(installed);
+            if (SPI_execute_with_args(
+                "INSERT INTO partdist.control_snapshot_active SELECT * FROM partdist.control_snapshot_stage "
+                "WHERE singleton AND (cluster_uuid,receiver_node,receiver_incarnation,system_identifier,"
+                "database_oid,included_index,included_term,image)=($1,$2,$3,$4,$5,$6,$7,$8) "
+                "ON CONFLICT (singleton) DO UPDATE SET included_index=EXCLUDED.included_index,"
+                "included_term=EXCLUDED.included_term,image=EXCLUDED.image "
+                "WHERE (control_snapshot_active.cluster_uuid,control_snapshot_active.receiver_node,"
+                "control_snapshot_active.receiver_incarnation,control_snapshot_active.system_identifier,"
+                "control_snapshot_active.database_oid)=(EXCLUDED.cluster_uuid,EXCLUDED.receiver_node,"
+                "EXCLUDED.receiver_incarnation,EXCLUDED.system_identifier,EXCLUDED.database_oid)",
+                8,types,retained,NULL,false,0)!=SPI_OK_INSERT ||
+                SPI_execute_with_args("SELECT 1 FROM partdist.control_snapshot_active WHERE singleton AND "
+                    "(cluster_uuid,receiver_node,receiver_incarnation,system_identifier,database_oid,"
+                    "included_index,included_term,image)=($1,$2,$3,$4,$5,$6,$7,$8)",
+                    8,types,retained,NULL,false,1)!=SPI_OK_SELECT || SPI_processed!=1)
+                elog(ERROR,"cannot retain the installed control snapshot receipt");
+        }
+    }
     if (SPI_execute_with_args(
             "INSERT INTO partdist.control_snapshot_stage (singleton,cluster_uuid,receiver_node,"
             "receiver_incarnation,system_identifier,database_oid,included_index,included_term,image) "
@@ -13968,6 +14477,107 @@ pg_raft_stage_control_snapshot(PG_FUNCTION_ARGS)
         elog(ERROR,"control snapshot staging did not record one receipt");
     raft_persist_spi_end(owned);
     PG_RETURN_INT64((int64)index);
+}
+
+/* Activate only a separately committed, locally matched receipt. Holding the
+ * stage relation first establishes the same lock order as stage/replace.
+ * Any crash after the journal fsync is recoverable by ordinary startup. */
+PG_FUNCTION_INFO_V1(pg_raft_activate_control_snapshot);
+Datum
+pg_raft_activate_control_snapshot(PG_FUNCTION_ARGS)
+{
+    bytea *candidate;
+    const unsigned char *wire;
+    size_t length;
+    uint64 cut,epoch;
+    uint32 projection;
+    RaftGroupCtx ctx;
+    LOCKTAG transition;
+    bool owned;
+    volatile bool complete=false;
+
+    if (!superuser() || IsTransactionBlock() || IsSubTransaction() ||
+        TransactionIdIsValid(GetTopTransactionIdIfAny()) || IsolationUsesXactSnapshot() ||
+        XactReadOnly || RecoveryInProgress() || !enableFsync)
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+            errmsg("control snapshot activation needs standalone administrator access with durable writes")));
+    candidate=PG_GETARG_BYTEA_P(0);
+    wire=(const unsigned char *)VARDATA(candidate);
+    length=VARSIZE(candidate)-VARHDRSZ;
+    if (length<40 || length>RCP_MAX_BYTES || memcmp(wire,"CIS1",4) ||
+        !(cut=raft_journal_get64(wire+8)) || cut>INT64_MAX ||
+        !(epoch=raft_journal_get64(wire+16)) || epoch>INT64_MAX ||
+        !(projection=raft_journal_get32(wire+36)) || projection>length-40)
+        ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("invalid control snapshot envelope")));
+    if (!raft_persist_spi_begin(&owned)) elog(ERROR,"cannot serialize snapshot activation");
+    if (SPI_execute("LOCK TABLE partdist.control_snapshot_stage IN SHARE ROW EXCLUSIVE MODE NOWAIT",
+                    false,0)!=SPI_OK_UTILITY)
+        elog(ERROR,"cannot pin the snapshot staging slot");
+    raft_persist_spi_end(owned);
+    parse_peers();
+    if (!refresh_control_genesis() || !raft_control_ctx(&ctx) ||
+        !restore_persistent_log_if_needed(&ctx) || !raft_admission_healthy(&ctx))
+        elog(ERROR,"control snapshot activation requires a healthy local control history");
+    transition=raft_transition_lock(&ctx);
+    raft_transition_acquire(&transition);
+    PG_TRY();
+    {
+        RaftJournalGuard guard;
+        int64 base,applied;
+        bool settled;
+        SpinLockAcquire(&ctx.log->mutex);
+        base=ctx.log->base_index; applied=ctx.log->last_applied;
+        settled=ctx.g->log_restored && !ctx.log->apply_owner_pid && base>=0 &&
+            (uint64)base<=cut && (uint64)applied>=cut;
+        SpinLockRelease(&ctx.log->mutex);
+        if (!settled || !control_cut_receipt(candidate,cut,epoch,(uint64)applied==cut))
+            ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                errmsg("snapshot activation has no matching committed receiver receipt at this applied cut")));
+        if (!raft_journal_open(&ctx,&guard)) elog(ERROR,"cannot open the local control journal");
+        PG_TRY();
+        {
+            if (cut==(uint64)base)
+            {
+                const void *image;
+                size_t bytes;
+                uint64 installed,term;
+                complete=rdl_get_local_control_image(guard.journal,&installed,&term,&image,&bytes)==0 &&
+                    cut==installed && epoch==term && bytes==length && !memcmp(image,wire,length);
+            }
+            else
+            {
+                /* From this point even an uncertain journal write requires
+                 * reopening the durable history before the next confirmation. */
+                SpinLockAcquire(&ctx.log->mutex);
+                settled=ctx.g->log_restored && !ctx.log->apply_owner_pid &&
+                    ctx.log->base_index==base && ctx.log->last_applied==applied &&
+                    ctx.log->commit_index==applied;
+                if (settled) ctx.g->log_restored=false;
+                SpinLockRelease(&ctx.log->mutex);
+                if (!settled)
+                    ereport(ERROR,(errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
+                        errmsg("control apply advanced during snapshot activation"),
+                        errhint("Wait for the committed suffix to apply and retry the staged image.")));
+                if (rni_control_image_install_matching(guard.journal,&control_node_genesis,
+                        cut,epoch,wire+length-projection,projection,wire,length)<0)
+                    ereport(ERROR,(errcode_for_file_access(),errmsg("could not install the local control snapshot: %m")));
+                /* Publish a self-contained journal inode, including any
+                 * suffix appended after staging. Its directory sync precedes
+                 * publication of the corresponding hardstate. */
+                if (rdl_checkpoint(guard.journal)<0)
+                    ereport(ERROR,(errcode_for_file_access(),errmsg("could not checkpoint the control snapshot: %m")));
+            }
+        }
+        PG_FINALLY(); {raft_journal_close(&guard);} PG_END_TRY();
+        if (cut!=(uint64)base)
+            complete=restore_persistent_log_if_needed(&ctx);
+    }
+    PG_FINALLY(); {raft_transition_release(&transition);} PG_END_TRY();
+    if (!complete)
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+            errmsg("control snapshot activation awaits verified recovery"),
+            errhint("Retry with the same snapshot on this receiver.")));
+    PG_RETURN_INT64((int64)cut);
 }
 
 /* Use the existing authenticated database connection. The returned target
@@ -18518,8 +19128,6 @@ append_prefix_durable(RaftGroupCtx *ctx, int64 prev_idx, int64 prev_term)
 
     if (!enableFsync)
         return false;
-    if (prev_idx == 0 && ctx->group_id == RAFT_CONTROL_GROUP)
-        return true;
 
     /* The caller has already adopted the sender's term and holds the group
      * transition lock. Opening this manifest joins any former-leader capture
@@ -18557,17 +19165,27 @@ append_prefix_durable(RaftGroupCtx *ctx, int64 prev_idx, int64 prev_term)
                 corrupt = !valid || file_base != (uint64) base ||
                           file_base_term != (uint64) base_term ||
                           file_last != (uint64) shared_last;
-                /* A compacted base alone does not prove installed state. */
-                valid = valid && !corrupt && base == 0 && base_term == 0 &&
-                        prev_idx >= 0 && (uint64) prev_idx <= file_last;
-                last_term = base_term;
-                if (valid && prev_idx > 0)
+                /* Recovery publishes a control base only after comparing the
+                 * receiver's local projection, identity ledger and hardstate.
+                 * An AppendEntries prefix can start there, but never below it. */
+                valid = valid && !corrupt && prev_idx >= base && (uint64)prev_idx <= file_last;
+                if (valid && base > 0)
                 {
-                    valid = (uint64) prev_idx <= SIZE_MAX &&
-                            rdl_visit_entries(guard.journal, 1,
-                                (size_t) prev_idx, append_prefix_visit,
-                                &last_term, &visited) == 0 &&
-                            visited == (uint64) prev_idx;
+                    uint64 included, epoch;
+                    const void *image;
+                    size_t length;
+                    valid = ctx->group_id == RAFT_CONTROL_GROUP && raft_log_is_restored(ctx) &&
+                        rdl_get_local_control_image(guard.journal,&included,&epoch,&image,&length)==0 &&
+                        included==file_base && epoch==file_base_term && image && length>=40;
+                }
+                last_term = base_term;
+                if (valid && prev_idx > base)
+                {
+                    uint64 suffix = (uint64)(prev_idx-base);
+                    valid = suffix <= SIZE_MAX &&
+                            rdl_visit_entries(guard.journal, file_base+1,
+                                (size_t)suffix, append_prefix_visit,
+                                &last_term, &visited) == 0 && visited == (uint64)prev_idx;
                     if (!valid)
                         corrupt = true;
                 }
@@ -22888,29 +23506,27 @@ pg_raft_control_anchor_capability(PG_FUNCTION_ARGS)
     PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(json)));
 }
 
-static int
-control_membership_request_entry(void *arg, uint64 index, uint64 term,
-                                  const void *bytes, size_t len)
+static bool
+control_membership_receipt(void *arg,const RaftLogEntry *entry)
 {
-    MembershipRequestLookup *scan = (MembershipRequestLookup *) arg;
-    RaftLogEntry entry;
+    MembershipRequestLookup *scan=arg;
     RaftMembershipConfig config;
     RaftMembershipEvent event;
     uint32 node;
+    if (strcmp(entry->op_type,RAFT_OP_CONFIG)!=0) return true;
+    return raft_membership_record_decode(entry->payload,entry->index,entry->term,&event,&node,&config)==0 &&
+        config.identity.group_id==scan->group_id && config.identity.group_generation==scan->generation &&
+        !memcmp(config.identity.cluster_uuid,control_cluster_uuid,16) &&
+        raft_control_request_scan_observe(&scan->request,entry->index,event,node,&config)==0;
+}
 
-    if (!raft_journal_decode(index, term, bytes, len, &entry, NULL))
-        goto invalid;
-    if (strcmp(entry.op_type, RAFT_OP_CONFIG) != 0)
-        return 0;
-    if (raft_membership_record_decode(entry.payload, index, term, &event, &node, &config) < 0 ||
-        config.identity.group_id != scan->group_id ||
-        config.identity.group_generation != scan->generation ||
-        memcmp(config.identity.cluster_uuid, control_cluster_uuid, 16) != 0 ||
-        raft_control_request_scan_observe(&scan->request, index, event, node, &config) < 0)
-        goto invalid;
-    return 0;
-invalid:
-    errno = EILSEQ;
+static int
+control_membership_request_entry(void *arg,uint64 index,uint64 term,const void *bytes,size_t len)
+{
+    RaftLogEntry entry;
+    if (raft_journal_decode(index,term,bytes,len,&entry,NULL) &&
+        control_membership_receipt(arg,&entry)) return 0;
+    errno=EILSEQ;
     return -1;
 }
 
@@ -22932,13 +23548,16 @@ control_find_membership_request(RaftGroupCtx *ctx, const unsigned char id[16],
         raft_control_request_scan_begin(&scan.request, id) < 0 ||
         !raft_journal_open(ctx, &guard))
         return -1;
-    valid = rdl_base_index(guard.journal, &base, &base_term) == 0 && base == 0 &&
-            rdl_last_index(guard.journal, &last) == 0 && last <= PG_INT64_MAX &&
-            rdl_commit_index(guard.journal, &commit) == 0 && commit <= last &&
-            rdl_visit_entries(guard.journal, 1, SIZE_MAX,
-                              control_membership_request_entry, &scan, &visited) == 0 &&
-            visited == last;
-    raft_journal_close(&guard);
+    PG_TRY();
+    {
+        valid = rdl_base_index(guard.journal,&base,&base_term)==0 &&
+            rdl_last_index(guard.journal,&last)==0 && last<=PG_INT64_MAX &&
+            rdl_commit_index(guard.journal,&commit)==0 && base<=commit && commit<=last &&
+            control_visit_installed_receipts(ctx,guard.journal,base,control_membership_receipt,&scan) &&
+            rdl_visit_entries(guard.journal,base+1,SIZE_MAX,control_membership_request_entry,&scan,&visited)==0 &&
+            visited==last;
+    }
+    PG_FINALLY(); {raft_journal_close(&guard);} PG_END_TRY();
     if (!valid)
     {
         raft_hardstate_fail(ctx);
@@ -26693,7 +27312,7 @@ pg_raft_group_retire_removed(PG_FUNCTION_ARGS)
                     pg_raft_node_id, &origin, &origin_committed) != 1 || !origin_committed ||
                 control_find_membership_request(&ctx, request->data, RAFT_MEMBERSHIP_EVENT_FINAL,
                     0, &final, &final_committed) != 1 || !final_committed ||
-                !raft_journal_read(&ctx, final, &final_entry, NULL))
+                !read_applied_operation(&ctx, final, &final_entry))
                 ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                     errmsg("pg_raft: retirement lacks an applied FINAL removal of this local node"),
                     errhint("Finish the original removal request and deliver its FINAL to the source before retrying. Retain all replica files.")));
@@ -26855,7 +27474,7 @@ pg_raft_control_retire_removed(PG_FUNCTION_ARGS)
         if (!valid || control_find_membership_request(&ctx, request->data, RAFT_MEMBERSHIP_EVENT_REMOVE_JOINT,
                 pg_raft_node_id, &origin, &origin_committed) != 1 || !origin_committed ||
             control_find_membership_request(&ctx, request->data, RAFT_MEMBERSHIP_EVENT_FINAL,
-                0, &final, &final_committed) != 1 || !final_committed || !raft_journal_read(&ctx, final, &entry, NULL))
+                0, &final, &final_committed) != 1 || !final_committed || !read_applied_operation(&ctx, final, &entry))
             ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                             errmsg("pg_raft: local node retirement requires its applied stable control FINAL removal")));
         if (!raft_retirement_transactions_idle() || !raft_persist_spi_begin(&owned))
@@ -26923,7 +27542,7 @@ control_removed_identity_verified(RaftGroupCtx *ctx,const RniNodeEvent *event,co
     if(!valid || control_find_membership_request(ctx,event->request_id,RAFT_MEMBERSHIP_EVENT_REMOVE_JOINT,
          event->identity.node_id,&origin,&committed)!=1 || !committed ||
        control_find_membership_request(ctx,event->request_id,RAFT_MEMBERSHIP_EVENT_FINAL,0,&final,&committed)!=1 ||
-       !committed || !raft_journal_read(ctx,final,&final_entry,NULL))return false;
+       !committed || !read_applied_operation(ctx,final,&final_entry))return false;
     rci_format_uuid(event->cluster_uuid,cluster);rci_format_uuid(event->identity.incarnation,incarnation);
     rci_format_uuid(event->request_id,request);
     snprintf(conninfo,sizeof(conninfo),"host=%s port=%u dbname=postgres user=postgres connect_timeout=2 application_name=pg_raft_retirement_probe options='-c synchronous_commit=on'",
@@ -33727,31 +34346,38 @@ control_database_propose(RaftGroupCtx *ctx, const char *op, const char *payload)
 /* Initial enrollment concerns the target, not whether other workers have
  * business data. Keep the complete native prefix (including its pending
  * tail) so a missing SQL projection cannot erase this target's history. */
-static int
-control_database_target_entry(void *arg, uint64 index, uint64 term,
-                              const void *bytes, size_t len)
+static bool
+control_database_target_receipt(void *arg,const RaftLogEntry *entry)
 {
-    ControlNodeDataHistoryScan *scan = arg;
-    RaftLogEntry entry;
+    ControlNodeDataHistoryScan *scan=arg;
     bool reference;
-    if (!raft_journal_decode(index, term, bytes, len, &entry, NULL) ||
-        !raft_control_data_reference(entry.op_type, entry.payload, scan->target, &reference))
-    { errno = ENOTSUP; return -1; }
+    if (!raft_control_data_reference(entry->op_type,entry->payload,scan->target,&reference))
+        return false;
     scan->historical |= reference;
-    return 0;
+    return true;
+}
+
+static int
+control_database_target_entry(void *arg,uint64 index,uint64 term,const void *bytes,size_t len)
+{
+    RaftLogEntry entry;
+    if (raft_journal_decode(index,term,bytes,len,&entry,NULL) &&
+        control_database_target_receipt(arg,&entry)) return 0;
+    errno=ENOTSUP;
+    return -1;
 }
 
 static bool
-control_database_target_unused(RaftDurableLog *journal, uint32 target, uint64 prefix)
+control_database_target_unused(RaftGroupCtx *ctx,RaftDurableLog *journal,uint32 target,uint64 prefix)
 {
-    ControlNodeDataHistoryScan scan = {target, false};
-    uint64 base, term, last, visited = 0;
-    return target > 0 && target < PG_UINT16_MAX && prefix <= SIZE_MAX &&
-        rdl_base_index(journal, &base, &term) == 0 && !base && !term &&
-        rdl_last_index(journal, &last) == 0 && last == prefix &&
-        rdl_visit_entries(journal, 1, prefix ? (size_t)prefix : 1,
-                           control_database_target_entry, &scan, &visited) == 0 &&
-        visited == prefix && !scan.historical;
+    ControlNodeDataHistoryScan scan={target,false};
+    uint64 base,term,last,visited;
+    return target>0 && target<PG_UINT16_MAX && prefix<=PG_INT64_MAX &&
+        rdl_base_index(journal,&base,&term)==0 && base<=prefix &&
+        rdl_last_index(journal,&last)==0 && last==prefix &&
+        control_visit_installed_receipts(ctx,journal,base,control_database_target_receipt,&scan) &&
+        rdl_visit_entries(journal,base+1,SIZE_MAX,control_database_target_entry,&scan,&visited)==0 &&
+        visited==prefix && !scan.historical;
 }
 
 /* Fixed enrollment of an UNUSED target's native database. It never changes
@@ -33800,7 +34426,7 @@ pg_raft_control_bind_database(PG_FUNCTION_ARGS)
         {
             RaftLogEntry old;
             RniDatabaseBindEvent committed;
-            if (!raft_journal_read(&ctx, control_node_ledger->nodes[i].database_bind_index, &old, NULL) ||
+            if (!read_applied_operation(&ctx, control_node_ledger->nodes[i].database_bind_index, &old) ||
                 strcmp(old.op_type, "OP_DB_BIND") ||
                 rni_database_bind_decode(old.payload, old.index, old.term, &committed) < 0 ||
                 !control_identity_equal(&committed.identity, &identity))
@@ -33836,7 +34462,7 @@ pg_raft_control_bind_database(PG_FUNCTION_ARGS)
         {
             PG_TRY();
             { valid = rdl_last_index(guard.journal, &last) == 0 &&
-                      control_database_target_unused(guard.journal, target, last); }
+                      control_database_target_unused(&ctx,guard.journal, target, last); }
             PG_FINALLY(); { raft_journal_close(&guard); } PG_END_TRY();
         }
     }
@@ -33973,6 +34599,20 @@ binding_unknown: ;
         target, db, req, (long long)index, phase, (long long)anchor_index, (long long)genesis_index))));
 }
 
+static bool
+control_identity_receipt(RaftGroupCtx *ctx,int64 index,RaftLogEntry *out)
+{
+    RaftJournalGuard guard;
+    uint64 term;
+    bool ok;
+    if (!index || !raft_journal_open(ctx,&guard)) return false;
+    ok=rni_committed_identity_entry(guard.journal,&control_node_genesis,(uint64)index,
+                                    &term,out->op_type,out->payload)==0;
+    raft_journal_close(&guard);
+    if (ok) {out->index=index;out->term=(int64)term;}
+    return ok;
+}
+
 /* Catalog-free proof shared by the pre-connect recovery worker and the SQL
  * installer. The transition serializes the complete control-prefix replay
  * and descriptor reads. The RLI reader independently validates the complete
@@ -34040,7 +34680,7 @@ managed_database_proof_internal(ShardManagedDatabaseProofV1 *proof,
             /* A missing binding is unknown. Only the actual committed
              * never-enabled genesis may select state zero. Check its exact
              * retained descriptor, not a SQL row or empty directory. */
-            if (!raft_journal_read(&ctx, node.database_disabled_index, &record, NULL) ||
+            if (!control_identity_receipt(&ctx,node.database_disabled_index,&record) ||
                 record.term != (int64)node.database_disabled_term ||
                 strcmp(record.op_type, "OP_FEATURE_DISABLED") ||
                 rni_feature_disabled_decode(record.payload, record.index, record.term, &disabled) < 0 ||
@@ -34048,7 +34688,7 @@ managed_database_proof_internal(ShardManagedDatabaseProofV1 *proof,
                 break;
             if (node.database_feature_state == 2)
             {
-                if (!raft_journal_read(&ctx, node.database_bind_index, &record, NULL) ||
+                if (!control_identity_receipt(&ctx,node.database_bind_index,&record) ||
                     record.term != (int64)node.database_bind_term ||
                     strcmp(record.op_type, "OP_DB_BIND") ||
                     rni_database_bind_decode(record.payload, record.index, record.term, &binding) < 0 ||
@@ -34650,7 +35290,7 @@ pg_raft_group_stage_allocated(PG_FUNCTION_ARGS)
     PG_TRY();
     {
         lookup = raft_allocation_lookup(&control, &wanted, &index);
-        if (lookup != 1 || !raft_journal_read(&control, index, &entry, NULL) ||
+        if (lookup != 1 || !read_applied_operation(&control, index, &entry) ||
             strcmp(entry.op_type, PG_RAFT_OP_GROUP_ALLOCATE) || !raft_allocation_parse(entry.payload, false, &allocation) ||
             allocation.group_id != gid || allocation.placement_node != pg_raft_node_id ||
             strcmp(allocation.request_id, wanted.request_id))
@@ -36612,9 +37252,11 @@ native_empty_validate(const ShardManagedDatabaseProofV1 *binding)
     if(!raft_journal_open(&empty_recovery.control,&guard)) return -1;
     PG_TRY();
     {
-        valid=rdl_base_index(guard.journal,&base,&term)==0 && base==0 && term==0 &&
-              rdl_commit_index(guard.journal,&committed)==0 && committed>=(uint64)empty_recovery.barrier &&
-              rdl_visit_committed(guard.journal,1,RCP_MAX_ENTRIES,control_database_target_entry,&scan,&visited)==0 && visited==committed;
+        valid=rdl_base_index(guard.journal,&base,&term)==0 &&
+              rdl_commit_index(guard.journal,&committed)==0 && base<=committed &&
+              committed>=(uint64)empty_recovery.barrier &&
+              control_visit_installed_receipts(&empty_recovery.control,guard.journal,base,control_database_target_receipt,&scan) &&
+              rdl_visit_committed(guard.journal,base+1,SIZE_MAX,control_database_target_entry,&scan,&visited)==0 && visited==committed;
     }
     PG_FINALLY();{raft_journal_close(&guard);}PG_END_TRY();
     if(!valid) return -1;
