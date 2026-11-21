@@ -23534,35 +23534,60 @@ control_membership_request_entry(void *arg,uint64 index,uint64 term,const void *
     return -1;
 }
 
+/* Both proposals and status queries must reconstruct exactly the same UUID
+ * history, including a JOINT in the installed image and a FINAL in the
+ * suffix. A data group still requires its complete physical log. Caller
+ * holds the group transition. The pending suffix is observed, never voted. */
+static int
+read_membership_request_history(RaftGroupCtx *ctx, MembershipRequestLookup *scan,
+                                uint64 *last, uint64 *commit)
+{
+    RaftJournalGuard guard;
+    uint64 base, base_term, visited;
+    bool valid;
+
+    if (!raft_journal_open(ctx, &guard))
+        return -1;
+    PG_TRY();
+    {
+        valid = rdl_base_index(guard.journal, &base, &base_term) == 0 &&
+                ((base == 0 && base_term == 0) ||
+                 (ctx->group_id == RAFT_CONTROL_GROUP && base > 0 && base_term > 0)) &&
+                rdl_last_index(guard.journal, last) == 0 && *last <= PG_INT64_MAX &&
+                rdl_commit_index(guard.journal, commit) == 0 && base <= *commit && *commit <= *last &&
+                control_visit_installed_receipts(ctx, guard.journal, base, control_membership_receipt, scan) &&
+                rdl_visit_entries(guard.journal, base + 1, SIZE_MAX,
+                                  control_membership_request_entry, scan, &visited) == 0 &&
+                visited == *last;
+    }
+    PG_FINALLY();
+    {
+        raft_journal_close(&guard);
+    }
+    PG_END_TRY();
+    return valid;
+}
+
 static int
 control_find_membership_request(RaftGroupCtx *ctx, const unsigned char id[16],
                                 RaftMembershipEvent wanted, uint32 target,
                                 int64 *found_index, bool *found_committed)
 {
-    RaftJournalGuard guard;
     MembershipRequestLookup scan;
-    uint64 base, base_term, last, commit, visited, found = 0;
-    bool valid;
+    uint64 last, commit, found = 0;
+    int history;
     int result, committed = 0;
 
     *found_index = 0;
     *found_committed = false;
     scan.group_id = (uint64) ctx->group_id;
     if (!pg_raft_group_generation(ctx->group_id, &scan.generation) ||
-        raft_control_request_scan_begin(&scan.request, id) < 0 ||
-        !raft_journal_open(ctx, &guard))
+        raft_control_request_scan_begin(&scan.request, id) < 0)
         return -1;
-    PG_TRY();
-    {
-        valid = rdl_base_index(guard.journal,&base,&base_term)==0 &&
-            rdl_last_index(guard.journal,&last)==0 && last<=PG_INT64_MAX &&
-            rdl_commit_index(guard.journal,&commit)==0 && base<=commit && commit<=last &&
-            control_visit_installed_receipts(ctx,guard.journal,base,control_membership_receipt,&scan) &&
-            rdl_visit_entries(guard.journal,base+1,SIZE_MAX,control_membership_request_entry,&scan,&visited)==0 &&
-            visited==last;
-    }
-    PG_FINALLY(); {raft_journal_close(&guard);} PG_END_TRY();
-    if (!valid)
+    history = read_membership_request_history(ctx, &scan, &last, &commit);
+    if (history < 0)
+        return -1;
+    if (!history)
     {
         raft_hardstate_fail(ctx);
         return -1;
@@ -27076,21 +27101,19 @@ pg_raft_control_finalize(PG_FUNCTION_ARGS)
 static Datum
 group_membership_request_status(int64 gid, const pg_uuid_t *request)
 {
-    RaftControlRequestScan scan;
+    MembershipRequestLookup lookup;
+    RaftControlRequestScan *scan = &lookup.request;
     RaftGroupCtx ctx;
-    RaftJournalGuard guard;
     LOCKTAG transition;
-    uint64 base, base_term, last = 0, commit = 0, index, term;
+    uint64 last = 0, commit = 0;
     uint64 generation = 0;
-    const void *bytes;
-    size_t len;
     bool valid;
     const char *state;
     char *result;
 
     if (!superuser())
         ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE), errmsg("pg_raft: superuser required")));
-    if (raft_control_request_scan_begin(&scan, request->data) < 0)
+    if (raft_control_request_scan_begin(scan, request->data) < 0)
         ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("pg_raft: invalid request UUID")));
     parse_peers();
     if (gid > 0)
@@ -27108,35 +27131,9 @@ group_membership_request_status(int64 gid, const pg_uuid_t *request)
     raft_transition_acquire(&transition);
     PG_TRY();
     {
-        valid = raft_journal_open(&ctx, &guard);
-        if (valid)
-        {
-            PG_TRY(request_scan);
-            {
-                valid = rdl_base_index(guard.journal, &base, &base_term) == 0 && base == 0 && base_term == 0 &&
-                        rdl_last_index(guard.journal, &last) == 0 && last <= PG_INT64_MAX &&
-                        rdl_commit_index(guard.journal, &commit) == 0 && commit <= last;
-                for (index = 1; valid && index <= last; index++)
-                {
-                    RaftLogEntry entry;
-                    RaftMembershipConfig config;
-                    RaftMembershipEvent event;
-                    uint32 target;
-                    valid = rdl_get(guard.journal, index, &term, &bytes, &len) == 0 &&
-                            raft_journal_decode(index, term, bytes, len, &entry, NULL);
-                    if (valid && !strcmp(entry.op_type, RAFT_OP_CONFIG))
-                        valid = raft_membership_record_decode(entry.payload, index, term, &event, &target, &config) == 0 &&
-                                config.identity.group_id == (uint64) gid && config.identity.group_generation == generation &&
-                                !memcmp(config.identity.cluster_uuid, control_cluster_uuid, 16) &&
-                                raft_control_request_scan_observe(&scan, index, event, target, &config) == 0;
-                }
-            }
-            PG_FINALLY(request_scan);
-            {
-                raft_journal_close(&guard);
-            }
-            PG_END_TRY(request_scan);
-        }
+        lookup.group_id = (uint64) gid;
+        lookup.generation = generation;
+        valid = read_membership_request_history(&ctx, &lookup, &last, &commit) == 1;
         if (!valid)
             ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("pg_raft: membership request history could not be verified")));
     }
@@ -27145,16 +27142,16 @@ group_membership_request_status(int64 gid, const pg_uuid_t *request)
         raft_transition_release(&transition);
     }
     PG_END_TRY();
-    state = !scan.origin_index ? "not_observed_locally" :
-            scan.final_index ? (scan.final_index <= commit ? "final_committed" : "final_durable_uncommitted") :
-            scan.origin_index > commit ? "durable_uncommitted" :
-            scan.origin_event == RAFT_MEMBERSHIP_EVENT_LEARNER_ADD ? "learner_committed" : "joint_committed";
+    state = !scan->origin_index ? "not_observed_locally" :
+            scan->final_index ? (scan->final_index <= commit ? "final_committed" : "final_durable_uncommitted") :
+            scan->origin_index > commit ? "durable_uncommitted" :
+            scan->origin_event == RAFT_MEMBERSHIP_EVENT_LEARNER_ADD ? "learner_committed" : "joint_committed";
     result = psprintf("{\"group_id\":%lld,\"generation\":%llu,\"state\":\"%s\",\"origin_event\":%u,\"target_node\":%u,"
                       "\"origin_index\":%llu,\"final_index\":%llu,\"local_commit_index\":%llu,"
                       "\"local_last_index\":%llu,\"local_observation_only\":true}",
                       (long long) gid, (unsigned long long) generation,
-                      state, scan.origin_event, scan.origin_target,
-                      (unsigned long long) scan.origin_index, (unsigned long long) scan.final_index,
+                      state, scan->origin_event, scan->origin_target,
+                      (unsigned long long) scan->origin_index, (unsigned long long) scan->final_index,
                       (unsigned long long) commit, (unsigned long long) last);
     PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(result)));
 }
