@@ -14,6 +14,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 #include "access/htup_details.h"
@@ -1321,11 +1322,40 @@ native_observe_startup(void)
 
 static XLogRecPtr native_wal_marker(uint8 nonce[16], XLogRecPtr *start);
 
+/* Use complete segments: a switch ends at the next segment boundary.
+ * Run the same check before membership changes and immediately before writing. */
+void
+ShardNativeCheckWalCapacity(XLogRecPtr target)
+{
+    XLogRecPtr current = GetFlushRecPtr(NULL);
+    uint64 required, budget, available;
+    struct statvfs disk;
+
+    if (!target || current > target) return;
+    required = (target / wal_segment_size - current / wal_segment_size + 1);
+    budget = (uint64)Min(max_wal_size_mb, wal_keep_size_mb > 0 ? wal_keep_size_mb : 128) * 1024 * 1024;
+    if (required > budget / wal_segment_size)
+        ereport(ERROR, (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+            errmsg("promotion WAL capacity: local %X/%08X, target %X/%08X, needs " UINT64_FORMAT
+                   " segments of %d bytes; wal_keep_size=%d MB, max_wal_size=%d MB",
+                   LSN_FORMAT_ARGS(current), LSN_FORMAT_ARGS(target), required, wal_segment_size,
+                   wal_keep_size_mb, max_wal_size_mb),
+            errhint("Check free space, configure sufficient WAL retention and checkpoint capacity on the target, then retry the original request.")));
+    required *= wal_segment_size;
+    if (statvfs(XLOGDIR, &disk) < 0 || !disk.f_frsize)
+        ereport(ERROR, (errcode_for_file_access(), errmsg("cannot determine free space on the target PG WAL volume: %m")));
+    available = disk.f_bavail > UINT64_MAX / disk.f_frsize ? UINT64_MAX : (uint64)disk.f_bavail * disk.f_frsize;
+    if (available < required + wal_segment_size)
+        ereport(ERROR, (errcode(ERRCODE_DISK_FULL),
+            errmsg("insufficient free space on target PG WAL volume: need " UINT64_FORMAT
+                   " bytes including one spare segment, available " UINT64_FORMAT, required + wal_segment_size, available),
+            errhint("Provide sufficient free space on the target WAL volume and retry the original request.")));
+}
+
 void
 ShardNativeAdvanceWal(XLogRecPtr target, Oid relation)
 {
     XLogRecPtr current;
-    uint64 budget;
     uint8 nonce[16];
 
     if (target == InvalidXLogRecPtr) return;
@@ -1354,13 +1384,7 @@ ShardNativeAdvanceWal(XLogRecPtr target, Oid relation)
     /* A pointer jump creates an unreadable hole even with perfect WAL
      * archiving. Force normal segment switches; the marker supplies a
      * real record on an empty segment and a durable end address. */
-    budget = (uint64) Min(max_wal_size_mb, Max(128, wal_keep_size_mb)) * 1024 * 1024;
-    if (target - current >= budget)
-        ereport(ERROR, (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
-            errmsg("promotion WAL distance exceeds the configured advancement budget"),
-            errdetail("Local flush %X/%08X, target %X/%08X, budget " UINT64_FORMAT " bytes.",
-                      LSN_FORMAT_ARGS(current), LSN_FORMAT_ARGS(target), budget),
-            errhint("Check the remote page LSN, available disk, wal_keep_size and max_wal_size before retrying promotion.")));
+    ShardNativeCheckWalCapacity(target);
     while (current <= target)
     {
         XLogRecPtr marker_start;

@@ -237,6 +237,7 @@ SELECT json_build_object(
                   'shardpg.prepare_timeout_ms','shardpg.coordinate_timeout_ms')),
  'preload',current_setting('shared_preload_libraries'),
  'prepared',current_setting('max_prepared_transactions')::int,
+ 'max_wal_mb',(SELECT setting::bigint FROM pg_settings WHERE name='max_wal_size'),
  'workers',current_setting('max_worker_processes')::int,
  'raft_election_workers',(SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE backend_type='pg_raft election'),
  'raft_apply_workers',(SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE backend_type='pg_raft apply'),
@@ -1732,6 +1733,15 @@ def prepare_local(psql: Psql, args, coord: dict, members: dict) -> None:
         if free_bytes < 256 * 1024 * 1024 or (free_inodes >= 0 and free_inodes < 1024):
             raise ScaleError(f'新节点数据目录容量不足：可用 {free_bytes} 字节、{free_inodes} 个 inode；'
                              '初始化至少需 256 MiB 和 1024 个 inode，实际分片迁移还需按业务数据另行估算。')
+        max_wal_mb = coord.get('max_wal_mb')
+        if type(max_wal_mb) is not int or not 1 <= max_wal_mb <= 2147483647:
+            raise ScaleError('无法核对协调数据库的 max_wal_size，请检查 pg_settings 后重试。')
+        keep_mb = getattr(args, 'wal_keep_mb', None)
+        if type(keep_mb) is not int:
+            keep_mb = max_wal_mb
+        if free_bytes < keep_mb * 1024 * 1024:
+            raise ScaleError(f'目标可用空间 {free_bytes} 字节，配置的 WAL 保留量为 {keep_mb} MiB。'
+                             '请增加空间或按实际迁移跨度指定 --wal-keep-mb。')
     secret = Path(args.password_file).expanduser()
     try:
         password = secret.read_text().splitlines()[0]
@@ -1791,14 +1801,13 @@ def prepare_local(psql: Psql, args, coord: dict, members: dict) -> None:
         stage = '持久化集群证书与本节点 incarnation'
         initialize_node_certificate(args, binary, data, certificate, coord)
         stage = '写入节点配置'
-        keep_mb = args.wal_keep_mb if type(getattr(args, 'wal_keep_mb', None)) is int else 128
         config = [
             f'listen_addresses = {pg_quote(args.listen_address)}', f'port = {args.port}',
             "unix_socket_directories = '/tmp'",
             "shared_preload_libraries = 'citus,pg_partdist,pg_raft'",
             f'max_prepared_transactions = {args.max_prepared_transactions}',
             f'max_worker_processes = {args.max_worker_processes}',
-            f"wal_keep_size = '{keep_mb}MB'",
+            f"max_wal_size = '{max_wal_mb}MB'", f"wal_keep_size = '{keep_mb}MB'",
             f'pg_raft.max_groups = {args.max_groups}', 'pg_raft.raft_enabled = on',
             f'pg_raft.node_id = {args.node_id}',
             f'pg_raft.coordinator_node_id = {int(coord["coordinator_id"])}',
@@ -2025,7 +2034,7 @@ def main(argv=None) -> int:
     prep.add_argument('--listen-address', default='*')
     prep.add_argument('--tso-host', required=True, type=host_name)
     prep.add_argument('--tso-port', required=True, type=port_number)
-    prep.add_argument('--wal-keep-mb', type=int, help='新数据目录本地 PG WAL 最低保留量，默认 128 MB')
+    prep.add_argument('--wal-keep-mb', type=int, help='新数据目录本地 PG WAL 最低保留量，默认采用协调数据库的 max_wal_size（MB）')
     prep.add_argument('--max-prepared-transactions', type=int, default=200)
     prep.add_argument('--max-worker-processes', type=int, default=64)
     prep.add_argument('--max-groups', type=int, default=192)

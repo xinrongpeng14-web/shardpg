@@ -407,6 +407,11 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION partdist.replica_move_activate(text,bigint) FROM PUBLIC;
 
+CREATE OR REPLACE FUNCTION partdist.check_replica_promotion_wal(oid)
+RETURNS boolean AS '$libdir/pg_partdist','pg_partdist_check_replica_promotion_wal'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.check_replica_promotion_wal(oid) FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION shardpg.switch_replica_move(p_key text)
 RETURNS TABLE(step text,detail jsonb) LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist AS $fn$
 DECLARE op partdist.scale_operation%ROWTYPE; intent partdist.replica_move_intent%ROWTYPE;
@@ -438,6 +443,10 @@ BEGIN
  -- groups after their source voters have been removed.
  FOREACH g IN ARRAY op.shard_ids LOOP
   PERFORM partdist.replica_move_activation_preflight(g,op.target_node,p_key);
+  IF partdist.node_exec(op.target_node,format(
+   'SELECT partdist.check_replica_promotion_wal(local_oid)::text FROM partdist.shard_identity WHERE global_shard_id=%s',g))::boolean IS DISTINCT FROM true THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica promotion WAL preflight has no verified target relation for group %s',g);
+  END IF;
  END LOOP;
  FOREACH g IN ARRAY op.shard_ids LOOP
   SELECT * INTO STRICT intent FROM partdist.replica_move_intent WHERE operation_key=p_key AND group_id=g;

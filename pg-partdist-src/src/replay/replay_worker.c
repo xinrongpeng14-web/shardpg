@@ -3079,6 +3079,21 @@ pg_partdist_replay_catchup(PG_FUNCTION_ARGS)
     PG_RETURN_INT64((int64) ShardReplayCatchUp(relid, bound, timeout_ms));
 }
 
+PG_FUNCTION_INFO_V1(pg_partdist_check_replica_promotion_wal);
+Datum
+pg_partdist_check_replica_promotion_wal(PG_FUNCTION_ARGS)
+{
+    Oid shard = PG_GETARG_OID(0);
+    ShardApplyCheckpoint cut;
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE), errmsg("replica promotion preflight requires superuser")));
+    if (!ReadApplyCheckpoint(shard, &cut, NULL))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("replica promotion preflight requires the durable apply checkpoint for shard %u", shard)));
+    ShardNativeCheckWalCapacity(cut.max_orig_lsn);
+    PG_RETURN_BOOL(true);
+}
+
 PG_FUNCTION_INFO_V1(pg_partdist_advance_wal_past_shard);
 
 /*

@@ -30,7 +30,7 @@ def node(nid, peers):
         'first_shard': 'on', 'preload': 'citus, pg_partdist, pg_raft',
         'protocol_timeouts': {'pg_raft.election_timeout_ms': 1500, 'pg_raft.heartbeat_ms': 400,
                               'shardpg.prepare_timeout_ms': 30000, 'shardpg.coordinate_timeout_ms': 180000},
-        'prepared': 200, 'workers': 64, 'raft_apply_workers': 1, 'raft_election_workers': 1, 'tso_configured': True,
+        'max_wal_mb': 1024, 'prepared': 200, 'workers': 64, 'raft_apply_workers': 1, 'raft_election_workers': 1, 'tso_configured': True,
         'max_groups': 192, 'group_rows': 1, 'native_pending': 0, 'vacu_pending': 0, 'coordinator_pending': 0,
         'extensions': {'citus': '13.1', 'pg_partdist': '1.0', 'pg_raft': '1.0'},
         'node_map': True, 'dist_node': True, 'local_group': True,
@@ -1127,6 +1127,8 @@ class NoOverwriteTests(unittest.TestCase):
                 cli.prepare_local(identity_db(coord), args, coord, members)
             gate.assert_not_called()
             config = (data / 'postgresql.conf').read_text()
+            self.assertIn("max_wal_size = '1024MB'\n", config)
+            self.assertIn("wal_keep_size = '1024MB'\n", config)
             for name, value in coord['protocol_timeouts'].items():
                 self.assertIn(f'{name} = {value}\n', config)
             self.assertEqual(json.loads((data / cli.PREPARE_MARKER).read_text())['protocol_timeouts'],
