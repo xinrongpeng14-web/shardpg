@@ -3,6 +3,28 @@
 #define RAFT_NODE_IDENTITY_RDL_H
 #include "raft_node_identity.h"
 #include "raft_durable_log.h"
+#include "raft_membership.h"
+
+/* Export a control-state envelope with the caller's applied projection, immutable
+ * genesis and the identity/membership reducer inputs at this committed cut.
+ * Projection bytes are opaque here. A decoder is not a membership certificate.
+ * Returned storage uses malloc and is owned by the caller. */
+int rni_control_image_build(RaftDurableLog *log, const RniGenesis *genesis,
+                            uint64_t index, uint64_t term,
+                            const void *projection, size_t projection_length,
+                            unsigned char **image, size_t *image_length);
+
+/* Reconstruct committed and pending control configurations through end from
+ * the pinned genesis, a verified image if present, and the retained suffix. */
+int rni_control_membership_at(RaftDurableLog *log,const RniGenesis *genesis,
+                              uint64_t end,RaftMembershipMachine *machine);
+
+/* Only a receiver with its own fully applied projection and committed history
+ * at this cut may install this way. The original journal handle remains held
+ * while comparing every byte and persisting the verified image. */
+int rni_control_image_install_matching(RaftDurableLog *log,const RniGenesis *genesis,
+                                       uint64_t index,uint64_t term,const void *projection,
+                                       size_t projection_length,const void *candidate,size_t length);
 
 /* Caller must validate the genesis certificate and local PGDATA identity from
  * protected, stopped/initialized storage; expected_voters are the separately
@@ -10,7 +32,8 @@
  * the control group's mutations with the same transition lock and bind the
  * local node incarnation to its own durable local certificate. The journal
  * open re-syncs before publication. A previously acknowledged commit floor
- * from trusted hardstate is mandatory. Snapshots/base>0 are not supported.
+ * from trusted hardstate is mandatory. A nonzero base requires a typed, locally
+ * verified control image with exactly the pinned genesis.
  * On success out and all cursors are published together; local_state is
  * RNI_STAGING/ACTIVE/RETIRED for the exact identity, 0 for an absent node.
  * A mismatched reused node ID returns -1. Only STAGING may enter a separately
@@ -54,7 +77,7 @@ void rni_ledger_recovery_forget(RniLedgerRecoveryCache **cache);
  * validate the JSON payload (including node_id/status) before using the
  * returned ledger to decide an application.  This function neither parses nor
  * assigns an incarnation to the status event, and a later active incarnation
- * cannot prove the origin of a legacy status event.  Base > 0 and incomplete,
+ * cannot prove the origin of a legacy status event.  An event at/before the compacted base and incomplete,
  * mismatched or uncommitted history fail closed.  Output is untouched on any
  * failure.  This scan is O(index) plus retirement proofs and is not a cache or
  * an authorization, vote, physical-data or snapshot proof. */

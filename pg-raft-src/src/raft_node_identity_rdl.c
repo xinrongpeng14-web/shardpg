@@ -22,6 +22,205 @@ static int decode_entry(const void *bytes,size_t len,char op[32],char payload[76
 bad:errno=EILSEQ;return -1;
 }
 
+/* A CIS1 envelope stores state-machine projection bytes and a smaller,
+ * independent identity section. A run of operations neutral to node identity
+ * carries only its last index and term. It cannot supply a lost Raft entry.
+ * Only the private identity/retirement reducers below may consume such runs.
+ * Both the unchanged local genesis and the journal's capabilities are checked
+ * again on cold start. Neither the SQL projection nor a peer-supplied voter
+ * list participates in recovering authority. */
+#define CIS_HEADER 40U
+#define CIS_FRAME 20U
+#define CIS_LIMIT (16U * 1024U * 1024U)
+#define CIS_MAX_INDEX 65536U
+#define CIS_CAPS (RDL_CAP_CONTROL_AUTH | RDL_CAP_CONTROL_ANCHOR | RDL_CAP_CONTROL_DB_BIND)
+
+static uint64_t cis_u64(const unsigned char *p)
+{
+    return get32(p) | ((uint64_t)get32(p + 4) << 32);
+}
+static void cis_put(unsigned char *p, uint64_t value, unsigned width)
+{
+    for (unsigned i = 0; i < width; ++i) {
+        p[i] = (unsigned char)value;
+        value >>= 8;
+    }
+}
+static int identity_operation(const char *op)
+{
+    return !strcmp(op,"OP_NODE_IDENTITY") || !strcmp(op,"OP_NODE_AUTH") ||
+           !strcmp(op,"OP_RLI_ANCHOR") || !strcmp(op,"OP_DB_BIND") ||
+           !strcmp(op,"OP_FEATURE_DISABLED") || !strcmp(op,"OP_CONFIG");
+}
+
+typedef struct IdentityImageWriter {
+    unsigned char *bytes;
+    size_t length, capacity, last_frame;
+    uint64_t last_index, last_term;
+    int last_neutral;
+} IdentityImageWriter;
+
+static int identity_image_frame(void *arg, uint64_t index, uint64_t term,
+                                const void *bytes, size_t length)
+{
+    IdentityImageWriter *w = arg;
+    char op[32], body[768];
+    size_t need;
+    unsigned char *frame;
+    int neutral;
+    if (decode_entry(bytes,length,op,body)<0) return -1;
+    if (index != w->last_index+1 || !term || term<w->last_term || term>INT64_MAX) {
+        errno=EILSEQ; return -1;
+    }
+    if (!strcmp(op,RAFT_OP_CLEANUP_BEGIN) || !strcmp(op,RAFT_OP_CLEANUP_RELEASE)) {
+        errno=EILSEQ; return -1;
+    }
+    neutral=!identity_operation(op);
+    if (neutral && w->last_neutral && term==w->last_term) {
+        cis_put(w->bytes+w->last_frame,index,8);
+        w->last_index=index;
+        return 0;
+    }
+    if (neutral) length=0;
+    if (length>CIS_LIMIT-CIS_FRAME || w->length>CIS_LIMIT-CIS_FRAME-length) {
+        errno=EFBIG; return -1;
+    }
+    need=w->length+CIS_FRAME+length;
+    if (need>w->capacity) {
+        size_t capacity=w->capacity ? w->capacity*2 : 1024;
+        unsigned char *grown;
+        if (capacity<need) capacity=need;
+        if (capacity>CIS_LIMIT) capacity=CIS_LIMIT;
+        grown=realloc(w->bytes,capacity);
+        if (!grown) return -1;
+        w->bytes=grown; w->capacity=capacity;
+    }
+    frame=w->bytes+w->length;
+    cis_put(frame,index,8); cis_put(frame+8,term,8); cis_put(frame+16,length,4);
+    if (length) memcpy(frame+CIS_FRAME,bytes,length);
+    w->last_frame=w->length; w->length=need; w->last_index=index;
+    w->last_term=term; w->last_neutral=neutral;
+    return 0;
+}
+
+/* Prefix length is bounded at export and import, including neutral runs.
+ * Ownership, checksum and file identity are checked by the locked RDL handle.
+ * Validate the whole native image before publishing results to the caller. */
+static int identity_image_visit(RaftDurableLog *log,const RniGenesis *genesis,
+                                uint64_t base,uint64_t base_term,uint64_t upto,
+                                RdlCommittedVisitor visit,void *arg)
+{
+    static const unsigned char neutral[] = {'R','L','E','1',1,0,0,0,0,0,0,0,0,0,0,0,'_'};
+    const void *raw;
+    const unsigned char *p,*end;
+    unsigned char cert[RNI_CERT_MAX_BYTES];
+    size_t length,cert_len, frames, projection;
+    uint64_t index,term,caps,image_caps,last=0,last_term=0;
+    int last_neutral=0;
+    if (rdl_get_local_control_image(log,&index,&term,&raw,&length)<0 ||
+        rdl_get_capabilities(log,&caps)<0) return -1;
+    /* Request lookups have no caller-supplied genesis. They may read only the
+     * locally compared, typed image and cannot publish identities. Recovery,
+     * append validation and receipt creation always pin the external genesis. */
+    if (!genesis) {
+        RniGenesis stored;
+        if (!raw || length<CIS_HEADER || get32((const unsigned char *)raw+4)>length-CIS_HEADER ||
+            rni_genesis_decode((const unsigned char *)raw+CIS_HEADER,
+                               get32((const unsigned char *)raw+4),&stored)<0 ||
+            rni_genesis_encode(&stored,cert,sizeof(cert),&cert_len)<0) goto bad;
+    } else if (rni_genesis_encode(genesis,cert,sizeof(cert),&cert_len)<0) return -1;
+    p=raw;
+    if (!p || !base || base>CIS_MAX_INDEX || index!=base || term!=base_term ||
+        length<CIS_HEADER || length>CIS_LIMIT || memcmp(p,"CIS1",4) ||
+        get32(p+4)!=cert_len || cis_u64(p+8)!=base || cis_u64(p+16)!=term ||
+        (cis_u64(p+24) & ~caps) || (caps & ~CIS_CAPS) ||
+        ((caps & RDL_CAP_CONTROL_DB_BIND) && !(caps & RDL_CAP_CONTROL_ANCHOR)) ||
+        cert_len>length-CIS_HEADER || memcmp(p+CIS_HEADER,cert,cert_len)) goto bad;
+    image_caps=cis_u64(p+24);
+    if ((image_caps & RDL_CAP_CONTROL_DB_BIND) && !(image_caps & RDL_CAP_CONTROL_ANCHOR)) goto bad;
+    frames=get32(p+32); projection=get32(p+36);
+    if (!projection || frames>length-CIS_HEADER-cert_len ||
+        projection!=length-CIS_HEADER-cert_len-frames) goto bad;
+    p+=CIS_HEADER+cert_len; end=p+frames;
+    while (p<end) {
+        uint64_t to,epoch;
+        size_t bytes;
+        char op[32],body[768];
+        if ((size_t)(end-p)<CIS_FRAME) goto bad;
+        to=cis_u64(p); epoch=cis_u64(p+8); bytes=get32(p+16); p+=CIS_FRAME;
+        if (to<=last || to>base || !epoch || epoch<last_term || epoch>term ||
+            bytes>(size_t)(end-p)) goto bad;
+        if (bytes) {
+            if (to!=last+1 || decode_entry(p,bytes,op,body)<0 || !identity_operation(op)) goto bad;
+            if ((!strcmp(op,"OP_NODE_AUTH") && !(image_caps & RDL_CAP_CONTROL_AUTH)) ||
+                (!strcmp(op,"OP_RLI_ANCHOR") && !(image_caps & RDL_CAP_CONTROL_ANCHOR)) ||
+                ((!strcmp(op,"OP_DB_BIND") || !strcmp(op,"OP_FEATURE_DISABLED")) &&
+                 !(image_caps & RDL_CAP_CONTROL_DB_BIND))) goto bad;
+            if (to<=upto && visit(arg,to,epoch,p,bytes)!=0) return -1;
+        } else {
+            if (last_neutral && epoch==last_term) goto bad;
+            for (uint64_t i=last+1; i<=to && i<=upto; ++i)
+                if (visit(arg,i,epoch,neutral,sizeof(neutral))!=0) return -1;
+        }
+        p+=bytes; last=to; last_term=epoch; last_neutral=!bytes;
+    }
+    if (last!=base || last_term!=term) goto bad;
+    return 0;
+bad:
+    errno=EILSEQ; return -1;
+}
+
+/* Only for node authorization and control membership history. Nothing in
+ * this view can be returned by AppendEntries or used to apply business data. */
+static int visit_identity_history(RaftDurableLog *log,const RniGenesis *genesis,
+                                  uint64_t upto,int committed,RdlCommittedVisitor visit,
+                                  void *arg,uint64_t *visited)
+{
+    uint64_t base,term;
+    if (rdl_base_index(log,&base,&term)<0) return -1;
+    if (base && identity_image_visit(log,genesis,base,term,upto,visit,arg)<0) return -1;
+    if (upto<=base) { *visited=upto; return 0; }
+    if (upto-base>SIZE_MAX) {errno=EOVERFLOW; return -1;}
+    return committed ?
+        rdl_visit_committed(log,base+1,(size_t)(upto-base),visit,arg,visited) :
+        rdl_visit_entries(log,base+1,(size_t)(upto-base),visit,arg,visited);
+}
+
+int rni_control_image_build(RaftDurableLog *log,const RniGenesis *genesis,
+                            uint64_t index,uint64_t term,const void *projection,
+                            size_t projection_length,unsigned char **image,size_t *image_length)
+{
+    IdentityImageWriter w={0};
+    unsigned char cert[RNI_CERT_MAX_BYTES],*out;
+    size_t cert_len,total;
+    uint64_t visited,commit,caps;
+    int saved,rc=-1;
+    if (!log || !genesis || !index || index>CIS_MAX_INDEX || !term || !projection ||
+        !projection_length || projection_length>CIS_LIMIT || !image || !image_length) {
+        errno=EINVAL; return -1;
+    }
+    if (rni_genesis_encode(genesis,cert,sizeof(cert),&cert_len)<0 ||
+        rdl_get_capabilities(log,&caps)<0 || rdl_commit_index(log,&commit)<0) return -1;
+    if (index>commit || (caps & ~CIS_CAPS) ||
+        ((caps & RDL_CAP_CONTROL_DB_BIND) && !(caps & RDL_CAP_CONTROL_ANCHOR))) {
+        errno=ESTALE; return -1;
+    }
+    if (visit_identity_history(log,genesis,index,1,identity_image_frame,&w,&visited)<0) goto done;
+    if (visited!=index || w.last_term!=term) {errno=ESTALE; goto done;}
+    total=CIS_HEADER+cert_len+w.length+projection_length;
+    if (total>CIS_LIMIT) {errno=EFBIG; goto done;}
+    out=malloc(total);
+    if (!out) goto done;
+    memcpy(out,"CIS1",4); cis_put(out+4,cert_len,4);
+    cis_put(out+8,index,8); cis_put(out+16,term,8); cis_put(out+24,caps,8);
+    cis_put(out+32,w.length,4); cis_put(out+36,projection_length,4);
+    memcpy(out+CIS_HEADER,cert,cert_len); memcpy(out+CIS_HEADER+cert_len,w.bytes,w.length);
+    memcpy(out+CIS_HEADER+cert_len+w.length,projection,projection_length);
+    *image=out; *image_length=total; rc=0;
+done:
+    saved=errno; free(w.bytes); errno=saved; return rc;
+}
+
 typedef struct RetirementPrefixReplay
 {
     RaftMembershipReplay *membership;
@@ -75,7 +274,7 @@ static int retirement_prefix_valid(RaftDurableLog *log,const RniGenesis *genesis
      * that amplified every peer authentication enough to starve heartbeats.
      * No record, CRC, request UUID or committed-FINAL check is skipped. */
     if(index<=1 || index-1>SIZE_MAX ||
-       rdl_visit_committed(log,1,(size_t)(index-1),retirement_prefix_entry,
+       visit_identity_history(log,genesis,index-1,1,retirement_prefix_entry,
                            &replay_context,&visited)<0 || visited!=index-1)
         goto bad;
     if(raft_membership_replay_finish(&replay,&machine)<0 || machine.has_pending ||
@@ -153,14 +352,85 @@ static int replay_committed_identity(void *arg, uint64_t index, uint64_t term,
     }
     return rni_replay_entry(context->replay, index, term, op, payload);
 }
+static int verify_committed_identity(RaftDurableLog *log,const RniGenesis *genesis,
+                                     uint64_t commit,RniNodeLedger *tmp)
+{
+    RniLedgerReplay replay;
+    IdentityRecovery recovery={log,genesis,&replay};
+    uint64_t visited;
+    if (rni_replay_begin(&replay,tmp,genesis,0,commit)<0 ||
+        enable_database_bind_replay(log,&replay)<0 ||
+        visit_identity_history(log,genesis,commit,1,replay_committed_identity,&recovery,&visited)<0 ||
+        visited!=commit || rni_replay_finish(&replay)<0) return -1;
+    return 0;
+}
+
+static int control_config_entry(void *arg,uint64_t index,uint64_t term,
+                                const void *bytes,size_t length)
+{
+    char op[32],body[768];
+    if (decode_entry(bytes,length,op,body)<0) return -1;
+    return raft_membership_replay_entry_fenced(arg,index,term,op,body);
+}
+
+/* Recover the exact membership machine including a pending suffix, without
+ * promoting a learner or letting an uncommitted FINAL replace JOINT. */
+int rni_control_membership_at(RaftDurableLog *log,const RniGenesis *genesis,
+                              uint64_t end,RaftMembershipMachine *machine)
+{
+    RaftMembershipConfig initial={0};
+    RaftMembershipReplay replay;
+    uint32_t voters[RNI_MAX_NODES];
+    uint64_t commit,last,visited;
+    if (!log || !genesis || !machine || !genesis->count || genesis->count>RNI_MAX_NODES ||
+        end>INT64_MAX) {errno=EINVAL; return -1;}
+    for (uint32_t i=0;i<genesis->count;i++) voters[i]=genesis->voters[i].node_id;
+    if (rni_genesis_check_bootstrap(genesis,genesis->cluster_uuid,voters,genesis->count)<0 ||
+        rdl_commit_index(log,&commit)<0 || rdl_last_index(log,&last)<0) return -1;
+    if (end>last || commit>last) {errno=ESTALE; return -1;}
+    memcpy(initial.identity.cluster_uuid,genesis->cluster_uuid,16);
+    initial.identity.group_generation=1;
+    initial.phase=RAFT_MEMBERSHIP_STABLE;
+    initial.old_count=(uint16_t)genesis->count;
+    memcpy(initial.old_voters,voters,genesis->count*sizeof(*voters));
+    if (raft_membership_replay_begin_control(&replay,&initial,end,commit>end ? end : commit)<0 ||
+        visit_identity_history(log,genesis,end,0,control_config_entry,&replay,&visited)<0 ||
+        visited!=end) return -1;
+    return raft_membership_replay_finish(&replay,machine);
+}
+
+int rni_control_image_install_matching(RaftDurableLog *log,const RniGenesis *genesis,
+                                       uint64_t index,uint64_t term,const void *projection,
+                                       size_t projection_length,const void *candidate,size_t length)
+{
+    unsigned char *local;
+    size_t local_length;
+    int rc,saved;
+    RniNodeLedger *ledger;
+    RaftMembershipMachine membership;
+    if (!candidate || !length || length>CIS_LIMIT) {errno=EINVAL; return -1;}
+    if (rni_control_image_build(log,genesis,index,term,projection,projection_length,
+                                &local,&local_length)<0) return -1;
+    if (local_length!=length || memcmp(local,candidate,length)) {
+        free(local); errno=ESTALE; return -1;
+    }
+    ledger=malloc(sizeof(*ledger));
+    if (!ledger) {free(local); return -1;}
+    rc=verify_committed_identity(log,genesis,index,ledger);
+    saved=errno; free(ledger); errno=saved;
+    if (rc==0) rc=rni_control_membership_at(log,genesis,index,&membership);
+    if (rc==0) rc=rdl_store_local_control_image(log,genesis->cluster_uuid,index,term,local,local_length);
+    saved=errno; free(local); errno=saved; return rc;
+}
+
 static int recover_rdl(const char *path,const RdlIdentity *identity,
                        const RniGenesis *genesis,const uint32_t *voters,size_t voter_count,
                        const RniNodeIdentity *local,uint64_t required_floor,RniNodeLedger *out,
                        uint64_t *commit_out,uint64_t *last_out,int *local_state,
                        RniLedgerRecoveryCache *cache) {
-    RaftDurableLog *log=NULL;RniNodeLedger *tmp=NULL;RniLedgerReplay replay;
-    uint64_t base,base_term,commit,last,visited,caps;
-    int state,result=-1,saved,unchanged=0;IdentityRecovery recovery;
+    RaftDurableLog *log=NULL;RniNodeLedger *tmp=NULL;
+    uint64_t base,base_term,commit,last,caps;
+    int state,result=-1,saved,unchanged=0;
     if(!path || !identity || !genesis || !voters || !out || !commit_out || !last_out ||
        ((local==NULL)!=(local_state==NULL)) ||
        identity->group!=0 || identity->generation!=1 || identity->node_id || identity->local_incarnation ||
@@ -179,17 +449,12 @@ static int recover_rdl(const char *path,const RdlIdentity *identity,
     }
     if(cache)cache->valid=0;
     tmp=malloc(sizeof(*tmp));if(!tmp)goto done;
-    if(rdl_base_index(log,&base,&base_term)<0 || base!=0 || base_term!=0 ||
+    if(rdl_base_index(log,&base,&base_term)<0 ||
        rdl_commit_index(log,&commit)<0 || rdl_last_index(log,&last)<0 ||
        rdl_get_capabilities(log,&caps)<0 ||
-       commit>last || last>INT64_MAX || rni_replay_begin(&replay,tmp,genesis,base,commit)<0)
+       base>commit || commit>last || last>INT64_MAX)
     {errno=EILSEQ;goto done;}
-    if(enable_database_bind_replay(log,&replay)<0)goto done;
-    recovery=(IdentityRecovery){log,genesis,&replay};
-    if (commit > SIZE_MAX ||
-        rdl_visit_committed(log, 1, commit ? (size_t)commit : 1,
-                             replay_committed_identity, &recovery, &visited) < 0 ||
-        visited != commit || rni_replay_finish(&replay) < 0) goto done;
+    if(verify_committed_identity(log,genesis,commit,tmp)<0)goto done;
     state=0;
     if(local) {state=rni_ledger_state(tmp,local);if(state<0)goto done;}
     tmp->durable_capabilities=caps;
@@ -255,7 +520,7 @@ int rni_ledger_before_status(RaftDurableLog *log,const RniGenesis *genesis,
     tmp=malloc(sizeof(*tmp));if(!tmp)return -1;
     if(rdl_base_index(log,&base,&base_term)<0 ||
        rdl_commit_index(log,&commit)<0 || rdl_last_index(log,&last)<0)goto done;
-    if(base || base_term || commit>last || last>INT64_MAX || commit<index)
+    if(index<=base || commit>last || last>INT64_MAX || commit<index)
     {errno=EILSEQ;goto done;}
     if(rdl_get(log,index,&actual_term,&bytes,&len)<0)goto done;
     if(actual_term!=term || decode_entry(bytes,len,actual_op,actual_payload)<0 ||
@@ -266,7 +531,7 @@ int rni_ledger_before_status(RaftDurableLog *log,const RniGenesis *genesis,
     recovery=(IdentityRecovery){log,genesis,&replay};
     visited=0;
     if(index-1>SIZE_MAX) {errno=EOVERFLOW;goto done;}
-    if(index>1 && rdl_visit_committed(log,1,(size_t)(index-1),
+    if(index>1 && visit_identity_history(log,genesis,index-1,1,
                                      replay_committed_identity,&recovery,&visited)<0)goto done;
     if(visited!=index-1 || rni_replay_finish(&replay)<0 ||
        (index>1 && replay.previous_term>term))
@@ -295,11 +560,11 @@ int rni_management_validate_append(RaftDurableLog *log,const RniGenesis *genesis
        (event.kind!=RNI_STAGE && event.kind!=RNI_ADDRESS && event.kind!=RNI_ACTIVATE && event.kind!=RNI_RETIRE))
     {errno=EINVAL;return -1;}
     ledger=malloc(sizeof(*ledger));if(!ledger)return -1;
-    if(rdl_base_index(log,&base,&base_term)<0 || base || base_term ||
+    if(rdl_base_index(log,&base,&base_term)<0 ||
        rdl_last_index(log,&last)<0 || last!=index-1 ||
        rni_replay_begin(&replay,ledger,genesis,0,index)<0)goto done;
     if(enable_database_bind_replay(log,&replay)<0 ||
-       rdl_visit_entries(log,1,SIZE_MAX,replay_management_prefix,&replay,&visited)<0 ||
+       visit_identity_history(log,genesis,last,0,replay_management_prefix,&replay,&visited)<0 ||
        visited!=last)goto done;
     /* A runtime activation requires a prior, durable address registration.
      * The leader additionally proves catch-up under its transition lock; a
@@ -372,11 +637,11 @@ int rni_management_request_lookup(RaftDurableLog *log,const char *payload,uint64
     if(!log || !found || rni_event_decode(payload,1,1,&wanted)<0 ||
        (wanted.kind!=RNI_STAGE && wanted.kind!=RNI_ADDRESS && wanted.kind!=RNI_ACTIVATE && wanted.kind!=RNI_RETIRE))
     {errno=EINVAL;return -1;}
-    if(rdl_base_index(log,&base,&bt)<0 || base || bt ||
+    if(rdl_base_index(log,&base,&bt)<0 ||
        rdl_last_index(log,&last)<0 || last>INT64_MAX ||
        rdl_commit_index(log,&commit)<0 || commit>last) {errno=EILSEQ;return -1;}
     *found=0;
-    if(rdl_visit_entries(log,1,SIZE_MAX,management_request_entry,&scan,&visited)<0 ||
+    if(visit_identity_history(log,NULL,last,0,management_request_entry,&scan,&visited)<0 ||
        visited!=last)return -1;
     *found=scan.found;
     return scan.found ? (scan.found<=commit ? 1 : 2) : 0;
@@ -390,11 +655,11 @@ int rni_auth_management_validate_append(RaftDurableLog *log,const RniGenesis *ge
        rni_auth_event_decode(payload,index,term,&event)<0)
     {errno=EINVAL;return -1;}
     ledger=malloc(sizeof(*ledger));if(!ledger)return -1;
-    if(rdl_base_index(log,&base,&base_term)<0 || base || base_term ||
+    if(rdl_base_index(log,&base,&base_term)<0 ||
        rdl_last_index(log,&last)<0 || last!=index-1 ||
        rni_replay_begin(&replay,ledger,genesis,0,index)<0)goto done;
     if(enable_database_bind_replay(log,&replay)<0 ||
-       rdl_visit_entries(log,1,SIZE_MAX,replay_management_prefix,&replay,&visited)<0 ||
+       visit_identity_history(log,genesis,last,0,replay_management_prefix,&replay,&visited)<0 ||
        visited!=last)goto done;
     /* This shared validator also runs on lagging followers receiving a
      * batch; their local commit cursor need not yet include the prior stage.
@@ -458,12 +723,12 @@ int rni_auth_management_request_lookup(RaftDurableLog *log,const char *payload,u
     {errno=EINVAL;return -1;}
     if(rdl_get_capabilities(log,&caps)<0)return -1;
     if(!(caps&RDL_CAP_CONTROL_AUTH)){errno=ENOTSUP;return -1;}
-    if(rdl_base_index(log,&base,&bt)<0 || base || bt ||
+    if(rdl_base_index(log,&base,&bt)<0 ||
        rdl_last_index(log,&last)<0 || last>INT64_MAX ||
        rdl_commit_index(log,&commit)<0 || commit>last)
     {errno=EILSEQ;return -1;}
     *found=0;
-    if(rdl_visit_entries(log,1,SIZE_MAX,auth_management_request_entry,&scan,&visited)<0 ||
+    if(visit_identity_history(log,NULL,last,0,auth_management_request_entry,&scan,&visited)<0 ||
        visited!=last)return -1;
     *found=scan.found;
     return scan.found ? (scan.found<=commit ? 1 : 2) : 0;
@@ -480,12 +745,11 @@ int rni_rli_anchor_validate_append(RaftDurableLog *log,const RniGenesis *genesis
     if(rdl_get_capabilities(log,&caps)<0)goto done;
     if(!(caps&RDL_CAP_CONTROL_ANCHOR)){errno=ENOTSUP;goto done;}
     if(rdl_base_index(log,&base,&base_term)<0)goto done;
-    if(base || base_term){errno=ENOTSUP;goto done;}
     if(rdl_last_index(log,&last)<0)goto done;
     if(last!=index-1){errno=ESTALE;goto done;}
     if(rni_replay_begin(&replay,ledger,genesis,0,index)<0)goto done;
     if(enable_database_bind_replay(log,&replay)<0 ||
-       rdl_visit_entries(log,1,SIZE_MAX,replay_management_prefix,&replay,&visited)<0 ||
+       visit_identity_history(log,genesis,last,0,replay_management_prefix,&replay,&visited)<0 ||
        visited!=last || rni_replay_entry(&replay,index,term,"OP_RLI_ANCHOR",payload)<0 ||
        rni_replay_finish(&replay)<0)goto done;
     result=0;
@@ -531,11 +795,11 @@ int rni_rli_anchor_request_lookup(RaftDurableLog *log,const char *payload,uint64
     AnchorRequestScan scan={&wanted,payload,0};
     if(!log || !found || rni_rli_anchor_decode(payload,1,1,&wanted)<0)
     {errno=EINVAL;return -1;}
-    if(rdl_base_index(log,&base,&bt)<0 || base || bt ||
+    if(rdl_base_index(log,&base,&bt)<0 ||
        rdl_last_index(log,&last)<0 || last>INT64_MAX ||
        rdl_commit_index(log,&commit)<0 || commit>last) {errno=EILSEQ;return -1;}
     *found=0;
-    if(rdl_visit_entries(log,1,SIZE_MAX,anchor_request_entry,&scan,&visited)<0 || visited!=last)return -1;
+    if(visit_identity_history(log,NULL,last,0,anchor_request_entry,&scan,&visited)<0 || visited!=last)return -1;
     *found=scan.found;
     return scan.found ? (scan.found<=commit ? 1 : 2) : 0;
 }
@@ -551,12 +815,11 @@ int rni_database_bind_validate_append(RaftDurableLog *log,const RniGenesis *gene
     if((caps&(RDL_CAP_CONTROL_DB_BIND|RDL_CAP_CONTROL_ANCHOR))!=
        (RDL_CAP_CONTROL_DB_BIND|RDL_CAP_CONTROL_ANCHOR)){errno=ENOTSUP;goto done;}
     if(rdl_base_index(log,&base,&bt)<0)goto done;
-    if(base || bt){errno=ENOTSUP;goto done;}
     if(rdl_last_index(log,&last)<0)goto done;
     if(last!=index-1){errno=ESTALE;goto done;}
     if(rni_replay_begin(&replay,ledger,genesis,0,index)<0 ||
        enable_database_bind_replay(log,&replay)<0 ||
-       rdl_visit_entries(log,1,SIZE_MAX,replay_management_prefix,&replay,&visited)<0 ||
+       visit_identity_history(log,genesis,last,0,replay_management_prefix,&replay,&visited)<0 ||
        visited!=last || rni_replay_entry(&replay,index,term,"OP_DB_BIND",payload)<0 ||
        rni_replay_finish(&replay)<0)goto done;
     result=0;
@@ -596,10 +859,10 @@ int rni_database_bind_request_lookup(RaftDurableLog *log,const char *payload,uin
     RniDatabaseBindEvent wanted;uint64_t base,bt,last,commit,visited;
     DatabaseRequestScan scan={&wanted,payload,0};
     if(!log || !found || rni_database_bind_decode(payload,1,1,&wanted)<0){errno=EINVAL;return -1;}
-    if(rdl_base_index(log,&base,&bt)<0 || base || bt || rdl_last_index(log,&last)<0 ||
+    if(rdl_base_index(log,&base,&bt)<0 || rdl_last_index(log,&last)<0 ||
        last>INT64_MAX || rdl_commit_index(log,&commit)<0 || commit>last){errno=EILSEQ;return -1;}
     *found=0;
-    if(rdl_visit_entries(log,1,SIZE_MAX,database_request_entry,&scan,&visited)<0 || visited!=last)return -1;
+    if(visit_identity_history(log,NULL,last,0,database_request_entry,&scan,&visited)<0 || visited!=last)return -1;
     *found=scan.found;return scan.found ? (scan.found<=commit ? 1 : 2) : 0;
 }
 
@@ -614,12 +877,11 @@ int rni_feature_disabled_validate_append(RaftDurableLog *log,const RniGenesis *g
     if((caps&(RDL_CAP_CONTROL_DB_BIND|RDL_CAP_CONTROL_ANCHOR))!=
        (RDL_CAP_CONTROL_DB_BIND|RDL_CAP_CONTROL_ANCHOR)){errno=ENOTSUP;goto done;}
     if(rdl_base_index(log,&base,&bt)<0)goto done;
-    if(base || bt){errno=ENOTSUP;goto done;}
     if(rdl_last_index(log,&last)<0)goto done;
     if(last!=index-1){errno=ESTALE;goto done;}
     if(rni_replay_begin(&replay,ledger,genesis,0,index)<0 ||
        enable_database_bind_replay(log,&replay)<0 ||
-       rdl_visit_entries(log,1,SIZE_MAX,replay_management_prefix,&replay,&visited)<0 ||
+       visit_identity_history(log,genesis,last,0,replay_management_prefix,&replay,&visited)<0 ||
        visited!=last || rni_replay_entry(&replay,index,term,"OP_FEATURE_DISABLED",payload)<0 ||
        rni_replay_finish(&replay)<0)goto done;
     result=0;
@@ -659,9 +921,9 @@ int rni_feature_disabled_request_lookup(RaftDurableLog *log,const char *payload,
     RniFeatureDisabledEvent wanted;uint64_t base,bt,last,commit,visited;
     DisabledRequestScan scan={&wanted,payload,0};
     if(!log || !found || rni_feature_disabled_decode(payload,1,1,&wanted)<0){errno=EINVAL;return -1;}
-    if(rdl_base_index(log,&base,&bt)<0 || base || bt || rdl_last_index(log,&last)<0 ||
+    if(rdl_base_index(log,&base,&bt)<0 || rdl_last_index(log,&last)<0 ||
        last>INT64_MAX || rdl_commit_index(log,&commit)<0 || commit>last){errno=EILSEQ;return -1;}
     *found=0;
-    if(rdl_visit_entries(log,1,SIZE_MAX,disabled_request_entry,&scan,&visited)<0 || visited!=last)return -1;
+    if(visit_identity_history(log,NULL,last,0,disabled_request_entry,&scan,&visited)<0 || visited!=last)return -1;
     *found=scan.found;return scan.found ? (scan.found<=commit ? 1 : 2) : 0;
 }

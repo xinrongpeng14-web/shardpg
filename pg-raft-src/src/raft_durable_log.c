@@ -37,6 +37,7 @@
 #define RDL_FOLLOWER_ABANDON UINT32_C(13)
 #define RDL_FOLLOWER_CONFLICT_COMPLETE UINT32_C(14)
 #define RDL_CAPABILITIES UINT32_C(15)
+#define RDL_CONTROL_STATE_IMAGE UINT32_C(16)
 #define RDL_FOLLOWER_PROOF_BYTES 108U
 #define RDL_FOLLOWER_INGRESS_HEADER 20U
 #define RDL_CONFIG_MAX 4096U
@@ -88,6 +89,7 @@ struct RaftDurableLog
     uint64_t committed;
     unsigned char *snapshot;
     size_t snapshot_len;
+    bool control_state_image;
     uint64_t config_index;
     uint64_t config_term;
     unsigned char *config_snapshot;
@@ -724,10 +726,15 @@ apply_recovered(RaftDurableLog *log, uint32_t type, uint64_t index,
         log->config_term = term;
         return 0;
     }
-    if (type == RDL_SNAPSHOT)
+    if (type == RDL_SNAPSHOT || type == RDL_CONTROL_STATE_IMAGE)
     {
         size_t nretain;
 
+        if ((type == RDL_CONTROL_STATE_IMAGE &&
+             (log->identity.group || log->identity.generation != 1 || len < 40 ||
+              !payload || memcmp(payload, "CIS1", 4) != 0)) ||
+            (log->control_state_image && type != RDL_CONTROL_STATE_IMAGE))
+            goto corrupt;
         if (log->ingress_count || log->follower_conflict_count || index == 0 || term == 0 || index < log->base ||
             (!flags && index < log->committed) || flags > 1 ||
             !snapshot_preserves_committed_term(log,index,term) ||
@@ -761,6 +768,7 @@ apply_recovered(RaftDurableLog *log, uint32_t type, uint64_t index,
         free(log->snapshot);
         log->snapshot = payload;
         log->snapshot_len = len;
+        log->control_state_image = type == RDL_CONTROL_STATE_IMAGE;
         free(log->config_snapshot);
         log->config_snapshot = NULL;
         log->config_len = 0;
@@ -850,7 +858,7 @@ recover_window(RaftDurableLog *log, off_t size, RdlReadWindow *window)
         len = get32(h + 32);
         if (get32(h) != RDL_MAGIC || get64(h + 8) != seq || seq == UINT64_MAX ||
             (type == RDL_INITIAL_CONTEXT && seq != 1) ||
-            (type != RDL_SNAPSHOT && get32(h + 36) != 0) || len > rdl_event_limit(type) ||
+            (type != RDL_SNAPSHOT && type != RDL_CONTROL_STATE_IMAGE && get32(h + 36) != 0) || len > rdl_event_limit(type) ||
             size - off - (off_t)sizeof(h) < (off_t)len)
         { errno = EILSEQ; return -1; }
         if (len)
@@ -1536,7 +1544,8 @@ rdl_checkpoint(RaftDurableLog *log)
             goto fail;
     }
     if (log->base > 0 &&
-        image_event(log, tmpfd, &offset, &seq, RDL_SNAPSHOT,
+        image_event(log, tmpfd, &offset, &seq,
+                    log->control_state_image ? RDL_CONTROL_STATE_IMAGE : RDL_SNAPSHOT,
                     log->base, log->base_term, log->snapshot,
                     log->snapshot_len, 0) < 0)
         goto fail;
@@ -2025,9 +2034,9 @@ rdl_truncate(RaftDurableLog *log, uint64_t last_index)
     return 0;
 }
 
-int
-rdl_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
-             const void *payload, size_t payload_len, int keep_tail)
+static int
+store_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
+               const void *payload, size_t payload_len, int keep_tail, bool control_image)
 {
     unsigned char *copy = NULL;
     size_t nretain;
@@ -2038,7 +2047,8 @@ rdl_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
     log->reuse_invalidated = true;
     if (check_ownership(log) < 0) return -1;
     if (log->ingress_count || log->follower_conflict_count) { errno = EBUSY; return -1; }
-    if (!index || !term || index < log->base ||
+    if ((log->control_state_image && !control_image) ||
+        !index || !term || index < log->base ||
         (index == log->base && term != log->base_term) ||
         (!keep_tail && index < log->committed) ||
         !snapshot_preserves_committed_term(log,index,term) ||
@@ -2053,7 +2063,7 @@ rdl_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
      * predate this rule; this check applies to newly requested writes. */
     if (index == log->base)
     {
-        if (payload_len != log->snapshot_len ||
+        if (log->control_state_image != control_image || payload_len != log->snapshot_len ||
             (payload_len && memcmp(payload, log->snapshot, payload_len)))
         { errno = EEXIST; return -1; }
         /* This snapshot was already installed. Preserve any newer config
@@ -2073,7 +2083,8 @@ rdl_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
     }
     old_base = log->base;
     old_last = log->last;
-    if (write_event(log, RDL_SNAPSHOT, index, term, copy, payload_len,
+    if (write_event(log, control_image ? RDL_CONTROL_STATE_IMAGE : RDL_SNAPSHOT,
+                    index, term, copy, payload_len,
                     (uint32_t)keep_tail) < 0)
     { int saved = errno; free(copy); errno = saved; return -1; }
     if (!keep_tail)
@@ -2101,6 +2112,7 @@ rdl_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
     free(log->snapshot);
     log->snapshot = copy;
     log->snapshot_len = payload_len;
+    log->control_state_image = control_image;
     free(log->config_snapshot);
     log->config_snapshot = NULL;
     log->config_len = 0;
@@ -2113,6 +2125,38 @@ rdl_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
             return -1;
     }
     return 0;
+}
+
+int
+rdl_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
+             const void *payload, size_t payload_len, int keep_tail)
+{
+    return store_snapshot(log,index,term,payload,payload_len,keep_tail,false);
+}
+
+/* The state-machine writer has compared the candidate with the independently
+ * reduced LOCAL history and projection. It holds this same journal handle.
+ * Never accept a peer's bytes directly here, even if it presents the same
+ * index and term. Preserve the commit cursor and the entire existing suffix. */
+int
+rdl_store_local_control_image(RaftDurableLog *log, const unsigned char cluster[16],
+                              uint64_t index, uint64_t term, const void *payload, size_t length)
+{
+    if (!log || !cluster || log->identity.group || log->identity.generation!=1 ||
+        memcmp(log->identity.cluster_uuid,cluster,16) || !index || index>log->committed ||
+        !payload || length<40 || memcmp(payload,"CIS1",4)) {
+        errno=EINVAL;
+        return -1;
+    }
+    return store_snapshot(log,index,term,payload,length,1,true);
+}
+
+int
+rdl_get_local_control_image(RaftDurableLog *log,uint64_t *index,uint64_t *term,
+                            const void **payload,size_t *length)
+{
+    if (!log || !log->control_state_image) { errno=ENODATA; return -1; }
+    return rdl_get_snapshot(log,index,term,payload,length);
 }
 
 int

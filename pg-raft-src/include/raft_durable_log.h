@@ -261,6 +261,13 @@ int rdl_checkpoint(RaftDurableLog *log);
  * under their original replay rules. */
 int rdl_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
                  const void *payload, size_t payload_len, int keep_tail);
+/* Internal primitive of rni_control_image_install_matching. The caller must
+ * independently match the full reduced checkpoint before storing it. Generic
+ * snapshots have no such provenance and cannot be opened as a control image. */
+int rdl_store_local_control_image(RaftDurableLog *log, const unsigned char cluster[16],
+                                  uint64_t index, uint64_t term, const void *payload, size_t length);
+int rdl_get_local_control_image(RaftDurableLog *log, uint64_t *index,uint64_t *term,
+                                const void **payload,size_t *length);
 int rdl_get_snapshot(RaftDurableLog *log, uint64_t *index, uint64_t *term,
                      const void **payload, size_t *payload_len);
 
