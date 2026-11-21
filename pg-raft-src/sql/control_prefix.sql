@@ -30,4 +30,25 @@ CREATE OR REPLACE FUNCTION partdist.pg_raft_control_state_snapshot_matches(candi
 RETURNS boolean AS '$libdir/pg_raft','pg_raft_control_state_snapshot_matches'
 LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
 REVOKE ALL ON FUNCTION partdist.pg_raft_control_state_snapshot_matches(bytea) FROM PUBLIC;
+
+-- One receiver-owned, WAL-logged staging slot. Publishing or replacing this
+-- row never advances Raft, truncates the old prefix, or grants a vote.
+CREATE TABLE IF NOT EXISTS partdist.control_snapshot_stage (
+    singleton boolean PRIMARY KEY CHECK (singleton),
+    cluster_uuid uuid NOT NULL,
+    receiver_node integer NOT NULL,
+    receiver_incarnation uuid NOT NULL,
+    system_identifier text NOT NULL,
+    database_oid oid NOT NULL,
+    included_index bigint NOT NULL CHECK (included_index > 0),
+    included_term bigint NOT NULL CHECK (included_term > 0),
+    image bytea NOT NULL
+);
+REVOKE ALL ON TABLE partdist.control_snapshot_stage FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.pg_raft_stage_control_snapshot(candidate bytea)
+RETURNS bigint AS '$libdir/pg_raft','pg_raft_stage_control_snapshot'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_stage_control_snapshot(bytea) FROM PUBLIC;
+COMMENT ON FUNCTION partdist.pg_raft_stage_control_snapshot(bytea) IS
+'Return the staged control index after local validation. The staging row is durable on standalone transaction commit and does not activate the snapshot.';
 COMMIT;

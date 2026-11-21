@@ -13878,6 +13878,94 @@ pg_raft_control_state_snapshot_matches(PG_FUNCTION_ARGS)
     return capture_control_state(true,candidate);
 }
 
+/* Make the published projection and the authority bytes crash-recoverable
+ * together in PostgreSQL BEFORE any subsequent cross-store installation.
+ * A lost response can be resolved against the exact staged bytes even after
+ * new entries commit. Peer traffic cannot call this administrative endpoint.
+ * The journal and the hardstate stay at their original bases during staging. */
+PG_FUNCTION_INFO_V1(pg_raft_stage_control_snapshot);
+Datum
+pg_raft_stage_control_snapshot(PG_FUNCTION_ARGS)
+{
+    bytea *candidate;
+    const unsigned char *wire;
+    uint64 index,term;
+    bool owned,isnull;
+    Datum observed;
+    pg_uuid_t cluster,incarnation;
+    char sysid[32];
+    Oid types[]={UUIDOID,INT4OID,UUIDOID,TEXTOID,OIDOID,INT8OID,INT8OID,BYTEAOID};
+    Datum values[8];
+
+    if (!superuser() || IsTransactionBlock() || IsSubTransaction() ||
+        TransactionIdIsValid(GetTopTransactionIdIfAny()) || IsolationUsesXactSnapshot() ||
+        XactReadOnly || RecoveryInProgress() || !enableFsync ||
+        synchronous_commit<SYNCHRONOUS_COMMIT_LOCAL_FLUSH)
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+            errmsg("control snapshot staging needs standalone read-committed administrator access and durable local commit")));
+    candidate=PG_GETARG_BYTEA_PP(0);
+    wire=(const unsigned char *)VARDATA_ANY(candidate);
+    if (VARSIZE_ANY_EXHDR(candidate)<40 || VARSIZE_ANY_EXHDR(candidate)>RCP_MAX_BYTES ||
+        memcmp(wire,"CIS1",4) || !(index=raft_journal_get64(wire+8)) || index>INT64_MAX ||
+        !(term=raft_journal_get64(wire+16)) || term>INT64_MAX)
+        ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("invalid control snapshot envelope")));
+    parse_peers();
+    if (!refresh_control_genesis() || control_local_identity_state!=RNI_ACTIVE ||
+        control_local_identity.node_id!=(uint32)pg_raft_node_id ||
+        control_local_identity.system_identifier!=GetSystemIdentifier())
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+            errmsg("control snapshot receiver has no verified active identity")));
+    memcpy(cluster.data,control_cluster_uuid,16);
+    memcpy(incarnation.data,control_local_identity.incarnation,16);
+    snprintf(sysid,sizeof(sysid),UINT64_FORMAT,GetSystemIdentifier());
+    values[0]=UUIDPGetDatum(&cluster); values[1]=Int32GetDatum(pg_raft_node_id);
+    values[2]=UUIDPGetDatum(&incarnation); values[3]=CStringGetTextDatum(sysid);
+    values[4]=ObjectIdGetDatum(MyDatabaseId); values[5]=Int64GetDatum((int64)index);
+    values[6]=Int64GetDatum((int64)term); values[7]=PointerGetDatum(candidate);
+
+    if (!raft_persist_spi_begin(&owned)) elog(ERROR,"cannot inspect the snapshot staging slot");
+    if (SPI_execute("LOCK TABLE partdist.control_snapshot_stage IN SHARE ROW EXCLUSIVE MODE NOWAIT",false,0)!=SPI_OK_UTILITY)
+        elog(ERROR,"cannot lock the snapshot staging slot");
+    if (SPI_execute("SELECT 1 FROM pg_catalog.pg_class c WHERE c.oid="
+                    "'partdist.control_snapshot_stage'::regclass AND relkind='r' AND relpersistence='p' "
+                    "AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_dist_partition d WHERE d.logicalrelid=c.oid)",
+                    false,1)!=SPI_OK_SELECT || SPI_processed!=1)
+        elog(ERROR,"snapshot staging requires a permanent local receiver table");
+    if (SPI_execute_with_args(
+            "SELECT CASE WHEN (cluster_uuid,receiver_node,receiver_incarnation,system_identifier,database_oid) "
+            "IS DISTINCT FROM ($1,$2,$3,$4,$5) THEN -1 "
+            "WHEN included_index=$6 AND included_term=$7 AND image=$8 THEN 1 "
+            "WHEN included_index>=$6 OR included_term>$7 THEN -1 ELSE 0 END "
+            "FROM partdist.control_snapshot_stage WHERE singleton",
+            8,types,values,NULL,false,1)!=SPI_OK_SELECT)
+        elog(ERROR,"cannot read the snapshot staging receipt");
+    if (SPI_processed) {
+        int status;
+        observed=SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull);
+        status=isnull ? -1 : DatumGetInt32(observed);
+        if (status<0)
+            ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                errmsg("staged snapshot conflicts with receiver identity, index, term or contents")));
+        if (status==1) {
+            raft_persist_spi_end(owned);
+            PG_RETURN_INT64((int64)index);
+        }
+    }
+    raft_persist_spi_end(owned);
+    if (!DatumGetBool(capture_control_state(true,candidate)))
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+            errmsg("snapshot differs from the receiver's independently applied control state")));
+    if (!raft_persist_spi_begin(&owned)) elog(ERROR,"cannot write the snapshot staging slot");
+    if (SPI_execute_with_args(
+            "INSERT INTO partdist.control_snapshot_stage VALUES (true,$1,$2,$3,$4,$5,$6,$7,$8) "
+            "ON CONFLICT (singleton) DO UPDATE SET included_index=EXCLUDED.included_index,"
+            "included_term=EXCLUDED.included_term,image=EXCLUDED.image",
+            8,types,values,NULL,false,0)!=SPI_OK_INSERT || SPI_processed!=1)
+        elog(ERROR,"control snapshot staging did not record one receipt");
+    raft_persist_spi_end(owned);
+    PG_RETURN_INT64((int64)index);
+}
+
 /* Use the existing authenticated database connection. The returned target
  * incarnation must match the locally committed address/identity ledger,
  * exactly as with ordinary hello. No address or voter metadata is patched. */
