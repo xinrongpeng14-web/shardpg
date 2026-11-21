@@ -385,6 +385,30 @@ image_supported_shape(XLogReaderState *reader, XLogRecord *record)
     if(reader->record->max_block_id!=0 || !reader->record->blocks[0].in_use ||
        reader->record->blocks[0].forknum!=MAIN_FORKNUM ||
        (reader->record->blocks[0].has_image && !reader->record->blocks[0].apply_image))return false;
+    /* heap_xlog_update skips both tuple deltas after restoring block 0
+     * from an APPLY image. HOT has no index or FSM action. Reject VM
+     * changes, other blocks, non-image updates and logical tuple payloads. */
+    if (record->xl_rmid==RM_HEAP_ID && info==XLOG_HEAP_HOT_UPDATE)
+    {
+        const DecodedBkpBlock *block=&reader->record->blocks[0];
+        const xl_heap_update *update=(const xl_heap_update *)XLogRecGetData(reader);
+        Size size=XLogRecGetDataLen(reader);
+        TransactionId shard_xid;
+
+        if (!block->has_image || !block->apply_image || block->has_data ||
+            (block->flags & BKPBLOCK_WILL_INIT) || size<SizeOfHeapUpdate ||
+            !OffsetNumberIsValid(update->old_offnum) || !OffsetNumberIsValid(update->new_offnum) ||
+            update->old_offnum==update->new_offnum ||
+            (update->flags & ~(XLH_UPDATE_PREFIX_FROM_OLD | XLH_UPDATE_SUFFIX_FROM_OLD |
+                               XLH_UPDATE_SHARD_XID)))
+            return false;
+        if (!(update->flags & XLH_UPDATE_SHARD_XID))
+            return size==SizeOfHeapUpdate;
+        if (size!=SizeOfHeapUpdate+sizeof(shard_xid))
+            return false;
+        memcpy(&shard_xid,(const char *)update+SizeOfHeapUpdate,sizeof(shard_xid));
+        return TransactionIdIsNormal(shard_xid);
+    }
     if(record->xl_rmid==RM_HEAP_ID && info==XLOG_HEAP_INSERT &&
        XLogRecGetDataLen(reader)>=SizeOfHeapInsert)
     {
@@ -730,6 +754,9 @@ image_record(ImageProof *proof,ImageHistory *history,const PartWALRecord *header
             page=hash_search(proof->pages,&key,HASH_ENTER,&found);
             if(!found){memset((char *)page+sizeof(key),0,sizeof(*page)-sizeof(key));}
             if(hash_get_num_entries(proof->pages)>proof->limit)elog(ERROR,"logged-image history exceeds maintenance memory bound");
+            if (record->xl_rmid==RM_HEAP_ID && (record->xl_info & ~XLR_INFO_MASK)==XLOG_HEAP_HOT_UPDATE &&
+                proof->local.rels[slot].role!=SHARD_REL_MAIN && proof->local.rels[slot].role!=SHARD_REL_TOAST)
+                complete=false;
             if(complete)
             {
                 PGAlignedBlock scratch;
