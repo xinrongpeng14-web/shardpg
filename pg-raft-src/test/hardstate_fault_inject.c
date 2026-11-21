@@ -20,10 +20,19 @@
  *   cannot fire it a second time.
  *   SHARDPG_FAULT_RELEASE=/absolute/test/fault.release  (hold_rename only)
  *   SHARDPG_FAULT_PID_FILE=/absolute/test/request.pid  (optional PID filter)
+ *   rotation_before_sync, rotation_before_rename and rotation_after_rename
+ *   hold the selected backend while publishing its RDL checkpoint.
+ *   rotation_fsync fails the replacement file's sync. rotation_dirsync
+ *   fails its first parent-directory sync after rename.
+ *   baseline_proof_rename holds publication of a single baseline_proof
+ *   file. Set SHARDPG_TEST_BASELINE_STATE to 1 (OPEN), 2 (END_SEEN), or
+ *   3 (COMPLETE). The synced temporary proof must match that state.
  *
- * Only TARGET and TARGET.tmp.<pid> match.  The hit file records the operation
- * and PID: a test must require it, otherwise a passing result might simply
- * mean that no fault was injected.  This is not a power-loss simulator and
+ * Ordinary modes match TARGET and TARGET.tmp.<pid>. The rotation modes
+ * also recognize .rdl-rotate-* in that directory; use the PID filter to
+ * select the activation backend for the temporary-file sync. The hit file
+ * records the operation and PID: tests must require that evidence.
+ * This is not a power-loss simulator and
  * does not simulate kernel/block-device failures.
  * Do not preload this library into an existing or production cluster.
  */
@@ -33,6 +42,7 @@
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,6 +53,7 @@
 #include <unistd.h>
 
 static _Thread_local bool renamed_target;
+static _Thread_local bool rotated_target;
 /* dirty_fsync skips recovery-time resync and fails the sync following an
  * actual write to the chosen journal. Test-only, one target per process. */
 static _Thread_local int dirty_target_fd = -1;
@@ -191,7 +202,7 @@ record_hit(const char *mode)
  * Tests must check both the marker and final durable state. A bounded timeout
  * prevents an abandoned test from hanging a database backend indefinitely. */
 static int
-hold_first_rename(void)
+hold_fault(const char *point)
 {
     const char *hit = getenv("SHARDPG_FAULT_HIT");
     const char *release = getenv("SHARDPG_FAULT_RELEASE");
@@ -220,7 +231,7 @@ hold_first_rename(void)
             record_hit("concurrent_before_release");
         return 0;
     }
-    n = snprintf(msg, sizeof(msg), "hold_rename pid=%ld\n", (long) getpid());
+    n = snprintf(msg, sizeof(msg), "%s pid=%ld\n", point, (long) getpid());
     if (n > 0 && (size_t) n < sizeof(msg))
         (void) syscall(SYS_write, fd, msg, (size_t) n);
     (void) syscall(SYS_close, fd);
@@ -469,6 +480,38 @@ pwrite64(int fd, const void *buf, size_t count, off64_t offset)
 static int
 sync_file(int fd, long operation)
 {
+    if (rotated_target && fault_enabled("rotation_dirsync") && target_parent_fd(fd))
+    {
+        rotated_target = false;
+        record_hit("rotation_dirsync");
+        errno = EIO;
+        return -1;
+    }
+    if (fault_enabled("rotation_before_sync") || fault_enabled("rotation_fsync"))
+    {
+        char link[64], path[4096];
+        const char *target = getenv("SHARDPG_FAULT_TARGET");
+        const char *leaf = strrchr(target, '/');
+        ssize_t n;
+        snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+        n = readlink(link, path, sizeof(path) - 1);
+        if (n > 0)
+        {
+            path[n] = '\0';
+            if (leaf && !strncmp(path, target, leaf - target + 1) &&
+                !strncmp(path + (leaf - target + 1), ".rdl-rotate-", 12))
+            {
+                if (fault_enabled("rotation_fsync"))
+                {
+                    record_hit("rotation_fsync");
+                    errno = EIO;
+                    return -1;
+                }
+                if (hold_fault("rotation_before_sync") < 0)
+                    return -1;
+            }
+        }
+    }
     if (fd == dirty_target_fd && target_fd(fd) && fault_enabled("dirty_fsync"))
     {
         dirty_target_fd = -1;
@@ -519,8 +562,26 @@ int
 rename(const char *oldpath, const char *newpath)
 {
     int rc;
+    /* Match one transition on the physical learner's proof, after the temp
+     * file is synced and before it replaces the previous proof. */
+    if (target_path(newpath) && fault_enabled("baseline_proof_rename"))
+    {
+        const char *stage = getenv("SHARDPG_TEST_BASELINE_STATE");
+        uint32_t header[4];
+        int fd = syscall(SYS_openat, AT_FDCWD, oldpath, O_RDONLY | O_NOFOLLOW | O_CLOEXEC, 0);
+        if (fd >= 0)
+        {
+            ssize_t bytes = syscall(SYS_read, fd, header, sizeof(header));
+            (void) syscall(SYS_close, fd);
+            if (stage && strlen(stage) == 1 && stage[0] >= '1' && stage[0] <= '3' &&
+                bytes == (ssize_t)sizeof(header) && header[0] == UINT32_C(0x424c5052) &&
+                header[1] == 1 && header[3] == (uint32_t)(stage[0] - '0') &&
+                hold_fault("baseline_proof_rename") < 0)
+                return -1;
+        }
+    }
     if ((target_path(oldpath) || target_path(newpath)) && fault_enabled("hold_rename") &&
-        hold_first_rename() != 0)
+        hold_fault("hold_rename") != 0)
         return -1;
     if ((target_path(oldpath) || target_path(newpath)) && fault_enabled("rename"))
     {
@@ -541,13 +602,24 @@ renameat(int olddirfd, const char *oldpath, int newdirfd, const char *newpath)
     bool oldmatch = absolute_at(olddirfd, oldpath, oldabs, sizeof(oldabs)) && target_path(oldabs);
     bool newmatch = absolute_at(newdirfd, newpath, newabs, sizeof(newabs)) && target_path(newabs);
     int rc;
-    if ((oldmatch || newmatch) && fault_enabled("hold_rename") && hold_first_rename() != 0)
+    bool rotation = newmatch && olddirfd == newdirfd &&
+        strncmp(oldpath, ".rdl-rotate-", 12) == 0 && target_parent_fd(olddirfd);
+    if (rotation && fault_enabled("rotation_before_rename") && hold_fault("rotation_before_rename") != 0)
+        return -1;
+    if ((oldmatch || newmatch) && fault_enabled("hold_rename") && hold_fault("hold_rename") != 0)
         return -1;
     if ((oldmatch || newmatch) && fault_enabled("rename"))
     {
         record_hit("rename"); errno = EIO; return -1;
     }
     rc = (int) syscall(SYS_renameat, olddirfd, oldpath, newdirfd, newpath);
+    if (rc == 0 && rotation)
+    {
+        if (fault_enabled("rotation_dirsync"))
+            rotated_target = true;
+        if (fault_enabled("rotation_after_rename") && hold_fault("rotation_after_rename") != 0)
+            return -1;
+    }
     if (rc == 0 && oldmatch && newmatch && fault_enabled("dir_fsync"))
         renamed_target = true;
     return rc;
