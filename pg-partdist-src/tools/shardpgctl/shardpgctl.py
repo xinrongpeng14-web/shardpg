@@ -109,6 +109,9 @@ def explain_failure(err: str) -> str:
                 '保留源文件并使用原操作键续做 cleanup-replica。')
     elif 'timed out' in low or 'timeout expired' in low:
         hint = '连接或操作超时：检查网络、节点健康、日志和 Raft 多数派。'
+    elif 'promotion wal capacity' in low or 'free space on target pg wal volume' in low:
+        hint = ('目标升主 WAL 容量预检失败。核对目标 pg_wal 所在卷的可用空间、所需 WAL 段数、'
+                'wal_keep_size 和 max_wal_size。补足容量并确认参数重载生效后，使用原操作键重试。')
     elif 'no space left on device' in low or 'disk full' in low or 'max_groups' in low:
         hint = '容量不足：检查目标数据目录剩余空间、inode、pg_raft.max_groups 与后台工作进程容量；清理或扩容后按原参数续做。'
     elif 'original replica requires a verified replay baseline after demotion' in low:

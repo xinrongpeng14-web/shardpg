@@ -675,6 +675,14 @@ class PreflightTests(unittest.TestCase):
         self.assertIn('inode', cli.explain_failure('ERROR: no space left on device'))
         self.assertIn('相同参数续做', cli.explain_failure('ERROR: outcome is unknown'))
 
+    def test_promotion_wal_capacity_error_reports_target_and_retry(self):
+        for raw in ('promotion WAL capacity: needs 10 segments of 16777216 bytes',
+                    'insufficient free space on target PG WAL volume'):
+            message = cli.explain_failure(raw)
+            self.assertIn('目标 pg_wal 所在卷', message)
+            self.assertIn('原操作键', message)
+            self.assertIn(raw, message)
+
     def test_original_replica_recovery_hint_preserves_the_actual_stage(self):
         detail = ('voting replica 80 is not physically ready: original replica requires '
                   'a verified replay baseline after demotion. Recovery: preserve RLI, hardstate and all logs.')
