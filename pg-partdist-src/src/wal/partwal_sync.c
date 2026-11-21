@@ -81,6 +81,7 @@
  */
 typedef void (*PartWALReplicateHook) (Oid partition_id);
 static void **partwal_replicate_hook_rv = NULL;
+char *partwal_native_archive_directory = NULL;
 
 /* ================================================================== */
 /* Shmem names / tranche                                               */
@@ -2914,6 +2915,62 @@ PartWALReadPage(XLogReaderState *state, XLogRecPtr targetPagePtr,
 }
 
 static void
+PartWALOpenArchivedSegment(XLogReaderState *state, const char *filename,
+                          XLogSegNo segno, TimeLineID timeline)
+{
+    const char *directory = state->private_data;
+    XLogLongPageHeaderData header;
+    XLogRecPtr segment_start;
+    struct stat st;
+    int dirfd;
+    int fd;
+    ssize_t bytes;
+
+    dirfd = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dirfd < 0)
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("cannot open native WAL archive directory \"%s\": %m", directory)));
+    fd = openat(dirfd, filename, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | PG_BINARY);
+    if (fd < 0)
+    {
+        int saved_errno = errno;
+
+        close(dirfd);
+        if (saved_errno != ENOENT)
+        {
+            errno = saved_errno;
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("cannot open archived native WAL segment \"%s\": %m", filename)));
+        }
+        return;
+    }
+    close(dirfd);
+    /* Register the fd before validation so the reader's PG_FINALLY closes
+     * it on either an ERROR or an interrupt. Archive names alone prove
+     * neither ownership nor the physical identity of a segment. */
+    state->seg.ws_file = fd;
+    XLogSegNoOffsetToRecPtr(segno, 0, state->segcxt.ws_segsize, segment_start);
+    if (fstat(fd, &st) != 0)
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("cannot stat archived native WAL segment \"%s\": %m", filename)));
+    if (!S_ISREG(st.st_mode) || st.st_size != state->segcxt.ws_segsize)
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("archived native WAL segment \"%s\" is not a complete regular WAL file", filename)));
+    do
+    {
+        bytes = pread(fd, &header, sizeof(header), 0);
+    } while (bytes < 0 && errno == EINTR);
+    if (bytes != sizeof(header) || header.std.xlp_magic != XLOG_PAGE_MAGIC ||
+        !(header.std.xlp_info & XLP_LONG_HEADER) ||
+        header.std.xlp_tli != timeline || header.std.xlp_pageaddr != segment_start ||
+        header.xlp_sysid != state->system_identifier ||
+        header.xlp_seg_size != state->segcxt.ws_segsize || header.xlp_xlog_blcksz != XLOG_BLCKSZ)
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("archived native WAL segment \"%s\" does not match this node, timeline or segment position", filename)));
+    ereport(DEBUG1, (errmsg("reading archived native WAL segment \"%s\"", filename)));
+}
+
+static void
 PartWALOpenSegment(XLogReaderState *state, XLogSegNo nextSegNo,
                    TimeLineID *tli_p)
 {
@@ -2926,6 +2983,12 @@ PartWALOpenSegment(XLogReaderState *state, XLogSegNo nextSegNo,
     snprintf(path, MAXPGPATH, "%s/pg_wal/%s", DataDir, fname);
 
     state->seg.ws_file = open(path, O_RDONLY | PG_BINARY, 0);
+    /* The ordinary capture reader uses private_data = NULL. Only recovery
+     * scans may consult the archive, and never replace a corrupt local file
+     * with a second candidate. The XLogReader still checks page headers,
+     * record CRCs and previous-record links across both sources. */
+    if (state->seg.ws_file < 0 && errno == ENOENT && state->private_data != NULL)
+        PartWALOpenArchivedSegment(state, fname, nextSegNo, *tli_p);
     if (state->seg.ws_file < 0)
     {
         ereport(DEBUG1,
@@ -3038,6 +3101,7 @@ PartWALScanNativeRange(XLogRecPtr start_lsn, XLogRecPtr end_lsn,
     MemoryContext oldcontext = CurrentMemoryContext;
     MemoryContext scancontext;
     XLogRecPtr last_read = start_lsn;
+    char *archive = partwal_native_archive_directory;
 
     if (start_lsn == InvalidXLogRecPtr || end_lsn == InvalidXLogRecPtr ||
         start_lsn > end_lsn || consume == NULL)
@@ -3049,6 +3113,9 @@ PartWALScanNativeRange(XLogRecPtr start_lsn, XLogRecPtr end_lsn,
                         errdetail("Requested end is %X/%08X.", LSN_FORMAT_ARGS(end_lsn))));
     if (start_lsn == end_lsn)
         return end_lsn;
+    if (archive && *archive && !is_absolute_path(archive))
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("pg_partdist.native_wal_archive_directory must be an absolute path")));
 
     /* XLogReader's reallocating palloc path can ERROR after freeing its old
      * record buffer. Own all reader allocations in one context, so error
@@ -3061,7 +3128,8 @@ PartWALScanNativeRange(XLogRecPtr start_lsn, XLogRecPtr end_lsn,
         reader = XLogReaderAllocate(wal_segment_size, NULL,
                     XL_ROUTINE(.page_read = PartWALReadPage,
                                .segment_open = PartWALOpenSegment,
-                               .segment_close = PartWALCloseSegment), NULL);
+                               .segment_close = PartWALCloseSegment),
+                    archive && *archive ? pstrdup(archive) : NULL);
         if (reader == NULL)
             ereport(ERROR, (errcode(ERRCODE_OUT_OF_MEMORY),
                             errmsg("could not allocate native WAL recovery reader")));

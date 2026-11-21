@@ -739,6 +739,17 @@ _PG_init(void)
     if (!process_shared_preload_libraries_in_progress)
         return;
 
+    DefineCustomStringVariable(
+        "pg_partdist.native_wal_archive_directory",
+        "Read recycled native WAL from this node's local archive during shard recovery.",
+        "Supply an absolute path containing complete, uncompressed WAL segments from this PostgreSQL instance.",
+        &partwal_native_archive_directory,
+        "",
+        PGC_SIGHUP,
+        GUC_SUPERUSER_ONLY,
+        NULL, NULL, NULL
+    );
+
     /*
      * T6.3c：副本壳表的本地访问闸门的逃生口。
      *

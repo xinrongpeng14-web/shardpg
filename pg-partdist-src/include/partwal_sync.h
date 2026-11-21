@@ -407,6 +407,9 @@ extern void PartWALAppendMarkerForOriginShardXid(Oid partition_id, uint64 origin
 /* WAL range scan (used by DemuxCrashRecovery)                         */
 /* ------------------------------------------------------------------ */
 
+/* Optional absolute path to this instance's immutable native WAL archive. */
+extern char *partwal_native_archive_directory;
+
 /* Visit the complete, retained native WAL interval. The endpoints must be
  * record boundaries in this PostgreSQL instance, not a remote ParWAL origin
  * LSN. A read, boundary or consumer failure is ERROR; no partial prefix is
