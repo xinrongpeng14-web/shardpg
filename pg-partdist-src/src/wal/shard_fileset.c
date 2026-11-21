@@ -3719,6 +3719,106 @@ reprovision_handover_warning(const char *warning)
         "复制挂钩失败：本事务已中止，但 leader 侧的物理截断不随回滚撤销，副本可能已分叉（§13 约束 13）");
 }
 
+/* The worker runs on the data leader. The coordinator owns the UUID ledger.
+ * Bind both the coordinator and the original allocation before invoking its
+ * existing one-step management operation in standalone autocommit. */
+static char *
+reprovision_original_step(int64 group, int target, const char *allocation)
+{
+    const char *keys[] = {"host","port","dbname","user","connect_timeout","options",
+                          "application_name",NULL};
+    const char *values[] = {NULL,NULL,NULL,"postgres","5",
+                            "-c statement_timeout=100000 -c lock_timeout=2000",
+                            "pg_partdist_original_recovery",NULL};
+    MemoryContext caller = CurrentMemoryContext;
+    PGconn *conn;
+    PGresult *res;
+    char *identity = NULL, *sql, *answer = NULL;
+    char *previous = NULL;
+    TimestampTz started;
+    int i;
+
+    if (SPI_connect()!=SPI_OK_CONNECT)
+        elog(ERROR,"cannot locate the original recovery coordinator");
+    if (SPI_execute(
+            "SELECT n.hostname,n.port,current_database(),jsonb_build_object("
+            "'cluster_uuid',j->'cluster_uuid','node_id',j->'node_id',"
+            "'system_identifier',j->'system_identifier','incarnation',j->'incarnation',"
+            "'state','active') FROM partdist.node_map n CROSS JOIN LATERAL "
+            "(SELECT partdist.pg_raft_registered_node_identity(n.node_id) j) s "
+            "WHERE n.node_id=current_setting('pg_raft.coordinator_node_id')::int "
+            "AND j->>'state'='active'",true,1)!=SPI_OK_SELECT || SPI_processed!=1)
+    {
+        SPI_finish();
+        return pstrdup("retry: no active registered management coordinator");
+    }
+    for (i=0;i<4;i++)
+    {
+        char *v=SPI_getvalue(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,i+1);
+        if (!v) elog(ERROR,"incomplete original recovery coordinator identity");
+        if (i<3) values[i]=MemoryContextStrdup(caller,v);
+        else identity=MemoryContextStrdup(caller,v);
+    }
+    SPI_finish();
+    conn=PQconnectdbParams(keys,values,0);
+    if (PQstatus(conn)!=CONNECTION_OK)
+    {
+        answer=psprintf("retry: original recovery coordinator connection failed: %.300s",PQerrorMessage(conn));
+        PQfinish(conn);
+        return answer;
+    }
+    sql=psprintf(
+        "WITH match AS MATERIALIZED (SELECT s.operation_id,s.shard_id "
+        "FROM partdist.shardpg_onboarding_shard s JOIN partdist.shardpg_onboarding_operation o USING(operation_id) "
+        "WHERE s.shard_id=%lld AND s.placement_node=%d AND s.allocation_request=%s::uuid "
+        "AND o.state='active' AND o.cluster_uuid=(%s::jsonb->>'cluster_uuid')::uuid "
+        "AND citus_is_coordinator() AND partdist.pg_raft_node_identity_status() @> %s::jsonb "
+        "AND NOT EXISTS (SELECT FROM partdist.shardpg_onboarding_original_recovery r "
+        "WHERE (r.operation_id,r.shard_id)=(s.operation_id,s.shard_id) AND r.stage='restored')), "
+        "step AS MATERIALIZED (SELECT partdist.shardpg_onboarding_recover_original("
+        "operation_id,shard_id) j FROM match) SELECT j->>'state', j::text FROM step",
+        (long long)group,target,quote_literal_cstr(allocation),
+        quote_literal_cstr(identity),quote_literal_cstr(identity));
+    /* Each step is a separate commit on the management connection. Continue
+     * only after an explicitly recognized progress reply. A lost result or a
+     * repeated stage belongs to later observation of this same UUID. */
+    started=GetCurrentTimestamp();
+    for (i=0;i<5;i++)
+    {
+        const char *state;
+        long elapsed=TimestampDifferenceMilliseconds(started,GetCurrentTimestamp());
+        if (elapsed>=100000) break;
+        res=reprovision_query(conn,sql,100000-elapsed);
+        if (!res || PQresultStatus(res)!=PGRES_TUPLES_OK || PQntuples(res)!=1 ||
+            PQnfields(res)!=2 || PQgetisnull(res,0,0) || PQgetisnull(res,0,1))
+        {
+            answer=psprintf("retry: original recovery %lld on node %d not confirmed: %.500s",
+                (long long)group,target,!res ? "reply unknown; retain the same allocation" :
+                PQresultStatus(res)==PGRES_TUPLES_OK ? "coordinator, allocation or unfinished request did not match" :
+                PQresultErrorMessage(res));
+            PQclear(res);
+            break;
+        }
+        state=PQgetvalue(res,0,0);
+        answer=psprintf("retry: original recovery %lld on node %d: %.1800s",
+                        (long long)group,target,PQgetvalue(res,0,1));
+        if ((previous && !strcmp(previous,state)) ||
+            (strcmp(state,"original_recovery_request_recorded") &&
+             strcmp(state,"request_recorded_verify_on_retry") &&
+             strcmp(state,"baseline_emitted_verify_on_retry") &&
+             strcmp(state,"baseline_committed")))
+        {
+            PQclear(res);
+            break;
+        }
+        previous=pstrdup(state);
+        PQclear(res);
+    }
+    if (!answer) answer=pstrdup("retry: original recovery coordinator deadline");
+    PQfinish(conn);
+    return answer;
+}
+
 /*
  * Check an established voter through its committed identity. A disabled
  * existing replica may resume only through the complete retained-history
@@ -3876,11 +3976,21 @@ reprovision_check_one(int64 gsid, int32 target, MemoryContext caller_cxt)
          * not reset a checkpoint, clear a warning or grant cleanup rights.
          * A lost reply is UNKNOWN; retry observes the existing slot first. */
         snprintf(query, sizeof(query),
-                 "SELECT partdist.pg_raft_group_resume_verified_replay(%lld)->>'state'",
+                 "SELECT v->>'state',v->>'allocation_request' FROM partdist.pg_raft_group_resume_verified_replay(%lld) v",
                  (long long) gsid);
         res = reprovision_query(conn, query, 240000);
+        if (warning == NULL && res && PQresultStatus(res)==PGRES_TUPLES_OK &&
+            PQntuples(res)==1 && PQnfields(res)==2 && !PQgetisnull(res,0,0) &&
+            !strcmp(PQgetvalue(res,0,0),"original_allocation_requires_recovery") &&
+            !PQgetisnull(res,0,1))
+        {
+            char *allocation=pstrdup(PQgetvalue(res,0,1));
+            PQclear(res);
+            PQfinish(conn);
+            return reprovision_original_step(gsid,target,allocation);
+        }
         resumed = res && PQresultStatus(res) == PGRES_TUPLES_OK &&
-                  PQntuples(res) == 1 && PQnfields(res) == 1 && !PQgetisnull(res, 0, 0) &&
+                  PQntuples(res) == 1 && PQnfields(res) == 2 && !PQgetisnull(res, 0, 0) &&
                   (!strcmp(PQgetvalue(res, 0, 0), "replay_resumed_verified_images") ||
                    !strcmp(PQgetvalue(res, 0, 0), "replay_already_enabled"));
         if (!resumed)

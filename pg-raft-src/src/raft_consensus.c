@@ -23141,6 +23141,45 @@ pg_raft_group_resume_verified_replay(PG_FUNCTION_ARGS)
     if(!valid)ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
         errmsg("verified replay resume requires an established follower in a stable applied voting configuration")));
     local=group_local_partition(&ctx);original=data_admission_baseline(&ctx,&initial);
+    /* A demoted original may have never needed a replay slot. Distinguish
+     * this from a damaged learner or a partially missing recovery catalog.
+     * The response only locates the original allocation. It cannot initialize
+     * files or release the coordinator's durable recovery request. */
+    if(original && OidIsValid(local) && initial.local_oid==local)
+    {
+        bool missing=false;
+        Datum oidarg=ObjectIdGetDatum(local);
+        if(!raft_persist_spi_begin(&owned))elog(ERROR,"cannot inspect original replay state");
+        if(SPI_execute_with_args(
+            "WITH c AS MATERIALIZED (SELECT partdist.replay_recovery_catalog($1) j) "
+            "SELECT j->'baseline'->>'state'='missing' AND j->'baseline'->'baseline_durable'='false'::jsonb "
+            "AND j->'baseline'->'checkpoint_durable'='null'::jsonb AND j->'mapping'->>'state'='missing' "
+            "AND partdist.shard_divergence($1) IS NULL "
+            "AND NOT EXISTS (SELECT FROM partdist.replay_status() WHERE shard=$1) FROM c",
+            1,types,&oidarg,NULL,false,1)==SPI_OK_SELECT && SPI_processed==1)
+        {
+            value=SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull);
+            missing=!isnull && DatumGetBool(value);
+        }
+        raft_persist_spi_end(owned);
+        if(missing && data_group_verify_rdl_physical(&ctx,last,&physical,&inventory) &&
+           physical>0 && inventory==physical && !data_local_epoch_verified(&ctx,last,last,0))
+        {
+            uint64 index=0;
+            int committed=0;
+            RdpBaseline plan={0};
+            int found=data_original_plan(&ctx,NULL,&index,&committed,&plan,0,NULL);
+            if(found==0 || (found==1 && committed))
+            {
+                char allocation[37];
+                rci_format_uuid(initial.allocation_request,allocation);
+                answer=psprintf("{\"state\":\"original_allocation_requires_recovery\","
+                    "\"allocation_request\":\"%s\",\"local_recovery_verified\":false,"
+                    "\"source_cleanup_allowed\":false}",allocation);
+                PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in,CStringGetDatum(answer)));
+            }
+        }
+    }
     if(!OidIsValid(local) ||
        !(original ? initial.local_oid==local && data_initial_replay_catalog(&ctx,local,0,true) :
                     data_learner_admission_baseline(&ctx,&learner) && learner.origin.local_oid==local) ||
