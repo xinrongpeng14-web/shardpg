@@ -74,8 +74,11 @@ static bool ShardClogReadSlot(Oid s,TransactionId x,ShardClogSlot *slot){assert(
 static bool pending_entry_valid(const DtxPendingEntry *e){return e->nxids>0&&e->nxids<=4;}
 static bool dtx_pending_branch_moved(Oid s){return s==43;}
 static bool dtx_pending_branch_replayed(const DtxPendingEntry *e,int i,int v,int64 c){assert(e->pairs[2*i]==43 && v==1 && c==3400009);adoptions++;return replay_ok;}
-static bool ShardXidDecisionWrite(Oid s,TransactionId x,uint64 gxid,bool commit,int64 c){
- assert(!child&&s==42&&x==65536&&gxid==(physical_identity?physical:114689)&&commit&&c==3400009&&flushes&&replay_ok);writes++;return write_ok;
+static bool ShardXidDecisionWrite(Oid s,TransactionId x,uint64 logical,uint64 writer,
+                                  uint64 sts,bool commit,int64 c){
+ assert(!child && s==42 && x==65536 && logical==114689 && writer==physical);
+ assert(sts==3400008 && commit && c==3400009 && flushes && replay_ok);
+ writes++;return write_ok;
 }
 static int ShardClogReadStatus(Oid s,TransactionId x){assert((s==42||s==43)&&x==65536);return status;}
 static void dtx_recent_remember(int64 gxid,int v,int64 c){assert(gxid==114689&&v==1&&c==3400009&&writes==1);remembered++;}
@@ -90,7 +93,7 @@ int main(void){
   reset();fault=f;assert(!dtx_replicate_verdict(&e,1,3400009,&actual));
   assert(!child&&rollbacks==1&&CurrentMemoryContext==11&&CurrentResourceOwner==22&&no_diverge==-1&&!touched);
   if(f==1)assert(!appends);fault=0;
-  assert(dtx_replicate_verdict(&e,1,3400009,&actual));assert(!child&&CurrentMemoryContext==11&&CurrentResourceOwner==22);
+  assert(dtx_replicate_verdict(&e,1,3400009,&actual) && actual==physical);assert(!child&&CurrentMemoryContext==11&&CurrentResourceOwner==22);
  }
  reset();assert(!dtx_replicate_verdict(&e,1,0,&actual)&&!appends&&!flushes);
  e.nxids=2;e.pairs[2]=43;e.pairs[3]=65536;
