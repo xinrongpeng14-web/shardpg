@@ -8306,6 +8306,7 @@ DECLARE
     mapping jsonb;
     baseline jsonb;
     loc oid;
+    source_node integer;
     expected jsonb;
     observed jsonb;
     roles integer[];
@@ -8320,8 +8321,13 @@ BEGIN
     END IF;
     imported := partdist.pg_raft_group_original_replay_plan(p_group,p_request);
     loc := (imported->>'local_oid')::oid;
-    PERFORM partdist.verify_local_replica_schema(loc,p_group,
-        (partdist.pg_raft_membership_status(p_group)->>'leader_node')::integer);
+    source_node := (partdist.pg_raft_membership_status(p_group)->>'leader_node')::integer;
+    IF coalesce(source_node,0)<=0 THEN
+        RAISE EXCEPTION USING ERRCODE='55000',
+            MESSAGE='original replica recovery is waiting for an elected data leader',
+            HINT='Retry the same recovery request after this group has a leader.';
+    END IF;
+    PERFORM partdist.verify_local_replica_schema(loc,p_group,source_node);
     plan := imported->'baseline_plan';
     IF plan IS NULL OR plan='null'::jsonb THEN
         RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='no complete committed targeted original replica baseline is available',
