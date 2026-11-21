@@ -72,6 +72,18 @@ int main(int argc,char **argv)
     assert(!rdl_checkpoint_control_image(log));
     assert(!stat(argv[1],&repeated) && repeated.st_ino==published.st_ino);
     assert(rdl_get(log,1,NULL,NULL,NULL)<0 && errno==ENOENT);
+    {
+        uint64_t terms[2] = {0,0}, observed;
+        RniGenesis wrong = genesis;
+        wrong.voters[0].system_identifier++;
+        assert(!rdl_term_at(log,2,&observed) && observed==1);
+        assert(rdl_term_at(log,1,&observed)<0 && errno==ENOENT);
+        assert(!rdl_term_at(log,3,&observed) && observed==1);
+        assert(rni_control_image_terms(log,&wrong,2,1,terms)<0);
+        assert(rni_control_image_terms(log,&genesis,2,2,terms)<0);
+        assert(!rni_control_image_terms(log,&genesis,2,1,terms));
+        assert(terms[0]==1 && terms[1]==1);
+    }
     assert(!rni_committed_identity_entry(log,&genesis,1,&epoch,op,body));
     assert(epoch==1 && !strcmp(op,"OP_CONFIG") && strlen(body)>0);
     assert(rni_committed_identity_entry(log,&genesis,3,&epoch,op,body)<0 && errno==ENOENT);
