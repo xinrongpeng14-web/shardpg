@@ -37793,14 +37793,23 @@ native_clean_begin(const ShardManagedDatabaseProofV1 *binding)
                 else break;
                 clean_recovery.sequence = Max(clean_recovery.sequence, r->sequence);
             }
-            if (i != clean_recovery.history_count || !clean_recovery.count ||
-                clean_recovery.count > RAFT_MAX_GROUPS) break;
-            clean_recovery.groups = MemoryContextAllocZero(TopMemoryContext,
-                clean_recovery.count * sizeof(*clean_recovery.groups));
-            clean_recovery.transitions = MemoryContextAllocZero(TopMemoryContext,
-                clean_recovery.count * sizeof(*clean_recovery.transitions));
-            clean_recovery.filesets = MemoryContextAllocZero(TopMemoryContext,
-                clean_recovery.count * sizeof(*clean_recovery.filesets));
+            if (i != clean_recovery.history_count || clean_recovery.count > RAFT_MAX_GROUPS)
+                break;
+            /* A drained node still has positive RLI history. Pin that history
+             * and verify every retired incarnation, removal UUID, archive and
+             * missing live relation in native_clean_validate, also at finish.
+             * No data group is opened for an entirely retired inventory. */
+            if (clean_recovery.count)
+            {
+                clean_recovery.groups = MemoryContextAllocZero(TopMemoryContext,
+                    clean_recovery.count * sizeof(*clean_recovery.groups));
+                clean_recovery.transitions = MemoryContextAllocZero(TopMemoryContext,
+                    clean_recovery.count * sizeof(*clean_recovery.transitions));
+                clean_recovery.filesets = MemoryContextAllocZero(TopMemoryContext,
+                    clean_recovery.count * sizeof(*clean_recovery.filesets));
+            }
+            else if (clean_recovery.retired_count != clean_recovery.history_count)
+                break;
             /* Scheduling only: incomplete admissions and pending cleanup do
              * not get initialized or erased by whole-node recovery. */
             for (i = 0; i < clean_recovery.count; i++)
