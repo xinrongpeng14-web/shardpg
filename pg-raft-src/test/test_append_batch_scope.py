@@ -69,7 +69,7 @@ static void elog(int level,const char *fmt,...){(void)level;(void)fmt;}
 static bool handle_append_entries_inner(RaftGroupCtx*c,int64 term,int leader,int64 prev,int64 pt,int64 commit,int64 idx,int64 et,const char*op,const char*pl,const char*hex,int64*out,int*ok,bool proof){
  (void)c;assert(locked&&term==58&&leader==49&&pt==58);
  proofs[calls]=proof;calls++;*out=58;*ok=(calls!=reject_at);
- if(idx){assert(idx==prev+1&&et==58&&commit==0);assert(!strcmp(op,RAFT_OP_PARWAL)&&!strcmp(pl,"payload")&&!strcmp(hex,"00"));}
+ if(idx){assert(idx==prev+1&&et==58&&commit==101);assert(!strcmp(op,RAFT_OP_PARWAL)&&!strcmp(pl,"payload")&&!strcmp(hex,"00"));}
  else {assert(prev==103&&commit==101&&!op&&!pl&&!hex);}
  return true;
 }

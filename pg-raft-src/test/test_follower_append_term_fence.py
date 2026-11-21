@@ -14,11 +14,12 @@ class FollowerAppendFenceTest(unittest.TestCase):
         if not cc:self.skipTest('compiler unavailable')
         source=(ROOT/'src/raft_consensus.c').read_text()
         funcs=[]
-        for name,rt in [('step_down_if_higher','void'),('handle_append_entries','bool')]:
+        for name,rt in [('data_term_fence_enter','bool'),('data_term_fence_exit','void'),('data_term_fence_observe_busy','void'),('step_down_if_higher','void'),('handle_append_entries','bool')]:
             m=re.search(r'static '+rt+r'\s+'+name+r'\([^;]*?\)\s*\{.*?\n\}',source,re.S)
             self.assertIsNotNone(m,name);funcs.append(m.group(0))
         program=r'''
 #include <assert.h>
+#include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <pthread.h>
@@ -29,16 +30,37 @@ typedef pthread_mutex_t *LOCKTAG;
 #define RAFT_FOLLOWER 0
 #define RAFT_LEADER 2
 #define LW_EXCLUSIVE 1
+#define LWLockConditionalAcquire(p,m) ((void)(m),pthread_mutex_trylock(p)==0)
+#define RAFT_CONTROL_GROUP 0
+#define MyProcPid 123
 #define LWLockAcquire(p,m) ((void)(m),pthread_mutex_lock(p))
 #define LWLockRelease(p) pthread_mutex_unlock(p)
 #define SpinLockAcquire(p) pthread_mutex_lock(p)
 #define SpinLockRelease(p) pthread_mutex_unlock(p)
-#define PG_TRY() if(1)
-#define PG_FINALLY() if(1)
-#define PG_END_TRY() ((void)0)
-typedef struct {pthread_mutex_t mutex;int state,voted_for,leader_id;int64 current_term;} FakeCons;
-typedef struct {pthread_mutex_t mutex;bool repl_inited;} FakeLog;
-typedef struct {FakeCons *cons;FakeLog *log;} RaftGroupCtx;
+#define PG_TRY() do {
+#define PG_FINALLY() } while(0); do {
+#define PG_END_TRY() } while(0)
+typedef struct {pthread_mutex_t mutex;int state,voted_for,leader_id;int64 current_term,last_leader_contact;} FakeCons;
+typedef struct {pthread_mutex_t mutex;bool repl_inited;int64 commit_index,last_log_index;} FakeLog;
+typedef struct {
+ uint64_t slot_generation,ingress_inventory_lease;
+ int ingress_inventory_pid;
+ int64 observed_higher_term,service_ready_term;
+ bool in_use,hs_loaded,hs_failed,log_restored,physical_conflict_pending,ingress_pending,ingress_inventory_recovery_required;
+} FakeGroup;
+typedef struct {FakeCons *cons;FakeLog *log;FakeGroup *g;uint64_t slot_generation;int64 group_id;} RaftGroupCtx;
+typedef struct {uint64_t lease,slot;bool active;} DataTermFence;
+typedef struct {int effective;} RaftMembershipMachine;
+static bool enableFsync=true,ConfigReloadPending=false,raft_in_hb_multi=false;
+static int pg_raft_node_id=2;
+static bool group_has_member(RaftGroupCtx *c,int id){(void)c;return id==1||id==2;}
+static bool group_membership_machine_locked(RaftGroupCtx *c,RaftMembershipMachine *m){(void)c;m->effective=1;return true;}
+static int raft_membership_is_voter(const int *m,int id){return *m && (id==1||id==2);}
+static int64 GetCurrentTimestamp(void){return 1;}
+static bool raft_hardstate_healthy(RaftGroupCtx *c){return c->g->hs_loaded&&!c->g->hs_failed;}
+#define ExclusiveLock 1
+#define LOCKACQUIRE_NOT_AVAIL 0
+#define LockAcquire(p,m,s,n) ((void)(m),(void)(s),(void)(n),pthread_mutex_trylock(*(p))==0)
 static pthread_mutex_t trans=PTHREAD_MUTEX_INITIALIZER,journal=PTHREAD_MUTEX_INITIALIZER,sync_mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t sync_cv=PTHREAD_COND_INITIALIZER;
 static int entered,release_inner,mutations;static atomic_int attempting;
@@ -66,7 +88,7 @@ static void *old_ae(void *p){Args *a=p;handle_append_entries(a->ctx,3,1,0,0,0,0,
 static void *higher(void *p){atomic_store(&attempting,1);step_down_if_higher(p,4);return NULL;}
 int main(void){
  FakeCons c={.mutex=PTHREAD_MUTEX_INITIALIZER,.state=RAFT_FOLLOWER,.current_term=3};
- FakeLog l={.mutex=PTHREAD_MUTEX_INITIALIZER};RaftGroupCtx x={.cons=&c,.log=&l};Args a={.ctx=&x};pthread_t t1,t2;
+ FakeLog l={.mutex=PTHREAD_MUTEX_INITIALIZER};FakeGroup g={.in_use=true,.hs_loaded=true,.log_restored=true,.slot_generation=1};RaftGroupCtx x={.cons=&c,.log=&l,.g=&g,.group_id=17,.slot_generation=1};Args a={.ctx=&x};pthread_t t1,t2;
  step_down_if_higher(&x,4);handle_append_entries(&x,3,1,0,0,0,0,0,NULL,NULL,NULL,&a.out,&a.success);
  assert(a.success==0 && mutations==0 && c.current_term==4);
  c.current_term=3;assert(!pthread_create(&t1,NULL,old_ae,&a));pthread_mutex_lock(&sync_mu);
