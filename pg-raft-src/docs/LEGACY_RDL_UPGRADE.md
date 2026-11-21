@@ -47,3 +47,28 @@ python3 /source/pg-raft-src/tools/raft_legacy_evidence.py audit \
 接收端可能在同一未提交索引上看到两条不同任期的记录。新 leader 可以携带自己早先保留的条目，例如第 10 任期的 leader 在共同的第 6 任期前缀之后，用第 7 任期的条目替换旧少数派的第 9 任期尾部。日志沿保留前缀的任期仍必须单调。接收端在截断前复核已持久化的选举任期，恢复未决物理截断时再次核对这项依据。已经提交或应用的位置仍受保护。
 
 早期程序要求物理冲突意图的替换条目任期大于旧条目任期。有这类反向任期冲突意图的目录，早期程序可能报意图无效。保留原 RDL、ParWAL、硬状态及意图文件，使用支持该记录的匹配程序恢复；需要回到老版本时使用升级前的匹配离线备份。未验证混合版本滚动升级。
+
+## 在隔离目录验证业务表备份
+
+对仍可经原协调节点正常读取的旧库，可以单独验证某张业务表的逻辑备份。以下步骤已在包含四个分片的 `public.customer` 上执行。原库在整个核对窗口内没有业务写入、DDL 或迁移，所有节点的 `pg_prepared_xacts` 均为空。原库每个分片通过当前任期读屏障后，从实际提供服务的主节点读取完整主键和全部列，形成独立参考。多表业务一致性和非空未决事务需要另行验证。
+
+在能访问原库协调节点的管理机上，使用配套的 PostgreSQL 客户端和已经配置的口令文件。将归档写入独立备份目录。
+
+```sh
+pg_dump --dbname="$OLD_COORDINATOR_DSN" --no-password --format=custom \
+  --table=public.customer --no-owner --no-acl --file="$BACKUP/customer.pgdump"
+sha256sum "$BACKUP/customer.pgdump"
+pg_restore --list "$BACKUP/customer.pgdump"
+pg_restore --schema-only --file="$BACKUP/customer.schema.sql" "$BACKUP/customer.pgdump"
+```
+
+在验证机上新建独立的 PostgreSQL 实例和空数据库，令 `RESTORE_CHECK_DSN` 指向该实例。恢复时遇到任何 SQL 错误都会终止并回滚本次导入。
+
+```sh
+pg_restore --dbname="$RESTORE_CHECK_DSN" --exit-on-error --single-transaction \
+  --no-owner --no-acl "$BACKUP/customer.pgdump"
+psql "$RESTORE_CHECK_DSN" -X -v ON_ERROR_STOP=1 \
+  -c 'SELECT * FROM public.customer ORDER BY c_w_id, c_d_id, c_id'
+```
+
+验收时逐行对比独立参考，并核对列顺序、类型、非空属性和主键，再正常停启验证实例重复读取。实测归档恢复了 21 列、32 行和三列主键。`--table`、`--no-owner`、`--no-acl` 限定了以上命令的覆盖范围。该表的归档 DDL 没有记载 `SHARD KEY (c_w_id) SHARDS 4 REPLICAS 2`。还需从可信的原业务定义确认分片键、分片数、副本布局与共置关系，才能在新的分布式集群重建相应表。原集群身份、投票和未决决议不能从此逻辑归档推导。
