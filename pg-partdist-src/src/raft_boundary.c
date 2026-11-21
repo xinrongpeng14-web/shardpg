@@ -2959,7 +2959,7 @@ pg_partdist_partwal_stage_conflict_truncate_storage_impl(PG_FUNCTION_ARGS)
 		ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
 					 errmsg("partwal conflict mutation requires superuser")));
 	if (!OidIsValid(partition_id) || group_id <= 0 || conflict_index <= 0 || keep_plsn < 0 ||
-		old_term <= 0 || replacement_term <= old_term)
+		old_term <= 0 || replacement_term <= 0 || replacement_term == old_term)
 		ereport(ERROR, (errmsg("partwal conflict: invalid stage arguments")));
 	if (PartWALCtl == NULL || PartWALCtl->lock == NULL)
 		ereport(ERROR, (errmsg("partwal conflict: partition WAL lock unavailable")));
@@ -3018,7 +3018,7 @@ pg_partdist_partwal_resolve_conflict_truncate_storage_impl(PG_FUNCTION_ARGS)
 	else
 		ereport(ERROR, (errmsg("partwal conflict: resolution must be restore_old or commit_new")));
 	if (!OidIsValid(partition_id) || group_id <= 0 || conflict_index <= 0 || old_term <= 0 ||
-		replacement_term <= old_term || expected_final < 0)
+		replacement_term <= 0 || replacement_term == old_term || expected_final < 0)
 		ereport(ERROR, (errmsg("partwal conflict: invalid resolution arguments")));
 	if (PartWALCtl == NULL || PartWALCtl->lock == NULL)
 		ereport(ERROR, (errmsg("partwal conflict: partition WAL lock unavailable")));

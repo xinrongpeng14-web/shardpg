@@ -421,7 +421,7 @@ typedef struct RaftGroupState
     /* Cache describes only a completely written and directory-synced file.
      * Access is serialized by the group-id hardstate LWLock. */
     bool                hs_saved_valid;
-    int64               hs_saved_term;
+    int64               hs_saved_term; /* verified disk term even before the first rewrite */
     int                 hs_saved_vote;
     int64               hs_saved_commit;
     int64               hs_saved_applied;
@@ -3099,6 +3099,26 @@ data_verified_conflict(Oid partition, uint64 group, uint64 index, uint64 keep,
 static bool raft_journal_suffix_first_plsn(RaftGroupCtx *ctx, int64 first_index,
                                            int64 first_term, int64 *plsn);
 
+/* A newly elected leader can retain an older branch. At the first
+ * conflicting index its ENTRY term may be lower than the discarded term.
+ * Only the independently persisted, strictly newer ELECTION term authorizes
+ * that direction, both on receipt and when reopening a physical intent. */
+static bool
+raft_conflict_terms_valid(RaftGroupCtx *ctx, int64 old_term, int64 replacement)
+{
+    bool authorized;
+
+    if (old_term <= 0 || replacement <= 0 || replacement == old_term)
+        return false;
+    if (replacement > old_term)
+        return true;
+    SpinLockAcquire(&ctx->cons->mutex);
+    authorized = ctx->g->hs_loaded && !ctx->g->hs_failed &&
+                 ctx->g->hs_saved_term > old_term;
+    SpinLockRelease(&ctx->cons->mutex);
+    return authorized;
+}
+
 static bool
 data_group_stage_conflict(RaftGroupCtx *ctx, int64 conflict_index,
                           int64 *staged_keep, int64 old_term,
@@ -3125,7 +3145,7 @@ data_group_stage_conflict(RaftGroupCtx *ctx, int64 conflict_index,
     if (!first_plsn)
         return true;
     keep_plsn = first_plsn - 1;
-    if (replacement_term <= old_term ||
+    if (!raft_conflict_terms_valid(ctx, old_term, replacement_term) ||
         !data_group_verify_rdl_physical(ctx, conflict_index - 1,
                                         &observed_plsn, NULL) ||
         observed_plsn != keep_plsn)
@@ -3195,7 +3215,7 @@ data_group_resolve_conflict(RaftGroupCtx *ctx, int64 conflict_index,
 
     if (ctx->group_id <= RAFT_CONTROL_GROUP || local_oid <= 0 ||
         conflict_index <= 0 || old_term <= 0 ||
-        replacement_term <= old_term || final_plsn < 0 ||
+        !raft_conflict_terms_valid(ctx, old_term, replacement_term) || final_plsn < 0 ||
         (strcmp(resolution, "restore_old") != 0 &&
          strcmp(resolution, "commit_new") != 0) ||
         !raft_persist_spi_begin(&spi_owned))
@@ -3371,8 +3391,8 @@ data_group_conflict_intent(RaftGroupCtx *ctx, DataConflictIntent *out)
     raft_persist_spi_end(spi_owned);
     return valid && (!has_intent ||
                      (out->group_id == ctx->group_id && out->index > 0 &&
-                      out->keep_plsn >= 0 && out->old_term > 0 &&
-                      out->replacement_term > out->old_term));
+                      out->keep_plsn >= 0 &&
+                      raft_conflict_terms_valid(ctx, out->old_term, out->replacement_term)));
 }
 
 /* Called under the group transition lock after exact physical verification
@@ -4626,6 +4646,9 @@ restore_hard_state_under_lock(RaftGroupCtx *ctx)
         hs.base_index = hs.base_term = 0;   /* v1/v2：从未压缩过 */
 
     SpinLockAcquire(&ctx->cons->mutex);
+    /* The recovery gate may inspect the last durable term before the
+     * first post-restart write. Keep hs_saved_valid as the full-image cache. */
+    ctx->g->hs_saved_term = hs.current_term;
     if (hs.current_term > ctx->cons->current_term)
         ctx->cons->current_term = hs.current_term;
     ctx->cons->voted_for = hs.voted_for;
@@ -18419,7 +18442,7 @@ handle_append_entries_inner(RaftGroupCtx *ctx, int64 in_term, int leader_id,
                        strnlen(entry_op, RAFT_OP_LEN) >= RAFT_OP_LEN ||
                        strnlen(entry_payload, RAFT_PAYLOAD_MAX) >= RAFT_PAYLOAD_MAX)) ||
         (has_entry && (prev_idx == PG_INT64_MAX || entry_idx != prev_idx + 1 ||
-                       entry_term <= 0 || entry_term > in_term)))
+                       entry_term <= 0 || entry_term < prev_term || entry_term > in_term)))
     {
         SpinLockAcquire(&ctx->cons->mutex);
         *out_term = ctx->cons->current_term;
@@ -18653,6 +18676,13 @@ handle_append_entries_inner(RaftGroupCtx *ctx, int64 in_term, int leader_id,
                     raft_hardstate_fail(ctx);
                     return true;
                 }
+                /* Before touching the old branch, revalidate the durable
+                 * higher term of the authenticated sender. RDL still enforces
+                 * nondecreasing terms along the retained prefix. */
+                if (entry_term < durable_old.term &&
+                    (in_term <= durable_old.term || !persist_hard_state_unlocked(ctx) ||
+                     !raft_conflict_terms_valid(ctx, durable_old.term, entry_term)))
+                    return true;
                 if (strcmp(entry_op, RAFT_OP_PARWAL) == 0 &&
                     (entry_data_hex == NULL ||
                      !data_entry_size_matches_hex(entry_payload,
@@ -19076,7 +19106,7 @@ append_data_batch_locked(RaftGroupCtx *ctx, int64 in_term, int leader,
     if (n < 1 || n > 32)
         return -1;
     if (prev < 0 || prev > PG_INT64_MAX - n || entry_term <= 0 ||
-        entry_term > in_term)
+        entry_term < prev_term || entry_term > in_term)
         return 0;
     entries = palloc0(sizeof(RaftLogEntry) * n);
     data = palloc0(sizeof(char *) * n);

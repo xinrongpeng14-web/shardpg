@@ -38,14 +38,20 @@ typedef uint32_t uint32;
 #define PG_FINALLY() } while (0); {
 #define PG_END_TRY() }
 typedef struct { int64 index, term; char op_type[32], payload[768]; } RaftLogEntry;
-typedef struct { RaftDurableLog *journal; } RaftGroupCtx, RaftJournalGuard;
+typedef struct { int mutex; } TestConsensus;
+typedef struct { bool hs_loaded, hs_failed; int64 hs_saved_term; } TestGroup;
+typedef struct { RaftDurableLog *journal; TestGroup *g; TestConsensus *cons; } RaftGroupCtx;
+typedef struct { RaftDurableLog *journal; } RaftJournalGuard;
+#define SpinLockAcquire(lock) ((void)(lock))
+#define SpinLockRelease(lock) ((void)(lock))
 static bool raft_journal_open(RaftGroupCtx *ctx, RaftJournalGuard *g) {
     g->journal=ctx->journal; return g->journal!=NULL;
 }
 static void raft_journal_close(RaftJournalGuard *g) {g->journal=NULL;}
 '''
 for name, result in [('raft_journal_get32','uint32'), ('raft_journal_decode','bool'),
-                     ('entry_partition_lsn','int64'), ('raft_journal_suffix_first_plsn','bool')]:
+                     ('entry_partition_lsn','int64'), ('raft_journal_suffix_first_plsn','bool'),
+                     ('raft_conflict_terms_valid','bool')]:
     program += '\n' + extract(name, result) + '\n'
 
 program += r'''
@@ -61,11 +67,24 @@ static void append(RaftDurableLog *j, uint64 i, uint64 term, const char *op, con
 
 int main(int argc,char **argv) {
     RdlIdentity id={0};
-    RaftGroupCtx ctx;
+    TestGroup group={0};
+    TestConsensus consensus={0};
+    RaftGroupCtx ctx={.g=&group,.cons=&consensus};
     int64 first;
     const char *record="{\"partition_lsn\":7,\"orig_lsn\":\"0/42\",\"rmid\":255,"
                        "\"info\":1,\"flags\":4,\"gxid\":0,\"nbytes\":0}";
     assert(argc==2);
+    assert(raft_conflict_terms_valid(&ctx,7,9));
+    assert(!raft_conflict_terms_valid(&ctx,9,9));
+    assert(!raft_conflict_terms_valid(&ctx,9,0));
+    group.hs_saved_term=10;
+    assert(!raft_conflict_terms_valid(&ctx,9,7));
+    group.hs_loaded=true;
+    assert(raft_conflict_terms_valid(&ctx,9,7));
+    group.hs_saved_term=9;
+    assert(!raft_conflict_terms_valid(&ctx,9,7));
+    group.hs_saved_term=10;group.hs_failed=true;
+    assert(!raft_conflict_terms_valid(&ctx,9,7));
     id.cluster_uuid[0]=1; id.group=17; id.generation=18; id.node_id=3; id.local_incarnation=1;
     ctx.journal=rdl_create(argv[1],&id); assert(ctx.journal);
     append(ctx.journal,1,1,"OP_NOOP","{}"); assert(rdl_commit(ctx.journal,1)==0);

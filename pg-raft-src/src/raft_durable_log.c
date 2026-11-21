@@ -488,7 +488,7 @@ follower_abandon_valid(RaftDurableLog *log, const RdlIngress *intent,
     conflict=get64(proof+56); keep=get64(proof+64);
     old_term=get64(proof+72); replacement=get64(proof+80);
     index=get64(proof+88); term=get64(proof+96);
-    if (!conflict || !old_term || replacement <= old_term ||
+    if (!conflict || !old_term || !replacement || replacement == old_term ||
         conflict > index || keep >= intent->plsn ||
         index != get64(intent->payload+4) || term != intent->term ||
         term != get64(intent->payload+12) || log->committed >= conflict ||

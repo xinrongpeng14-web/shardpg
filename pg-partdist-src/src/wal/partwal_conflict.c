@@ -729,7 +729,8 @@ PartWALConflictRead(Oid partition_id, PartWALConflictIntent *out)
         (intent.state != PARTWAL_CONFLICT_PENDING &&
          intent.state != PARTWAL_CONFLICT_RESOLVED) ||
         intent.group_id == 0 || intent.conflict_index == 0 ||
-        intent.old_term == 0 || intent.replacement_term <= intent.old_term ||
+        intent.old_term == 0 || intent.replacement_term == 0 ||
+        intent.replacement_term == intent.old_term ||
         intent.checksum != intent_checksum(&intent))
         ereport(ERROR,
                 (errcode(ERRCODE_DATA_CORRUPTED),
@@ -1153,7 +1154,7 @@ conflict_stage_unlocked(Oid partition_id, uint64 group_id,
     bool existed;
 
     if (!OidIsValid(partition_id) || group_id == 0 || conflict_index == 0 ||
-        old_term == 0 || replacement_term <= old_term)
+        old_term == 0 || replacement_term == 0 || replacement_term == old_term)
         ereport(ERROR, (errmsg("partwal conflict: invalid stage identity")));
     memset(&intent, 0, sizeof(intent));
     intent.partition_id = partition_id;

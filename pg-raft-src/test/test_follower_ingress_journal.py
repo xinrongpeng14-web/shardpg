@@ -114,6 +114,21 @@ int main(int argc,char **argv) {
  assert(!rdl_first_follower_conflict(l,&v,&recovered) && v==8);
  assert(!rdl_complete_follower_conflict(l,8,&proof,7));
  assert(rdl_first_follower_conflict(l,&v,&recovered)<0 && errno==ENOENT);
+ /* A leader in term 10 may retain a term-7 entry where a minority
+  * previously appended an uncommitted term-9 entry. Retained index 2 is term 6. */
+ assert(!rdl_append_follower_ingress(l,3,9,8,"minority",8));
+ assert(!rdl_truncate(l,2));
+ proof.conflict_index=3;proof.keep_plsn=7;proof.old_term=9;proof.entry_index=3;proof.entry_term=9;
+ proof.replacement_term=9;assert(rdl_abandon_follower_ingress(l,8,"minority",8,&proof)<0);
+ proof.replacement_term=0;assert(rdl_abandon_follower_ingress(l,8,"minority",8,&proof)<0);
+ proof.replacement_term=7;
+ assert(!rdl_abandon_follower_ingress(l,8,"minority",8,&proof));
+ rdl_close(l);l=rdl_open(argv[1],&id,2);assert(l);
+ assert(!rdl_first_follower_conflict(l,&v,&recovered) && recovered.old_term==9 && recovered.replacement_term==7);
+ assert(!rdl_append_follower_ingress(l,3,7,8,"elected",7));
+ assert(!rdl_resolve_follower_ingress(l,8,3,7,"elected",7));
+ assert(!rdl_complete_follower_conflict(l,8,&proof,8));
+ assert(!rdl_commit(l,3));
  assert(!rdl_checkpoint(l));rdl_close(l);
  old_check(argc==3?argv[2]:NULL,argv[1],1);
  puts("PASS RDL follower atomic ingress, compaction, old-reader, truncation, staged-conflict fence and unknown-outcome recovery; no physical ParWAL or power-loss claim");
