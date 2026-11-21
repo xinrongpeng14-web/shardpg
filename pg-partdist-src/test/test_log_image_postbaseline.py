@@ -78,7 +78,7 @@ typedef struct {uint32 sxid,reserved;uint64 start_ts;} PartWALAbortMetadataEntry
 typedef struct {uint64 dtxid;int64 coord_gsid;uint64 commit_ts;uint32 verdict,nparticipants;} DtxRecordPayload;
 #define DtxPayloadSize(n) (sizeof(DtxRecordPayload)+sizeof(int64)*(size_t)(n))
 static bool DtxRecordKindIsValid(int kind){return kind>=1&&kind<=6;}
-'''+fn('image_prior_abort_metadata_valid')+'\n'+fn('image_dtx_valid')+'\n'+fn('image_marker')+'\n'+fn('image_complete_postimage')+r'''
+'''+fn('image_prior_abort_metadata_valid')+'\n'+fn('image_dtx_valid')+'\n'+fn('image_marker')+'\n'+fn('image_supported_shape')+r'''
 static struct {TxnMarkerPayload m;uint32 sxid;} mark;
 static PartWALRecord h;
 static ImageProof proof={NULL,100,90};
@@ -125,18 +125,18 @@ int main(void){
  initial();image_marker(&proof,&h,&mark.m);h.info=0;image_marker(&proof,&h,&mark.m);assert(entry.unresolved_terminal); /* zero CTS is no decision */
  Decoded d={0};XLogReaderState reader={&d};XLogRecord record={RM_HEAP_ID,0};
  d.blocks[0]=(Block){true,true,true,0};d.len=7;d.data[2]=128;uint32 sxid=65536;memcpy(d.data+3,&sxid,4);
- assert(image_complete_postimage(&reader,&record));
- d.data[2]=129;assert(!image_complete_postimage(&reader,&record)); /* unlogged VM clear */
- d.data[2]=132;assert(!image_complete_postimage(&reader,&record)); /* speculative */
- d.data[2]=128;d.len=8;assert(!image_complete_postimage(&reader,&record));
- d.len=7;sxid=0;memcpy(d.data+3,&sxid,4);assert(!image_complete_postimage(&reader,&record));
- d.len=3;d.data[2]=0;assert(image_complete_postimage(&reader,&record));
- d.blocks[0].apply_image=false;assert(!image_complete_postimage(&reader,&record));d.blocks[0].apply_image=true;
- record.xl_info=32;assert(!image_complete_postimage(&reader,&record));record.xl_info=0;
- record.xl_rmid=RM_BTREE_ID;d.len=2;assert(image_complete_postimage(&reader,&record));
- d.max_block_id=1;assert(!image_complete_postimage(&reader,&record));d.max_block_id=0;
- d.blocks[0].forknum=1;assert(!image_complete_postimage(&reader,&record));
- record=(XLogRecord){RM_XLOG_ID,XLOG_FPI};assert(image_complete_postimage(&reader,&record));
+ assert(image_supported_shape(&reader,&record));
+ d.data[2]=129;assert(!image_supported_shape(&reader,&record)); /* unlogged VM clear */
+ d.data[2]=132;assert(!image_supported_shape(&reader,&record)); /* speculative */
+ d.data[2]=128;d.len=8;assert(!image_supported_shape(&reader,&record));
+ d.len=7;sxid=0;memcpy(d.data+3,&sxid,4);assert(!image_supported_shape(&reader,&record));
+ d.len=3;d.data[2]=0;assert(image_supported_shape(&reader,&record));
+ d.blocks[0].apply_image=false;assert(!image_supported_shape(&reader,&record));d.blocks[0].apply_image=true;
+ record.xl_info=32;assert(!image_supported_shape(&reader,&record));record.xl_info=0;
+ record.xl_rmid=RM_BTREE_ID;d.len=2;assert(image_supported_shape(&reader,&record));
+ d.max_block_id=1;assert(!image_supported_shape(&reader,&record));d.max_block_id=0;
+ d.blocks[0].forknum=1;assert(!image_supported_shape(&reader,&record));
+ record=(XLogRecord){RM_XLOG_ID,XLOG_FPI};assert(image_supported_shape(&reader,&record));
 }
 '''
 with tempfile.TemporaryDirectory() as d:

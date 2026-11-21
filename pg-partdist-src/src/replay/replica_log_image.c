@@ -2,9 +2,10 @@
  *
  * This deliberately supports a bounded subset: an immutable fileset, no
  * SMGR create/truncate history, and a completed full-image baseline with no
- * later changes except those covered by complete post-images and canonical
+ * later changes except those covered by complete post-images, supported retail
+ * heap/index inserts, and canonical
  * 2PC outcomes.
- * Incremental redo and unlogged side effects are not inferred. Historical block references are never erased
+ * Unlogged side effects are not inferred. Historical block references are never erased
  * by a later FULL record: an unlogged physical truncation cannot hide behind
  * a newer, shorter baseline. Every present block must equal its logged image
  * and every referenced CLOG slot must equal the baseline's logged slot.
@@ -21,6 +22,7 @@
 #include "access/htup_details.h"
 #include "access/heapam_xlog.h"
 #include "access/nbtxlog.h"
+#include "access/nbtree.h"
 #include "access/relation.h"
 #include "access/rmgr.h"
 #include "access/xact.h"
@@ -56,6 +58,8 @@ typedef struct ImagePage
 {
     ImageKey key;
     uint64 image_at, changed_at;
+    int image_block;
+    Page scratch;
     unsigned char digest[PG_SHA256_DIGEST_LENGTH];
 } ImagePage;
 typedef struct ImageOutcome
@@ -79,6 +83,7 @@ typedef struct ImageProof
     bool mapped;
     uint64 base, end, selected_base, after_outcome, unsupported_effect, blocks, zero_holes, limit;
     uint8 unsupported_rmid, unsupported_info;
+    uint64 scratch_count, insert_deltas;
 } ImageProof;
 
 /* Segment names contain the original writer's PG WAL address. That address
@@ -370,14 +375,14 @@ image_marker(ImageProof *proof,const PartWALRecord *header,const TxnMarkerPayloa
  * inventing an image for an unreferenced VM page. Other rmgr operations
  * remain unsupported even when they happen to contain a backup image. */
 static bool
-image_complete_postimage(XLogReaderState *reader, XLogRecord *record)
+image_supported_shape(XLogReaderState *reader, XLogRecord *record)
 {
     uint8 info=record->xl_info & ~XLR_INFO_MASK;
     if(record->xl_rmid==RM_XLOG_ID)
         return info==XLOG_FPI || info==XLOG_FPI_FOR_HINT;
     if(reader->record->max_block_id!=0 || !reader->record->blocks[0].in_use ||
        reader->record->blocks[0].forknum!=MAIN_FORKNUM ||
-       !reader->record->blocks[0].has_image || !reader->record->blocks[0].apply_image)return false;
+       (reader->record->blocks[0].has_image && !reader->record->blocks[0].apply_image))return false;
     if(record->xl_rmid==RM_HEAP_ID && info==XLOG_HEAP_INSERT &&
        XLogRecGetDataLen(reader)>=SizeOfHeapInsert)
     {
@@ -398,6 +403,139 @@ image_complete_postimage(XLogReaderState *reader, XLogRecord *record)
     }
     return record->xl_rmid==RM_BTREE_ID && info==XLOG_BTREE_INSERT_LEAF &&
            XLogRecGetDataLen(reader)==SizeOfBtreeInsert;
+}
+
+/* Restore the last authenticated page image on demand. Only pages with
+ * incremental inserts need scratch storage. No relation page is modified. */
+static Page
+image_insert_base(ImageProof *proof, ImagePage *page, ImageHistory *history)
+{
+    ImageHistoryEntry *entry;
+    XLogReaderState *reader = proof->reader;
+    DecodedXLogRecord *current = reader->record, *decoded;
+    char *body, *error = NULL;
+    XLogRecord *record;
+    pg_crc32c crc;
+
+    if (page->scratch)
+        return page->scratch;
+    if (++proof->scratch_count > (uint64)work_mem * 1024 / BLCKSZ)
+        ereport(ERROR,(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                       errmsg("incremental page verification exceeds work_mem")));
+    entry = &history->entries[page->image_at - 1];
+    body = palloc(entry->header.data_len);
+    image_history_read(history, entry, body, entry->header.data_len);
+    record = (XLogRecord *)body;
+    if (entry->header.data_len < SizeOfXLogRecord || record->xl_tot_len != entry->header.data_len)
+        elog(ERROR,"invalid retained base image length");
+    INIT_CRC32C(crc);
+    COMP_CRC32C(crc, body + SizeOfXLogRecord, record->xl_tot_len - SizeOfXLogRecord);
+    COMP_CRC32C(crc, body, offsetof(XLogRecord,xl_crc));
+    FIN_CRC32C(crc);
+    if (!EQ_CRC32C(crc,record->xl_crc))
+        elog(ERROR,"retained base image checksum differs");
+    decoded = palloc(DecodeXLogRecordRequiredSpace(record->xl_tot_len));
+    if (!DecodeXLogRecord(reader,decoded,record,entry->header.orig_lsn,&error))
+        elog(ERROR,"cannot decode retained base image: %s",error ? error : "unknown");
+    reader->record = decoded;
+    page->scratch = palloc(BLCKSZ);
+    if (page->image_block > decoded->max_block_id ||
+        !decoded->blocks[page->image_block].apply_image ||
+        !RestoreBlockImage(reader,page->image_block,page->scratch))
+        elog(ERROR,"incremental recovery is missing its preceding base image");
+    reader->record = current;
+    pfree(decoded);
+    pfree(body);
+    return page->scratch;
+}
+
+/* Match heap_xlog_insert and the retail leaf path of btree_xlog_insert.
+ * Every accepted delta has exactly one block and no VM, FSM, initialization
+ * or split side effects. Unknown operations must still fail the full proof. */
+static bool
+image_redo_insert(ImageProof *proof, ImagePage *page, ImageHistory *history,
+                  int slot, const PartWALRecord *header)
+{
+    XLogReaderState *reader = proof->reader;
+    DecodedBkpBlock *block = &reader->record->blocks[0];
+    Page scratch;
+    const char *data;
+    Size size;
+    OffsetNumber offset;
+    bool heap = header->rmid == RM_HEAP_ID;
+    uint8 role = proof->local.rels[slot].role;
+
+    if (!proof->end || proof->base != proof->selected_base ||
+        page->image_at <= proof->base || page->image_at != page->changed_at ||
+        !block->has_data || block->has_image || (block->flags & BKPBLOCK_WILL_INIT) ||
+        (heap ? (role != SHARD_REL_MAIN && role != SHARD_REL_TOAST) :
+                (role != SHARD_REL_INDEX && role != SHARD_REL_TOAST_INDEX)))
+        return false;
+    scratch = image_insert_base(proof,page,history);
+    if (PageIsNew(scratch) || PageGetPageSize(scratch) != BLCKSZ ||
+        PageGetPageLayoutVersion(scratch) != PG_PAGE_LAYOUT_VERSION ||
+        ((PageHeader)scratch)->pd_lower < SizeOfPageHeaderData ||
+        ((PageHeader)scratch)->pd_lower > ((PageHeader)scratch)->pd_upper ||
+        ((PageHeader)scratch)->pd_upper > ((PageHeader)scratch)->pd_special ||
+        ((PageHeader)scratch)->pd_special > BLCKSZ)
+        return false;
+    data = XLogRecGetBlockData(reader,0,&size);
+    if (!data) return false;
+    if (heap)
+    {
+        xl_heap_insert *insert = (xl_heap_insert *)XLogRecGetData(reader);
+        xl_heap_header logged;
+        PGAlignedBlock tuple;
+        HeapTupleHeader htup = (HeapTupleHeader)tuple.data;
+        Size length;
+        TransactionId xid = XLogRecGetXid(reader);
+
+        offset = insert->offnum;
+        if (PageGetSpecialSize(scratch) != 0 || size <= SizeOfHeapHeader ||
+            size - SizeOfHeapHeader > MaxHeapTupleSize - SizeofHeapTupleHeader ||
+            !OffsetNumberIsValid(offset) || offset > PageGetMaxOffsetNumber(scratch) + 1)
+            return false;
+        if (insert->flags & XLH_INSERT_SHARD_XID)
+            memcpy(&xid,XLogRecGetData(reader)+SizeOfHeapInsert,sizeof(xid));
+        if (!TransactionIdIsNormal(xid)) return false;
+        memcpy(&logged,data,SizeOfHeapHeader);
+        length = SizeofHeapTupleHeader + size - SizeOfHeapHeader;
+        if (logged.t_hoff < SizeofHeapTupleHeader || logged.t_hoff > length)
+            return false;
+        memset(htup,0,SizeofHeapTupleHeader);
+        memcpy(tuple.data+SizeofHeapTupleHeader,data+SizeOfHeapHeader,size-SizeOfHeapHeader);
+        htup->t_infomask = logged.t_infomask;
+        htup->t_infomask2 = logged.t_infomask2;
+        htup->t_hoff = logged.t_hoff;
+        HeapTupleHeaderSetXmin(htup,xid);
+        HeapTupleHeaderSetCmin(htup,FirstCommandId);
+        ItemPointerSet(&htup->t_ctid,block->blkno,offset);
+        if (PageAddItem(scratch,(Item)htup,length,offset,true,true) != offset ||
+            PageGetHeapFreeSpace(scratch) < BLCKSZ / 5)
+            return false;
+    }
+    else
+    {
+        xl_btree_insert *insert = (xl_btree_insert *)XLogRecGetData(reader);
+        IndexTupleData tuple;
+        BTPageOpaque opaque;
+
+        offset = insert->offnum;
+        if (PageGetSpecialSize(scratch) != MAXALIGN(sizeof(BTPageOpaqueData)) ||
+            size < sizeof(tuple) || !OffsetNumberIsValid(offset) ||
+            offset > PageGetMaxOffsetNumber(scratch) + 1)
+            return false;
+        opaque = BTPageGetOpaque(scratch);
+        if (!P_ISLEAF(opaque) || P_IGNORE(opaque) || P_ISMETA(opaque))
+            return false;
+        memcpy(&tuple,data,sizeof(tuple));
+        if (IndexTupleSize(&tuple) != size ||
+            PageAddItem(scratch,(Item)data,size,offset,false,false) != offset)
+            return false;
+    }
+    PageSetLSN(scratch,header->orig_lsn);
+    proof->insert_deltas++;
+    return true;
 }
 
 static bool
@@ -436,7 +574,7 @@ image_prior_abort_metadata_valid(const PartWALRecord *header,
 }
 
 static void
-image_record(ImageProof *proof,const PartWALRecord *header,char *body)
+image_record(ImageProof *proof,ImageHistory *history,const PartWALRecord *header,char *body)
 {
     uint64 plsn=header->partition_lsn;
     if(PartWALRecordIsCtrl(header))
@@ -576,13 +714,7 @@ image_record(ImageProof *proof,const PartWALRecord *header,char *body)
          * operation's unreferenced VM/FSM or structural side effects. Require
          * supported complete operations throughout the post-baseline tail,
          * not merely an image for each final visible heap page. */
-        complete = image_complete_postimage(proof->reader, record);
-        if (!complete)
-        {
-            proof->unsupported_effect = plsn;
-            proof->unsupported_rmid = header->rmid;
-            proof->unsupported_info = header->info;
-        }
+        complete = image_supported_shape(proof->reader, record);
         for(id=0;id<=decoded->max_block_id;id++)
         {
             DecodedBkpBlock *block=&decoded->blocks[id];int slot;ImageKey key;ImagePage *page;bool found;
@@ -596,17 +728,42 @@ image_record(ImageProof *proof,const PartWALRecord *header,char *body)
             page=hash_search(proof->pages,&key,HASH_ENTER,&found);
             if(!found){memset((char *)page+sizeof(key),0,sizeof(*page)-sizeof(key));}
             if(hash_get_num_entries(proof->pages)>proof->limit)elog(ERROR,"logged-image history exceeds maintenance memory bound");
-            page->changed_at=plsn;
-            if(block->has_image && block->apply_image && complete)
+            if(complete)
             {
-                PGAlignedBlock scratch;Relation rel=proof->relations[slot];
-                if(!RestoreBlockImage(proof->reader,id,scratch.data))elog(ERROR,"cannot restore logged physical image");
+                PGAlignedBlock scratch;
+                Relation rel=proof->relations[slot];
+                if(block->has_image && block->apply_image)
+                {
+                    if(!RestoreBlockImage(proof->reader,id,scratch.data))
+                        elog(ERROR,"cannot restore logged physical image");
+                    if(page->scratch)
+                    {
+                        pfree(page->scratch);page->scratch=NULL;proof->scratch_count--;
+                    }
+                    page->image_block=id;
+                }
+                else if(record->xl_rmid!=RM_XLOG_ID &&
+                        image_redo_insert(proof,page,history,slot,header))
+                    memcpy(scratch.data,page->scratch,BLCKSZ);
+                else
+                {
+                    complete=false;
+                    page->changed_at=plsn;
+                    continue;
+                }
                 if(!PageIsNew(scratch.data))PageSetLSN(scratch.data,header->orig_lsn);
                 if(block->forknum==MAIN_FORKNUM && (proof->local.rels[slot].role==SHARD_REL_MAIN || proof->local.rels[slot].role==SHARD_REL_TOAST))
                     PartDistReplicaCanonicalHeap(scratch.data,RelationGetDescr(rel),rel->rd_rel->reltoastrelid,proof->shard,false,NULL);
                 ((PageHeader)scratch.data)->pd_checksum=0;
                 image_hash(scratch.data,BLCKSZ,page->digest);page->image_at=plsn;
             }
+            page->changed_at=plsn;
+        }
+        if (!complete)
+        {
+            proof->unsupported_effect = plsn;
+            proof->unsupported_rmid = header->rmid;
+            proof->unsupported_info = header->info;
         }
         proof->reader->record=NULL;pfree(decoded);
     }
@@ -685,7 +842,7 @@ partdist_shard_log_image_status(PG_FUNCTION_ARGS)
             char *body=palloc(Max(entry->header.data_len,1));
             CHECK_FOR_INTERRUPTS();
             image_history_read(history,entry,body,entry->header.data_len);
-            image_record(proof,&entry->header,body);pfree(body);next++;
+            image_record(proof,history,&entry->header,body);pfree(body);next++;
         }
         image_history_free(history);
         if(next!=(uint64)boundary+1 || !proof->base || proof->end<=proof->base ||
@@ -762,8 +919,8 @@ partdist_shard_log_image_status(PG_FUNCTION_ARGS)
                     ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("referenced transaction outcome differs from its complete logged history"),errdetail("shard_xid=%u",outcome->xid)));
             }
         }
-        answer=psprintf("{\"format\":\"retained_full_images_v2\",\"verified_from_plsn\":1,\"verified_through_plsn\":%lld,\"baseline_full\":%llu,\"baseline_end\":%llu,\"blocks\":%llu,\"referenced_outcomes\":%ld,\"implicit_zero_holes\":%llu,\"physical_images_verified\":true,\"warning_archival_authorized\":false}",
-            (long long)boundary,(unsigned long long)proof->base,(unsigned long long)proof->end,(unsigned long long)proof->blocks,hash_get_num_entries(proof->outcomes),(unsigned long long)proof->zero_holes);
+        answer=psprintf("{\"format\":\"retained_full_images_v2\",\"verified_from_plsn\":1,\"verified_through_plsn\":%lld,\"baseline_full\":%llu,\"baseline_end\":%llu,\"blocks\":%llu,\"referenced_outcomes\":%ld,\"implicit_zero_holes\":%llu,\"reconstructed_inserts\":%llu,\"physical_images_verified\":true,\"warning_archival_authorized\":false}",
+            (long long)boundary,(unsigned long long)proof->base,(unsigned long long)proof->end,(unsigned long long)proof->blocks,hash_get_num_entries(proof->outcomes),(unsigned long long)proof->zero_holes,(unsigned long long)proof->insert_deltas);
     }
     PG_FINALLY();
     {
