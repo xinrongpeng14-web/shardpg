@@ -191,9 +191,26 @@ int rcp_decode_target(const void *bytes,size_t length,const RniGenesis *genesis,
     if(!target || !target_state){errno=EINVAL;return -1;}
     return decode_for_target(bytes,length,genesis,leader,term,out,target,target_state);
 }
-int rcp_build(RaftDurableLog *log,const RniGenesis *genesis,uint32_t leader,uint64_t term,
-               unsigned char **bytes,size_t *length) {
-    uint64_t base,bt,last,commit,visited,caps;size_t total;
+/* Visit the verified image through the real cut and the independently durable
+ * suffix through commit while holding the same journal handle. Raw readers
+ * without an image verifier still reject every nonzero base. */
+static int visit_prefix(RaftDurableLog *log,uint64_t base,uint64_t epoch,uint64_t commit,
+                        RcpImageVisitor image,void *ctx,RdlCommittedVisitor visit,void *arg) {
+    uint64_t visited=base;
+    if(base>commit || (!base && epoch)){errno=EILSEQ;return -1;}
+    if(base) {
+        if(!image){errno=ENOTSUP;return -1;}
+        if(image(ctx,log,base,epoch,visit,arg)<0)return -1;
+    }
+    if(commit>base &&
+       rdl_visit_committed(log,base+1,(size_t)(commit-base),visit,arg,&visited)<0)return -1;
+    if(visited!=commit){errno=EILSEQ;return -1;}
+    return 0;
+}
+
+int rcp_build_with_image(RaftDurableLog *log,const RniGenesis *genesis,uint32_t leader,uint64_t term,
+                         RcpImageVisitor image,void *ctx,unsigned char **bytes,size_t *length) {
+    uint64_t base,bt,last,commit,caps;size_t total;
     unsigned char *buf;RcpProof checked={0};int saved;
     RcpBuildPass pass={NULL,0,RCP_HEADER};
     if(!log || !genesis || !bytes || !length){errno=EINVAL;return -1;}
@@ -202,9 +219,8 @@ int rcp_build(RaftDurableLog *log,const RniGenesis *genesis,uint32_t leader,uint
     if((caps&~RCP_CONTROL_CAPS) ||
        ((caps&RDL_CAP_CONTROL_DB_BIND) && !(caps&RDL_CAP_CONTROL_ANCHOR)))
     {errno=ENOTSUP;return -1;}
-    if(base || bt || !commit || commit>last || commit>RCP_MAX_ENTRIES){errno=ERANGE;return -1;}
-    if(rdl_visit_committed(log,1,(size_t)commit,rcp_build_entry,&pass,&visited)<0)return -1;
-    if(visited!=commit){errno=EILSEQ;return -1;}
+    if(!commit || commit>last || commit>RCP_MAX_ENTRIES){errno=ERANGE;return -1;}
+    if(visit_prefix(log,base,bt,commit,image,ctx,rcp_build_entry,&pass)<0)return -1;
     if(pass.offset>RCP_MAX_BYTES-4){errno=EFBIG;return -1;}
     total=pass.offset+4;
     buf=calloc(1,total);if(!buf)return -1;
@@ -212,15 +228,20 @@ int rcp_build(RaftDurableLog *log,const RniGenesis *genesis,uint32_t leader,uint
     put64(buf+24,1);put32(buf+32,leader);put32(buf+36,(uint32_t)caps);
     put64(buf+40,term);put64(buf+48,commit);put64(buf+56,total);
     pass=(RcpBuildPass){buf,total,RCP_HEADER};
-    if(rdl_visit_committed(log,1,(size_t)commit,rcp_build_entry,&pass,&visited)<0)goto fail;
-    if(visited!=commit || pass.offset!=total-4){errno=EILSEQ;goto fail;}
+    if(visit_prefix(log,base,bt,commit,image,ctx,rcp_build_entry,&pass)<0)goto fail;
+    if(pass.offset!=total-4){errno=EILSEQ;goto fail;}
     put32(buf+total-4,crc(buf,total-4));
     if(rcp_decode(buf,total,genesis,leader,term,&checked)<0)goto fail;
     rcp_release(&checked);*bytes=buf;*length=total;return 0;
 fail:saved=errno;free(buf);errno=saved;return -1;
 }
-static int matches_committed(RaftDurableLog *log,const RcpProof *proof,int allow_format_upgrade) {
-    uint64_t base,bt,last,commit,visited,caps;
+int rcp_build(RaftDurableLog *log,const RniGenesis *genesis,uint32_t leader,uint64_t term,
+              unsigned char **bytes,size_t *length) {
+    return rcp_build_with_image(log,genesis,leader,term,NULL,NULL,bytes,length);
+}
+int rcp_matches_with_image(RaftDurableLog *log,const RcpProof *proof,int allow_format_upgrade,
+                           RcpImageVisitor image,void *ctx) {
+    uint64_t base,bt,last,commit,caps;
     RcpComparePass pass={proof};
     if(!proof || !proof->entries){errno=EINVAL;return -1;}
     if(rdl_base_index(log,&base,&bt)<0 || rdl_last_index(log,&last)<0 ||
@@ -232,16 +253,14 @@ static int matches_committed(RaftDurableLog *log,const RcpProof *proof,int allow
            (proof->capabilities&RDL_CAP_CONTROL_AUTH))
         {errno=ESTALE;return -1;}
     }
-    if(base || bt || commit>last || commit>proof->committed){errno=ESTALE;return -1;}
-    if(rdl_visit_committed(log,1,commit?(size_t)commit:1,rcp_compare_entry,&pass,&visited)<0)return -1;
-    if(visited!=commit){errno=EILSEQ;return -1;}
-    return 0;
+    if(commit>last || commit>proof->committed){errno=ESTALE;return -1;}
+    return visit_prefix(log,base,bt,commit,image,ctx,rcp_compare_entry,&pass);
 }
 int rcp_matches_committed(RaftDurableLog *log,const RcpProof *proof) {
-    return matches_committed(log,proof,0);
+    return rcp_matches_with_image(log,proof,0,NULL,NULL);
 }
 int rcp_matches_committed_for_format_upgrade(RaftDurableLog *log,const RcpProof *proof) {
-    return matches_committed(log,proof,1);
+    return rcp_matches_with_image(log,proof,1,NULL,NULL);
 }
 int rcp_allows_append(const RcpProof *proof,uint32_t leader,uint64_t term,
                        uint64_t local_committed,uint64_t prev,uint64_t prev_term,

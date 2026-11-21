@@ -13228,6 +13228,9 @@ static size_t raft_peer_node_cert_len = 0;
 /* Connection-local catch-up evidence. It grants only byte-identical control
  * entries up to the verified remote committed boundary, never a data RPC,
  * vote, arbitrary new entry, or local identity/configuration publication. */
+static int visit_sealed_control_prefix(void *arg,RaftDurableLog *journal,uint64_t cut,
+                                       uint64_t epoch,RdlCommittedVisitor visit,void *visitor_arg);
+
 static unsigned char *control_prefix_bytes = NULL;
 static RcpProof control_prefix_proof;
 static Oid control_prefix_role = InvalidOid;
@@ -13399,7 +13402,7 @@ pg_raft_control_accept_prefix(PG_FUNCTION_ARGS)
                         elog(LOG, "pg_raft: control-prefix decode refused node=%d sender=%d term=%lld: %s",
                              pg_raft_node_id, sender, (long long)term, strerror(saved_error));
                     }
-                    if (accepted && rcp_matches_committed(guard.journal, &proof) < 0)
+                    if (accepted && rcp_matches_with_image(guard.journal, &proof, 0, visit_sealed_control_prefix, &ctx) < 0)
                     {
                         RaftMembershipMachine local;
                         RliIdentity rli = {0};
@@ -13431,7 +13434,7 @@ pg_raft_control_accept_prefix(PG_FUNCTION_ARGS)
                         if (accepted)
                         {
                             stage = "exact existing committed prefix and known format";
-                            accepted = rcp_matches_committed_for_format_upgrade(guard.journal, &proof) == 0;
+                            accepted = rcp_matches_with_image(guard.journal, &proof, 1, visit_sealed_control_prefix, &ctx) == 0;
                         }
                         if (accepted)
                         {
@@ -13449,7 +13452,7 @@ pg_raft_control_accept_prefix(PG_FUNCTION_ARGS)
                         if (accepted)
                         {
                             stage = "strict committed-prefix recheck";
-                            accepted = rcp_matches_committed(guard.journal, &proof) == 0;
+                            accepted = rcp_matches_with_image(guard.journal, &proof, 0, visit_sealed_control_prefix, &ctx) == 0;
                         }
                         if (!accepted)
                         {
@@ -14138,8 +14141,9 @@ control_prefix_at_local_cut(unsigned char **bytes, size_t *length, int64 *term_o
             (leader_id==pg_raft_node_id || group_has_member(&ctx,leader_id)) &&
             raft_journal_open(&ctx, &guard))
         {
-            valid = rcp_build(guard.journal, &control_node_genesis,
-                              (uint32) leader_id, (uint64) term, bytes, length) == 0;
+            valid = rcp_build_with_image(guard.journal, &control_node_genesis,
+                              (uint32) leader_id, (uint64) term, visit_sealed_control_prefix,
+                              &ctx, bytes, length) == 0;
             if (!valid)
             {
                 int saved_error = errno;
@@ -15781,6 +15785,38 @@ control_transfer_view(RaftGroupCtx *ctx, RaftDurableLog *journal, uint64 cut, ui
     return valid;
 }
 
+/* The authenticated learner handshake and the AppendEntries sender must
+ * reference identical descriptors, including the original NOOP payloads. */
+static int
+visit_sealed_control_prefix(void *arg,RaftDurableLog *journal,uint64_t cut,
+                            uint64_t epoch,RdlCommittedVisitor visit,void *visitor_arg)
+{
+    ControlReceiptView *view = &control_receipt_cache;
+    RaftLogEntry entry;
+    int at = 0;
+    if (!control_transfer_view(arg, journal, cut, epoch))
+    {
+        errno = EILSEQ;
+        return -1;
+    }
+    for (uint64_t i = 1; i <= cut; i++)
+    {
+        size_t length;
+        unsigned char *bytes;
+        int result;
+        CHECK_FOR_INTERRUPTS();
+        control_transfer_entry(view, at, i, view->verified_terms[i - 1], &entry);
+        if (at < view->count && view->items[at].index == i)
+            at++;
+        bytes = raft_journal_encode(entry.op_type, entry.payload, NULL, &length);
+        if (!bytes) { errno = EILSEQ; return -1; }
+        result = visit(visitor_arg, i, entry.term, bytes, length);
+        pfree(bytes);
+        if (result < 0) return -1;
+    }
+    return 0;
+}
+
 /* A separately committed stage is followed by a separately confirmed RDL
  * activation. Sending the identical bytes again resolves a lost response. */
 static bool
@@ -15805,6 +15841,26 @@ control_cut_rpc(PGconn *conn, int slot, const char *sql, const char *encoded, in
     return ok;
 }
 
+/* A staging nonvoter must retain the individually durable native prefix.
+ * It cannot attest an active member's historical SQL projection. Its later
+ * identity activation and voter promotion still require their own barriers.
+ * This path acknowledges only the replicated index, never an installed image. */
+static bool
+control_target_bootstrapping(RaftGroupCtx *ctx, int node)
+{
+    RniNodeIdentity identity;
+    RaftMembershipMachine membership;
+    bool known;
+    if (!control_node_ledger ||
+        rni_ledger_lookup(control_node_ledger, node, &identity) != RNI_STAGING)
+        return false;
+    SpinLockAcquire(&ctx->log->mutex);
+    known = group_membership_machine_locked(ctx, &membership);
+    SpinLockRelease(&ctx->log->mutex);
+    return known && raft_membership_is_voter(&membership.committed, node) == 0 &&
+           raft_membership_is_voter(&membership.effective, node) == 0;
+}
+
 static void
 send_control_snapshot(RaftGroupCtx *ctx, int slot, int64 term, int64 base, int64 next)
 {
@@ -15815,6 +15871,7 @@ send_control_snapshot(RaftGroupCtx *ctx, int slot, int64 term, int64 base, int64
     int accepted;
     char *volatile encoded = NULL;
     volatile bool valid = false;
+    bool needs_image = true;
     PGconn *conn;
     if (ctx->group_id != RAFT_CONTROL_GROUP || next <= 0 || next > base ||
         peer_in_backoff(&peers[slot]) || !raft_journal_open(ctx, &guard))
@@ -15836,6 +15893,8 @@ send_control_snapshot(RaftGroupCtx *ctx, int slot, int64 term, int64 base, int64
             control_transfer_entry(view, lo, next, view->verified_terms[next - 1], &entry);
             previous_term = next > 1 ? view->verified_terms[next - 2] : 0;
             if (next == base)
+                needs_image = !control_target_bootstrapping(ctx, peers[slot].node_id);
+            if (next == base && needs_image)
             {
                 encoded = palloc(2 * view->length + 1);
                 hex_encode((const char *)view->wire, view->length, encoded);
@@ -15860,7 +15919,7 @@ send_control_snapshot(RaftGroupCtx *ctx, int slot, int64 term, int64 base, int64
         raft_record_peer_nack(ctx, slot, term, next - 1, false);
         return;
     }
-    if (next == base)
+    if (next == base && needs_image)
     {
         conn = peer_conn_get(&peers[slot]);
         if (!conn || !control_cut_rpc(conn, slot,

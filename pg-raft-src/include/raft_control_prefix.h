@@ -27,6 +27,14 @@ typedef struct RcpProof
     RaftMembershipConfig config;
     RcpEntry *entries;
 } RcpProof;
+/* The image reader must verify the original descriptor-chain seal and deliver
+ * exactly indexes 1..cut with the original terms, in order. */
+typedef int (*RcpImageVisitor)(void *ctx,RaftDurableLog *log,uint64_t cut,uint64_t epoch,
+                               RdlCommittedVisitor visitor,void *arg);
+int rcp_build_with_image(RaftDurableLog *log,const RniGenesis *genesis,uint32_t leader,uint64_t term,
+                         RcpImageVisitor image,void *ctx,unsigned char **bytes,size_t *length);
+int rcp_matches_with_image(RaftDurableLog *log,const RcpProof *proof,int allow_format_upgrade,
+                           RcpImageVisitor image,void *ctx);
 /* Build copies independently durable committed RDL only, retaining every
  * descriptor from genesis. Caller holds the transition lock, binds the RDL's
  * identity, and verifies it is still the leader in this term before sending.
