@@ -13881,7 +13881,7 @@ pg_raft_control_state_snapshot_matches(PG_FUNCTION_ARGS)
 /* Make the published projection and the authority bytes crash-recoverable
  * together in PostgreSQL BEFORE any subsequent cross-store installation.
  * A lost response can be resolved against the exact staged bytes even after
- * new entries commit. Peer traffic cannot call this administrative endpoint.
+ * new entries commit. Ordinary replication RPCs do not stage snapshots.
  * The journal and the hardstate stay at their original bases during staging. */
 PG_FUNCTION_INFO_V1(pg_raft_stage_control_snapshot);
 Datum
@@ -13893,14 +13893,14 @@ pg_raft_stage_control_snapshot(PG_FUNCTION_ARGS)
     bool owned,isnull;
     Datum observed;
     pg_uuid_t cluster,incarnation;
+    RniNodeLedgerEntry binding;
     char sysid[32];
     Oid types[]={UUIDOID,INT4OID,UUIDOID,TEXTOID,OIDOID,INT8OID,INT8OID,BYTEAOID};
     Datum values[8];
 
     if (!superuser() || IsTransactionBlock() || IsSubTransaction() ||
         TransactionIdIsValid(GetTopTransactionIdIfAny()) || IsolationUsesXactSnapshot() ||
-        XactReadOnly || RecoveryInProgress() || !enableFsync ||
-        synchronous_commit<SYNCHRONOUS_COMMIT_LOCAL_FLUSH)
+        XactReadOnly || RecoveryInProgress() || !enableFsync)
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
             errmsg("control snapshot staging needs standalone read-committed administrator access and durable local commit")));
     candidate=PG_GETARG_BYTEA_PP(0);
@@ -13910,11 +13910,12 @@ pg_raft_stage_control_snapshot(PG_FUNCTION_ARGS)
         !(term=raft_journal_get64(wire+16)) || term>INT64_MAX)
         ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("invalid control snapshot envelope")));
     parse_peers();
-    if (!refresh_control_genesis() || control_local_identity_state!=RNI_ACTIVE ||
+    if (!refresh_control_genesis() || !local_history_node_snapshot(&binding) ||
+        binding.database_oid!=MyDatabaseId ||
         control_local_identity.node_id!=(uint32)pg_raft_node_id ||
         control_local_identity.system_identifier!=GetSystemIdentifier())
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
-            errmsg("control snapshot receiver has no verified active identity")));
+            errmsg("control snapshot receiver identity or managed database binding differs")));
     memcpy(cluster.data,control_cluster_uuid,16);
     memcpy(incarnation.data,control_local_identity.incarnation,16);
     snprintf(sysid,sizeof(sysid),UINT64_FORMAT,GetSystemIdentifier());
@@ -13955,9 +13956,12 @@ pg_raft_stage_control_snapshot(PG_FUNCTION_ARGS)
     if (!DatumGetBool(capture_control_state(true,candidate)))
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
             errmsg("snapshot differs from the receiver's independently applied control state")));
+    ForceSyncCommit();
     if (!raft_persist_spi_begin(&owned)) elog(ERROR,"cannot write the snapshot staging slot");
     if (SPI_execute_with_args(
-            "INSERT INTO partdist.control_snapshot_stage VALUES (true,$1,$2,$3,$4,$5,$6,$7,$8) "
+            "INSERT INTO partdist.control_snapshot_stage (singleton,cluster_uuid,receiver_node,"
+            "receiver_incarnation,system_identifier,database_oid,included_index,included_term,image) "
+            "VALUES (true,$1,$2,$3,$4,$5,$6,$7,$8) "
             "ON CONFLICT (singleton) DO UPDATE SET included_index=EXCLUDED.included_index,"
             "included_term=EXCLUDED.included_term,image=EXCLUDED.image",
             8,types,values,NULL,false,0)!=SPI_OK_INSERT || SPI_processed!=1)
