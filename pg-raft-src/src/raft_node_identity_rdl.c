@@ -186,6 +186,46 @@ static int visit_identity_history(RaftDurableLog *log,const RniGenesis *genesis,
         rdl_visit_entries(log,base+1,(size_t)(upto-base),visit,arg,visited);
 }
 
+typedef struct IdentityReceiptLookup
+{
+    uint64_t index,term;
+    char operation[32],body[768];
+} IdentityReceiptLookup;
+
+static int copy_identity_receipt(void *arg,uint64_t index,uint64_t term,
+                                 const void *bytes,size_t length)
+{
+    IdentityReceiptLookup *record=arg;
+    if (index!=record->index) return 0;
+    if (decode_entry(bytes,length,record->operation,record->body)<0 ||
+        !identity_operation(record->operation)) {errno=ENODATA; return -1;}
+    record->term=term;
+    return 0;
+}
+
+/* Pre-connection workers must be able to select their managed database before
+ * SQL recovery, from the same certified DB_BIND input as the identity ledger. */
+int rni_committed_identity_entry(RaftDurableLog *log,const RniGenesis *genesis,uint64_t index,
+                                 uint64_t *term,char operation[32],char body[768])
+{
+    uint64_t base,epoch,commit;
+    const void *bytes;
+    size_t length;
+    IdentityReceiptLookup record={0};
+    if (!log || !genesis || !term || !operation || !body || !index) {errno=EINVAL;return -1;}
+    if (rdl_base_index(log,&base,&epoch)<0 || rdl_commit_index(log,&commit)<0) return -1;
+    if (index>commit) {errno=ENOENT;return -1;}
+    record.index=index;
+    if (index<=base) {
+        if (identity_image_visit(log,genesis,base,epoch,index,copy_identity_receipt,&record)<0)
+            return -1;
+    } else if (rdl_get(log,index,&epoch,&bytes,&length)<0 ||
+               copy_identity_receipt(&record,index,epoch,bytes,length)<0) return -1;
+    if (!record.term) {errno=ENOENT;return -1;}
+    memcpy(operation,record.operation,sizeof(record.operation));
+    memcpy(body,record.body,sizeof(record.body)); *term=record.term; return 0;
+}
+
 int rni_control_image_build(RaftDurableLog *log,const RniGenesis *genesis,
                             uint64_t index,uint64_t term,const void *projection,
                             size_t projection_length,unsigned char **image,size_t *image_length)

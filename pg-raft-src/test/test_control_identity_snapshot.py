@@ -39,7 +39,8 @@ int main(int argc,char **argv)
     RaftMembershipMachine m;
     unsigned char add[16]={1},promote[16]={2},*image;
     size_t length;
-    uint64_t found;
+    uint64_t found,epoch;
+    char op[32],body[768];
     assert(argc==2);
     genesis.count=3;
     genesis.cluster_uuid[0]=id.cluster_uuid[0]=5; id.generation=1;
@@ -61,6 +62,14 @@ int main(int argc,char **argv)
     assert(!rdl_checkpoint(log));rdl_close(log);
     log=rdl_open(argv[1],&id,2);assert(log);
     assert(rdl_get(log,1,NULL,NULL,NULL)<0 && errno==ENOENT);
+    assert(!rni_committed_identity_entry(log,&genesis,1,&epoch,op,body));
+    assert(epoch==1 && !strcmp(op,"OP_CONFIG") && strlen(body)>0);
+    assert(rni_committed_identity_entry(log,&genesis,3,&epoch,op,body)<0 && errno==ENOENT);
+    {
+        RniGenesis wrong=genesis;
+        wrong.voters[0].system_identifier++;
+        assert(rni_committed_identity_entry(log,&wrong,1,&epoch,op,body)<0);
+    }
     assert(!rni_control_membership_at(log,&genesis,3,&m));
     assert(m.has_pending && m.committed.phase==RAFT_MEMBERSHIP_JOINT);
     assert(!rdl_truncate(log,2));

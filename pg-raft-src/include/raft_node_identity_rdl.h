@@ -5,6 +5,10 @@
 #include "raft_durable_log.h"
 #include "raft_membership.h"
 
+/* Read one committed native identity event from the image or retained suffix. */
+int rni_committed_identity_entry(RaftDurableLog *log,const RniGenesis *genesis,uint64_t index,
+                                 uint64_t *term,char operation[32],char body[768]);
+
 /* Export a control-state envelope with the caller's applied projection, immutable
  * genesis and the identity/membership reducer inputs at this committed cut.
  * Projection bytes are opaque here. A decoder is not a membership certificate.
