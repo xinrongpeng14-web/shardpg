@@ -13,6 +13,7 @@ case = r'''
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 static void propose(RaftDurableLog *log, const RniGenesis *genesis, uint64_t index,
                     RaftMembershipEvent event, uint32_t target, unsigned char request[16])
@@ -40,6 +41,7 @@ int main(int argc,char **argv)
     unsigned char add[16]={1},promote[16]={2},*image;
     size_t length;
     uint64_t found,epoch;
+    struct stat before, published, repeated;
     char op[32],body[768];
     assert(argc==2);
     genesis.count=3;
@@ -59,8 +61,16 @@ int main(int argc,char **argv)
     assert(rni_control_image_install_matching(log,&genesis,2,1,"other",5,image,length)<0);
     assert(!rdl_base_index(log,&found,NULL) && found==0);
     assert(!rni_control_image_install_matching(log,&genesis,2,1,"state",5,image,length));
-    assert(!rdl_checkpoint(log));rdl_close(log);
+    /* Reopen after only the image event reached disk. It still needs its
+     * first physical checkpoint. Further retries must reuse that inode. */
+    assert(!stat(argv[1],&before));rdl_close(log);
     log=rdl_open(argv[1],&id,2);assert(log);
+    assert(!rdl_checkpoint_control_image(log));
+    assert(!stat(argv[1],&published) && published.st_ino!=before.st_ino);
+    rdl_close(log);
+    log=rdl_open(argv[1],&id,2);assert(log);
+    assert(!rdl_checkpoint_control_image(log));
+    assert(!stat(argv[1],&repeated) && repeated.st_ino==published.st_ino);
     assert(rdl_get(log,1,NULL,NULL,NULL)<0 && errno==ENOENT);
     assert(!rni_committed_identity_entry(log,&genesis,1,&epoch,op,body));
     assert(epoch==1 && !strcmp(op,"OP_CONFIG") && strlen(body)>0);
@@ -82,7 +92,7 @@ int main(int argc,char **argv)
     assert(!rni_control_image_build(log,&genesis,3,1,"next",4,&image,&length));
     assert(!rni_control_image_install_matching(log,&genesis,3,1,"next",4,image,length));
     free(image);
-    assert(!rdl_checkpoint(log));rdl_close(log);
+    assert(!rdl_checkpoint_control_image(log));rdl_close(log);
     log=rdl_open(argv[1],&id,3);assert(log);
     assert(!rni_control_membership_at(log,&genesis,3,&m));
     assert(!m.has_pending && m.committed.phase==RAFT_MEMBERSHIP_STABLE &&

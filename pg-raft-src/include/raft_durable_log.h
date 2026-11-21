@@ -245,6 +245,10 @@ int rdl_get_capabilities(RaftDurableLog *log, uint64_t *out);
  * This bounds obsolete event replay, not the size of an un-compacted live
  * suffix; callers need a safe snapshot/baseline to bound that suffix. */
 int rdl_checkpoint(RaftDurableLog *log);
+/* Finish publication of the current typed control image. Only a checkpoint
+ * for this base, recovered from the named journal or synced by this handle,
+ * discharges the obligation. Retrying a published cut does not rotate it. */
+int rdl_checkpoint_control_image(RaftDurableLog *log);
 
 /* Mutations may trigger a maintenance checkpoint. A private-file write or
  * pre-rename sync failure leaves the independently synced Raft event and old

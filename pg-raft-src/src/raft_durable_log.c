@@ -83,6 +83,7 @@ struct RaftDurableLog
     uint64_t next_seq;
     uint64_t capabilities;
     uint64_t events_since_checkpoint;
+    uint64_t checkpoint_base;
     uint64_t base;
     uint64_t base_term;
     uint64_t last;
@@ -873,7 +874,10 @@ recover_window(RaftDurableLog *log, off_t size, RdlReadWindow *window)
         if (apply_recovered(log, type, index, term, payload, len, get32(h + 36)) < 0)
         { int saved = errno; free(payload); errno = saved; return -1; }
         if (type == RDL_CHECKPOINT)
+        {
             log->events_since_checkpoint = 0;
+            log->checkpoint_base = log->base;
+        }
         else if (log->events_since_checkpoint < UINT64_MAX)
             log->events_since_checkpoint++;
         /* APPEND, SNAPSHOT, CONFIG_SNAPSHOT and INITIAL_CONTEXT take ownership. */
@@ -1619,6 +1623,7 @@ rdl_checkpoint(RaftDurableLog *log)
     log->next_seq = seq;
     log->offset = offset;
     log->events_since_checkpoint = 0;
+    log->checkpoint_base = log->base;
     free(tmp_path);
     if (close(oldfd) < 0)
     {
@@ -1636,6 +1641,16 @@ fail:
     free(tmp_path);
     errno = saved;
     return -1;
+}
+
+int
+rdl_checkpoint_control_image(RaftDurableLog *log)
+{
+    if (!log || log->poisoned) { errno = EIO; return -1; }
+    if (check_ownership(log) < 0) return -1;
+    if (!log->base || !log->control_state_image) { errno = EINVAL; return -1; }
+    if (log->checkpoint_base == log->base) return 0;
+    return rdl_checkpoint(log);
 }
 
 int

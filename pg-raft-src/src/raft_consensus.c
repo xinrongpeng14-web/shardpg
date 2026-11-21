@@ -11395,6 +11395,14 @@ restore_persistent_log_under_lock(RaftGroupCtx *ctx)
             pfree(control_image); pfree(staged); return false;
         }
         pfree(control_image);
+        if (rdl_checkpoint_control_image(guard.journal)<0)
+        {
+            elog(WARNING,"pg_raft: control snapshot at %llu awaits journal checkpoint: %m",
+                 (unsigned long long)base_u);
+            raft_journal_close(&guard);
+            pfree(staged);
+            return false;
+        }
     }
     if (replay_membership &&
         (replay_data ? raft_membership_replay_begin(&replay, &genesis, last_u, commit_u) :
@@ -14561,12 +14569,11 @@ pg_raft_activate_control_snapshot(PG_FUNCTION_ARGS)
                 if (rni_control_image_install_matching(guard.journal,&control_node_genesis,
                         cut,epoch,wire+length-projection,projection,wire,length)<0)
                     ereport(ERROR,(errcode_for_file_access(),errmsg("could not install the local control snapshot: %m")));
-                /* Publish a self-contained journal inode, including any
-                 * suffix appended after staging. Its directory sync precedes
-                 * publication of the corresponding hardstate. */
-                if (rdl_checkpoint(guard.journal)<0)
-                    ereport(ERROR,(errcode_for_file_access(),errmsg("could not checkpoint the control snapshot: %m")));
             }
+            /* A previous attempt can have synced the image event but failed
+             * to replace the inode. Finish that publication on retry too. */
+            if ((cut!=(uint64)base || complete) && rdl_checkpoint_control_image(guard.journal)<0)
+                ereport(ERROR,(errcode_for_file_access(),errmsg("could not checkpoint the control snapshot: %m")));
         }
         PG_FINALLY(); {raft_journal_close(&guard);} PG_END_TRY();
         if (cut!=(uint64)base)
