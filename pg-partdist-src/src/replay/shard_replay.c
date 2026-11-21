@@ -670,8 +670,9 @@ shard_replay_page_maxoff(const DecodedBkpBlock *blk, OffsetNumber *maxoff_out,
 	Buffer       buf;
 	Page         page;
 
-	/* 带整页镜像：内核走 RestoreBlockImage，压根不做 offnum 判据 */
-	if (blk->has_image)
+	/* XLogReadBufferForRedo restores only BKPIMAGE_APPLY images. A WAL
+	 * consistency image still runs the normal offset-sensitive redo. */
+	if (blk->apply_image)
 		return false;
 
 	/* WILL_INIT / INIT_PAGE：页会被 PageInit 清空 ⇒ 有效 maxoff = 0 */
@@ -827,7 +828,7 @@ ShardReplayOffnumPrecheck(ShardReplayCtx *ctx, XLogReaderState *reader,
 					(unsigned long long) hdr->partition_lsn,
 					what, (unsigned) want, (unsigned) maxoff),
 			 errdetail("几何：rmid=%u info=0x%02X blk=%u/%u relNumber=%u "
-					   "fork=%d image=%d will_init=%d 游标=%llu 基线=%llu "
+					   "fork=%d image=%d apply_image=%d will_init=%d 游标=%llu 基线=%llu "
 					   "记录LSN=%X/%X 页LSN=%X/%X。"
 					   "内核会在此处 elog(PANIC, \"invalid max offset number\") "
 					   "——不可捕获，后果是整节点重置并反复自噬（R-P4-20）。",
@@ -836,6 +837,7 @@ ShardReplayOffnumPrecheck(ShardReplayCtx *ctx, XLogReaderState *reader,
 					   (unsigned) dec->blocks[blkid].rlocator.relNumber,
 					   (int) dec->blocks[blkid].forknum,
 					   dec->blocks[blkid].has_image ? 1 : 0,
+					   dec->blocks[blkid].apply_image ? 1 : 0,
 					   (dec->blocks[blkid].flags & BKPBLOCK_WILL_INIT) ? 1 : 0,
 					   (unsigned long long) ctx->applied_part_lsn,
 					   (unsigned long long) ctx->base_part_lsn,
@@ -1089,7 +1091,7 @@ ApplyDataRecord(ShardReplayCtx *ctx, const PartWALRecord *hdr, char *body)
 
         /*
          * 块号边界检查：记录要落的块号若已超出本地关系的实际大小就报错停下。
-         * 只对"不会自建页"的记录生效 —— 带整页镜像（has_image）或标了
+         * 只对"不会自建页"的记录生效 —— 带可应用的整页镜像（BKPIMAGE_APPLY）或标了
          * WILL_INIT 的记录本就会把页建出来，拦它们反而破坏正常回放。
          *
          * ★ 务必看清它**不解决 R-P4-20**（2026-08-17 实测确认）。
@@ -1115,7 +1117,7 @@ ApplyDataRecord(ShardReplayCtx *ctx, const PartWALRecord *hdr, char *body)
          * 时打，且无论游标是几都打得到。既不污染日志，也不会再漏。
          */
 
-        if (!blk->has_image && (blk->flags & BKPBLOCK_WILL_INIT) == 0)
+        if (!blk->apply_image && (blk->flags & BKPBLOCK_WILL_INIT) == 0)
         {
             BlockNumber nblocks = smgrnblocks(smgr, blk->forknum);
 
