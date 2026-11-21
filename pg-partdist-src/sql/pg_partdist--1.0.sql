@@ -1572,7 +1572,7 @@ COMMENT ON FUNCTION replay_catchup(REGCLASS, BIGINT, INTEGER) IS
     '惰性回放触发入口：把该副本追平到 p_upto（NULL=本地全部字节；升主时传 Raft commit_index），同步等待完成，返回追平后的 applied_part_lsn。';
 
 -- ------------------------------------------------------------------
--- T6.3b：升主推进本地 WAL 插入位点（FRD §11 步骤 4，内核补丁 0010）
+-- T6.3b：升主时保持本机 WAL 链连续，并使下一个页面更新的 LSN 超过原主坐标。
 -- ------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION advance_wal_past_shard(
     p_local_shard REGCLASS
@@ -1585,7 +1585,7 @@ CREATE OR REPLACE FUNCTION advance_wal_to(
     AS 'MODULE_PATHNAME', 'pg_partdist_advance_wal_to';
 
 COMMENT ON FUNCTION advance_wal_to(PG_LSN) IS
-    'FRD §11 步骤 4 的原语（内核补丁 0010）：把本地 WAL 插入位点在线推进到 p_target 之后的段边界。跳跃发生在一次强制检查点持有全部插入锁的临界区内，因此不存在"跳了却没有检查点"的丢数据窗口。跳过的 WAL 段号成为永久空洞：本地崩溃恢复不受影响，原生归档/PITR 在此断链。限超级用户。';
+    '限超级用户。升主时，通过本机 WAL 记录及正常的 WAL 段切换，将持久写入位置推进到目标 LSN 之后。恢复栅栏关闭或所需跨度超过配置预算时，请核对节点恢复日志及目标 LSN 后重试。';
 
 CREATE OR REPLACE FUNCTION shard_xid_raise_watermark(
     p_shard OID,
