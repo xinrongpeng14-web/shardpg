@@ -5,7 +5,7 @@ CREATE OR REPLACE FUNCTION partdist.pg_raft_group_membership_change_supported(p_
     AS '$libdir/pg_raft', 'pg_raft_group_membership_change_supported';
 
 COMMENT ON FUNCTION partdist.pg_raft_group_membership_change_supported(bigint) IS
-    'False until the loaded Raft build has safe, tested membership reconfiguration; NULL/absent/error must be treated as unsupported.';
+    'Control-group staged membership capability. Data groups use the UUID-bound learner, admission, promotion and finalization APIs. The legacy single-step voter change stays disabled.';
 
 -- Prevent re-registration from overwriting an existing voter set.
 CREATE OR REPLACE FUNCTION partdist.pg_raft_group_create(
@@ -41,7 +41,7 @@ BEGIN
        NOT (v_existing @> v_members AND v_members @> v_existing) THEN
         RAISE EXCEPTION USING ERRCODE='0A000',
             MESSAGE=format('pg_raft: cannot replace or infer members of existing group %s',p_group_id),
-            HINT='Only the same known voter set can be re-registered; membership changes are disabled.';
+            HINT='Re-register the same voter set or use the staged membership protocol to change it.';
     END IF;
     IF NOT partdist.pg_raft_group_create_internal(p_group_id, v_members) THEN
         RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='pg_raft: could not create or restore group';

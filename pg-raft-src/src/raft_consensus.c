@@ -303,6 +303,8 @@ typedef struct RaftLogShmem
     int64        base_index;
     int64        base_term;
     int64        peer_next_index[RAFT_MAX_PEERS];
+    /* Retry scheduling only. Never used for a vote, commit or replay decision. */
+    int64        peer_data_snapshot[RAFT_MAX_PEERS];
     int64        peer_match_index[RAFT_MAX_PEERS];
     TimestampTz  peer_durable_ack_at[RAFT_MAX_PEERS]; /* positive, term-fenced ACK only */
     int64        peer_durable_ack_term[RAFT_MAX_PEERS];
@@ -4351,14 +4353,14 @@ persist_hard_state_cut(RaftGroupCtx *ctx, int64 old_base, int64 cut, int64 cut_t
             hs.base_term = ctx->log->base_term;
             if (cut>0)
             {
-                if (ctx->group_id!=RAFT_CONTROL_GROUP || ctx->g->log_restored ||
+                if (ctx->group_id<RAFT_CONTROL_GROUP || ctx->g->log_restored ||
                     hs.base_index!=old_base || cut<=old_base || cut_term<=0 ||
                     cut_term<hs.base_term || cut_term>hs.current_term ||
                     cut>hs.last_applied || hs.last_applied>hs.commit_index)
                 {
                     SpinLockRelease(&ctx->log->mutex);
                     SpinLockRelease(&ctx->cons->mutex);
-                    elog(ERROR,"control snapshot activation lost its validated hardstate boundary");
+                    elog(ERROR,"snapshot activation lost its validated hardstate boundary");
                 }
                 hs.base_index=cut;
                 hs.base_term=cut_term;
@@ -6701,7 +6703,7 @@ raft_journal_command_matches(RaftDurableLog *journal, int64 index,
     uint32 hex_len;
     RaftLogEntry entry;
 
-    if (index <= 0 || rdl_get(journal, (uint64) index, &term, &bytes, &len) != 0 ||
+    if (index <= 0 || rdl_evidence_get(journal, (uint64) index, &term, &bytes, &len) != 0 ||
         !raft_journal_decode((uint64) index, term, bytes, len, &entry, NULL) ||
         strcmp(entry.op_type, op) || !payload_json_equal(entry.payload, payload))
         return false;
@@ -6835,11 +6837,11 @@ raft_data_command_lookup(RaftGroupCtx *ctx, const char *payload, const char *hex
         return -1;
     PG_TRY();
     {
-        valid = rdl_base_index(guard.journal, &base, &base_term) == 0 && base == 0 &&
+        valid = rdl_base_index(guard.journal, &base, &base_term) == 0 && rdl_data_evidence_ready(guard.journal) == 0 &&
                 rdl_last_index(guard.journal, &last) == 0 && last <= PG_INT64_MAX &&
                 last <= SIZE_MAX &&
                 rdl_commit_index(guard.journal, &lookup.commit) == 0 && lookup.commit <= last &&
-                rdl_visit_entries(guard.journal, 1, last ? (size_t)last : 1,
+                rdl_visit_evidence(guard.journal, 1, last ? (size_t)last : 1,
                                   raft_data_lookup_visit, &lookup, &visited) == 0 &&
                 visited == last;
         if (valid && !lookup.index &&
@@ -6953,9 +6955,9 @@ raft_existing_batch(RaftGroupCtx *ctx, int n, char **payload, char **hex,
         if (raft_journal_open(ctx,&guard))
         {
             batch.journal=guard.journal;
-            valid = rdl_base_index(guard.journal,&base,&base_term)==0 && base==0 &&
+            valid = rdl_base_index(guard.journal,&base,&base_term)==0 && rdl_data_evidence_ready(guard.journal) == 0 &&
                     rdl_last_index(guard.journal,&last)==0 && last<=PG_INT64_MAX && last<=SIZE_MAX &&
-                    rdl_visit_entries(guard.journal,1,last?(size_t)last:1,
+                    rdl_visit_evidence(guard.journal,1,last?(size_t)last:1,
                                        raft_existing_batch_visit,&batch,&visited)==0 && visited==last;
         }
         /* A matching descriptor alone is not a local vote. Revalidate and
@@ -7222,13 +7224,13 @@ pg_raft_partwal_capture(Oid partition_id, uint64 plsn, uint64 orig_lsn,
                 rdl_ingress_count(guard.journal, &count) == 0;
         if (valid && eligible && last)
         {
-            valid = rdl_get(guard.journal, last, &t, NULL, NULL) == 0;
+            valid = rdl_evidence_get(guard.journal, last, &t, NULL, NULL) == 0;
             eligible = valid && t == (uint64)term;
             for (i = commit; eligible && i > 0; i--)
             {
                 RaftLogEntry entry;
 
-                valid = rdl_get(guard.journal, i, &t, &prior, &prior_len) == 0 &&
+                valid = rdl_evidence_get(guard.journal, i, &t, &prior, &prior_len) == 0 &&
                         raft_journal_decode(i, t, prior, prior_len, &entry, NULL);
                 if (!valid || t < (uint64)term)
                     break;
@@ -7798,7 +7800,7 @@ raft_journal_commit_as_leader(RaftGroupCtx *ctx, int64 index, int64 term, bool d
                     ok = index > 0 && index <= current_last &&
                          rdl_last_index(guard.journal, &last) == 0 &&
                          (uint64) index <= last &&
-                         rdl_get(guard.journal, (uint64) index, &entry_term, &bytes, &len) == 0 &&
+                         rdl_evidence_get(guard.journal, (uint64) index, &entry_term, &bytes, &len) == 0 &&
                          entry_term == (uint64) term &&
                          rdl_commit(guard.journal, (uint64) index) == 0 &&
                          (!membership_active || raft_journal_config_snapshot(guard.journal, &membership_preview));
@@ -7942,7 +7944,7 @@ raft_journal_read(RaftGroupCtx *ctx, int64 index,
         return false;
     PG_TRY();
     {
-        ok = rdl_get(guard.journal, (uint64) index, &term, &payload, &len) == 0;
+        ok = rdl_evidence_get(guard.journal, (uint64) index, &term, &payload, &len) == 0;
         if (ok)
         {
             ok = raft_journal_decode((uint64) index, term, payload, len,
@@ -7985,7 +7987,7 @@ raft_journal_suffix_first_plsn(RaftGroupCtx *ctx, int64 first_index,
             const void *bytes;
             size_t length;
 
-            valid = rdl_get(guard.journal, index, &term, &bytes, &length) == 0 &&
+            valid = rdl_evidence_get(guard.journal, index, &term, &bytes, &length) == 0 &&
                     (index != (uint64)first_index || term == (uint64)first_term) &&
                     raft_journal_decode(index, term, bytes, length, &entry, NULL);
             if (valid && strcmp(entry.op_type, RAFT_OP_PARWAL) == 0)
@@ -8030,7 +8032,7 @@ raft_journal_projection_batch(RaftGroupCtx *ctx, int64 lo, int64 hi,
              rdl_commit_index(guard.journal, &committed) == 0 && committed <= last;
         for (idx = (uint64) lo; ok && idx <= (uint64) hi && idx <= last; idx++)
         {
-            ok = rdl_get(guard.journal, idx, &term, &bytes, &len) == 0 &&
+            ok = rdl_evidence_get(guard.journal, idx, &term, &bytes, &len) == 0 &&
                  raft_journal_decode(idx, term, bytes, len, &entries[*count], NULL);
             if (ok)
                 (*count)++;
@@ -8410,7 +8412,7 @@ data_group_verify_rdl_physical(RaftGroupCtx *ctx, int64 last_index,
     SpinLockAcquire(&ctx->log->mutex);
     base = ctx->log->base_index;
     SpinLockRelease(&ctx->log->mutex);
-    if (ctx->group_id <= RAFT_CONTROL_GROUP || base != 0 ||
+    if (ctx->group_id <= RAFT_CONTROL_GROUP || base < 0 ||
         last_index < 0 || max_plsn == NULL)
         return false;
     local_oid = group_local_partition(ctx);
@@ -8439,13 +8441,13 @@ data_group_verify_rdl_physical(RaftGroupCtx *ctx, int64 last_index,
             proof.file=copy;
             if(valid)
             {
-                valid=rdl_commit_index(guard.journal,&commit)==0;
+                valid=rdl_data_evidence_ready(guard.journal)==0 && rdl_commit_index(guard.journal,&commit)==0;
                 proof.commit=Min(commit,(uint64)last_index);
                 valid=valid && raft_membership_replay_begin(&proof.replay,&genesis,
                     (uint64)last_index,proof.commit)==0 && data_replay_cleanup_capability(guard.journal,&proof.replay);
             }
             if (valid)
-                valid = rdl_visit_entries(guard.journal, 1, (size_t) last_index,
+                valid = rdl_visit_evidence(guard.journal, 1, (size_t) last_index,
                     data_verification_copy_entry, &proof, &visited) == 0 &&
                     visited == (uint64) last_index &&
                     raft_membership_replay_finish(&proof.replay,&recovered)==0;
@@ -10170,7 +10172,7 @@ data_local_epoch_verified(RaftGroupCtx *ctx, int64 last, int64 commit,
             rdl_commit_index(journal.journal, &file_commit) == 0 && file_commit == (uint64)commit &&
             raft_membership_replay_begin(&scan.replay, &genesis, file_last, file_commit) == 0 &&
             data_replay_cleanup_capability(journal.journal, &scan.replay) &&
-            rdl_visit_entries(journal.journal, 1, SIZE_MAX, data_local_epoch_visit,
+            rdl_visit_evidence(journal.journal, 1, SIZE_MAX, data_local_epoch_visit,
                               &scan, &visited) == 0 && visited == file_last &&
             raft_membership_replay_finish(&scan.replay, &recovered) == 0;
     }
@@ -10294,7 +10296,7 @@ pg_raft_group_local_primary_ready(PG_FUNCTION_ARGS)
              * the complete range, without six filesystem calls per entry.
              * Every descriptor and every configuration still gets decoded. */
             if (ready && file_last > 0)
-                ready = rdl_visit_entries(journal.journal, 1, SIZE_MAX,
+                ready = rdl_visit_evidence(journal.journal, 1, SIZE_MAX,
                             data_local_epoch_visit, &scan, &visited) == 0 && visited == file_last;
             if (ready)
                 ready = raft_membership_replay_finish(&scan.replay, &recovered) == 0 &&
@@ -10371,7 +10373,7 @@ data_recover_initial_ingress(RaftGroupCtx *ctx, const RaftMembershipMachine *m,
     if (local_oid <= 0 || physical_max <= retained_plsn ||
         !raft_journal_open(ctx, &guard))
         return false;
-    ok = last == 0 || rdl_get(guard.journal, last, &previous_term, NULL, NULL) == 0;
+    ok = last == 0 || rdl_evidence_get(guard.journal, last, &previous_term, NULL, NULL) == 0;
     raft_journal_close(&guard);
     SpinLockAcquire(&ctx->cons->mutex);
     term = ctx->cons->current_term;
@@ -10559,12 +10561,12 @@ data_follower_origin(RaftGroupCtx *ctx, const RaftMembershipConfig *genesis,
         return false;
     scan.entry_index = entry_index;
     scan.entry_term = entry_term;
-    valid = rdl_base_index(guard.journal, &base, &base_term) == 0 && !base &&
+    valid = rdl_base_index(guard.journal, &base, &base_term) == 0 && rdl_data_evidence_ready(guard.journal) == 0 &&
             rdl_last_index(guard.journal, &last) == 0 && last <= PG_INT64_MAX && entry_index <= last + 1 &&
             rdl_commit_index(guard.journal, &scan.commit) == 0 && scan.commit <= last &&
             raft_membership_replay_begin(&scan.replay, genesis, last, scan.commit) == 0 &&
             data_replay_cleanup_capability(guard.journal, &scan.replay) &&
-            rdl_visit_entries(guard.journal, 1, SIZE_MAX, data_follower_origin_visit,
+            rdl_visit_evidence(guard.journal, 1, SIZE_MAX, data_follower_origin_visit,
                               &scan, &visited) == 0 && visited == last &&
             raft_membership_replay_finish(&scan.replay, &recovered) == 0 && scan.found;
     raft_journal_close(&guard);
@@ -10669,7 +10671,7 @@ data_follower_ingress_reconcile_one(RaftGroupCtx *ctx,
     valid = rdl_get_follower_ingress(guard.journal, plsn, &index, &term,
                                       &descriptor, &len) == 0 &&
             index > 0 && index <= PG_INT64_MAX && term > 0 && term <= PG_INT64_MAX &&
-            rdl_get(guard.journal, index, &rdl_term, &rdl_entry, &rdl_len) == 0 &&
+            rdl_evidence_get(guard.journal, index, &rdl_term, &rdl_entry, &rdl_len) == 0 &&
             rdl_term == term && rdl_len == len && !memcmp(descriptor, rdl_entry, len);
     if (valid)
     {
@@ -10736,7 +10738,7 @@ data_follower_ingress_reconcile_batch(RaftGroupCtx *ctx, const RaftMembershipCon
                 { valid = errno == ENOENT && count > 0; break; }
                 if (count && length > 1024 * 1024 - Min(total, 1024 * 1024)) break;
                 valid = index > 0 && index <= PG_INT64_MAX && term > 0 && term <= PG_INT64_MAX &&
-                    rdl_get(guard.journal, index, &entry_term, &entry_bytes, &entry_length) == 0 &&
+                    rdl_evidence_get(guard.journal, index, &entry_term, &entry_bytes, &entry_length) == 0 &&
                     term == entry_term && length == entry_length && !memcmp(bytes, entry_bytes, length);
                 if (!valid) break;
                 copies[count] = palloc(length); lengths[count] = length;
@@ -11119,7 +11121,7 @@ data_ingress_reconcile(RaftGroupCtx *ctx, const RaftMembershipConfig *genesis,
                         break;
                     }
                 }
-                valid = rdl_base_index(guard.journal, &base, &base_term) == 0 && !base &&
+                valid = rdl_base_index(guard.journal, &base, &base_term) == 0 && rdl_data_evidence_ready(guard.journal) == 0 &&
                         rdl_last_index(guard.journal, &last) == 0 && last < PG_INT64_MAX &&
                         rdl_commit_index(guard.journal, &commit) == 0 && commit <= last &&
                         raft_membership_replay_begin(&batch->replay, genesis, last, commit) == 0 &&
@@ -11161,7 +11163,7 @@ data_ingress_reconcile(RaftGroupCtx *ctx, const RaftMembershipConfig *genesis,
                             data_local_epoch_payload((int64)origin, item->expected, sizeof(item->expected));
                 }
                 valid = valid && batch->count > 0 && last <= SIZE_MAX &&
-                        rdl_visit_entries(guard.journal, 1, last ? (size_t)last : 1,
+                        rdl_visit_evidence(guard.journal, 1, last ? (size_t)last : 1,
                                           data_ingress_batch_visit, batch, &visited) == 0 &&
                         visited == last && raft_membership_replay_finish(&batch->replay, &recovered) == 0;
                 latest = batch->latest; last_term = batch->last_term;
@@ -11433,10 +11435,11 @@ restore_persistent_log_under_lock(RaftGroupCtx *ctx)
     changed = rdl_base_index(guard.journal, &base_u, &base_term_u) != 0 ||
               rdl_last_index(guard.journal, &last_u) != 0 ||
               rdl_commit_index(guard.journal, &commit_u) != 0 ||
+              (base_u && !replay_membership) ||
               base_u > PG_INT64_MAX || base_term_u > PG_INT64_MAX ||
               last_u > PG_INT64_MAX || commit_u > PG_INT64_MAX ||
               (base_u!=(uint64)base &&
-               (!replay_control || base_u<(uint64)base || base_u>(uint64)applied ||
+               (!(replay_control || replay_data) || base_u<(uint64)base || base_u>(uint64)applied ||
                 base_u>(uint64)commit || base_term_u<(uint64)base_term)) ||
               (base_u==(uint64)base && base_term_u!=(uint64)base_term) ||
               commit_u < (uint64) commit || last_u < commit_u ||
@@ -11457,7 +11460,27 @@ restore_persistent_log_under_lock(RaftGroupCtx *ctx)
     expected_base_term_u = base_term_u;
     expected_last_u = last_u;
     expected_commit_u = commit_u;
-    if (base_u > 0)
+    if (base_u && replay_data)
+    {
+        const void *stored;
+        size_t length, size;
+        uint64 index, epoch;
+        unsigned char *derived=NULL;
+        bool matched=rdl_data_evidence_ready(guard.journal)==0 &&
+            rdl_get_snapshot(guard.journal,&index,&epoch,&stored,&length)==0 &&
+            index==base_u && epoch==base_term_u && length>=RDL_DATA_IMAGE_HEADER &&
+            rdp_original_image(guard.journal,&genesis,(const unsigned char *)stored+72,&derived,&size)==0 &&
+            size==length && !memcmp(derived,stored,length);
+        free(derived);
+        if (!matched || rdl_checkpoint_data_image(guard.journal)<0)
+        {
+            raft_journal_close(&guard);
+            if (!matched) raft_hardstate_fail(ctx);
+            pfree(staged);
+            return false;
+        }
+    }
+    if (base_u > 0 && replay_control)
     {
         const void *bytes=NULL;
         size_t length=0;
@@ -11565,9 +11588,9 @@ restore_persistent_log_under_lock(RaftGroupCtx *ctx)
                       raft_membership_validate_snapshot_context(&config_checkpoint,
                           &genesis.identity, config_checkpoint_index, config_checkpoint_term) == 0));
         }
-        if (valid && base_u && config_checkpoint_index==base_u)
+        if (valid && replay_control && base_u && config_checkpoint_index==base_u)
             valid=raft_membership_replay_checkpoint(&replay,&config_checkpoint,base_u,base_term_u)==0;
-        for (idx = base_u + 1; valid && idx <= last_u; idx++)
+        for (idx = replay_data ? 1 : base_u + 1; valid && idx <= last_u; idx++)
         {
             RaftLogEntry e;
             uint64 entry_term;
@@ -11575,7 +11598,7 @@ restore_persistent_log_under_lock(RaftGroupCtx *ctx)
             size_t entry_len;
             char *rdl_hex = NULL;
 
-            if (rdl_get(guard.journal, idx, &entry_term, &entry_bytes,
+            if (rdl_evidence_get(guard.journal, idx, &entry_term, &entry_bytes,
                         &entry_len) != 0 ||
                 !raft_journal_decode(idx, entry_term, entry_bytes,
                                      entry_len, &e, &rdl_hex))
@@ -11631,7 +11654,8 @@ restore_persistent_log_under_lock(RaftGroupCtx *ctx)
                     config_checkpoint_index, config_checkpoint_term) == 0;
             if (!valid)
                 break;
-            staged[(idx - 1) % RAFT_LOG_CAPACITY] = e;
+            if (idx > base_u)
+                staged[(idx - 1) % RAFT_LOG_CAPACITY] = e;
         }
     }
     PG_FINALLY();
@@ -12687,6 +12711,7 @@ init_leader_replication_locked(RaftGroupCtx *ctx)
     {
         ctx->log->peer_next_index[i] = last;
         ctx->log->peer_match_index[i] = 0;
+        ctx->log->peer_data_snapshot[i] = 0;
     }
     ctx->log->repl_inited = true;
 }
@@ -13413,7 +13438,7 @@ pg_raft_control_accept_prefix(PG_FUNCTION_ARGS)
                             stage = "local pending descriptor compatibility";
                             accepted = rdl_get_capabilities(guard.journal, &caps) == 0 &&
                                 rdl_last_index(guard.journal, &last) == 0 && last <= SIZE_MAX &&
-                                rdl_visit_entries(guard.journal, 1, SIZE_MAX,
+                                rdl_visit_evidence(guard.journal, 1, SIZE_MAX,
                                     control_upgrade_reserved_entry, &caps, &visited) == 0 && visited == last;
                         }
                         if (accepted)
@@ -15847,6 +15872,122 @@ send_control_snapshot(RaftGroupCtx *ctx, int slot, int64 term, int64 base, int64
     (void)raft_record_peer_match(ctx, slot, term, next, true, false);
 }
 
+/* Recreate missing native entries from the sealed data image. Each passes
+ * through ordinary authenticated AppendEntries and exact physical ingress.
+ * Do not acknowledge the cut until the receiver confirms local activation. */
+static bool
+confirm_data_snapshot(RaftGroupCtx *ctx, int slot, int64 base, const char *encoded)
+{
+    PGconn *conn=peer_conn_get(&peers[slot]);
+    if (!conn || !control_cut_rpc(conn,slot,
+            "SELECT partdist.pg_raft_activate_data_snapshot(decode($1,'hex'))",encoded,base))
+        return false;
+    SpinLockAcquire(&ctx->log->mutex);
+    if (ctx->log->base_index==base)
+        ctx->log->peer_data_snapshot[slot]=base;
+    SpinLockRelease(&ctx->log->mutex);
+    return true;
+}
+
+/* A receiver may already have acknowledged the complete native prefix when
+ * the activation reply was lost or apply was still draining. Match indexes
+ * prove durable entries, not image installation. Retry that operation even
+ * if no new entries need shipping. */
+static void
+retry_data_snapshot(RaftGroupCtx *ctx, int slot, int64 base)
+{
+    RaftJournalGuard guard;
+    const void *bytes;
+    char *encoded=NULL;
+    uint64 cut, epoch;
+    size_t n;
+    if (peer_in_backoff(&peers[slot]) || !raft_journal_open(ctx,&guard)) return;
+    PG_TRY();
+    {
+        if (rdl_data_evidence_ready(guard.journal)==0 &&
+            rdl_get_snapshot(guard.journal,&cut,&epoch,&bytes,&n)==0 && cut==(uint64)base)
+        {
+            encoded=palloc(2*n+1);
+            hex_encode(bytes,n,encoded);
+            encoded[2*n]=0;
+        }
+    }
+    PG_FINALLY(); {raft_journal_close(&guard);} PG_END_TRY();
+    if (encoded)
+    {
+        (void)confirm_data_snapshot(ctx,slot,base,encoded);
+        pfree(encoded);
+    }
+}
+
+static void
+send_data_snapshot(RaftGroupCtx *ctx, int slot, int64 term, int64 base, int64 next)
+{
+    RaftJournalGuard guard;
+    RaftLogEntry entry;
+    uint64 cut, epoch, native_term, previous=0;
+    const void *bytes;
+    size_t n;
+    char *encoded=NULL, *hex=NULL;
+    int accepted;
+    int64 response;
+    bool valid;
+    if (next<=0 || next>base || peer_in_backoff(&peers[slot]) || !raft_journal_open(ctx,&guard))
+        return;
+    PG_TRY();
+    {
+        valid=rdl_data_evidence_ready(guard.journal)==0 &&
+            rdl_base_index(guard.journal,&cut,&epoch)==0 && cut==(uint64)base &&
+            (next==1 || rdl_evidence_get(guard.journal,next-1,&previous,NULL,NULL)==0) &&
+            rdl_evidence_get(guard.journal,next,&native_term,&bytes,&n)==0 &&
+            raft_journal_decode(next,native_term,bytes,n,&entry,&hex);
+        if (valid && next==base)
+        {
+            valid=rdl_get_snapshot(guard.journal,&cut,&epoch,&bytes,&n)==0;
+            if (valid)
+            {
+                encoded=palloc(2*n+1);
+                hex_encode(bytes,n,encoded);
+                encoded[2*n]=0;
+            }
+        }
+    }
+    PG_FINALLY(); {raft_journal_close(&guard);} PG_END_TRY();
+    if (!valid) return;
+    if (!send_append_entries_rpc(ctx,&peers[slot],term,pg_raft_node_id,next-1,
+            previous,next,next,entry.term,entry.op_type,entry.payload,hex,&response,&accepted))
+        return;
+    if (response>term) {step_down_if_higher(ctx,response);return;}
+    if (response!=term) return;
+    if (!accepted)
+    {
+        /* A receiver which already installed the image rejects prev<cut.
+         * Probe the actual cut in this leadership term before considering
+         * that reply a conflict. A lost activation reply must not send the
+         * sender backwards forever. */
+        if (!send_append_entries_rpc(ctx,&peers[slot],term,pg_raft_node_id,base,epoch,
+                base,0,0,NULL,NULL,NULL,&response,&accepted))
+            return;
+        if (response>term) {step_down_if_higher(ctx,response);return;}
+        if (response!=term) return;
+        if (!accepted) {raft_record_peer_nack(ctx,slot,term,next-1,false);return;}
+        if (!encoded)
+        {
+            retry_data_snapshot(ctx,slot,base);
+            SpinLockAcquire(&ctx->log->mutex);
+            valid=ctx->log->peer_data_snapshot[slot]==base;
+            SpinLockRelease(&ctx->log->mutex);
+        }
+        else
+            valid=confirm_data_snapshot(ctx,slot,base,encoded);
+        if (valid) (void)raft_record_peer_match(ctx,slot,term,base,true,false);
+        return;
+    }
+    if (next==base && !confirm_data_snapshot(ctx,slot,base,encoded))
+        return;
+    (void)raft_record_peer_match(ctx,slot,term,next,true,false);
+}
+
 static void
 replicate_to_peer(RaftGroupCtx *ctx, int peer_slot)
 {
@@ -15937,7 +16078,10 @@ replicate_to_peer(RaftGroupCtx *ctx, int peer_slot)
             PG_TRY();
             {
                 MemoryContextSwitchTo(transfer);
-                send_control_snapshot(ctx, peer_slot, term, base_idx, next_idx);
+                if (ctx->group_id==RAFT_CONTROL_GROUP)
+                    send_control_snapshot(ctx, peer_slot, term, base_idx, next_idx);
+                else
+                    send_data_snapshot(ctx, peer_slot, term, base_idx, next_idx);
             }
             PG_FINALLY();
             {
@@ -18808,7 +18952,7 @@ pg_raft_group_committed_plsn(PG_FUNCTION_ARGS)
         {
             RaftLogEntry entry;
             CHECK_FOR_INTERRUPTS();
-            if(rdl_get(guard.journal,index,&term,&bytes,&len)!=0 ||
+            if(rdl_evidence_get(guard.journal,index,&term,&bytes,&len)!=0 ||
                !raft_journal_decode(index,term,bytes,len,&entry,NULL))
                 ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("pg_raft: committed physical boundary descriptor is unavailable")));
             if(!strcmp(entry.op_type,RAFT_OP_PARWAL))
@@ -18980,9 +19124,9 @@ pg_raft_verify_committed_parwal(PG_FUNCTION_ARGS)
             locked = true;
             if (group_local_partition(&ctx) == (int64)partition && raft_journal_open(&ctx, &guard))
             {
-                valid = rdl_base_index(guard.journal, &base, &base_term) == 0 && !base && !base_term &&
+                valid = rdl_base_index(guard.journal, &base, &base_term) == 0 && rdl_data_evidence_ready(guard.journal) == 0 &&
                         rdl_commit_index(guard.journal, &commit) == 0 && commit <= SIZE_MAX &&
-                        rdl_visit_committed(guard.journal, 1, SIZE_MAX, committed_parwal_lookup_visit,
+                        rdl_visit_committed_evidence(guard.journal, 1, SIZE_MAX, committed_parwal_lookup_visit,
                                             &lookup, &visited) == 0 && visited == commit && lookup.found;
                 raft_journal_close(&guard);
             }
@@ -19100,7 +19244,7 @@ raft_group_committed_data_internal(FunctionCallInfo fcinfo, bool with_descriptor
         read=(CommittedDataRead){from,upto,0,desc,store,with_descriptor,writer,
                                  filter};
         if(committed>SIZE_MAX ||
-           rdl_visit_committed(guard.journal,1,committed?(size_t)committed:1,
+           rdl_visit_committed_evidence(guard.journal,1,committed?(size_t)committed:1,
                                committed_data_entry,&read,&visited)<0 || visited!=committed)
             ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("committed data recovery prefix is incomplete")));
         if(read.previous<upto)
@@ -19346,9 +19490,10 @@ append_prefix_durable(RaftGroupCtx *ctx, int64 prev_idx, int64 prev_term)
                     uint64 included, epoch;
                     const void *image;
                     size_t length;
-                    valid = ctx->group_id == RAFT_CONTROL_GROUP && raft_log_is_restored(ctx) &&
+                    valid = raft_log_is_restored(ctx) && (ctx->group_id > RAFT_CONTROL_GROUP ?
+                        rdl_data_evidence_ready(guard.journal)==0 :
                         rdl_get_local_control_image(guard.journal,&included,&epoch,&image,&length)==0 &&
-                        included==file_base && epoch==file_base_term && image && length>=40;
+                        included==file_base && epoch==file_base_term && image && length>=40);
                 }
                 last_term = base_term;
                 if (valid && prev_idx > base)
@@ -23124,10 +23269,10 @@ cleanup_request_lookup(RaftGroupCtx *ctx, const RaftCleanupFence *wanted,
         raft_cleanup_request_scan_begin(&lookup->scan, wanted) < 0 ||
         !raft_journal_open(ctx, &guard))
         return false;
-    valid = rdl_base_index(guard.journal, &base, &base_term) == 0 && base == 0 &&
+    valid = rdl_base_index(guard.journal, &base, &base_term) == 0 && rdl_data_evidence_ready(guard.journal) == 0 &&
             rdl_last_index(guard.journal, &last) == 0 && last <= PG_INT64_MAX &&
             rdl_commit_index(guard.journal, commit) == 0 && *commit <= last &&
-            rdl_visit_entries(guard.journal, 1, SIZE_MAX, cleanup_request_entry,
+            rdl_visit_evidence(guard.journal, 1, SIZE_MAX, cleanup_request_entry,
                               lookup, &visited) == 0 && visited == last;
     raft_journal_close(&guard);
     if (!valid)
@@ -23360,13 +23505,13 @@ pg_raft_group_dtx_driver_capability(PG_FUNCTION_ARGS)
             stage = "durable_descriptor_prefix";
             conflict_result = rdl_first_follower_conflict(guard.journal, &conflict_plsn, &conflict);
             valid = conflict_result < 0 && errno == ENOENT &&
-                    rdl_base_index(guard.journal, &base, &base_term) == 0 && base == 0 && base_term == 0 &&
+                    rdl_base_index(guard.journal, &base, &base_term) == 0 && rdl_data_evidence_ready(guard.journal) == 0 &&
                     rdl_last_index(guard.journal, &last) == 0 && last <= PG_INT64_MAX &&
                     rdl_commit_index(guard.journal, &commit) == 0 && last == commit &&
                     rdl_first_ingress(guard.journal, &first) == 0 && first == 0 &&
                     rdl_get_capabilities(guard.journal, &capabilities) == 0;
             if (valid && !(capabilities & RDL_CAP_DTX_DRIVER))
-                valid = rdl_visit_entries(guard.journal, 1, SIZE_MAX,
+                valid = rdl_visit_evidence(guard.journal, 1, SIZE_MAX,
                            data_driver_upgrade_reserved_entry, NULL, &visited) == 0 && visited == last;
             if (valid)
             {
@@ -23524,7 +23669,7 @@ pg_raft_group_cleanup_fence_capability(PG_FUNCTION_ARGS)
             if (rdl_get_capabilities(guard.journal, &capabilities) < 0 ||
                 rdl_last_index(guard.journal, &last) < 0 || last > SIZE_MAX ||
                 (enable && !(capabilities & RDL_CAP_CLEANUP_FENCE) &&
-                 (rdl_visit_entries(guard.journal, 1, SIZE_MAX, data_cleanup_upgrade_reserved_entry,
+                 (rdl_visit_evidence(guard.journal, 1, SIZE_MAX, data_cleanup_upgrade_reserved_entry,
                                     NULL, &visited) < 0 || visited != last)))
             {
                 saved_errno = errno ? errno : EILSEQ;
@@ -23729,11 +23874,12 @@ read_membership_request_history(RaftGroupCtx *ctx, MembershipRequestLookup *scan
     {
         valid = rdl_base_index(guard.journal, &base, &base_term) == 0 &&
                 ((base == 0 && base_term == 0) ||
-                 (ctx->group_id == RAFT_CONTROL_GROUP && base > 0 && base_term > 0)) &&
+                 (base > 0 && base_term > 0 && (ctx->group_id == RAFT_CONTROL_GROUP ||
+                  rdl_data_evidence_ready(guard.journal)==0))) &&
                 rdl_last_index(guard.journal, last) == 0 && *last <= PG_INT64_MAX &&
                 rdl_commit_index(guard.journal, commit) == 0 && base <= *commit && *commit <= *last &&
-                control_visit_installed_receipts(ctx, guard.journal, base, control_membership_receipt, scan) &&
-                rdl_visit_entries(guard.journal, base + 1, SIZE_MAX,
+                (ctx->group_id>0 || control_visit_installed_receipts(ctx, guard.journal, base, control_membership_receipt, scan)) &&
+                rdl_visit_evidence(guard.journal, ctx->group_id>0 ? 1 : base + 1, SIZE_MAX,
                                   control_membership_request_entry, scan, &visited) == 0 &&
                 visited == *last;
     }
@@ -25193,7 +25339,7 @@ control_term_barrier(RaftGroupCtx *ctx, int64 term)
                     {
                         const void *bytes;size_t length;RaftLogEntry entry;
                         CHECK_FOR_INTERRUPTS();
-                        valid=rdl_get(journal.journal,index,&entry_term,&bytes,&length)==0 &&
+                        valid=rdl_evidence_get(journal.journal,index,&entry_term,&bytes,&length)==0 &&
                             raft_journal_decode(index,entry_term,bytes,length,&entry,NULL);
                         if(!valid || entry_term<(uint64)term) break;
                         if(entry_term!=(uint64)term) {valid=false;break;}
@@ -25460,7 +25606,7 @@ pg_raft_control_replica_route_proof(PG_FUNCTION_ARGS)
     PG_TRY();
     {
         valid = rdl_commit_index(guard.journal, &commit) == 0 && commit >= (uint64)index &&
-            rdl_get(guard.journal, (uint64)index, &term, &bytes, &length) == 0 &&
+            rdl_evidence_get(guard.journal, (uint64)index, &term, &bytes, &length) == 0 &&
             raft_journal_decode((uint64)index, term, bytes, length, &entry, NULL) &&
             !strcmp(entry.op_type, PG_RAFT_OP_PARTITION_SECONDARIES) &&
             payload_json_equal(entry.payload, payload);
@@ -26356,6 +26502,129 @@ pg_raft_group_original_replay_status(PG_FUNCTION_ARGS)
     return data_original_replay_plan(fcinfo,true);
 }
 
+/* The leader exports only a complete committed original-recovery interval.
+ * A receiver compares the candidate to its own admitted journal and ParWAL
+ * under the transition lock. Receiving an image never creates an identity,
+ * restores an arbitrary heap, advances the replay checkpoint or grants a vote. */
+static bytea *
+data_snapshot_operation(int64 gid, const unsigned char request[16], bytea *candidate)
+{
+    RaftGroupCtx ctx;
+    RaftMembershipConfig genesis;
+    RaftJournalGuard guard={0};
+    LOCKTAG lock;
+    int64 term, physical, plsn, last, applied, old_base;
+    bytea *volatile result=NULL;
+    unsigned char *volatile owned=NULL;
+    size_t size=0;
+    uint64 cut;
+    bool settled, already;
+    if (!superuser() || IsTransactionBlock() || TransactionIdIsValid(GetTopTransactionIdIfAny()))
+        ereport(ERROR,(errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),errmsg("data snapshot requires standalone administrative autocommit")));
+    restore_groups_if_needed();
+    if (gid<=0 || !refresh_control_genesis() || !raft_group_ctx(gid,&ctx) ||
+        !restore_persistent_log_if_needed(&ctx) || !raft_admission_healthy(&ctx) ||
+        !data_group_replay_genesis(&ctx,&genesis))
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("local data group lacks verified identity and recovered history")));
+    SpinLockAcquire(&ctx.cons->mutex); term=ctx.cons->current_term; SpinLockRelease(&ctx.cons->mutex);
+    if (!candidate && group_read_barrier(&ctx,term)<=0)
+        ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("data snapshot requires the current leader and a fresh quorum")));
+    lock=raft_transition_lock(&ctx);
+    raft_transition_acquire(&lock);
+    PG_TRY();
+    {
+        SpinLockAcquire(&ctx.log->mutex);
+        last=ctx.log->last_log_index; applied=ctx.log->last_applied; old_base=ctx.log->base_index;
+        settled=ctx.g->log_restored && ctx.log->commit_index==applied && !ctx.log->apply_owner_pid;
+        already=candidate && ctx.g->log_restored && ctx.g->data_admitted &&
+            old_base>0 && old_base<=applied &&
+            raft_journal_get64((const unsigned char *)VARDATA_ANY(candidate)+40)==(uint64)old_base;
+        SpinLockRelease(&ctx.log->mutex);
+        if (already)
+        {
+            const void *stored;
+            uint64 installed, epoch;
+            size_t n;
+            /* Recovery published this exact local cut after verifying its
+             * identity, membership, ParWAL and applied cursor. Confirm a
+             * lost reply without re-exporting a newer physical suffix. */
+            if (!raft_journal_open(&ctx,&guard) || rdl_data_evidence_ready(guard.journal)<0 ||
+                rdl_get_snapshot(guard.journal,&installed,&epoch,&stored,&n)<0 ||
+                installed!=(uint64)old_base || n!=VARSIZE_ANY_EXHDR(candidate) ||
+                memcmp(stored,VARDATA_ANY(candidate),n) || rdl_checkpoint_data_image(guard.journal)<0)
+                ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("data snapshot retry differs from installed durable history")));
+        }
+        else
+        {
+            if (!settled || !data_group_verify_rdl_physical(&ctx,last,&plsn,&physical) || plsn!=physical)
+                ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("data snapshot awaits applied journal and verified physical ParWAL")));
+            if (!raft_journal_open(&ctx,&guard))
+                elog(ERROR,"cannot open local data snapshot journal");
+            if (rdp_original_image(guard.journal,&genesis,request,(unsigned char **)&owned,&size)<0)
+                ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("cannot derive committed original-replica snapshot: %m")));
+            cut=raft_journal_get64(owned+40);
+            if (cut>(uint64)applied || cut<(uint64)old_base)
+                ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("data snapshot cut is outside local applied history")));
+            if (!candidate)
+            {
+                result=palloc(VARHDRSZ+size);
+                SET_VARSIZE(result,VARHDRSZ+size);
+                memcpy(VARDATA(result),owned,size);
+            }
+            else
+            {
+                if (size!=VARSIZE_ANY_EXHDR(candidate) || memcmp(owned,VARDATA_ANY(candidate),size))
+                    ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("data snapshot differs from local committed recovery evidence")));
+                if (cut!=(uint64)old_base)
+                {
+                    SpinLockAcquire(&ctx.log->mutex);
+                    settled=ctx.g->log_restored && !ctx.log->apply_owner_pid &&
+                            ctx.log->last_applied==applied && ctx.log->commit_index==applied &&
+                            ctx.log->last_log_index==last && ctx.log->base_index==old_base;
+                    if (settled) ctx.g->log_restored=false;
+                    SpinLockRelease(&ctx.log->mutex);
+                    if (!settled)
+                        ereport(ERROR,(errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),errmsg("data group advanced during snapshot activation")));
+                }
+                if (rdl_install_matching_data_image(guard.journal,owned,size)<0 ||
+                    rdl_checkpoint_data_image(guard.journal)<0)
+                    ereport(ERROR,(errcode_for_file_access(),errmsg("cannot persist matched data snapshot: %m")));
+                raft_journal_close(&guard);
+                if (!restore_persistent_log_if_needed(&ctx))
+                    ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("data snapshot awaits verified recovery after checkpoint")));
+            }
+        }
+    }
+    PG_FINALLY();
+    {
+        if (guard.journal) raft_journal_close(&guard);
+        free(owned);
+        raft_transition_release(&lock);
+    }
+    PG_END_TRY();
+    return result;
+}
+
+PG_FUNCTION_INFO_V1(pg_raft_data_state_snapshot);
+Datum
+pg_raft_data_state_snapshot(PG_FUNCTION_ARGS)
+{
+    PG_RETURN_BYTEA_P(data_snapshot_operation(PG_GETARG_INT64(0),PG_GETARG_UUID_P(1)->data,NULL));
+}
+
+PG_FUNCTION_INFO_V1(pg_raft_activate_data_snapshot);
+Datum
+pg_raft_activate_data_snapshot(PG_FUNCTION_ARGS)
+{
+    bytea *candidate=PG_GETARG_BYTEA_PP(0);
+    const unsigned char *bytes=(const unsigned char *)VARDATA_ANY(candidate);
+    if (VARSIZE_ANY_EXHDR(candidate)<RDL_DATA_IMAGE_HEADER ||
+        memcmp(bytes,"DSI1",4) || raft_journal_get64(bytes+24)>PG_INT64_MAX)
+        ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("invalid data snapshot envelope")));
+    data_snapshot_operation((int64)raft_journal_get64(bytes+24),bytes+72,candidate);
+    PG_RETURN_INT64((int64)raft_journal_get64(bytes+40));
+}
+
 PG_FUNCTION_INFO_V1(pg_raft_group_prepare_original_baseline);
 Datum
 pg_raft_group_prepare_original_baseline(PG_FUNCTION_ARGS)
@@ -27040,7 +27309,7 @@ pg_raft_group_admit_learner(PG_FUNCTION_ARGS)
             PG_TRY(_admit_journal);
             {
                 if (rdl_last_index(journal.journal,&last)<0 || rdl_commit_index(journal.journal,&commit)<0 ||
-                    !commit || commit!=last || rdl_get(journal.journal,commit,&term,NULL,NULL)<0 ||
+                    !commit || commit!=last || rdl_evidence_get(journal.journal,commit,&term,NULL,NULL)<0 ||
                     rdl_get_initial_context(journal.journal,&origin,&origin_length)<0 || origin_length!=sizeof(receipt.origin))
                     ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("pg_raft: learner admission requires the complete imported origin and committed prefix")));
                 memcpy(&receipt.origin,origin,origin_length);
@@ -29054,6 +29323,14 @@ catchup_batch_to_peer(RaftGroupCtx *ctx, int slot)
 
     SpinLockAcquire(&ctx->log->mutex);
     next_idx = ctx->log->peer_next_index[slot];
+    /* A ParWAL-only batch cannot carry the typed image or its confirmation.
+     * Within the installed cut use the native snapshot sender, including
+     * when the immediately following suffix is also a ParWAL entry. */
+    if (next_idx <= ctx->log->base_index)
+    {
+        SpinLockRelease(&ctx->log->mutex);
+        return false;
+    }
     last_idx = ctx->log->last_log_index;
     leader_commit = ctx->log->commit_index;
     prev_idx = next_idx - 1;
@@ -29646,6 +29923,7 @@ group_catchup_impl(bool control_only, int target_node)
                     int64 after;
                     int64 next_before;
                     int64 next_after;
+                    int64 cut, confirmed;
 
                     if ((target_node > 0 && peers[p].node_id != target_node) ||
                         !peer_replication_target(&ctx, p))
@@ -29662,10 +29940,14 @@ group_catchup_impl(bool control_only, int target_node)
                     }
 
                     SpinLockAcquire(&ctx.log->mutex);
+                    cut = ctx.log->base_index;
+                    confirmed = ctx.log->peer_data_snapshot[p];
                     before = ctx.log->peer_match_index[p];
                     next_before = ctx.log->peer_next_index[p];
                     SpinLockRelease(&ctx.log->mutex);
 
+                    if (!round && ctx.group_id>0 && cut>confirmed && before>=cut)
+                        retry_data_snapshot(&ctx,p,cut);
                     if (before >= last_idx)
                         continue;
 
@@ -30441,7 +30723,7 @@ data_handover_lookup(RaftDurableLog *journal, int64 term,
     uint64 last, commit, base, base_term, visited = 0, ingress;
     RaftHandoverScan scan = {0};
 
-    if (term<=0 || rdl_base_index(journal,&base,&base_term)!=0 || base!=0 ||
+    if (term<=0 || rdl_base_index(journal,&base,&base_term)!=0 || rdl_data_evidence_ready(journal)<0 ||
         rdl_last_index(journal,&last)!=0 || rdl_commit_index(journal,&commit)!=0 || commit>last ||
         rdl_first_ingress(journal,&ingress)!=0)
         return -2;
@@ -30449,7 +30731,7 @@ data_handover_lookup(RaftDurableLog *journal, int64 term,
     scan.commit = commit;
     scan.epoch_payload = epoch_payload;
     scan.expected_hex = expected_hex;
-    if (last > 0 && (rdl_visit_entries(journal, 1, SIZE_MAX,
+    if (last > 0 && (rdl_visit_evidence(journal, 1, SIZE_MAX,
                        data_handover_visit, &scan, &visited) != 0 || visited != last))
         return -2;
     if (!scan.local_epoch) return -2;
@@ -34153,7 +34435,7 @@ pg_raft_control_database_format(PG_FUNCTION_ARGS)
                     (prefix_settled || (caps & RDL_CAP_CONTROL_DB_BIND));
             if (valid && enable && !(caps & RDL_CAP_CONTROL_DB_BIND))
                 valid = rdl_last_index(guard.journal, &last) == 0 && last <= SIZE_MAX &&
-                        rdl_visit_entries(guard.journal, 1, SIZE_MAX,
+                        rdl_visit_evidence(guard.journal, 1, SIZE_MAX,
                             control_upgrade_reserved_entry, &caps, &visited) == 0 && visited == last &&
                         rdl_enable_capabilities(guard.journal,
                             RDL_CAP_CONTROL_ANCHOR | RDL_CAP_CONTROL_DB_BIND) == 0;
@@ -37801,7 +38083,7 @@ native_clean_group(RaftGroupCtx *ctx, const RliRecord *record, ShardFileSet *fil
         scan.checkpoint = replayed;
         valid = raft_membership_replay_begin(&scan.replay, &genesis, last, commit) == 0 &&
             data_replay_cleanup_capability(journal.journal, &scan.replay) &&
-            rdl_visit_entries(journal.journal, 1, SIZE_MAX, data_local_epoch_visit, &scan, &visited) == 0 &&
+            rdl_visit_evidence(journal.journal, 1, SIZE_MAX, data_local_epoch_visit, &scan, &visited) == 0 &&
             visited == (uint64)last && raft_membership_replay_finish(&scan.replay, &membership) == 0;
     }
     PG_FINALLY(); { raft_journal_close(&journal); } PG_END_TRY();
@@ -38054,7 +38336,7 @@ native_crash_verify(const ShardManagedDatabaseProofV1 *binding, const ShardNativ
                     io->verify(&window, &clean_recovery.filesets[i], native_wal_observe, &history) &&
                     raft_membership_replay_begin(&history.origin.replay, &genesis, last, last) == 0 &&
                     data_replay_cleanup_capability(guard.journal, &history.origin.replay) &&
-                    rdl_visit_entries(guard.journal, 1, SIZE_MAX, native_wal_entry, &history, &visited) == 0 &&
+                    rdl_visit_evidence(guard.journal, 1, SIZE_MAX, native_wal_entry, &history, &visited) == 0 &&
                     visited == last && history.checked_cut && history.next == NULL &&
                     raft_membership_replay_finish(&history.origin.replay, &recovered) == 0;
             if (history.next)
@@ -38553,11 +38835,11 @@ native_unregistered_initial_mvcc(Oid relation)
                 data_group_verify_rdl_physical(&ctx, last, &plsn, &physical) && plsn>=0 && plsn==physical &&
                 io->build(relation,&history.fileset)>0;
             if (valid && raft_journal_open(&ctx, &journal))
-                valid = rdl_base_index(journal.journal, &base, &base_term) == 0 && !base && !base_term &&
+                valid = rdl_base_index(journal.journal, &base, &base_term) == 0 && rdl_data_evidence_ready(journal.journal) == 0 &&
                     rdl_last_index(journal.journal, &file_last) == 0 && file_last == (uint64)last &&
                     rdl_commit_index(journal.journal, &file_commit) == 0 && file_commit == (uint64)committed &&
                     rdl_ingress_count(journal.journal, &ingress) == 0 && !ingress &&
-                    rdl_visit_entries(journal.journal, 1, SIZE_MAX, native_initial_mvcc_history, &history, &visited) == 0 && visited == file_last;
+                    rdl_visit_evidence(journal.journal, 1, SIZE_MAX, native_initial_mvcc_history, &history, &visited) == 0 && visited == file_last;
             else valid = false;
         }
     }
@@ -38718,11 +39000,11 @@ pg_raft_mvcc_install_initial_receipt(PG_FUNCTION_ARGS)
             if (!raft_journal_open(&data, &journal))
                 ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                     errmsg("pg_raft: initial MVCC journal is unavailable")));
-            valid = rdl_base_index(journal.journal, &base, &base_term) == 0 && base == 0 && base_term == 0 &&
+            valid = rdl_base_index(journal.journal, &base, &base_term) == 0 && rdl_data_evidence_ready(journal.journal) == 0 &&
                 rdl_last_index(journal.journal, &file_last) == 0 && file_last == (uint64)last &&
                 rdl_commit_index(journal.journal, &file_commit) == 0 && file_commit == (uint64)committed &&
                 rdl_ingress_count(journal.journal, &ingress) == 0 && ingress == 0 &&
-                rdl_visit_entries(journal.journal, 1, SIZE_MAX, native_initial_mvcc_history, &history, &visited) == 0 && visited == file_last;
+                rdl_visit_evidence(journal.journal, 1, SIZE_MAX, native_initial_mvcc_history, &history, &visited) == 0 && visited == file_last;
             raft_journal_close(&journal);
             if (!valid) elog(ERROR, "pg_raft: initial MVCC history is incomplete or contains prior data/membership work");
             memset(&native_initial_mvcc, 0, sizeof(native_initial_mvcc));

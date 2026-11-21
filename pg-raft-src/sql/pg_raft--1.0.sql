@@ -333,13 +333,13 @@ CREATE OR REPLACE FUNCTION pg_raft_group_transfer_leader(
     AS 'MODULE_PATHNAME', 'pg_raft_group_transfer_leader';
 
 -- Capability is backed by the loaded C library, not an extension version
--- string. It currently returns false for both control and data groups.
+-- string. The staged control protocol and data admission have distinct entry points.
 CREATE OR REPLACE FUNCTION pg_raft_group_membership_change_supported(p_group_id bigint)
     RETURNS boolean LANGUAGE c STRICT STABLE PARALLEL SAFE
     AS 'MODULE_PATHNAME', 'pg_raft_group_membership_change_supported';
 
 COMMENT ON FUNCTION pg_raft_group_membership_change_supported(bigint) IS
-    'False until the loaded Raft build has safe, tested membership reconfiguration; NULL/absent/error must be treated as unsupported.';
+    'Control-group staged membership capability. Data groups use the UUID-bound learner, admission, promotion and finalization APIs. The legacy single-step voter change stays disabled.';
 
 -- Fail closed while CONFIG quorum accounting and recovery are unsafe.
 CREATE OR REPLACE FUNCTION pg_raft_group_change_member(
@@ -404,7 +404,7 @@ BEGIN
        NOT (v_existing @> v_members AND v_members @> v_existing) THEN
         RAISE EXCEPTION USING ERRCODE='0A000',
             MESSAGE=format('pg_raft: cannot replace or infer members of existing group %s',p_group_id),
-            HINT='Only the same known voter set can be re-registered; membership changes are disabled.';
+            HINT='Re-register the same voter set or use the staged membership protocol to change it.';
     END IF;
     IF NOT partdist.pg_raft_group_create_internal(p_group_id, v_members) THEN
         RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='pg_raft: could not create or restore group';
@@ -1856,3 +1856,12 @@ CREATE OR REPLACE FUNCTION partdist.pg_raft_dtx_driver_history(bigint,bigint)
 RETURNS jsonb LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE
 AS '$libdir/pg_raft','pg_raft_dtx_driver_history';
 REVOKE ALL ON FUNCTION partdist.pg_raft_dtx_driver_history(bigint,bigint) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.pg_raft_data_state_snapshot(bigint, uuid)
+RETURNS bytea AS '$libdir/pg_raft','pg_raft_data_state_snapshot'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_data_state_snapshot(bigint, uuid) FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.pg_raft_activate_data_snapshot(bytea)
+RETURNS bigint AS '$libdir/pg_raft','pg_raft_activate_data_snapshot'
+LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_activate_data_snapshot(bytea) FROM PUBLIC;

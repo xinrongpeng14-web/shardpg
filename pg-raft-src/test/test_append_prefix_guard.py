@@ -48,6 +48,7 @@ typedef struct{bool ingress_pending;} Group;
 typedef struct{Log*log;Group*g;int64 group_id;int fenced;} RaftGroupCtx;
 typedef struct{RaftDurableLog*journal;} RaftJournalGuard;
 static bool enableFsync=true;
+static bool raft_log_is_restored(RaftGroupCtx*c){return !c->fenced && !c->g->ingress_pending;}
 static RdlIdentity identity;static char path[1024];static RaftDurableLog*current;
 static int opens,recovers,fail_recovery,keep_pending;
 static void raft_hardstate_fail(RaftGroupCtx*c){c->fenced++;}
