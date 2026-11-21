@@ -36699,7 +36699,7 @@ native_clean_prepare_replay(const RliRecord *record)
     Oid local;
     Oid type = OIDOID;
     Datum arg, value;
-    bool owned, isnull, follower, armed = true;
+    bool owned, isnull, follower, armed = true, original_without_replay = false;
     int64 replayed = -1, last, commit;
 
     native_clean_stage_group = record->group_id;
@@ -36724,15 +36724,21 @@ native_clean_prepare_replay(const RliRecord *record)
     {
         arg = ObjectIdGetDatum(local);
         if (!raft_persist_spi_begin(&owned)) return 0;
-        if (SPI_execute_with_args("SELECT coalesce((SELECT bool_or(armed) "
+        if (SPI_execute_with_args("WITH b AS MATERIALIZED (SELECT "
+                                  "partdist.replay_recovery_catalog($1)->'baseline' AS j) "
+                                  "SELECT coalesce((SELECT bool_or(armed) "
                                   "FROM partdist.replay_status() WHERE shard=$1),false),"
-                                  "(partdist.replay_recovery_catalog($1)->'baseline'->>'checkpoint_durable')::bigint",
+                                  "(j->>'checkpoint_durable')::bigint, "
+                                  "j->>'state'='missing' AND j->'baseline_durable'='false'::jsonb "
+                                  "AND j->'checkpoint_durable'='null'::jsonb FROM b",
                                   1, &type, &arg, NULL, false, 1) != SPI_OK_SELECT || SPI_processed != 1)
             elog(ERROR, "pg_raft: native clean recovery cannot inspect replay enable state");
         value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
         armed = !isnull && DatumGetBool(value);
         value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 2, &isnull);
         if (!isnull) replayed = DatumGetInt64(value);
+        value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 3, &isnull);
+        original_without_replay = record->authorization_group_id == 0 && !isnull && DatumGetBool(value);
         raft_persist_spi_end(owned);
         /* A caught-up, disarmed former leader still needs its verified
          * follower-role restoration; equal cursors cannot authorize it. */
@@ -36743,7 +36749,12 @@ native_clean_prepare_replay(const RliRecord *record)
         if (last != commit) return 0;
         if (armed && replayed >= 0 && (uint64)replayed <= physical.last_part_lsn &&
             data_local_epoch_verified(&ctx, last, commit, replayed)) return 1;
-        if (!armed)
+        /* An original placement can have authored the entire physical prefix
+         * with PostgreSQL, without ever installing a replay baseline. There
+         * is then no replay checkpoint to resume. Run the strict voter proof
+         * below: it independently checks original admission and the full
+         * local epoch and rejects missing replay evidence for foreign bytes. */
+        if (!armed && !original_without_replay)
         {
             native_clean_stage = "verified_follower_replay_resume";
             (void)DirectFunctionCall1(pg_raft_group_resume_verified_replay,
