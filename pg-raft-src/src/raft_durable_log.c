@@ -508,6 +508,22 @@ follower_abandon_valid(RaftDurableLog *log, const RdlIngress *intent,
     return true;
 }
 
+/* Discarding an uncommitted suffix cannot change the term of a committed
+ * entry or move the term below the committed frontier. For a local prefix
+ * compaction below that frontier, the keep-tail check matches its own term. */
+static bool
+snapshot_preserves_committed_term(const RaftDurableLog *log, uint64_t index,
+                                  uint64_t term)
+{
+    uint64_t committed_term;
+
+    if (!log->committed || index < log->committed)
+        return true;
+    committed_term = log->committed == log->base ? log->base_term :
+        log->entries[log->committed - log->base - 1].term;
+    return index == log->committed ? term == committed_term : term >= committed_term;
+}
+
 static int
 apply_recovered(RaftDurableLog *log, uint32_t type, uint64_t index,
                 uint64_t term, unsigned char *payload, size_t len, uint32_t flags)
@@ -714,6 +730,7 @@ apply_recovered(RaftDurableLog *log, uint32_t type, uint64_t index,
 
         if (log->ingress_count || log->follower_conflict_count || index == 0 || term == 0 || index < log->base ||
             (!flags && index < log->committed) || flags > 1 ||
+            !snapshot_preserves_committed_term(log,index,term) ||
             (flags && (index > log->last ||
                        (index == log->base ? log->base_term :
                         log->entries[index - log->base - 1].term) != term)))
@@ -2024,6 +2041,7 @@ rdl_snapshot(RaftDurableLog *log, uint64_t index, uint64_t term,
     if (!index || !term || index < log->base ||
         (index == log->base && term != log->base_term) ||
         (!keep_tail && index < log->committed) ||
+        !snapshot_preserves_committed_term(log,index,term) ||
         (keep_tail != 0 && keep_tail != 1) || payload_len > RDL_MAX_PAYLOAD ||
         (payload_len && !payload) ||
         (keep_tail && (index > log->last ||

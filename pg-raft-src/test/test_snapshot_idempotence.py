@@ -89,7 +89,23 @@ static void retry(const char *path,const RdlIdentity *id) {
 }
 int main(int argc,char **argv) {
  RdlIdentity id={0};RaftDurableLog *l;pid_t child;int status;
- assert(argc==6);id.cluster_uuid[0]=9;id.generation=1;
+ assert(argc==7);id.cluster_uuid[0]=9;id.generation=1;
+ /* A snapshot replacing a suffix must preserve the established commit term,
+  * including after the earlier boundary has become the only term witness. */
+ { const char *path=argv[6];uint64_t base,term,commit;
+   l=rdl_create(path,&id);assert(l);
+   assert(!rdl_append(l,1,3,"first",5) && !rdl_commit(l,1));
+   assert(rdl_snapshot(l,1,4,"state",5,0)<0 && errno==EINVAL);
+   assert(rdl_snapshot(l,2,2,"later",5,0)<0 && errno==EINVAL);
+   assert(!rdl_base_index(l,&base,&term) && !base);
+   assert(!rdl_snapshot(l,1,3,"state",5,0));rdl_close(l);
+   l=rdl_open(path,&id,1);assert(l);
+   assert(rdl_snapshot(l,3,2,"later",5,0)<0 && errno==EINVAL);
+   assert(!rdl_commit_index(l,&commit) && commit==1);
+   assert(!rdl_snapshot(l,3,4,"later",5,0));rdl_close(l);
+   l=rdl_open(path,&id,3);assert(l);
+   assert(!rdl_base_index(l,&base,&term) && base==3 && term==4);rdl_close(l);
+ }
  /* A failed write does not publish an in-memory snapshot. */
  l=setup(argv[1],&id);write_fail=1;assert(rdl_snapshot(l,1,1,"state",5,1)<0&&errno==ENOSPC);
  assert(rdl_last_index(l,&(uint64_t){0})<0);rdl_close(l);
@@ -132,7 +148,7 @@ with tempfile.TemporaryDirectory() as d:
     p = Path(d)
     (p / 'case.c').write_text(c)
     paths = []
-    for i in range(5):
+    for i in range(6):
         directory = p / ('case' + str(i))
         directory.mkdir()
         paths.append(str(directory / 'journal'))
