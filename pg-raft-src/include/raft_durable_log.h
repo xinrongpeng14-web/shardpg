@@ -34,6 +34,9 @@ typedef struct RdlInitReservation RdlInitReservation;
  * replacement, control-group use or first installation after any log history
  * is rejected. Opaque payload must be independently checked during recovery. */
 int rdl_initial_context(RaftDurableLog *log, const void *payload, size_t len);
+/* For a newly created original voter, publish the same immutable receipt and
+ * its cleanup reader format in one atomic journal replacement. */
+int rdl_initial_voter_context(RaftDurableLog *log, const void *payload, size_t len);
 int rdl_get_initial_context(RaftDurableLog *log, const void **payload, size_t *len);
 
 /* Local physical ingress, persisted BEFORE writing ParWAL. These records

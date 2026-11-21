@@ -21695,7 +21695,7 @@ pg_raft_group_admit_initial(PG_FUNCTION_ARGS)
                                 errhint("Preserve historical files. A used replica requires verified recovery or authorized learner rejoin.")));
             if (!raft_journal_open(&ctx, &guard))
                 ereport(ERROR, (errcode(ERRCODE_IO_ERROR), errmsg("pg_raft: admission journal cannot be opened")));
-            valid = rdl_initial_context(guard.journal, &baseline, sizeof(baseline)) == 0;
+            valid = rdl_initial_voter_context(guard.journal, &baseline, sizeof(baseline)) == 0;
             raft_journal_close(&guard);
             if (!valid)
             {

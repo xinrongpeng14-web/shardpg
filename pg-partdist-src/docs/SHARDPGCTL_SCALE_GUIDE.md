@@ -212,6 +212,23 @@ SELECT * FROM partdist.replica_restart_evidence WHERE operation_key='move:4:0:49
 
 当前物理基线获取源主表 `AccessExclusiveLock`，等待预算默认 30 秒，持锁至发射事务结束，期间该分片的普通读写和 VACUUM 会等待。默认最多扫描 131072 个 8 KiB 块（约 1 GiB，`pg_partdist.fileset_exclusive_baseline_max_blocks`）；发射与复制的持锁时间不受这 30 秒等锁预算限制。尚未实现持续读写的在线快照协议。原始接纳回执尚未持久完成时，若基线源失去 leader 身份，会保留请求并暂停，需要恢复原来源的合法主权后续做，不能改绑或覆盖部分导入。已有完整原接纳回执时，保留原基线来源和邀请，由当前leader重新证明就绪；这条换主续做路径已在本轮两个真实业务分片上通过。导入接口仍依赖保留的完整日志前缀，受16 MiB/65536条前缀上限约束；物理基线的1 GiB配置上限不等于任意该体量的历史均可迁移。客户端业务始终使用当前 VACU 流程。
 
+### 清理前核对数据组的日志格式
+
+新建数据组在首个投票副本的物理基线通过接纳后，将接纳回执和清理协议格式写入同一份持久日志。后续 learner 通过原邀请导入该格式。启动恢复、提升为投票成员及实际清理各有独立检查。
+
+若已有同版本测试数据组报告 `cleanup protocol is not verified on every voter`，在当前数据组 leader 的管理数据库先查询 `SELECT partdist.pg_raft_membership_status(102008);`，记下 generation、稳定配置的 index、term 和全部投票节点。然后分别连接每个投票节点，使用独立自动提交语句执行下列检查。示例使用 psql 变量，组号按实际情况替换。
+
+```sql
+\set gid 102008
+SELECT j->>'generation' AS gen, j->>'config_index' AS idx,
+       j->>'config_term' AS term, pg_postmaster_start_time() AS boot
+FROM partdist.pg_raft_membership_status(:gid) AS j \gset
+SELECT partdist.pg_raft_group_cleanup_fence_capability(
+    :gid, :gen, :idx, :term, :'boot'::timestamptz, false);
+```
+
+核对返回的组、节点身份、配置和启动时间。若所有成员的 `capabilities` 最低位均为 1，可直接回到 leader 作全员核验。若有成员缺少该位，须安排维护窗口，暂停业务写入、DDL 和成员操作，确保所有相关 postmaster 都已使用支持该格式的二进制重新启动，各副本已追平且配置一致。保留上述查得的启动时间，只在缺位的本机连接上用相同参数执行该函数，将最后一个参数改为 `true`。配置、启动身份、历史扫描或持久化检查失败时，先处理报告的原因。最后在当前数据组 leader 单独执行 `SELECT partdist.pg_raft_group_cleanup_fence_voters(102008);`，核对投票成员数。由管理机连接协调节点，以原操作键重试 `cleanup-replica`。源副本删除仍须经过路由、物理恢复和清理栅栏检查。
+
 ## 5. 缩容检查和当前限制
 
 代码中的新诊断接口 `SELECT partdist.node_retirement_storage_status();` 需连接待缩容 worker，以超级用户执行。它返回 `idle` 及具体 `blockers`，列出活跃组、分片身份、物理表、回放槽、未决事务、清理回执冲突和没有回执解释的历史文件。已退役且有匹配回执的 ParWAL/Raft 历史应保留；它们本身不等于未排空。该清单已在r135真实排空与缩容中核对；`idle=true` 不授予投票成员删除或 Citus 删除权限。

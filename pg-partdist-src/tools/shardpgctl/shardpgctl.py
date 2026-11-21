@@ -102,6 +102,11 @@ def explain_failure(err: str) -> str:
     elif re.search(r'psql: error: connection to server .*timeout expired', low, re.S):
         hint = ('建立数据库连接超时，本次 SQL 尚未发送；检查地址、认证握手、连接数和服务器负载，'
                 '必要时使用 --connect-timeout 调整连接等待时间。此前步骤可能已完成，请保留原请求并按原参数续做。')
+    elif 'cleanup protocol is not verified on every voter' in low:
+        hint = ('数据组尚未取得全体投票成员的清理格式证明。检查数据组 leader、稳定配置和各成员的'
+                '回放进度，再在当前 leader 查询 pg_raft_group_cleanup_fence_voters。'
+                '若本机诊断显示缺少持久格式标记，请按扩缩容指南的维护流程核验每个投票成员，'
+                '保留源文件并使用原操作键续做 cleanup-replica。')
     elif 'timed out' in low or 'timeout expired' in low:
         hint = '连接或操作超时：检查网络、节点健康、日志和 Raft 多数派。'
     elif 'no space left on device' in low or 'disk full' in low or 'max_groups' in low:

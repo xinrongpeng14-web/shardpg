@@ -73,7 +73,18 @@ int main(int argc,char **argv){
  /* Capability is per identity-bound data group, never a global inference. */
  char sibling[1024];assert(snprintf(sibling,sizeof(sibling),"%s-sibling",argv[1])<(int)sizeof(sibling));
  id.group=44;id.generation=45;l=rdl_create(sibling,&id);assert(l);
- assert(!rdl_get_capabilities(l,&caps) && caps==0);rdl_close(l);
+ assert(!rdl_get_capabilities(l,&caps) && caps==0);
+ fail_rename=1;assert(rdl_initial_voter_context(l,"origin",6)<0 && errno==EIO);
+ rdl_close(l);l=rdl_open(sibling,&id,0);assert(l);
+ assert(!rdl_get_initial_context(l,&b,&n) && n==0);
+ assert(!rdl_get_capabilities(l,&caps) && caps==0);
+ fail_dirsync=1;assert(rdl_initial_voter_context(l,"origin",6)<0 && errno==EIO);
+ rdl_close(l);l=rdl_open(sibling,&id,0);assert(l);
+ assert(!rdl_get_initial_context(l,&b,&n) && n==6 && !memcmp(b,"origin",6));
+ assert(!rdl_get_capabilities(l,&caps) && caps==RDL_CAP_CLEANUP_FENCE);
+ assert(!rdl_initial_voter_context(l,"origin",6));
+ assert(rdl_initial_voter_context(l,"changed",7)<0 && errno==EEXIST);
+ rdl_close(l);
  puts("PASS RDL capability replacement, rename/directory-sync errors, idempotence, ingress/snapshot/compaction retention and old reader refusal; no peer negotiation or power-loss claim");return 0;
 }
 '''

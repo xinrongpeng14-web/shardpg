@@ -2172,8 +2172,8 @@ rdl_get_snapshot(RaftDurableLog *log, uint64_t *index, uint64_t *term,
     return 0;
 }
 
-int
-rdl_initial_context(RaftDurableLog *log, const void *payload, size_t len)
+static int
+install_initial_context(RaftDurableLog *log, const void *payload, size_t len, bool original_voter)
 {
     unsigned char *copy;
     if (!log || log->poisoned) { errno = EIO; return -1; }
@@ -2182,7 +2182,8 @@ rdl_initial_context(RaftDurableLog *log, const void *payload, size_t len)
     { errno = EINVAL; return -1; }
     if (log->initial_context_len)
     {
-        if (len != log->initial_context_len || memcmp(payload, log->initial_context, len))
+        if (len != log->initial_context_len || memcmp(payload, log->initial_context, len) ||
+            (original_voter && !(log->capabilities & RDL_CAP_CLEANUP_FENCE)))
         { errno = EEXIST; return -1; }
         return 0;
     }
@@ -2192,11 +2193,44 @@ rdl_initial_context(RaftDurableLog *log, const void *payload, size_t len)
     copy = malloc(len);
     if (!copy) return -1;
     memcpy(copy, payload, len);
+    if (original_voter)
+    {
+        uint64_t old_caps = log->capabilities;
+
+        /* A crash must expose either the pristine journal or BOTH the receipt
+         * and the format. The receipt authorizes admission on cold restart. */
+        log->initial_context = copy;
+        log->initial_context_len = len;
+        log->capabilities |= RDL_CAP_CLEANUP_FENCE;
+        if (rdl_checkpoint(log) < 0)
+        {
+            int saved = errno;
+            log->initial_context = NULL;
+            log->initial_context_len = 0;
+            log->capabilities = old_caps;
+            free(copy);
+            errno = saved;
+            return -1;
+        }
+        return 0;
+    }
     if (write_event(log, RDL_INITIAL_CONTEXT, 0, 0, copy, len, 0) < 0)
     { int saved = errno; free(copy); errno = saved; return -1; }
     log->initial_context = copy;
     log->initial_context_len = len;
     return 0;
+}
+
+int
+rdl_initial_context(RaftDurableLog *log, const void *payload, size_t len)
+{
+    return install_initial_context(log, payload, len, false);
+}
+
+int
+rdl_initial_voter_context(RaftDurableLog *log, const void *payload, size_t len)
+{
+    return install_initial_context(log, payload, len, true);
 }
 
 int
