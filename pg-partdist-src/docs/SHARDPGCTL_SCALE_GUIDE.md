@@ -40,6 +40,27 @@
 
 使用 `.pgpass` 或 `PGPASSFILE` 管理数据库连接密码，并按 libpq 要求限制文件权限。配置必须覆盖管理工具的连接，也必须覆盖实际发起节点间连接的 PostgreSQL 服务进程；管理机环境变量不会自动传给其他机器上的服务。`prepare-node` 使用 SCRAM，协调者 postgres 角色必须具有可用的 SCRAM 密码验证信息，且新节点初始密码及服务进程凭据必须与角色同步后的认证匹配。工具只检查验证信息类型，不读取或输出验证信息。各节点的 SSL、证书及 `citus.node_conninfo` 也需兼容；工具会检查双向连接，不会自行降低 TLS 要求。
 
+### 全新集群的首次业务数据库绑定
+
+完成初始节点证书、地址登记和 Citus 元数据登记后，首次执行 `CREATE TABLE ... SHARD KEY` 前，还需要建立受管数据库绑定。为业务库保存一个共同数据库 UUID，并为每个初始节点分别保存一个绑定请求 UUID。后台恢复进程会用这些记录核对数据库和本地节点身份。
+
+在管理机连接当前控制组 leader 的 `postgres` 数据库，以独立的自动提交语句为每个节点提交绑定。以下 psql 变量需设置为已保存的数据库 UUID、目标节点号和该节点的原请求 UUID。
+
+```sql
+SELECT partdist.pg_raft_control_bind_database(
+    :node_id, :'database_uuid'::uuid, :'bind_request'::uuid);
+```
+
+返回的 `state` 应为 `control_committed`。然后连接对应目标节点的 `postgres` 数据库，以同一个请求安装并核对本地绑定。
+
+```sql
+SELECT partdist.install_managed_database_binding(:'bind_request'::uuid);
+SELECT partdist.pg_raft_recovery_database_binding();
+SELECT partdist.node_recovery_ready(), partdist.demux_is_ready();
+```
+
+两项就绪检查都为真后，在协调数据库执行建表。若建表返回 `awaiting replica onboarding` 和操作 UUID，保留已建的空分片及原操作 UUID，继续执行 `shardpg.resume_table_onboarding`，待副本就绪后执行 `shardpg.activate_table`。从 `partdist.shardpg_onboarding_status` 确认状态为 `active` 后再写业务数据。网络断开或 leader 改选时，核对原绑定或接纳请求后使用相同 UUID 续做。
+
 ## 2. 初始化新节点
 
 以下在目标节点机器上，以将运行 PostgreSQL 的操作系统用户执行。此步骤创建全新数据库目录、启动实例、安装扩展并初始化本地地址簿；**它不使目标成为投票成员，也不注册 Citus 节点。** 不会覆盖任何已经存在的目录，即使目录为空也会拒绝。初始化中途失败可能留下目录或进程，不会自动删除；先检查报错和目录下 `shardpgctl.log`，确认状态再处理。
