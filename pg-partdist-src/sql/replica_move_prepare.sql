@@ -346,6 +346,10 @@ BEGIN
    'instruction','Stop and start the target with pg_ctl during its maintenance window, then repeat the identical preparation request.',
    'voting_granted',false,'source_cleanup_allowed',false);RETURN NEXT;RETURN;
  END IF;
+ IF partdist.node_exec(dst,'SELECT (partdist.node_recovery_ready() AND partdist.demux_is_ready())::text')::boolean IS DISTINCT FROM true THEN
+  step:='target_recovery_pending';detail:=jsonb_build_object('operation_key',key,'target_node',dst,
+   'retry_same_request',true,'source_cleanup_allowed',false);RETURN NEXT;RETURN;
+ END IF;
  PERFORM partdist.scale_operation_note_remote(key,'move_replica',src,dst,bucket.sids,'restart_verified','confirmed',jsonb_build_object('shards',bucket.sids));
  PERFORM partdist.scale_operation_note_remote(key,'move_replica',src,dst,bucket.sids,'learner_ready','confirmed',jsonb_build_object('shards',bucket.sids));
  step:='learner_ready';detail:=jsonb_build_object('operation_key',key,'target_node',dst,'shards',bucket.sids,

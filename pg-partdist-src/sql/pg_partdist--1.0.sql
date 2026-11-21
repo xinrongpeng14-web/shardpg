@@ -9602,6 +9602,10 @@ BEGIN
    'instruction','Stop and start the target with pg_ctl during its maintenance window, then repeat the identical preparation request.',
    'voting_granted',false,'source_cleanup_allowed',false);RETURN NEXT;RETURN;
  END IF;
+ IF partdist.node_exec(dst,'SELECT (partdist.node_recovery_ready() AND partdist.demux_is_ready())::text')::boolean IS DISTINCT FROM true THEN
+  step:='target_recovery_pending';detail:=jsonb_build_object('operation_key',key,'target_node',dst,
+   'retry_same_request',true,'source_cleanup_allowed',false);RETURN NEXT;RETURN;
+ END IF;
  PERFORM partdist.scale_operation_note_remote(key,'move_replica',src,dst,bucket.sids,'restart_verified','confirmed',jsonb_build_object('shards',bucket.sids));
  PERFORM partdist.scale_operation_note_remote(key,'move_replica',src,dst,bucket.sids,'learner_ready','confirmed',jsonb_build_object('shards',bucket.sids));
  step:='learner_ready';detail:=jsonb_build_object('operation_key',key,'target_node',dst,'shards',bucket.sids,
@@ -10040,6 +10044,10 @@ BEGIN
    HINT='Use the same endpoints with shardpg.prepare_replica_move first. A cleaned or retired operation requires its cleanup status endpoint.';
  END IF;
  SELECT hostname,port INTO STRICT coord FROM partdist.node_map WHERE node_id=current_setting('pg_raft.coordinator_node_id')::integer;
+ IF partdist.node_exec(op.target_node,'SELECT (partdist.node_recovery_ready() AND partdist.demux_is_ready())::text')::boolean IS DISTINCT FROM true THEN
+  step:='target_recovery_pending';detail:=jsonb_build_object('operation_key',p_key,'target_node',op.target_node,
+   'retry_same_request',true,'source_cleanup_allowed',false);RETURN NEXT;RETURN;
+ END IF;
  -- Validate every colocated table before making even the first membership
  -- proposal. A later group's missing authorization must not strand earlier
  -- groups after their source voters have been removed.
@@ -10487,6 +10495,10 @@ BEGIN
     OR NOT EXISTS(SELECT 1 FROM partdist.scale_operation_change WHERE operation_key=p_key
        AND group_id=p_group AND change_action='member_remove' AND change_id=p_removal) THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='source cleanup lacks its original completed membership and routing operation';
+ END IF;
+ IF partdist.node_exec(op.target_node,'SELECT (partdist.node_recovery_ready() AND partdist.demux_is_ready())::text')::boolean IS DISTINCT FROM true THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='source cleanup is waiting for target node recovery',
+   HINT='Retain source storage and retry the same operation after target node recovery and WAL demux are ready.';
  END IF;
  registered:=partdist.pg_raft_registered_node_identity(op.target_node);
  IF (registered-'ledger_commit_index') IS DISTINCT FROM (intent.target_identity-'ledger_commit_index') THEN

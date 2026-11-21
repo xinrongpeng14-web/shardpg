@@ -163,6 +163,8 @@ extern bool ShardXidNativeRedoAllowed(Oid shard, TransactionId sxid,
 extern bool ShardXidStreamIsNew(Oid shard, uint64 plsn, bool reclamation);
 extern void ShardXidStreamApplied(Oid shard, uint64 plsn, bool reclamation);
 extern void ShardXidReplayAlloc(Oid shard, TransactionId wm, uint64 plsn);
+extern bool ShardXidVerifyLearnerBaseline(Oid shard, TransactionId alloc, TransactionId tb,
+                                         TransactionId vx, uint64 reset, uint64 last_clog);
 extern void ShardXidInstallBaseline(Oid shard, TransactionId alloc, TransactionId tb,
                                     TransactionId vx, uint64 plsn);
 extern bool ShardXidReclaimPending(Oid shard);

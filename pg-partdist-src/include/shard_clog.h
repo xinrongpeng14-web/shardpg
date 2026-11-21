@@ -112,6 +112,7 @@ extern bool ShardClogVerifyAndSyncVerdict(Oid shard, TransactionId sxid,
  */
 extern void ShardClogSetRedoFenceRange(Oid shard, TransactionId from,
                                       TransactionId to, XLogRecPtr lsn);
+extern void ShardClogVerifyLearnerRedoFences(Oid shard, TransactionId from, uint32 count, XLogRecPtr flushed);
 extern XLogRecPtr ShardClogGetRedoFence(Oid shard, TransactionId sxid, bool required);
 extern void ShardClogClearAll(Oid shard);
 extern int ShardClogClearRange(Oid shard, TransactionId from, TransactionId to, bool retired);

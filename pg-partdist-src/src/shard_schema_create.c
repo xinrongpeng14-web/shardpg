@@ -1440,7 +1440,9 @@ native_wal_window(const ShardManagedDatabaseProofV1 *binding, uint64 sequence,
 {
     NativeWalSeal *seal;
     Size size;
-    size_t i;
+    struct stat st;
+    size_t i, j, matched = 0, old_count;
+    Size header = offsetof(NativeWalSeal, cuts);
     pg_crc32c crc;
     char path[MAXPGPATH];
     uint8 nonce[16];
@@ -1449,35 +1451,60 @@ native_wal_window(const ShardManagedDatabaseProofV1 *binding, uint64 sequence,
         !native_crash_startup(binding->system_identifier))
         return false;
     snprintf(path, sizeof(path), "%s/pg_shard_native_wal_seal", DataDir);
-    size = add_size(offsetof(NativeWalSeal, cuts), mul_size(count, sizeof(*cuts)));
-    seal = palloc0(size);
-    if (!native_layout_read_exact(path, seal, size))
+    if (lstat(path, &st) != 0)
+    {
+        if (errno != ENOENT) elog(ERROR, "cannot inspect native crash WAL seal: %m");
         ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                         errmsg("native crash recovery has no verified local WAL seal"),
-                        errhint("Retain the node and its original recovery evidence. A foreign ParWAL position cannot initialize this seal->")));
+                        errhint("Retain this node and its original recovery evidence.")));
+    }
+    if (!S_ISREG(st.st_mode) || st.st_size < (off_t)header ||
+        (uint64)st.st_size > add_size(header, mul_size(count, sizeof(*cuts))) ||
+        ((Size)st.st_size - header) % sizeof(*cuts) != 0)
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("native crash recovery WAL seal has an invalid replica inventory extent")));
+    size = (Size)st.st_size;
+    old_count = (size - header) / sizeof(*cuts);
+    seal = palloc(size);
+    if (!native_layout_read_exact(path, seal, size)) return false;
     if (ShardDurableSyncDirectory(DataDir))
         elog(ERROR, "could not synchronize the directory of the native crash recovery seal: %m");
     INIT_CRC32C(crc);
     COMP_CRC32C(crc, seal, offsetof(NativeWalSeal, crc));
-    COMP_CRC32C(crc, seal->cuts, count * sizeof(*cuts));
+    COMP_CRC32C(crc, seal->cuts, old_count * sizeof(*cuts));
     FIN_CRC32C(crc);
-    if (seal->magic != UINT32_C(0x57534333) || seal->version != 3 || seal->count != count ||
+    if (seal->magic != UINT32_C(0x57534333) || seal->version != 3 || seal->count != old_count ||
         !EQ_CRC32C(seal->crc, crc) || memcmp(&seal->binding, binding, sizeof(*binding)) ||
-        seal->rli_sequence != sequence || seal->timeline != native_startup_timeline ||
+        !seal->rli_sequence || seal->rli_sequence > sequence ||
+        sequence - seal->rli_sequence != 2 * (count - old_count) || seal->timeline != native_startup_timeline ||
         !seal->start || seal->end <= seal->start || seal->checkpoint_redo < seal->end ||
         native_startup_redo < seal->checkpoint_redo || seal->end > GetFlushRecPtr(NULL))
         ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
                         errmsg("native crash recovery WAL seal does not match this node's durable identity, timeline or replica history")));
     for (i = 0; i < count; i++)
     {
-        const ShardNativeWalCut *old = &seal->cuts[i];
-        if (old->group != cuts[i].group || old->generation != cuts[i].generation ||
-            old->incarnation != cuts[i].incarnation || old->relation != cuts[i].relation ||
-            !old->index || !old->term || old->index > cuts[i].index || old->plsn > cuts[i].plsn)
+        const ShardNativeWalCut *old;
+        for (j = 0; j < old_count && seal->cuts[j].group != cuts[i].group; j++) {}
+        if (j == old_count)
+        {
+            /* The caller must independently prove a fresh first-incarnation
+             * invitation, both RLI records and the complete physical image. */
+            cuts[i].index = 0;
+            continue;
+        }
+        old = &seal->cuts[j];
+        if (old->generation != cuts[i].generation || old->incarnation != cuts[i].incarnation ||
+            old->relation != cuts[i].relation || !old->index || !old->term ||
+            old->index > cuts[i].index || old->plsn > cuts[i].plsn)
             ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
                             errmsg("native crash recovery WAL seal conflicts with the original replica cut")));
         cuts[i] = *old;
+        matched++;
     }
+    if (matched != old_count)
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("native crash recovery is missing an originally sealed replica")));
+    window->sealed_sequence = seal->rli_sequence;
     window->start = seal->start;
     window->first_end = seal->end;
     memcpy(window->nonce, seal->nonce, sizeof(window->nonce));
@@ -1574,8 +1601,8 @@ ShardSchemaCreateInstalled(void)
     const ShardNativeCleanRecoveryIOV2 *recovery =
         *find_rendezvous_variable("partdist_native_clean_recovery_io_v2");
 
-    const ShardNativeCrashRecoveryIOV2 *crash =
-        *find_rendezvous_variable("partdist_native_crash_recovery_io_v2");
+    const ShardNativeCrashRecoveryIOV3 *crash =
+        *find_rendezvous_variable("partdist_native_crash_recovery_io_v3");
 
     /* This profile uses native committed identities and immutable layouts,
      * independently of the older mutable-FSI worker provider. Observe the
@@ -1592,10 +1619,10 @@ ShardSchemaCreateInstalled(void)
         io->checkpoint == ReadPartWALCheckpointDurable &&
         recovery && recovery->version == 2 && recovery->bytes == sizeof(*recovery) &&
         recovery->startup_clean == native_clean_startup && recovery->inventory == native_clean_inventory &&
-        crash && crash->version == 2 && crash->bytes == sizeof(*crash) &&
+        crash && crash->version == 3 && crash->bytes == sizeof(*crash) &&
         crash->startup == native_crash_startup && crash->window == native_wal_window &&
         crash->verify == PartWALVerifyNativeWindow && crash->inventory == native_used_inventory &&
-        crash->seal == native_wal_seal;
+        crash->seal == native_wal_seal && crash->learner_image == PartDistVerifyLearnerCrashImage;
 }
 
 void
@@ -1605,9 +1632,9 @@ ShardSchemaCreateInit(void)
         BuildShardFileSet, RegisterShardFileSet, ReadPartWALCheckpointDurable};
     static const ShardNativeCleanRecoveryIOV2 recovery = {2, sizeof(ShardNativeCleanRecoveryIOV2),
         native_clean_startup, native_clean_inventory};
-    static const ShardNativeCrashRecoveryIOV2 crash = {2, sizeof(ShardNativeCrashRecoveryIOV2),
+    static const ShardNativeCrashRecoveryIOV3 crash = {3, sizeof(ShardNativeCrashRecoveryIOV3),
         native_crash_startup, native_wal_window, PartWALVerifyNativeWindow,
-        native_used_inventory, native_wal_seal};
+        native_used_inventory, native_wal_seal, PartDistVerifyLearnerCrashImage};
     *find_rendezvous_variable("partdist_initial_schema_storage_v1") = (void *)initial_schema_storage;
     *find_rendezvous_variable("partdist_original_schema_storage_v1") = (void *)original_schema_storage;
     *find_rendezvous_variable("partdist_verified_pristine_checkpoint_v1") = &initial_checkpoint_provider;
@@ -1615,6 +1642,6 @@ ShardSchemaCreateInit(void)
     *find_rendezvous_variable("partdist_verify_present_prefix_v1") = (void *)PartWALVerifyPresentPrefix;
     *find_rendezvous_variable("partdist_native_storage_io_v1") = (void *)&io;
     *find_rendezvous_variable("partdist_native_clean_recovery_io_v2") = (void *)&recovery;
-    *find_rendezvous_variable("partdist_native_crash_recovery_io_v2") = (void *)&crash;
+    *find_rendezvous_variable("partdist_native_crash_recovery_io_v3") = (void *)&crash;
     RegisterXactCallback(schema_xact, NULL);
 }

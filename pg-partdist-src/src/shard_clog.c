@@ -749,6 +749,68 @@ ShardClogSetRedoFenceRange(Oid shard, TransactionId from, TransactionId to, XLog
     fsync_fname(dir, true);
 }
 
+/* A directed baseline installs one local WAL fence over its allocated arc.
+ * Read complete segments in bounded batches while the node is fenced. */
+void
+ShardClogVerifyLearnerRedoFences(Oid shard, TransactionId from, uint32 count, XLogRecPtr flushed)
+{
+    ShardRedoFence batch[256];
+    XLogRecPtr baseline_lsn = InvalidXLogRecPtr;
+    char path[MAXPGPATH];
+
+    if (!count) return;
+    if (count >= SHARD_XID_HALF) elog(ERROR, "invalid learner redo fence range");
+    while (count)
+    {
+        uint32 seg = from / SHARD_CLOG_XIDS_PER_SEGMENT;
+        int fd;
+        shard_redo_fence_path(path, shard, seg);
+        fd = OpenTransientFile(path, O_RDONLY | PG_BINARY | O_NOFOLLOW);
+        if (fd < 0) elog(ERROR, "cannot read learner redo fence: %m");
+        PG_TRY();
+        {
+            struct stat st;
+            if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+                st.st_size % sizeof(*batch) ||
+                st.st_size > (off_t) SHARD_CLOG_XIDS_PER_SEGMENT * sizeof(*batch))
+                elog(ERROR, "invalid learner redo fence extent");
+            do
+            {
+                uint32 local = from % SHARD_CLOG_XIDS_PER_SEGMENT;
+                uint32 n = Min(count, (uint32)lengthof(batch));
+                Size bytes;
+                uint32 i;
+                n = Min(n, SHARD_CLOG_XIDS_PER_SEGMENT - local);
+                n = Min(n, SHARD_XID_MASK - from + 1);
+                bytes = n * sizeof(*batch);
+                if (pg_pread(fd, batch, bytes, (off_t)local * sizeof(*batch)) != (ssize_t)bytes)
+                    elog(ERROR, "incomplete learner redo fence range");
+                for (i = 0; i < n; i++)
+                {
+                    ShardRedoFence *v = &batch[i];
+                    pg_crc32c crc;
+                    INIT_CRC32C(crc);
+                    COMP_CRC32C(crc, &v->lsn, sizeof(v->lsn));
+                    COMP_CRC32C(crc, &v->magic, sizeof(v->magic));
+                    FIN_CRC32C(crc);
+                    if (!baseline_lsn) baseline_lsn = v->lsn;
+                    if (v->magic != SHARD_REDO_FENCE_MAGIC || !EQ_CRC32C(crc, v->crc) ||
+                        !v->lsn || v->lsn != baseline_lsn || v->lsn > flushed)
+                        elog(ERROR, "invalid baseline redo fence for learner shard %u at xid %u", shard, from + i);
+                }
+                count -= n;
+                from = ShardXidAdvance(from, n);
+                CHECK_FOR_INTERRUPTS();
+            } while (count && from / SHARD_CLOG_XIDS_PER_SEGMENT == seg);
+            if (pg_fsync(fd)) elog(ERROR, "cannot sync learner redo fence: %m");
+        }
+        PG_FINALLY(); { CloseTransientFile(fd); } PG_END_TRY();
+    }
+    snprintf(path, sizeof(path), "%s/pg_shard_xid/%u.redo", DataDir, shard);
+    fsync_fname(path, true);
+    fsync_fname("pg_shard_xid", true);
+}
+
 XLogRecPtr
 ShardClogGetRedoFence(Oid shard, TransactionId sxid, bool required)
 {

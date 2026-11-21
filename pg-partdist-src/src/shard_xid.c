@@ -976,6 +976,33 @@ ShardXidInstallBaseline(Oid shard, TransactionId alloc, TransactionId tb,
     PG_END_TRY();
 }
 
+bool
+ShardXidVerifyLearnerBaseline(Oid shard, TransactionId alloc, TransactionId tb,
+                             TransactionId vx, uint64 reset, uint64 last_clog)
+{
+    ShardXidDiskState state;
+    char path[MAXPGPATH];
+    bool valid;
+    LWLockAcquire(ShardXidCtl->lock, LW_EXCLUSIVE);
+    PG_TRY();
+    {
+        shard_xid_read_state(shard, &state);
+        valid = state.version == SHARD_XID_FILE_VERSION && state.alloc == alloc &&
+                state.claim == (tb ? tb : FIRST_SHARD_XID) && state.tb == tb &&
+                state.cleaned == tb && state.vx == vx && state.alloc_plsn == reset &&
+                state.reclaim_plsn == reset && state.clog_plsn == last_clog &&
+                !ShardCommitHasActiveShard(shard);
+        if (valid)
+        {
+            snprintf(path, sizeof(path), "%s/%s/%u", DataDir, SHARD_XID_DIR, shard);
+            fsync_fname(path, false);
+            fsync_fname(SHARD_XID_DIR, true);
+        }
+    }
+    PG_FINALLY(); { LWLockRelease(ShardXidCtl->lock); } PG_END_TRY();
+    return valid;
+}
+
 void
 ShardXidRestoreDirectedCommit(Oid shard, TransactionId xid, uint64 writer,
                               uint64 sts, uint64 cts, uint64 reset_plsn, uint64 clog_plsn)

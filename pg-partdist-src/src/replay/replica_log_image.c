@@ -48,6 +48,8 @@
 #include "shard_storage_guard.h"
 #include "shard_durable_io.h"
 #include "replica_fingerprint.h"
+#include "shard_native_storage.h"
+#include "shard_recovery_fence.h"
 #include "replay_schema.h"
 #include "shard_clog.h"
 #include "shard_xid.h"
@@ -769,16 +771,157 @@ image_record(ImageProof *proof,ImageHistory *history,const PartWALRecord *header
     }
 }
 
-PG_FUNCTION_INFO_V1(partdist_shard_log_image_status);
-Datum
-partdist_shard_log_image_status(PG_FUNCTION_ARGS)
+/* Verify holes as well as populated slots. There is no native writer or
+ * prepared branch on this new learner, so every nonzero slot must occur
+ * in the directed baseline, even if no surviving tuple references it. */
+static void
+verify_learner_clog_files(Oid shard, TransactionId first, uint32 count,
+                         const ShardClogSlot *expected, uint32 populated)
 {
-    Oid shard=PG_GETARG_OID(0),relids[SHARD_FILESET_MAX_RELS];
-    int64 boundary=PG_GETARG_INT64(1);ImageProof *proof;HASHCTL ctl={0};
+    char dir[MAXPGPATH], path[MAXPGPATH];
+    ShardClogSlot zero = {0}, chunk[128];
+    struct dirent *de;
+    uint32 found = 0;
+    DIR *d;
+
+    snprintf(dir, sizeof(dir), "%s/pg_shard_twophase/%u", DataDir, shard);
+    d = AllocateDir(dir);
+    if (!d && errno != ENOENT) elog(ERROR, "cannot inspect learner prepared inventory: %m");
+    if (d)
+    {
+        while ((de = ReadDir(d, dir)) != NULL)
+            if (strcmp(de->d_name, ".") && strcmp(de->d_name, ".."))
+                elog(ERROR, "learner baseline has a remaining two-phase membership");
+        FreeDir(d);
+        fsync_fname(dir, true);
+    }
+    snprintf(dir, sizeof(dir), "%s/%s/%u", DataDir, SHARD_CLOG_DIR, shard);
+    d = AllocateDir(dir);
+    if (!d) elog(ERROR, "cannot inspect learner CLOG inventory: %m");
+    while ((de = ReadDir(d, dir)) != NULL)
+    {
+        struct stat st;
+        char canonical[16], extra;
+        unsigned seg;
+        int fd;
+        off_t off;
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        if (strlen(de->d_name) != 8 || sscanf(de->d_name, "%8x%c", &seg, &extra) != 1 ||
+            (uint64)seg * SHARD_CLOG_XIDS_PER_SEGMENT > SHARD_XID_MASK)
+            elog(ERROR, "invalid new learner CLOG segment");
+        snprintf(canonical, sizeof(canonical), "%08X", seg);
+        if (strcmp(canonical, de->d_name)) elog(ERROR, "noncanonical new learner CLOG segment");
+        snprintf(path, sizeof(path), "%s/%s", dir, de->d_name);
+        fd = OpenTransientFile(path, O_RDONLY | PG_BINARY | O_NOFOLLOW);
+        if (fd < 0) elog(ERROR, "cannot open learner CLOG segment: %m");
+        PG_TRY();
+        {
+            if (fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+                st.st_size % sizeof(*chunk) ||
+                (uint64)st.st_size > (uint64)SHARD_CLOG_XIDS_PER_SEGMENT * sizeof(*chunk))
+                elog(ERROR, "invalid extent of learner CLOG segment");
+            for (off = 0; off < st.st_size; )
+            {
+                Size bytes = Min((off_t)sizeof(chunk), st.st_size - off);
+                size_t j;
+                if (pg_pread(fd, chunk, bytes, off) != (ssize_t)bytes)
+                    elog(ERROR, "incomplete learner CLOG segment read");
+                for (j = 0; j < bytes / sizeof(*chunk); j++)
+                {
+                    TransactionId xid = (uint64)seg * SHARD_CLOG_XIDS_PER_SEGMENT + off / sizeof(*chunk) + j;
+                    uint32 pos = ShardXidDistance(first, xid);
+                    const ShardClogSlot *want = pos < count ? &expected[pos] : &zero;
+                    if (memcmp(want, &chunk[j], sizeof(*want)))
+                        elog(ERROR, "learner CLOG differs from its directed baseline at xid %u", xid);
+                    if (memcmp(want,&zero,sizeof(*want))) found++;
+                }
+                off += bytes;
+                CHECK_FOR_INTERRUPTS();
+            }
+            if (pg_fsync(fd)) elog(ERROR, "cannot sync learner CLOG: %m");
+        }
+        PG_FINALLY(); { CloseTransientFile(fd); } PG_END_TRY();
+    }
+    FreeDir(d);
+    if (found != populated) elog(ERROR, "new learner is missing populated directed baseline CLOG slots");
+    fsync_fname(dir, true);
+    fsync_fname(SHARD_CLOG_DIR, true);
+}
+
+static void
+verify_learner_transaction_inventory(Oid shard, ImageHistory *history, uint64 begin, uint64 end)
+{
+    PartWALCtrlShardXidState xs = {0};
+    ShardClogSlot zero = {0}, *expected = NULL;
+    TransactionId first = 0;
+    uint64 reset = 0, last = 0, plsn;
+    uint32 count = 0, populated = 0, cursor = 0;
+    if (!begin || end > (uint64)history->count || begin >= end)
+        elog(ERROR, "invalid directed baseline bounds for learner inventory");
+    for (plsn = begin + 1; plsn < end; plsn++)
+    {
+        ImageHistoryEntry *entry = &history->entries[plsn - 1];
+        const PartWALRecord *h = &entry->header;
+        if (h->partition_lsn != plsn) elog(ERROR, "learner image history is not contiguous");
+        if (!PartWALRecordIsCtrl(h)) continue;
+        if (h->info == PARTWAL_CTRL_SHARD_XID_STATE)
+        {
+            if (reset || h->data_len != sizeof(xs)) elog(ERROR, "invalid learner XID reset");
+            image_history_read(history, entry, &xs, sizeof(xs));
+            if (xs.reserved) elog(ERROR, "invalid learner XID reset flags");
+            reset = last = plsn;
+            first = xs.trunc_before ? xs.trunc_before : FIRST_SHARD_XID;
+            count = xs.alloc_wm ? ShardXidDistance(first, xs.alloc_wm) : 0;
+            if (count >= SHARD_XID_HALF || count > Min((uint64)MaxAllocSize, (uint64)work_mem*1024) / sizeof(*expected))
+                elog(ERROR, "learner CLOG inventory exceeds the recovery memory bound");
+            expected = palloc0(Max((Size)count,1) * sizeof(*expected));
+        }
+        else if (h->info == PARTWAL_CTRL_SHARD_PREPARED)
+            elog(ERROR, "new learner recovery requires a directed baseline without prepared branches");
+        else if (h->info == PARTWAL_CTRL_SHARD_CLOG)
+        {
+            PartWALCtrlShardClog *c;
+            uint32 pos, j;
+            if (!reset || h->data_len < sizeof(*c) ||
+                h->data_len > PartWALCtrlShardClogSize(SHARD_CLOG_BASELINE_CHUNK))
+                elog(ERROR, "invalid directed learner CLOG chunk");
+            c = palloc(h->data_len);
+            image_history_read(history, entry, c, h->data_len);
+            pos = ShardXidDistance(first, c->first_sxid);
+            if (!c->nslots || pos < cursor || pos >= count || c->nslots > count - pos ||
+                c->nslots > SHARD_CLOG_BASELINE_CHUNK || h->data_len != PartWALCtrlShardClogSize(c->nslots))
+                elog(ERROR, "overlapping or invalid directed learner CLOG chunk");
+            memcpy(expected+pos, PartWALCtrlShardClogSlots(c), c->nslots*sizeof(*expected));
+            for (j = 0; j < c->nslots; j++)
+            {
+                const ShardClogSlot *slot = &expected[pos+j];
+                if (memcmp(slot, &zero, sizeof(*slot))) populated++;
+            }
+            cursor = pos + c->nslots;
+            last = plsn;
+            pfree(c);
+        }
+    }
+    if (!reset || !ShardXidVerifyLearnerBaseline(shard, xs.alloc_wm, xs.trunc_before,
+                                                xs.vacuum_xid, reset, last))
+        elog(ERROR, "learner XID allocator differs from its directed baseline");
+    verify_learner_clog_files(shard, first, count, expected, populated);
+    ShardClogVerifyLearnerRedoFences(shard, first, count, GetFlushRecPtr(NULL));
+    pfree(expected);
+}
+
+/* A node recovering an added learner already holds the exclusive node and
+ * relation fences. Its directed FULL must close exactly at the proven cut. */
+static Datum
+verify_shard_log_image(Oid shard, int64 boundary, uint64 directed_start)
+{
+    Oid relids[SHARD_FILESET_MAX_RELS];
+    ImageProof *proof;HASHCTL ctl={0};
     ImageHistory *history;int i;uint64 next=1;char *answer;
     void **permit=find_rendezvous_variable("partdist_verified_handover_reconciliation_v1");
-    if(!superuser() || IsTransactionBlock() || IsSubTransaction() ||
-       (TransactionIdIsValid(GetTopTransactionIdIfAny()) && !*permit && !PartDistReplicaObservationActive()) || !enableFsync || boundary<=0)
+    if(!superuser() || IsSubTransaction() || !enableFsync || boundary<=0 ||
+       (!directed_start && (IsTransactionBlock() ||
+        (TransactionIdIsValid(GetTopTransactionIdIfAny()) && !*permit && !PartDistReplicaObservationActive()))))
         ereport(ERROR,(errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),errmsg("logged-image comparison requires durable standalone superuser autocommit")));
     ShardDurablePinTransaction();
     if (!ShardStorageTryTransactionWriteLock(shard))
@@ -844,7 +987,12 @@ partdist_shard_log_image_status(PG_FUNCTION_ARGS)
             image_history_read(history,entry,body,entry->header.data_len);
             image_record(proof,history,&entry->header,body);pfree(body);next++;
         }
+        if (directed_start)
+            verify_learner_transaction_inventory(shard, history, directed_start, (uint64)boundary);
         image_history_free(history);
+        if (directed_start && (proof->base != directed_start || proof->end != (uint64)boundary))
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("new learner does not have its exact complete directed baseline at the crash cut")));
         if(next!=(uint64)boundary+1 || !proof->base || proof->end<=proof->base ||
            proof->after_outcome>proof->end || proof->unsupported_effect>proof->end)
             ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
@@ -959,6 +1107,24 @@ partdist_shard_log_image_status(PG_FUNCTION_ARGS)
     for(i=0;i<proof->local.nrels;i++)relation_close(proof->relations[i],NoLock);
     hash_destroy(proof->pages);hash_destroy(proof->outcomes);
     PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in,CStringGetDatum(answer)));
+}
+
+PG_FUNCTION_INFO_V1(partdist_shard_log_image_status);
+Datum
+partdist_shard_log_image_status(PG_FUNCTION_ARGS)
+{
+    return verify_shard_log_image(PG_GETARG_OID(0), PG_GETARG_INT64(1), 0);
+}
+
+bool
+PartDistVerifyLearnerCrashImage(const ShardManagedDatabaseProofV1 *binding, Oid shard,
+                                uint64 begin, uint64 end)
+{
+    if (!binding || !ShardRecoveryExclusiveHeld(binding) || !OidIsValid(shard) ||
+        !begin || begin >= end || end > PG_INT64_MAX)
+        return false;
+    (void)verify_shard_log_image(shard, (int64)end, begin);
+    return true;
 }
 
 /* Historical versions installed XID_STATE on all voters, even when FULL

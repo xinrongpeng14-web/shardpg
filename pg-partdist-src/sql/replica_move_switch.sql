@@ -429,6 +429,10 @@ BEGIN
    HINT='Use the same endpoints with shardpg.prepare_replica_move first. A cleaned or retired operation requires its cleanup status endpoint.';
  END IF;
  SELECT hostname,port INTO STRICT coord FROM partdist.node_map WHERE node_id=current_setting('pg_raft.coordinator_node_id')::integer;
+ IF partdist.node_exec(op.target_node,'SELECT (partdist.node_recovery_ready() AND partdist.demux_is_ready())::text')::boolean IS DISTINCT FROM true THEN
+  step:='target_recovery_pending';detail:=jsonb_build_object('operation_key',p_key,'target_node',op.target_node,
+   'retry_same_request',true,'source_cleanup_allowed',false);RETURN NEXT;RETURN;
+ END IF;
  -- Validate every colocated table before making even the first membership
  -- proposal. A later group's missing authorization must not strand earlier
  -- groups after their source voters have been removed.

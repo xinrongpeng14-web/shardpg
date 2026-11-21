@@ -141,6 +141,10 @@ BEGIN
        AND group_id=p_group AND change_action='member_remove' AND change_id=p_removal) THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='source cleanup lacks its original completed membership and routing operation';
  END IF;
+ IF partdist.node_exec(op.target_node,'SELECT (partdist.node_recovery_ready() AND partdist.demux_is_ready())::text')::boolean IS DISTINCT FROM true THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='source cleanup is waiting for target node recovery',
+   HINT='Retain source storage and retry the same operation after target node recovery and WAL demux are ready.';
+ END IF;
  registered:=partdist.pg_raft_registered_node_identity(op.target_node);
  IF (registered-'ledger_commit_index') IS DISTINCT FROM (intent.target_identity-'ledger_commit_index') THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='cleanup target identity differs from the prepared replica';

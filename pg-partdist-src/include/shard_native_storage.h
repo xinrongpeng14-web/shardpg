@@ -82,6 +82,7 @@ typedef struct ShardNativeCleanRecoveryIOV2
 typedef struct ShardNativeWalWindow
 {
     XLogRecPtr start, first_end, end;
+    uint64 sealed_sequence;
     uint8 nonce[16];
 } ShardNativeWalWindow;
 
@@ -94,7 +95,7 @@ typedef struct ShardNativeWalCut
 typedef bool (*ShardNativeWalMatch)(void *, XLogRecPtr, uint8, uint8,
                                     const char *, uint32);
 
-typedef struct ShardNativeCrashRecoveryIOV2
+typedef struct ShardNativeCrashRecoveryIOV3
 {
     uint32 version, bytes;
     bool (*startup)(uint64);
@@ -104,7 +105,10 @@ typedef struct ShardNativeCrashRecoveryIOV2
     bool (*inventory)(const ShardManagedDatabaseProofV1 *, const ShardFileSet *, size_t,
                       const ShardRetiredReplicaV1 *, size_t);
     bool (*seal)(const ShardManagedDatabaseProofV1 *, uint64, const ShardNativeWalCut *, size_t);
-} ShardNativeCrashRecoveryIOV2;
+    bool (*learner_image)(const ShardManagedDatabaseProofV1 *, Oid, uint64, uint64);
+} ShardNativeCrashRecoveryIOV3;
+
+extern bool PartDistVerifyLearnerCrashImage(const ShardManagedDatabaseProofV1 *, Oid, uint64, uint64);
 
 extern bool PartWALVerifyNativeWindow(const ShardNativeWalWindow *, const ShardFileSet *,
                                       ShardNativeWalMatch, void *);

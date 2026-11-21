@@ -1910,7 +1910,7 @@ def staged_replica_command(db: Psql, args) -> int:
         function = 'prepare_replica_move'
         values = (f'{sql_literal(args.shard)}, {sql_literal(args.from_host)}, {args.from_port}, '
                   f'{sql_literal(args.to_host)}, {args.to_port}')
-        allowed = {'baseline_pending', 'await_target_restart', 'learner_ready', 'complete'}
+        allowed = {'target_recovery_pending', 'baseline_pending', 'await_target_restart', 'learner_ready', 'complete'}
         finished = 'learner_ready'
         retry = '使用完全相同的分片及源、目标地址重试 prepare-replica；不要重新初始化目标。'
     else:
@@ -1919,7 +1919,7 @@ def staged_replica_command(db: Psql, args) -> int:
         function = {'switch-replica': 'switch_replica_move',
                     'cleanup-replica': 'cleanup_replica_move'}[args.action]
         values = sql_literal(args.operation_key)
-        allowed = ({'route_committed', 'complete'} if args.action == 'switch-replica'
+        allowed = ({'target_recovery_pending', 'route_committed', 'complete'} if args.action == 'switch-replica'
                    else {'source_draining', 'cleanup_fence_pending', 'cleanup_release_pending', 'complete'})
         finished = 'route_committed' if args.action == 'switch-replica' else 'complete'
         retry = f'使用原操作键 {args.operation_key} 重试 {args.action}。'
@@ -1945,6 +1945,7 @@ def staged_replica_command(db: Psql, args) -> int:
         raise ScaleError(f'{args.action} 返回无法核对的阶段或操作键；结果未知。{retry}')
     expected_flags = {
         'baseline_pending': {'source_cleanup_allowed': False, 'retry_same_request': True},
+        'target_recovery_pending': {'source_cleanup_allowed': False, 'retry_same_request': True},
         'await_target_restart': {'source_cleanup_allowed': False, 'voting_granted': False},
         'learner_ready': {'source_cleanup_allowed': False, 'voting_granted': False},
         'route_committed': {'source_storage_retained': True, 'source_cleanup_allowed': False},
@@ -1964,6 +1965,8 @@ def staged_replica_command(db: Psql, args) -> int:
         print('该迁移的源关系已清理，恢复历史保留；节点其他分片仍需逐个排空后才能缩容。')
         if detail.get('historical_completion') is True:
             print('这是原操作的持久完成记录；未访问已退出的源节点，也未重新检查目标当前健康状态。')
+    elif step == 'target_recovery_pending':
+        print(f"目标节点 {detail.get('target_node')} 正在恢复。请检查该节点恢复日志，待节点和 WAL 分流均就绪后，" + retry)
     elif step == 'cleanup_fence_pending':
         print('数据组清理栅栏尚未确认提交，源存储保留。' + retry)
     elif step == 'cleanup_release_pending':
