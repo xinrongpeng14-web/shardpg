@@ -3113,7 +3113,7 @@ pg_partdist_advance_wal_past_shard(PG_FUNCTION_ARGS)
      * 检查点持有全部插入锁的临界区里 —— 跳完紧接着算出的 redo 落在新段内，
      * 「跳了却没有检查点」的丢数据窗口因此为零。
      */
-    ShardNativeAdvanceWal(chk.max_orig_lsn);
+    ShardNativeAdvanceWal(chk.max_orig_lsn, relid);
 
     PG_RETURN_LSN(GetXLogInsertRecPtr());
 }
@@ -3143,7 +3143,7 @@ pg_partdist_advance_wal_to(PG_FUNCTION_ARGS)
                  errmsg("advance_wal_to() 限超级用户"),
                  errdetail("跳过的 WAL 段号成为永久空洞，原生归档/PITR 在此断链。")));
 
-    ShardNativeAdvanceWal(target);
+    ShardNativeAdvanceWal(target, InvalidOid);
 
     PG_RETURN_LSN(GetXLogInsertRecPtr());
 }

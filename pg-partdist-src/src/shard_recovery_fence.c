@@ -247,6 +247,7 @@ recovery_fence_subxact(SubXactEvent event, SubTransactionId subid,
 void
 ShardRecoveryFenceInit(void)
 {
+    *find_rendezvous_variable("partdist_node_recovery_ready_v1") = (void *)recovery_gate_ready;
     *find_rendezvous_variable("partdist_recovery_try_transaction_v1") =
         (void *) ShardRecoveryTryEnterTransaction;
     *find_rendezvous_variable("partdist_recovery_transaction_held_v1") =

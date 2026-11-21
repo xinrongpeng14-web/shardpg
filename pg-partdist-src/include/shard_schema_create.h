@@ -11,7 +11,7 @@
  * publication using native PG/Citus 2PC, never data-group/voting authority. */
 extern void ShardSchemaCreateInit(void);
 /* Acquire the recovery fence before a discontinuous native WAL advance. */
-extern void ShardNativeAdvanceWal(XLogRecPtr target);
+extern void ShardNativeAdvanceWal(XLogRecPtr target, Oid relation);
 /* Installed immutable-schema/storage profile; never a per-request grant. */
 extern bool ShardSchemaCreateInstalled(void);
 extern void ShardSchemaCreateShmemRequest(void);

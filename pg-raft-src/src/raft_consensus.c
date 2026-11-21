@@ -249,6 +249,8 @@ typedef struct RaftConsensusShmem
     int64        current_term;
     int          voted_for;
     int          leader_id;
+    int          wal_wait_backend;
+    int64        wal_wait_term, wal_wait_commit;
     TimestampTz  election_deadline;
     /*
      * 受控切主（pg_raft_group_campaign）：下一个 tick 无条件发起一次选举，由 tick 读后清零。
@@ -16837,6 +16839,45 @@ promote_slot_clear(int64 group_id)
             memset(&promote_slots[i], 0, sizeof(PromoteSlot));
 }
 
+/* A local promotion RPC reached the actual WAL advance after physical
+ * catch-up. Reissuing it immediately takes the same relation lock and
+ * proposes another NOOP, starving the whole-node recovery fence. This is
+ * only a negative scheduling hint, bound to the RPC backend and the exact
+ * group lifetime, term and committed index. It grants no readiness. */
+static void
+promotion_note_wal_wait(int64 group_id)
+{
+    RaftGroupCtx ctx;
+    if (!raft_group_ctx(group_id, &ctx)) return;
+    SpinLockAcquire(&ctx.cons->mutex);
+    SpinLockAcquire(&ctx.log->mutex);
+    if (ctx.cons->state == RAFT_LEADER)
+    {
+        ctx.cons->wal_wait_backend = MyProcPid;
+        ctx.cons->wal_wait_term = ctx.cons->current_term;
+        ctx.cons->wal_wait_commit = ctx.log->commit_index;
+    }
+    SpinLockRelease(&ctx.log->mutex);
+    SpinLockRelease(&ctx.cons->mutex);
+}
+
+static bool
+promotion_waits_for_node(RaftGroupCtx *ctx, int64 term, int backend)
+{
+    void **slot;
+    bool waiting;
+    SpinLockAcquire(&ctx->cons->mutex);
+    SpinLockAcquire(&ctx->log->mutex);
+    waiting = backend > 0 && ctx->cons->wal_wait_backend == backend &&
+              ctx->cons->wal_wait_term == term && ctx->cons->current_term == term &&
+              ctx->cons->wal_wait_commit == ctx->log->commit_index;
+    SpinLockRelease(&ctx->log->mutex);
+    SpinLockRelease(&ctx->cons->mutex);
+    if (!waiting) return false;
+    slot = find_rendezvous_variable("partdist_node_recovery_ready_v1");
+    return slot && *slot && !((bool (*)(void))*slot)();
+}
+
 /*
  * data_group_promote_prepare — 上报前把本节点该分片"准备成主"（非阻塞）。
  *
@@ -16989,6 +17030,9 @@ data_group_promote_prepare(RaftGroupCtx *ctx, int64 term)
     if (pa->state == RAFT_ACONN_BUSY)
         return 0;
     if (aconn_ensure(pa, "127.0.0.1", PostPortNumber, pg_raft_node_id) != 1)
+        return 0;
+
+    if (promotion_waits_for_node(ctx, term, PQbackendPID(pa->conn)))
         return 0;
 
     snprintf(sql, sizeof(sql),
@@ -38162,6 +38206,7 @@ native_clean_recovery_install(void)
 {
     static const ShardNativeCleanRecoveryV1 provider = {1, sizeof(ShardNativeCleanRecoveryV1),
         native_clean_begin, native_clean_held, native_clean_finish, native_clean_end};
+    *find_rendezvous_variable("pg_raft_note_promotion_wal_wait_v1") = (void *)promotion_note_wal_wait;
     *find_rendezvous_variable("partdist_native_clean_recovery_v1") = (void *)&provider;
     *find_rendezvous_variable("partdist_verified_node_recovery_scope_v1") = (void *)native_node_recovery_authorized;
 }

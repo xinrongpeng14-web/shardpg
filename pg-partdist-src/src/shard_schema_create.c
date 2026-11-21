@@ -1320,7 +1320,7 @@ native_observe_startup(void)
 }
 
 void
-ShardNativeAdvanceWal(XLogRecPtr target)
+ShardNativeAdvanceWal(XLogRecPtr target, Oid relation)
 {
     /* A promotion checkpoint can recycle the very WAL this boot is still
      * authenticating. Raft may elect and replay while the node is fenced.
@@ -1329,9 +1329,18 @@ ShardNativeAdvanceWal(XLogRecPtr target)
     {
         if (!RecoveryInProgress() && GetFlushRecPtr(NULL) > target) return;
         if (!ShardRecoveryTryEnterTransaction())
+        {
+            void **slot = find_rendezvous_variable("pg_raft_note_promotion_wal_wait_v1");
+            if (OidIsValid(relation) && slot && *slot)
+            {
+                char *id = spi_scalar(psprintf("SELECT global_shard_id::text FROM partdist.shard_identity WHERE local_oid=%u",
+                                               relation));
+                ((void (*)(int64))*slot)(pg_strtoint64(id));
+            }
             ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                             errmsg("native WAL advancement is waiting for node crash recovery"),
                             errhint("Preserve the local WAL seal and retry promotion after node recovery completes.")));
+        }
     }
     XLogRequestInsertPositionAdvance(target);
 }
