@@ -93,3 +93,31 @@ SELECT gid FROM pg_prepared_xacts;
 ```
 
 实测从三个投票副本核对了该请求的持久 ABORT，并在所有节点查不到未决 GID、四个分片均确认空表后开始分批。若查到 COMMIT，核对已写入的批次。若尚无终局，保留请求与已导入的批次。再次迁入前同时核对实际数据 leader、各元数据节点的路由和 Citus placement。验收中前两批各提交 10 行，续做保留了已核对的 20 行，后三批各提交 4 行。四节点正常停启后，按分片经多数派读屏障再次核对 10、10、4、8 行的全部列，四节点的未决 GID 均为空。此结果覆盖该单表在新集群的逻辑恢复。
+
+### 已安装基线的原始副本再次停在恢复阶段
+
+新集群的一次停启中，参与分支按原 COMMIT 决议收尾，原始副本仍未恢复服务。这个副本已有目标为自己的已提交 FULL/END 和回放检查点，基线之后出现不带整页镜像的堆和索引插入。自动恢复日志报告 `logged-image evidence requires an intact baseline and supported outcome history`。此时可先查询本地检查点、原请求和其他投票副本，保留首次失败现场。
+
+以下过程在停止该表业务写入的窗口内验证。先核实控制组登记的 cluster UUID、节点号、PostgreSQL system identifier 和节点 incarnation 与实际连接端点一致。比较同一稳定任期、相同已提交位置的三个投票成员。用各自 `partdist.shard_identity` 中的本地 OID 查询 `partdist.shard_physical_fingerprint(local_oid)`、`partdist.replica_schema_signature(local_oid)` 和 `partdist.shard_divergence(local_oid)`。实测三份完整指纹、表结构均相同，均无分歧告警，两个其他投票成员均通过 `partdist.pg_raft_group_local_recovery_status(group_id)`。若现场无法取得这些证明，保留原现场和请求。
+
+在管理机设置 `DATA_LEADER_DSN` 和 `ORIGINAL_DSN`，分别连接当前数据 leader 和原始副本，令 `G`、`N` 和 `REQ` 对应该分片、原始节点及**那一次已提交的恢复 UUID**。在配套的 psql 中分别自动提交以下调用。
+
+```sh
+psql "$DATA_LEADER_DSN" -X -v ON_ERROR_STOP=1 -v g="$G" -v n="$N" -v req="$REQ" <<'SQL'
+SELECT partdist.pg_raft_group_prepare_original_baseline(:g, :n, :'req'::uuid);
+SQL
+psql "$ORIGINAL_DSN" -X -v ON_ERROR_STOP=1 -v g="$G" -v req="$REQ" <<'SQL'
+SELECT partdist.pg_raft_group_original_replay_status(:g, :'req'::uuid);
+SQL
+```
+
+leader 的回执应为 `baseline_committed`。向原始副本查询到同一请求后，对比两方返回的 FULL/END 索引、PLSN 和文件集合与最初回执。选举或应用尚未完成时可以收到 55000，等待同一配置稳定后再查询。在上述条件均已确认且回放仍落后时，在原始副本以同一请求续做。
+
+```sh
+psql "$ORIGINAL_DSN" -X -v ON_ERROR_STOP=1 -v g="$G" -v req="$REQ" <<'SQL'
+SELECT partdist.restore_original_replica(:g, :'req'::uuid, 60000);
+SELECT partdist.pg_raft_group_original_replay_status(:g, :'req'::uuid);
+SQL
+```
+
+复核 `original_replica_baseline_restored`、实际回放检查点、各节点的 `node_recovery_ready()` 和 `demux_is_ready()`、各分片业务行及未决事务。实测基线保持 PLSN 38 至 108，持久检查点由 138 追至 146，四节点恢复就绪，全部 32 行核对一致，未决 GID 为零。这条恢复路径适用于已保存原始接纳和基线证据的副本。缺少原始 PG WAL 或基线前序页的损坏旧副本需要另行判断。
