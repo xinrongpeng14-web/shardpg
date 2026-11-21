@@ -15836,10 +15836,14 @@ replicate_to_peer(RaftGroupCtx *ctx, int peer_slot)
      * 只能装快照。需要 SPI 读快照载荷，因此只在 client backend 语境下做；
      * BGW tick 里就先跳过，等追平通道那一轮。
      */
-    if (base_idx > 0 && next_idx <= base_idx && raft_spi_ctx)
+    if (base_idx > 0 && next_idx <= base_idx)
     {
-        if (send_install_snapshot(ctx, &peers[peer_slot], term, base_idx, false))
-            return;
+        /* Absence at or below the cut is intentional. A failed transport or
+         * a heartbeat pass without SPI says nothing about the leader's RDL.
+         * Only the retained suffix below can reveal a missing descriptor. */
+        if (raft_spi_ctx)
+            (void) send_install_snapshot(ctx, &peers[peer_slot], term, base_idx, false);
+        return;
     }
 
     /* Ring misses are read from the independently synced journal. A missing
