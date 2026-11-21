@@ -22801,6 +22801,7 @@ pg_raft_membership_status(PG_FUNCTION_ARGS)
     int64 current_term;
     int leader_node, role;
     uint64 checkpoint_index = 0, checkpoint_term = 0;
+    uint64 base_index, base_term;
     RaftJournalGuard guard;
     bool known, dynamic;
     RaftGroupCtx ctx;
@@ -22838,7 +22839,8 @@ pg_raft_membership_status(PG_FUNCTION_ARGS)
      * network/cursor view or a transferable full state-machine snapshot. */
     if (!raft_journal_open(&ctx, &guard))
         PG_RETURN_NULL();
-    known = rdl_get_config_snapshot(guard.journal, &checkpoint_index,
+    known = rdl_base_index(guard.journal, &base_index, &base_term) == 0 &&
+            rdl_get_config_snapshot(guard.journal, &checkpoint_index,
                                     &checkpoint_term, NULL, NULL) == 0;
     raft_journal_close(&guard);
     if (!known)
@@ -22884,9 +22886,11 @@ pg_raft_membership_status(PG_FUNCTION_ARGS)
                      (long long) current_term, leader_node,
                      role == RAFT_LEADER ? "leader" : role == RAFT_CANDIDATE ? "candidate" : "follower");
     appendStringInfo(&out, ",\"membership_change_supported\":%s,\"target_progress_available\":false,"
+                     "\"journal_base_index\":%llu,\"journal_base_term\":%llu,"
                      "\"configuration_snapshot_index\":%llu,\"configuration_snapshot_term\":%llu,"
                      "\"configuration_snapshot_kind\":\"retained_prefix_checkpoint\"}",
                      raft_membership_change_supported(gid) ? "true" : "false",
+                     (unsigned long long) base_index, (unsigned long long) base_term,
                      (unsigned long long) checkpoint_index,
                      (unsigned long long) checkpoint_term);
     PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(out.data)));
