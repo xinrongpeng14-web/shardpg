@@ -915,12 +915,19 @@ def _check_add_sql_contract(psql: Psql, coord: dict, nodes: list[dict], identiti
             raise ScaleError(f'{label} ({host}:{port}) 的加载中复制协议与协调者不一致；'
                              f'差异字段：{", ".join(changed) or "附加协议字段"}；'
                              '请核对扩展二进制、服务预加载与一致的升级记录。')
-    if any(reference_binary[component].get(field) != expected
-           for component in ('driver', 'worker_create')
-           for field, expected in ADD_BINARY_PROTOCOL_REQUIRED[component].items()):
-        print('注意：业务驱动者、worker 创建或恢复能力尚未全部就绪。'
-              '本次预检只允许控制组接纳和固定 Citus 元数据登记；'
-              '副本迁移及业务写入仍须通过各自服务端能力检查。', file=sys.stderr)
+    driver = reference_binary['driver']
+    worker = reference_binary['worker_create']
+    if any(driver[field] != expected for field, expected in ADD_BINARY_PROTOCOL_REQUIRED['driver'].items()):
+        print(f"VACU 驱动能力报告 driver_prepare_ready={driver['driver_prepare_ready']}，"
+              f"remote_commits_blocked={driver['remote_commits_blocked']}。"
+              "请核对内核和 Citus 的事务钩子再接入业务。", file=sys.stderr)
+    if any(worker[field] != expected for field, expected in ADD_BINARY_PROTOCOL_REQUIRED['worker_create'].items()):
+        print(f"worker 创建能力报告 native_immutable_schema_profile_version="
+              f"{worker.get('native_immutable_schema_profile_version', 0)}，"
+              f"provider_version={worker['provider_version']}。"
+              "原生表结构协议和通用提供程序分别报告版本。"
+              "本次预检覆盖控制组接纳和固定 Citus 登记，业务写入和迁移按请求核验。",
+              file=sys.stderr)
 
 
 def _local_address_inventory(psql: Psql, host: str, port: int, label: str,
