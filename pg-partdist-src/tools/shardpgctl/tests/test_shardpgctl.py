@@ -1967,6 +1967,22 @@ class StagedReplicaCliTests(unittest.TestCase):
         self.assertIn("a''quoted",sql)
         self.assertNotIn('first_shard_coordinator',sql)
 
+    def test_recovering_target_retries_original_stage_without_another_restart(self):
+        detail = dict(operation_key='move:4:0:49:51', target_node=51,
+                      source_cleanup_allowed=False, retry_same_request=True)
+        for action in ('prepare-replica', 'switch-replica'):
+            with self.subTest(action=action):
+                db = Mock(run=Mock(return_value='target_recovery_pending|' + json.dumps(detail)))
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(cli.staged_replica_command(db, self.args(action)), 2)
+                db.run.assert_called_once()
+                self.assertIn('目标节点 51 正在恢复', output.getvalue())
+                self.assertNotIn('pg_ctl', output.getvalue())
+                db.run.return_value = 'target_recovery_pending|' + json.dumps(
+                    dict(detail, source_cleanup_allowed=True))
+                with self.assertRaises(cli.ScaleError):
+                    cli.staged_replica_command(db, self.args(action))
+
     def test_source_retained_after_switch_and_no_automatic_cleanup(self):
         db=Mock(run=Mock(return_value='route_committed|'+json.dumps(dict(
             operation_key='move:4:0:49:51',source_storage_retained=True,source_cleanup_allowed=False))))
