@@ -170,6 +170,26 @@ bad:
     errno=EILSEQ; return -1;
 }
 
+static int copy_cut_term(void *arg, uint64_t index, uint64_t term,
+                         const void *bytes, size_t length)
+{
+    uint64_t *terms = arg;
+    (void)bytes;
+    (void)length;
+    terms[index - 1] = term;
+    return 0;
+}
+
+int rni_control_image_terms(RaftDurableLog *log, const RniGenesis *genesis,
+                            uint64_t cut, uint64_t epoch, uint64_t *terms)
+{
+    if (!log || !genesis || !terms || !cut || cut > CIS_MAX_INDEX) {
+        errno = EINVAL;
+        return -1;
+    }
+    return identity_image_visit(log, genesis, cut, epoch, cut, copy_cut_term, terms);
+}
+
 /* Only for node authorization and control membership history. Nothing in
  * this view can be returned by AppendEntries or used to apply business data. */
 static int visit_identity_history(RaftDurableLog *log,const RniGenesis *genesis,

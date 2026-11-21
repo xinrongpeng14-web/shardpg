@@ -18,6 +18,11 @@ int rni_control_image_build(RaftDurableLog *log, const RniGenesis *genesis,
                             const void *projection, size_t projection_length,
                             unsigned char **image, size_t *image_length);
 
+/* Copy the actual term at each compacted index from the native frames.
+ * Terms alone never establish the operation at an index. */
+int rni_control_image_terms(RaftDurableLog *log, const RniGenesis *genesis,
+                            uint64_t cut, uint64_t epoch, uint64_t *terms);
+
 /* Reconstruct committed and pending control configurations through end from
  * the pinned genesis, a verified image if present, and the retained suffix. */
 int rni_control_membership_at(RaftDurableLog *log,const RniGenesis *genesis,

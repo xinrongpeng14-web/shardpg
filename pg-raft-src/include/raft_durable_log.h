@@ -301,6 +301,8 @@ int rdl_commit_index(RaftDurableLog *log, uint64_t *index);
 int rdl_base_index(RaftDurableLog *log, uint64_t *index, uint64_t *term);
 /* The returned payload belongs to the handle and is invalidated by truncation
  * or close. A missing index returns -1/ENOENT. */
+/* The cut retains its term even after removal of the exact descriptor. */
+int rdl_term_at(RaftDurableLog *log, uint64_t index, uint64_t *term);
 int rdl_get(RaftDurableLog *log, uint64_t index, uint64_t *term,
             const void **payload, size_t *payload_len);
 

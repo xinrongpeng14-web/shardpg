@@ -2350,6 +2350,19 @@ rdl_get(RaftDurableLog *log, uint64_t index, uint64_t *term,
     return 0;
 }
 
+int
+rdl_term_at(RaftDurableLog *log, uint64_t index, uint64_t *term)
+{
+    uint64_t base, epoch;
+    if (!term) { errno = EINVAL; return -1; }
+    if (rdl_base_index(log, &base, &epoch) < 0) return -1;
+    if (index == base) {
+        *term = epoch;
+        return 0;
+    }
+    return rdl_get(log, index, term, NULL, NULL);
+}
+
 static int
 visit_range(RaftDurableLog *log, uint64_t first, uint64_t limit,
             size_t max_entries, RdlCommittedVisitor visit,

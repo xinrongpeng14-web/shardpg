@@ -5933,6 +5933,7 @@ typedef struct ControlReceiptView
     MemoryContext context;
     unsigned char *wire;
     size_t length;
+    uint64_t *verified_terms;
     ControlOpReceipt *items;
     int count;
 } ControlReceiptView;
@@ -5951,6 +5952,87 @@ control_json_index(JsonbValue *value,int64 *index)
     if (!value || value->type!=jbvNumeric) return false;
     *index=DatumGetInt64(DirectFunctionCall1(numeric_int8,NumericGetDatum(value->val.numeric)));
     return *index>0;
+}
+
+/* Hash original committed descriptors under the RDL lock. A neutral identity
+ * frame proves a term but omits the operation. Only this independent seal
+ * permits the sender to use compact application receipts for replication. */
+typedef struct ControlDescriptorChain
+{
+    unsigned char digest[PG_SHA256_DIGEST_LENGTH];
+    pg_cryptohash_ctx *hash;
+} ControlDescriptorChain;
+
+static int
+control_chain_entry(void *arg, uint64_t index, uint64_t term,
+                    const void *bytes, size_t length)
+{
+    ControlDescriptorChain *chain = arg;
+    unsigned char header[16];
+    raft_journal_put64(header, index);
+    raft_journal_put64(header + 8, term);
+    return pg_cryptohash_init(chain->hash) == 0 &&
+           pg_cryptohash_update(chain->hash, chain->digest, sizeof(chain->digest)) == 0 &&
+           pg_cryptohash_update(chain->hash, header, sizeof(header)) == 0 &&
+           pg_cryptohash_update(chain->hash, bytes, length) == 0 &&
+           pg_cryptohash_final(chain->hash, chain->digest, sizeof(chain->digest)) == 0 ? 0 : -1;
+}
+
+static bool
+control_image_seal(const unsigned char *wire, size_t length, unsigned char digest[32])
+{
+    uint32 bytes;
+    Jsonb *json;
+    JsonbValue *field;
+    if (length < 40 || memcmp(wire, "CIS1", 4))
+        return false;
+    bytes = raft_journal_get32(wire + 36);
+    if (!bytes || bytes > length - 40 || memchr(wire + length - bytes, 0, bytes))
+        return false;
+    json = DatumGetJsonbP(DirectFunctionCall1(jsonb_in,
+        CStringGetDatum(pnstrdup((const char *)wire + length - bytes, bytes))));
+    field = control_json_field(&json->root, "descriptor_sha256_chain");
+    return field && field->type == jbvString && field->val.string.len == 64 &&
+           hex_decode(field->val.string.val, 64, (char *)digest) == 32;
+}
+
+static bool
+control_capture_seal(RaftGroupCtx *ctx, uint64 cut, unsigned char digest[32])
+{
+    RaftJournalGuard guard;
+    ControlDescriptorChain chain = {0};
+    uint64 base, epoch, previous, previous_term, visited;
+    const void *image;
+    size_t bytes;
+    volatile bool sealed = false;
+    if (!raft_journal_open(ctx, &guard))
+        elog(ERROR, "could not open control journal for snapshot seal");
+    PG_TRY();
+    {
+        if (rdl_base_index(guard.journal, &base, &epoch) < 0 || base > cut)
+            elog(ERROR, "control journal changed during snapshot capture");
+        if (base && (rdl_get_local_control_image(guard.journal, &previous, &previous_term,
+                             &image, &bytes) < 0 || previous != base || previous_term != epoch))
+            elog(ERROR, "control journal is missing its typed predecessor");
+        sealed = !base || control_image_seal(image, bytes, chain.digest);
+        if (sealed && base < cut)
+        {
+            chain.hash = pg_cryptohash_create(PG_SHA256);
+            if (!chain.hash ||
+                rdl_visit_committed(guard.journal, base + 1, cut - base,
+                                    control_chain_entry, &chain, &visited) < 0 || visited != cut)
+                elog(ERROR, "could not seal the original committed control descriptors");
+        }
+        if (sealed)
+            memcpy(digest, chain.digest, sizeof(chain.digest));
+    }
+    PG_FINALLY();
+    {
+        if (chain.hash) pg_cryptohash_free(chain.hash);
+        raft_journal_close(&guard);
+    }
+    PG_END_TRY();
+    return sealed;
 }
 
 static bool
@@ -14000,7 +14082,7 @@ control_identity_replication_target(int node, RniNodeIdentity *identity)
  * promotes a learner; the ordinary election/commit paths must do that first. */
 static bool
 control_prefix_at_local_cut(unsigned char **bytes, size_t *length, int64 *term_out,
-                            int *observed_leader, bool compare_only)
+                            int *observed_leader, int64 compare_epoch)
 {
     RaftGroupCtx ctx;
     LOCKTAG transition;
@@ -14023,9 +14105,10 @@ control_prefix_at_local_cut(unsigned char **bytes, size_t *length, int64 *term_o
         term = ctx.cons->current_term;
         leader_id = ctx.cons->state == RAFT_LEADER ? pg_raft_node_id : ctx.cons->leader_id;
         eligible = (ctx.cons->state == RAFT_LEADER ||
-                    (compare_only && ctx.cons->state == RAFT_FOLLOWER)) && !ctx.g->hs_failed &&
+                    (compare_epoch > 0 && compare_epoch <= term && ctx.cons->state == RAFT_FOLLOWER)) && !ctx.g->hs_failed &&
                  !ctx.g->physical_conflict_pending;
         SpinLockRelease(&ctx.cons->mutex);
+        if (compare_epoch > 0 && compare_epoch <= term) term = compare_epoch;
         if (eligible && leader_id>0 && term > 0 && group_has_member(&ctx, pg_raft_node_id) &&
             (leader_id==pg_raft_node_id || group_has_member(&ctx,leader_id)) &&
             raft_journal_open(&ctx, &guard))
@@ -14056,7 +14139,7 @@ control_prefix_at_local_cut(unsigned char **bytes, size_t *length, int64 *term_o
 static bool
 control_prefix_build(unsigned char **bytes, size_t *length, int64 *term_out)
 {
-    return control_prefix_at_local_cut(bytes,length,term_out,NULL,false);
+    return control_prefix_at_local_cut(bytes,length,term_out,NULL,0);
 }
 
 PG_FUNCTION_INFO_V1(pg_raft_control_prefix_evidence);
@@ -14103,15 +14186,22 @@ pg_raft_control_prefix_evidence(PG_FUNCTION_ARGS)
     PG_RETURN_BYTEA_P(out);
 }
 
+typedef struct ControlReceiptWriter
+{
+    StringInfoData text;
+    bool legacy;
+} ControlReceiptWriter;
+
 static bool
 capture_control_receipt(void *arg,const RaftLogEntry *entry)
 {
-    StringInfo receipts=arg;
+    ControlReceiptWriter *writer = arg;
+    StringInfo receipts = &writer->text;
     bool referenced;
     if (!raft_control_data_reference(entry->op_type,entry->payload,pg_raft_node_id,&referenced))
         ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
             errmsg("unknown control state operation at index %lld",(long long)entry->index)));
-    if (strcmp(entry->op_type,PG_RAFT_OP_NOOP)==0) return true;
+    if (!strcmp(entry->op_type, PG_RAFT_OP_NOOP) && (writer->legacy || !strcmp(entry->payload, "{}"))) return true;
     if (receipts->len) appendStringInfoChar(receipts,',');
     appendStringInfo(receipts,"[%lld,%lld,",(long long)entry->index,(long long)entry->term);
     escape_json(receipts,entry->op_type);
@@ -14126,8 +14216,8 @@ capture_control_receipt(void *arg,const RaftLogEntry *entry)
  * read the typed journal image and suffix; application receipts never supply
  * missing consensus descriptors or authorize a term. */
 static bool
-capture_control_after_cut(RaftGroupCtx *ctx,int64 term,bool compare_only,int *leader,
-                          RcpProof *proof,StringInfo receipts)
+capture_control_after_cut(RaftGroupCtx *ctx,int64 expected,int64 term,bool compare_only,int *leader,
+                          RcpProof *proof,ControlReceiptWriter *receipts)
 {
     LOCKTAG transition=raft_transition_lock(ctx);
     RaftJournalGuard guard;
@@ -14140,7 +14230,7 @@ capture_control_after_cut(RaftGroupCtx *ctx,int64 term,bool compare_only,int *le
     {
         SpinLockAcquire(&ctx->cons->mutex);
         *leader=ctx->cons->state==RAFT_LEADER ? pg_raft_node_id : ctx->cons->leader_id;
-        eligible=ctx->cons->current_term==term && (ctx->cons->state==RAFT_LEADER ||
+        eligible=ctx->cons->current_term==expected && (ctx->cons->state==RAFT_LEADER ||
             (compare_only && ctx->cons->state==RAFT_FOLLOWER)) && !ctx->g->hs_failed &&
             !ctx->g->physical_conflict_pending;
         SpinLockRelease(&ctx->cons->mutex);
@@ -14204,7 +14294,9 @@ capture_control_state(bool native_image, const bytea *candidate)
     int source_leader=0;
     uint64 i;
     bool valid, owned, isnull, compacted;
-    StringInfoData header,receipts;
+    StringInfoData header;
+    ControlReceiptWriter receipts = {0};
+    unsigned char digest[32];
     Datum result = (Datum)0;
     MemoryContext caller = CurrentMemoryContext;
 
@@ -14218,19 +14310,27 @@ capture_control_state(bool native_image, const bytea *candidate)
     SpinLockAcquire(&ctx.cons->mutex);
     expected=ctx.cons->current_term;
     SpinLockRelease(&ctx.cons->mutex);
-    initStringInfo(&receipts);
+    initStringInfo(&receipts.text);
+    receipts.legacy = !native_image || (candidate &&
+        !control_image_seal((const unsigned char *)VARDATA_ANY(candidate), VARSIZE_ANY_EXHDR(candidate), digest));
     SpinLockAcquire(&ctx.log->mutex);
     compacted=ctx.log->base_index>0;
     SpinLockRelease(&ctx.log->mutex);
     term=expected;
+    if (candidate)
+    {
+        if (VARSIZE_ANY_EXHDR(candidate) < 40) return BoolGetDatum(false);
+        term = raft_journal_get64((const unsigned char *)VARDATA_ANY(candidate) + 16);
+        if (term <= 0 || term > expected) return BoolGetDatum(false);
+    }
     if ((!candidate && group_read_barrier(&ctx,expected)<=0) ||
-        !(compacted ? capture_control_after_cut(&ctx,term,candidate!=NULL,&source_leader,proof,&receipts) :
-          control_prefix_at_local_cut(&wire,&length,&term,&source_leader,candidate!=NULL)))
+        !(compacted ? capture_control_after_cut(&ctx,expected,term,candidate!=NULL,&source_leader,proof,&receipts) :
+          control_prefix_at_local_cut(&wire,&length,&term,&source_leader,candidate ? term : 0)))
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
             errmsg("control state snapshot requires an established local control history and current leader")));
     PG_TRY();
     {
-        if (term!=expected || (!compacted && rcp_decode(wire,length,&control_node_genesis,
+        if ((!candidate && term!=expected) || (!compacted && rcp_decode(wire,length,&control_node_genesis,
                 source_leader,term,proof)<0) ||
             raft_membership_encode_snapshot(&proof->config,config,sizeof(config),&config_len)<0)
             elog(ERROR,"control image has no verified native membership boundary");
@@ -14257,8 +14357,19 @@ capture_control_state(bool native_image, const bytea *candidate)
                 elog(ERROR,"cannot decode control entry at index %llu",(unsigned long long)i+1);
             capture_control_receipt(&receipts,&entry);
         }
-        appendStringInfoString(&header,receipts.data);
-        appendStringInfoString(&header,"]}");
+        appendStringInfoString(&header,receipts.text.data);
+        appendStringInfoChar(&header, ']');
+        if (native_image)
+        {
+            char seal[65];
+            if (!receipts.legacy && control_capture_seal(&ctx, proof->committed, digest))
+            {
+                hex_encode((const char *)digest, sizeof(digest), seal);
+                seal[64] = 0;
+                appendStringInfo(&header, ",\"descriptor_sha256_chain\":\"%s\"", seal);
+            }
+        }
+        appendStringInfoChar(&header, '}');
         if (!raft_persist_spi_begin(&owned)) elog(ERROR,"control projection capture requires SPI");
         if (SPI_execute("LOCK TABLE partdist.node_map,partdist.partition_map,"
                         "partdist.raft_group_genesis,partdist.table_activation_authorization "
@@ -14313,7 +14424,7 @@ capture_control_state(bool native_image, const bytea *candidate)
             PG_FINALLY(); { free(image); } PG_END_TRY();
         }
         SpinLockAcquire(&ctx.cons->mutex);
-        valid=ctx.cons->current_term==term &&
+        valid=ctx.cons->current_term==expected &&
               ((ctx.cons->state==RAFT_LEADER && source_leader==pg_raft_node_id) ||
                (candidate && ctx.cons->state==RAFT_FOLLOWER && ctx.cons->leader_id==source_leader));
         SpinLockRelease(&ctx.cons->mutex);
@@ -15130,199 +15241,6 @@ peer_last_log_index(RaftGroupCtx *ctx, RaftPeer *p)
     return val;
 }
 
-/*
- * InstallSnapshot 的发送侧（计划文档 §4 阶段 1 / §12.4 #7）。
- *
- * 只服务**控制面（组 0）**：它的状态机就是 partdist.node_map + partition_map，
- * 有紧凑表示，日志压缩掉的那一段只能靠它传输。数据组的状态机在 P3（物理回放）
- * 之前就是 parwal 字节流本身，"快照内容"与"日志内容"是同一份东西，装快照等于
- * 重放日志 —— 那样的快照只会是个假机制，所以这里不做。
- *
- * 载荷从 partdist.raft_snapshot 读（apply 时一直在写），因此**必须有 SPI**；
- * 调用方保证在 client backend 语境里（追平通道 / propose 路径）。
- * 用 PQexecParams 传参而不是拼串：node_map/partition_map 是任意长 JSON。
- */
-static bool
-send_install_snapshot(RaftGroupCtx *ctx, RaftPeer *p, int64 term, int64 base_idx, bool fresh)
-{
-    StringInfoData sql;
-    PGconn        *conn;
-    PGresult      *res;
-    bool           spi_owned;
-    bool           isnull;
-    char          *snap_idx = NULL;
-    char          *snap_term = NULL;
-    char          *node_map = NULL;
-    char          *partition_map = NULL;
-    char           s_term[32];
-    char           s_leader[16];
-    const char    *params[6];
-    int64          rt = 0;
-    int            ok_flag = 0;
-    bool           sent = false;
-    MemoryContext  oldctx;
-
-    if (ctx->group_id != RAFT_CONTROL_GROUP)
-        return false;
-    if (peer_in_backoff(p))
-        return false;
-    if (!raft_persist_spi_begin(&spi_owned))
-        return false;
-
-    initStringInfo(&sql);
-    appendStringInfo(&sql,
-                     "SELECT last_included_index::text, last_included_term::text, "
-                     "       node_map::text, partition_map::text "
-                     "  FROM partdist.raft_snapshot WHERE singleton = 1 "
-                     "   AND last_included_index >= %lld",
-                     (long long) (fresh ? PG_INT64_MAX : base_idx));   /* fresh：跳过旧快照，下面现做 */
-    if (SPI_execute(sql.data, true, 1) == SPI_OK_SELECT && SPI_processed > 0)
-    {
-        HeapTuple tup = SPI_tuptable->vals[0];
-        TupleDesc desc = SPI_tuptable->tupdesc;
-
-        oldctx = MemoryContextSwitchTo(TopTransactionContext);
-        snap_idx = TextDatumGetCString(SPI_getbinval(tup, desc, 1, &isnull));
-        snap_term = TextDatumGetCString(SPI_getbinval(tup, desc, 2, &isnull));
-        node_map = TextDatumGetCString(SPI_getbinval(tup, desc, 3, &isnull));
-        partition_map = TextDatumGetCString(SPI_getbinval(tup, desc, 4, &isnull));
-        MemoryContextSwitchTo(oldctx);
-    }
-    pfree(sql.data);
-    raft_persist_spi_end(spi_owned);
-
-    if (snap_idx == NULL || node_map == NULL || partition_map == NULL)
-    {
-        /*
-         * P7-N59 兜底：快照表落后于基点（压缩时的事务回滚过）。用本节点当前的控制面状态
-         * （已 apply 到 last_applied 的 node_map / partition_map）现做一份快照再发 ——
-         * 控制面快照本来就只是这两张表在某个已 apply 位点上的样子。
-         */
-        int64 applied;
-        int64 aterm = 0;
-
-        SpinLockAcquire(&ctx->log->mutex);
-        applied = ctx->log->last_applied;
-        SpinLockRelease(&ctx->log->mutex);
-        if (applied >= base_idx && log_term_at(ctx, applied, &aterm) && aterm > 0 &&
-            raft_persist_spi_begin(&spi_owned))
-        {
-            initStringInfo(&sql);
-            appendStringInfo(&sql,
-                             "INSERT INTO partdist.raft_snapshot "
-                             "(singleton, last_included_index, last_included_term, node_map, partition_map, updated_at) "
-                             "SELECT 1, %lld, %lld, "
-                             "COALESCE((SELECT jsonb_agg(to_jsonb(n) ORDER BY n.node_id) FROM partdist.node_map n), '[]'::jsonb), "
-                             "COALESCE((SELECT jsonb_agg(to_jsonb(p) ORDER BY p.partition_id) FROM partdist.partition_map p), '[]'::jsonb), "
-                             "now() "
-                             "ON CONFLICT (singleton) DO UPDATE SET "
-                             "last_included_index = EXCLUDED.last_included_index, "
-                             "last_included_term = EXCLUDED.last_included_term, "
-                             "node_map = EXCLUDED.node_map, "
-                             "partition_map = EXCLUDED.partition_map, updated_at = now() "
-                             "RETURNING last_included_index::text, last_included_term::text, node_map::text, partition_map::text",
-                             (long long) applied, (long long) aterm);
-            if (SPI_execute(sql.data, false, 0) == SPI_OK_INSERT_RETURNING && SPI_processed > 0)
-            {
-                HeapTuple tup = SPI_tuptable->vals[0];
-                TupleDesc desc = SPI_tuptable->tupdesc;
-
-                oldctx = MemoryContextSwitchTo(TopTransactionContext);
-                snap_idx = TextDatumGetCString(SPI_getbinval(tup, desc, 1, &isnull));
-                snap_term = TextDatumGetCString(SPI_getbinval(tup, desc, 2, &isnull));
-                node_map = TextDatumGetCString(SPI_getbinval(tup, desc, 3, &isnull));
-                partition_map = TextDatumGetCString(SPI_getbinval(tup, desc, 4, &isnull));
-                MemoryContextSwitchTo(oldctx);
-                elog(LOG, "pg_raft: 组 0 快照表落后于基点 %lld，按当前已 apply 位点 %lld 现做一份快照发给落后成员",
-                     (long long) base_idx, (long long) applied);
-            }
-            pfree(sql.data);
-            raft_persist_spi_end(spi_owned);
-        }
-    }
-    if (snap_idx == NULL || node_map == NULL || partition_map == NULL)
-    {
-        elog(WARNING,
-             "pg_raft: 组 0 已压缩到 %lld，但快照表里没有可用载荷，无法为落后成员装快照",
-             (long long) base_idx);
-        return false;
-    }
-
-    conn = peer_conn_get(p);
-    if (conn == NULL)
-    {
-        peer_mark_result(p, false);
-        return false;
-    }
-
-    snprintf(s_term, sizeof(s_term), "%lld", (long long) term);
-    snprintf(s_leader, sizeof(s_leader), "%d", pg_raft_node_id);
-    params[0] = s_term;
-    params[1] = s_leader;
-    params[2] = snap_idx;
-    params[3] = snap_term;
-    params[4] = node_map;
-    params[5] = partition_map;
-
-    res = pq_exec_params_bounded(conn,
-                       "SELECT partdist.pg_raft_install_snapshot("
-                       "$1::bigint, $2::int, $3::bigint, $4::bigint, $5::text, $6::text)",
-                       6, params);
-    if (res == NULL)
-    {
-        peer_conn_reset(peer_slot_of(p));
-        peer_mark_result(p, false);
-        return false;
-    }
-    if (PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) == 1)
-        sent = parse_resp2(PQgetvalue(res, 0, 0), &rt, &ok_flag);
-    else if (PQstatus(conn) != CONNECTION_OK)
-    {
-        PQclear(res);
-        peer_conn_reset(peer_slot_of(p));
-        peer_mark_result(p, false);
-        return false;
-    }
-    else
-        elog(WARNING, "pg_raft: InstallSnapshot 到 node %d 失败: %s",
-             p->node_id, PQerrorMessage(conn));
-    PQclear(res);
-    peer_mark_result(p, true);
-
-    if (!sent)
-        return false;
-
-    if (rt > term)
-    {
-        step_down_if_higher(ctx, rt);
-        return true;            /* 已降级，本轮到此为止 */
-    }
-
-    if (ok_flag && rt == term)
-    {
-        int   slot = peer_slot_of(p);
-        int64 installed;
-
-        /*
-         * 游标要按**快照行里的 index** 记，不能按调用方传进来的 base_idx。
-         * 取载荷的 WHERE 是 `last_included_index >= base_idx`：两者之间又压缩了
-         * 一轮的话，对端装到的是更新的那个点。此时若按 base_idx 记 match/next，
-         * leader 下一轮会去补 base_idx+1 —— 那条在对端已随压缩删掉，prev 检查
-         * 取不到 term 只能拒绝，白白退一轮 nextIndex 才重新触发快照。
-         */
-        installed = strtoll(snap_idx, NULL, 10);
-        if (installed < base_idx)
-            installed = base_idx;
-
-        if (!raft_record_peer_match(ctx, slot, term, installed, true, false))
-            return false;
-        elog(LOG, "pg_raft: 已向 node %d 安装组 0 快照（last_included_index=%lld）",
-             p->node_id, (long long) installed);
-        return true;
-    }
-    return false;
-}
-
 static bool
 send_rpc_msg(RaftPeer *p, const char *msg, int64 *resp_term, int *resp_flag)
 {
@@ -15759,6 +15677,176 @@ peer_stamp(RaftGroupCtx *ctx, int peer_slot, bool responded)
     SpinLockRelease(&ctx->log->mutex);
 }
 
+/* Reconstitute only the operation omitted by the image writer. Before any
+ * descriptor leaves this process, compare the complete reconstructed stream
+ * with the chain computed from original RDL bytes at capture. Older images
+ * without the independent seal cannot establish missing descriptors. */
+static void
+control_transfer_entry(const ControlReceiptView *view, int position,
+                       int64 index, int64 term, RaftLogEntry *entry)
+{
+    memset(entry, 0, sizeof(*entry));
+    entry->index = index;
+    entry->term = term;
+    if (position < view->count && view->items[position].index == index)
+    {
+        const ControlOpReceipt *item = &view->items[position];
+        if (item->term != term)
+            elog(ERROR, "control snapshot receipt term differs at " INT64_FORMAT, index);
+        memcpy(entry->op_type, item->op, item->op_length);
+        memcpy(entry->payload, item->body, item->body_length);
+    }
+    else
+    {
+        strlcpy(entry->op_type, PG_RAFT_OP_NOOP, sizeof(entry->op_type));
+        strlcpy(entry->payload, "{}", sizeof(entry->payload));
+    }
+}
+
+static bool
+control_transfer_view(RaftGroupCtx *ctx, RaftDurableLog *journal, uint64 cut, uint64 epoch)
+{
+    ControlReceiptView *view = &control_receipt_cache;
+    RaftLogEntry entry;
+    unsigned char expected[32];
+    ControlDescriptorChain chain = {0};
+    uint64_t *terms;
+    int at = 0;
+    volatile bool valid = false;
+    if (!cut || cut > RCP_MAX_ENTRIES || control_snapshot_receipt(ctx, journal, cut, &entry) < 0)
+        return false;
+    if (view->verified_terms)
+        return true;
+    if (!control_image_seal(view->wire, view->length, expected))
+        return false;
+    terms = palloc(sizeof(*terms) * cut);
+    if (rni_control_image_terms(journal, &control_node_genesis, cut, epoch, terms) < 0)
+        return false;
+    chain.hash = pg_cryptohash_create(PG_SHA256);
+    if (!chain.hash)
+        elog(ERROR, "could not initialize control snapshot verification");
+    PG_TRY();
+    {
+        for (uint64 i = 1; i <= cut; i++)
+        {
+            unsigned char *bytes;
+            size_t length;
+            CHECK_FOR_INTERRUPTS();
+            control_transfer_entry(view, at, i, terms[i - 1], &entry);
+            if (at < view->count && view->items[at].index == i)
+                at++;
+            bytes = raft_journal_encode(entry.op_type, entry.payload, NULL, &length);
+            if (!bytes || control_chain_entry(&chain, i, entry.term, bytes, length) < 0)
+                elog(ERROR, "could not verify compacted control descriptor");
+            pfree(bytes);
+        }
+        valid = at == view->count && !memcmp(expected, chain.digest, sizeof(expected));
+        if (valid)
+        {
+            view->verified_terms = MemoryContextAlloc(view->context, sizeof(*terms) * cut);
+            memcpy(view->verified_terms, terms, sizeof(*terms) * cut);
+        }
+    }
+    PG_FINALLY();
+    {
+        pg_cryptohash_free(chain.hash);
+        pfree(terms);
+    }
+    PG_END_TRY();
+    return valid;
+}
+
+/* A separately committed stage is followed by a separately confirmed RDL
+ * activation. Sending the identical bytes again resolves a lost response. */
+static bool
+control_cut_rpc(PGconn *conn, int slot, const char *sql, const char *encoded, int64 cut)
+{
+    const char *params[] = {encoded};
+    PGresult *res = pq_exec_params_bounded(conn, sql, 1, params);
+    char expected[32];
+    bool ok;
+    if (!res)
+    {
+        peer_conn_reset(slot);
+        return false;
+    }
+    snprintf(expected, sizeof(expected), INT64_FORMAT, cut);
+    ok = PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) == 1 &&
+         !PQgetisnull(res, 0, 0) && !strcmp(PQgetvalue(res, 0, 0), expected);
+    if (!ok && PQresultStatus(res) != PGRES_TUPLES_OK)
+        elog(DEBUG1, "pg_raft: control snapshot RPC at " INT64_FORMAT " awaits receiver: %s",
+             cut, PQresultErrorMessage(res));
+    PQclear(res);
+    return ok;
+}
+
+static void
+send_control_snapshot(RaftGroupCtx *ctx, int slot, int64 term, int64 base, int64 next)
+{
+    RaftJournalGuard guard;
+    RaftLogEntry entry;
+    uint64 cut, epoch;
+    int64 previous_term = 0, response_term;
+    int accepted;
+    char *volatile encoded = NULL;
+    volatile bool valid = false;
+    PGconn *conn;
+    if (ctx->group_id != RAFT_CONTROL_GROUP || next <= 0 || next > base ||
+        peer_in_backoff(&peers[slot]) || !raft_journal_open(ctx, &guard))
+        return;
+    PG_TRY();
+    {
+        ControlReceiptView *view = &control_receipt_cache;
+        valid = rdl_base_index(guard.journal, &cut, &epoch) == 0 &&
+                cut == (uint64)base && control_transfer_view(ctx, guard.journal, cut, epoch);
+        if (valid)
+        {
+            int lo = 0, hi = view->count;
+            while (lo < hi)
+            {
+                int mid = lo + (hi - lo) / 2;
+                if (view->items[mid].index < next) lo = mid + 1;
+                else hi = mid;
+            }
+            control_transfer_entry(view, lo, next, view->verified_terms[next - 1], &entry);
+            previous_term = next > 1 ? view->verified_terms[next - 2] : 0;
+            if (next == base)
+            {
+                encoded = palloc(2 * view->length + 1);
+                hex_encode((const char *)view->wire, view->length, encoded);
+                encoded[2 * view->length] = 0;
+            }
+        }
+    }
+    PG_FINALLY(); { raft_journal_close(&guard); } PG_END_TRY();
+    if (!valid || !send_append_entries_rpc(ctx, &peers[slot], term, pg_raft_node_id,
+            next - 1, previous_term, next, next, entry.term, entry.op_type,
+            entry.payload, NULL, &response_term, &accepted))
+        return;
+    if (response_term > term)
+    {
+        step_down_if_higher(ctx, response_term);
+        return;
+    }
+    if (response_term != term)
+        return;
+    if (!accepted)
+    {
+        raft_record_peer_nack(ctx, slot, term, next - 1, false);
+        return;
+    }
+    if (next == base)
+    {
+        conn = peer_conn_get(&peers[slot]);
+        if (!conn || !control_cut_rpc(conn, slot,
+                "SELECT partdist.pg_raft_stage_control_snapshot(decode($1,'hex'))", encoded, base) ||
+            !control_cut_rpc(conn, slot,
+                "SELECT partdist.pg_raft_activate_control_snapshot(decode($1,'hex'))", encoded, base))
+            return;
+    }
+    (void)raft_record_peer_match(ctx, slot, term, next, true, false);
+}
+
 static void
 replicate_to_peer(RaftGroupCtx *ctx, int peer_slot)
 {
@@ -15842,7 +15930,22 @@ replicate_to_peer(RaftGroupCtx *ctx, int peer_slot)
          * a heartbeat pass without SPI says nothing about the leader's RDL.
          * Only the retained suffix below can reveal a missing descriptor. */
         if (raft_spi_ctx)
-            (void) send_install_snapshot(ctx, &peers[peer_slot], term, base_idx, false);
+        {
+            MemoryContext caller = CurrentMemoryContext;
+            MemoryContext transfer = AllocSetContextCreate(caller, "control snapshot transfer",
+                                                           ALLOCSET_DEFAULT_SIZES);
+            PG_TRY();
+            {
+                MemoryContextSwitchTo(transfer);
+                send_control_snapshot(ctx, peer_slot, term, base_idx, next_idx);
+            }
+            PG_FINALLY();
+            {
+                MemoryContextSwitchTo(caller);
+                MemoryContextDelete(transfer);
+            }
+            PG_END_TRY();
+        }
         return;
     }
 
@@ -25018,8 +25121,6 @@ control_term_progress_locked(RaftGroupCtx *ctx, int64 term,
 {
     RaftJournalGuard guard;
     uint64 last = 0, commit = 0, commit_term = 0, last_term = 0;
-    const void *bytes;
-    size_t len;
     bool leader, valid;
     int64 shared_last, shared_commit;
 
@@ -25042,10 +25143,10 @@ control_term_progress_locked(RaftGroupCtx *ctx, int64 term,
             last <= PG_INT64_MAX && commit <= last &&
             last == (uint64) shared_last && commit == (uint64) shared_commit;
     if (valid && commit > 0)
-        valid = rdl_get(guard.journal, commit, &commit_term, &bytes, &len) == 0 &&
+        valid = rdl_term_at(guard.journal, commit, &commit_term) == 0 &&
                 commit_term > 0 && commit_term <= (uint64) term;
     if (valid && last > 0)
-        valid = rdl_get(guard.journal, last, &last_term, &bytes, &len) == 0 &&
+        valid = rdl_term_at(guard.journal, last, &last_term) == 0 &&
                 last_term > 0 && last_term <= (uint64) term;
     raft_journal_close(&guard);
     if (!valid)
