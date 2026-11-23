@@ -149,8 +149,7 @@ class PreflightTests(unittest.TestCase):
                                       ('partdist', 'storage_try_hook_installed', False),
                                       ('partdist', 'storage_held_hook_installed', False),
                                       ('partdist', 'api_version', True),
-                                      ('driver', 'driver_prepare_ready', False),
-                                      ('driver', 'remote_commits_blocked', True),
+                                      ('first_shard', 'router_hooks_ready', False),
                                       ('worker_create', 'citus_version', 0),
                                       ('worker_create', 'scram_plus_probe_present', False),
                                       ('worker_create', 'scram_plus_probe_version', 0),
@@ -184,23 +183,19 @@ class PreflightTests(unittest.TestCase):
 
     def test_control_admission_reports_unready_data_without_granting_capabilities(self):
         report = copy.deepcopy(cli.ADD_BINARY_PROTOCOL_REQUIRED)
-        report['driver'].update(kernel_hook_slots_present=False,
-                                citus_scoped_hook_present=False,
-                                driver_prepare_ready=False, remote_commits_blocked=True)
+        report['first_shard']['router_hooks_ready'] = False
         for key, value in report['worker_create'].items():
             report['worker_create'][key] = False if type(value) is bool else 0
         db = Mock(json=Mock(return_value=copy.deepcopy(report)))
         observed = cli._add_binary_protocol(db, 'node3', 5434, '目标节点',
                                             require_business_ready=False)
         self.assertEqual(observed, report)
-        self.assertFalse(observed['driver']['driver_prepare_ready'])
-        self.assertTrue(observed['driver']['remote_commits_blocked'])
+        self.assertFalse(observed['first_shard']['router_hooks_ready'])
         with self.assertRaises(cli.ScaleError):
             cli._add_binary_protocol(db, 'node3', 5434, '目标节点')
 
     def test_control_admission_still_rejects_unknown_or_malformed_data_abi(self):
-        for component, field, value in [('driver', 'api_version', 0),
-                                         ('driver', 'driver_prepare_ready', 0),
+        for component, field, value in [('first_shard', 'router_hooks_ready', 0),
                                          ('worker_create', 'provider_version', 1),
                                          ('worker_create', 'provider_version', 3),
                                          ('worker_create', 'scram_plus_probe_present', None),

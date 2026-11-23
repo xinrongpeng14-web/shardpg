@@ -54,8 +54,7 @@ CREATE FUNCTION partdist.pg_raft_replication_protocol() RETURNS jsonb LANGUAGE s
  SELECT '{"protocol":1,"rdl_data_format":4,"follower_ingress":1,"exact_parwal_callback":1,"foreign_callback":1,"conflict_callback":1,"primary_switch_callback":1,"capture_required":true}'::jsonb $$;
 CREATE FUNCTION partdist.pg_partdist_replication_protocol() RETURNS jsonb LANGUAGE sql AS $$
  SELECT '{"api_version":1,"exact_record_scoped_proof":1,"foreign_verifier":1,"durable_conflict_intent":1,"primary_switch_scoped_proof":1,"recovery_demote_scoped_proof":1,"partwal_sql_storage_fence":1,"prepare_capture_version":2,"storage_try_hook_installed":true,"storage_held_hook_installed":true,"capture_hook_required":true,"replicate_hook_required_for_touched":true,"prepare_hook_installed":true,"capture_hook_installed":true,"replicate_hook_installed":true}'::jsonb $$;
-CREATE FUNCTION partdist.dtx_driver_protocol_status() RETURNS jsonb LANGUAGE sql AS $$
- SELECT '{"api_version":1,"kernel_hook_slots_present":true,"citus_scoped_hook_present":true,"driver_prepare_ready":true,"remote_commits_blocked":false}'::jsonb $$;
+CREATE FUNCTION partdist.dtx_router_hooks_ready() RETURNS boolean LANGUAGE sql AS $$ SELECT true $$;
 CREATE FUNCTION partdist.worker_create_capabilities() RETURNS jsonb LANGUAGE sql AS $$
  SELECT '{"pg_symbol_present":true,"pg_version":1,"pg_bound":true,"scram_plus_probe_present":true,"scram_plus_probe_version":1,"citus_symbol_present":true,"citus_version":2,"citus_slot_nonnull":true,"citus_consumer_installed":true,"provider_version":2,"provider_callbacks_complete":true,"branch_verifier_present":true,"branch_set_verifier_present":true,"citus_task_provider_present":true,"citus_database_state_provider_present":true,"db_bind_provider_present":true,"recovery_database_provider_present":true,"recovery_fileset_provider_present":true,"current_authorization_proven":false}'::jsonb $$;
 CREATE FUNCTION partdist.shard_storage_fence(oid) RETURNS boolean LANGUAGE sql AS $$ SELECT true $$;
@@ -192,21 +191,19 @@ DO $f$ DECLARE message text; missing text; original jsonb; BEGIN
   RAISE EXCEPTION 'missing worker provider changed members or called remote mutation';
  END IF;
 END $f$;
-CREATE OR REPLACE FUNCTION partdist.dtx_driver_protocol_status() RETURNS jsonb LANGUAGE sql AS $$
- SELECT '{"api_version":1,"kernel_hook_slots_present":true,"citus_scoped_hook_present":true,"driver_prepare_ready":false,"remote_commits_blocked":true}'::jsonb $$;
+CREATE OR REPLACE FUNCTION partdist.dtx_router_hooks_ready() RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
 DO $f$ DECLARE message text; BEGIN
  BEGIN PERFORM partdist.replica_move_activation_preflight(1001,3);
-  RAISE EXCEPTION 'unavailable VACU driver was accepted';
+  RAISE EXCEPTION 'unavailable first-shard coordination was accepted';
  EXCEPTION WHEN object_not_in_prerequisite_state THEN
   GET STACKED DIAGNOSTICS message=MESSAGE_TEXT;
-  IF position('VACU local driver PREPARE' in message)=0 THEN RAISE EXCEPTION 'unexpected failure: %',message; END IF;
+  IF position('first-shard coordination' in message)=0 THEN RAISE EXCEPTION 'unexpected failure: %',message; END IF;
  END;
  IF (SELECT voters FROM partdist.test_state)<>ARRAY[1,2] OR (SELECT calls FROM partdist.test_state)<>0 THEN
-  RAISE EXCEPTION 'driver preflight changed members or called remote mutation';
+  RAISE EXCEPTION 'first-shard preflight changed members or called remote mutation';
  END IF;
 END $f$;
-CREATE OR REPLACE FUNCTION partdist.dtx_driver_protocol_status() RETURNS jsonb LANGUAGE sql AS $$
- SELECT '{"api_version":1,"kernel_hook_slots_present":true,"citus_scoped_hook_present":true,"driver_prepare_ready":true,"remote_commits_blocked":false}'::jsonb $$;
+CREATE OR REPLACE FUNCTION partdist.dtx_router_hooks_ready() RETURNS boolean LANGUAGE sql AS $$ SELECT true $$;
 UPDATE partdist.test_bad_protocol SET bad=true;
 DO $f$ DECLARE message text; BEGIN
  BEGIN PERFORM partdist.replica_move_activation_preflight(1001,3);

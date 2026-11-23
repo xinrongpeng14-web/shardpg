@@ -317,7 +317,7 @@ ADD_SQL_CONTRACT = (
     'partdist.dtx_refresh_required(bigint)',
     'partdist.dtx_deliver_terminal(bigint,bigint,integer,bigint)',
     'partdist.dtx_router_hooks_ready()',
-    'partdist.dtx_driver_protocol_status()',
+    'partdist.dtx_branch_ready()',
     'partdist.pg_raft_membership_status(bigint)',
     'partdist.pg_raft_node_identity_status()',
     'partdist.node_admission_observation()',
@@ -358,7 +358,7 @@ LEFT JOIN pg_catalog.pg_proc p ON p.oid = pg_catalog.to_regprocedure(expected.si
 ADD_BINARY_PROTOCOL_PROBE = """SELECT pg_catalog.jsonb_build_object(
  'raft',partdist.pg_raft_replication_protocol(),
  'partdist',partdist.pg_partdist_replication_protocol(),
- 'driver',partdist.dtx_driver_protocol_status() - 'local_transaction_requires_prepare',
+ 'first_shard',jsonb_build_object('router_hooks_ready',partdist.dtx_router_hooks_ready()),
  'worker_create',partdist.worker_create_capabilities())::text"""
 ADD_BINARY_PROTOCOL_REQUIRED = {
     'raft': {'protocol': 1, 'rdl_data_format': 4, 'follower_ingress': 1,
@@ -372,9 +372,7 @@ ADD_BINARY_PROTOCOL_REQUIRED = {
                  'capture_hook_required': True, 'replicate_hook_required_for_touched': True,
                  'prepare_hook_installed': True, 'capture_hook_installed': True,
                  'replicate_hook_installed': True},
-    'driver': {'api_version': 1, 'kernel_hook_slots_present': True,
-               'citus_scoped_hook_present': True, 'driver_prepare_ready': True,
-               'remote_commits_blocked': False},
+    'first_shard': {'router_hooks_ready': True},
     'worker_create': {'pg_symbol_present': True, 'pg_version': 1, 'pg_bound': True,
                       'scram_plus_probe_present': True, 'scram_plus_probe_version': 1,
                       'citus_symbol_present': True, 'citus_version': 2,
@@ -867,7 +865,7 @@ def _add_binary_protocol(psql: Psql, host: str, port: int, label: str,
             # compare it byte-for-value across all nodes below. Readiness for
             # these separate data operations remains mandatory in their server
             # preflights. Never advertise an unimplemented provider as ready.
-            if not require_business_ready and component in ('driver', 'worker_create'):
+            if not require_business_ready and component in ('first_shard', 'worker_create'):
                 if type(observed) is not type(expected):
                     raise ScaleError(f'{label} ({host}:{port}) 的 {component} 协议字段 {field} 类型无效。')
                 allowed = (expected,) if field == 'api_version' else (0, expected)
@@ -915,12 +913,10 @@ def _check_add_sql_contract(psql: Psql, coord: dict, nodes: list[dict], identiti
             raise ScaleError(f'{label} ({host}:{port}) 的加载中复制协议与协调者不一致；'
                              f'差异字段：{", ".join(changed) or "附加协议字段"}；'
                              '请核对扩展二进制、服务预加载与一致的升级记录。')
-    driver = reference_binary['driver']
     worker = reference_binary['worker_create']
-    if any(driver[field] != expected for field, expected in ADD_BINARY_PROTOCOL_REQUIRED['driver'].items()):
-        print(f"VACU 驱动能力报告 driver_prepare_ready={driver['driver_prepare_ready']}，"
-              f"remote_commits_blocked={driver['remote_commits_blocked']}。"
-              "请核对内核和 Citus 的事务钩子再接入业务。", file=sys.stderr)
+    if not reference_binary['first_shard']['router_hooks_ready']:
+        print('VACU 首分片协调尚未就绪。请核对 Citus 分支及委托钩子、VACU 配置和 fsync。',
+              file=sys.stderr)
     if any(worker[field] != expected for field, expected in ADD_BINARY_PROTOCOL_REQUIRED['worker_create'].items()):
         print(f"worker 创建能力报告 native_immutable_schema_profile_version="
               f"{worker.get('native_immutable_schema_profile_version', 0)}，"

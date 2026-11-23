@@ -1,9 +1,9 @@
-# 首个分片协调事务（源码改动，尚未完成集群验收）
+# 首个分片协调事务
 
-本协议取代数据事务原来的 master 驱动 prepare 路径。master 在路由前取得
+master 不承载业务分片。客户端 SQL 由 master 接收，Citus 将分片任务路由到对应的 Worker。master 在路由前取得
 `gxid` 和 `start_ts`，将同一上下文传给所有分支。首个成功登记到达的分片成为
 协调分片；并发到达以 TSO/router 上 `dtx_route` 唯一键的登记顺序为准。
-这张表只保存路由，不保存参与者、投票或决议。
+这张表只保存路由。参与分支、投票和决议由首分片协调者处理。一笔事务只绑定一个协调分片，该分片换主后由同组的新 leader 恢复。
 
 ## 正常流程
 
@@ -23,7 +23,7 @@
 6. 协调者收齐成功票，先把不带时间戳的 `DTX_COMMIT_DECISION(kind=6)`
    复制到协调分片 Raft 多数派；这是不可撤销的 COMMIT decision。
 7. decision 成功后才向 TSO 申请 `commit_ts`，再把该时间戳随 `kind=2` 记录
-   复制到协调组，保证恢复和重试使用同一权威时间戳。尚无时间戳时不广播 commit。
+   复制到协调组，保证恢复和重试使用同一权威时间戳。尚无时间戳时不广播 commit。TSO 通常在已经持久化的发号区间内从内存取号。当前每次预留 100,000 个号，跨区间时先同步高水位再发号。
 8. 时间戳持久化后即可通过 router 返回客户端。独立的
    `pg_partdist asynchronous commit` worker 读取持久化决议并分发
    `dtx_finish_decision(gxid,coord,verdict,commit_ts)`；客户端路径不等分片回复。
@@ -67,7 +67,7 @@
 
 ## 构建和安装
 
-这是源码及补丁交付，仓库的 `pg-install` 二进制尚未重建，也没有改动运行集群。
+`dtx_router_hooks_ready()` 核验实际加载的 Citus 分支及委托钩子、首分片协议、两阶段提交和 fsync 配置。旧路由端本地驱动已移除。历史封存记录的读取和收尾接口供恢复使用。
 
 1. 在 Citus 13.1.0 源码上，依次应用已有的 `citus-0002`、`citus-0003` 和新增的
    `citus-0004-first-shard-coordinator.patch`。第四个补丁新增分支 BEGIN 接口及

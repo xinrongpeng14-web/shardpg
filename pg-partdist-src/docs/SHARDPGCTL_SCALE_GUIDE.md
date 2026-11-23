@@ -460,11 +460,11 @@ SELECT gid, prepared FROM pg_prepared_xacts ORDER BY prepared;
 SELECT current_setting('archive_mode') AS archive_mode,
        current_setting('wal_keep_size') AS wal_keep_size,
        current_setting('pg_partdist.native_wal_archive_directory') AS local_archive;
-SELECT partdist.dtx_driver_protocol_status(), partdist.worker_create_capabilities();
+SELECT partdist.dtx_router_hooks_ready(), partdist.worker_create_capabilities();
 SELECT partdist.node_recovery_ready(), partdist.demux_is_ready();
 ```
 
-VACU 业务要求 `driver_prepare_ready=true` 和 `remote_commits_blocked=false`。使用原生不可变表结构协议时，worker 创建能力应报告 `native_immutable_schema_profile_version=1` 以及已绑定的 PG、Citus 消费者和身份验证接口。具体关系、文件和写入权限在每次请求上核验。`pg_raft_group_membership_change_supported(0)` 检查控制组分阶段成员变更。数据组通过带请求 UUID 的 learner 接纳、追平、投票成员切换和清理流程变更成员。
+VACU 业务要求 `dtx_router_hooks_ready()` 为真。路由节点交接原执行连接，首分片协调者发起 PREPARE、收集投票和持久化统一决议。使用原生不可变表结构协议时，worker 创建能力应报告 `native_immutable_schema_profile_version=1` 以及已绑定的 PG、Citus 消费者和身份验证接口。具体关系、文件和写入权限在每次请求上核验。`pg_raft_group_membership_change_supported(0)` 检查控制组分阶段成员变更。数据组通过带请求 UUID 的 learner 接纳、追平、投票成员切换和清理流程变更成员。
 
 数据组可以在原始放置副本的定向物理基线完整提交后建立快照。在协调数据库查出原操作保存的请求 UUID。在数据组当前 leader 的管理数据库，以超级用户、自动提交分别执行以下语句。`group_id` 和 `request_id` 为 psql 变量，应取自同一条恢复记录。
 

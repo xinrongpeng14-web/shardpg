@@ -9630,12 +9630,12 @@ DECLARE leader integer; status jsonb; own jsonb; remote jsonb; node integer;
  query text := $q$SELECT jsonb_build_object(
   'raft',partdist.pg_raft_replication_protocol(),
   'partdist',partdist.pg_partdist_replication_protocol(),
-  'driver',partdist.dtx_driver_protocol_status() - 'local_transaction_requires_prepare',
+  'first_shard_ready',partdist.dtx_router_hooks_ready(),
   'worker_create',partdist.worker_create_capabilities(),
   'voter_physical_status',to_regprocedure('partdist.replica_physical_status(bigint,boolean)') IS NOT NULL,
   'cleanup_lock_target',to_regprocedure('partdist.replica_cleanup_lock_target(text,bigint,uuid)') IS NOT NULL,
   'interfaces',jsonb_build_array(
-   to_regprocedure('partdist.dtx_driver_protocol_status()') IS NOT NULL,
+   to_regprocedure('partdist.dtx_router_hooks_ready()') IS NOT NULL,
    to_regprocedure('partdist.partwal_conflict_durable_intent(oid)') IS NOT NULL,
    to_regprocedure('partdist.shard_storage_fence(oid)') IS NOT NULL,
    to_regprocedure('partdist.partwal_verify_foreign_and_sync_record(oid,bigint,pg_lsn,integer,integer,integer,bigint,bytea)') IS NOT NULL,
@@ -9647,7 +9647,6 @@ DECLARE leader integer; status jsonb; own jsonb; remote jsonb; node integer;
    to_regprocedure('partdist.replica_cleanup_fence_authority(bigint,text,boolean)') IS NOT NULL))::text$q$;
  expected_raft jsonb := '{"protocol":1,"rdl_data_format":4,"learner_prefix_format":2,"follower_ingress":1,"exact_parwal_callback":1,"foreign_callback":1,"conflict_callback":1,"primary_switch_callback":1,"capture_required":true}'::jsonb;
  expected_partdist jsonb := '{"api_version":1,"exact_record_scoped_proof":1,"foreign_verifier":1,"durable_conflict_intent":1,"primary_switch_scoped_proof":1,"recovery_demote_scoped_proof":1,"partwal_sql_storage_fence":1,"prepare_capture_version":2,"storage_try_hook_installed":true,"storage_held_hook_installed":true,"capture_hook_required":true,"replicate_hook_required_for_touched":true,"prepare_hook_installed":true,"capture_hook_installed":true,"replicate_hook_installed":true}'::jsonb;
- expected_driver jsonb := '{"api_version":1,"kernel_hook_slots_present":true,"citus_scoped_hook_present":true,"driver_prepare_ready":true,"remote_commits_blocked":false}'::jsonb;
  expected_worker jsonb := '{"pg_symbol_present":true,"pg_version":1,"pg_bound":true,"scram_plus_probe_present":true,"scram_plus_probe_version":1,"citus_symbol_present":true,"citus_version":2,"citus_slot_nonnull":true,"citus_consumer_installed":true,"provider_version":2,"provider_callbacks_complete":true,"branch_verifier_present":true,"branch_set_verifier_present":true,"citus_task_provider_present":true,"citus_database_state_provider_present":true,"db_bind_provider_present":true,"recovery_database_provider_present":true,"recovery_fileset_provider_present":true}'::jsonb;
  -- The native immutable-layout implementation has its own actual callback
  -- profile. It does not install the legacy mutable-FSI provider or advertise
@@ -9655,7 +9654,7 @@ DECLARE leader integer; status jsonb; own jsonb; remote jsonb; node integer;
  -- Citus hook consumers and native database identity/recovery providers;
  -- typed authorization, layout, baseline and each write remain checked in
  -- the worker. This only selects a supported implementation, never an
- -- authorization or a reason to relax the independent VACU driver gate.
+ -- authorization or a reason to relax the first-shard coordination check.
  expected_native_worker jsonb := '{"pg_symbol_present":true,"pg_version":1,"pg_bound":true,"scram_plus_probe_present":true,"scram_plus_probe_version":1,"citus_symbol_present":true,"citus_version":2,"citus_slot_nonnull":true,"citus_consumer_installed":true,"db_bind_provider_present":true,"recovery_database_provider_present":true,"native_immutable_schema_profile_version":1}'::jsonb;
 BEGIN
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper)
@@ -9672,10 +9671,9 @@ BEGIN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: group %s cannot inspect loaded protocol or leader: %s',p_group,SQLERRM),
    HINT='Check matching installed extension binaries, SQL, management authentication and data-group quorum; retry the original operation.';
  END;
- IF NOT(coalesce(own->'driver','{}'::jsonb) @> expected_driver) THEN
-  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: group %s VACU local driver PREPARE and decision recovery are unavailable',p_group),
-   DETAIL=left(coalesce((own->'driver')::text,'no driver capability observation'),2000),
-   HINT='Keep the source replica and operation state; install and validate the complete driver PREPARE, participant seal and same-decision recovery protocol before retrying.';
+ IF own->>'first_shard_ready' IS DISTINCT FROM 'true' THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('replica activation preflight: group %s first-shard coordination is unavailable',p_group),
+   HINT='Check the installed Citus branch and delegation hooks, VACU configuration and fsync; keep the source replica.';
  END IF;
  IF NOT(coalesce(own->'worker_create','{}'::jsonb) @> expected_worker)
     AND NOT(coalesce(own->'worker_create','{}'::jsonb) @> expected_native_worker) THEN
@@ -9694,7 +9692,6 @@ BEGIN
  END IF;
  IF NOT(coalesce(own->'raft','{}'::jsonb) @> expected_raft)
     OR NOT(coalesce(own->'partdist','{}'::jsonb) @> expected_partdist)
-    OR NOT(coalesce(own->'driver','{}'::jsonb) @> expected_driver)
     OR own->'interfaces' IS DISTINCT FROM '[true,true,true,true,true,true,true,true,true,true]'::jsonb
     OR status->>'role' IS DISTINCT FROM 'leader'
     OR coalesce(status->>'phase','') NOT IN ('stable','joint')
