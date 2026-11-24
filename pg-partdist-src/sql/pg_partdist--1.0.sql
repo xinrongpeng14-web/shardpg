@@ -6608,11 +6608,8 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION partdist.dtx_peek_identity(jsonb,bigint,bigint) FROM PUBLIC;
 
-
--- Delivery tables are disposable projections, including caches left by older
--- peer-inquiry implementations. Only RDL-bound committed outcomes authorize
--- rebuilding them. Never let an old replay cursor turn a synthetic SQL row
--- into a decision, and never discard a newer apply row above this bound.
+-- Rebuild the delivery indexes only from committed outcomes. Preserve newer
+-- apply rows beyond this bound, and never treat a cached SQL row as a decision.
 CREATE OR REPLACE FUNCTION partdist.dtx_reindex_committed(
     p_coord bigint,p_oid oid,p_upto bigint) RETURNS void
 LANGUAGE plpgsql SET search_path=pg_catalog,partdist AS $$
@@ -7015,6 +7012,9 @@ END $$;
 
 -- Run on coordinator leaders, outside the client request. The Raft-replicated
 -- decision is the outbox: leadership changes need no router-local queue.
+-- Rejected registrations may also be forwarded by former coordinators. Bind
+-- that request to the exact node incarnation in committed address history
+-- before allowing any decision on the receiver.
 CREATE OR REPLACE FUNCTION partdist.dtx_rejected_decide(
     p_identity jsonb,p_coord bigint,p_xid bigint,p_shards bigint[])
 RETURNS integer LANGUAGE plpgsql SET search_path=pg_catalog,partdist AS $$
@@ -7295,6 +7295,7 @@ REVOKE ALL ON FUNCTION partdist.dtx_rpc(text,integer,text),partdist.dtx_tso_rpc(
     partdist.dtx_complete_commit(bigint),
     partdist.dtx_reindex_committed(bigint,oid,bigint),
     partdist.dtx_finish_decision(bigint,bigint,integer,bigint) FROM PUBLIC;
+-- END first_shard_coordinator.sql
 
 -- Fixed, local extension schema. No setting disables VACU business transactions.
 CREATE TABLE IF NOT EXISTS partdist.learner_storage_prepare (

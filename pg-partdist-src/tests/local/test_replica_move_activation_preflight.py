@@ -17,6 +17,8 @@ cleanup_sql = (ROOT / 'sql/replica_move_cleanup.sql').read_text()
 activation_sql = (ROOT / 'sql/table_activation.sql').read_text()
 helper = switch_sql[:switch_sql.index('-- Resume the real JOINT/FINAL')]
 switch = switch_sql[switch_sql.index('CREATE OR REPLACE FUNCTION shardpg.switch_replica_move'):]
+completion = cleanup_sql[cleanup_sql.index('CREATE OR REPLACE FUNCTION partdist.replica_move_completed'):
+                         cleanup_sql.index('CREATE OR REPLACE FUNCTION partdist.replica_move_cleanup_evidence')]
 cleanup = cleanup_sql[cleanup_sql.index('CREATE OR REPLACE FUNCTION shardpg.cleanup_replica_move'):]
 manifest = activation_sql[activation_sql.index('CREATE OR REPLACE FUNCTION partdist.table_activation_manifest'):
                           activation_sql.index('CREATE OR REPLACE FUNCTION partdist.table_activation_request_check')]
@@ -35,23 +37,29 @@ CREATE TABLE partdist.table_activation_authorization(
 CREATE TABLE partdist.scale_operation(operation_key text PRIMARY KEY,operation_kind text,confirmed_stage text,
  shard_ids bigint[],source_node integer,target_node integer);
 CREATE TABLE partdist.replica_move_intent(operation_key text,group_id bigint,target_identity jsonb);
+CREATE TABLE partdist.scale_operation_change(operation_key text,group_id bigint,change_action text,change_id uuid);
+CREATE TABLE partdist.replica_move_completion(operation_key text,group_id bigint,
+ source_identity jsonb,target_identity jsonb,receipt jsonb);
+CREATE TABLE partdist.test_cleanup_rpc(seq bigint GENERATED ALWAYS AS IDENTITY,stage text);
 CREATE TABLE partdist.node_map(node_id integer,hostname text,port integer);
 CREATE TABLE partdist.test_state(voters integer[],primary_node integer,secondary_nodes integer[],calls integer);
 INSERT INTO partdist.test_state VALUES(ARRAY[1,2],2,ARRAY[1],0);
 CREATE TABLE partdist.test_bad_protocol(bad boolean);
 INSERT INTO partdist.test_bad_protocol VALUES(false);
 CREATE TABLE partdist.test_bad_scram(bad boolean);
+CREATE TABLE partdist.test_target_ready(ready boolean);
+INSERT INTO partdist.test_target_ready VALUES(false);
 INSERT INTO partdist.test_bad_scram VALUES(false);
 CREATE FUNCTION partdist.dtx_assert_standalone_add() RETURNS void LANGUAGE sql AS $$ SELECT $$;
 CREATE FUNCTION partdist.pg_raft_cluster_uuid() RETURNS text LANGUAGE sql AS $$ SELECT '11111111-1111-4111-8111-111111111111'::text $$;
-CREATE FUNCTION partdist.replica_move_completed(text) RETURNS jsonb LANGUAGE sql AS $$
- SELECT CASE WHEN $1='completed' THEN '{"operation_key":"completed","historical_completion":true}'::jsonb ELSE NULL::jsonb END $$;
+CREATE FUNCTION partdist.pg_raft_registered_node_identity(integer) RETURNS jsonb LANGUAGE sql AS $$
+ SELECT jsonb_build_object('node_id',$1,'incarnation','node-'||$1,'state','active','ledger_commit_index',8) $$;
 CREATE FUNCTION partdist.pg_raft_membership_status(bigint) RETURNS jsonb LANGUAGE sql AS $$
  SELECT CASE WHEN $1=0 THEN '{"cluster_uuid":"11111111-1111-4111-8111-111111111111","last_applied":8}'::jsonb
- ELSE '{"role":"leader","phase":"stable","committed_voters":[1,2]}'::jsonb END $$;
+ ELSE '{"role":"leader","phase":"stable","committed_phase":"stable","effective_config_index":7,"effective_change_id":"00000000-0000-0000-0000-000000000000","committed_voters":[1,2]}'::jsonb END $$;
 CREATE FUNCTION partdist.group_leader_now(bigint,integer[]) RETURNS integer LANGUAGE sql AS $$ SELECT 2 $$;
 CREATE FUNCTION partdist.pg_raft_replication_protocol() RETURNS jsonb LANGUAGE sql AS $$
- SELECT '{"protocol":1,"rdl_data_format":4,"follower_ingress":1,"exact_parwal_callback":1,"foreign_callback":1,"conflict_callback":1,"primary_switch_callback":1,"capture_required":true}'::jsonb $$;
+ SELECT '{"protocol":1,"rdl_data_format":4,"learner_prefix_format":2,"voter_local_recovery_proof":1,"follower_ingress":1,"exact_parwal_callback":1,"foreign_callback":1,"conflict_callback":1,"primary_switch_callback":1,"capture_required":true}'::jsonb $$;
 CREATE FUNCTION partdist.pg_partdist_replication_protocol() RETURNS jsonb LANGUAGE sql AS $$
  SELECT '{"api_version":1,"exact_record_scoped_proof":1,"foreign_verifier":1,"durable_conflict_intent":1,"primary_switch_scoped_proof":1,"recovery_demote_scoped_proof":1,"partwal_sql_storage_fence":1,"prepare_capture_version":2,"storage_try_hook_installed":true,"storage_held_hook_installed":true,"capture_hook_required":true,"replicate_hook_required_for_touched":true,"prepare_hook_installed":true,"capture_hook_installed":true,"replicate_hook_installed":true}'::jsonb $$;
 CREATE FUNCTION partdist.dtx_router_hooks_ready() RETURNS boolean LANGUAGE sql AS $$ SELECT true $$;
@@ -67,6 +75,29 @@ CREATE FUNCTION partdist.release_activation_fences(oid,uuid) RETURNS boolean LAN
 CREATE FUNCTION partdist.table_activation_local_check(oid,uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT true $$;
 CREATE FUNCTION partdist.table_activation_local_record(oid,uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT true $$;
 CREATE FUNCTION partdist.replica_physical_status(bigint) RETURNS jsonb LANGUAGE sql AS $$ SELECT '{}'::jsonb $$;
+CREATE FUNCTION partdist.replica_physical_status(bigint,boolean) RETURNS jsonb LANGUAGE sql AS $$ SELECT '{}'::jsonb $$;
+CREATE FUNCTION partdist.replica_cleanup_lock_target(text,bigint,uuid) RETURNS oid LANGUAGE sql AS $$ SELECT NULL::oid $$;
+CREATE FUNCTION partdist.pg_raft_control_replica_route_proof(bigint,text) RETURNS jsonb LANGUAGE sql AS $$ SELECT '{}'::jsonb $$;
+CREATE FUNCTION partdist.replica_cleanup_fence_authority(bigint,text,boolean) RETURNS jsonb LANGUAGE sql AS $$ SELECT '{}'::jsonb $$;
+CREATE FUNCTION partdist.addr_exec(host text,port integer,cmd text) RETURNS text LANGUAGE plpgsql AS $f$
+BEGIN
+ IF (host,port)=('coordinator',19109) AND cmd=format(
+   'SELECT partdist.replica_cleanup_fence_prepare(%L,1001,%L::uuid)::text',
+   'unfinished','33333333-3333-4333-8333-333333333333') THEN
+  INSERT INTO partdist.test_cleanup_rpc(stage) VALUES('intent');
+  RETURN '{"payload":"original-fence-proof"}';
+ END IF;
+ RAISE EXCEPTION 'unexpected coordinator RPC: %',cmd;
+END $f$;
+CREATE FUNCTION partdist.pg_raft_group_cleanup_fence_propose(p_group bigint,p_payload text,p_release boolean)
+RETURNS jsonb LANGUAGE plpgsql AS $f$
+BEGIN
+ IF (p_group,p_payload,p_release) IS DISTINCT FROM (1001::bigint,'original-fence-proof'::text,false) THEN
+  RAISE EXCEPTION 'unexpected cleanup fence proposal';
+ END IF;
+ INSERT INTO partdist.test_cleanup_rpc(stage) VALUES('fence_pending');
+ RETURN '{"state":"pending"}'::jsonb;
+END $f$;
 CREATE FUNCTION partdist.node_exec(p_node integer,p_cmd text,p_strict boolean DEFAULT true)
 RETURNS text LANGUAGE plpgsql AS $f$
 DECLARE result text;
@@ -81,11 +112,23 @@ BEGIN
   END IF;
   RETURN result;
  END IF;
+ IF p_node=3 AND p_cmd='SELECT (partdist.node_recovery_ready() AND partdist.demux_is_ready())::text' THEN
+  RETURN (SELECT ready::text FROM partdist.test_target_ready);
+ END IF;
  IF p_node=2 AND position('pg_raft_membership_status' IN p_cmd)>0 THEN
   EXECUTE p_cmd INTO result; RETURN result;
  END IF;
+ IF p_node=2 AND p_cmd=format(
+  'SELECT coalesce((SELECT to_jsonb(r)::text FROM partdist.replica_cleanup_receipt r WHERE group_id=1001 AND removal_request=%L::uuid),%L)',
+  '33333333-3333-4333-8333-333333333333','null') THEN
+  INSERT INTO partdist.test_cleanup_rpc(stage) VALUES('receipt_lookup');
+  RETURN 'null';
+ END IF;
+ IF p_node=2 AND p_cmd='SELECT partdist.pg_raft_group_cleanup_fence_propose(1001,''original-fence-proof'',false)::text' THEN
+  EXECUTE p_cmd INTO result; RETURN result;
+ END IF;
  IF p_node<>3 OR position('table_activation_authorization' IN p_cmd)=0 THEN
-  RAISE EXCEPTION 'unexpected remote mutation';
+  RAISE EXCEPTION 'unexpected remote RPC on node %: %',p_node,p_cmd;
  END IF;
  EXECUTE p_cmd INTO result; RETURN result;
 END $f$;
@@ -93,9 +136,31 @@ SET pg_raft.node_id='1'; SET pg_raft.coordinator_node_id='1';
 INSERT INTO partdist.node_map VALUES(1,'coordinator',19109);
 CREATE TABLE public.legacy_business(k integer);
 INSERT INTO pg_catalog.pg_dist_shard VALUES('public.legacy_business'::regclass,1001);
-INSERT INTO partdist.scale_operation VALUES('move:1:0:2:3','move_replica','learner_ready',ARRAY[1001]::bigint[],2,3);
+INSERT INTO partdist.scale_operation VALUES
+ ('move:1:0:2:3','move_replica','learner_ready',ARRAY[1001]::bigint[],2,3),
+ ('unfinished','move_replica','route_committed',ARRAY[1001]::bigint[],2,3),
+ ('completed','move_replica','complete',ARRAY[1001]::bigint[],2,3);
+INSERT INTO partdist.scale_operation_change VALUES
+ ('unfinished',1001,'member_remove','33333333-3333-4333-8333-333333333333'),
+ ('completed',1001,'member_remove','44444444-4444-4444-8444-444444444444');
+INSERT INTO partdist.replica_move_intent
+ VALUES ('completed',1001,partdist.pg_raft_registered_node_identity(3));
+INSERT INTO partdist.replica_move_completion VALUES (
+ 'completed',1001,partdist.pg_raft_registered_node_identity(2)-'ledger_commit_index',
+ partdist.pg_raft_registered_node_identity(3)-'ledger_commit_index',
+ '{"operation_key":"completed","group_id":1001,"removal_request":"44444444-4444-4444-8444-444444444444"}');
+
 '''
 CASES = r'''
+DO $f$ DECLARE result record; BEGIN
+ SELECT * INTO STRICT result FROM shardpg.switch_replica_move('move:1:0:2:3');
+ IF result.step IS DISTINCT FROM 'target_recovery_pending'
+    OR result.detail->>'source_cleanup_allowed' IS DISTINCT FROM 'false'
+    OR result.detail->>'retry_same_request' IS DISTINCT FROM 'true' THEN
+  RAISE EXCEPTION 'switch did not stop at pending target recovery: %',result;
+ END IF;
+END $f$;
+UPDATE partdist.test_target_ready SET ready=true;
 DO $f$ DECLARE message text; BEGIN
  BEGIN
   PERFORM * FROM shardpg.switch_replica_move('move:1:0:2:3');
@@ -113,25 +178,30 @@ DO $f$ DECLARE message text; BEGIN
   RAISE EXCEPTION 'preflight changed members, route or called remote mutation';
  END IF;
 END $f$;
--- Until cross-group fencing is implemented, a new cleanup fails before the
--- source-retirement RPC. An already committed original request remains a
--- read-only historical success, not a repeat deletion.
-DO $f$ DECLARE message text; state text; result record; BEGIN
- BEGIN PERFORM * FROM shardpg.cleanup_replica_move('unfinished');
-  RAISE EXCEPTION 'cleanup unexpectedly passed without a fence';
- EXCEPTION WHEN feature_not_supported THEN
-  GET STACKED DIAGNOSTICS message=MESSAGE_TEXT,state=RETURNED_SQLSTATE;
-  IF position('cross-group cleanup fence' in message)=0 OR state<>'0A000' THEN
-   RAISE EXCEPTION 'unexpected cleanup rejection: % %',state,message;
-  END IF;
- END;
- SELECT * INTO result FROM shardpg.cleanup_replica_move('completed');
- IF result.step<>'complete' OR result.detail->>'historical_completion'<>'true'
+-- A pending quorum fence must preserve the source and be retried with
+-- the original operation key. Completed retries verify historical receipts.
+DO $f$ DECLARE result record; BEGIN
+ SELECT * INTO STRICT result FROM shardpg.cleanup_replica_move('unfinished');
+ IF result.step IS DISTINCT FROM 'cleanup_fence_pending'
+    OR result.detail->>'retry_same_request' IS DISTINCT FROM 'true'
+    OR result.detail->>'source_storage_retained' IS DISTINCT FROM 'true'
+    OR result.detail->>'operation_key' IS DISTINCT FROM 'unfinished' THEN
+   RAISE EXCEPTION 'cleanup did not stop at its pending fence: %',result;
+ END IF;
+ IF (SELECT array_agg(stage ORDER BY seq) FROM partdist.test_cleanup_rpc)
+      IS DISTINCT FROM ARRAY['intent','receipt_lookup','fence_pending'] THEN
+   RAISE EXCEPTION 'cleanup used unexpected RPC ordering';
+ END IF;
+ SELECT * INTO STRICT result FROM shardpg.cleanup_replica_move('completed');
+ IF result.step IS DISTINCT FROM 'complete'
+    OR result.detail->>'historical_completion' IS DISTINCT FROM 'true'
+    OR result.detail->>'source_probe_required' IS DISTINCT FROM 'false'
+    OR (SELECT count(*) FROM partdist.test_cleanup_rpc)<>3
     OR (SELECT voters FROM partdist.test_state)<>ARRAY[1,2]
     OR (SELECT primary_node FROM partdist.test_state)<>2
     OR (SELECT secondary_nodes FROM partdist.test_state)<>ARRAY[1]
     OR (SELECT calls FROM partdist.test_state)<>0 THEN
-  RAISE EXCEPTION 'cleanup rejection or historical retry changed state';
+  RAISE EXCEPTION 'pending fence or historical retry changed state';
  END IF;
 END $f$;
 -- An otherwise matching active table and authorization must not be refused
@@ -250,7 +320,7 @@ class MigrationPreflightTests(unittest.TestCase):
             init = subprocess.run([str(PG_BIN / 'initdb'), '-D', td, '--no-locale', '-A', 'trust'],
                                   env=env, capture_output=True, text=True, timeout=600)
             self.assertEqual(init.returncode, 0, init.stdout + init.stderr)
-            script = '\n'.join((SETUP, manifest, helper, switch, cleanup, CASES))
+            script = '\n'.join((SETUP, manifest, helper, switch, completion, cleanup, CASES))
             script = ' '.join(re.sub(r'--[^\n]*', '', script).splitlines())
             run = subprocess.run([str(PG_BIN / 'postgres'), '--single', '-c', 'allow_system_table_mods=on',
                                   '-D', td, 'postgres'], input=script+'\n', env=env,

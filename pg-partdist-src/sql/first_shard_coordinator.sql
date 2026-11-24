@@ -211,6 +211,8 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION partdist.dtx_peek_identity(jsonb,bigint,bigint) FROM PUBLIC;
 
+-- Rebuild the delivery indexes only from committed outcomes. Preserve newer
+-- apply rows beyond this bound, and never treat a cached SQL row as a decision.
 CREATE OR REPLACE FUNCTION partdist.dtx_reindex_committed(
     p_coord bigint,p_oid oid,p_upto bigint) RETURNS void
 LANGUAGE plpgsql SET search_path=pg_catalog,partdist AS $$
