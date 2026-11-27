@@ -10102,6 +10102,8 @@ typedef struct RaftLocalEpochScan
     int64 checkpoint;
     uint64 previous_term;
     bool local_epoch;
+    bool locate_handover, saw_local_data;
+    int64 first_foreign_data;
 } RaftLocalEpochScan;
 
 static bool
@@ -10139,6 +10141,25 @@ data_local_epoch_visit(void *arg, uint64 index, uint64 term,
         scan->replay.machine.committed.old_count == 1 &&
         scan->replay.machine.committed.old_voters[0] == (uint32)pg_raft_node_id &&
         scan->replay.machine.committed.new_count == 0;
+    if (scan->locate_handover && !strcmp(entry.op_type, RAFT_OP_PARWAL))
+    {
+        DataPhysicalDescriptor d;
+        bool local = scan->local_epoch || singleton_local;
+
+        if (!data_descriptor_parse(entry.payload, &d)) return -1;
+        if (d.plsn <= (uint64)scan->checkpoint || (d.flags && d.flags != PARTWAL_FLAG_DATA))
+            return 0;
+        if (local)
+        {
+            if (scan->first_foreign_data ||
+                raft_membership_is_voter(&scan->replay.machine.effective, pg_raft_node_id) != 1)
+                return -1;
+            scan->saw_local_data = true;
+        }
+        else if (!scan->first_foreign_data)
+            scan->first_foreign_data = d.plsn;
+        return 0;
+    }
     if (!strcmp(entry.op_type, RAFT_OP_PARWAL) &&
         entry_partition_lsn(entry.payload) > scan->checkpoint &&
         (!(scan->local_epoch || singleton_local) ||
@@ -10154,8 +10175,8 @@ data_local_epoch_visit(void *arg, uint64 index, uint64 term,
  * suffix, incomplete recovery request, missing descriptor or changed bound
  * cannot use this proof. This changes no replay, application or vote cursor. */
 static bool
-data_local_epoch_verified(RaftGroupCtx *ctx, int64 last, int64 commit,
-                           int64 checkpoint)
+data_scan_local_epoch(RaftGroupCtx *ctx, int64 last, int64 commit,
+                           int64 checkpoint, int64 *handover)
 {
     RaftMembershipConfig genesis = {0};
     RaftMembershipMachine recovered;
@@ -10171,6 +10192,7 @@ data_local_epoch_verified(RaftGroupCtx *ctx, int64 last, int64 commit,
     PG_TRY();
     {
         scan.checkpoint = checkpoint;
+        scan.locate_handover = handover != NULL;
         valid = rdl_last_index(journal.journal, &file_last) == 0 && file_last == (uint64)last &&
             rdl_commit_index(journal.journal, &file_commit) == 0 && file_commit == (uint64)commit &&
             raft_membership_replay_begin(&scan.replay, &genesis, file_last, file_commit) == 0 &&
@@ -10180,7 +10202,15 @@ data_local_epoch_verified(RaftGroupCtx *ctx, int64 last, int64 commit,
             raft_membership_replay_finish(&scan.replay, &recovered) == 0;
     }
     PG_FINALLY(); { raft_journal_close(&journal); } PG_END_TRY();
+    if (valid && handover && scan.saw_local_data && scan.first_foreign_data > checkpoint)
+        *handover = scan.first_foreign_data - 1;
     return valid;
+}
+
+static bool
+data_local_epoch_verified(RaftGroupCtx *ctx, int64 last, int64 commit, int64 checkpoint)
+{
+    return data_scan_local_epoch(ctx,last,commit,checkpoint,NULL);
 }
 
 /* A replay slot's volatile promoted_clean bit cannot survive restart, and
@@ -14091,6 +14121,13 @@ peer_conn_reset(int slot)
     peer_conn_secure[slot] = false;
 }
 
+static void
+close_peer_connections(int code, Datum arg)
+{
+    for (int i = 0; i < RAFT_MAX_PEERS; i++)
+        peer_conn_reset(i);
+}
+
 static bool
 control_identity_equal(const RniNodeIdentity *a, const RniNodeIdentity *b)
 {
@@ -14867,6 +14904,13 @@ peer_conn_get(RaftPeer *p)
     char  local_principal[RNI_AUTH_PRINCIPAL_MAX + 1];
     RniNodeIdentity expected_target, refreshed_target;
 
+    static bool exit_registered;
+
+    if (!exit_registered)
+    {
+        before_shmem_exit(close_peer_connections, (Datum)0);
+        exit_registered = true;
+    }
     peer_conn_failure_detail = NULL;
     if (peer_conn_failure_context != NULL)
         MemoryContextReset(peer_conn_failure_context);
@@ -24528,16 +24572,37 @@ pg_raft_group_resume_verified_replay(PG_FUNCTION_ARGS)
     value=SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull);
     if(isnull)elog(ERROR,"verified replay resume has no checkpoint");
     checkpoint=DatumGetInt64(value);args[2]=Int64GetDatum(checkpoint);
-    if(SPI_execute_with_args("SELECT j::text FROM (SELECT partdist.shard_log_image_status($1,$2) j) s "
-        "WHERE j->>'format'='retained_full_images_v2' AND j->>'physical_images_verified'='true' "
-        "AND j->>'verified_from_plsn'='1' AND (j->>'verified_through_plsn')::bigint=$2 "
-        "AND j->>'warning_archival_authorized'='false'",2,
-        types,args,NULL,false,1)!=SPI_OK_SELECT || SPI_processed!=1)
-        elog(ERROR,"verified replay resume has no complete physical image evidence");
-    MemoryContextSwitchTo(caller);
-    images=SPI_getvalue(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1);
-    if(!images)elog(ERROR,"verified replay resume has null physical image evidence");
-    images=pstrdup(images);raft_persist_spi_end(owned);
+    {
+        int64 handover = 0;
+        typedef Datum (*PrefixVerifier)(Oid,int64,int64);
+        PrefixVerifier verify = (PrefixVerifier)*find_rendezvous_variable("partdist_verify_replay_prefix_v1");
+
+        /* A demoted writer can have disabled replay during its own epoch.
+         * Its disk must match an exact committed image before the first
+         * foreign DATA. The RDL/ParWAL comparison above covers the full tail.
+         * Only the ordinary replay worker may advance its actual checkpoint. */
+        if (verify && data_scan_local_epoch(&ctx,last,last,checkpoint,&handover) &&
+            handover > checkpoint && handover < physical)
+        {
+            Datum json;
+            raft_persist_spi_end(owned);
+            json = verify(local,physical,handover);
+            images = DatumGetCString(DirectFunctionCall1(jsonb_out,json));
+        }
+        else
+        {
+            if(SPI_execute_with_args("SELECT j::text FROM (SELECT partdist.shard_log_image_status($1,$2) j) s "
+                "WHERE j->>'format'='retained_full_images_v2' AND j->>'physical_images_verified'='true' "
+                "AND j->>'verified_from_plsn'='1' AND (j->>'verified_through_plsn')::bigint=$2 "
+                "AND j->>'warning_archival_authorized'='false'",2,
+                types,args,NULL,false,1)!=SPI_OK_SELECT || SPI_processed!=1)
+                elog(ERROR,"verified replay resume has no complete physical image evidence");
+            MemoryContextSwitchTo(caller);
+            images=SPI_getvalue(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1);
+            if(!images)elog(ERROR,"verified replay resume has null physical image evidence");
+            images=pstrdup(images);raft_persist_spi_end(owned);
+        }
+    }
     /* The image verifier owns relation AccessExclusiveLock until transaction
      * end. Do not hold the transition lock during physical or canonical
      * decision reads. At the final lock boundary reject any changed term,
@@ -30417,9 +30482,25 @@ PG_FUNCTION_INFO_V1(pg_raft_group_service_ready);
 Datum
 pg_raft_group_service_ready(PG_FUNCTION_ARGS)
 {
-    int64 term;
+    int64 gid = PG_GETARG_INT64(0), term, confirmed;
+    bool (*is_shell)(Oid) = (bool (*)(Oid))*find_rendezvous_variable("partdist_replica_is_local_v1");
+    RaftGroupCtx ctx;
+    bool ready = false;
 
-    PG_RETURN_BOOL(pg_raft_data_group_service_ready(PG_GETARG_INT64(0), &term));
+    if (!is_shell || !pg_raft_data_group_service_ready(gid,&term))
+        PG_RETURN_BOOL(false);
+    raft_pins_scope_begin();
+    PG_TRY();
+    {
+        if (raft_group_ctx(gid,&ctx))
+        {
+            Oid local = group_local_partition(&ctx);
+            ready = OidIsValid(local) && !is_shell(local) &&
+                pg_raft_data_group_service_ready(gid,&confirmed) && confirmed == term;
+        }
+    }
+    PG_FINALLY(); { raft_pins_scope_end(); } PG_END_TRY();
+    PG_RETURN_BOOL(ready);
 }
 
 /*
@@ -38299,6 +38380,10 @@ native_clean_prepare_replay(const RliRecord *record)
             native_clean_stage = "verified_follower_replay_resume";
             (void)DirectFunctionCall1(pg_raft_group_resume_verified_replay,
                                      Int64GetDatum(record->group_id));
+            /* Enabling replay can acquire an XID. The physical readiness
+             * observer below needs a fresh transaction and an armed slot. */
+            if (TransactionIdIsValid(GetTopTransactionIdIfAny()))
+                return 0;
         }
     }
     /* Trigger-mode replay advances only on an explicit request. Waiting for

@@ -51,6 +51,7 @@
 #include "shard_native_storage.h"
 #include "shard_recovery_fence.h"
 #include "replay_schema.h"
+#include "shard_replay.h"
 #include "shard_clog.h"
 #include "shard_xid.h"
 #include "dtx_record.h"
@@ -85,7 +86,7 @@ typedef struct ImageProof
     bool mapped;
     uint64 base, end, selected_base, after_outcome, unsupported_effect, blocks, zero_holes, limit;
     uint8 unsupported_rmid, unsupported_info;
-    uint64 scratch_count, insert_deltas;
+    uint64 scratch_count, insert_deltas, hot_deltas;
 } ImageProof;
 
 /* Segment names contain the original writer's PG WAL address. That address
@@ -387,7 +388,7 @@ image_supported_shape(XLogReaderState *reader, XLogRecord *record)
        (reader->record->blocks[0].has_image && !reader->record->blocks[0].apply_image))return false;
     /* heap_xlog_update skips both tuple deltas after restoring block 0
      * from an APPLY image. HOT has no index or FSM action. Reject VM
-     * changes, other blocks, non-image updates and logical tuple payloads. */
+     * changes, other blocks and logical tuple payloads. A delta requires a verified preimage. */
     if (record->xl_rmid==RM_HEAP_ID && info==XLOG_HEAP_HOT_UPDATE)
     {
         const DecodedBkpBlock *block=&reader->record->blocks[0];
@@ -395,7 +396,7 @@ image_supported_shape(XLogReaderState *reader, XLogRecord *record)
         Size size=XLogRecGetDataLen(reader);
         TransactionId shard_xid;
 
-        if (!block->has_image || !block->apply_image || block->has_data ||
+        if ((block->has_image ? (!block->apply_image || block->has_data) : !block->has_data) ||
             (block->flags & BKPBLOCK_WILL_INIT) || size<SizeOfHeapUpdate ||
             !OffsetNumberIsValid(update->old_offnum) || !OffsetNumberIsValid(update->new_offnum) ||
             update->old_offnum==update->new_offnum ||
@@ -432,9 +433,9 @@ image_supported_shape(XLogReaderState *reader, XLogRecord *record)
 }
 
 /* Restore the last authenticated page image on demand. Only pages with
- * incremental inserts need scratch storage. No relation page is modified. */
+ * incremental records need scratch storage. No relation page is modified. */
 static Page
-image_insert_base(ImageProof *proof, ImagePage *page, ImageHistory *history)
+image_delta_base(ImageProof *proof, ImagePage *page, ImageHistory *history)
 {
     ImageHistoryEntry *entry;
     XLogReaderState *reader = proof->reader;
@@ -475,11 +476,91 @@ image_insert_base(ImageProof *proof, ImagePage *page, ImageHistory *history)
     return page->scratch;
 }
 
-/* Match heap_xlog_insert and the retail leaf path of btree_xlog_insert.
+/* Replay a same-page heap_xlog_update on an authenticated scratch page.
+ * The shape check has excluded VM changes and cross-block updates. HOT
+ * does not update the FSM or indexes. No live buffer is touched. */
+static bool
+image_redo_hot(Page page, XLogReaderState *reader, const char *data, Size size)
+{
+    xl_heap_update *update = (xl_heap_update *) XLogRecGetData(reader);
+    xl_heap_header logged;
+    PGAlignedBlock tuple;
+    HeapTupleHeader next = (HeapTupleHeader) tuple.data;
+    HeapTupleHeader old;
+    ItemId item;
+    Size oldlen, olddata, bitmap, length;
+    uint16 prefix = 0, suffix = 0;
+    uint8 bits = update->old_infobits_set;
+    TransactionId xid = XLogRecGetXid(reader), xmin = xid;
+    ItemPointerData tid;
+
+    if (PageGetSpecialSize(page) || !TransactionIdIsNormal(xid) ||
+        update->old_offnum > PageGetMaxOffsetNumber(page) ||
+        update->new_offnum > PageGetMaxOffsetNumber(page) + 1 ||
+        (bits & ~(XLHL_XMAX_IS_MULTI | XLHL_XMAX_LOCK_ONLY | XLHL_XMAX_EXCL_LOCK |
+                  XLHL_XMAX_KEYSHR_LOCK | XLHL_KEYS_UPDATED))) return false;
+    item = PageGetItemId(page, update->old_offnum);
+    oldlen = ItemIdGetLength(item);
+    if (!ItemIdIsNormal(item) || oldlen < SizeofHeapTupleHeader ||
+        ItemIdGetOffset(item) < ((PageHeader)page)->pd_upper ||
+        ItemIdGetOffset(item) + oldlen > ((PageHeader)page)->pd_special) return false;
+    old = (HeapTupleHeader) PageGetItem(page, item);
+    if (old->t_hoff < SizeofHeapTupleHeader || old->t_hoff > oldlen) return false;
+    olddata = oldlen - old->t_hoff;
+    if (update->flags & XLH_UPDATE_PREFIX_FROM_OLD)
+    {
+        if (size < sizeof(prefix)) return false;
+        memcpy(&prefix, data, sizeof(prefix)); data += sizeof(prefix); size -= sizeof(prefix);
+    }
+    if (update->flags & XLH_UPDATE_SUFFIX_FROM_OLD)
+    {
+        if (size < sizeof(suffix)) return false;
+        memcpy(&suffix, data, sizeof(suffix)); data += sizeof(suffix); size -= sizeof(suffix);
+    }
+    if ((Size)prefix + suffix > olddata || size < SizeOfHeapHeader) return false;
+    memcpy(&logged, data, SizeOfHeapHeader); data += SizeOfHeapHeader; size -= SizeOfHeapHeader;
+    length = SizeofHeapTupleHeader + size + prefix + suffix;
+    if (length > MaxHeapTupleSize || logged.t_hoff < SizeofHeapTupleHeader ||
+        logged.t_hoff - SizeofHeapTupleHeader > size) return false;
+    bitmap = logged.t_hoff - SizeofHeapTupleHeader;
+    if (update->flags & XLH_UPDATE_SHARD_XID)
+        memcpy(&xmin, (char *)update + SizeOfHeapUpdate, sizeof(xmin));
+    if (!TransactionIdIsNormal(xmin)) return false;
+
+    memset(next, 0, SizeofHeapTupleHeader);
+    memcpy(tuple.data + SizeofHeapTupleHeader, data, bitmap);
+    memcpy(tuple.data + logged.t_hoff, (char *)old + old->t_hoff, prefix);
+    memcpy(tuple.data + logged.t_hoff + prefix, data + bitmap, size - bitmap);
+    memcpy(tuple.data + length - suffix, (char *)old + oldlen - suffix, suffix);
+    next->t_infomask = logged.t_infomask;
+    next->t_infomask2 = logged.t_infomask2;
+    next->t_hoff = logged.t_hoff;
+    ItemPointerSet(&tid, reader->record->blocks[0].blkno, update->new_offnum);
+    next->t_ctid = tid;
+    HeapTupleHeaderSetXmin(next, xmin);
+    HeapTupleHeaderSetCmin(next, FirstCommandId);
+    HeapTupleHeaderSetXmax(next, update->new_xmax);
+
+    old->t_infomask &= ~(HEAP_XMAX_BITS | HEAP_MOVED);
+    old->t_infomask2 &= ~HEAP_KEYS_UPDATED;
+    HeapTupleHeaderSetHotUpdated(old);
+    if (bits & XLHL_XMAX_IS_MULTI) old->t_infomask |= HEAP_XMAX_IS_MULTI;
+    if (bits & XLHL_XMAX_LOCK_ONLY) old->t_infomask |= HEAP_XMAX_LOCK_ONLY;
+    if (bits & XLHL_XMAX_EXCL_LOCK) old->t_infomask |= HEAP_XMAX_EXCL_LOCK;
+    if (bits & XLHL_XMAX_KEYSHR_LOCK) old->t_infomask |= HEAP_XMAX_KEYSHR_LOCK;
+    if (bits & XLHL_KEYS_UPDATED) old->t_infomask2 |= HEAP_KEYS_UPDATED;
+    HeapTupleHeaderSetXmax(old, update->old_xmax);
+    HeapTupleHeaderSetCmax(old, FirstCommandId, false);
+    old->t_ctid = tid;
+    PageSetPrunable(page, xid);
+    return PageAddItem(page, (Item) next, length, update->new_offnum, true, true) == update->new_offnum;
+}
+
+/* Reconstruct single-page heap changes and retail btree leaf inserts.
  * Every accepted delta has exactly one block and no VM, FSM, initialization
  * or split side effects. Unknown operations must still fail the full proof. */
 static bool
-image_redo_insert(ImageProof *proof, ImagePage *page, ImageHistory *history,
+image_redo_delta(ImageProof *proof, ImagePage *page, ImageHistory *history,
                   int slot, const PartWALRecord *header)
 {
     XLogReaderState *reader = proof->reader;
@@ -497,7 +578,7 @@ image_redo_insert(ImageProof *proof, ImagePage *page, ImageHistory *history,
         (heap ? (role != SHARD_REL_MAIN && role != SHARD_REL_TOAST) :
                 (role != SHARD_REL_INDEX && role != SHARD_REL_TOAST_INDEX)))
         return false;
-    scratch = image_insert_base(proof,page,history);
+    scratch = image_delta_base(proof,page,history);
     if (PageIsNew(scratch) || PageGetPageSize(scratch) != BLCKSZ ||
         PageGetPageLayoutVersion(scratch) != PG_PAGE_LAYOUT_VERSION ||
         ((PageHeader)scratch)->pd_lower < SizeOfPageHeaderData ||
@@ -507,7 +588,11 @@ image_redo_insert(ImageProof *proof, ImagePage *page, ImageHistory *history,
         return false;
     data = XLogRecGetBlockData(reader,0,&size);
     if (!data) return false;
-    if (heap)
+    if (heap && (header->info & ~XLR_INFO_MASK) == XLOG_HEAP_HOT_UPDATE)
+    {
+        if (!image_redo_hot(scratch, reader, data, size)) return false;
+    }
+    else if (heap)
     {
         xl_heap_insert *insert = (xl_heap_insert *)XLogRecGetData(reader);
         xl_heap_header logged;
@@ -560,7 +645,10 @@ image_redo_insert(ImageProof *proof, ImagePage *page, ImageHistory *history,
             return false;
     }
     PageSetLSN(scratch,header->orig_lsn);
-    proof->insert_deltas++;
+    if (heap && (header->info & ~XLR_INFO_MASK) == XLOG_HEAP_HOT_UPDATE)
+        proof->hot_deltas++;
+    else
+        proof->insert_deltas++;
     return true;
 }
 
@@ -772,7 +860,7 @@ image_record(ImageProof *proof,ImageHistory *history,const PartWALRecord *header
                     page->image_block=id;
                 }
                 else if(record->xl_rmid!=RM_XLOG_ID &&
-                        image_redo_insert(proof,page,history,slot,header))
+                        image_redo_delta(proof,page,history,slot,header))
                     memcpy(scratch.data,page->scratch,BLCKSZ);
                 else
                 {
@@ -939,16 +1027,80 @@ verify_learner_transaction_inventory(Oid shard, ImageHistory *history, uint64 be
 
 /* A node recovering an added learner already holds the exclusive node and
  * relation fences. Its directed FULL must close exactly at the proven cut. */
+/* A lagging former leader can qualify at one complete earlier boundary.
+ * Only byte/length mismatch may trigger that second, independent proof. */
+static bool
+image_pages_match(ImageProof *proof, Oid shard, int64 boundary, bool allow_lag)
+{
+    for(int i=0;i<proof->local.nrels;i++)
+    {
+        ForkNumber fork;Relation rel=proof->relations[i];SMgrRelation smgr=RelationGetSmgr(rel);
+        for(fork=MAIN_FORKNUM;fork<=MAX_FORKNUM;fork++)
+        {
+            BlockNumber block;
+            PartDistReplicaObservationFault(2);
+            if(proof->actual[i][fork]!=proof->historical[i][fork] && allow_lag) return false;
+            if(proof->actual[i][fork]!=proof->historical[i][fork])
+                ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("current physical length differs from retained log history"),
+                    errdetail("role=%u ordinal=%u fork=%d current=%u logged=%u",proof->local.rels[i].role,proof->local.rels[i].ord,fork,proof->actual[i][fork],proof->historical[i][fork])));
+            for(block=0;block<proof->actual[i][fork];block++)
+            {
+                ImageKey key={i,fork,block};ImagePage *expected=hash_search(proof->pages,&key,HASH_FIND,NULL);
+                PGAlignedBlock page;unsigned char digest[PG_SHA256_DIGEST_LENGTH];
+                CHECK_FOR_INTERRUPTS();
+                smgrread(smgr,fork,block,page.data);
+                /* PG log_newpage_range omits PageIsNew blocks. Extension
+                 * to a later logged block creates zero-filled sparse
+                 * holes. Accept only bytes that were NEVER referenced in
+                 * the complete retained history and are entirely zero;
+                 * an earlier page reset to zero is not such a hole. The
+                 * enclosing length check still binds the exact EOF. */
+                if (!expected)
+                {
+                    static const char zero[BLCKSZ]={0};
+                    if (memcmp(page.data,zero,BLCKSZ)==0)
+                    {
+                        proof->zero_holes++;
+                        continue;
+                    }
+                }
+                PartDistReplicaObservationFault(4);
+                if(!expected || expected->image_at<=proof->base || expected->image_at>(uint64)boundary || expected->changed_at!=expected->image_at)
+                    ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),errmsg("physical page lacks a complete final logged image"),
+                        errdetail("role=%u ordinal=%u fork=%d block=%u image_plsn=%llu last_change=%llu baseline=(%llu,%llu)",
+                            proof->local.rels[i].role,proof->local.rels[i].ord,fork,block,
+                            (unsigned long long)(expected?expected->image_at:0),
+                            (unsigned long long)(expected?expected->changed_at:0),
+                            (unsigned long long)proof->base,(unsigned long long)proof->end)));
+                if(!PageIsVerifiedExtended(page.data,block,0))elog(ERROR,"current page failed image checksum verification");
+                if(fork==MAIN_FORKNUM && (proof->local.rels[i].role==SHARD_REL_MAIN || proof->local.rels[i].role==SHARD_REL_TOAST))
+                    PartDistReplicaCanonicalHeap(page.data,RelationGetDescr(rel),rel->rd_rel->reltoastrelid,shard,true,NULL);
+                ((PageHeader)page.data)->pd_checksum=0;image_hash(page.data,BLCKSZ,digest);
+                PartDistReplicaObservationFault(1);
+                if(allow_lag && memcmp(digest,expected->digest,sizeof(digest))) return false;
+                if(memcmp(digest,expected->digest,sizeof(digest)))
+                    ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("physical page differs from committed full-page image"),
+                        errdetail("role=%u ordinal=%u fork=%d block=%u image_plsn=%llu",proof->local.rels[i].role,proof->local.rels[i].ord,fork,block,(unsigned long long)expected->image_at)));
+            }
+        }
+    }
+    return true;
+}
+
 static Datum
-verify_shard_log_image(Oid shard, int64 boundary, uint64 directed_start)
+verify_shard_log_image(Oid shard, int64 boundary, uint64 directed_start, int64 retained, bool allow_lag)
 {
     Oid relids[SHARD_FILESET_MAX_RELS];
     ImageProof *proof;HASHCTL ctl={0};
-    ImageHistory *history;int i;uint64 next=1;char *answer;
+    ImageHistory *history;int i;uint64 next=1;char *answer=NULL;
+    bool matched = false;
     void **permit=find_rendezvous_variable("partdist_verified_handover_reconciliation_v1");
+    /* The private prefix recheck follows a full comparison in the same
+     * standalone statement. Its own storage reservation can now own an XID.
+     * Every public/first pass still rejects an existing business XID. */
     if(!superuser() || IsSubTransaction() || !enableFsync || boundary<=0 ||
        (!directed_start && (IsTransactionBlock() ||
-        (TransactionIdIsValid(GetTopTransactionIdIfAny()) && !*permit && !PartDistReplicaObservationActive()))))
+        (!retained && TransactionIdIsValid(GetTopTransactionIdIfAny()) && !*permit && !PartDistReplicaObservationActive()))))
         ereport(ERROR,(errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),errmsg("logged-image comparison requires durable standalone superuser autocommit")));
     ShardDurablePinTransaction();
     if (!ShardStorageTryTransactionWriteLock(shard))
@@ -980,6 +1132,12 @@ verify_shard_log_image(Oid shard, int64 boundary, uint64 directed_start)
          * but superseded transaction states are represented by this baseline
          * rather than replayed into its final referenced CLOG slots. */
         history=image_history_index(shard);
+        if (retained)
+        {
+            if (retained != history->count || boundary >= retained || boundary <= 0)
+                elog(ERROR,"committed suffix or handover prefix changed before physical verification");
+            history->count = (int)boundary;
+        }
         proof->selected_base=image_latest_baseline(history);
         for(i=0;i<proof->local.nrels;i++)
         {
@@ -1031,56 +1189,8 @@ verify_shard_log_image(Oid shard, int64 boundary, uint64 directed_start)
                     (unsigned long long)proof->unsupported_effect,
                     proof->unsupported_rmid,proof->unsupported_info),
                 errhint("Keep the original warning, pages and retained logs. Unsupported physical or outcome history requires another verified recovery; never remove the marker manually.")));
-        for(i=0;i<proof->local.nrels;i++)
-        {
-            ForkNumber fork;Relation rel=proof->relations[i];SMgrRelation smgr=RelationGetSmgr(rel);
-            for(fork=MAIN_FORKNUM;fork<=MAX_FORKNUM;fork++)
-            {
-                BlockNumber block;
-                PartDistReplicaObservationFault(2);
-                if(proof->actual[i][fork]!=proof->historical[i][fork])
-                    ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("current physical length differs from retained log history"),
-                        errdetail("role=%u ordinal=%u fork=%d current=%u logged=%u",proof->local.rels[i].role,proof->local.rels[i].ord,fork,proof->actual[i][fork],proof->historical[i][fork])));
-                for(block=0;block<proof->actual[i][fork];block++)
-                {
-                    ImageKey key={i,fork,block};ImagePage *expected=hash_search(proof->pages,&key,HASH_FIND,NULL);
-                    PGAlignedBlock page;unsigned char digest[PG_SHA256_DIGEST_LENGTH];
-                    CHECK_FOR_INTERRUPTS();
-                    smgrread(smgr,fork,block,page.data);
-                    /* PG log_newpage_range omits PageIsNew blocks. Extension
-                     * to a later logged block creates zero-filled sparse
-                     * holes. Accept only bytes that were NEVER referenced in
-                     * the complete retained history and are entirely zero;
-                     * an earlier page reset to zero is not such a hole. The
-                     * enclosing length check still binds the exact EOF. */
-                    if (!expected)
-                    {
-                        static const char zero[BLCKSZ]={0};
-                        if (memcmp(page.data,zero,BLCKSZ)==0)
-                        {
-                            proof->zero_holes++;
-                            continue;
-                        }
-                    }
-                    PartDistReplicaObservationFault(4);
-                    if(!expected || expected->image_at<=proof->base || expected->image_at>(uint64)boundary || expected->changed_at!=expected->image_at)
-                        ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),errmsg("physical page lacks a complete final logged image"),
-                            errdetail("role=%u ordinal=%u fork=%d block=%u image_plsn=%llu last_change=%llu baseline=(%llu,%llu)",
-                                proof->local.rels[i].role,proof->local.rels[i].ord,fork,block,
-                                (unsigned long long)(expected?expected->image_at:0),
-                                (unsigned long long)(expected?expected->changed_at:0),
-                                (unsigned long long)proof->base,(unsigned long long)proof->end)));
-                    if(!PageIsVerifiedExtended(page.data,block,0))elog(ERROR,"current page failed image checksum verification");
-                    if(fork==MAIN_FORKNUM && (proof->local.rels[i].role==SHARD_REL_MAIN || proof->local.rels[i].role==SHARD_REL_TOAST))
-                        PartDistReplicaCanonicalHeap(page.data,RelationGetDescr(rel),rel->rd_rel->reltoastrelid,shard,true,NULL);
-                    ((PageHeader)page.data)->pd_checksum=0;image_hash(page.data,BLCKSZ,digest);
-                    PartDistReplicaObservationFault(1);
-                    if(memcmp(digest,expected->digest,sizeof(digest)))
-                        ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("physical page differs from committed full-page image"),
-                            errdetail("role=%u ordinal=%u fork=%d block=%u image_plsn=%llu",proof->local.rels[i].role,proof->local.rels[i].ord,fork,block,(unsigned long long)expected->image_at)));
-                }
-            }
-        }
+        matched = image_pages_match(proof,shard,boundary,allow_lag);
+        if (matched)
         {
             HASH_SEQ_STATUS scan;ImageOutcome *outcome;
             hash_seq_init(&scan,proof->outcomes);
@@ -1094,8 +1204,9 @@ verify_shard_log_image(Oid shard, int64 boundary, uint64 directed_start)
                     ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("referenced transaction outcome differs from its complete logged history"),errdetail("shard_xid=%u",outcome->xid)));
             }
         }
-        answer=psprintf("{\"format\":\"retained_full_images_v2\",\"verified_from_plsn\":1,\"verified_through_plsn\":%lld,\"baseline_full\":%llu,\"baseline_end\":%llu,\"blocks\":%llu,\"referenced_outcomes\":%ld,\"implicit_zero_holes\":%llu,\"reconstructed_inserts\":%llu,\"physical_images_verified\":true,\"warning_archival_authorized\":false}",
-            (long long)boundary,(unsigned long long)proof->base,(unsigned long long)proof->end,(unsigned long long)proof->blocks,hash_get_num_entries(proof->outcomes),(unsigned long long)proof->zero_holes,(unsigned long long)proof->insert_deltas);
+        if (matched) answer=psprintf("{\"format\":\"retained_full_images_v2\",\"verified_from_plsn\":1,\"verified_through_plsn\":%lld,\"baseline_full\":%llu,\"baseline_end\":%llu,\"blocks\":%llu,\"referenced_outcomes\":%ld,\"implicit_zero_holes\":%llu,\"reconstructed_inserts\":%llu%s,\"physical_images_verified\":true,\"warning_archival_authorized\":false}",
+            (long long)boundary,(unsigned long long)proof->base,(unsigned long long)proof->end,(unsigned long long)proof->blocks,hash_get_num_entries(proof->outcomes),(unsigned long long)proof->zero_holes,(unsigned long long)proof->insert_deltas,
+            proof->hot_deltas ? psprintf(",\"reconstructed_hot_updates\":%llu",(unsigned long long)proof->hot_deltas) : "");
     }
     PG_FINALLY();
     {
@@ -1107,6 +1218,7 @@ verify_shard_log_image(Oid shard, int64 boundary, uint64 directed_start)
      * canonical decision lookup validates and synchronizes physical records
      * itself. The outer Raft caller must still recheck the immutable prefix,
      * term, configuration and physical fingerprint before any mutation. */
+    if (matched)
     {
         HASH_SEQ_STATUS scan;ImageOutcome *outcome;
         if(SPI_connect()!=SPI_OK_CONNECT)elog(ERROR,"cannot verify image branch decisions");
@@ -1133,6 +1245,7 @@ verify_shard_log_image(Oid shard, int64 boundary, uint64 directed_start)
     }
     for(i=0;i<proof->local.nrels;i++)relation_close(proof->relations[i],NoLock);
     hash_destroy(proof->pages);hash_destroy(proof->outcomes);
+    if (!matched) return (Datum)0;
     PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in,CStringGetDatum(answer)));
 }
 
@@ -1140,7 +1253,22 @@ PG_FUNCTION_INFO_V1(partdist_shard_log_image_status);
 Datum
 partdist_shard_log_image_status(PG_FUNCTION_ARGS)
 {
-    return verify_shard_log_image(PG_GETARG_OID(0), PG_GETARG_INT64(1), 0);
+    return verify_shard_log_image(PG_GETARG_OID(0), PG_GETARG_INT64(1), 0, 0, false);
+}
+
+Datum
+PartDistVerifyReplayPrefix(Oid shard, int64 retained, int64 prefix)
+{
+    MemoryContext parent = CurrentMemoryContext;
+    MemoryContext probe = AllocSetContextCreate(parent,"complete image comparison",ALLOCSET_DEFAULT_SIZES);
+    Datum full;
+
+    MemoryContextSwitchTo(probe);
+    full = verify_shard_log_image(shard, retained, 0, 0, true);
+    MemoryContextSwitchTo(parent);
+    if (full) return full;
+    MemoryContextDelete(probe);
+    return verify_shard_log_image(shard, prefix, 0, retained, false);
 }
 
 bool
@@ -1150,7 +1278,7 @@ PartDistVerifyLearnerCrashImage(const ShardManagedDatabaseProofV1 *binding, Oid 
     if (!binding || !ShardRecoveryExclusiveHeld(binding) || !OidIsValid(shard) ||
         !begin || begin >= end || end > PG_INT64_MAX)
         return false;
-    (void)verify_shard_log_image(shard, (int64)end, begin);
+    (void)verify_shard_log_image(shard, (int64)end, begin, 0, false);
     return true;
 }
 

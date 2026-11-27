@@ -33,6 +33,9 @@ static shmem_startup_hook_type prev_shmem_startup_hook = NULL;
 typedef struct NodeProbeEntry {
     int node_id;
     int fail_count;
+    PGconn *conn;
+    char endpoint[256];
+    bool seen;
 } NodeProbeEntry;
 
 static NodeProbeEntry probe_cache[64];
@@ -120,15 +123,71 @@ pg_raft_format_conninfo(const char *hostname, int port, char *conninfo, size_t l
                         errmsg("pg_raft: configured node address exceeds connection buffer capacity")));
 }
 
+static void
+close_probe_connections(int code, Datum arg)
+{
+    for (int i = 0; i < probe_cache_n; i++)
+        if (probe_cache[i].conn)
+            PQfinish(probe_cache[i].conn);
+    probe_cache_n = 0;
+}
+
+static bool
+probe_endpoint(NodeProbeEntry *entry, const char *endpoint)
+{
+    PGconn *conn = entry ? entry->conn : NULL;
+    bool ok;
+
+    if (entry)
+    {
+        entry->seen = true;
+        if (strcmp(entry->endpoint, endpoint))
+        {
+            if (conn) PQfinish(conn);
+            entry->conn = conn = NULL;
+            entry->fail_count = 0;
+            strlcpy(entry->endpoint,endpoint,sizeof(entry->endpoint));
+        }
+    }
+    for (;;)
+    {
+        bool reused = conn != NULL;
+        PGresult *res;
+
+        if (!conn) conn = PQconnectdb(endpoint);
+        res = PQstatus(conn) == CONNECTION_OK ? PQexec(conn,"SELECT 1") : NULL;
+        ok = res && PQresultStatus(res) == PGRES_TUPLES_OK;
+        PQclear(res);
+        if (ok && entry)
+        {
+            entry->conn = conn;
+            return true;
+        }
+        PQfinish(conn);
+        conn = NULL;
+        if (entry) entry->conn = NULL;
+        if (!reused || ok) return ok;
+        /* A peer may have restarted since the last tick. */
+    }
+}
+
 static NodeProbeEntry *
 get_probe(int node_id)
 {
     int i;
+    static bool registered;
+
+    if (!registered)
+    {
+        before_shmem_exit(close_probe_connections, (Datum)0);
+        registered = true;
+    }
     for (i = 0; i < probe_cache_n; i++)
         if (probe_cache[i].node_id == node_id)
             return &probe_cache[i];
     if (probe_cache_n >= 64)
         return NULL;
+    memset(&probe_cache[probe_cache_n],0,sizeof(NodeProbeEntry));
     probe_cache[probe_cache_n].node_id = node_id;
     probe_cache[probe_cache_n].fail_count = 0;
     return &probe_cache[probe_cache_n++];
@@ -552,7 +611,7 @@ pg_raft_topology_probe_and_failover(void)
         return;
     }
 
-    elog(LOG, "pg_raft DBG: is_leader=true, entering probe body");
+    elog(DEBUG1, "pg_raft: is_leader=true, entering probe body");
 
     if (!pg_raft_spi_begin(&spi_owned))
     {
@@ -560,7 +619,7 @@ pg_raft_topology_probe_and_failover(void)
         return;
     }
 
-    elog(LOG, "pg_raft DBG: SPI begun (owned=%d), about to query node_map", spi_owned);
+    elog(DEBUG1, "pg_raft: SPI begun (owned=%d), about to query node_map", spi_owned);
 
     if (!spi_owned && !ActiveSnapshotSet())
     {
@@ -585,7 +644,10 @@ pg_raft_topology_probe_and_failover(void)
 
     thresh = pg_raft_fail_threshold_guc();
 
-    elog(LOG, "pg_raft DBG: probe scanned %d nodes thresh=%d", (int) SPI_processed, thresh);
+    elog(DEBUG1, "pg_raft: probe scanned %d nodes thresh=%d", (int) SPI_processed, thresh);
+
+    for (i = 0; i < probe_cache_n; i++)
+        probe_cache[i].seen = false;
 
     for (i = 0; i < (int) SPI_processed; i++)
     {
@@ -596,8 +658,6 @@ pg_raft_topology_probe_and_failover(void)
         int        port;
         char      *status;
         char       conninfo[256];
-        PGconn    *conn;
-        PGresult  *res;
         NodeProbeEntry *pe;
 
         nid = DatumGetInt32(SPI_getbinval(tup, desc, 1, &isnull));
@@ -613,26 +673,8 @@ pg_raft_topology_probe_and_failover(void)
         }
 
         pg_raft_format_conninfo(host, port, conninfo, sizeof(conninfo));
-        conn = PQconnectdb(conninfo);
         pe = get_probe(nid);
-
-        if (PQstatus(conn) != CONNECTION_OK)
-        {
-            if (pe)
-                pe->fail_count++;
-            elog(DEBUG1, "pg_raft: node %d connect fail count=%d thresh=%d",
-                 nid, pe ? pe->fail_count : -1, thresh);
-            if (pe && pe->fail_count >= thresh && strcmp(status, "down") != 0 &&
-                down_n < 64)
-                down_ids[down_n++] = nid;
-            PQfinish(conn);
-            pfree(host);
-            pfree(status);
-            continue;
-        }
-
-        res = PQexec(conn, "SELECT 1");
-        if (res == NULL || PQresultStatus(res) != PGRES_TUPLES_OK)
+        if (!probe_endpoint(pe,conninfo))
         {
             if (pe)
                 pe->fail_count++;
@@ -647,19 +689,23 @@ pg_raft_topology_probe_and_failover(void)
             if (strcmp(status, "down") == 0 && up_n < 64)
                 up_ids[up_n++] = nid;
         }
-        if (res != NULL)
-            PQclear(res);
-        PQfinish(conn);
         pfree(host);
         pfree(status);
     }
+
+    for (i = probe_cache_n - 1; i >= 0; i--)
+        if (!probe_cache[i].seen)
+        {
+            if (probe_cache[i].conn) PQfinish(probe_cache[i].conn);
+            probe_cache[i] = probe_cache[--probe_cache_n];
+        }
 
     if (pushed_snap)
         PopActiveSnapshot();
 
     pg_raft_spi_end(spi_owned);
 
-    elog(LOG, "pg_raft DBG: probe loop done down=%d up=%d", down_n, up_n);
+    elog(DEBUG1, "pg_raft: probe loop done down=%d up=%d", down_n, up_n);
 
     /*
      * 勿在 SPI 扫描 node_map 的同一连接里用 SPI_execute 调 SQL 版 propose（会嵌套
@@ -667,17 +713,17 @@ pg_raft_topology_probe_and_failover(void)
      */
     for (i = 0; i < down_n; i++)
     {
-        elog(LOG, "pg_raft DBG: propose down node %d + failover", down_ids[i]);
+        elog(LOG, "pg_raft: propose down node %d + failover", down_ids[i]);
         pg_raft_propose_node_status_internal(down_ids[i], "down");
         pg_raft_failover_partitions_for_node(down_ids[i]);
     }
     for (i = 0; i < up_n; i++)
     {
-        elog(LOG, "pg_raft DBG: propose up node %d + rejoin secondaries", up_ids[i]);
+        elog(LOG, "pg_raft: propose up node %d + rejoin secondaries", up_ids[i]);
         pg_raft_propose_node_status_internal(up_ids[i], "active");
         pg_raft_rejoin_partitions_for_node(up_ids[i]);
     }
-    elog(LOG, "pg_raft DBG: probe complete");
+    elog(DEBUG1, "pg_raft: probe complete");
 }
 
 void

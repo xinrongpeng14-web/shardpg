@@ -27,6 +27,9 @@
 #include "postmaster/interrupt.h"
 #include "postmaster/postmaster.h"	/* PostPortNumber */
 #include "storage/fd.h"
+#include "storage/latch.h"
+#include "utils/wait_event.h"
+#include "utils/timestamp.h"
 #include "port/pg_crc32c.h"
 #include "storage/lwlock.h"
 #include "storage/shmem.h"
@@ -695,14 +698,14 @@ DtxPendingCount(void)
  * 绝不 ERROR —— 这条路径服务读者与清扫，抛错会把只读语句炸掉。
  */
 static int
-dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answered, bool original_only);
+dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answered, TimestampTz receipt_deadline);
 
 static int
 dtx_inquire_core(int64 coord_gsid, int64 dtxid, int64 *cts_out)
 {
 	bool		answered;
 
-	return dtx_inquire_core_ex(coord_gsid, dtxid, cts_out, &answered, false);
+	return dtx_inquire_core_ex(coord_gsid, dtxid, cts_out, &answered, 0);
 }
 
 /*
@@ -712,7 +715,7 @@ dtx_inquire_core(int64 coord_gsid, int64 dtxid, int64 *cts_out)
  * 则是"不知道"。返回值仍是 0/1/2（清扫等旧调用方语义不变）。
  */
 static int
-dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answered, bool original_only)
+dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answered, TimestampTz receipt_deadline)
 {
 	char		sql[2048];
 #define DTX_INQ_MAX_CAND 32
@@ -803,7 +806,7 @@ dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answere
              " WHERE i.j->>'state'='active' AND i.j->>'hostname'=n.hostname "
              " AND (i.j->>'port')::integer=n.port "
              " ORDER BY c.pri, n.node_id LIMIT %d",
-			 (long long) dtxid, original_only ? "false" : "true", (long long) coord_gsid, (long long) coord_gsid,
+			 (long long) dtxid, receipt_deadline ? "false" : "true", (long long) coord_gsid, (long long) coord_gsid,
 			 DTX_INQ_MAX_CAND);
 	if (SPI_execute(sql, true, DTX_INQ_MAX_CAND) == SPI_OK_SELECT)
 	{
@@ -851,10 +854,35 @@ dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answere
 	{
         char portstr[16];
         const char *keys[] = {"host","port","dbname","user","connect_timeout","options",NULL};
-        const char *values[] = {hosts[ci],portstr,database,"postgres","2",original_only ? "-c statement_timeout=10000" : "-c statement_timeout=2000",NULL};
+        const char *values[] = {hosts[ci],portstr,database,"postgres","2","-c statement_timeout=2000",NULL};
 		PGconn	   *conn;
 		PGresult   *res;
 
+        if (receipt_deadline)
+        {
+            long remaining = TimestampDifferenceMilliseconds(GetCurrentTimestamp(), receipt_deadline);
+            int64 receipt;
+            int timeout;
+            char *query;
+
+            if (remaining <= 0) break;
+            query = psprintf("SELECT COALESCE((SELECT CASE WHEN verdict=1 AND commit_ts>0 THEN commit_ts "
+                             "WHEN verdict=2 AND commit_ts=0 THEN -1 ELSE 0 END "
+                             "FROM partdist.dtx_peek_identity(%s::jsonb," INT64_FORMAT "," INT64_FORMAT ")),0)",
+                             quote_literal_cstr(identities[ci]),coord_gsid,dtxid);
+            /* Give every remaining member a turn while allowing a slow
+             * committed-history read its normal statement budget. */
+            timeout = Min(10000L, Max(1L,remaining / (ncand - ci)));
+            receipt = DtxReadReceipt(hosts[ci],ports[ci],query,timeout);
+            pfree(query);
+            if (receipt > 0 || receipt == -1)
+            {
+                verdict = receipt > 0 ? 1 : 2;
+                *cts_out = Max(receipt,0);
+                *answered = true;
+            }
+            continue;
+        }
         snprintf(portstr,sizeof(portstr),"%d",ports[ci]);
         conn = PQconnectdbParams(keys,values,0);
 		if (PQstatus(conn) != CONNECTION_OK)
@@ -888,18 +916,44 @@ dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answere
  * that received the request. Only its verified terminal record can turn the
  * missing acknowledgement into a successful client response. */
 int64
-DtxOriginalCommitTs(int64 coord_gsid, int64 xid)
+DtxWaitOriginalReceipt(int64 coord_gsid, int64 xid, TimestampTz deadline)
 {
-	bool answered;
-	int64 cts;
-	int verdict;
+    long delay = 100;
+    MemoryContext scratch;
+    MemoryContext parent = CurrentMemoryContext;
+    int64 result = 0;
 
-	if (coord_gsid <= 0 || xid <= 0)
-		return 0;
-	PushActiveSnapshot(GetTransactionSnapshot());
-	verdict = dtx_inquire_core_ex(coord_gsid, xid, &cts, &answered, true);
-	PopActiveSnapshot();
-	return answered && verdict == 1 ? cts : 0;
+    if (coord_gsid <= 0 || xid <= 0) return 0;
+    scratch = AllocSetContextCreate(parent, "DTX original receipt", ALLOCSET_SMALL_SIZES);
+    for (;;)
+    {
+        bool answered;
+        int64 cts;
+        int verdict;
+        long remaining;
+
+        CHECK_FOR_INTERRUPTS();
+        if (GetCurrentTimestamp() >= deadline) break;
+        MemoryContextSwitchTo(scratch);
+        PushActiveSnapshot(GetTransactionSnapshot());
+        verdict = dtx_inquire_core_ex(coord_gsid, xid, &cts, &answered, deadline);
+        PopActiveSnapshot();
+        MemoryContextSwitchTo(parent);
+        MemoryContextReset(scratch);
+        if (answered && (verdict == 1 || verdict == 2))
+        {
+            result = verdict == 1 ? cts : -1;
+            break;
+        }
+        remaining = TimestampDifferenceMilliseconds(GetCurrentTimestamp(), deadline);
+        if (remaining <= 0) break;
+        (void) WaitLatch(MyLatch, WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
+                         Min(remaining,delay), PG_WAIT_EXTENSION);
+        ResetLatch(MyLatch);
+        delay = Min(2 * delay, 1000L);
+    }
+    MemoryContextDelete(scratch);
+    return result;
 }
 
 /* 学到判决：整笔（本节点全部 pairs）幂等落分片 clog + 注销 */
@@ -1866,7 +1920,7 @@ partdist_dtx_inquire(PG_FUNCTION_ARGS)
 	int64		dtxid = PG_GETARG_INT64(1);
 	int64		cts = 0;
 	bool		answered = false;
-	int			verdict = dtx_inquire_core_ex(coord_gsid, dtxid, &cts, &answered, false);
+	int			verdict = dtx_inquire_core_ex(coord_gsid, dtxid, &cts, &answered, 0);
 	TupleDesc	tupdesc;
 	Datum		values[2];
 	bool		nulls[2] = {false, false};

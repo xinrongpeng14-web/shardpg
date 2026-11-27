@@ -66,7 +66,17 @@ typedef struct {uint16_t offnum;uint8 flags;} xl_heap_insert;
 #define SizeOfHeapInsert 3
 #define SizeOfBtreeInsert 2
 typedef struct {uint8 xl_rmid,xl_info;} XLogRecord;
-typedef struct {bool in_use,has_image,apply_image;int forknum;} Block;
+#define XLOG_HEAP_HOT_UPDATE 64
+#define XLH_UPDATE_PREFIX_FROM_OLD 32
+#define XLH_UPDATE_SUFFIX_FROM_OLD 64
+#define XLH_UPDATE_SHARD_XID 128
+#define BKPBLOCK_WILL_INIT 128
+#define OffsetNumberIsValid(off) ((off)!=0)
+typedef struct {uint32 old_xmax;uint16_t old_offnum;uint8 old_infobits_set,flags;
+                uint32 new_xmax;uint16_t new_offnum;} xl_heap_update;
+#define SizeOfHeapUpdate (offsetof(xl_heap_update,new_offnum)+sizeof(uint16_t))
+typedef struct {bool in_use,has_image,apply_image;int forknum;bool has_data;uint8 flags;} Block;
+typedef Block DecodedBkpBlock;
 typedef struct {int max_block_id;Block blocks[2];Size len;char data[32];} Decoded;
 typedef struct {Decoded *record;} XLogReaderState;
 #define XLogRecGetDataLen(r) ((r)->record->len)
@@ -124,7 +134,7 @@ int main(void){
  initial();image_marker(&proof,&h,&mark.m);h.info=32;image_marker(&proof,&h,&mark.m);assert(entry.expected.status==3&&!entry.expected.commit_ts);
  initial();image_marker(&proof,&h,&mark.m);h.info=0;image_marker(&proof,&h,&mark.m);assert(entry.unresolved_terminal); /* zero CTS is no decision */
  Decoded d={0};XLogReaderState reader={&d};XLogRecord record={RM_HEAP_ID,0};
- d.blocks[0]=(Block){true,true,true,0};d.len=7;d.data[2]=128;uint32 sxid=65536;memcpy(d.data+3,&sxid,4);
+ d.blocks[0]=(Block){.in_use=true,.has_image=true,.apply_image=true};d.len=7;d.data[2]=128;uint32 sxid=65536;memcpy(d.data+3,&sxid,4);
  assert(image_supported_shape(&reader,&record));
  d.data[2]=129;assert(!image_supported_shape(&reader,&record)); /* unlogged VM clear */
  d.data[2]=132;assert(!image_supported_shape(&reader,&record)); /* speculative */
@@ -133,6 +143,18 @@ int main(void){
  d.len=3;d.data[2]=0;assert(image_supported_shape(&reader,&record));
  d.blocks[0].apply_image=false;assert(!image_supported_shape(&reader,&record));d.blocks[0].apply_image=true;
  record.xl_info=32;assert(!image_supported_shape(&reader,&record));record.xl_info=0;
+ xl_heap_update update={.old_offnum=1,.new_offnum=2,.flags=XLH_UPDATE_PREFIX_FROM_OLD};
+ record.xl_info=XLOG_HEAP_HOT_UPDATE;d.len=SizeOfHeapUpdate;memcpy(d.data,&update,d.len);
+ assert(image_supported_shape(&reader,&record)); /* full APPLY image */
+ d.blocks[0].has_image=false;d.blocks[0].apply_image=false;
+ assert(!image_supported_shape(&reader,&record)); /* missing both data and image */
+ d.blocks[0].has_data=true;assert(image_supported_shape(&reader,&record));
+ d.blocks[0].flags=BKPBLOCK_WILL_INIT;assert(!image_supported_shape(&reader,&record));d.blocks[0].flags=0;
+ update.flags|=1;memcpy(d.data,&update,d.len);assert(!image_supported_shape(&reader,&record)); /* VM */
+ update.flags=XLH_UPDATE_SHARD_XID;memcpy(d.data,&update,d.len);
+ assert(!image_supported_shape(&reader,&record)); /* missing xid */
+ sxid=3;memcpy(d.data+d.len,&sxid,sizeof(sxid));d.len+=sizeof(sxid);assert(image_supported_shape(&reader,&record));
+ d.blocks[0]=(Block){.in_use=true,.has_image=true,.apply_image=true};record.xl_info=0;
  record.xl_rmid=RM_BTREE_ID;d.len=2;assert(image_supported_shape(&reader,&record));
  d.max_block_id=1;assert(!image_supported_shape(&reader,&record));d.max_block_id=0;
  d.blocks[0].forknum=1;assert(!image_supported_shape(&reader,&record));

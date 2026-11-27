@@ -555,6 +555,14 @@ BEGIN
     HINT='Preserve the source and repeat the same operation; do not release fences manually.';
   END IF;
  END LOOP;
+ FOREACH g IN ARRAY op.shard_ids LOOP
+  SELECT primary_node INTO STRICT leader FROM partdist.partition_map WHERE partition_id=g;
+  IF partdist.node_exec(leader,format('SELECT partdist.pg_raft_group_service_ready(%s)::text',g))
+     IS DISTINCT FROM 'true' THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('shard %s routed primary %s is still recovering',g,leader),
+    HINT='Keep the existing operation and source storage. Retry after physical promotion finishes.';
+  END IF;
+ END LOOP;
  PERFORM partdist.scale_operation_note_remote(p_key,'move_replica',op.source_node,op.target_node,op.shard_ids,
   'route_committed','confirmed',jsonb_build_object('shards',op.shard_ids));
  step:='route_committed';detail:=jsonb_build_object('operation_key',p_key,'shards',op.shard_ids,

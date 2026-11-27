@@ -20,6 +20,43 @@
  */
 PGDLLEXPORT void pg_raft_topology_monitor_main(Datum main_arg);
 
+/* Maintenance commands are top-level transactions on one local backend.
+ * Reuse preserves consecutive topology-probe failures between ticks. */
+static PGconn *maintenance_conn;
+
+static void
+close_maintenance_conn(int code, Datum arg)
+{
+    if (maintenance_conn)
+        PQfinish(maintenance_conn);
+    maintenance_conn = NULL;
+}
+
+static PGconn *
+maintenance_connection(void)
+{
+    static bool registered;
+    char conninfo[256];
+
+    if (!registered)
+    {
+        before_shmem_exit(close_maintenance_conn, (Datum)0);
+        registered = true;
+    }
+    if (maintenance_conn && PQtransactionStatus(maintenance_conn) == PQTRANS_IDLE &&
+        PQstatus(maintenance_conn) == CONNECTION_OK)
+        return maintenance_conn;
+    close_maintenance_conn(0, (Datum)0);
+    pg_raft_format_conninfo("127.0.0.1", PostPortNumber, conninfo, sizeof(conninfo));
+    maintenance_conn = PQconnectdb(conninfo);
+    if (PQstatus(maintenance_conn) != CONNECTION_OK)
+    {
+        elog(DEBUG1, "pg_raft: maintenance connection failed: %s", PQerrorMessage(maintenance_conn));
+        close_maintenance_conn(0, (Datum)0);
+    }
+    return maintenance_conn;
+}
+
 /*
  * 通过 libpq 自连本实例，在一个【真正的 client backend】里触发探测+failover。
  *
@@ -32,26 +69,18 @@ PGDLLEXPORT void pg_raft_topology_monitor_main(Datum main_arg);
 static void
 pg_raft_self_trigger_probe(void)
 {
-    char        conninfo[256];
     PGconn     *conn;
     PGresult   *res;
 
-    pg_raft_format_conninfo("127.0.0.1", PostPortNumber, conninfo, sizeof(conninfo));
-    conn = PQconnectdb(conninfo);
-    if (PQstatus(conn) != CONNECTION_OK)
-    {
-        elog(DEBUG1, "pg_raft: self-probe connect failed: %s",
-             PQerrorMessage(conn));
-        PQfinish(conn);
+    conn = maintenance_connection();
+    if (!conn)
         return;
-    }
 
     res = PQexec(conn, "SELECT partdist.pg_raft_force_probe()");
     if (PQresultStatus(res) != PGRES_TUPLES_OK)
         elog(DEBUG1, "pg_raft: self-probe exec failed: %s",
              PQerrorMessage(conn));
     PQclear(res);
-    PQfinish(conn);
 }
 
 /*
@@ -70,26 +99,19 @@ pg_raft_self_trigger_probe(void)
 static void
 pg_raft_self_trigger_dtx_recover(void)
 {
-    char      conninfo[256];
     char      qry[96];
     PGconn   *conn;
     PGresult *res;
 
-    pg_raft_format_conninfo("127.0.0.1", PostPortNumber, conninfo, sizeof(conninfo));
-    conn = PQconnectdb(conninfo);
-    if (PQstatus(conn) != CONNECTION_OK)
-    {
-        elog(DEBUG1, "pg_raft: dtx 恢复自触发连接失败: %s", PQerrorMessage(conn));
-        PQfinish(conn);
+    conn = maintenance_connection();
+    if (!conn)
         return;
-    }
     snprintf(qry, sizeof(qry), "SELECT partdist.dtx_recover_prepared(%d)",
              pg_raft_dtx_recover_timeout_ms);
     res = PQexec(conn, qry);
     if (PQresultStatus(res) != PGRES_TUPLES_OK)
         elog(DEBUG1, "pg_raft: dtx 恢复自触发执行失败: %s", PQerrorMessage(conn));
     PQclear(res);
-    PQfinish(conn);
 }
 
 /*
@@ -106,18 +128,12 @@ pg_raft_self_trigger_dtx_recover(void)
 static void
 pg_raft_self_trigger_catchup(void)
 {
-    char      conninfo[256];
     PGconn   *conn;
     PGresult *res;
 
-    pg_raft_format_conninfo("127.0.0.1", PostPortNumber, conninfo, sizeof(conninfo));
-    conn = PQconnectdb(conninfo);
-    if (PQstatus(conn) != CONNECTION_OK)
-    {
-        elog(DEBUG1, "pg_raft: 追平通道自连接失败: %s", PQerrorMessage(conn));
-        PQfinish(conn);
+    conn = maintenance_connection();
+    if (!conn)
         return;
-    }
 
     res = PQexec(conn, "SELECT partdist.pg_raft_catchup()");
     if (PQresultStatus(res) != PGRES_TUPLES_OK)
@@ -136,7 +152,6 @@ pg_raft_self_trigger_catchup(void)
         strcmp(PQgetvalue(res, 0, 0), "0") != 0)
         elog(LOG, "pg_raft: 路由对账补拨 %s 个分片", PQgetvalue(res, 0, 0));
     PQclear(res);
-    PQfinish(conn);
 }
 
 void

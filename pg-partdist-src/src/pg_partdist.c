@@ -1170,6 +1170,8 @@ _PG_init(void)
     /* Replay GUCs + launcher（FRD §7：worker 池 + 排他认领） */
     DefineReplayGUCs();
     RegisterReplayLauncher();
+    *find_rendezvous_variable("partdist_verify_replay_prefix_v1") = (void *) PartDistVerifyReplayPrefix;
+    *find_rendezvous_variable("partdist_replica_is_local_v1") = (void *) ShardReplicaIsLocal;
 
     /*
      * 导出惰性回放的触发入口。pg_raft 在选举胜出、准备把某分区提升为

@@ -58,15 +58,21 @@ static void config(RaftDurableLog*l,RaftMembershipConfig*c,RaftMembershipEvent e
  char b[768];assert(!raft_membership_record_encode(e,target,c,b,sizeof(b)));
  append(l,c->config_index,c->config_term,RAFT_OP_CONFIG,b);
 }
-static bool verify(RaftDurableLog*l,const RaftMembershipConfig*g,int64 checkpoint){
+static bool scan_history(RaftDurableLog*l,const RaftMembershipConfig*g,int64 checkpoint,int64 *first_foreign){
  uint64 last,commit,visited=0;RaftLocalEpochScan scan={0};RaftMembershipMachine final;
  assert(!rdl_last_index(l,&last)&&!rdl_commit_index(l,&commit));
- scan.checkpoint=checkpoint;
+ scan.checkpoint=checkpoint;scan.locate_handover=first_foreign!=NULL;
  assert(!raft_membership_replay_begin(&scan.replay,g,last,commit));
- return !rdl_visit_entries(l,1,SIZE_MAX,data_local_epoch_visit,&scan,&visited)&&visited==last&&
+ bool ok=!rdl_visit_entries(l,1,SIZE_MAX,data_local_epoch_visit,&scan,&visited)&&visited==last&&
         !raft_membership_replay_finish(&scan.replay,&final);
+ if(ok && first_foreign && scan.saw_local_data) *first_foreign=scan.first_foreign_data;
+ return ok;
+}
+static bool verify(RaftDurableLog*l,const RaftMembershipConfig*g,int64 checkpoint){
+ return scan_history(l,g,checkpoint,NULL);
 }
 int main(int argc,char**argv){
+ int64 first_foreign=0;
  assert(argc==2);char path[4096];snprintf(path,sizeof(path),"%s/foreign",argv[1]);
  RdlIdentity id={.group=42,.generation=43,.node_id=3,.local_incarnation=1};id.cluster_uuid[0]=9;
  RaftMembershipConfig g={0},c;
@@ -86,7 +92,9 @@ int main(int argc,char**argv){
  append(l,6,2,"OP_NOOP","local:2");data(l,7,2,2);assert(verify(l,&g,1));
  data(l,8,3,3);assert(!verify(l,&g,1)&&verify(l,&g,3));
  append(l,9,3,"OP_NOOP","foreign");data(l,10,3,4);assert(!verify(l,&g,3));
+ assert(scan_history(l,&g,1,&first_foreign)&&first_foreign==3);
  append(l,11,4,"OP_NOOP","local:4");data(l,12,4,5);assert(verify(l,&g,4));
+ assert(!scan_history(l,&g,1,&first_foreign)); /* later local data precludes a single handover cut */
  c.config_index=13;c.config_term=4;c.change_id[0]=3;c.phase=RAFT_MEMBERSHIP_JOINT;
  c.new_count=1;c.new_voters[0]=1;config(l,&c,RAFT_MEMBERSHIP_EVENT_REMOVE_JOINT,3);
  c.config_index=14;c.phase=RAFT_MEMBERSHIP_STABLE;c.old_count=1;c.new_count=0;

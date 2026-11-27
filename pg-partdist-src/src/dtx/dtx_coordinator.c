@@ -633,6 +633,31 @@ rpc_with_budget(const char *host, int port, const char *base, const char *sql,
     return answer;
 }
 
+/* One read-only receipt request, bounded by the caller's remaining budget. */
+int64
+DtxReadReceipt(const char *host, int port, const char *sql, int budget_ms)
+{
+    MemoryContext saved = CurrentMemoryContext;
+    volatile int64 receipt = 0;
+
+    PG_TRY();
+    {
+        char *answer = rpc_with_budget(host, port, NULL, sql, budget_ms);
+
+        receipt = pg_strtoint64(answer);
+        pfree(answer);
+    }
+    PG_CATCH();
+    {
+        MemoryContextSwitchTo(saved);
+        if (geterrcode() != ERRCODE_CONNECTION_FAILURE)
+            PG_RE_THROW();
+        FlushErrorState();
+    }
+    PG_END_TRY();
+    return receipt;
+}
+
 /* Repeated reads use fresh autonomous transactions on one scoped connection.
  * The fixed SQL is generated internally, never an arbitrary session script. */
 static char *
@@ -1536,6 +1561,7 @@ coordinate_with_receipt(const char *host, int port, const char *sql,
                         int budget, int64 coord, int64 xid)
 {
     MemoryContext saved = CurrentMemoryContext;
+    TimestampTz deadline = TimestampTzPlusMilliseconds(GetCurrentTimestamp(), budget);
     char *result;
 
     PG_TRY();
@@ -1552,7 +1578,10 @@ coordinate_with_receipt(const char *host, int port, const char *sql,
             PG_RE_THROW();
         original = CopyErrorData();
         FlushErrorState();
-        cts = DtxOriginalCommitTs(coord, xid);
+        cts = DtxWaitOriginalReceipt(coord, xid, deadline);
+        if (cts == -1)
+            ereport(ERROR, (errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
+                            errmsg("original distributed transaction " INT64_FORMAT " was aborted", xid)));
         if (cts <= 0)
             ReThrowError(original);
         FreeErrorData(original);

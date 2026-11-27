@@ -6476,6 +6476,10 @@ BEGIN
     OR p_upto>partdist.pg_raft_group_committed_plsn(p_coord) THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='outcome replay requires the exact local shard and committed ParWAL bound';
  END IF;
+ -- The cursor and projected decisions commit atomically. Repeated inquiries
+ -- at this exact bound need no row lock, including inside a longer DTX.
+ IF EXISTS(SELECT FROM partdist.dtx_outcome_replay
+            WHERE coord_gsid=p_coord AND plsn=p_upto) THEN RETURN; END IF;
  INSERT INTO partdist.dtx_outcome_replay(coord_gsid) VALUES(p_coord) ON CONFLICT DO NOTHING;
  SELECT plsn INTO STRICT from_plsn FROM partdist.dtx_outcome_replay
   WHERE coord_gsid=p_coord FOR UPDATE;
@@ -6595,6 +6599,12 @@ BEGIN
  -- Missing locators still require full replay through a durable boundary.
  bound:=partdist.pg_raft_group_committed_plsn(p_coord_gsid);
  IF bound IS NULL OR bound<0 THEN RETURN; END IF;
+ -- A concurrent projector may hold this row through transaction end.
+ -- Missing evidence on this replica is UNKNOWN. An inquiry can try another
+ -- current member while the writer completes; recovery writers still wait.
+ IF EXISTS(SELECT FROM partdist.dtx_outcome_replay WHERE coord_gsid=p_coord_gsid AND plsn<bound)
+    AND NOT EXISTS(SELECT FROM partdist.dtx_outcome_replay WHERE coord_gsid=p_coord_gsid
+                   FOR UPDATE SKIP LOCKED) THEN RETURN; END IF;
  PERFORM partdist.dtx_reindex_outcomes(p_coord_gsid,local_oid,bound);
  RETURN QUERY SELECT o.verdict::integer,o.commit_ts FROM partdist.dtx_outcome o
   WHERE o.dtxid=p_dtxid AND o.coord_gsid=p_coord_gsid AND o.decided_plsn>0;
@@ -10222,6 +10232,14 @@ BEGIN
   IF answer->>'state' IS DISTINCT FROM 'replica_active' OR answer->>'business_flow' IS DISTINCT FROM 'VACU' THEN
    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='replica routing committed but target business activation remains unconfirmed',
     HINT='Preserve the source and repeat the same operation; do not release fences manually.';
+  END IF;
+ END LOOP;
+ FOREACH g IN ARRAY op.shard_ids LOOP
+  SELECT primary_node INTO STRICT leader FROM partdist.partition_map WHERE partition_id=g;
+  IF partdist.node_exec(leader,format('SELECT partdist.pg_raft_group_service_ready(%s)::text',g))
+     IS DISTINCT FROM 'true' THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('shard %s routed primary %s is still recovering',g,leader),
+    HINT='Keep the existing operation and source storage. Retry after physical promotion finishes.';
   END IF;
  END LOOP;
  PERFORM partdist.scale_operation_note_remote(p_key,'move_replica',op.source_node,op.target_node,op.shard_ids,
