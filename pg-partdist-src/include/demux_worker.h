@@ -88,6 +88,8 @@ typedef struct DemuxSharedState
     int64       latency_buf[DEMUX_LATENCY_SAMPLES];
     int         latency_head;           /* next write slot */
     int64       latency_count;          /* total samples ever recorded */
+    bool        reseal_requested;
+    Latch      *reseal_latch;
 } DemuxSharedState;
 
 extern DemuxSharedState *DemuxState;
@@ -95,6 +97,9 @@ extern DemuxSharedState *DemuxState;
 /* ------------------------------------------------------------------ */
 /* Life-cycle (called from _PG_init / shmem hooks)                     */
 /* ------------------------------------------------------------------ */
+
+extern void   DemuxRequestWalSeal(void);
+extern bool   DemuxLiveReseal(void);
 
 extern void   RegisterDemuxWorker(void);
 extern void   RequestDemuxShmem(void);

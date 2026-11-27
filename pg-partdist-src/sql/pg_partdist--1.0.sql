@@ -8596,6 +8596,10 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION partdist.table_activation_metadata_authority(uuid) FROM PUBLIC;
 
+CREATE OR REPLACE FUNCTION partdist.activation_wal_ready(bigint,bigint,oid) RETURNS boolean
+AS '$libdir/pg_partdist','partdist_activation_wal_ready' LANGUAGE C STRICT VOLATILE;
+REVOKE ALL ON FUNCTION partdist.activation_wal_ready(bigint,bigint,oid) FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION partdist.table_activation_local_check(p_rel oid,p_operation uuid)
 RETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,partdist
 SET citus.override_table_visibility=false AS $fn$
@@ -8647,6 +8651,9 @@ BEGIN
      OR members->>'last_applied' IS DISTINCT FROM members->>'journal_commit_index'
      OR members->>'last_log_index' IS DISTINCT FROM members->>'journal_commit_index' THEN
    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='activation shard is not an applied member of a stable final configuration';
+  END IF;
+  IF partdist.activation_wal_ready(shard,shard+1,p_rel) IS DISTINCT FROM true THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='physical activation is waiting for its local recovery WAL seal';
   END IF;
   physical:=partdist.pg_raft_group_committed_plsn(shard);
   IF partdist.replay_schema_ready(p_rel) IS DISTINCT FROM true THEN
@@ -8837,6 +8844,25 @@ BEGIN
  IF NOT complete THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='table activation committed; metadata application is pending',
    DETAIL=format('operation=%s control_index=%s',op.operation_id,idx),HINT='Resume the same table after control application and connectivity recover.';
+ END IF;
+ -- The initial empty-node recovery predates replica creation. Require a
+ -- durable local WAL cut for each exact voter before releasing any fence.
+ complete:=true;
+ FOR item IN SELECT value FROM jsonb_array_elements(manifest->'shards') LOOP
+  SELECT n.* INTO STRICT endpoint FROM partdist.partition_map m JOIN partdist.node_map n ON n.node_id=m.primary_node
+   WHERE m.partition_id=(item->>0)::oid AND n.status='active';
+  status:=partdist.node_exec(endpoint.node_id,format('SELECT partdist.pg_raft_membership_status(%s)::text',item->>0))::jsonb;
+  IF status->>'phase' IS DISTINCT FROM 'stable' OR jsonb_array_length(status->'committed_voters') IS DISTINCT FROM op.requested_replicas+1 THEN
+   complete:=false; CONTINUE;
+  END IF;
+  FOR voter IN SELECT value::integer FROM jsonb_array_elements_text(status->'committed_voters') LOOP
+   raw:=partdist.node_exec(voter,format('SELECT partdist.activation_wal_ready(%s,%s,local_oid)::text FROM partdist.shard_identity WHERE global_shard_id=%s',item->>0,item->>1,item->>0));
+   IF raw IS DISTINCT FROM 'true' THEN complete:=false; END IF;
+  END LOOP;
+ END LOOP;
+ IF NOT complete THEN
+  step:='activation_pending';detail:=jsonb_build_object('operation_id',op.operation_id,'stage','replica_wal_seal',
+   'retry_same_operation',true,'source_cleanup_allowed',false);RETURN NEXT;RETURN;
  END IF;
  -- Release voting physical shards before logical metadata. Removed copies
  -- keep their fences and are never treated as active replicas by this step.

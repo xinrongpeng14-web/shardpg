@@ -694,6 +694,9 @@ static bool local_history_activation_pending(const RliRecord *record);
 static bool local_history_ensure(const RliRecord *record);
 static bool local_history_node_snapshot(RniNodeLedgerEntry *out);
 static void native_empty_recovery_install(void);
+/* Backend-local demux request. Run only after its failed proof transaction
+ * has ended, so restoring on the original socket can take relation locks. */
+static int64 demux_original_group;
 static void native_clean_recovery_install(void);
 static const ShardNativeCrashRecoveryIOV3 *native_crash_io(void);
 static bool native_clean_authorized(const ShardManagedDatabaseProofV1 *);
@@ -24232,9 +24235,13 @@ data_replica_readiness(FunctionCallInfo fcinfo, bool voting)
         raft_persist_spi_end(owned);
         local_epoch=original && checkpoint>=0 && checkpoint<=physical &&
             data_local_epoch_verified(&ctx,last,committed,checkpoint);
-        if(original && !local_epoch && !data_initial_replay_catalog(&ctx,local,0,true))
+        if (original && (!local_epoch || promoted) && !data_initial_replay_catalog(&ctx,local,0,true))
+        {
+            if (MyBackendType == B_BG_WORKER)
+                demux_original_group = gid;
             ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("pg_raft: original replica requires a verified replay baseline after demotion"),
                            errhint("Use pg_raft_group_prepare_original_baseline on the current leader, then restore_original_replica on this original node with the same recovery UUID; preserve RLI, hardstate and all logs.")));
+        }
         if (promoted)
         {
             if (checkpoint < 0 || checkpoint > physical ||
@@ -26340,6 +26347,51 @@ data_baseline_json(const RdpBaseline *plan)
     }
     appendStringInfoString(&out, "]}");
     return out.data;
+}
+
+/* A directed baseline writes native full-page records, even when this
+ * freshly elected leader has only ever replayed the previous writer.
+ * Compare against every physical origin in the committed prefix. */
+static int
+baseline_origin_visit(void *arg, uint64 index, uint64 term, const void *bytes, size_t length)
+{
+    XLogRecPtr *highest = arg;
+    RaftLogEntry entry;
+    DataPhysicalDescriptor descriptor;
+
+    if (!raft_journal_decode(index, term, bytes, length, &entry, NULL)) return -1;
+    if (strcmp(entry.op_type, RAFT_OP_PARWAL)) return 0;
+    if (!data_descriptor_parse(entry.payload, &descriptor)) return -1;
+    if (descriptor.flags == PARTWAL_FLAG_DATA || descriptor.flags == 0)
+    {
+        if (!descriptor.orig_lsn) return -1;
+        *highest = Max(*highest, descriptor.orig_lsn);
+    }
+    return 0;
+}
+
+static XLogRecPtr
+data_baseline_origin_limit(Oid relation)
+{
+    RaftGroupCtx ctx;
+    RaftJournalGuard guard = {0};
+    XLogRecPtr highest = InvalidXLogRecPtr;
+    uint64 committed, visited;
+
+    if (!data_baseline_scope.active) return InvalidXLogRecPtr;
+    if (!raft_group_ctx(data_baseline_scope.group, &ctx) ||
+        group_local_partition(&ctx) != (int64) relation || !raft_journal_open(&ctx, &guard))
+        elog(ERROR, "pg_raft: cannot bind physical baseline to its source journal");
+    PG_TRY();
+    {
+        if (rdl_commit_index(guard.journal, &committed) != 0 ||
+            rdl_visit_committed_evidence(guard.journal, 1, SIZE_MAX,
+                                         baseline_origin_visit, &highest, &visited) != 0 ||
+            visited != committed)
+            elog(ERROR, "pg_raft: cannot verify committed WAL origins for physical baseline");
+    }
+    PG_FINALLY(); { raft_journal_close(&guard); } PG_END_TRY();
+    return highest;
 }
 
 /* This operation has no transactional SQL ledger of its own: the committed
@@ -38276,6 +38328,7 @@ native_clean_begin(const ShardManagedDatabaseProofV1 *binding)
     char path[MAXPGPATH];
     volatile bool valid = false;
     const ShardNativeCrashRecoveryIOV3 *crash = native_crash_io();
+    demux_original_group = 0;
     native_clean_stage = "startup_state_and_recovery_provider";
     native_clean_stage_group = 0;
     if (!binding || clean_recovery.active || !IsTransactionState() || MyBackendType != B_BG_WORKER ||
@@ -38376,8 +38429,18 @@ native_clean_begin(const ShardManagedDatabaseProofV1 *binding)
                     native_clean_stage = "original_replay_scheduling";
                     snprintf(path, sizeof(path), "%s/pg_shard_mvcc_admission/" UINT64_FORMAT, DataDir, r->group_id);
                     if (lstat(path, &st)) break;
-                    if(!data_admission_baseline(&observed,&baseline) ||
-                       !data_initial_replay_catalog(&observed,baseline.local_oid,0,false)) break;
+                    if (!data_admission_baseline(&observed, &baseline)) break;
+                    if (!data_initial_replay_catalog(&observed, baseline.local_oid, 0, false))
+                    {
+                        /* Continue an interrupted directed FULL/END request;
+                         * an unrecognised history is never an invitation. */
+                        RdpBaseline plan = {0};
+                        uint64 index = 0;
+                        int committed = 0;
+                        if (data_original_plan(&observed, NULL, &index, &committed, &plan, 0, NULL) == 1)
+                            demux_original_group = r->group_id;
+                        break;
+                    }
                 }
             }
             if (i != clean_recovery.count) break;
@@ -38448,11 +38511,45 @@ native_clean_finish(const ShardManagedDatabaseProofV1 *binding, XLogRecPtr progr
     return valid;
 }
 
+/* The coordinator journal owns the request UUID and every independent
+ * physical step rechecks genesis, membership, target, RDL and local identity.
+ * No result of this scheduling call is used to declare the node ready. */
+static void
+native_resume_demoted_original(void)
+{
+    int64 group = demux_original_group;
+    bool owned;
+    char *command;
+    Oid types[2] = {INT4OID, TEXTOID};
+    Datum args[2];
+
+    demux_original_group = 0;
+    if (!group || MyBackendType != B_BG_WORKER || !IsTransactionState())
+        return;
+    command = psprintf("SELECT partdist.shardpg_onboarding_recover_original(s.operation_id,s.shard_id)::text "
+                       "FROM partdist.shardpg_onboarding_shard s JOIN partdist.shardpg_onboarding_operation o "
+                       "USING(operation_id) WHERE s.shard_id=" INT64_FORMAT " AND s.placement_node=%d "
+                       "AND o.state IN ('active','activation_authorized','awaiting_membership')",
+                       group, pg_raft_node_id);
+    args[0] = Int32GetDatum(pg_raft_coordinator_node_id);
+    args[1] = CStringGetTextDatum(command);
+    if (!raft_persist_spi_begin(&owned))
+        elog(ERROR, "cannot schedule original replica recovery");
+    if (SPI_execute_with_args("SELECT partdist.node_exec($1,$2)", 2, types, args, NULL,
+                              false, 1) != SPI_OK_SELECT || SPI_processed != 1)
+        elog(ERROR, "original replica recovery scheduling returned no result");
+    elog(LOG, "pg_raft: original replica recovery group " INT64_FORMAT ": %s",
+         group, SPI_getvalue(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1));
+    raft_persist_spi_end(owned);
+}
+
 static void
 native_clean_recovery_install(void)
 {
     static const ShardNativeCleanRecoveryV1 provider = {1, sizeof(ShardNativeCleanRecoveryV1),
         native_clean_begin, native_clean_held, native_clean_finish, native_clean_end};
+    *find_rendezvous_variable("partdist_resume_demoted_original_v1") = (void *)native_resume_demoted_original;
+    *find_rendezvous_variable("pg_raft_baseline_origin_limit_v1") = (void *)data_baseline_origin_limit;
     *find_rendezvous_variable("pg_raft_note_promotion_wal_wait_v1") = (void *)promotion_note_wal_wait;
     *find_rendezvous_variable("partdist_native_clean_recovery_v1") = (void *)&provider;
     *find_rendezvous_variable("partdist_verified_node_recovery_scope_v1") = (void *)native_node_recovery_authorized;

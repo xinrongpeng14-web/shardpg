@@ -105,6 +105,8 @@ DemuxShmemInit(void)
         DemuxState->recovery_complete   = false;
         DemuxState->node_recovery_ready = false;
         DemuxState->demux_latch         = NULL;
+        DemuxState->reseal_latch        = NULL;
+        DemuxState->reseal_requested    = false;
         pg_atomic_init_u32(&DemuxState->drop_notice_gen, 0);   /* T7.8 */
         pg_atomic_init_u32(&DemuxState->drop_notice_swept, 0);
         DemuxState->latency_head        = 0;
@@ -128,8 +130,8 @@ RegisterDemuxWorker(void)
 
     worker.bgw_flags        = BGWORKER_SHMEM_ACCESS | BGWORKER_BACKEND_DATABASE_CONNECTION;
     worker.bgw_start_time   = BgWorkerStart_RecoveryFinished;
-    /* A failed identity/recovery check preserves evidence and retries; a
-     * clean exit unregisters this one-shot worker. */
+    /* A failed identity/recovery check preserves evidence and retries; the
+     * verified worker subsequently waits for replica activation requests. */
     worker.bgw_restart_time = 5;
 
     strlcpy(worker.bgw_library_name,  "pg_partdist",    BGW_MAXLEN);
@@ -622,67 +624,48 @@ DemuxSigterm(SIGNAL_ARGS)
 /* Main entry point                                                     */
 /* ================================================================== */
 
-PGDLLEXPORT void
-DemuxWorkerMain(Datum arg)
+/* True only inside this worker after its own completed startup recovery. */
+static bool live_reseal;
+
+bool
+DemuxLiveReseal(void)
+{
+    return live_reseal;
+}
+
+static void
+DemuxReleaseResealLatch(int code, Datum arg)
+{
+    LWLockAcquire(DemuxState->lock, LW_EXCLUSIVE);
+    if (DemuxState->reseal_latch == MyLatch)
+        DemuxState->reseal_latch = NULL;
+    LWLockRelease(DemuxState->lock);
+}
+
+void
+DemuxRequestWalSeal(void)
+{
+    if (!DemuxState) return;
+    LWLockAcquire(DemuxState->lock, LW_EXCLUSIVE);
+    DemuxState->reseal_requested = true;
+    if (DemuxState->reseal_latch)
+        SetLatch(DemuxState->reseal_latch);
+    LWLockRelease(DemuxState->lock);
+}
+
+static bool
+DemuxRecoverBoundNode(ShardManagedDatabaseProofV1 binding)
 {
     TimeLineID tli = 1;
     XLogRecPtr flush_lsn;
     volatile bool recovery_ok = false;
-    ShardManagedDatabaseProofV1 binding;
-    int binding_state;
     void **empty_slot = find_rendezvous_variable("partdist_native_empty_recovery_v1");
     const ShardEmptyRecoveryV1 *empty = empty_slot ? *empty_slot : NULL;
     volatile bool empty_scoped = false;
     void **clean_slot = find_rendezvous_variable("partdist_native_clean_recovery_v1");
     const ShardNativeCleanRecoveryV1 *clean = clean_slot ? *clean_slot : NULL;
     volatile bool clean_scoped = false;
-    bool native_recovery_attempted = false;
-
-    /* Install signal handlers */
-    pqsignal(SIGTERM, DemuxSigterm);
-    pqsignal(SIGHUP, SignalHandlerForConfigReload);
-    BackgroundWorkerUnblockSignals();
-
-    /* A prepared control node can be bound after startup. Stay asleep while
-     * native history proves never-enabled instead of unregistering the only
-     * recovery worker and requiring an operator restart after DB_BIND. No
-     * database is connected and no managed write is admitted in this state. */
-    while ((binding_state = DemuxRecoveryBinding(&binding)) == 0)
-    {
-        if (DemuxState != NULL)
-        {
-            LWLockAcquire(DemuxState->lock, LW_EXCLUSIVE);
-            DemuxState->worker_active = false;
-            DemuxState->recovery_complete = true;
-            DemuxState->demux_latch = NULL;
-            LWLockRelease(DemuxState->lock);
-        }
-        ResetLatch(MyLatch);
-        if (got_sigterm) proc_exit(0);
-        (void) WaitLatch(MyLatch, WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
-                         5000L, PG_WAIT_EXTENSION);
-        if (got_sigterm) proc_exit(0);
-        CHECK_FOR_INTERRUPTS();
-        if (ConfigReloadPending)
-        {
-            ConfigReloadPending = false;
-            ProcessConfigFile(PGC_SIGHUP);
-        }
-    }
-    if (DemuxState != NULL)
-    {
-        LWLockAcquire(DemuxState->lock, LW_EXCLUSIVE);
-        DemuxState->recovery_complete = false;
-        LWLockRelease(DemuxState->lock);
-    }
-    if (binding_state != 1)
-    {
-        ereport(WARNING, (errmsg("pg_partdist demux: verified managed database binding is unavailable"),
-                          errhint("Restore the original committed DB_BIND and matching node history; do not infer a database from filesets.")));
-        proc_exit(1);
-    }
-    /* A removed database fails in InitPostgres before any ParWAL mutation. */
-    BackgroundWorkerInitializeConnectionByOid(binding.database_oid, InvalidOid, 0);
+    volatile bool native_recovery_attempted = false;
 
     /* Mark active and publish latch */
     if (DemuxState != NULL)
@@ -694,11 +677,11 @@ DemuxWorkerMain(Datum arg)
     }
 
     /*
-     * One-shot crash recovery: rescan WAL for any partition whose checkpoint
+     * Native recovery: rescan WAL for any partition whose checkpoint
      * shows missing records, and populate the shmem relfilenode hash so the
      * WAL insert hook can identify future writes for all known partitions.
      *
-     * After recovery this worker exits.  Normal operation uses the
+     * Between recovery passes normal operation uses the
      * synchronous FlushPendingPartWAL() path in each backend.
      */
     PG_TRY();
@@ -748,6 +731,7 @@ DemuxWorkerMain(Datum arg)
     PG_END_TRY();
 
     flush_lsn = GetFlushRecPtr(&tli);
+    if (live_reseal && !clean_scoped) recovery_ok = false;
     if (recovery_ok && !SaveDemuxProgress(flush_lsn))
     {
         recovery_ok = false;
@@ -798,7 +782,8 @@ DemuxWorkerMain(Datum arg)
            )
             DemuxState->last_committed_lsn = flush_lsn;
         DemuxState->worker_active      = false;
-        DemuxState->recovery_complete  = recovery_ok;
+        if (!live_reseal)
+            DemuxState->recovery_complete = recovery_ok;
         DemuxState->demux_latch        = NULL;
         LWLockRelease(DemuxState->lock);
     }
@@ -809,7 +794,126 @@ DemuxWorkerMain(Datum arg)
         ereport(WARNING, (errmsg("pg_partdist: crash recovery is incomplete; progress was not advanced"),
                           errhint("Preserve the original files and resolve the reported shard recovery error before retrying.")));
 
-    proc_exit(recovery_ok ? 0 : 1);
+    if (!recovery_ok && native_recovery_attempted)
+    {
+        void **slot = find_rendezvous_variable("partdist_resume_demoted_original_v1");
+        if (slot && *slot)
+        {
+            PG_TRY();
+            {
+                StartTransactionCommand();
+                PushActiveSnapshot(GetTransactionSnapshot());
+                ((void (*)(void))*slot)();
+                PopActiveSnapshot();
+                CommitTransactionCommand();
+            }
+            PG_CATCH();
+            {
+                EmitErrorReport();
+                FlushErrorState();
+                AbortCurrentTransaction();
+            }
+            PG_END_TRY();
+        }
+    }
+    return recovery_ok;
+}
+
+PGDLLEXPORT void
+DemuxWorkerMain(Datum arg)
+{
+    ShardManagedDatabaseProofV1 binding;
+    int binding_state;
+    bool retry_reseal = false;
+
+    /* Install signal handlers */
+    pqsignal(SIGTERM, DemuxSigterm);
+    pqsignal(SIGHUP, SignalHandlerForConfigReload);
+    BackgroundWorkerUnblockSignals();
+
+    /* A prepared control node can be bound after startup. Stay asleep while
+     * native history proves never-enabled instead of unregistering the only
+     * recovery worker and requiring an operator restart after DB_BIND. No
+     * database is connected and no managed write is admitted in this state. */
+    while ((binding_state = DemuxRecoveryBinding(&binding)) == 0)
+    {
+        if (DemuxState != NULL)
+        {
+            LWLockAcquire(DemuxState->lock, LW_EXCLUSIVE);
+            DemuxState->worker_active = false;
+            DemuxState->recovery_complete = true;
+            DemuxState->demux_latch = NULL;
+            LWLockRelease(DemuxState->lock);
+        }
+        ResetLatch(MyLatch);
+        if (got_sigterm) proc_exit(0);
+        (void) WaitLatch(MyLatch, WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
+                         5000L, PG_WAIT_EXTENSION);
+        if (got_sigterm) proc_exit(0);
+        CHECK_FOR_INTERRUPTS();
+        if (ConfigReloadPending)
+        {
+            ConfigReloadPending = false;
+            ProcessConfigFile(PGC_SIGHUP);
+        }
+    }
+    if (DemuxState != NULL)
+    {
+        LWLockAcquire(DemuxState->lock, LW_EXCLUSIVE);
+        DemuxState->recovery_complete = false;
+        LWLockRelease(DemuxState->lock);
+    }
+    if (binding_state != 1)
+    {
+        ereport(WARNING, (errmsg("pg_partdist demux: verified managed database binding is unavailable"),
+                          errhint("Restore the original committed DB_BIND and matching node history; do not infer a database from filesets.")));
+        proc_exit(1);
+    }
+    /* A removed database fails in InitPostgres before any ParWAL mutation. */
+    BackgroundWorkerInitializeConnectionByOid(binding.database_oid, InvalidOid, 0);
+
+    if (!DemuxRecoverBoundNode(binding))
+        proc_exit(1);
+    /* Legacy recovery has no native seal to renew. */
+    if (!DemuxState || !DemuxState->node_recovery_ready)
+        proc_exit(0);
+    before_shmem_exit(DemuxReleaseResealLatch, (Datum) 0);
+    for (;;)
+    {
+        bool requested;
+        ResetLatch(MyLatch);
+        CHECK_FOR_INTERRUPTS();
+        if (got_sigterm) proc_exit(0);
+        if (ConfigReloadPending)
+        {
+            ConfigReloadPending = false;
+            ProcessConfigFile(PGC_SIGHUP);
+        }
+        LWLockAcquire(DemuxState->lock, LW_EXCLUSIVE);
+        DemuxState->reseal_latch = MyLatch;
+        requested = DemuxState->reseal_requested;
+        DemuxState->reseal_requested = false;
+        LWLockRelease(DemuxState->lock);
+        if (requested || retry_reseal)
+        {
+            MemoryContext pass = AllocSetContextCreate(TopMemoryContext, "activation WAL recovery",
+                                                       ALLOCSET_DEFAULT_SIZES);
+            MemoryContext old = MemoryContextSwitchTo(pass);
+            live_reseal = true;
+            retry_reseal = !DemuxRecoverBoundNode(binding);
+            live_reseal = false;
+            MemoryContextSwitchTo(old);
+            MemoryContextDelete(pass);
+            /* The exclusive proof closes the write gate before draining
+             * holders. A failed final quorum barrier must retry even if the
+             * activation client goes away while the gate is closed. */
+            if (retry_reseal)
+                (void) WaitLatch(MyLatch, WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
+                                 5000L, PG_WAIT_EXTENSION);
+        }
+        else
+            (void) WaitLatch(MyLatch, WL_LATCH_SET | WL_EXIT_ON_PM_DEATH, 0, PG_WAIT_EXTENSION);
+    }
 }
 
 /* ================================================================== */
@@ -882,9 +986,7 @@ pg_partdist_count_parwal_records(PG_FUNCTION_ARGS)
 
 /*
  * demux_is_ready() → BOOLEAN
- * Returns true once the one-shot crash-recovery BGW has completed and the
- * synchronous write path is fully active.  Test scripts poll this instead of
- * checking ps, because the BGW exits after recovery (BGW_NEVER_RESTART).
+ * Returns true once startup recovery has enabled the synchronous write path.
  */
 PG_FUNCTION_INFO_V1(pg_partdist_demux_is_ready);
 Datum

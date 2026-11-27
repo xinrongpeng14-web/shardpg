@@ -61,6 +61,7 @@
 #include "utils/xid8.h"
 
 #include "partwal_sync.h"
+#include "demux_worker.h"
 #include "shard_durable_io.h"
 #include "shard_managed_database.h"
 #include "shard_recovery_fence.h"
@@ -1242,8 +1243,8 @@ native_committed_layout(const ShardNativeStorageOriginV1 *origin,
 static bool
 native_clean_startup(uint64 system_identifier)
 {
-    return native_startup_was_clean && native_startup_system_identifier == system_identifier &&
-           !RecoveryInProgress() && GetXLogReplayRecPtr(NULL) == InvalidXLogRecPtr;
+    return native_startup_system_identifier == system_identifier && !RecoveryInProgress() &&
+           (DemuxLiveReseal() || (native_startup_was_clean && GetXLogReplayRecPtr(NULL) == InvalidXLogRecPtr));
 }
 
 typedef struct NativeWalSeal
@@ -1485,51 +1486,160 @@ native_wal_seal(const ShardManagedDatabaseProofV1 *binding, uint64 sequence,
     return true;
 }
 
+/* Read the same durable certificate for both admission and crash recovery. */
+static NativeWalSeal *
+native_read_wal_seal(const ShardManagedDatabaseProofV1 *binding, size_t max_cuts)
+{
+    const Size header = offsetof(NativeWalSeal, cuts);
+    char path[MAXPGPATH];
+    struct stat st;
+    NativeWalSeal *seal;
+    size_t count;
+    pg_crc32c crc;
+
+    snprintf(path, sizeof(path), "%s/pg_shard_native_wal_seal", DataDir);
+    if (lstat(path, &st) != 0)
+    {
+        if (errno == ENOENT) return NULL;
+        elog(ERROR, "cannot inspect native crash WAL seal: %m");
+    }
+    if (!S_ISREG(st.st_mode) || st.st_size < (off_t)header ||
+        (uint64)st.st_size > MaxAllocSize ||
+        ((Size)st.st_size - header) % sizeof(ShardNativeWalCut) != 0)
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("native crash recovery WAL seal has an invalid replica inventory extent")));
+    count = (st.st_size - header) / sizeof(ShardNativeWalCut);
+    if (count > max_cuts)
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("native crash recovery WAL seal has an invalid replica inventory extent")));
+    seal = palloc(st.st_size);
+    if (!native_layout_read_exact(path, seal, st.st_size))
+    {
+        pfree(seal);
+        return NULL;
+    }
+    if (ShardDurableSyncDirectory(DataDir))
+        elog(ERROR, "could not synchronize the directory of the native crash recovery seal: %m");
+    INIT_CRC32C(crc);
+    COMP_CRC32C(crc, seal, offsetof(NativeWalSeal, crc));
+    COMP_CRC32C(crc, seal->cuts, count * sizeof(ShardNativeWalCut));
+    FIN_CRC32C(crc);
+    if (seal->magic != UINT32_C(0x57534333) || seal->version != 3 || seal->count != count ||
+        !EQ_CRC32C(seal->crc, crc) || memcmp(&seal->binding, binding, sizeof(*binding)) ||
+        !seal->rli_sequence || !seal->start || seal->end <= seal->start ||
+        seal->checkpoint_redo < seal->end || seal->end > GetFlushRecPtr(NULL))
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("native crash recovery WAL seal does not match this node's durable identity, timeline or replica history")));
+    return seal;
+}
+
+/* A quorum-authorized physical baseline may be needed to finish this very
+ * boot. Pad with real NOOP records without a forced segment switch while
+ * the crash verifier still needs its old WAL. For a cross-segment advance,
+ * require wal_keep_size to cover the seal through the padded endpoint. */
+void
+ShardNativeAdvanceBaselineWal(XLogRecPtr target, Oid relation)
+{
+    static char padding[XLOG_BLCKSZ];
+    ShardManagedDatabaseProofV1 binding;
+    NativeWalSeal *seal;
+    XLogRecPtr current = GetFlushRecPtr(NULL);
+    uint64 last_segment;
+
+    if (!target || current > target) return;
+    if (!native_startup_was_interrupted || ShardRecoveryTryEnterTransaction())
+    {
+        ShardNativeAdvanceWal(target, relation);
+        return;
+    }
+    if (!local_database(&binding) || !native_crash_startup(binding.system_identifier))
+        elog(ERROR, "physical baseline cannot bind recovery WAL to this node");
+    seal = native_read_wal_seal(&binding, MaxAllocSize / sizeof(ShardNativeWalCut));
+    if (!seal || seal->timeline != GetWALInsertionTimeLine())
+        elog(ERROR, "physical baseline requires this timeline's durable recovery WAL seal");
+    ShardNativeCheckWalCapacity(target);
+    /* Allow for a final padding record and a WAL page header. */
+    last_segment = target / wal_segment_size +
+        ((target % wal_segment_size + 2 * XLOG_BLCKSZ) / wal_segment_size);
+    if (last_segment > current / wal_segment_size &&
+        last_segment - seal->start / wal_segment_size >
+            (uint64) wal_keep_size_mb * 1024 * 1024 / wal_segment_size)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("physical baseline would exceed WAL retained from the crash recovery seal"),
+                        errhint("Increase wal_keep_size on the baseline source and retry the same recovery request.")));
+    pfree(seal);
+    while (current <= target)
+    {
+        CHECK_FOR_INTERRUPTS();
+        XLogBeginInsert();
+        XLogRegisterData(padding, sizeof(padding));
+        current = XLogInsert(RM_XLOG_ID, XLOG_NOOP);
+    }
+    XLogFlush(current);
+}
+
+PG_FUNCTION_INFO_V1(partdist_activation_wal_ready);
+Datum
+partdist_activation_wal_ready(PG_FUNCTION_ARGS)
+{
+    ShardManagedDatabaseProofV1 binding;
+    uint64 group = PG_GETARG_INT64(0), generation = PG_GETARG_INT64(1);
+    Oid relation = PG_GETARG_OID(2);
+    NativeWalSeal *seal;
+    size_t i;
+    bool ready = false;
+
+    if (!superuser() || !local_database(&binding))
+        elog(ERROR, "activation requires the original managed database binding");
+    if (!DemuxState)
+        PG_RETURN_BOOL(false);
+    LWLockAcquire(DemuxState->lock, LW_SHARED);
+    ready = DemuxState->node_recovery_ready && DemuxState->recovery_complete;
+    LWLockRelease(DemuxState->lock);
+    if (!ready)
+        PG_RETURN_BOOL(false);
+    ready = false;
+    seal = native_read_wal_seal(&binding, MaxAllocSize / sizeof(ShardNativeWalCut));
+    if (seal)
+    {
+        if (seal->timeline != GetWALInsertionTimeLine())
+            elog(ERROR, "activation WAL seal belongs to another timeline");
+        for (i = 0; i < seal->count; i++)
+        {
+            const ShardNativeWalCut *cut = &seal->cuts[i];
+            if (cut->group == group && cut->generation == generation && cut->relation == relation &&
+                cut->incarnation && cut->index && cut->term)
+            {
+                ready = true;
+                break;
+            }
+        }
+        pfree(seal);
+    }
+    if (!ready) DemuxRequestWalSeal();
+    PG_RETURN_BOOL(ready);
+}
+
 static bool
 native_wal_window(const ShardManagedDatabaseProofV1 *binding, uint64 sequence,
                   ShardNativeWalCut *cuts, size_t count, ShardNativeWalWindow *window)
 {
     NativeWalSeal *seal;
-    Size size;
-    struct stat st;
     size_t i, j, matched = 0, old_count;
-    Size header = offsetof(NativeWalSeal, cuts);
-    pg_crc32c crc;
-    char path[MAXPGPATH];
     uint8 nonce[16];
     XLogRecPtr start;
     if (!binding || !window || !ShardRecoveryExclusiveHeld(binding) ||
         !native_crash_startup(binding->system_identifier))
         return false;
-    snprintf(path, sizeof(path), "%s/pg_shard_native_wal_seal", DataDir);
-    if (lstat(path, &st) != 0)
-    {
-        if (errno != ENOENT) elog(ERROR, "cannot inspect native crash WAL seal: %m");
+    seal = native_read_wal_seal(binding, count);
+    if (!seal)
         ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                         errmsg("native crash recovery has no verified local WAL seal"),
                         errhint("Retain this node and its original recovery evidence.")));
-    }
-    if (!S_ISREG(st.st_mode) || st.st_size < (off_t)header ||
-        (uint64)st.st_size > add_size(header, mul_size(count, sizeof(*cuts))) ||
-        ((Size)st.st_size - header) % sizeof(*cuts) != 0)
-        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
-                        errmsg("native crash recovery WAL seal has an invalid replica inventory extent")));
-    size = (Size)st.st_size;
-    old_count = (size - header) / sizeof(*cuts);
-    seal = palloc(size);
-    if (!native_layout_read_exact(path, seal, size)) return false;
-    if (ShardDurableSyncDirectory(DataDir))
-        elog(ERROR, "could not synchronize the directory of the native crash recovery seal: %m");
-    INIT_CRC32C(crc);
-    COMP_CRC32C(crc, seal, offsetof(NativeWalSeal, crc));
-    COMP_CRC32C(crc, seal->cuts, old_count * sizeof(*cuts));
-    FIN_CRC32C(crc);
-    if (seal->magic != UINT32_C(0x57534333) || seal->version != 3 || seal->count != old_count ||
-        !EQ_CRC32C(seal->crc, crc) || memcmp(&seal->binding, binding, sizeof(*binding)) ||
-        !seal->rli_sequence || seal->rli_sequence > sequence ||
+    old_count = seal->count;
+    if (seal->rli_sequence > sequence ||
         sequence - seal->rli_sequence != 2 * (count - old_count) || seal->timeline != native_startup_timeline ||
-        !seal->start || seal->end <= seal->start || seal->checkpoint_redo < seal->end ||
-        native_startup_redo < seal->checkpoint_redo || seal->end > GetFlushRecPtr(NULL))
+        native_startup_redo < seal->checkpoint_redo)
         ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
                         errmsg("native crash recovery WAL seal does not match this node's durable identity, timeline or replica history")));
     for (i = 0; i < count; i++)

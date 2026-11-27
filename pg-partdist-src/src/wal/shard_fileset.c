@@ -42,6 +42,7 @@
 #include "miscadmin.h"
 #include "mb/pg_wchar.h"
 #include "port/pg_crc32c.h"
+#include "shard_schema_create.h"
 #include "storage/fd.h"
 #include "storage/lmgr.h"
 #include "storage/lock.h"
@@ -1000,6 +1001,15 @@ ShardBaselineEmitEx(Oid shard_oid, int32 target_node)
                 (errmsg("pg_partdist: shard %u baseline cannot start after a ParWAL capture loss",
                         shard_oid),
                  errhint("Resolve the capture-ring or WAL reread error, then retry the physical baseline.")));
+    }
+
+    /* A newly elected source can have replayed page LSNs ahead of its own
+     * WAL. Establish native ordering while the relation is quiet, before
+     * FULL makes any part of this baseline independently durable. */
+    {
+        void **slot = find_rendezvous_variable("pg_raft_baseline_origin_limit_v1");
+        if (slot && *slot)
+            ShardNativeAdvanceBaselineWal(((XLogRecPtr (*)(Oid))*slot)(shard_oid), shard_oid);
     }
 
     payload_len = (uint32) PartWALCtrlFilesetUpdateSize(nrels);
