@@ -1,4 +1,5 @@
 #include "pg_raft.h"
+#include "read_probe.h"
 
 #include "executor/spi.h"
 #include "utils/guc.h"
@@ -33,7 +34,6 @@ static shmem_startup_hook_type prev_shmem_startup_hook = NULL;
 typedef struct NodeProbeEntry {
     int node_id;
     int fail_count;
-    PGconn *conn;
     char endpoint[256];
     bool seen;
 } NodeProbeEntry;
@@ -123,65 +123,55 @@ pg_raft_format_conninfo(const char *hostname, int port, char *conninfo, size_t l
                         errmsg("pg_raft: configured node address exceeds connection buffer capacity")));
 }
 
+typedef struct TopologyProbe
+{
+    int     node_id;
+    bool    was_down;
+    bool    replied;
+    bool    inconclusive;
+    char    endpoint[256];
+} TopologyProbe;
+
 static void
-close_probe_connections(int code, Datum arg)
+probe_topology_wave(TopologyProbe *targets, int count)
 {
-    for (int i = 0; i < probe_cache_n; i++)
-        if (probe_cache[i].conn)
-            PQfinish(probe_cache[i].conn);
-    probe_cache_n = 0;
-}
+    ReadProbe *probes = palloc0_array(ReadProbe, count);
+    TimestampTz deadline = TimestampTzPlusMilliseconds(GetCurrentTimestamp(), 2000);
 
-static bool
-probe_endpoint(NodeProbeEntry *entry, const char *endpoint)
-{
-    PGconn *conn = entry ? entry->conn : NULL;
-    bool ok;
-
-    if (entry)
+    PG_TRY();
     {
-        entry->seen = true;
-        if (strcmp(entry->endpoint, endpoint))
+        for (int i = 0; i < count; i++)
+            ReadProbeStart(&probes[i], PQconnectStart(targets[i].endpoint), "SELECT 1");
+
+        while (GetCurrentTimestamp() < deadline)
         {
-            if (conn) PQfinish(conn);
-            entry->conn = conn = NULL;
-            entry->fail_count = 0;
-            strlcpy(entry->endpoint,endpoint,sizeof(entry->endpoint));
+            bool finished = true;
+
+            for (int i = 0; i < count; i++)
+                finished = finished && probes[i].done;
+            if (finished)
+                break;
+            ReadProbePoll(probes, count, deadline);
+        }
+        for (int i = 0; i < count; i++)
+        {
+            targets[i].replied = probes[i].valid && strcmp(probes[i].value, "1") == 0;
+            targets[i].inconclusive = probes[i].sent && !probes[i].done;
         }
     }
-    for (;;)
+    PG_FINALLY();
     {
-        bool reused = conn != NULL;
-        PGresult *res;
-
-        if (!conn) conn = PQconnectdb(endpoint);
-        res = PQstatus(conn) == CONNECTION_OK ? PQexec(conn,"SELECT 1") : NULL;
-        ok = res && PQresultStatus(res) == PGRES_TUPLES_OK;
-        PQclear(res);
-        if (ok && entry)
-        {
-            entry->conn = conn;
-            return true;
-        }
-        PQfinish(conn);
-        conn = NULL;
-        if (entry) entry->conn = NULL;
-        if (!reused || ok) return ok;
-        /* A peer may have restarted since the last tick. */
+        for (int i = 0; i < count; i++)
+            ReadProbeClose(&probes[i]);
+        pfree(probes);
     }
+    PG_END_TRY();
 }
 
 static NodeProbeEntry *
 get_probe(int node_id)
 {
     int i;
-    static bool registered;
-
-    if (!registered)
-    {
-        before_shmem_exit(close_probe_connections, (Datum)0);
-        registered = true;
-    }
     for (i = 0; i < probe_cache_n; i++)
         if (probe_cache[i].node_id == node_id)
             return &probe_cache[i];
@@ -603,6 +593,8 @@ pg_raft_topology_probe_and_failover(void)
     int            down_n = 0;
     int            up_ids[64];
     int            up_n = 0;
+    TopologyProbe  targets[64];
+    int            count = 0;
     int            thresh;
 
     if (!pg_raft_is_leader_local())
@@ -649,56 +641,68 @@ pg_raft_topology_probe_and_failover(void)
     for (i = 0; i < probe_cache_n; i++)
         probe_cache[i].seen = false;
 
-    for (i = 0; i < (int) SPI_processed; i++)
+    for (i = 0; i < (int) SPI_processed && count < lengthof(targets); i++)
     {
-        HeapTuple  tup = SPI_tuptable->vals[i];
-        TupleDesc  desc = SPI_tuptable->tupdesc;
-        int        nid;
-        char      *host;
-        int        port;
-        char      *status;
-        char       conninfo[256];
-        NodeProbeEntry *pe;
+        HeapTuple tup = SPI_tuptable->vals[i];
+        TupleDesc desc = SPI_tuptable->tupdesc;
+        int nid = DatumGetInt32(SPI_getbinval(tup, desc, 1, &isnull));
+        char *host;
+        char *status;
+        int port;
 
-        nid = DatumGetInt32(SPI_getbinval(tup, desc, 1, &isnull));
+        if (nid == pg_raft_node_id)
+            continue;
         host = TextDatumGetCString(SPI_getbinval(tup, desc, 2, &isnull));
         port = DatumGetInt32(SPI_getbinval(tup, desc, 3, &isnull));
         status = TextDatumGetCString(SPI_getbinval(tup, desc, 4, &isnull));
-
-        if (nid == pg_raft_node_id)
-        {
-            pfree(host);
-            pfree(status);
-            continue;
-        }
-
-        pg_raft_format_conninfo(host, port, conninfo, sizeof(conninfo));
-        pe = get_probe(nid);
-        if (!probe_endpoint(pe,conninfo))
-        {
-            if (pe)
-                pe->fail_count++;
-            if (pe && pe->fail_count >= thresh && strcmp(status, "down") != 0 &&
-                down_n < 64)
-                down_ids[down_n++] = nid;
-        }
-        else
-        {
-            if (pe)
-                pe->fail_count = 0;
-            if (strcmp(status, "down") == 0 && up_n < 64)
-                up_ids[up_n++] = nid;
-        }
+        targets[count].node_id = nid;
+        targets[count].was_down = strcmp(status, "down") == 0;
+        pg_raft_format_conninfo(host, port, targets[count].endpoint,
+                               sizeof(targets[count].endpoint));
+        count++;
         pfree(host);
         pfree(status);
     }
 
+    for (i = 0; i < count; i += READ_PROBE_WAVE)
+        probe_topology_wave(&targets[i], Min(count - i, READ_PROBE_WAVE));
+
+    /* Keep the consecutive-failure policy and the original proposal order.
+     * A probe never issues a topology mutation on a remote connection. */
+    for (i = 0; i < count; i++)
+    {
+        TopologyProbe *target = &targets[i];
+        NodeProbeEntry *entry = get_probe(target->node_id);
+
+        if (entry)
+        {
+            entry->seen = true;
+            if (strcmp(entry->endpoint, target->endpoint) != 0)
+            {
+                strlcpy(entry->endpoint, target->endpoint, sizeof(entry->endpoint));
+                entry->fail_count = 0;
+            }
+        }
+        if (target->inconclusive)
+            continue;
+        if (!target->replied)
+        {
+            if (entry && entry->fail_count < thresh)
+                entry->fail_count++;
+            if (entry && entry->fail_count >= thresh && !target->was_down)
+                down_ids[down_n++] = target->node_id;
+        }
+        else
+        {
+            if (entry)
+                entry->fail_count = 0;
+            if (target->was_down)
+                up_ids[up_n++] = target->node_id;
+        }
+    }
     for (i = probe_cache_n - 1; i >= 0; i--)
         if (!probe_cache[i].seen)
-        {
-            if (probe_cache[i].conn) PQfinish(probe_cache[i].conn);
             probe_cache[i] = probe_cache[--probe_cache_n];
-        }
 
     if (pushed_snap)
         PopActiveSnapshot();
