@@ -29,6 +29,9 @@ extern void DtxDriverGuardUtility(Node *stmt);
 extern bool DtxDriverCaptureAllowed(Oid shard, uint64 plsn, uint64 orig_lsn,
                                     uint8 rmid, uint8 info, uint8 flags,
                                     uint64 record_gxid, const char *bytes, uint32 len);
+extern void DtxBeginNativeTableDrop(bool had_local_xid);
+extern void DtxEndNativeTableDrop(void);
+extern void DtxNoteSnapshotPlan(PlannedStmt *plan);
 extern int DtxBranchPartitions(const Oid **partitions);
 extern bool DtxHandoffUtility(Node *stmt, ProcessUtilityContext context,
                               QueryCompletion *qc);

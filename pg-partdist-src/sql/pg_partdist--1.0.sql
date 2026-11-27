@@ -2999,7 +2999,11 @@ DECLARE
     v_ids  bigint[];
     r      record;
 BEGIN
-    SELECT coalesce(array_agg(shardid), '{}') INTO v_live FROM pg_catalog.pg_dist_shard;
+    SELECT coalesce(array_agg(shardid), '{}') INTO v_live FROM (
+        SELECT shardid FROM pg_catalog.pg_dist_shard
+        UNION SELECT q.shardid FROM partdist.shardpg_drop_queue q
+              JOIN partdist.shardpg_onboarding_shard s ON s.shard_id=q.shardid
+    ) retained_or_live;
     SELECT array_agg(DISTINCT t.x ORDER BY t.x) INTO v_ids FROM (
         SELECT m.partition_id::bigint AS x FROM partdist.partition_map m
         UNION
@@ -3034,6 +3038,7 @@ CREATE OR REPLACE FUNCTION partdist.shardpg_cleanup_dropped()
 RETURNS text LANGUAGE plpgsql AS $fn$
 DECLARE
     v_ids    bigint[];
+    retained bigint[];
     v_names  text[];
     v_list   text;
     v_n      int;
@@ -3042,12 +3047,23 @@ DECLARE
     v_left   text;
     r        record;
 BEGIN
+    -- Native shard history includes terminal transaction receipts. Direct
+    -- group removal cannot retire these replicas or discard their history.
+    SELECT array_agg(q.shardid ORDER BY q.shardid) INTO retained
+      FROM partdist.shardpg_drop_queue q
+     WHERE EXISTS (SELECT FROM partdist.shardpg_onboarding_shard s WHERE s.shard_id=q.shardid)
+       AND NOT EXISTS (SELECT FROM pg_catalog.pg_dist_shard s WHERE s.shardid=q.shardid);
+    IF retained IS NOT NULL THEN
+        RAISE NOTICE 'native shards % retained pending verified Raft retirement', retained;
+    END IF;
+
     SELECT array_agg(q.shardid ORDER BY q.shardid), array_agg(q.shard_name ORDER BY q.shardid), count(*)
       INTO v_ids, v_names, v_n
       FROM partdist.shardpg_drop_queue q
-     WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_dist_shard s WHERE s.shardid = q.shardid);
+     WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_dist_shard s WHERE s.shardid = q.shardid)
+       AND NOT EXISTS (SELECT FROM partdist.shardpg_onboarding_shard s WHERE s.shard_id=q.shardid);
     IF v_n = 0 THEN
-        RETURN '没有待清理的分片';
+        RETURN CASE WHEN retained IS NULL THEN '没有待清理的分片' ELSE format('retirement pending: %s',retained) END;
     END IF;
     v_list := array_to_string(v_ids, ',');
 
@@ -6725,6 +6741,9 @@ COMMENT ON FUNCTION partdist.shard_clog_status(oid,bigint) IS
     'Shard-local clog: 0=IN_PROGRESS (including prepared transactions), 2=COMMITTED, 3=ABORTED. Two-phase membership is independent; numeric codes retain the existing disk format.';
 CREATE OR REPLACE FUNCTION partdist.dtx_branch_begin(text) RETURNS void
 AS '$libdir/pg_partdist', 'partdist_dtx_branch_begin' LANGUAGE c STRICT VOLATILE;
+CREATE OR REPLACE FUNCTION partdist.confirm_drop_catalog_task() RETURNS boolean
+AS '$libdir/pg_partdist', 'partdist_confirm_drop_catalog_task' LANGUAGE c VOLATILE;
+REVOKE ALL ON FUNCTION partdist.confirm_drop_catalog_task() FROM PUBLIC;
 CREATE OR REPLACE FUNCTION partdist.dtx_branch_ready() RETURNS boolean
 AS '$libdir/pg_partdist', 'partdist_dtx_branch_ready' LANGUAGE c VOLATILE;
 -- Original socket inventory is not a prepared vote or a SQL authority.
@@ -6802,7 +6821,9 @@ BEGIN
     IF coalesce(cardinality(shards),0)=0 OR NOT t.coord_gsid=ANY(shards) THEN
         RAISE EXCEPTION 'coordinator has no complete participant set';
     END IF;
-    UPDATE partdist.dtx_coord_tx SET phase='PREPARE' WHERE dtxid=p_xid;
+    IF t.phase<>'PREPARE' THEN
+        UPDATE partdist.dtx_coord_tx SET phase='PREPARE' WHERE dtxid=p_xid;
+    END IF;
     RETURN jsonb_build_object('coord',t.coord_gsid,'shards',to_jsonb(shards));
 END $$;
 
@@ -6919,15 +6940,15 @@ BEGIN
         RAISE EXCEPTION 'coordinator lost leadership before timestamp attachment';
     END IF;
     cts:=partdist.dtx_commit_ts();
-    RETURN partdist.dtx_self(format(
-        'SELECT partdist.dtx_record_commit(%s,%s,%L::bigint[],%s)',
-        d.coord_gsid,p_xid,d.participants,cts))::bigint;
+    -- The caller runs on the first shard in its own control transaction.
+    -- Complete under that request's deadline and commit before ReadyForQuery.
+    RETURN partdist.dtx_record_commit(d.coord_gsid,p_xid,d.participants,cts);
 END $$;
 
 CREATE OR REPLACE FUNCTION partdist.dtx_coordinate(p_xid bigint)
 RETURNS bigint LANGUAGE plpgsql SET search_path=pg_catalog,partdist AS $$
 DECLARE plan jsonb; coord bigint; shards bigint[]; votes text; cts bigint;
-        started timestamptz:=clock_timestamp(); timeout_ms integer;
+        timeout_ms integer;
 BEGIN
     -- A retry must return the same timestamp, never allocate a second one.
     SELECT commit_ts INTO cts FROM partdist.dtx_effective_decision WHERE dtxid=p_xid AND verdict=1;
@@ -6944,8 +6965,8 @@ BEGIN
     -- a separate committed transaction, so concurrent durable votes become
     -- visible even if the parent uses a repeatable-read snapshot. Connection
     -- failure never triggers transparent reconnect/re-execution.
-    timeout_ms:=greatest(0,timeout_ms-ceil(extract(epoch FROM clock_timestamp()-started)*1000)::integer);
-    votes:=CASE WHEN timeout_ms>0 THEN partdist.dtx_wait_votes(p_xid,timeout_ms) ELSE 'TIMEOUT' END;
+    -- The participant vote deadline starts after the prepare command is published.
+    votes:=partdist.dtx_wait_votes(p_xid,timeout_ms);
     IF votes IS DISTINCT FROM 'READY' THEN
         PERFORM partdist.dtx_self(format('SELECT partdist.dtx_decide(%s,%s,2,%L::bigint[],0)',
                                         coord,p_xid,shards));
@@ -7210,7 +7231,7 @@ BEGIN
     LOOP
         UPDATE partdist.dtx_dispatch_cursor SET last_chosen_id=d.dtxid WHERE singleton;
         BEGIN
-            PERFORM partdist.dtx_complete_commit(d.dtxid);
+            PERFORM partdist.dtx_self(format('SELECT partdist.dtx_complete_commit(%s)',d.dtxid));
         EXCEPTION WHEN OTHERS THEN
             -- TSO unavailable: retain COMMIT and retry; never broadcast ts=0.
             NULL;
@@ -12133,9 +12154,11 @@ BEGIN
   node:=(item->>'node_id')::integer;host:=item->>'hostname';endpoint_port:=(item->>'port')::integer;
   -- Certificate members acquire their endpoints through explicit committed
   -- address registration. No invented host or fallback topology is allowed.
-  IF coalesce(host,'')='' OR coalesce(endpoint_port,0)=0 OR item->>'state'='staging' THEN CONTINUE; END IF;
+  IF item->>'state'='staging' OR (item->>'state'='active' AND
+     (coalesce(host,'')='' OR coalesce(endpoint_port,0)=0)) THEN CONTINUE; END IF;
   SELECT * INTO old FROM partdist.node_map WHERE node_id=node;
-  IF FOUND AND (old.hostname IS DISTINCT FROM host OR old.port IS DISTINCT FROM endpoint_port) THEN
+  IF FOUND AND item->>'state'='active' AND
+     (old.hostname IS DISTINCT FROM host OR old.port IS DISTINCT FROM endpoint_port) THEN
    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('node %s address projection conflicts with its committed identity',node),
     HINT='Retain the mapping and identity history; do not overwrite an endpoint belonging to a different node.';
   END IF;

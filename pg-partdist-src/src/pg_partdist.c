@@ -51,6 +51,9 @@
 #include "catalog/objectaccess.h"
 #include "catalog/pg_class.h"
 #include "executor/executor.h"
+#include "optimizer/optimizer.h"
+#include "nodes/nodeFuncs.h"
+#include "tcop/tcopprot.h"
 #include "nodes/parsenodes.h"
 #include "nodes/plannodes.h"
 #include "parser/parsetree.h"
@@ -296,10 +299,32 @@ partdist_shmem_startup(void)
  * planner_hook 拿到的是**原始 Query**：`parse->commandType` 与
  * `parse->resultRelation` 都还是用户写的那张表，Citus 还没插手。
  */
+static bool
+query_requires_write_protocol(Node *node, void *context)
+{
+    if (node == NULL)
+        return false;
+    if (IsA(node, Query))
+    {
+        Query *query = (Query *) node;
+        if (query->commandType != CMD_SELECT || query->hasModifyingCTE ||
+            query->hasForUpdate || query->rowMarks)
+            return true;
+        return query_tree_walker(query, query_requires_write_protocol, context, 0);
+    }
+    return expression_tree_walker(node, query_requires_write_protocol, context);
+}
+
 static PlannedStmt *
 partdist_planner(Query *parse, const char *query_string, int cursorOptions,
                  ParamListInfo boundParams)
 {
+    PlannedStmt *planned;
+    bool top_query = query_string && query_string == debug_query_string;
+    bool snapshot_read = top_query && parse && !IsTransactionBlock() &&
+        !query_requires_write_protocol((Node *) parse, NULL) &&
+        !contain_volatile_functions((Node *) parse);
+
     ShardSchemaCreatePlanGuard(parse);
     ShardpgOnboardingGuardQuery(parse);
     TsoEnsureRouterSnapshot(parse);
@@ -319,8 +344,12 @@ partdist_planner(Query *parse, const char *query_string, int cursorOptions,
     }
 
     if (prev_planner_hook)
-        return prev_planner_hook(parse, query_string, cursorOptions, boundParams);
-    return standard_planner(parse, query_string, cursorOptions, boundParams);
+        planned = prev_planner_hook(parse, query_string, cursorOptions, boundParams);
+    else
+        planned = standard_planner(parse, query_string, cursorOptions, boundParams);
+    if (top_query)
+        DtxNoteSnapshotPlan(snapshot_read ? planned : NULL);
+    return planned;
 }
 
 static void

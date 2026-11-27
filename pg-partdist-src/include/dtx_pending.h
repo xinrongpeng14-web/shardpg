@@ -51,6 +51,7 @@ extern void DtxPendingFinalizePairs(const DtxPendingEntry *completed);
 extern bool DtxPendingLookup(int64 gxid, DtxPendingEntry *out);
 extern bool DtxPendingReferences(Oid shard, TransactionId sxid);
 extern int	DtxPendingCount(void);
+extern int64 DtxOriginalCommitTs(int64 coord_gsid, int64 xid);
 extern bool DtxPendingContainsDtxid(int64 dtxid);	/* R-P4-5 回执门 */
 extern void DtxBroadcastDecision(int64 dtxid, int verdict, int64 commit_ts);
 extern int	DtxApplyDecisionByDtxid(int64 dtxid, int verdict, int64 commit_ts);

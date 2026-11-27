@@ -16,9 +16,11 @@ BEGIN
   node:=(item->>'node_id')::integer;host:=item->>'hostname';endpoint_port:=(item->>'port')::integer;
   -- Certificate members acquire their endpoints through explicit committed
   -- address registration. No invented host or fallback topology is allowed.
-  IF coalesce(host,'')='' OR coalesce(endpoint_port,0)=0 OR item->>'state'='staging' THEN CONTINUE; END IF;
+  IF item->>'state'='staging' OR (item->>'state'='active' AND
+     (coalesce(host,'')='' OR coalesce(endpoint_port,0)=0)) THEN CONTINUE; END IF;
   SELECT * INTO old FROM partdist.node_map WHERE node_id=node;
-  IF FOUND AND (old.hostname IS DISTINCT FROM host OR old.port IS DISTINCT FROM endpoint_port) THEN
+  IF FOUND AND item->>'state'='active' AND
+     (old.hostname IS DISTINCT FROM host OR old.port IS DISTINCT FROM endpoint_port) THEN
    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE=format('node %s address projection conflicts with its committed identity',node),
     HINT='Retain the mapping and identity history; do not overwrite an endpoint belonging to a different node.';
   END IF;

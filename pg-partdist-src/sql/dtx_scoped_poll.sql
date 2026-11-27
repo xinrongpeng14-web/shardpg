@@ -4,7 +4,7 @@ AS '$libdir/pg_partdist', 'partdist_dtx_wait_votes' LANGUAGE c STRICT VOLATILE;
 CREATE OR REPLACE FUNCTION partdist.dtx_coordinate(p_xid bigint)
 RETURNS bigint LANGUAGE plpgsql SET search_path=pg_catalog,partdist AS $$
 DECLARE plan jsonb; coord bigint; shards bigint[]; votes text; cts bigint;
-        started timestamptz:=clock_timestamp(); timeout_ms integer;
+        timeout_ms integer;
 BEGIN
     -- A retry must return the same timestamp, never allocate a second one.
     SELECT commit_ts INTO cts FROM partdist.dtx_effective_decision WHERE dtxid=p_xid AND verdict=1;
@@ -21,8 +21,8 @@ BEGIN
     -- a separate committed transaction, so concurrent durable votes become
     -- visible even if the parent uses a repeatable-read snapshot. Connection
     -- failure never triggers transparent reconnect/re-execution.
-    timeout_ms:=greatest(0,timeout_ms-ceil(extract(epoch FROM clock_timestamp()-started)*1000)::integer);
-    votes:=CASE WHEN timeout_ms>0 THEN partdist.dtx_wait_votes(p_xid,timeout_ms) ELSE 'TIMEOUT' END;
+    -- The participant vote deadline starts after the prepare command is published.
+    votes:=partdist.dtx_wait_votes(p_xid,timeout_ms);
     IF votes IS DISTINCT FROM 'READY' THEN
         PERFORM partdist.dtx_self(format('SELECT partdist.dtx_decide(%s,%s,2,%L::bigint[],0)',
                                         coord,p_xid,shards));

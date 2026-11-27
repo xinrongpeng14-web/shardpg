@@ -32,6 +32,7 @@
 #include "access/twophase_rmgr.h"
 #include "access/xlog.h"
 #include "catalog/namespace.h"
+#include "catalog/pg_namespace_d.h"
 #include "commands/dbcommands.h"
 #include "distributed/connection_management.h"
 #include "distributed/remote_commands.h"
@@ -50,6 +51,7 @@
 #include "storage/lock.h"
 #include "storage/proc.h"
 #include "tcop/tcopprot.h"
+#include "tcop/pquery.h"
 #include "utils/backend_status.h"
 #include "utils/builtins.h"
 #include "utils/guc.h"
@@ -58,6 +60,7 @@
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
 #include "utils/resowner.h"
+#include "utils/portal.h"
 #include "utils/snapmgr.h"
 #include "utils/timestamp.h"
 #include "utils/uuid.h"
@@ -66,12 +69,27 @@
 bool shardpg_first_shard_coordinator = true;
 static bool hooks_installed = false;
 static bool router_started = false;
+static PlannedStmt *snapshot_plan;
+static Portal snapshot_portal;
+
+void
+DtxNoteSnapshotPlan(PlannedStmt *plan)
+{
+    snapshot_plan = plan;
+}
 static bool inside_enlist = false;
 static bool handing_off = false;
 /* Granted only by the parsed, standalone fixed metadata command. Unlike a
  * function-local GUC this survives its return until the native commit hook,
  * and is cleared at every transaction end. It is never a session switch. */
 static bool metadata_native_commit = false;
+/* Only the coordinator's validated native DROP can request catalog 2PC.
+ * Each original worker socket must separately attest to an empty data set. */
+static bool native_table_drop;
+static bool drop_tasks_verified;
+static bool drop_utility_running;
+static bool drop_task_frozen;
+static bool branch_user_write;
 typedef struct DtxDriverSealScope
 {
     bool active;
@@ -349,6 +367,22 @@ DtxDriverCaptureAllowed(Oid shard, uint64 plsn, uint64 orig_lsn,
 void
 DtxDriverGuardPlan(PlannedStmt *plan)
 {
+    if (plan && (drop_task_frozen || native_table_drop) &&
+        (plan->commandType != CMD_SELECT || plan->hasModifyingCTE))
+    {
+        ListCell *lc;
+        if (drop_task_frozen || !drop_utility_running || plan->resultRelations == NIL)
+            elog(ERROR, "table drop cannot mix with a business write");
+        foreach(lc, plan->resultRelations)
+        {
+            RangeTblEntry *rte = list_nth_node(RangeTblEntry,plan->rtable,lfirst_int(lc)-1);
+            Oid queue = get_relname_relid("shardpg_drop_queue", get_namespace_oid("partdist",true));
+            if (rte->rtekind != RTE_RELATION ||
+                (get_rel_namespace(rte->relid) != PG_CATALOG_NAMESPACE &&
+                 !(native_table_drop && rte->relid == queue)))
+                elog(ERROR, "table drop cannot mix with a business write");
+        }
+    }
     if ((driver_seal.active || branch_inventory_frozen) && plan &&
         (plan->commandType != CMD_SELECT || plan->hasModifyingCTE || plan->rowMarks != NIL))
         ereport(ERROR, (errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
@@ -360,6 +394,12 @@ DtxDriverGuardPlan(PlannedStmt *plan)
 void
 DtxDriverGuardUtility(Node *stmt)
 {
+    if ((drop_task_frozen || (native_table_drop && !drop_utility_running)) &&
+        stmt && !IsA(stmt, TransactionStmt))
+        elog(ERROR, "finish the table drop before executing another utility");
+    if ((native_table_drop || drop_task_frozen) && stmt &&
+        (IsA(stmt, CopyStmt) || IsA(stmt, TruncateStmt) || IsA(stmt, CreateTableAsStmt)))
+        elog(ERROR, "row-writing utilities cannot join table retirement");
     if (branch_inventory_frozen && !driver_seal.active)
     {
         if (stmt && IsA(stmt, TransactionStmt) &&
@@ -799,6 +839,17 @@ DtxEnlistPlan(PlannedStmt *plan)
     ListCell *lc;
     DtxDriverGuardPlan(plan);
     if (!branch_gid[0] || inside_enlist || plan == NULL) return;
+    if (plan->commandType != CMD_SELECT || plan->hasModifyingCTE)
+    {
+        if (plan->resultRelations == NIL)
+            branch_user_write = true;
+        foreach(lc, plan->resultRelations)
+        {
+            RangeTblEntry *target = list_nth_node(RangeTblEntry,plan->rtable,lfirst_int(lc)-1);
+            if (target->rtekind != RTE_RELATION || get_rel_namespace(target->relid) != PG_CATALOG_NAMESPACE)
+                branch_user_write = true;
+        }
+    }
     inside_enlist = true;
     PG_TRY();
     {
@@ -833,6 +884,7 @@ DtxEnlistUtility(Node *stmt)
     copy = (CopyStmt *)stmt;
     if (!copy->is_from || !copy->relation)
         return;
+    branch_user_write = true;
     relation = RangeVarGetRelid(copy->relation, AccessShareLock, false);
     inside_enlist = true;
     PG_TRY(); { enlist_relation(relation); }
@@ -975,7 +1027,7 @@ DtxHandoffUtility(Node *stmt, ProcessUtilityContext context, QueryCompletion *qc
         return false;
     if (context != PROCESS_UTILITY_TOPLEVEL || !branch_gid[0] || !coordinator)
         elog(ERROR, "DTX handoff requires a registered top-level branch");
-    sql = psprintf("SELECT partdist.dtx_branch_command(" INT64_FORMAT ",%s)",
+    sql = psprintf("SELECT coalesce(partdist.dtx_branch_command(" INT64_FORMAT ",%s),'WAIT_QUORUM')",
                    branch_xid, quote_literal_cstr(branch_gid));
     command = rpc_poll(coord_host, coord_port, sql, prepare_timeout_ms, "OPEN", false);
     prepare = strcmp(command, "PREPARE") == 0;
@@ -1017,6 +1069,9 @@ branch_callback(XactEvent event, void *arg)
 {
     MemoryContext saved = CurrentMemoryContext;
     bool sealed=branch_native_protocol || driver_seal.sealed_protocol;
+    if ((event == XACT_EVENT_PRE_PREPARE || event == XACT_EVENT_PRE_COMMIT) &&
+        (drop_task_frozen || native_table_drop) && (branch_nshards || PartWALTouchedCount() > 0))
+        elog(ERROR, "native table drop acquired managed shard writes");
     if (event == XACT_EVENT_PREPARE || event == XACT_EVENT_ABORT ||
         event == XACT_EVENT_COMMIT || event == XACT_EVENT_PARALLEL_ABORT ||
         event == XACT_EVENT_PARALLEL_COMMIT)
@@ -1053,6 +1108,9 @@ branch_callback(XactEvent event, void *arg)
     branch_nshards = 0;
     branch_native_protocol=false;
     handing_off = inside_enlist = router_started = false;
+    native_table_drop = drop_utility_running = drop_tasks_verified = drop_task_frozen = branch_user_write = false;
+    snapshot_plan = NULL;
+    snapshot_portal = NULL;
 }
 
 void
@@ -1314,9 +1372,46 @@ partdist_dtx_assert_metadata_command(PG_FUNCTION_ARGS)
     PG_RETURN_VOID();
 }
 
+void
+DtxBeginNativeTableDrop(bool had_local_xid)
+{
+    if (IsSubTransaction() || router_started || branch_gid[0] || driver_seal.active ||
+        had_local_xid || PartWALTouchedCount() || !dlist_is_empty(&InProgressTransactions))
+        ereport(ERROR, (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                        errmsg("native table drop requires a transaction with no prior writes or distributed tasks"),
+                        errdetail("Prior XID: %d, registered router or branch: %d, touched shards: %d, remote transactions: %d.",
+                                  (int) had_local_xid, (int) (router_started || branch_gid[0]),
+                                  PartWALTouchedCount(), (int) !dlist_is_empty(&InProgressTransactions))));
+    native_table_drop = drop_utility_running = true;
+}
+
+void
+DtxEndNativeTableDrop(void)
+{
+    drop_utility_running = false;
+}
+
+PG_FUNCTION_INFO_V1(partdist_confirm_drop_catalog_task);
+Datum
+partdist_confirm_drop_catalog_task(PG_FUNCTION_ARGS)
+{
+    if (!branch_gid[0] || coordinator || branch_nshards || branch_user_write || driver_seal.active ||
+        PartWALTouchedCount() || !dlist_is_empty(&InProgressTransactions))
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("table drop task cannot certify a catalog-only transaction")));
+    drop_task_frozen = true;
+    PG_RETURN_BOOL(true);
+}
+
 static bool
 metadata_native_commit_allowed(void)
 {
+    if (native_table_drop)
+    {
+        if (!drop_tasks_verified || router_started || branch_gid[0] || PartWALTouchedCount())
+            elog(ERROR, "table drop lacks confirmation from its original catalog tasks");
+        return true;
+    }
     if (ShardSchemaCreateNativeCommit())
     {
         if (router_started || branch_gid[0])
@@ -1337,6 +1432,8 @@ static void
 router_begin(MultiConnection *connection, StringInfo command)
 {
     int64 gxid = TsoCurrentGxid();
+    if (native_table_drop && !drop_utility_running)
+        elog(ERROR, "finish the table drop before starting another distributed task");
     if (ShardSchemaCreateNativeCommit())
         return;
     if (driver_seal.active || branch_inventory_frozen)
@@ -1347,6 +1444,25 @@ router_begin(MultiConnection *connection, StringInfo command)
     if (!shardpg_first_shard_coordinator || MyBackendType != B_BACKEND) return;
     if (gxid <= 0)
         elog(ERROR, "router must allocate gxid and start_ts before opening a shard branch");
+    /* A single simple-query SELECT has no later statement in this transaction.
+     * The TSO begin hook already supplied the same snapshot to all tasks.
+     * Enforce read-only execution on the worker before it sees the user query.
+     * Cached/extended portals, transactions with local state and locking or
+     * volatile queries retain the ordinary first-shard protocol. */
+    if (!router_started && ActivePortal && ActivePortal->cplan == NULL &&
+        ActivePortal->strategy == PORTAL_ONE_SELECT && !IsTransactionBlock() &&
+        !IsSubTransaction() && !IsolationIsSerializable() && !branch_gid[0] &&
+        !router_local_state_requires_prepare() && TsoPeekStartTs() > 0 &&
+        list_length(ActivePortal->stmts) == 1 &&
+        (snapshot_portal == ActivePortal ||
+         (snapshot_plan && linitial(ActivePortal->stmts) == snapshot_plan)))
+    {
+        snapshot_portal = ActivePortal;
+        appendStringInfoString(command, "SET TRANSACTION READ ONLY;");
+        return;
+    }
+    if (snapshot_portal)
+        elog(ERROR, "cannot enlist a writable task in a snapshot-only query");
     snprintf(connection->remoteTransaction.preparedName, NAMEDATALEN,
              "shardpg_fc_" INT64_FORMAT "_0_" UINT64_FORMAT, gxid, connection->connectionId);
     appendStringInfo(command, "SELECT partdist.dtx_branch_begin(%s);",
@@ -1415,6 +1531,37 @@ task_ready_finish(MultiConnection *task, TimestampTz started,
     return answer;
 }
 
+static char *
+coordinate_with_receipt(const char *host, int port, const char *sql,
+                        int budget, int64 coord, int64 xid)
+{
+    MemoryContext saved = CurrentMemoryContext;
+    char *result;
+
+    PG_TRY();
+    {
+        result = rpc_with_budget(host, port, NULL, sql, budget);
+    }
+    PG_CATCH();
+    {
+        ErrorData *original;
+        int64 cts;
+
+        MemoryContextSwitchTo(saved);
+        if (geterrcode() != ERRCODE_CONNECTION_FAILURE)
+            PG_RE_THROW();
+        original = CopyErrorData();
+        FlushErrorState();
+        cts = DtxOriginalCommitTs(coord, xid);
+        if (cts <= 0)
+            ReThrowError(original);
+        FreeErrorData(original);
+        result = psprintf(INT64_FORMAT, cts);
+    }
+    PG_END_TRY();
+    return result;
+}
+
 static bool
 router_commit(void)
 {
@@ -1425,6 +1572,29 @@ router_commit(void)
     char *result;
     int64 gsid;
     TimestampTz ready_started;
+    if (native_table_drop)
+    {
+        ready_started = GetCurrentTimestamp();
+        dlist_foreach(it, &InProgressTransactions)
+        {
+            MultiConnection *c = dlist_container(MultiConnection, transactionNode, it.cur);
+            task_command_start(c, "SELECT partdist.confirm_drop_catalog_task()", ready_started,
+                               coordinate_timeout_ms);
+        }
+        dlist_foreach(it, &InProgressTransactions)
+        {
+            MultiConnection *c = dlist_container(MultiConnection, transactionNode, it.cur);
+            char *ack = task_ready_finish(c, ready_started, coordinate_timeout_ms);
+            if (strcmp(ack, "t"))
+                elog(ERROR, "table drop task did not confirm its catalog-only write set");
+            pfree(ack);
+        }
+        drop_tasks_verified = true;
+        router_started = false;
+        return false; /* Citus now owns only the native catalog 2PC. */
+    }
+    if (snapshot_portal && (router_started || router_local_state_requires_prepare()))
+        elog(ERROR, "snapshot-only query acquired local write state");
     if (!router_started) return false;
     if (router_local_state_requires_prepare())
         ereport(ERROR,
@@ -1457,6 +1627,14 @@ router_commit(void)
     pfree(result);
     pfree(sql);
     coordinator_address(gsid, host, &port);
+
+    /* Publish PREPARE on the first shard after all original tasks confirmed
+     * enrollment. Do not start their bounded handoff polls while the first
+     * shard is still sealing, or make them compete with the seal for quorum. */
+    sql = psprintf("SELECT partdist.dtx_seal(" INT64_FORMAT ")", TsoCurrentGxid());
+    result = rpc(host, port, NULL, sql);
+    pfree(result);
+    pfree(sql);
 
     PG_TRY();
     {
@@ -1507,7 +1685,7 @@ router_commit(void)
             error_context_stack = &callback;
             PG_TRY(coordinate_request);
             {
-                result = rpc_with_budget(host, port, NULL, sql, budget);
+                result = coordinate_with_receipt(host, port, sql, budget, gsid, ids[0]);
             }
             PG_FINALLY(coordinate_request);
             {

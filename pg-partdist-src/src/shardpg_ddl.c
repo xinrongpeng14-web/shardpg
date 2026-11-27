@@ -958,10 +958,14 @@ shardpg_drop(PlannedStmt *pstmt, const char *queryString, bool readOnlyTree,
 	MemoryContext caller = CurrentMemoryContext;
 	StringInfoData oids;
 	StringInfoData sql;
-	ListCell   *lc;
+	ListCell   *lc, *id;
+	List       *targets = NIL;
 	int			nrel = 0;
 	char	   *v;
 	bool		standalone;
+	bool        native = false;
+	/* AccessExclusiveLock can assign an XID for standby conflict logging. */
+	bool        had_local_xid = TransactionIdIsValid(GetTopTransactionIdIfAny());
 
 	if (creating_extension ||
 		!OidIsValid(get_relname_relid("pg_dist_shard", PG_CATALOG_NAMESPACE)) ||
@@ -975,6 +979,7 @@ shardpg_drop(PlannedStmt *pstmt, const char *queryString, bool readOnlyTree,
 		RangeVar   *rv = makeRangeVarFromNameList((List *) lfirst(lc));
 		Oid			relid = RangeVarGetRelid(rv, NoLock, true);
 
+		targets = lappend_oid(targets, relid);
 		if (!OidIsValid(relid))
 			continue;
 		v = shardpg_pending_match(relid, NULL, false);
@@ -1003,6 +1008,26 @@ shardpg_drop(PlannedStmt *pstmt, const char *queryString, bool readOnlyTree,
 	if (!is_coordinator(caller))
 		return false;
 
+	/* Keep the captured identities stable through placement removal and DROP. */
+	forboth(lc, drop->objects, id, targets)
+	{
+		RangeVar *rv = makeRangeVarFromNameList((List *) lfirst(lc));
+		if (RangeVarGetRelid(rv, AccessExclusiveLock, true) != lfirst_oid(id))
+			ereport(ERROR, (errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
+							errmsg("DROP target changed during shard discovery")));
+	}
+	if (shardpg_has_onboarding_journal())
+	{
+		initStringInfo(&sql);
+		appendStringInfo(&sql,
+			"SELECT count(*)=%d FROM pg_catalog.pg_class c JOIN partdist.shardpg_onboarding_operation o"
+			" ON o.table_oid=c.oid AND o.table_relfilenode=c.relfilenode AND o.state='active'"
+			" WHERE c.oid=ANY('{%s}'::pg_catalog.oid[])", nrel, oids.data);
+		v = spi_value(sql.data, caller);
+		native = v && !strcmp(v, "t");
+		if (native)
+			DtxBeginNativeTableDrop(had_local_xid);
+	}
 	/* ---- 事务 1：记队列 + 删表（同一事务，DROP 回滚则队列一起回滚） ---- */
 	initStringInfo(&sql);
 	appendStringInfo(&sql,
@@ -1021,10 +1046,41 @@ shardpg_drop(PlannedStmt *pstmt, const char *queryString, bool readOnlyTree,
 		elog(ERROR, "shardpg: 记录待清理分片失败");
 	SPI_finish();
 
-	/* 路由先对齐控制面登记：组主漂移过时，DROP 会被发到已不是主的那台 */
-	(void) spi_value("SELECT partdist.shardpg_reconcile_quiet()", caller);
+	if (native)
+	{
+		/* Native replicas retain the history needed to resolve older distributed
+		 * transactions. Remove only the Citus placements here. Its ordinary DROP
+		 * trigger still removes the logical table on every metadata worker.
+		 * Both the placement deletion and the cleanup queue roll back with DROP. */
+		initStringInfo(&sql);
+		appendStringInfo(&sql,
+						 "SELECT pg_catalog.citus_drop_all_shards(c.oid,n.nspname::text,c.relname::text,true)"
+						 " FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace"
+						 " JOIN partdist.shardpg_onboarding_operation o ON o.table_oid=c.oid"
+						 " AND o.table_relfilenode=c.relfilenode AND o.state='active'"
+						 " WHERE c.oid=ANY('{%s}'::pg_catalog.oid[])",
+						 oids.data);
+		SPI_connect();
+		if (SPI_execute(sql.data, false, 0) != SPI_OK_SELECT)
+			elog(ERROR, "could not detach native shard placements");
+		SPI_finish();
+
+	}
+	else
+	{
+		/* 路由先对齐控制面登记：组主漂移过时，DROP 会被发到已不是主的那台 */
+		(void) spi_value("SELECT partdist.shardpg_reconcile_quiet()", caller);
+
+	}
 
 	run_chain(pstmt, queryString, readOnlyTree, context, params, queryEnv, dest, qc);
+
+	if (native)
+	{
+		DtxEndNativeTableDrop();
+		ereport(NOTICE, (errmsg("native shard history retained in the retirement queue")));
+		return true;
+	}
 
 	standalone = (context == PROCESS_UTILITY_TOPLEVEL && !IsTransactionBlock());
 	if (!standalone || !shardpg_drop_cleanup)

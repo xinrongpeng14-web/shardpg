@@ -186,7 +186,7 @@ BEGIN
     LOOP
         UPDATE partdist.dtx_dispatch_cursor SET last_chosen_id=d.dtxid WHERE singleton;
         BEGIN
-            PERFORM partdist.dtx_complete_commit(d.dtxid);
+            PERFORM partdist.dtx_self(format('SELECT partdist.dtx_complete_commit(%s)',d.dtxid));
         EXCEPTION WHEN OTHERS THEN
             -- TSO unavailable: retain COMMIT and retry; never broadcast ts=0.
             NULL;

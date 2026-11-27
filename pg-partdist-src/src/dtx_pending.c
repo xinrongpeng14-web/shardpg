@@ -27,6 +27,7 @@
 #include "postmaster/interrupt.h"
 #include "postmaster/postmaster.h"	/* PostPortNumber */
 #include "storage/fd.h"
+#include "port/pg_crc32c.h"
 #include "storage/lwlock.h"
 #include "storage/shmem.h"
 #include "storage/spin.h"
@@ -34,6 +35,7 @@
 #include "utils/hsearch.h"
 #include "utils/memutils.h"
 #include "utils/resowner.h"
+#include "utils/snapmgr.h"
 #include "catalog/pg_type.h"
 #include "utils/guc.h"			/* P7-N12：GetConfigOption 读 pg_raft.node_id */
 #include "access/xact.h"
@@ -69,6 +71,8 @@ typedef struct DtxPendingCtl
 	 * must be re-read and synced before another writer can use this cache. */
 	bool        journal_dirty;
 	bool        journal_known;
+	uint64      journal_count;
+	pg_crc32c   journal_crc;  /* running CRC, before FIN_CRC32C */
 	DtxPendingEntry e[DTX_PENDING_MAX];
 	int			recent_next;
 	DtxRecentEnt recent[DTX_RECENT_MAX];
@@ -114,6 +118,77 @@ dtx_jrnl_ensure_dir(void)
 				 errmsg("pg_partdist: 无法创建目录 \"%s\": %m", path)));
 }
 
+/* The witness covers the acknowledged prefix, including records from a
+ * pre-checksum installation. A crash may leave independently checksummed
+ * records after that prefix, but it cannot shorten or replace the prefix. */
+#define DTX_JRNL_CHECKED ((uint32) 1 << 31)
+
+typedef struct DtxJournalWitness
+{
+	uint64 count;
+	pg_crc32c prefix_crc;
+	pg_crc32c checksum;
+} DtxJournalWitness;
+
+static pg_crc32c
+journal_checksum(const void *bytes, Size size)
+{
+	pg_crc32c crc;
+	INIT_CRC32C(crc);
+	COMP_CRC32C(crc, bytes, size);
+	FIN_CRC32C(crc);
+	return crc;
+}
+
+static void
+journal_publish_witness(uint64 count, pg_crc32c running)
+{
+	char path[MAXPGPATH], tmp[MAXPGPATH];
+	DtxJournalWitness w = {0};
+	FILE *fp;
+
+	snprintf(path, sizeof(path), "%s/pg_shard_clog/dtx_pending.witness", DataDir);
+	snprintf(tmp, sizeof(tmp), "%s/pg_shard_clog/dtx_pending.witness.tmp", DataDir);
+	w.count = count;
+	w.prefix_crc = running;
+	FIN_CRC32C(w.prefix_crc);
+	w.checksum = journal_checksum(&w, offsetof(DtxJournalWitness, checksum));
+	fp = AllocateFile(tmp, PG_BINARY_W);
+	if (!fp)
+		ereport(ERROR, (errcode_for_file_access(), errmsg("cannot create pending journal witness: %m")));
+	if (fwrite(&w, sizeof(w), 1, fp) != 1 || fflush(fp) || pg_fsync(fileno(fp)))
+	{
+		FreeFile(fp);
+		ereport(ERROR, (errcode_for_file_access(), errmsg("cannot sync pending journal witness: %m")));
+	}
+	if (FreeFile(fp) != 0)
+		ereport(ERROR, (errcode_for_file_access(), errmsg("cannot close pending journal witness: %m")));
+	durable_rename(tmp, path, ERROR);
+	PendingCtl->journal_count = count;
+	PendingCtl->journal_crc = running;
+}
+
+static bool
+journal_read_witness(DtxJournalWitness *w)
+{
+	char path[MAXPGPATH];
+	FILE *fp;
+	bool valid;
+
+	snprintf(path, sizeof(path), "%s/pg_shard_clog/dtx_pending.witness", DataDir);
+	fp = AllocateFile(path, PG_BINARY_R);
+	if (!fp)
+	{
+		if (errno == ENOENT) return false;
+		ereport(ERROR, (errcode_for_file_access(), errmsg("cannot open pending journal witness: %m")));
+	}
+	valid = fread(w, sizeof(*w), 1, fp) == 1 && fgetc(fp) == EOF && !ferror(fp);
+	if (FreeFile(fp) || !valid ||
+		w->checksum != journal_checksum(w, offsetof(DtxJournalWitness, checksum)))
+		ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("invalid pending journal witness")));
+	return true;
+}
+
 /* 追加一条日志记录；do_fsync=true 时落盘后才返回（OPEN 的持久化点） */
 static void
 dtx_jrnl_append(uint32 kind, const DtxPendingEntry *ent, bool do_fsync)
@@ -126,15 +201,20 @@ dtx_jrnl_append(uint32 kind, const DtxPendingEntry *ent, bool do_fsync)
 	dtx_jrnl_path(path, sizeof(path));
 
 	memset(&rec, 0, sizeof(rec));
-	rec.magic = DTX_JRNL_MAGIC;
-	rec.kind = kind;
+	rec.kind = kind | DTX_JRNL_CHECKED;
 	rec.ent = *ent;
+	rec.magic = journal_checksum(&rec.kind, sizeof(rec) - offsetof(DtxJrnlRec, kind));
 
-	fd = BasicOpenFile(path, O_WRONLY | O_APPEND | O_CREAT | PG_BINARY);
+	fd = BasicOpenFile(path, O_WRONLY | O_APPEND | PG_BINARY);
 	if (fd < 0)
 		ereport(ERROR,
 				(errcode_for_file_access(),
 				 errmsg("pg_partdist: 打不开未决 2PC 日志 \"%s\": %m", path)));
+	if (lseek(fd, 0, SEEK_END) != (off_t) (PendingCtl->journal_count * sizeof(rec)))
+	{
+		close(fd);
+		ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("pending journal length changed before append")));
+	}
 	if (write(fd, &rec, sizeof(rec)) != sizeof(rec))
 	{
 		int			save_errno = errno;
@@ -158,13 +238,10 @@ dtx_jrnl_append(uint32 kind, const DtxPendingEntry *ent, bool do_fsync)
 	if (close(fd) != 0)
 		ereport(ERROR, (errcode_for_file_access(),
 						errmsg("pg_partdist: pending journal close failed: %m")));
-	/* O_CREAT must not become an acknowledged but unlinked journal after a
-	 * crash. This is separate from syncing the file's contents. */
-	if (do_fsync)
 	{
-		char dir[MAXPGPATH];
-		snprintf(dir, sizeof(dir), "%s/pg_shard_clog", DataDir);
-		fsync_fname(dir, true);
+		pg_crc32c crc = PendingCtl->journal_crc;
+		COMP_CRC32C(crc, &rec, sizeof(rec));
+		journal_publish_witness(PendingCtl->journal_count + 1, crc);
 	}
 }
 
@@ -333,8 +410,7 @@ pending_remove_pairs_from(DtxPendingEntry *entries, int *nused, const DtxPending
 
 /* Startup, or recovery of a complete append whose fsync/close reply failed.
  * Never compact an unreadable, partial or semantically inconsistent journal.
- * The existing legacy format still lacks CRC/history witnesses; this routine
- * does not claim to detect a self-consistent loss of an entire old file. */
+ * On first upgrade, bind the structurally validated legacy prefix once. */
 
 static void
 dtx_jrnl_load(void)
@@ -345,18 +421,31 @@ dtx_jrnl_load(void)
 	DtxJrnlRec	rec;
 	DtxPendingEntry *entries;
 	int			nopen = 0;
-	int			nrec = 0;
+	uint64      nrec = 0;
 	Size        got;
 	bool        malformed = false;
+	DtxJournalWitness witness = {0};
+	bool witnessed = journal_read_witness(&witness);
+	pg_crc32c running;
+
+	INIT_CRC32C(running);
 
 	dtx_jrnl_path(path, sizeof(path));
 	fp = AllocateFile(path, PG_BINARY_R);
 	if (fp == NULL)
 	{
-		if (errno == ENOENT && !PendingCtl->journal_known)
-			return;
-		ereport(ERROR, (errcode_for_file_access(),
-						errmsg("pg_partdist: pending journal cannot be recovered \"%s\": %m", path)));
+		if (errno == ENOENT && !witnessed && !PendingCtl->journal_known)
+		{
+			int fd;
+			dtx_jrnl_ensure_dir();
+			fd = BasicOpenFile(path, O_CREAT | O_EXCL | O_WRONLY | PG_BINARY);
+			if (fd < 0 || close(fd) < 0)
+				ereport(ERROR, (errcode_for_file_access(), errmsg("cannot initialize pending journal: %m")));
+			fp = AllocateFile(path, PG_BINARY_R);
+		}
+		if (!fp)
+			ereport(ERROR, (errcode_for_file_access(),
+							errmsg("pg_partdist: pending journal cannot be recovered \"%s\": %m", path)));
 	}
 	entries = palloc0(sizeof(PendingCtl->e));
 
@@ -364,7 +453,21 @@ dtx_jrnl_load(void)
 	{
 		int rc = PENDING_INS_OK;
 		nrec++;
-		if (got != sizeof(rec) || rec.magic != DTX_JRNL_MAGIC)
+		COMP_CRC32C(running, &rec, got);
+		if (witnessed && nrec == witness.count)
+		{
+			pg_crc32c final = running;
+			FIN_CRC32C(final);
+			if (final != witness.prefix_crc) { malformed = true; break; }
+		}
+		if (got != sizeof(rec)) { malformed = true; break; }
+		if (rec.kind & DTX_JRNL_CHECKED)
+		{
+			if (!witnessed || rec.magic != journal_checksum(&rec.kind, sizeof(rec) - offsetof(DtxJrnlRec, kind)))
+			{ malformed = true; break; }
+			rec.kind &= ~DTX_JRNL_CHECKED;
+		}
+		else if (rec.magic != DTX_JRNL_MAGIC || (witnessed && nrec > witness.count))
 		{ malformed = true; break; }
 		if (rec.kind == DTX_JRNL_OPEN)
 			rc = pending_insert_into(entries, &nopen, &rec.ent);
@@ -376,13 +479,13 @@ dtx_jrnl_load(void)
 			rc = PENDING_INS_INVALID;
 		if (rc != PENDING_INS_OK) { malformed = true; break; }
 	}
-	if (ferror(fp)) malformed = true;
+	if (ferror(fp) || (witnessed && nrec < witness.count)) malformed = true;
 	if (FreeFile(fp) != 0) malformed = true;
 	if (malformed)
 	{
 		pfree(entries);
 		ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
-			 errmsg("pg_partdist: pending journal has unreadable or inconsistent history near record %d", nrec),
+			 errmsg("pg_partdist: pending journal has unreadable or inconsistent history near record " UINT64_FORMAT, nrec),
 			 errdetail("File: %s. No partial replay or compaction was published.", path),
 			 errhint("Preserve the journal and native prepared/decision evidence; do not delete or truncate the file.")));
 	}
@@ -391,6 +494,7 @@ dtx_jrnl_load(void)
 	fsync_fname(path, false);
 	snprintf(dir, sizeof(dir), "%s/pg_shard_clog", DataDir);
 	fsync_fname(dir, true);
+	journal_publish_witness(nrec, running);
 	SpinLockAcquire(&PendingCtl->mutex);
 	memcpy(PendingCtl->e, entries, sizeof(PendingCtl->e));
 	PendingCtl->nused = nopen;
@@ -399,7 +503,7 @@ dtx_jrnl_load(void)
 	PendingCtl->journal_known = true;
 	PendingCtl->journal_dirty = false;
 	if (nopen > 0)
-		elog(LOG, "pg_partdist: 未决 2PC 日志重放：%d 条待收敛（共 %d 条记录）",
+		elog(LOG, "pg_partdist: 未决 2PC 日志重放：%d 条待收敛（共 " UINT64_FORMAT " 条记录）",
 			 nopen, nrec);
 }
 
@@ -591,14 +695,14 @@ DtxPendingCount(void)
  * 绝不 ERROR —— 这条路径服务读者与清扫，抛错会把只读语句炸掉。
  */
 static int
-dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answered);
+dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answered, bool original_only);
 
 static int
 dtx_inquire_core(int64 coord_gsid, int64 dtxid, int64 *cts_out)
 {
 	bool		answered;
 
-	return dtx_inquire_core_ex(coord_gsid, dtxid, cts_out, &answered);
+	return dtx_inquire_core_ex(coord_gsid, dtxid, cts_out, &answered, false);
 }
 
 /*
@@ -608,7 +712,7 @@ dtx_inquire_core(int64 coord_gsid, int64 dtxid, int64 *cts_out)
  * 则是"不知道"。返回值仍是 0/1/2（清扫等旧调用方语义不变）。
  */
 static int
-dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answered)
+dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answered, bool original_only)
 {
 	char		sql[2048];
 #define DTX_INQ_MAX_CAND 32
@@ -617,13 +721,14 @@ dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answere
 	int			ports[DTX_INQ_MAX_CAND];
 	int			ncand = 0;
 	int			ci;
+	char       *database = get_database_name(MyDatabaseId);
 	int			verdict = 0;
 	bool		spi_ok = false;
 
 	*cts_out = 0;
 	*answered = false;
 
-	if (dtxid == 0)
+	if (dtxid == 0 || !database)
 		return 0;
 
 	/*
@@ -685,7 +790,7 @@ dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answere
 			 "  SELECT x.gsid FROM ("
 			 "    SELECT 1 AS pri, dp.coord_gsid AS gsid "
 			 "      FROM partdist.dtx_participant dp "
-			 "     WHERE dp.dtxid = %lld AND dp.coord_gsid IS NOT NULL "
+			 "     WHERE dp.dtxid = %lld AND dp.coord_gsid IS NOT NULL AND %s "
 			 "    UNION ALL SELECT 2, %lld WHERE %lld > 0"
 			 "  ) x ORDER BY x.pri LIMIT 1) g "
 			 "  JOIN partdist.partition_map p ON p.partition_id = g.gsid "
@@ -698,7 +803,7 @@ dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answere
              " WHERE i.j->>'state'='active' AND i.j->>'hostname'=n.hostname "
              " AND (i.j->>'port')::integer=n.port "
              " ORDER BY c.pri, n.node_id LIMIT %d",
-			 (long long) dtxid, (long long) coord_gsid, (long long) coord_gsid,
+			 (long long) dtxid, original_only ? "false" : "true", (long long) coord_gsid, (long long) coord_gsid,
 			 DTX_INQ_MAX_CAND);
 	if (SPI_execute(sql, true, DTX_INQ_MAX_CAND) == SPI_OK_SELECT)
 	{
@@ -746,7 +851,7 @@ dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answere
 	{
         char portstr[16];
         const char *keys[] = {"host","port","dbname","user","connect_timeout","options",NULL};
-        const char *values[] = {hosts[ci],portstr,"postgres","postgres","2","-c statement_timeout=2000",NULL};
+        const char *values[] = {hosts[ci],portstr,database,"postgres","2",original_only ? "-c statement_timeout=10000" : "-c statement_timeout=2000",NULL};
 		PGconn	   *conn;
 		PGresult   *res;
 
@@ -777,6 +882,24 @@ dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answere
 	if (verdict != 1 && verdict != 2)
 		return 0;
 	return verdict;
+}
+
+/* Recovery of an ambiguous client COMMIT must use exactly the first shard
+ * that received the request. Only its verified terminal record can turn the
+ * missing acknowledgement into a successful client response. */
+int64
+DtxOriginalCommitTs(int64 coord_gsid, int64 xid)
+{
+	bool answered;
+	int64 cts;
+	int verdict;
+
+	if (coord_gsid <= 0 || xid <= 0)
+		return 0;
+	PushActiveSnapshot(GetTransactionSnapshot());
+	verdict = dtx_inquire_core_ex(coord_gsid, xid, &cts, &answered, true);
+	PopActiveSnapshot();
+	return answered && verdict == 1 ? cts : 0;
 }
 
 /* 学到判决：整笔（本节点全部 pairs）幂等落分片 clog + 注销 */
@@ -1743,7 +1866,7 @@ partdist_dtx_inquire(PG_FUNCTION_ARGS)
 	int64		dtxid = PG_GETARG_INT64(1);
 	int64		cts = 0;
 	bool		answered = false;
-	int			verdict = dtx_inquire_core_ex(coord_gsid, dtxid, &cts, &answered);
+	int			verdict = dtx_inquire_core_ex(coord_gsid, dtxid, &cts, &answered, false);
 	TupleDesc	tupdesc;
 	Datum		values[2];
 	bool		nulls[2] = {false, false};

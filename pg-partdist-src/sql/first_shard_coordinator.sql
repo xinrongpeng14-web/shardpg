@@ -328,6 +328,9 @@ COMMENT ON FUNCTION partdist.shard_clog_status(oid,bigint) IS
     'Shard-local clog: 0=IN_PROGRESS (including prepared transactions), 2=COMMITTED, 3=ABORTED. Two-phase membership is independent; numeric codes retain the existing disk format.';
 CREATE OR REPLACE FUNCTION partdist.dtx_branch_begin(text) RETURNS void
 AS '$libdir/pg_partdist', 'partdist_dtx_branch_begin' LANGUAGE c STRICT VOLATILE;
+CREATE OR REPLACE FUNCTION partdist.confirm_drop_catalog_task() RETURNS boolean
+AS '$libdir/pg_partdist', 'partdist_confirm_drop_catalog_task' LANGUAGE c VOLATILE;
+REVOKE ALL ON FUNCTION partdist.confirm_drop_catalog_task() FROM PUBLIC;
 CREATE OR REPLACE FUNCTION partdist.dtx_branch_ready() RETURNS boolean
 AS '$libdir/pg_partdist', 'partdist_dtx_branch_ready' LANGUAGE c VOLATILE;
 -- Original socket inventory is not a prepared vote or a SQL authority.
@@ -405,7 +408,9 @@ BEGIN
     IF coalesce(cardinality(shards),0)=0 OR NOT t.coord_gsid=ANY(shards) THEN
         RAISE EXCEPTION 'coordinator has no complete participant set';
     END IF;
-    UPDATE partdist.dtx_coord_tx SET phase='PREPARE' WHERE dtxid=p_xid;
+    IF t.phase<>'PREPARE' THEN
+        UPDATE partdist.dtx_coord_tx SET phase='PREPARE' WHERE dtxid=p_xid;
+    END IF;
     RETURN jsonb_build_object('coord',t.coord_gsid,'shards',to_jsonb(shards));
 END $$;
 
@@ -522,15 +527,15 @@ BEGIN
         RAISE EXCEPTION 'coordinator lost leadership before timestamp attachment';
     END IF;
     cts:=partdist.dtx_commit_ts();
-    RETURN partdist.dtx_self(format(
-        'SELECT partdist.dtx_record_commit(%s,%s,%L::bigint[],%s)',
-        d.coord_gsid,p_xid,d.participants,cts))::bigint;
+    -- The caller runs on the first shard in its own control transaction.
+    -- Complete under that request's deadline and commit before ReadyForQuery.
+    RETURN partdist.dtx_record_commit(d.coord_gsid,p_xid,d.participants,cts);
 END $$;
 
 CREATE OR REPLACE FUNCTION partdist.dtx_coordinate(p_xid bigint)
 RETURNS bigint LANGUAGE plpgsql SET search_path=pg_catalog,partdist AS $$
 DECLARE plan jsonb; coord bigint; shards bigint[]; votes text; cts bigint;
-        started timestamptz:=clock_timestamp(); timeout_ms integer;
+        timeout_ms integer;
 BEGIN
     -- A retry must return the same timestamp, never allocate a second one.
     SELECT commit_ts INTO cts FROM partdist.dtx_effective_decision WHERE dtxid=p_xid AND verdict=1;
@@ -547,8 +552,8 @@ BEGIN
     -- a separate committed transaction, so concurrent durable votes become
     -- visible even if the parent uses a repeatable-read snapshot. Connection
     -- failure never triggers transparent reconnect/re-execution.
-    timeout_ms:=greatest(0,timeout_ms-ceil(extract(epoch FROM clock_timestamp()-started)*1000)::integer);
-    votes:=CASE WHEN timeout_ms>0 THEN partdist.dtx_wait_votes(p_xid,timeout_ms) ELSE 'TIMEOUT' END;
+    -- The participant vote deadline starts after the prepare command is published.
+    votes:=partdist.dtx_wait_votes(p_xid,timeout_ms);
     IF votes IS DISTINCT FROM 'READY' THEN
         PERFORM partdist.dtx_self(format('SELECT partdist.dtx_decide(%s,%s,2,%L::bigint[],0)',
                                         coord,p_xid,shards));
@@ -813,7 +818,7 @@ BEGIN
     LOOP
         UPDATE partdist.dtx_dispatch_cursor SET last_chosen_id=d.dtxid WHERE singleton;
         BEGIN
-            PERFORM partdist.dtx_complete_commit(d.dtxid);
+            PERFORM partdist.dtx_self(format('SELECT partdist.dtx_complete_commit(%s)',d.dtxid));
         EXCEPTION WHEN OTHERS THEN
             -- TSO unavailable: retain COMMIT and retry; never broadcast ts=0.
             NULL;
