@@ -2662,109 +2662,319 @@ ApplyCtrlRecord(ShardReplayCtx *ctx, const PartWALRecord *hdr,
 }
 
 /* ================================================================== */
-/* 段文件索引（每轮 catch-up 重建）                                    */
-/* ================================================================== */
+/* ParWAL record locations for the current replay range. */
 
 typedef struct ParwalIndexEnt
 {
-    uint64  plsn;
-    int     file_idx;
-    off_t   off;            /* 记录头起始偏移 */
-    PartWALRecord hdr;
+    uint64          plsn;
+    int             file_idx;
+    off_t           off;
+    PartWALRecord   hdr;
 } ParwalIndexEnt;
 
 typedef struct ParwalIndex
 {
+    PartWALSegName *files;
     int             nfiles;
-    PartWALSegName *files;          /* 2026-10-12：全部段（原来是 files[256]，之后的段被漏掉） */
     int             nents;
     int             cap;
     ParwalIndexEnt *ents;
-    ParwalIndexEnt prior_boundary; /* last FILESET_UPDATE or END before this batch */
+    ParwalIndexEnt  prior_boundary;
+    uint64          next_after_bound;
+    uint64          headers_read;
 } ParwalIndex;
+
+#define REPLAY_SCAN_BLOCK_RECORDS 128
+#define REPLAY_SCAN_MAX_BLOCKS 4096
+#define REPLAY_SCAN_MAX_SEGMENTS 512
+
+typedef struct ReplayScanBlock
+{
+    off_t           start;
+    off_t           end;
+    uint64          min_plsn;
+    uint64          max_plsn;
+    ParwalIndexEnt  boundary;
+} ReplayScanBlock;
+
+typedef struct ReplayScanSegment
+{
+    PartWALSegName  name;           /* hash key */
+    struct stat    identity;
+    ReplayScanBlock *blocks;
+    int             count;
+    int             capacity;
+    off_t           end;
+    bool            complete;
+} ReplayScanSegment;
+
+typedef struct ReplayScanCache
+{
+    HTAB           *segments;
+    int             capacity;
+} ReplayScanCache;
 
 static int
 ParwalEntCmp(const void *a, const void *b)
 {
-    uint64 pa = ((const ParwalIndexEnt *) a)->plsn;
-    uint64 pb = ((const ParwalIndexEnt *) b)->plsn;
+    const ParwalIndexEnt *left = a;
+    const ParwalIndexEnt *right = b;
 
-    if (pa < pb) return -1;
-    if (pa > pb) return 1;
-    return 0;
+    if (left->plsn != right->plsn)
+        return left->plsn < right->plsn ? -1 : 1;
+    if (left->file_idx != right->file_idx)
+        return left->file_idx < right->file_idx ? -1 : 1;
+    return left->off < right->off ? -1 : left->off > right->off;
+}
+
+static void
+RememberBoundary(ParwalIndexEnt *boundary, const ParwalIndexEnt *entry)
+{
+    if (entry->plsn > boundary->plsn && PartWALRecordIsCtrl(&entry->hdr) &&
+        (entry->hdr.info == PARTWAL_CTRL_FILESET_UPDATE ||
+         entry->hdr.info == PARTWAL_CTRL_BASELINE_END))
+        *boundary = *entry;
+}
+
+static void
+CollectReplayEntry(ParwalIndex *idx, const ParwalIndexEnt *entry,
+                   uint64 from, uint64 bound)
+{
+    if (entry->plsn <= from)
+        RememberBoundary(&idx->prior_boundary, entry);
+    else if (entry->plsn > bound)
+    {
+        if (idx->next_after_bound == 0 || entry->plsn < idx->next_after_bound)
+            idx->next_after_bound = entry->plsn;
+    }
+    else
+    {
+        if (idx->nents == idx->cap)
+        {
+            idx->cap *= 2;
+            idx->ents = repalloc_array(idx->ents, ParwalIndexEnt, idx->cap);
+        }
+        idx->ents[idx->nents++] = *entry;
+    }
+}
+
+static bool
+ReplayScanSameFile(const struct stat *a, const struct stat *b)
+{
+    return a->st_dev == b->st_dev && a->st_ino == b->st_ino &&
+        a->st_mode == b->st_mode && a->st_nlink == b->st_nlink &&
+        a->st_size == b->st_size &&
+        a->st_mtim.tv_sec == b->st_mtim.tv_sec &&
+        a->st_mtim.tv_nsec == b->st_mtim.tv_nsec &&
+        a->st_ctim.tv_sec == b->st_ctim.tv_sec &&
+        a->st_ctim.tv_nsec == b->st_ctim.tv_nsec;
+}
+
+void
+ShardReplayResetScanCache(ShardReplayCtx *ctx)
+{
+    if (ctx->scan_context)
+        MemoryContextDelete(ctx->scan_context);
+    ctx->scan_context = NULL;
+    ctx->scan_cache = NULL;
+}
+
+static ReplayScanCache *
+ReplayScanGetCache(ShardReplayCtx *ctx)
+{
+    ReplayScanCache *cache = ctx->scan_cache;
+
+    if (cache == NULL)
+    {
+        HASHCTL ctl = {0};
+
+        ctx->scan_context = AllocSetContextCreate(TopMemoryContext,
+                                                   "ParWAL replay scan cache",
+                                                   ALLOCSET_SMALL_SIZES);
+        cache = MemoryContextAllocZero(ctx->scan_context, sizeof(*cache));
+        ctl.keysize = sizeof(PartWALSegName);
+        ctl.entrysize = sizeof(ReplayScanSegment);
+        ctl.hcxt = ctx->scan_context;
+        cache->segments = hash_create("ParWAL replay segments", 16, &ctl,
+                                      HASH_ELEM | HASH_STRINGS | HASH_CONTEXT);
+        ctx->scan_cache = cache;
+    }
+    return cache;
+}
+
+static void
+ReplayScanSaveBlock(ShardReplayCtx *ctx, ReplayScanSegment *segment,
+                    const ReplayScanBlock *block)
+{
+    ReplayScanCache *cache = ctx->scan_cache;
+
+    if (segment->count == segment->capacity)
+    {
+        int extra = Min(Max(segment->capacity, 8),
+                        REPLAY_SCAN_MAX_BLOCKS - cache->capacity);
+
+        if (extra == 0)
+            return;
+        if (segment->blocks)
+            segment->blocks = repalloc_array(segment->blocks, ReplayScanBlock,
+                                             segment->capacity + extra);
+        else
+            segment->blocks = MemoryContextAlloc(ctx->scan_context,
+                                                 extra * sizeof(ReplayScanBlock));
+        segment->capacity += extra;
+        cache->capacity += extra;
+    }
+    segment->blocks[segment->count++] = *block;
+    segment->end = block->end;
 }
 
 /*
- * BuildParwalIndex — 扫描 pg_parwal/<shard>/ 全部段文件，
- * 收集 plsn ∈ (from_plsn, +∞) 的记录位置，按 plsn 排序。
+ * Files may contain interleaved PLSNs from different writers. Summarize
+ * extrema per interval of file offsets, without assuming a global or
+ * intra-segment PLSN order. A changed file always gets a fresh scan.
  */
 static void
-BuildParwalIndex(ShardReplayCtx *ctx, uint64 from_plsn, ParwalIndex *idx)
+ReplayScanHeaders(ShardReplayCtx *ctx, ParwalIndex *idx, int file_idx, int fd,
+                  off_t start, off_t end, uint64 from, uint64 bound,
+                  ReplayScanSegment *save)
 {
-    char           dirpath[MAXPGPATH];
-    int            i;
+    ReplayScanBlock block = {.start = start, .min_plsn = UINT64_MAX};
+    off_t offset = start;
+    int count = 0;
 
-    memset(&idx->prior_boundary, 0, sizeof(idx->prior_boundary));
-    idx->nfiles = 0;
-    idx->nents  = 0;
-    idx->cap    = 1024;
-    idx->ents   = palloc(idx->cap * sizeof(ParwalIndexEnt));
-
-    snprintf(dirpath, MAXPGPATH, "%s/%s/%u",
-             DataDir, PARTITION_WAL_DIR, ctx->shard_oid);
-
-    /* 文件名升序；2026-10-12 起不设 256 段上限 */
-    idx->files = PartWALListSegments(ctx->shard_oid, &idx->nfiles);
-
-    for (i = 0; i < idx->nfiles; i++)
+    while (offset < end)
     {
-        char          filepath[MAXPGPATH];
-        int           fd;
-        PartWALRecord rec;
-        ssize_t       nb;
-        off_t         off = 0;
+        ParwalIndexEnt entry = {.file_idx = file_idx, .off = offset};
+        ssize_t bytes;
+
+        CHECK_FOR_INTERRUPTS();
+        bytes = pg_pread(fd, &entry.hdr, sizeof(entry.hdr), offset);
+        if (bytes < 0)
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("could not read ParWAL replay header: %m")));
+        if (bytes != sizeof(entry.hdr))
+            break;
+        idx->headers_read++;
+        if (entry.hdr.magic != PARTWAL_MAGIC ||
+            entry.hdr.partition_id != ctx->shard_oid)
+            break;
+        entry.plsn = entry.hdr.partition_lsn;
+        CollectReplayEntry(idx, &entry, from, bound);
+        offset += sizeof(entry.hdr) + (off_t) entry.hdr.data_len;
+        if (save != NULL)
+        {
+            block.min_plsn = Min(block.min_plsn, entry.plsn);
+            block.max_plsn = Max(block.max_plsn, entry.plsn);
+            RememberBoundary(&block.boundary, &entry);
+            if (++count == REPLAY_SCAN_BLOCK_RECORDS)
+            {
+                block.end = offset;
+                ReplayScanSaveBlock(ctx, save, &block);
+                block = (ReplayScanBlock) {.start = offset, .min_plsn = UINT64_MAX};
+                count = 0;
+            }
+        }
+    }
+    if (save != NULL && count > 0)
+    {
+        block.end = offset;
+        ReplayScanSaveBlock(ctx, save, &block);
+    }
+    if (save != NULL)
+        save->complete = save->end == offset;
+}
+
+static void
+ReplayScanFile(ShardReplayCtx *ctx, ParwalIndex *idx, int file_idx, int fd,
+               const struct stat *identity, uint64 from, uint64 bound)
+{
+    ReplayScanCache *cache = ReplayScanGetCache(ctx);
+    ReplayScanSegment *segment;
+    const char *name = idx->files[file_idx];
+
+    segment = hash_search(cache->segments, name, HASH_FIND, NULL);
+    if (segment && ReplayScanSameFile(identity, &segment->identity))
+    {
+        for (int i = 0; i < segment->count; i++)
+        {
+            const ReplayScanBlock *block = &segment->blocks[i];
+
+            if (block->max_plsn <= from)
+            {
+                if (block->boundary.plsn > idx->prior_boundary.plsn)
+                {
+                    idx->prior_boundary = block->boundary;
+                    idx->prior_boundary.file_idx = file_idx;
+                }
+            }
+            else if (block->min_plsn > bound)
+            {
+                if (idx->next_after_bound == 0 || block->min_plsn < idx->next_after_bound)
+                    idx->next_after_bound = block->min_plsn;
+            }
+            else
+                ReplayScanHeaders(ctx, idx, file_idx, fd, block->start,
+                                  block->end, from, bound, NULL);
+        }
+        if (!segment->complete)
+            ReplayScanHeaders(ctx, idx, file_idx, fd, segment->end,
+                              identity->st_size, from, bound, NULL);
+        return;
+    }
+
+    if (!segment && hash_get_num_entries(cache->segments) < REPLAY_SCAN_MAX_SEGMENTS)
+    {
+        segment = hash_search(cache->segments, name, HASH_ENTER, NULL);
+        segment->blocks = NULL;
+        segment->capacity = 0;
+    }
+    if (segment)
+    {
+        /* Publish this fingerprint only after a successful scan. */
+        memset(&segment->identity, 0, sizeof(segment->identity));
+        segment->end = 0;
+        segment->count = 0;
+    }
+    ReplayScanHeaders(ctx, idx, file_idx, fd, 0, identity->st_size, from, bound, segment);
+    if (segment)
+        segment->identity = *identity;
+}
+
+static void
+BuildParwalIndex(ShardReplayCtx *ctx, uint64 from, uint64 bound, ParwalIndex *idx)
+{
+    char dirpath[MAXPGPATH];
+
+    memset(idx, 0, sizeof(*idx));
+    idx->cap = 128;
+    idx->ents = palloc_array(ParwalIndexEnt, idx->cap);
+    idx->files = PartWALListSegments(ctx->shard_oid, &idx->nfiles);
+    snprintf(dirpath, MAXPGPATH, "%s/%s/%u", DataDir, PARTITION_WAL_DIR,
+             ctx->shard_oid);
+
+    for (int i = 0; i < idx->nfiles; i++)
+    {
+        char filepath[MAXPGPATH];
+        int fd;
+        struct stat identity;
 
         snprintf(filepath, MAXPGPATH, "%s/%s", dirpath, idx->files[i]);
         fd = OpenTransientFile(filepath, O_RDONLY | PG_BINARY);
         if (fd < 0)
             continue;
-
-        while ((nb = read(fd, &rec, sizeof(PartWALRecord)))
-               == (ssize_t) sizeof(PartWALRecord))
+        PG_TRY();
         {
-            if (rec.magic != PARTWAL_MAGIC ||
-                rec.partition_id != ctx->shard_oid)
-                break;          /* 尾部残记录/异物：本文件到此为止 */
-
-            if (rec.partition_lsn > from_plsn)
-            {
-                if (idx->nents >= idx->cap)
-                {
-                    idx->cap *= 2;
-                    idx->ents = repalloc(idx->ents,
-                                         idx->cap * sizeof(ParwalIndexEnt));
-                }
-                idx->ents[idx->nents].plsn     = rec.partition_lsn;
-                idx->ents[idx->nents].file_idx = i;
-                idx->ents[idx->nents].off      = off;
-                idx->ents[idx->nents].hdr      = rec;
-                idx->nents++;
-            }
-
-            else if (PartWALRecordIsCtrl(&rec) &&
-                     (rec.info == PARTWAL_CTRL_FILESET_UPDATE || rec.info == PARTWAL_CTRL_BASELINE_END) &&
-                     rec.partition_lsn > idx->prior_boundary.plsn)
-                idx->prior_boundary = (ParwalIndexEnt){rec.partition_lsn, i, off, rec};
-
-            off += (off_t) (sizeof(PartWALRecord) + rec.data_len);
-            if (rec.data_len > 0 &&
-                lseek(fd, off, SEEK_SET) != off)
-                break;
+            if (fstat(fd, &identity) != 0)
+                ereport(ERROR, (errcode_for_file_access(),
+                                errmsg("could not stat ParWAL segment \"%s\": %m", filepath)));
+            ReplayScanFile(ctx, idx, i, fd, &identity, from, bound);
         }
-
-        CloseTransientFile(fd);
+        PG_FINALLY();
+        {
+            CloseTransientFile(fd);
+        }
+        PG_END_TRY();
     }
-
     if (idx->nents > 1)
         qsort(idx->ents, idx->nents, sizeof(ParwalIndexEnt), ParwalEntCmp);
 }
@@ -3057,7 +3267,15 @@ ShardReplayRunUnfenced(ShardReplayCtx *ctx, uint64 bound)
     snprintf(dirpath, MAXPGPATH, "%s/%s/%u",
              DataDir, PARTITION_WAL_DIR, ctx->shard_oid);
 
-    BuildParwalIndex(ctx, ctx->applied_part_lsn, &idx);
+    {
+        TimestampTz scan_started = GetCurrentTimestamp();
+
+        BuildParwalIndex(ctx, ctx->applied_part_lsn, bound, &idx);
+        elog(DEBUG1, "ParWAL replay scan shard=%u from=" UINT64_FORMAT
+             " bound=" UINT64_FORMAT " segments=%d headers=" UINT64_FORMAT " us=" INT64_FORMAT,
+             ctx->shard_oid, ctx->applied_part_lsn, bound, idx.nfiles,
+             idx.headers_read, GetCurrentTimestamp() - scan_started);
+    }
     boundary = idx.prior_boundary;
 
     REPLAY_TRACE("TRACE Run: 索引 %d 条 (files=%d)", idx.nents, idx.nfiles);
@@ -3111,13 +3329,14 @@ ShardReplayRunUnfenced(ShardReplayCtx *ctx, uint64 bound)
              * 已落盘 → 流内空洞，物理回放不允许 → ERROR（fail-fast，
              * worker 重启后重试）。否则 = 尾部尚未到达，正常返回等待。
              */
-            if (pos < idx.nents)
+            if (pos < idx.nents || idx.next_after_bound != 0)
                 ereport(ERROR,
                         (errmsg("shard replay: shard %u 流内空洞：期望 plsn "
                                 "%llu，下一条已存在的是 %llu",
                                 ctx->shard_oid,
                                 (unsigned long long) expected,
-                                (unsigned long long) idx.ents[pos].plsn)));
+                                (unsigned long long) (pos < idx.nents ? idx.ents[pos].plsn :
+                                                      idx.next_after_bound))));
             break;
         }
 
@@ -3149,6 +3368,18 @@ ShardReplayRunUnfenced(ShardReplayCtx *ctx, uint64 bound)
          *   WARNING。这正是"未知记录一律 ERROR、绝不静默跳过"那条规矩要防的
          *   形态，只不过它从占位记录这个后门溜了进来。
          */
+        {
+            PartWALRecord actual;
+
+            if (pg_pread(cur_fd, &actual, sizeof(actual), ent->off) != sizeof(actual) ||
+                memcmp(&actual, &ent->hdr, sizeof(actual)) != 0)
+            {
+                ShardReplayResetScanCache(ctx);
+                ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                                errmsg("ParWAL replay record changed during scan for shard %u",
+                                       ctx->shard_oid)));
+            }
+        }
         if (ent->hdr.data_len > 0 || PartWALRecordIsCtrl(&ent->hdr))
         {
             ssize_t nb;

@@ -200,6 +200,8 @@ typedef struct ShardReplayCtx
     RelFileLocator     local_locs[SHARD_FILESET_MAX_RELS];
     XLogReaderState   *reader;             /* 仅作 DecodeXLogRecord 容器，
                                             * 读回调全 NULL                   */
+    MemoryContext      scan_context;
+    struct ReplayScanCache *scan_cache;
     HTAB              *xid_map;            /* local_xid → gxid（§9.2）        */
     FullTransactionId  max_replayed_fxid;  /* 已回放的最大 xid（64 位，升主
                                             * 水位 W 的来源）。用 64 位是因为
@@ -574,6 +576,7 @@ extern PGDLLEXPORT void ReplayLauncherMain(Datum arg) pg_attribute_noreturn();
 extern PGDLLEXPORT void ReplayWorkerMain(Datum arg) pg_attribute_noreturn();
 
 /* 回放核心（shard_replay.c） */
+extern void ShardReplayResetScanCache(ShardReplayCtx *ctx);
 extern void ShardReplayRun(ShardReplayCtx *ctx, uint64 bound);
 extern bool ShardReplayLoadLocMap(ShardReplayCtx *ctx);
 extern void ShardReplayDoCheckpoint(ShardReplayCtx *ctx);

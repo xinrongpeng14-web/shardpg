@@ -1908,6 +1908,7 @@ ReplayWorkerMain(Datum arg)
                         XLogReaderFree(ctxs[i]->reader);
                     if (ctxs[i]->seg_fd >= 0)
                         CloseTransientFile(ctxs[i]->seg_fd);
+                    ShardReplayResetScanCache(ctxs[i]);
                     pfree(ctxs[i]);
                     ctxs[i] = NULL;
                 }
@@ -1966,6 +1967,7 @@ ReplayWorkerMain(Datum arg)
                         XLogReaderFree(ctxs[i]->reader);
                     if (ctxs[i]->seg_fd >= 0)
                         CloseTransientFile(ctxs[i]->seg_fd);
+                    ShardReplayResetScanCache(ctxs[i]);
                     pfree(ctxs[i]);
                     ctxs[i] = NULL;
                 }
