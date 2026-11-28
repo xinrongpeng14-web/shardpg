@@ -58,6 +58,7 @@ CREATE FUNCTION partdist.dtx_refresh_required(bigint) RETURNS boolean LANGUAGE p
 END $$;
 CREATE FUNCTION partdist.dtx_refresh(bigint) RETURNS boolean LANGUAGE sql AS $$ SELECT partdist.dtx_refresh_required($1) $$;
 CREATE FUNCTION partdist.pg_raft_dtx_driver_is_sealed(bigint,bigint) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
+CREATE FUNCTION partdist.confirm_drop_catalog_task() RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
 CREATE FUNCTION partdist.dtx_dispatch_driver_terminals() RETURNS integer LANGUAGE sql AS $$ SELECT 0 $$;
 CREATE FUNCTION partdist.dtx_driver_outcome_committed(bigint,bigint)
  RETURNS TABLE(verdict integer,commit_ts bigint,decided_plsn bigint) LANGUAGE sql AS $$
@@ -133,6 +134,24 @@ DO $$ BEGIN
 END $$;
 SELECT partdist.dtx_enlist(1,20,'a','worker1',5433,ARRAY[20]::bigint[]);
 SELECT partdist.dtx_enlist(1,20,'b','worker2',5434,ARRAY[10]::bigint[]);
+
+BEGIN;
+DO $enlist$
+DECLARE original_tid tid; current_tid tid; registered bigint[];
+BEGIN
+  SELECT ctid INTO STRICT original_tid FROM partdist.dtx_coord_branch WHERE dtxid=1 AND gid='a';
+  PERFORM partdist.dtx_enlist(1,20,'a','worker1',5433,ARRAY[20]::bigint[]);
+  SELECT ctid INTO STRICT current_tid FROM partdist.dtx_coord_branch WHERE dtxid=1 AND gid='a';
+  IF current_tid <> original_tid THEN RAISE EXCEPTION 'duplicate enlistment rewrote the branch'; END IF;
+  PERFORM partdist.dtx_enlist(1,20,'a','worker1',5433,ARRAY[10,20]::bigint[]);
+  SELECT ctid,gsids INTO STRICT current_tid,registered FROM partdist.dtx_coord_branch WHERE dtxid=1 AND gid='a';
+  IF current_tid = original_tid OR registered <> ARRAY[10,20]::bigint[] THEN
+    RAISE EXCEPTION 'expanded branch was not recorded';
+  END IF;
+END $enlist$;
+
+ROLLBACK;
+
 DO $$ BEGIN
   IF partdist.dtx_votes(1) <> 'WAIT' THEN RAISE EXCEPTION 'missing votes accepted'; END IF;
   BEGIN

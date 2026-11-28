@@ -391,9 +391,12 @@ BEGIN
                   NOT (old.gsids <@ p_shards)) THEN
         RAISE EXCEPTION 'branch identity changed or shard set shrank';
     END IF;
+    -- Branch readiness repeats enlistment. Keep the conflict row locked and
+    -- write a new row version only when the registered shard array changes.
     INSERT INTO partdist.dtx_coord_branch(dtxid,gid,hostname,port,gsids)
     VALUES(p_xid,p_gid,p_host,p_port,p_shards)
-    ON CONFLICT(dtxid,gid) DO UPDATE SET gsids=EXCLUDED.gsids;
+    ON CONFLICT(dtxid,gid) DO UPDATE SET gsids=EXCLUDED.gsids
+    WHERE dtx_coord_branch.gsids IS DISTINCT FROM EXCLUDED.gsids;
     RETURN true;
 END $$;
 
