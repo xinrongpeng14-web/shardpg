@@ -1219,6 +1219,13 @@ CREATE OR REPLACE FUNCTION partwal_prepare_sxid(
 ) RETURNS record LANGUAGE c STRICT STABLE
     AS 'MODULE_PATHNAME', 'pg_partdist_partwal_prepare_sxid';
 
+-- Recovery already has the first authenticated PREPARE position.
+CREATE OR REPLACE FUNCTION partwal_prepare_sxid(
+    p_partition_id OID, p_dtxid BIGINT, p_upto BIGINT, p_prepare_plsn BIGINT,
+    OUT sxid BIGINT, OUT hdr_gxid BIGINT
+) RETURNS record LANGUAGE c STRICT STABLE
+    AS 'MODULE_PATHNAME', 'pg_partdist_partwal_prepare_sxid';
+
 COMMENT ON FUNCTION partwal_prepare_sxid(OID, BIGINT, BIGINT) IS
     '按 dtxid 在本分区流（1..p_upto）里找 DTX_PREPARE 记录的头部 gxid，再取紧随其后同 gxid 的 PREPARE MARKER 尾块里的分片 xid。找不到返回 NULL。';
 

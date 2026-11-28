@@ -23,6 +23,7 @@
  * partdist 元数据表，使任意 Leader 节点都能接管控制面。
  */
 #include "pg_raft.h"
+#include "parser/parse_func.h"
 #include "shard_initial_storage.h"
 #include "shard_mvcc_onboarding.h"
 #include "shard_native_storage.h"
@@ -34044,6 +34045,8 @@ pg_raft_dtx_close_indoubt(PG_FUNCTION_ARGS)
     long long     *scts = NULL;         /* 流内闭合记录带的 commit_ts */
     long long     *sxids = NULL;        /* 映射出的分片 xid；0 = 映射不到（遗留宇宙） */
     long long     *hgx = NULL;          /* 该事务 PREPARE 记录的头部 gxid */
+    const Oid hint_types[] = {OIDOID,INT8OID,INT8OID,INT8OID};
+    const char    *prepare_argument;
     int            closed = 0;
     int            unresolved = 0;
 
@@ -34057,6 +34060,11 @@ pg_raft_dtx_close_indoubt(PG_FUNCTION_ARGS)
      * Include old COMMIT/CTS=0 slots for verified append-only repair. */
     if (!raft_persist_spi_begin(&spi_owned))
         PG_RETURN_INT32(0);
+    /* Existing installations can finish recovery before their extension SQL
+     * is refreshed. Both readers independently validate the local PREPARE. */
+    prepare_argument = OidIsValid(LookupFuncName(list_make2(makeString("partdist"),
+                             makeString("partwal_prepare_sxid")),4,hint_types,true)) ?
+                             ",p.prepare_plsn" : "";
     initStringInfo(&sql);
     appendStringInfo(&sql,
         "WITH bound AS MATERIALIZED (SELECT si.global_shard_id AS g, "
@@ -34066,18 +34074,18 @@ pg_raft_dtx_close_indoubt(PG_FUNCTION_ARGS)
         " CROSS JOIN LATERAL partdist.pg_raft_group_committed_records(b.g,0,b.upto) r "
         " CROSS JOIN LATERAL partdist.partwal_read_dtx_record_required(%u::oid,r.plsn, "
         " r.info,r.flags,decode(r.record_hex,'hex')) d WHERE r.flags=8), "
-        "prep AS (SELECT DISTINCT dtxid FROM recs WHERE kind=1), "
+        "prep AS (SELECT dtxid,min(plsn) AS prepare_plsn FROM recs WHERE kind=1 GROUP BY dtxid), "
         "cl AS (SELECT dtxid,max(CASE kind WHEN 3 THEN 1 WHEN 4 THEN 2 ELSE 0 END) AS v, "
         " max(CASE WHEN kind=3 THEN commit_ts ELSE 0 END) AS cts "
         " FROM recs WHERE kind IN (3,4) GROUP BY dtxid) "
         "SELECT p.dtxid,coalesce(cl.v,0),coalesce(cl.cts,0),m.sxid,m.hdr_gxid "
         " FROM prep p CROSS JOIN bound b LEFT JOIN cl ON cl.dtxid=p.dtxid "
-        " CROSS JOIN LATERAL partdist.partwal_prepare_sxid(%u::oid,p.dtxid,b.upto) m "
+        " CROSS JOIN LATERAL partdist.partwal_prepare_sxid(%u::oid,p.dtxid,b.upto%s) m "
         " CROSS JOIN LATERAL (SELECT partdist.shard_clog_recovery_identity(%u::oid,m.sxid) AS v) c "
         " WHERE m.sxid IS NOT NULL AND (partdist.shard_is_prepared(%u::oid,m.sxid) "
         " OR ((c.v->>'status')::integer=2 AND (c.v->>'commit_ts')::bigint=0 "
         " AND (c.v->>'start_ts')::bigint>0)) LIMIT 64",
-        (unsigned)partition_id,(unsigned)partition_id,(unsigned)partition_id,
+        (unsigned)partition_id,(unsigned)partition_id,(unsigned)partition_id,prepare_argument,
         (unsigned)partition_id,(unsigned)partition_id);
     if (SPI_execute(sql.data, true, 0) == SPI_OK_SELECT && SPI_processed > 0)
     {

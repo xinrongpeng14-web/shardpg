@@ -348,6 +348,8 @@ pg_partdist_partwal_prepare_sxid_storage_impl(PG_FUNCTION_ARGS)
 	HeapTuple		tuple;
 	uint64			p;
 	uint64			hit_plsn = 0;
+	int64			hint = PG_NARGS() == 4 ? PG_GETARG_INT64(3) : 0;
+	uint64			search_end;
 	GlobalTransactionId hdr_gxid = 0;
 	TransactionId	sxid = InvalidTransactionId;
 
@@ -356,7 +358,11 @@ pg_partdist_partwal_prepare_sxid_storage_impl(PG_FUNCTION_ARGS)
 	tupdesc = BlessTupleDesc(tupdesc);
 
 	/* 1) 找 DTX_PREPARE(dtxid) 的头部 gxid */
-	for (p = 1; p <= (uint64) upto && hit_plsn == 0; p++)
+	if (upto < 0 || hint < 0 || hint > upto || (PG_NARGS() == 4 && hint == 0))
+		ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+						errmsg("invalid committed PREPARE search boundary")));
+	search_end = hint ? hint : upto;
+	for (p = hint ? hint : 1; p <= search_end && hit_plsn == 0; p++)
 	{
 		PartWALRecord	rec;
 		char		   *data = NULL;
@@ -375,6 +381,10 @@ pg_partdist_partwal_prepare_sxid_storage_impl(PG_FUNCTION_ARGS)
 			pfree(data);
 		CHECK_FOR_INTERRUPTS();
 	}
+
+	if (hint && !hit_plsn)
+		ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+						errmsg("local PREPARE differs from the committed descriptor position")));
 
 	/* 2) 其后 64 条内找同 gxid、带分片 xid 尾的 MARKER */
 	for (p = hit_plsn + 1; hit_plsn != 0 && p <= hit_plsn + 64 && p <= (uint64) upto &&
@@ -643,10 +653,8 @@ partwal_find_record_scan(Oid partition_id, uint64 target,
 	snprintf(dirpath, MAXPGPATH, "%s/%s/%u",
 			 DataDir, PARTITION_WAL_DIR, partition_id);
 
-	/*
-	 * 段文件名升序即 partition_lsn 升序。2026-10-12：全部段 —— 原来只列前 256 个
-	 * （readdir 顺序还不保证），记录在第 257 段时这里答"没有这条记录"，文件其实好好的。
-	 */
+	/* Writers use node-local orig_lsn for segment placement. Search every
+	 * segment on a miss, including names lower than the previous writer's. */
 	segfiles = PartWALListSegments(partition_id, &nfiles);
 	if (nfiles == 0)
 		return false;
@@ -767,12 +775,9 @@ partwal_require_conflict_permit(Oid partition_id, uint64 group_id,
  * plsn ≤ target 的最近检查点，**先回读该偏移处的记录头逐字段核对**，通过才从那里
  * 往后顺序读（通常不超过 STRIDE 条就命中）；没有索引时从流开头读并顺手建索引。
  *
- * 正确性只依赖一条既有不变式：**同一分区流里记录按 plsn 严格递增排列，段文件名升序
- * 即 plsn 升序**（全扫描"找到第一条就返回"同样依赖它）。追加者对 plsn ≤ 本地最大编号
- * 的记录只做两件事：当重传丢弃，或先 TruncatePartWALTo(plsn-1) 再写
- * （partwal_follower_append）—— 都不会在更小的编号前面插入。所以一个核对通过的检查点
- * 之前不可能有 ≥ 它的编号，从它往后顺序读到的第一条 == target 的记录，就是全扫描会
- * 返回的那一条；读到的永远是文件**此刻**的内容，不是缓存。
+ * Segment names reflect each originating writer's WAL coordinate. A larger
+ * PLSN can therefore reside in an earlier file. Points are only hints for
+ * exact matches in a valid stream. Every miss must search the full directory.
  *
  * 兜底：检查点核对不过（截断、段被删、文件被重写成别的内容）⇒ 丢掉该分区索引；
  * 快路径没找到 ⇒ **一律退回全扫描**。最坏情况就是改动前的行为。索引只在本 backend
@@ -1065,7 +1070,7 @@ partwal_find_record_indexed(Oid partition_id, uint64 target,
 				if (rec.partition_lsn > target)
 				{
 					CloseTransientFile(fd);
-					return 0;	/* 严格递增：后面不会再有 target */
+					return 0;	/* Hint missed. The full scan also visits earlier files. */
 				}
 			}
 
