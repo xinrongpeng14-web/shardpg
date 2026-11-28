@@ -1645,6 +1645,10 @@ RETURNS jsonb AS '$libdir/pg_raft','pg_raft_group_original_replay_status'
 LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
 REVOKE ALL ON FUNCTION partdist.pg_raft_group_original_replay_status(bigint,uuid) FROM PUBLIC;
 
+CREATE OR REPLACE FUNCTION partdist.pg_raft_replay_follower_batch(bigint)
+RETURNS integer AS '$libdir/pg_raft','pg_raft_replay_follower_batch' LANGUAGE C STRICT VOLATILE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_replay_follower_batch(bigint) FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION partdist.pg_raft_group_local_recovery_status(bigint)
 RETURNS jsonb AS '$libdir/pg_raft','pg_raft_group_local_recovery_status'
 LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;

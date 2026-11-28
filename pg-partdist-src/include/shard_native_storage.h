@@ -36,6 +36,9 @@ typedef struct PartWALVerifyRecord
     char *data;
 } PartWALVerifyRecord;
 
+typedef bool (*ShardVerifyFollowerRangeV1)(Oid, uint64, const PartWALVerifyRecord *, int);
+extern bool PartWALVerifyFollowerRange(Oid relation, uint64 after, const PartWALVerifyRecord *records, int count);
+
 typedef bool (*ShardVerifyPresentPrefixV1)(Oid, const PartWALVerifyRecord *, int, uint64, uint64 *);
 extern bool PartWALVerifyPresentPrefix(Oid relation, const PartWALVerifyRecord *records,
                                        int count, uint64 foreign_through, uint64 *replayed_through);

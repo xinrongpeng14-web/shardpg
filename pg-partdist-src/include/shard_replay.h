@@ -238,8 +238,8 @@ typedef struct ShardReplayCtx
      *
      * 所以 worker 只负责把值搬到共享内存槽位（ReplayShardSlot.freeze），
      * 真正写 pg_class 由 replay_catchup() 的**调用方**完成 —— 那是一个正常
-     * backend，有数据库、有事务。惰性形态下回放只可能由 replay_catchup
-     * 触发，所以一定有这么一个调用方在。
+     * backend，有数据库、有事务。后台维护也从数据库连接发起；账目
+     * WAL 落盘后该连接确认，worker 才能发布物理检查点。
      */
     int                pending_freeze_n;
     PartWALFreezeEntry pending_freeze[SHARD_FILESET_MAX_RELS];
@@ -262,6 +262,7 @@ typedef struct ShardReplayCtx
     uint64             locmap_gen;
 
     /* 段文件流读取状态 */
+    const struct ShardFollowerBatch *follower;
     int                seg_fd;
     uint64             seg_segno;          /* 当前段文件号（文件名序）        */
     off_t              seg_off;
@@ -349,6 +350,36 @@ typedef enum ReplayState
     REPLAY_NEEDS_STRUCT = 3
 } ReplayState;
 
+/* A single optional batch, certified by a connected Raft verifier. The
+ * request generation only orders local callers. These fields identify the
+ * independent Raft authority and the physical mapping it verified. */
+#define SHARD_FOLLOWER_BATCH_RECORDS 128
+typedef struct ShardFollowerRecord
+{
+    XLogRecPtr orig_lsn;
+    uint64 gxid;
+    uint32 length;
+    uint8 rmid, info, flags;
+    uint8 digest[32];
+} ShardFollowerRecord;
+
+typedef struct ShardFollowerBatch
+{
+    int64 group;
+    int64 term;
+    int64 config;
+    uint64 incarnation;
+    int leader;
+    uint64 start;
+    uint64 end;
+    uint64 mapping;
+    ShardFollowerRecord records[SHARD_FOLLOWER_BATCH_RECORDS];
+} ShardFollowerBatch;
+
+typedef bool (*ShardFollowerMappingFn)(Oid, uint64 *);
+typedef bool (*ShardFollowerReplayFn)(Oid, const ShardFollowerBatch *);
+typedef bool (*ShardFollowerGuardFn)(Oid, const ShardFollowerBatch *, bool);
+
 typedef struct ReplayShardSlot
 {
     Oid     shard_oid;      /* InvalidOid = 空槽 */
@@ -409,6 +440,8 @@ typedef struct ReplayShardSlot
      */
     uint64  locmap_gen;
 
+    TimestampTz retry_after;
+    ShardFollowerBatch follower_batch;
     uint64  target_plsn;    /* 触发目标；<= applied 即无待办（惰性的核心） */
     uint64  applied;        /* worker 单写、其他进程只读 */
     int     state;          /* ReplayState */
@@ -465,6 +498,7 @@ typedef struct ReplayCtlData
      * 代次没变就不取锁 —— 那条路径每个元组调一次。
      */
     uint64  protect_gen;
+    int next_work;
     ReplayShardSlot slots[REPLAY_MAX_SHARDS];
 } ReplayCtlData;
 

@@ -1246,6 +1246,11 @@ _PG_init(void)
                              &pg_raft_dtx_2pc_enabled, true,
                              PGC_SIGHUP, 0, NULL, NULL, NULL);
 
+    *find_rendezvous_variable("pg_raft_follower_batch_guard_v1") = (void *) pg_raft_follower_batch_guard;
+    DefineCustomBoolVariable("pg_raft.follower_replay",
+                             "Incrementally replay verified foreign writes on healthy voting replicas.",
+                             NULL, &pg_raft_follower_replay, true, PGC_SIGHUP, 0, NULL, NULL, NULL);
+
     DefineCustomIntVariable("pg_raft.catchup_interval_ms",
                             "后台追平通道的运行间隔（0=关闭）。",
                             "本节点为 leader 的每个组，把落后成员按 nextIndex 逐条补齐。"

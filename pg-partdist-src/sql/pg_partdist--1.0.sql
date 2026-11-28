@@ -1554,13 +1554,10 @@ COMMENT ON FUNCTION replay_status() IS
 -- 惰性回放触发入口（L1）
 -- ==================================================================
 
--- 平时副本一条 redo 都不做（只由 partwal_follower_append 落字节）；
--- 本函数是唯一让回放真正发生的入口，同步等待追平完成后返回。
---
--- p_upto = NULL：追到本地已落盘的全部字节（运维/测试便利）。
--- 生产升主路径**必须显式传该 Raft 组的 commit_index** —— 回放上界由调用方
--- 在确切知道提交位置的时刻给定，因此不存在"误放未提交条目"的问题
--- （物理 redo 不可逆，这是持续回放形态才要操心的风险）。
+-- 升主和显式恢复在这里等待物理回放，并提交冻结账目。
+-- p_upto 是本分片已提交的 ParWAL PLSN。生产调用方须从该组的 Raft
+-- 提交证据取得这个上界。NULL 仅在 replay_trust_local_segments 开启时可用。
+-- 健康副本的普通写入另由本机维护进程核验后分批交给回放池。
 CREATE OR REPLACE FUNCTION replay_catchup(
     p_local_shard REGCLASS,
     p_upto BIGINT DEFAULT NULL,

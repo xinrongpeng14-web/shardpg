@@ -609,6 +609,29 @@ pg_raft_apply_main(Datum main_arg)
     }
 }
 
+/* Run physical evidence checks and catalog accounting in a connected
+ * transaction. Heartbeat, election and projection workers stay independent. */
+static void
+pg_raft_self_replay_follower(void)
+{
+    int64 group = pg_raft_follower_work_hint();
+    char sql[96];
+    PGconn *conn;
+    PGresult *res;
+
+    if (!group || !(conn = maintenance_connection())) return;
+    snprintf(sql, sizeof(sql), "SELECT partdist.pg_raft_replay_follower_batch(" INT64_FORMAT ")", group);
+    res = PQexec(conn, sql);
+    if (res && PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) == 1)
+    {
+        if (atoi(PQgetvalue(res,0,0)) > 0)
+            pg_raft_follower_work_progress(group);
+    }
+    else
+        elog(DEBUG1, "pg_raft: follower batch for group " INT64_FORMAT " deferred: %s", group, PQerrorMessage(conn));
+    PQclear(res);
+}
+
 void
 pg_raft_maintenance_main(Datum main_arg)
 {
@@ -618,6 +641,7 @@ pg_raft_maintenance_main(Datum main_arg)
     TimestampTz last_sweep = 0;
     TimestampTz last_align = 0;
     TimestampTz last_allocation_reconcile = 0;
+    TimestampTz next_follower_batch = 0;
 
     (void) main_arg;
 
@@ -651,6 +675,20 @@ pg_raft_maintenance_main(Datum main_arg)
 
         if (!pg_raft_raft_enabled)
             continue;
+
+        if (pg_raft_follower_replay && GetCurrentTimestamp() >= next_follower_batch)
+        {
+            TimestampTz started = GetCurrentTimestamp();
+            TimestampTz finished;
+            long elapsed;
+            pg_raft_self_replay_follower();
+            finished = GetCurrentTimestamp();
+            elapsed = TimestampDifferenceMilliseconds(started, finished);
+            /* Charge evidence verification and fsync as well as heap redo.
+             * Explicit recovery and promotion do not use this cooldown. */
+            next_follower_batch = TimestampTzPlusMilliseconds(finished,
+                                    Max(2000L, 8 * Min(elapsed, 3750L)));
+        }
 
         /*
          * 仅当本节点是 Leader 才触发控制面探测。探测较重（查 node_map + 连各

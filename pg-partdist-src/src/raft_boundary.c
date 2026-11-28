@@ -2143,6 +2143,36 @@ PartWALVerifyPresentPrefix(Oid relation, const PartWALVerifyRecord *records,
     return ok && through == (uint64)count && enableFsync && !ConfigReloadPending && reload == PgReloadTime;
 }
 
+/* Only certify bytes already present, synced, and contiguous with an
+ * independently durable apply checkpoint. No repair or cursor update. */
+bool
+PartWALVerifyFollowerRange(Oid relation, uint64 after, const PartWALVerifyRecord *records, int count)
+{
+    ShardApplyCheckpoint cp;
+    uint64 through = 0;
+    volatile bool ok = false;
+    TimestampTz reload = PgReloadTime;
+
+    if (count <= 0 || !records || records[0].plsn != after + 1 ||
+        !enableFsync || ConfigReloadPending || !superuser() ||
+        !ShardStorageTryTransactionWriteLock(relation) || !PartWALConflictReplayTryShared(relation))
+        return false;
+    PG_TRY();
+    {
+        if (ReadApplyCheckpoint(relation, &cp, NULL) && cp.durable_part_lsn == after)
+        {
+            LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+            PG_TRY(check_range);
+            {
+                ok = partwal_verify_present_batch_locked(relation, records, count, false, true, &through);
+            }
+            PG_FINALLY(check_range); { LWLockRelease(PartWALCtl->lock); } PG_END_TRY(check_range);
+        }
+    }
+    PG_FINALLY(); { PartWALConflictReplayUnlock(relation, false); } PG_END_TRY();
+    return ok && through == records[count-1].plsn && enableFsync && !ConfigReloadPending && reload == PgReloadTime;
+}
+
 PG_FUNCTION_INFO_V1(pg_partdist_partwal_verify_and_sync_batch);
 static Datum
 pg_partdist_partwal_verify_and_sync_batch_storage_impl(PG_FUNCTION_ARGS)

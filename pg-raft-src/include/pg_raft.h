@@ -131,6 +131,11 @@ extern void pg_raft_partwal_capture(Oid partition_id, uint64 plsn, uint64 orig_l
 extern int  pg_raft_catchup_interval_ms;
 /* 控制面日志压缩阈值（条），0=关；压缩点之前只能靠 InstallSnapshot 追平 */
 extern int  pg_raft_compact_threshold;
+struct ShardFollowerBatch;
+extern bool pg_raft_follower_replay;
+extern int64 pg_raft_follower_work_hint(void);
+extern void pg_raft_follower_work_progress(int64 gid);
+extern bool pg_raft_follower_batch_guard(Oid, const struct ShardFollowerBatch *, bool);
 extern bool pg_raft_any_group_leader_local(void);
 extern bool pg_raft_catchup_wanted_local(void);   /* P7-N115：leader 组，或有待看结局的 prepared 事务 */
 /* Scheduling hint only. Never use these shared cursors as an ACK, a recovery

@@ -89,6 +89,9 @@ int  replay_debug_delay_ms         = 0;
 int  replay_reclaim_grace_secs     = 300;
 bool replay_debug_trace            = false;
 
+static bool ReplayFollowerMapping(Oid shard, uint64 *mapping);
+static bool ReplayFollowerBatch(Oid shard, const ShardFollowerBatch *batch);
+
 void
 DefineReplayGUCs(void)
 {
@@ -99,6 +102,9 @@ DefineReplayGUCs(void)
                             "设 0 表示不等待。",
                             &replay_reclaim_grace_secs, 300, 0, 86400,
                             PGC_SIGHUP, 0, NULL, NULL, NULL);
+
+    *find_rendezvous_variable("partdist_follower_mapping_v1") = (void *) ReplayFollowerMapping;
+    *find_rendezvous_variable("partdist_follower_replay_batch_v1") = (void *) ReplayFollowerBatch;
 
     DefineCustomIntVariable("pg_partdist.replay_workers",
                             "Replay worker 池大小（FRD §7：池 + 轮转认领）",
@@ -1054,9 +1060,9 @@ static void ReplayRecountReplicasLocked(void);
  * 把 worker 发布在槽位里的冻结账目写进本地 pg_class（§13 约束 5，D2）。
  *
  * **必须在普通 backend 里调用**：replay worker 的连接没有选数据库，
- * 碰 pg_class 会 FATAL 并把它拖进崩溃重启循环。所以落点选在
- * replay_catchup() 的调用方 —— 惰性形态下回放只可能由它触发，一定有这么
- * 一个有数据库、有事务的调用方在。
+ * 显式恢复或后台维护的数据库连接负责更新账目并刷盘。
+ * worker 会等它确认，再推进包含该条 FREEZE_UPDATE 的磁盘游标。
+ * 确认之前发生崩溃，原日志仍在旧游标之后。
  *
  * 为什么搬 leader 的原值是**真话**而不是编造：relfrozenxid = X 的语义是
  * "本关系内不存在比 X 更老的未冻结 xid"。副本堆页与 leader 逐字节一致，
@@ -1444,6 +1450,13 @@ ShardReplayCatchUp(Oid shard_oid, uint64 bound, int timeout_ms)
         bound = GetLastWrittenPartitionLSN(shard_oid);
     }
 
+    /* Promotion or explicit recovery always supplies its own bound. */
+    if (s->follower_batch.group)
+    {
+        s->follower_batch.group = 0;
+        s->target_plsn = s->applied;
+        s->generation++;
+    }
     /* 已经到位：直接返回，不惊动 worker */
     if (bound <= s->applied)
     {
@@ -1456,6 +1469,7 @@ ShardReplayCatchUp(Oid shard_oid, uint64 bound, int timeout_ms)
     if (bound > s->target_plsn)
         s->target_plsn = bound;
     s->state = REPLAY_CATCHING_UP;
+    s->retry_after = 0;
     s->errmsg[0] = '\0';
     s->generation++;
     gen = s->generation;
@@ -1519,6 +1533,85 @@ ShardReplayCatchUp(Oid shard_oid, uint64 bound, int timeout_ms)
         ResetLatch(MyLatch);
         waited += 50;
     }
+}
+
+static bool
+ReplayFollowerMapping(Oid shard, uint64 *mapping)
+{
+    ReplayShardSlot *s;
+    bool valid;
+    if (!ReplayCtl) return false;
+    LWLockAcquire(ReplayCtl->lock, LW_SHARED);
+    s = ReplaySlotFindLocked(shard, false);
+    valid = s && s->armed && !s->promoted && !s->mapping_invalid && !s->baseline_pending &&
+        s->nlocs > 0 && s->state == REPLAY_IDLE;
+    if (valid) *mapping = s->locmap_gen;
+    LWLockRelease(ReplayCtl->lock);
+    return valid;
+}
+
+/* Run at most the certified interval. A stopped, timed out, or superseded
+ * requester cannot leave work queued. The executor rechecks Raft under the
+ * transition fence independently and never applies a background target as
+ * an ordinary promotion request. */
+static bool
+ReplayFollowerBatch(Oid shard, const ShardFollowerBatch *batch)
+{
+    ReplayShardSlot *s;
+    uint64 generation;
+    volatile bool complete = false;
+    TimestampTz started = GetCurrentTimestamp();
+
+    if (!ReplayCtl || !batch->group || batch->start >= batch->end ||
+        batch->end - batch->start > SHARD_FOLLOWER_BATCH_RECORDS)
+        return false;
+    LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
+    s = ReplaySlotFindLocked(shard, false);
+    if (!s || !s->armed || s->promoted || s->mapping_invalid || s->baseline_pending ||
+        s->nlocs == 0 || s->state != REPLAY_IDLE || s->target_plsn > s->applied ||
+        s->follower_batch.group || s->locmap_gen != batch->mapping || (s->applied && s->applied != batch->start))
+    {
+        LWLockRelease(ReplayCtl->lock);
+        return false;
+    }
+    generation = ++s->generation;
+    s->follower_batch = *batch;
+    LWLockRelease(ReplayCtl->lock);
+
+    PG_TRY();
+    {
+        for (;;)
+        {
+            bool pending;
+            bool freeze_pending;
+
+            CHECK_FOR_INTERRUPTS();
+            LWLockAcquire(ReplayCtl->lock, LW_SHARED);
+            pending = s->shard_oid == shard && s->generation == generation &&
+                      s->follower_batch.group && s->state == REPLAY_IDLE;
+            freeze_pending = pending && s->freeze_n > 0;
+            complete = s->shard_oid == shard && s->generation == generation && s->applied >= batch->end;
+            LWLockRelease(ReplayCtl->lock);
+            if (freeze_pending)
+                ReplayDrainAndApplyFreeze(shard);
+            if (!pending || complete || TimestampDifferenceExceeds(started, GetCurrentTimestamp(), 1500))
+                break;
+            (void) WaitLatch(MyLatch, WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
+                             25L, PG_WAIT_EXTENSION);
+            ResetLatch(MyLatch);
+        }
+    }
+    PG_FINALLY();
+    {
+        LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
+        if (s->shard_oid == shard && s->generation == generation)
+            s->follower_batch.group = 0;
+        LWLockRelease(ReplayCtl->lock);
+    }
+    PG_END_TRY();
+    if (complete)
+        ReplayDrainAndApplyFreeze(shard);
+    return complete;
 }
 
 /* ================================================================== */
@@ -1825,11 +1918,63 @@ ReplayFreeContext(ShardReplayCtx *ctx)
     pfree(ctx);
 }
 
+static bool
+ReplaySlotRunnable(const ReplayShardSlot *s, bool foreground, TimestampTz now)
+{
+    if (!OidIsValid(s->shard_oid) || !s->armed || s->state == REPLAY_NEEDS_STRUCT ||
+        (s->state == REPLAY_FAILED && now < s->retry_after))
+        return false;
+    return foreground ? s->state == REPLAY_CATCHING_UP || s->target_plsn > s->applied :
+                        s->follower_batch.group != 0;
+}
+
+/* Keep one warm reader per worker when its shard is idle. If another shard
+ * needs it, discard all private redo state before publishing the old slot
+ * as reusable. Foreground requests take precedence at batch boundaries. */
+static int
+ReplaySelectWork(int owned, ShardReplayCtx **ctxs)
+{
+    int selected = -1;
+    int pass, off;
+    TimestampTz now = GetCurrentTimestamp();
+
+    LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
+    for (pass = 0; pass < 2 && selected < 0; pass++)
+    {
+        for (off = 0; off < REPLAY_MAX_SHARDS; off++)
+        {
+            int i = (ReplayCtl->next_work + off) % REPLAY_MAX_SHARDS;
+            ReplayShardSlot *s = &ReplayCtl->slots[i];
+            if ((s->claimed_by == 0 || s->claimed_by == MyProcPid) &&
+                ReplaySlotRunnable(s, pass == 0, now))
+            {
+                s->claimed_by = MyProcPid;
+                ReplayCtl->next_work = (i + 1) % REPLAY_MAX_SHARDS;
+                selected = i;
+                break;
+            }
+        }
+    }
+    if (selected < 0 && owned >= 0 && ReplayCtl->slots[owned].armed)
+        selected = owned;
+    LWLockRelease(ReplayCtl->lock);
+    if (owned >= 0 && selected != owned)
+    {
+        ReplayFreeContext(ctxs[owned]);
+        ctxs[owned] = NULL;
+        LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
+        if (ReplayCtl->slots[owned].claimed_by == MyProcPid)
+            ReplayCtl->slots[owned].claimed_by = 0;
+        LWLockRelease(ReplayCtl->lock);
+    }
+    return selected;
+}
+
 void
 ReplayWorkerMain(Datum arg)
 {
     ShardReplayCtx *ctxs[REPLAY_MAX_SHARDS] = {NULL};
-    TimestampTz     retry_after[REPLAY_MAX_SHARDS] = {0};
+    int             owned_slot = -1;
     uint64          wait_logged[REPLAY_MAX_SHARDS] = {0};  /* T7.28：已报过"等尾部"的目标 */
     MemoryContext   work_cxt;
 
@@ -1898,61 +2043,30 @@ ReplayWorkerMain(Datum arg)
             ProcessConfigFile(PGC_SIGHUP);
         }
 
-        /* 认领未被认领的 armed 槽位（CAS 语义：持锁检查 + 置位） */
-        LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
-        for (i = 0; i < REPLAY_MAX_SHARDS; i++)
-        {
-            ReplayShardSlot *s = &ReplayCtl->slots[i];
-
-            if (s->shard_oid != InvalidOid && s->armed &&
-                s->claimed_by == 0)
-                s->claimed_by = MyProcPid;
-        }
-        LWLockRelease(ReplayCtl->lock);
-
-        /* 处理自己认领的槽位 */
-        for (i = 0; i < REPLAY_MAX_SHARDS; i++)
+        owned_slot = ReplaySelectWork(owned_slot, ctxs);
+        i = owned_slot;
+        if (i >= 0)
         {
             ReplayShardSlot *s = &ReplayCtl->slots[i];
             uint64           bound;
+            uint64           request;
+            ShardFollowerBatch batch;
 
             if (s->shard_oid == InvalidOid ||
                 s->claimed_by != MyProcPid)
-                continue;
+                goto wait_for_work;
 
             if (!s->armed)
-            {
-                /* Release this incarnation's file handles and xid map before
-                 * publishing claimed_by=0. Retirement may then reuse the slot;
-                 * it must not leave a worker holding the removed storage. */
-                if (ctxs[i] != NULL)
-                {
-                    if (ctxs[i]->xid_map != NULL)
-                        hash_destroy(ctxs[i]->xid_map);
-                    if (ctxs[i]->reader != NULL)
-                        XLogReaderFree(ctxs[i]->reader);
-                    if (ctxs[i]->seg_fd >= 0)
-                        CloseTransientFile(ctxs[i]->seg_fd);
-                    ShardReplayResetScanCache(ctxs[i]);
-                    pfree(ctxs[i]);
-                    ctxs[i] = NULL;
-                }
-                /* 释放已解除的认领 */
-                LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
-                if (s->claimed_by == MyProcPid)
-                    s->claimed_by = 0;
-                LWLockRelease(ReplayCtl->lock);
-                continue;
-            }
+                goto wait_for_work;
 
             /*
-             * ★ 惰性核心：没有待办就什么都不做。
-             * 平时 target_plsn 停在已追平的位置，worker 在这里直接跳过 ——
-             * 副本上一条 redo 都不会发生，字节由 P2 的平凡 apply 负责落盘。
-             * 只有 replay_catchup（升主/运维/测试）把 target 抬高才干活。
+             * 前台恢复请求给出升主或显式追平的 PLSN。
+             * 健康副本也可能有经本机 Raft 验证的小批物理记录。
+             * 槽位仅在两类工作都为空时休眠。
              */
-            if (s->target_plsn <= s->applied && s->state != REPLAY_CATCHING_UP)
-                continue;
+            if (s->target_plsn <= s->applied && s->state != REPLAY_CATCHING_UP &&
+                !s->follower_batch.group)
+                goto wait_for_work;
 
             /*
              * 停在结构栅栏上的 shard 同样不再干活：它缺的是人工结构变更，
@@ -1960,15 +2074,13 @@ ReplayWorkerMain(Datum arg)
              * replay_catchup() 会把状态改回 CATCHING_UP，自然解除。
              */
             if (s->state == REPLAY_NEEDS_STRUCT)
-                continue;
+                goto wait_for_work;
 
             /* Retrying the same damaged page every tick holds the replay
              * lock needed for authenticated baseline recovery. A changed
              * mapping starts immediately. Other shards continue normally. */
-            if (retry_after[i] && ctxs[i] && ctxs[i]->shard_oid == s->shard_oid &&
-                ctxs[i]->locmap_gen == s->locmap_gen && GetCurrentTimestamp() < retry_after[i])
-                continue;
-            retry_after[i] = 0;
+            if (s->retry_after && GetCurrentTimestamp() < s->retry_after)
+                goto wait_for_work;
 
             /* 惰性建 ctx（阶段一：checkpoint + locmap） */
             if (ctxs[i] == NULL || ctxs[i]->shard_oid != s->shard_oid ||
@@ -1984,19 +2096,8 @@ ReplayWorkerMain(Datum arg)
                  * TopMemoryContext 上，条目上限 100 万 × 48B ≈ 48MB —— 换几次
                  * shard 就把 worker 撑起来了（reader / ctx 本身也一并释放）。
                  */
-                if (ctxs[i] != NULL)
-                {
-                    if (ctxs[i]->xid_map != NULL)
-                        hash_destroy(ctxs[i]->xid_map);
-                    if (ctxs[i]->reader != NULL)
-                        XLogReaderFree(ctxs[i]->reader);
-                    if (ctxs[i]->seg_fd >= 0)
-                        CloseTransientFile(ctxs[i]->seg_fd);
-                    ShardReplayResetScanCache(ctxs[i]);
-                    pfree(ctxs[i]);
-                    ctxs[i] = NULL;
-                }
-
+                ReplayFreeContext(ctxs[i]);
+                ctxs[i] = NULL;
                 old = MemoryContextSwitchTo(TopMemoryContext);
                 ctx = palloc0(sizeof(ShardReplayCtx));
                 ctx->shard_oid  = s->shard_oid;
@@ -2017,7 +2118,7 @@ ReplayWorkerMain(Datum arg)
                     if (s->claimed_by == MyProcPid)
                         s->claimed_by = 0;
                     LWLockRelease(ReplayCtl->lock);
-                    continue;
+                    goto wait_for_work;
                 }
 
                 ShardReplayInitXidMap(ctx);
@@ -2113,7 +2214,11 @@ ReplayWorkerMain(Datum arg)
             /* 断言认领权仍在手（FRD §13.10 单写者不变式） */
             Assert(s->claimed_by == MyProcPid);
 
-            bound = s->target_plsn;
+            LWLockAcquire(ReplayCtl->lock, LW_SHARED);
+            batch = s->follower_batch;
+            request = s->generation;
+            bound = batch.group ? batch.end : s->target_plsn;
+            LWLockRelease(ReplayCtl->lock);
 
             /*
              * ★ P7-N70（2026-10-05）：已升主的分片不许再回放 —— 在**动作**上拦。
@@ -2151,7 +2256,37 @@ ReplayWorkerMain(Datum arg)
                  */
                 PG_TRY();
                 {
-                    ShardReplayRun(ctxs[i], bound);
+                    if (batch.group)
+                    {
+                        ShardFollowerGuardFn guard = (ShardFollowerGuardFn)
+                            *find_rendezvous_variable("pg_raft_follower_batch_guard_v1");
+                        if (before == batch.start && guard && guard(s->shard_oid, &batch, true))
+                        {
+                            PG_TRY(replay_batch);
+                            {
+                                bool current;
+                                LWLockAcquire(ReplayCtl->lock, LW_SHARED);
+                                current = s->generation == request && s->follower_batch.group &&
+                                    s->armed && !s->promoted && !s->mapping_invalid &&
+                                    s->locmap_gen == batch.mapping && s->locmap_gen == ctxs[i]->locmap_gen;
+                                LWLockRelease(ReplayCtl->lock);
+                                if (current)
+                                {
+                                    ctxs[i]->follower = &batch;
+                                    ShardReplayRun(ctxs[i], bound);
+                                    ShardReplayDoCheckpoint(ctxs[i]);
+                                }
+                            }
+                            PG_FINALLY(replay_batch);
+                            {
+                                ctxs[i]->follower = NULL;
+                                guard(s->shard_oid, &batch, false);
+                            }
+                            PG_END_TRY(replay_batch);
+                        }
+                    }
+                    else
+                        ShardReplayRun(ctxs[i], bound);
                 }
                 PG_CATCH();
                 {
@@ -2159,9 +2294,8 @@ ReplayWorkerMain(Datum arg)
 
                     MemoryContextSwitchTo(old);
                     ed = CopyErrorData();
-                    if (ed->sqlerrcode == ERRCODE_DATA_CORRUPTED)
-                        retry_after[i] = TimestampTzPlusMilliseconds(GetCurrentTimestamp(), 5000);
                     LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
+                    s->retry_after = TimestampTzPlusMilliseconds(GetCurrentTimestamp(), 5000);
                     s->state = REPLAY_FAILED;
                     s->applied = ctxs[i]->durable_part_lsn;
                     strlcpy(s->errmsg, ed->message, REPLAY_ERRMSG_LEN);
@@ -2209,6 +2343,8 @@ ReplayWorkerMain(Datum arg)
                     ShardReplayDoCheckpoint(ctxs[i]);
                     LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
                     s->applied = ctxs[i]->applied_part_lsn;
+                    if (batch.group && s->generation == request)
+                        s->follower_batch.group = 0;
                     if (ctxs[i]->needs_struct)
                     {
                         /*
@@ -2249,6 +2385,7 @@ ReplayWorkerMain(Datum arg)
             }
         }
 
+wait_for_work:
         (void) WaitLatch(MyLatch,
                          WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
                          did_work ? 0 : replay_naptime_ms,
@@ -3057,7 +3194,8 @@ pg_partdist_replay_status(PG_FUNCTION_ARGS)
                 ? state_name[s->state] : "?");
         values[3] = Int32GetDatum(s->claimed_by);
         values[4] = Int64GetDatum((int64) s->applied);
-        values[5] = Int64GetDatum((int64) s->target_plsn);
+        values[5] = Int64GetDatum((int64)(s->follower_batch.group ?
+                                          s->follower_batch.end : s->target_plsn));
 
         /* 只读游标，不需要 xid_map 快照 —— 传 NULL 免掉一次 palloc/pfree */
         if (ReadApplyCheckpoint(s->shard_oid, &chk, NULL))

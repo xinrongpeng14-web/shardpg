@@ -17,6 +17,7 @@
  * 只是扫描起点提示（FRD §8.4）。
  */
 #include "postgres.h"
+#include "common/cryptohash.h"
 #include "postmaster/interrupt.h"
 #include "storage/latch.h"
 #include "utils/wait_event.h"
@@ -3378,6 +3379,19 @@ ShardReplayRunUnfenced(ShardReplayCtx *ctx, uint64 bound)
             break;
         }
 
+        if (ctx->follower)
+        {
+            const ShardFollowerRecord *record = &ctx->follower->records[expected - ctx->follower->start - 1];
+            if (ent->hdr.version != PARTWAL_RECORD_VERSION_3 || ent->hdr.partition_id != ctx->shard_oid ||
+                ent->hdr.orig_lsn != record->orig_lsn || ent->hdr.gxid != record->gxid ||
+                ent->hdr.rmid != record->rmid || ent->hdr.info != record->info ||
+                ent->hdr.flags != record->flags || ent->hdr.data_len != record->length ||
+                (!record->length && !PartWALRecordIsCtrl(&ent->hdr)) ||
+                (pos+1 < idx.nents && idx.ents[pos+1].plsn == expected))
+                ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                                errmsg("follower record header changed at PLSN " UINT64_FORMAT, expected)));
+        }
+
         /* 读记录体 */
         if (cur_file != ent->file_idx)
         {
@@ -3441,6 +3455,21 @@ ShardReplayRunUnfenced(ShardReplayCtx *ctx, uint64 bound)
                                     "不完整 (%zd/%u)", ctx->shard_oid,
                                     (unsigned long long) expected,
                                     nb, ent->hdr.data_len)));
+            }
+
+            if (ctx->follower)
+            {
+                const ShardFollowerRecord *record = &ctx->follower->records[expected - ctx->follower->start - 1];
+                uint8 digest[sizeof(record->digest)];
+                pg_cryptohash_ctx *hash = pg_cryptohash_create(PG_SHA256);
+                bool matches = hash && pg_cryptohash_init(hash) == 0 &&
+                    (!record->length || pg_cryptohash_update(hash,(const uint8 *)body,record->length) == 0) &&
+                    pg_cryptohash_final(hash,digest,sizeof(digest)) == 0 &&
+                    memcmp(digest,record->digest,sizeof(digest)) == 0;
+                if (hash) pg_cryptohash_free(hash);
+                if (!matches)
+                    ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                                    errmsg("follower record payload changed at PLSN " UINT64_FORMAT, expected)));
             }
 
             REPLAY_TRACE("TRACE apply: plsn=%llu rmid=%u info=0x%02X len=%u "

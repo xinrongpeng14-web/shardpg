@@ -20,6 +20,10 @@ LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;
 REVOKE ALL ON FUNCTION partdist.pg_raft_group_verify_replicas(bigint) FROM PUBLIC;
 COMMENT ON FUNCTION partdist.pg_raft_group_verify_replicas(bigint) IS
 'Fresh fixed-prefix physical recovery verification for all committed voting replicas. This observation changes no membership, routing or source storage; callers must serialize and revalidate before subsequent transitions.';
+CREATE OR REPLACE FUNCTION partdist.pg_raft_replay_follower_batch(bigint)
+RETURNS integer AS '$libdir/pg_raft','pg_raft_replay_follower_batch' LANGUAGE C STRICT VOLATILE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_replay_follower_batch(bigint) FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION partdist.pg_raft_group_local_recovery_status(bigint)
 RETURNS jsonb AS '$libdir/pg_raft','pg_raft_group_local_recovery_status'
 LANGUAGE C STRICT VOLATILE PARALLEL UNSAFE;

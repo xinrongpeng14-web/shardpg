@@ -44,6 +44,7 @@
 #include "raft_seen_index.h"
 #include "shard_managed_database_protocol.h"
 #include "shard_empty_recovery.h"
+#include "shard_replay.h"
 #include "raft_control_data_history.h"
 #include "dtx_record.h"
 #include "dtx_native_prepared.h"
@@ -8057,9 +8058,99 @@ raft_journal_projection_batch(RaftGroupCtx *ctx, int64 lo, int64 hi,
  * data record against the independent RDL and sync its exact bytes. SQL
  * raft_log rows are only a transactional projection. Snapshot-based data
  * recovery is still fenced, so the whole uncompacted prefix is available. */
+/* Take only an ordinary bounded prefix, or one complete, foreign metadata
+ * sequence checked by the existing voter-readiness protocol. Both go through
+ * the same cancellable replay queue and the worker's Raft transition fence. */
+#define FOLLOWER_BATCH_RECORDS 32
+#define FOLLOWER_BATCH_BYTES (512 * 1024)
+typedef struct FollowerReplayWindow
+{
+    uint64 after;
+    int count;
+    Size bytes;
+    bool stopped;
+    bool maintenance;
+    bool unsafe;
+    uint64 baseline;
+    PartWALVerifyRecord records[SHARD_FOLLOWER_BATCH_RECORDS];
+} FollowerReplayWindow;
+
+static bool
+follower_metadata_control(FollowerReplayWindow *w, const DataPhysicalDescriptor *d, const char *raw)
+{
+    if (d->info == PARTWAL_CTRL_FILESET_UPDATE)
+    {
+        PartWALCtrlFilesetUpdate hdr;
+        if (w->baseline || d->nbytes < sizeof(hdr)) return false;
+        memcpy(&hdr, raw, sizeof(hdr));
+        if (hdr.flags == PARTWAL_FSUPD_PRIMARY_HANDOVER) return true;
+        if (hdr.flags != PARTWAL_FSUPD_FULL_BASELINE || !hdr.reserved ||
+            hdr.reserved == pg_raft_node_id) return false;
+        w->baseline = d->plsn;
+        return true;
+    }
+    if (d->info == PARTWAL_CTRL_BASELINE_END)
+    {
+        PartWALCtrlBaselineEnd hdr;
+        if (!w->baseline || d->nbytes != sizeof(hdr)) return false;
+        memcpy(&hdr, raw, sizeof(hdr));
+        if (hdr.base_plsn != w->baseline) return false;
+        w->baseline = 0;
+        return true;
+    }
+    return d->info == PARTWAL_CTRL_FREEZE_UPDATE ||
+           (w->baseline && (d->info == PARTWAL_CTRL_SHARD_XID_STATE ||
+            d->info == PARTWAL_CTRL_SHARD_CLOG || d->info == PARTWAL_CTRL_SHARD_PREPARED ||
+            d->info == PARTWAL_CTRL_SHARD_MVCC));
+}
+
+static bool
+follower_window_record(FollowerReplayWindow *w, bool foreign, uint64 index, uint64 term,
+                       const void *bytes, size_t len, const RaftLogEntry *entry)
+{
+    DataPhysicalDescriptor d;
+    RaftLogEntry decoded;
+    char *hex = NULL;
+    char *raw;
+    bool control;
+    Size limit;
+
+    if (strcmp(entry->op_type, RAFT_OP_PARWAL) || w->stopped) return true;
+    if (!data_descriptor_parse(entry->payload, &d)) return false;
+    if (d.plsn <= w->after) return true;
+    control = (d.flags & PARTWAL_FLAG_CTRL) != 0;
+    if (w->count == 0) w->maintenance = control;
+    limit = w->maintenance ? 1024 * 1024 : FOLLOWER_BATCH_BYTES;
+    if ((!w->maintenance && control) || !foreign || (!d.nbytes && !control) ||
+        d.plsn != w->after + w->count + 1 ||
+        w->count == (w->maintenance ? SHARD_FOLLOWER_BATCH_RECORDS : FOLLOWER_BATCH_RECORDS) ||
+        d.nbytes > limit - w->bytes)
+    {
+        w->unsafe = w->maintenance;
+        w->stopped = true;
+        return true;
+    }
+    if (!raft_journal_decode(index, term, bytes, len, &decoded, &hex) ||
+        !hex || strlen(hex) != d.nbytes * 2)
+        return false;
+    raw = palloc(Max((Size)1, (Size)d.nbytes));
+    if (hex_decode(hex, strlen(hex), raw) != d.nbytes) return false;
+    pfree(hex);
+    if (control && !follower_metadata_control(w, &d, raw))
+    {
+        w->unsafe = w->stopped = true;
+        return true;
+    }
+    w->records[w->count++] = (PartWALVerifyRecord){d.plsn, d.orig_lsn, d.gxid,
+                                      d.rmid, d.info, d.flags, d.nbytes, raw};
+    w->bytes += d.nbytes;
+    return true;
+}
+
 typedef struct RaftPhysicalCopy
 {
     BufFile *file;
+    FollowerReplayWindow *window;
     RaftMembershipReplay replay;
     RniNodeIdentity origin;
     uint64 commit, previous_term;
@@ -8108,6 +8199,9 @@ data_verification_copy_entry(void *arg, uint64 index, uint64 term,
     /* This is a statement-private spool of exact RDL bytes and an origin
      * derived from the SAME complete membership/epoch scan. It is neither
      * persisted recovery state nor a caller-provided authorization. */
+    if (copy->window)
+        return follower_window_record(copy->window, copy->origin_found &&
+            !control_identity_equal(&copy->origin, &control_local_identity), index, term, bytes, len, &entry) ? 0 : -1;
     BufFileWrite(copy->file, envelope, sizeof(envelope));
     BufFileWrite(copy->file, bytes, len);
     return 0;
@@ -8184,7 +8278,7 @@ data_verify_present_copy(BufFile *copy, Oid relation, int64 last,
 
 static bool
 data_group_verify_physical_copy(RaftGroupCtx *ctx, BufFile *copy, int64 last_index,
-                                int64 *max_plsn, int64 *physical_max_out)
+                                int64 *max_plsn, int64 *physical_max_out, bool require_present)
 {
     uint64 idx;
     int64 previous_plsn = 0;
@@ -8230,6 +8324,14 @@ data_group_verify_physical_copy(RaftGroupCtx *ctx, BufFile *copy, int64 last_ind
         if (!previous_plsn && BufFileSeek(copy, 0, 0, SEEK_SET) != 0)
             elog(ERROR, "pg_raft: cannot rewind physical verification spool");
     }
+
+    /* Opportunistic maintenance can ask the original recovery owner to
+     * finish an already present metadata sequence. A missing local byte or
+     * an oversized history belongs to explicit recovery and cannot be filled
+     * from the RDL by this request. */
+    if (require_present && present_count <= 0)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("background replay requires a fully present verified ParWAL prefix")));
 
     entries = palloc(sizeof(RaftLogEntry) * lengthof(hexes));
     for (idx = previous_plsn ? (uint64)last_index + 1 : 1; idx <= (uint64)last_index;)
@@ -8396,8 +8498,8 @@ data_group_verify_physical_copy(RaftGroupCtx *ctx, BufFile *copy, int64 last_ind
  * Existing callers still fence transitions and recheck the current prefix.
  * This avoids reopening/scanning the entire history for every 32 entries. */
 static bool
-data_group_verify_rdl_physical(RaftGroupCtx *ctx, int64 last_index,
-                               int64 *max_plsn, int64 *physical_max_out)
+data_verify_rdl_physical_mode(RaftGroupCtx *ctx, int64 last_index,
+                               int64 *max_plsn, int64 *physical_max_out, bool require_present)
 {
     RaftJournalGuard guard = {0};
     BufFile *copy;
@@ -8465,7 +8567,7 @@ data_group_verify_rdl_physical(RaftGroupCtx *ctx, int64 last_index,
             native_physical_inventory_ctx=ctx;
             native_physical_inventory_identity=&identity;
             valid = data_group_verify_physical_copy(ctx, copy, last_index,
-                                                    max_plsn, physical_max_out);
+                                                    max_plsn, physical_max_out, require_present);
             if(valid && !native_physical_read_check(&identity))
             {
                 int code=errno==EAGAIN?ERRCODE_LOCK_NOT_AVAILABLE:ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE;
@@ -8485,6 +8587,13 @@ data_group_verify_rdl_physical(RaftGroupCtx *ctx, int64 last_index,
     }
     PG_END_TRY();
     return valid;
+}
+
+static bool
+data_group_verify_rdl_physical(RaftGroupCtx *ctx, int64 last_index,
+                               int64 *max_plsn, int64 *physical_max_out)
+{
+    return data_verify_rdl_physical_mode(ctx, last_index, max_plsn, physical_max_out, false);
 }
 
 /* This is an evidence query only: it does not create a group or authorize a
@@ -24187,7 +24296,7 @@ data_restore_verified_follower_role(RaftGroupCtx *ctx, Oid relation, int leader,
  * unchanged source term/configuration/prefix before appending JOINT. Thus
  * physical replay cannot suspend leader heartbeats while the network waits. */
 static Datum
-data_replica_readiness(FunctionCallInfo fcinfo, bool voting)
+data_replica_readiness(FunctionCallInfo fcinfo, bool voting, const ShardFollowerBatch *maintenance)
 {
     int64 gid = PG_GETARG_INT64(0);
     int leader = PG_GETARG_INT32(1);
@@ -24268,7 +24377,7 @@ data_replica_readiness(FunctionCallInfo fcinfo, bool voting)
         original=voting && data_admission_baseline(&ctx,&initial);
         if (!(original ? data_initial_replay_catalog(&ctx,initial.local_oid,0,false) :
                          data_learner_admission_baseline(&ctx, &baseline)) ||
-            !data_group_verify_rdl_physical(&ctx, barrier, &physical, &inventory) ||
+            !data_verify_rdl_physical_mode(&ctx, barrier, &physical, &inventory, maintenance != NULL) ||
             inventory < physical)
             ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("pg_raft: replica baseline and durable log/ParWAL prefix disagree")));
         if (inventory != physical)
@@ -24286,7 +24395,10 @@ data_replica_readiness(FunctionCallInfo fcinfo, bool voting)
             ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),errmsg("pg_raft: replica tuple-layout recovery metadata is missing or changed")));
         value=SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,2,&isnull);
         promoted=!isnull && DatumGetBool(value);
-        if (original || promoted)
+        if (maintenance && promoted)
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("background replay cannot restore a promoted role")));
+        if (original || promoted || maintenance)
         {
             if (SPI_execute_with_args("SELECT (partdist.shard_baseline_status($1)->>'checkpoint_durable')::bigint",
                                       1,types,args,NULL,false,1)!=SPI_OK_SELECT || SPI_processed!=1)
@@ -24313,7 +24425,17 @@ data_replica_readiness(FunctionCallInfo fcinfo, bool voting)
                     errmsg("pg_raft: former leader has no verified retained replay baseline and mapping")));
             data_restore_verified_follower_role(&ctx, local, leader, term, committed, checkpoint, &machine);
         }
-        if (!local_epoch)
+        if (maintenance)
+        {
+            ShardFollowerReplayFn execute = *find_rendezvous_variable("partdist_follower_replay_batch_v1");
+            /* A low-priority request must never outlive its term as an
+             * ordinary catchup target, even when the connected waiter exits. */
+            if (local_epoch || !execute || checkpoint != maintenance->start ||
+                physical != maintenance->end || !execute(local, maintenance))
+                ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                                errmsg("background metadata replay yielded its certified batch")));
+        }
+        else if (!local_epoch)
         {
         if (!raft_persist_spi_begin(&owned)) elog(ERROR, "pg_raft: replica readiness requires SPI");
         if (SPI_execute_with_args("SELECT partdist.replay_catchup($1::regclass,$2,1000)",
@@ -24369,14 +24491,306 @@ PG_FUNCTION_INFO_V1(pg_raft_group_learner_readiness);
 Datum
 pg_raft_group_learner_readiness(PG_FUNCTION_ARGS)
 {
-    return data_replica_readiness(fcinfo, false);
+    return data_replica_readiness(fcinfo, false, NULL);
 }
 
 PG_FUNCTION_INFO_V1(pg_raft_group_replica_readiness);
 Datum
 pg_raft_group_replica_readiness(PG_FUNCTION_ARGS)
 {
-    return data_replica_readiness(fcinfo, true);
+    return data_replica_readiness(fcinfo, true, NULL);
+}
+
+static Datum
+follower_metadata_readiness(PG_FUNCTION_ARGS)
+{
+    return data_replica_readiness(fcinfo, true, (const ShardFollowerBatch *)PG_GETARG_POINTER(7));
+}
+
+/* A work hint has no authority outside the exact live voter incarnation.
+ * Use NOWAIT in the executor. A queued election or configuration change takes
+ * precedence; holding this lock lasts for one bounded physical batch. */
+bool pg_raft_follower_replay = true;
+
+static bool
+follower_batch_state(RaftGroupCtx *ctx, Oid local, const ShardFollowerBatch *batch)
+{
+    RaftMembershipMachine *machine = &ctx->g->recovered_membership;
+    bool valid;
+    SpinLockAcquire(&ctx->cons->mutex);
+    valid = ctx->cons->state == RAFT_FOLLOWER && ctx->cons->current_term == batch->term &&
+        ctx->cons->leader_id == batch->leader && batch->leader > 0 && batch->leader != pg_raft_node_id &&
+        ctx->g->observed_higher_term <= batch->term && ctx->g->hs_loaded &&
+        !ctx->g->hs_failed && !ctx->g->physical_conflict_pending;
+    SpinLockRelease(&ctx->cons->mutex);
+    if (!valid) return false;
+    SpinLockAcquire(&ctx->log->mutex);
+    valid = ctx->g->admitted_local_oid == local && ctx->g->data_admitted && ctx->g->log_restored &&
+        ctx->g->membership_replayed && ctx->g->membership_replayed_epoch == ctx->log->mutation_epoch &&
+        !ctx->g->ingress_pending && !ctx->g->ingress_inventory_pid && !ctx->g->ingress_inventory_recovery_required &&
+        machine->committed.phase == RAFT_MEMBERSHIP_STABLE && !machine->has_pending &&
+        !machine->cleanup_pending && !machine->cleanup_active && machine->committed.config_index == batch->config &&
+        raft_membership_is_voter(&machine->committed, batch->leader) == 1 &&
+        raft_membership_is_voter(&machine->committed, pg_raft_node_id) == 1;
+    SpinLockRelease(&ctx->log->mutex);
+    return valid && ctx->slot_generation == batch->incarnation;
+}
+
+typedef struct FollowerReplayHint
+{
+    uint64 generation;
+    int64 observed_commit;
+    int64 checked_commit;
+    TimestampTz changed;
+    TimestampTz dirty_since;
+    TimestampTz checked;
+} FollowerReplayHint;
+static FollowerReplayHint *follower_hints;
+static int follower_cursor;
+static int follower_selected;
+static int64 follower_selected_gid;
+
+/* Local process bookkeeping only. New commits coalesce. Retry an unchanged
+ * prefix occasionally as a busy receiver, mapping or DDL fence can recover
+ * without a new Raft record. A postmaster restart reconstructs this from disk. */
+int64
+pg_raft_follower_work_hint(void)
+{
+    volatile int64 selected = 0;
+    TimestampTz now = GetCurrentTimestamp();
+    if (!pg_raft_follower_replay || !RaftGroups || !enableFsync) return 0;
+    if (!follower_hints)
+        follower_hints = MemoryContextAllocZero(TopMemoryContext,sizeof(*follower_hints) * RAFT_MAX_GROUPS);
+    raft_pins_scope_begin();
+    PG_TRY();
+    {
+        int i;
+        for (i = 0; i < RAFT_MAX_GROUPS; i++)
+        {
+            int slot = follower_cursor;
+            RaftGroupCtx ctx;
+            Oid local;
+            int64 commit;
+            ShardFollowerBatch batch = {0};
+            FollowerReplayHint *hint = &follower_hints[slot];
+            follower_cursor = (slot + 1) % RAFT_MAX_GROUPS;
+            if (!slot || !raft_group_ctx_slot(slot, &ctx)) continue;
+            SpinLockAcquire(&ctx.log->mutex);
+            local = ctx.g->admitted_local_oid;
+            commit = ctx.log->commit_index;
+            batch.config = ctx.g->recovered_membership.committed.config_index;
+            SpinLockRelease(&ctx.log->mutex);
+            if (!OidIsValid(local) || !commit) continue;
+            if (hint->generation != ctx.slot_generation)
+            {
+                memset(hint,0,sizeof(*hint));
+                hint->generation = ctx.slot_generation;
+            }
+            if (hint->observed_commit != commit)
+            {
+                hint->observed_commit = commit;
+                hint->changed = now;
+                if (!hint->dirty_since) hint->dirty_since = now;
+            }
+            if (hint->checked_commit == commit &&
+                !TimestampDifferenceExceeds(hint->checked, now, 60000))
+                continue;
+            /* Coalesce a foreground burst. A group under sustained writes
+             * still gets a bounded opportunity every thirty seconds. */
+            if (!TimestampDifferenceExceeds(hint->changed, now, 4000) &&
+                !TimestampDifferenceExceeds(hint->dirty_since, now, 30000))
+                continue;
+            SpinLockAcquire(&ctx.cons->mutex);
+            batch.term = ctx.cons->current_term;
+            batch.leader = ctx.cons->leader_id;
+            SpinLockRelease(&ctx.cons->mutex);
+            batch.incarnation = ctx.slot_generation;
+            if (!follower_batch_state(&ctx,local,&batch)) continue;
+            hint->checked_commit = commit;
+            hint->dirty_since = 0;
+            hint->checked = now;
+            follower_selected = slot;
+            follower_selected_gid = selected = ctx.group_id;
+            break;
+        }
+    }
+    PG_FINALLY(); { raft_pins_scope_end(); } PG_END_TRY();
+    return selected;
+}
+
+void
+pg_raft_follower_work_progress(int64 gid)
+{
+    if (follower_hints && gid == follower_selected_gid)
+        follower_hints[follower_selected].checked = 0;
+}
+
+bool
+pg_raft_follower_batch_guard(Oid local, const ShardFollowerBatch *batch, bool acquire)
+{
+    RaftGroupCtx ctx = {.group_id = batch->group};
+    LOCKTAG tag = raft_transition_lock(&ctx);
+    volatile bool valid = false;
+    volatile bool locked = false;
+
+    if (!acquire)
+    {
+        bool released = LockRelease(&tag, ShareLock, true);
+        raft_pins_scope_end();
+        return released;
+    }
+    if (!pg_raft_follower_replay || !pg_raft_raft_enabled || !enableFsync || ConfigReloadPending)
+        return false;
+    raft_pins_scope_begin();
+    PG_TRY();
+    {
+        locked = LockAcquire(&tag, ShareLock, true, true) != LOCKACQUIRE_NOT_AVAIL;
+        valid = locked && raft_group_ctx(batch->group, &ctx) && follower_batch_state(&ctx, local, batch);
+    }
+    PG_FINALLY();
+    {
+        if (!valid)
+        {
+            if (locked) LockRelease(&tag, ShareLock, true);
+            raft_pins_scope_end();
+        }
+    }
+    PG_END_TRY();
+    return valid;
+}
+
+/* Rebuild the complete membership/writer proof from durable RDL. Extract
+ * only the next contiguous foreign payloads; do not repair or manufacture
+ * missing bytes. Neither the scheduler nor this result can authorize service. */
+PG_FUNCTION_INFO_V1(pg_raft_replay_follower_batch);
+Datum
+pg_raft_replay_follower_batch(PG_FUNCTION_ARGS)
+{
+    int64 gid = PG_GETARG_INT64(0);
+    RaftGroupCtx ctx;
+    RaftInitialBaselineFile initial;
+    RaftLearnerBaselineFile learner;
+    RaftMembershipConfig genesis = {0};
+    RaftMembershipMachine recovered;
+    RaftPhysicalCopy proof = {0};
+    FollowerReplayWindow window = {0};
+    ShardFollowerBatch batch = {.group = gid};
+    RaftJournalGuard journal = {0};
+    ShardFollowerMappingFn mapping = *find_rendezvous_variable("partdist_follower_mapping_v1");
+    NativePhysicalRead identity = {.fd = -1};
+    ShardVerifyFollowerRangeV1 verify = *find_rendezvous_variable("partdist_verify_follower_range_v1");
+    ShardFollowerReplayFn execute = *find_rendezvous_variable("partdist_follower_replay_batch_v1");
+    Oid local, type = OIDOID;
+    Datum arg, checkpoint;
+    bool owned, isnull;
+    volatile bool valid = false;
+    uint64 last, committed, visited, barrier_term;
+
+    if (!superuser() || IsTransactionBlock() || TransactionIdIsValid(GetTopTransactionIdIfAny()))
+        ereport(ERROR, (errmsg("follower replay requires standalone privileged maintenance")));
+    if (!pg_raft_follower_replay || !enableFsync || !pg_raft_raft_enabled || !verify || !execute || gid <= 0 ||
+        !raft_group_ctx(gid, &ctx))
+        PG_RETURN_INT32(0);
+    SpinLockAcquire(&ctx.cons->mutex);
+    batch.term = ctx.cons->current_term;
+    batch.leader = ctx.cons->leader_id;
+    SpinLockRelease(&ctx.cons->mutex);
+    SpinLockAcquire(&ctx.log->mutex);
+    local = ctx.g->admitted_local_oid;
+    batch.config = ctx.g->recovered_membership.committed.config_index;
+    SpinLockRelease(&ctx.log->mutex);
+    batch.incarnation = ctx.slot_generation;
+    if (!OidIsValid(local) || !follower_batch_state(&ctx, local, &batch) || !mapping || !mapping(local,&batch.mapping))
+        PG_RETURN_INT32(0);
+    arg = ObjectIdGetDatum(local);
+    if (!raft_persist_spi_begin(&owned)) PG_RETURN_INT32(0);
+    if (SPI_execute_with_args(
+        "SELECT (partdist.shard_baseline_status($1)->>'checkpoint_durable')::bigint "
+        "WHERE partdist.node_recovery_ready() AND partdist.demux_is_ready() "
+        "AND partdist.route_status($1) NOT LIKE 'role=promoted %' AND partdist.replay_schema_ready($1)",
+        1,&type,&arg,NULL,false,1) == SPI_OK_SELECT && SPI_processed == 1)
+    {
+        checkpoint = SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull);
+        valid = !isnull && DatumGetInt64(checkpoint) > 0;
+        if (valid) window.after = DatumGetInt64(checkpoint);
+    }
+    raft_persist_spi_end(owned);
+    if (!valid || group_local_partition(&ctx) != local || !refresh_control_genesis() ||
+        control_local_identity_state != RNI_ACTIVE)
+        PG_RETURN_INT32(0);
+    if ((uint64)DatumGetInt64(DirectFunctionCall1(pg_raft_group_committed_plsn, Int64GetDatum(gid))) <= window.after)
+        PG_RETURN_INT32(0);
+    data_storage_fence_acquire(local);
+    if (!(data_admission_baseline(&ctx, &initial) ?
+          initial.local_oid == local && data_initial_replay_catalog(&ctx, local, 0, true) :
+          data_learner_admission_baseline(&ctx, &learner) && learner.origin.local_oid == local &&
+          data_learner_baseline_catalog(&ctx, &learner)) ||
+        !data_group_replay_genesis(&ctx, &genesis) || !raft_journal_open(&ctx, &journal))
+        PG_RETURN_INT32(0);
+    PG_TRY();
+    {
+        proof.window = &window;
+        valid = rdl_data_evidence_ready(journal.journal) == 0 &&
+            rdl_last_index(journal.journal, &last) == 0 && rdl_commit_index(journal.journal, &committed) == 0 &&
+            committed > 0 && last == committed;
+        if (valid)
+        {
+            const void *entry;
+            size_t length;
+            valid = rdl_evidence_get(journal.journal, committed, &barrier_term, &entry, &length) == 0;
+        }
+        if (valid)
+        {
+            proof.commit = committed;
+            valid = raft_membership_replay_begin(&proof.replay,&genesis,committed,committed) == 0 &&
+                data_replay_cleanup_capability(journal.journal,&proof.replay) &&
+                rdl_visit_evidence(journal.journal,1,committed,data_verification_copy_entry,&proof,&visited) == 0 &&
+                visited == committed && raft_membership_replay_finish(&proof.replay,&recovered) == 0 &&
+                recovered.committed.config_index == batch.config && recovered.committed.phase == RAFT_MEMBERSHIP_STABLE &&
+                !recovered.has_pending && !recovered.cleanup_active && !recovered.cleanup_pending;
+        }
+    }
+    PG_FINALLY(); { raft_journal_close(&journal); } PG_END_TRY();
+    if (!valid || !window.count || window.unsafe || window.baseline ||
+        !follower_batch_state(&ctx,local,&batch))
+        PG_RETURN_INT32(0);
+    batch.start = window.after;
+    batch.end = window.records[window.count-1].plsn;
+    PG_TRY();
+    {
+        int i;
+        valid = native_physical_read_begin(&ctx,local,&identity) &&
+            verify(local, window.after, window.records, window.count) && native_physical_read_check(&identity);
+        for (i = 0; valid && i < window.count; i++)
+        {
+            PartWALVerifyRecord *r = &window.records[i];
+            ShardFollowerRecord *out = &batch.records[i];
+            pg_cryptohash_ctx *hash = pg_cryptohash_create(PG_SHA256);
+            out->orig_lsn = r->orig_lsn;
+            out->gxid = r->gxid;
+            out->length = r->len;
+            out->rmid = r->rmid;
+            out->info = r->info;
+            out->flags = r->flags;
+            valid = hash && pg_cryptohash_init(hash) == 0 &&
+                pg_cryptohash_update(hash,(const uint8 *)r->data,r->len) == 0 &&
+                pg_cryptohash_final(hash,out->digest,sizeof(out->digest)) == 0;
+            if (hash) pg_cryptohash_free(hash);
+        }
+        if (valid && window.maintenance)
+        {
+            /* Prove the full stable voter prefix before dispatch, then recheck
+             * membership, term, mapping and disk checkpoint after completion. */
+            (void)DirectFunctionCall8(follower_metadata_readiness,
+                     Int64GetDatum(gid), Int32GetDatum(batch.leader), Int64GetDatum(batch.term),
+                     Int64GetDatum(committed), Int64GetDatum(barrier_term), Int64GetDatum(batch.config),
+                     Int64GetDatum(recovered.committed.config_term), PointerGetDatum(&batch));
+        }
+        else
+            valid = valid && execute(local,&batch);
+    }
+    PG_FINALLY(); { if (identity.fd >= 0) close(identity.fd); } PG_END_TRY();
+    PG_RETURN_INT32(valid ? window.count : 0);
 }
 
 /* Local recovery observation for a migration restart receipt. Use the same
