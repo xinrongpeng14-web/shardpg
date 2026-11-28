@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+[ "$1" = configure ] || exit 0
+if ! getent passwd postgres >/dev/null; then
+    if ! getent group postgres >/dev/null; then groupadd --system postgres; fi
+    useradd --system --gid postgres --home-dir /var/lib/shardpg --no-create-home --shell /usr/sbin/nologin postgres
+fi
+if [ ! -e /var/lib/shardpg ] && [ ! -L /var/lib/shardpg ]; then
+    install -d -o postgres -g "$(id -gn postgres)" -m 0750 /var/lib/shardpg
+fi

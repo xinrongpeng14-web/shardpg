@@ -2,10 +2,11 @@
 
 **这套流程适用于使用同版配套构建的新集群。** 每个实例需要本机独立的 PG WAL 归档和足够的 WAL 保留空间。下列命令中的主机、端口、节点号及目录须替换为现场值。部署前请核对文末的数据组快照、前缀传输上限及成员接纳条件。
 
-操作顺序是 `prepare-node → add-node --check → add-node → prepare-replica → 目标正常重启 → prepare-replica 原请求续做 → switch-replica → cleanup-replica → remove-node`。地址登记、成员加入、数据迁移和源清理是不同步骤；增加节点不会自动迁移业务数据。
+新机的操作顺序是 `install-node → prepare-node → add-node --check → add-node → prepare-replica → 目标正常重启 → prepare-replica 原请求续做 → switch-replica → cleanup-replica → remove-node`。增加节点后按业务需要迁移副本。
 
 | 操作 | 命令执行位置 | 数据库连接与成功依据 |
 |---|---|---|
+| 安装配套软件 | 新机器，以 root 或 sudo 执行 | 从集群对应的发布包在本机安装，输出 `installed` 或 `already_installed` |
 | 准备新目录、目标正常停启 | 目标实例所在机器，以数据库操作系统用户执行 | 初始化命令连接协调者获取身份；完成本地准备不代表取得投票权 |
 | 预检、加入、迁移各阶段、缩容 | 能访问集群的管理机 | `--coordinator-host/--coordinator-port` 指向 Citus 协调节点；工具解析实际 Raft leader |
 | 原请求重试与状态检查 | 同一管理入口 | 保留原端点、身份、operation_key 和请求 UUID；超时不能解释成未执行 |
@@ -26,12 +27,32 @@
 
 </details>
 
+## 在空机器安装 ShardPG
+
+构建机从已验收的完整安装目录制作发布包。使用与目标机相同的发行版、发行版本和 CPU 架构。以下命令已在 Ubuntu 22.04 amd64 验证。构建机需要 Bash、dpkg-dev 和 binutils。
+
+```sh
+mkdir -p release
+bash pg-partdist-src/scripts/package_node_runtime.sh /path/to/qualified/pg-install release/shardpg-runtime.deb
+cp pg-partdist-src/tools/shardpgctl/shardpgctl release/
+```
+
+将 `release/shardpgctl` 和 `release/shardpg-runtime.deb` 送到目标机，从对应发布记录取得打包命令输出的 SHA-256。目标机只需基本系统、APT 和 dpkg，可以从配置的软件源取得缺少的依赖。随包的启动脚本可在尚无 Python 的机器执行。
+
+```sh
+sudo ./shardpgctl install-node --package ./shardpg-runtime.deb --sha256 "$RELEASE_SHA256"
+```
+
+APT 会安装 Python 和该构建所用的系统动态库。配套 PostgreSQL、Citus、pg_partdist、pg_raft、初始化工具和管理命令安装到 `/opt/shardpg`，管理入口为 `/usr/bin/shardpgctl`。包会按需创建 `postgres` 系统账户和可存放新节点的父目录 `/var/lib/shardpg`。此时可以运行 `/opt/shardpg/bin/pg_config --version`。同一发布包重复执行会核对已安装内容。遇到其他已安装版本或已占用的安装路径，命令报错并保留现场。
+
+随后以 `postgres` 系统用户执行下文的 `prepare-node`，可将 `--data-dir` 设为 `/var/lib/shardpg/node5`。配套安装的 CLI 可自动找到同版 `psql` 和 `--pg-bin`。启动前为该用户配置权限为 0600 的 `PGPASSFILE`，包含其他集群节点和服务自检使用的 `127.0.0.1:<新节点端口>`。网络和各实例的 WAL 归档按集群配置提供。管理机随后执行 `add-node --check` 和 `add-node`。
+
 ## 1. 准备
 
 1. 在所有节点部署相同构建的 PostgreSQL、Citus、pg_partdist、pg_raft，以及项目要求的内核和 Citus 补丁。扩展版本字符串一致不能证明二进制或补丁一致，应另行核对构建产物；`scripts/check_pg_install_patched.sh` 检查所需 Citus 动态符号，`partdist.dtx_router_hooks_ready()` 检查启动时首分片钩子是否绑定。
 2. 使用已有节点集群，确保协调者、全部现有节点和 TSO 正常，节点之间网络与认证可用。所有节点需要加载 `citus,pg_partdist,pg_raft`，启用 `pg_raft.raft_enabled`、首分片协议，设置可用的 `pg_partdist.tso_conninfo`，并为预备事务及后台工作进程留足容量。目标机上的 PostgreSQL 进程也需要能认证连接 TSO 和其他节点。
 3. 本实现的地址簿与投票配置已经分离。启动地址与已提交ADDRESS记录合并到共享的固定槽位；槽位在同一共享内存生命周期内只追加、不重排或回收，不能用逐节点修改peers授予投票权。最多 32 个地址（包括协调者）。当前 VACU 管理入口支持唯一的节点号 1～32767。准备与加节点按节点号和主机端口组合识别，允许不同主机重用端口。五参数 `move_replica(shard, from_host, from_port, to_host, to_port)` 与对应预检已按完整地址定位。旧三参数接口仅在源、目标端口分别唯一时可用；有歧义时明确拒绝。主机地址使用各节点都能解析的 IPv4 地址或主机名，当前不支持 IPv6 peers 格式。
-4. 在管理机及需要执行初始化的目标机上安装 Python 3.10 或以上版本及兼容的 `psql`。可在项目扩展目录使用与部署一致的 `pg_config` 构建并安装：
+4. 发布包已包含节点管理工具及配套 `psql`。单独部署管理机客户端时，需要 Python 3.10 或以上版本及兼容的 `psql`。从源码部署可在扩展目录使用与集群一致的 `pg_config`。
 
    ```sh
    cd /path/to/shardpg/pg-partdist-src
@@ -74,11 +95,11 @@ SELECT partdist.node_recovery_ready(), partdist.demux_is_ready();
 
 ```sh
 export PGPASSFILE=/secure/cluster.pgpass
-/opt/shardpg/bin/shardpgctl \
+shardpgctl \
   --coordinator-host master.example --coordinator-port 5432 \
-  --user postgres --psql /opt/shardpg/bin/psql \
+  --user postgres \
   prepare-node --host worker5.example --port 5436 --node-id 5 --node-name edge5 \
-  --data-dir /srv/shardpg/worker5 --pg-bin /opt/shardpg/bin \
+  --data-dir /var/lib/shardpg/node5 \
   --password-file /secure/new-node-password \
   --allow-cidr 10.0.0.0/24 --tso-host master.example --tso-port 5432
 ```

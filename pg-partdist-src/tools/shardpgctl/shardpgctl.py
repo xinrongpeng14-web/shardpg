@@ -2005,15 +2005,18 @@ def staged_replica_command(db: Psql, args) -> int:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog='shardpgctl', description='ShardPG 节点初始化与扩缩容管理')
-    parser.add_argument('--coordinator-host', required=True, type=host_name)
-    parser.add_argument('--coordinator-port', required=True, type=port_number)
+    parser.add_argument('--coordinator-host', type=host_name)
+    parser.add_argument('--coordinator-port', type=port_number)
     parser.add_argument('--user', help='数据库管理用户；未指定时使用 libpq 环境变量')
     parser.add_argument('--database', default='postgres')
-    parser.add_argument('--psql', default='psql', help='兼容的 psql 客户端路径')
+    parser.add_argument('--psql', help='兼容的 psql 客户端路径，默认优先使用随工具安装的客户端')
     parser.add_argument('--connect-timeout', type=int, default=5)
     parser.add_argument('--timeout', type=int, default=300,
                         help='单次 SQL 的超时秒数；add-node 调用及自动续做共用预算，初始预检和命名独立计时')
     sub = parser.add_subparsers(dest='action', required=True)
+    install = sub.add_parser('install-node', help='在新机上安装匹配的 ShardPG 发布包和系统依赖')
+    install.add_argument('--package', required=True, help='本地 shardpg-runtime .deb 发布包')
+    install.add_argument('--sha256', required=True, help='发布方提供的包摘要')
     status = sub.add_parser('operation-status', help='只读查看原操作的阶段、请求 UUID 和最近错误；不发起重试')
     status.add_argument('--operation-key', required=True, help='原管理命令返回的完整操作键')
     for action in ('add-node', 'remove-node', 'check-node'):
@@ -2034,7 +2037,7 @@ def main(argv=None) -> int:
                       help='随后 add-node 使用的显示名；准备阶段不会提前修改控制组')
     prep.add_argument('--data-dir', required=True,
                       help='绝对路径；首次必须不存在，完全相同的已完成准备可只读核对后返回 already_prepared')
-    prep.add_argument('--pg-bin', required=True, help='预先安装的兼容 PostgreSQL bin 目录')
+    prep.add_argument('--pg-bin', help='配套 PostgreSQL bin 目录，默认使用工具所在的安装目录')
     prep.add_argument('--password-file', required=True, help='initdb 读取的管理用户密码文件路径，不能直接传密码')
     prep.add_argument('--allow-cidr', action='append', default=[], help='可访问新节点的网段，可重复')
     prep.add_argument('--listen-address', default='*')
@@ -2061,6 +2064,19 @@ def main(argv=None) -> int:
         stage = sub.add_parser(action, help=help_text)
         stage.add_argument('--operation-key', required=True, help='prepare-replica 返回的原操作键')
     args = parser.parse_args(argv)
+    bindir = Path(__file__).absolute().parent
+    if args.action == 'install-node':
+        return subprocess.call([str(bindir / 'shardpgctl'), 'install-node',
+                                '--package', args.package, '--sha256', args.sha256])
+    if args.coordinator_host is None or args.coordinator_port is None:
+        parser.error('此命令需要 --coordinator-host 和 --coordinator-port')
+    if args.action == 'prepare-node' and args.pg_bin is None:
+        if not (bindir / 'pg_raft_initdb').is_file():
+            parser.error('请先执行 install-node，或用 --pg-bin 指定配套 PostgreSQL bin 目录')
+        args.pg_bin = str(bindir)
+    if args.psql is None:
+        client = bindir / 'psql'
+        args.psql = str(client) if client.is_file() else 'psql'
     if args.connect_timeout <= 0 or args.timeout <= 0:
         parser.error('超时必须为正数')
     try:

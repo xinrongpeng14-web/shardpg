@@ -1548,6 +1548,30 @@ class CommandTests(unittest.TestCase):
         self.info = node(1, '1@node1:5432,2@node2:5433')
         self.info['remove_fn'] = True
 
+    def test_install_dispatches_locally_without_a_coordinator_or_psql(self):
+        args = ['install-node', '--package', 'matching release.deb', '--sha256', 'a' * 64]
+        with patch.object(cli, 'Psql', side_effect=AssertionError), \
+             patch.object(cli.subprocess, 'call', return_value=1) as installer:
+            self.assertEqual(cli.main(args), 1)
+        installer.assert_called_once_with([str(MODULE.with_name('shardpgctl')), *args])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            cli.main(['check-node', '--host', 'node3', '--port', '5434'])
+
+    def test_packaged_prepare_finds_its_own_tools(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bindir = Path(tmp)
+            for name in ('pg_raft_initdb', 'psql'):
+                (bindir / name).touch()
+            with patch.object(cli, '__file__', str(bindir / 'shardpgctl.py')), \
+                 patch.object(cli, 'coordinator', return_value=(self.info, self.members)), \
+                 patch.object(cli, 'prepare_local') as prepare:
+                args = self.base + ['prepare-node', '--host', 'node3', '--port', '5434',
+                                    '--node-id', '3', '--data-dir', '/srv/node3', '--password-file', '/secret',
+                                    '--tso-host', 'node1', '--tso-port', '5432']
+                self.assertEqual(cli.main(args), 0)
+                flags = prepare.call_args.args[1]
+                self.assertEqual((flags.pg_bin, flags.psql), (tmp, str(bindir / 'psql')))
+
     def test_managed_binding_resumes_existing_and_rejects_a_different_database(self):
         target = node(3, 'unused')
         ident = target['node_identity']

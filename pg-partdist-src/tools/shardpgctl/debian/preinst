@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+occupied() { echo 'ShardPG 安装路径已被占用，请保留已有安装和数据。' >&2; exit 1; }
+case "$1" in
+    install)
+        # dpkg unpacks as root. Only reuse a plain, empty directory whose
+        # contents another user cannot replace during extraction.
+        if [ -e /usr/bin/shardpgctl ] || [ -L /usr/bin/shardpgctl ] || [ -L /opt/shardpg ]; then occupied; fi
+        if [ -e /opt/shardpg ]; then
+            trusted=$(find /opt/shardpg -maxdepth 0 -type d -user root ! -perm /022 -print)
+            [ -n "$trusted" ] || occupied
+            [ -z "$(find /opt/shardpg -mindepth 1 -maxdepth 1 -print -quit)" ] || occupied
+        fi ;;
+    upgrade)
+        if [ "$2" != "$3" ]; then
+            echo '新节点安装包不能覆盖已有的另一版 ShardPG。' >&2
+            exit 1
+        fi ;;
+esac

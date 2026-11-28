@@ -1,5 +1,66 @@
-#!/usr/bin/env python3
-"""Installed alongside shardpgctl.py by PGXS."""
-from shardpgctl import main
+#!/bin/sh
+# The release launcher can install the runtime on a machine without Python.
+set -eu
+if [ "${1:-}" != install-node ]; then
+    cli=$(dirname "$(readlink -f -- "$0")")/shardpgctl.py
+    if [ ! -f "$cli" ]; then
+        echo '在新机器上先运行 ./shardpgctl install-node --help。' >&2
+        exit 1
+    fi
+    exec python3 "$cli" "$@"
+fi
+shift
 
-raise SystemExit(main())
+die() { echo "install-node: $*" >&2; exit 1; }
+usage() { echo '用法: shardpgctl install-node --package RELEASE.deb --sha256 SHA256'; }
+package= digest=
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -h|--help) usage; exit 0 ;;
+        --package) [ "$#" -ge 2 ] || die '缺少 --package 路径'; package=$2; shift 2 ;;
+        --sha256) [ "$#" -ge 2 ] || die '缺少 --sha256 值'; digest=$2; shift 2 ;;
+        *) usage >&2; die "未知参数 $1" ;;
+    esac
+done
+[ -f "$package" ] || die '请用 --package 指定本地发布包'
+case "$digest" in ''|*[!0-9a-fA-F]*) die '需要发布方给出的 SHA-256' ;; esac
+[ "${#digest}" = 64 ] || die 'SHA-256 必须为 64 位十六进制'
+[ "$(id -u)" = 0 ] || die '安装软件包需要在目标机以 root 或 sudo 执行'
+command -v apt-get >/dev/null && command -v dpkg-deb >/dev/null || die '需要使用 APT 和 dpkg 的目标系统'
+
+# Verify the private copy that APT will actually install.
+stage=$(mktemp -d /var/tmp/shardpg-install.XXXXXXXX)
+trap 'rm -rf -- "$stage"' EXIT
+trap 'exit 1' HUP INT TERM
+deb=$stage/shardpg-runtime.deb
+install -m 0644 -- "$package" "$deb"
+printf '%s  %s\n' "$digest" "$deb" | sha256sum --check --status || die '发布包 SHA-256 不匹配'
+[ "$(dpkg-deb -f "$deb" Package)" = shardpg-runtime ] || die '需要 shardpg-runtime 发布包'
+[ "$(dpkg-deb -f "$deb" Architecture)" = "$(dpkg --print-architecture)" ] || die '发布包 CPU 架构与目标机不符'
+. /etc/os-release
+[ "$(dpkg-deb -f "$deb" Shardpg-Platform)" = "$ID/${VERSION_ID:-}" ] || die '发布包系统版本与目标机不符'
+version=$(dpkg-deb -f "$deb" Version)
+state=$(dpkg-query -W -f='${db:Status-Status} ${Version}' shardpg-runtime 2>/dev/null || :)
+case "$state" in
+    "installed $version") result=already_installed ;;
+    ""|not-installed\ *|config-files\ *|*" $version")
+        chmod 0711 "$stage"
+        # A minimal image may have no package lists. A provisioned or offline
+        # machine with all dependencies available needs no index refresh.
+        if ! apt-get -s --no-remove --no-install-recommends install "$deb" >/dev/null 2>&1; then
+            apt-get -o APT::Update::Error-Mode=any update
+        fi
+        DEBIAN_FRONTEND=noninteractive apt-get -y --no-remove --no-install-recommends install "$deb"
+        result=installed ;;
+    *) die "目标机已有其他版本的 ShardPG ($state)" ;;
+esac
+[ "$(dpkg-query -W -f='${db:Status-Status} ${Version}' shardpg-runtime)" = "installed $version" ] ||
+    die '软件包尚未配置完成，可用原发布包重试'
+changes=$(dpkg --verify shardpg-runtime) || die '无法核对已安装文件'
+[ -z "$changes" ] || die "已安装文件存在差异: $changes"
+while IFS="$(printf '\t')" read -r path target; do
+    [ "$(readlink -- "/$path")" = "$target" ] || die "已安装链接存在差异: /$path"
+done < /opt/shardpg/runtime.links
+/opt/shardpg/bin/postgres --version
+/opt/shardpg/bin/psql --version
+printf '%s %s\n' "$result" "$version"
