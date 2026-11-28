@@ -2195,7 +2195,8 @@ PartWALFlushImpl(XLogRecPtr upto_lsn, bool write_marker, bool replicate)
     int                 i;
     Oid                *cache_partition = partwal_cached_partitions;
     PartitionWALWriter **cache_writer = partwal_cached_writers;
-    int                 ncached = 0;
+    volatile int        ncached = 0;
+    PartitionWALWriter *volatile uncached_writer = NULL;
 #define PARTWAL_READFAIL_MAX 32
     Oid                 readfail[PARTWAL_READFAIL_MAX];  /* peer 槽位回读失败、记录未进流的分区 */
     int                 nreadfail = 0;
@@ -2265,11 +2266,11 @@ PartWALFlushImpl(XLogRecPtr upto_lsn, bool write_marker, bool replicate)
      * 这里刷的只是数据记录（[B] 是本事务提交记录的 XLogFlush，尚未发生），
      * [A] parwal fsync 仍然先于 [B]。
      */
-    if (drain_needed)
-        XLogFlush(upto_lsn);
-
     PG_TRY();
     {
+        if (drain_needed)
+            XLogFlush(upto_lsn);
+
         /*
          * ★ 排空顺序必须按 orig_lsn，不能按环槽下标（2026-08-08 修）。
          *
@@ -2336,6 +2337,9 @@ PartWALFlushImpl(XLogRecPtr upto_lsn, bool write_marker, bool replicate)
             }
             else
                 cache_it = true;
+
+            if (!cache_it)
+                uncached_writer = writer;
 
             /*
              * Look up the WAL record body captured by PartWALInsert().
@@ -2425,17 +2429,28 @@ PartWALFlushImpl(XLogRecPtr upto_lsn, bool write_marker, bool replicate)
             PartWALCtl->nvalid--;
 
             if (!cache_it)
+            {
                 DestroyPartitionWALWriter(writer);
+                uncached_writer = NULL;
+            }
         }
 
         /* Flush and close all cached writers (includes fsync) */
         for (i = 0; i < ncached; i++)
+        {
             DestroyPartitionWALWriter(cache_writer[i]);
+            cache_writer[i] = NULL;
+        }
         ncached = 0;
     }
     PG_CATCH();
     {
-        /* Close any still-open cached writers without fsync */
+        /* ERROR resets interrupt holdoffs before longjmp. Restore the lock's
+         * holdoff for this retail release; the outer abort handler restores
+         * its own saved counts when it consumes the error. */
+        HOLD_INTERRUPTS();
+        AbandonPartitionWALWriter(uncached_writer);
+        /* Successfully closed entries were cleared before a later close failed. */
         for (i = 0; i < ncached; i++)
         {
             AbandonPartitionWALWriter(cache_writer[i]);
@@ -2606,6 +2621,9 @@ PartWALAbortImpl(bool explicit_rollback)
     char            drain_err[256] = "";
     Oid             lost[PARTWAL_ABORT_LOST_MAX];
     int             nlost = 0;
+    const uint32    saved_interrupts = InterruptHoldoffCount;
+    const uint32    saved_cancel = QueryCancelHoldoffCount;
+    MemoryContext   abort_context = CurrentMemoryContext;
 
     /*
      * 两条来源：还没 flush 过（partwal_my_max_lsn）、或者已经 flush 完了但
@@ -2657,7 +2675,7 @@ PartWALAbortImpl(bool explicit_rollback)
      */
     if (partwal_my_max_lsn != InvalidXLogRecPtr)
     {
-        MemoryContext   oldcxt = CurrentMemoryContext;
+        bool            saved_catalog_forbidden = partdist_nodeid_catalog_forbidden;
         bool            save_flush = partwal_in_flush;
 
         partwal_in_flush = true;
@@ -2670,16 +2688,17 @@ PartWALAbortImpl(bool explicit_rollback)
         {
             ErrorData  *ed;
 
-            MemoryContextSwitchTo(TopMemoryContext);
+            InterruptHoldoffCount = saved_interrupts;
+            QueryCancelHoldoffCount = saved_cancel;
+            MemoryContextSwitchTo(abort_context);
             ed = CopyErrorData();
             FlushErrorState();
             strlcpy(drain_err, ed->message, sizeof(drain_err));
             FreeErrorData(ed);
-            MemoryContextSwitchTo(oldcxt);
             drain_failed = true;
         }
         PG_END_TRY();
-        partdist_nodeid_catalog_forbidden = false;
+        partdist_nodeid_catalog_forbidden = saved_catalog_forbidden;
         partwal_in_flush = save_flush;
     }
 
@@ -2736,6 +2755,7 @@ PartWALAbortImpl(bool explicit_rollback)
     if (already_on_disk && payload != NULL)
     {
         volatile bool marker_lock = false;
+        PartitionWALWriter *volatile writer = NULL;
         PG_TRY();
         {
             int     t;
@@ -2748,29 +2768,36 @@ PartWALAbortImpl(bool explicit_rollback)
 
             for (t = 0; t < partwal_my_ntouched; t++)
             {
-                PartitionWALWriter *w;
-
-                w = CreatePartitionWALWriter(partwal_my_touched[t],
+                writer = CreatePartitionWALWriter(partwal_my_touched[t],
                                              InvalidRelFileNumber);
-                if (w == NULL)
+                if (writer == NULL)
                     elog(ERROR, "could not open ParWAL writer for rollback of partition %u",
                          partwal_my_touched[t]);
                 PartWALMarkerSetShardXid(payload, partwal_my_touched[t],
                                          InvalidTransactionId);
-                PartWALAppendTxnMarker(w, my_max, my_xid, false,
+                PartWALAppendTxnMarker(writer, my_max, my_xid, false,
                                        payload, payload_len);
-                DestroyPartitionWALWriter(w);   /* flush + fsync */
+                DestroyPartitionWALWriter(writer);   /* flush + fsync */
+                writer = NULL;
             }
         }
         PG_CATCH();
         {
             ErrorData *ed;
 
-            if (marker_lock) { LWLockRelease(PartWALCtl->lock); marker_lock = false; }
+            AbandonPartitionWALWriter(writer);
+            if (marker_lock)
+            {
+                HOLD_INTERRUPTS();
+                LWLockRelease(PartWALCtl->lock);
+                marker_lock = false;
+            }
             if (explicit_rollback)
                 PG_RE_THROW();
 
-            MemoryContextSwitchTo(TopMemoryContext);
+            InterruptHoldoffCount = saved_interrupts;
+            QueryCancelHoldoffCount = saved_cancel;
+            MemoryContextSwitchTo(abort_context);
             ed = CopyErrorData();
             FlushErrorState();
             ereport(WARNING,
@@ -2807,6 +2834,9 @@ PartWALAbortImpl(bool explicit_rollback)
             }
             PG_CATCH();
             {
+                InterruptHoldoffCount = saved_interrupts;
+                QueryCancelHoldoffCount = saved_cancel;
+                MemoryContextSwitchTo(abort_context);
                 FlushErrorState();
             }
             PG_END_TRY();
