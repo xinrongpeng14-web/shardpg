@@ -17630,6 +17630,7 @@ data_group_try_report(RaftGroupCtx *ctx)
 {
     RaftAsyncConn *ra;
     RaftGroupCtx ctx0;
+    static TimestampTz warm_retry_at;
     int          leader0;
     int64        term;
     int          state;
@@ -17686,7 +17687,24 @@ data_group_try_report(RaftGroupCtx *ctx)
             return;
         }
         if (pr != 1)
-            return;             /* 还没好，保留 report_pending 下个 tick 继续 */
+        {
+            /* SCRAM can take several nonblocking ticks. Start only the
+             * handshake while the local promotion transaction is running.
+             * Registration still needs its committed result, current term,
+             * and the current control leader below. Never borrow a busy RPC. */
+            ra = aconn_pick(report_pool, ctx->group_id, term);
+            if (ra && ra->state != RAFT_ACONN_BUSY && GetCurrentTimestamp() >= warm_retry_at)
+            {
+                for (i = 0; i < n_peers; i++)
+                    if (peers[i].node_id == leader0 && !peer_in_backoff(&peers[i]))
+                    {
+                        if (aconn_ensure(ra, peers[i].host, peers[i].port, leader0) < 0)
+                            warm_retry_at = TimestampTzPlusMilliseconds(GetCurrentTimestamp(), 1000);
+                        break;
+                    }
+            }
+            return;
+        }
     }
 
     /* P7-N58：本组正被别的在途批次捎带着 ⇒ 等那一批的结果，别再自己另提一遍 */
