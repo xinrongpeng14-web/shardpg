@@ -611,6 +611,7 @@ extern PGDLLEXPORT void ReplayWorkerMain(Datum arg) pg_attribute_noreturn();
 
 /* 回放核心（shard_replay.c） */
 extern void ShardReplayResetScanCache(ShardReplayCtx *ctx);
+extern void ShardReplayParkScanCache(ShardReplayCtx *ctx);
 extern void ShardReplayRun(ShardReplayCtx *ctx, uint64 bound);
 extern bool ShardReplayLoadLocMap(ShardReplayCtx *ctx);
 extern void ShardReplayDoCheckpoint(ShardReplayCtx *ctx);

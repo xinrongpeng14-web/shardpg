@@ -2716,7 +2716,21 @@ typedef struct ReplayScanCache
 {
     HTAB           *segments;
     int             capacity;
+    MemoryContext   memory;
+    Size            reserved_bytes;
+    Oid             shard_oid;
+    uint64          base_part_lsn;
+    uint64          locmap_gen;
+    uint64          last_durable;
 } ReplayScanCache;
+
+/* Only offset hints survive a worker handing its shard to another process.
+ * No reader, checkpoint, XID map, relation mapping or task authority is shared.
+ * Each parked cache has the same segment and block budgets as an active scan. */
+#define REPLAY_PARKED_SCAN_BYTES ((Size) 4 * 1024 * 1024)
+static ReplayScanCache *parked_scans[REPLAY_MAX_SHARDS];
+static int parked_count;
+static Size parked_bytes;
 
 static int
 ParwalEntCmp(const void *a, const void *b)
@@ -2783,11 +2797,72 @@ ShardReplayResetScanCache(ShardReplayCtx *ctx)
     ctx->scan_cache = NULL;
 }
 
+void
+ShardReplayParkScanCache(ShardReplayCtx *ctx)
+{
+    ReplayScanCache *cache = ctx->scan_cache;
+    Size bytes;
+
+    if (cache == NULL || ctx->applied_part_lsn != ctx->durable_part_lsn)
+        return;
+    bytes = MemoryContextMemAllocated(cache->memory, true);
+    if (bytes > REPLAY_PARKED_SCAN_BYTES)
+        return;
+    while (parked_count == lengthof(parked_scans) ||
+           parked_bytes > REPLAY_PARKED_SCAN_BYTES - bytes)
+    {
+        ReplayScanCache *oldest = parked_scans[--parked_count];
+
+        parked_bytes -= oldest->reserved_bytes;
+        MemoryContextDelete(oldest->memory);
+    }
+    memmove(parked_scans + 1, parked_scans, parked_count * sizeof(*parked_scans));
+    parked_count++;
+    parked_bytes += bytes;
+    cache->reserved_bytes = bytes;
+    cache->shard_oid = ctx->shard_oid;
+    cache->base_part_lsn = ctx->base_part_lsn;
+    cache->locmap_gen = ctx->locmap_gen;
+    cache->last_durable = ctx->durable_part_lsn;
+    parked_scans[0] = cache;
+    ctx->scan_cache = NULL;
+    ctx->scan_context = NULL;
+}
+
+static ReplayScanCache *
+ReplayScanTakeParked(ShardReplayCtx *ctx)
+{
+    for (int i = 0; i < parked_count; i++)
+    {
+        ReplayScanCache *cache = parked_scans[i];
+
+        if (cache->shard_oid != ctx->shard_oid)
+            continue;
+        parked_bytes -= cache->reserved_bytes;
+        parked_count--;
+        memmove(parked_scans + i, parked_scans + i + 1,
+                (parked_count - i) * sizeof(*parked_scans));
+        if (cache->base_part_lsn == ctx->base_part_lsn &&
+            cache->locmap_gen == ctx->locmap_gen &&
+            cache->last_durable <= ctx->durable_part_lsn)
+        {
+            ctx->scan_context = cache->memory;
+            ctx->scan_cache = cache;
+            return cache;
+        }
+        MemoryContextDelete(cache->memory);
+        break;
+    }
+    return NULL;
+}
+
 static ReplayScanCache *
 ReplayScanGetCache(ShardReplayCtx *ctx)
 {
     ReplayScanCache *cache = ctx->scan_cache;
 
+    if (cache == NULL)
+        cache = ReplayScanTakeParked(ctx);
     if (cache == NULL)
     {
         HASHCTL ctl = {0};
@@ -2796,6 +2871,7 @@ ReplayScanGetCache(ShardReplayCtx *ctx)
                                                    "ParWAL replay scan cache",
                                                    ALLOCSET_SMALL_SIZES);
         cache = MemoryContextAllocZero(ctx->scan_context, sizeof(*cache));
+        cache->memory = ctx->scan_context;
         ctl.keysize = sizeof(PartWALSegName);
         ctl.entrysize = sizeof(ReplayScanSegment);
         ctl.hcxt = ctx->scan_context;

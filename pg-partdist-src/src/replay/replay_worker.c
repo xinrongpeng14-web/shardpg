@@ -1960,6 +1960,8 @@ ReplaySelectWork(int owned, ShardReplayCtx **ctxs)
     LWLockRelease(ReplayCtl->lock);
     if (owned >= 0 && selected != owned)
     {
+        if (ctxs[owned])
+            ShardReplayParkScanCache(ctxs[owned]);
         ReplayFreeContext(ctxs[owned]);
         ctxs[owned] = NULL;
         LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
