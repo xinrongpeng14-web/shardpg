@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import ipaddress
 import json
@@ -287,15 +288,24 @@ FROM (SELECT state, current_term, leader_node_id, cluster_size, commit_index,
 # acknowledgements against the effective configuration, including both JOINT
 # majorities, and rechecks leadership before returning a positive floor.
 QUORUM_PROBE = """WITH observed AS MATERIALIZED (
- SELECT state, current_term FROM partdist.pg_raft_group_status() WHERE group_id=0
+ SELECT partdist.pg_raft_membership_status(0) AS member
 )
-SELECT json_build_object('leader', state='leader',
- 'quorum', CASE WHEN state='leader' THEN
-     partdist.pg_raft_group_read_barrier(0,current_term)>0 ELSE false END)::text
+SELECT json_build_object('leader', member->>'role'='leader', 'membership', member,
+ 'quorum', CASE WHEN member->>'role'='leader' THEN
+     partdist.pg_raft_group_read_barrier(0,(member->>'current_term')::bigint)>0 ELSE false END)::text
 FROM observed"""
 HOOK_PROBE = "SELECT json_build_object('ready',partdist.dtx_router_hooks_ready())::text"
 CITUS_ROLE_PROBE = "SELECT json_build_object('coordinator',pg_catalog.citus_is_coordinator())::text"
 SERVICE_PROBE = "SELECT partdist.pg_raft_service_connectivity()::text"
+# Probe the available runtime interfaces in dependency order on one backend.
+# Only substitute known function expressions after inspecting the catalog.
+NODE_RUNTIME_PROBE = """WITH hooks AS MATERIALIZED (
+ SELECT partdist.dtx_router_hooks_ready() AS ready
+), identity AS MATERIALIZED (
+ SELECT ready, CASE WHEN ready THEN partdist.pg_raft_node_identity_status() END AS id FROM hooks
+)
+SELECT json_build_object('ready',ready,'node_identity',id,
+ 'service_connectivity', CASE WHEN ready THEN {service} END)::text FROM identity"""
 # The identity inventory comes from a verified committed Raft prefix, not the
 # mutable node_map projection. Reading it can trigger recovery/file sync.
 ADD_ADDRESS_INVENTORY_PROBE = """
@@ -388,6 +398,9 @@ GROUP0_CAPABILITY_EXISTS = """SELECT json_build_object('present',
 GROUP0_CAPABILITY = """SELECT json_build_object('supported',
  partdist.pg_raft_group_membership_change_supported(0::bigint))::text"""
 CONTROL_MEMBERSHIP_PROBE = "SELECT partdist.pg_raft_membership_status(0)::text"
+CONTROL_CONFIG_FIELDS = ('group_id', 'cluster_uuid', 'generation', 'config_index', 'config_term', 'phase',
+                         'committed_voters', 'committed_new_voters', 'effective_old_voters',
+                         'effective_new_voters', 'learners', 'effective_learners')
 CONTROL_IDENTITIES_PROBE = """WITH s AS MATERIALIZED (
  SELECT partdist.pg_raft_membership_status(0) j), ids AS (
  SELECT DISTINCT value::integer id FROM s,
@@ -506,7 +519,8 @@ def control_members(psql: Psql, coord: dict, members: dict, allow_resume: bool, 
     rows = result.get('identities') if isinstance(result, dict) else None
     arrays = ('committed_voters', 'committed_new_voters', 'effective_old_voters',
               'effective_new_voters', 'learners', 'effective_learners')
-    if (not isinstance(state, dict) or state.get('group_id') != 0 or
+    if (not isinstance(state, dict) or type(state.get('group_id')) is not int or state['group_id'] != 0 or
+            any(type(state.get(k)) is not int or state[k] < 0 for k in ('generation', 'config_index', 'config_term')) or
             state.get('cluster_uuid') != coord['cluster_uuid'] or
             state.get('phase') not in ('stable', 'joint') or not state.get('committed_voters') or
             any(not isinstance(state.get(k), list) or
@@ -568,10 +582,7 @@ def citus_link_probe(host: str, port: int) -> str:
 def check_citus_links(psql: Psql, members: dict, target_host: str, target_port: int) -> None:
     """Exercise both directions using Citus's own server-side connection settings."""
     target = (target_host, target_port)
-    for row in members.get('control_nodes', members['nodes']):
-        existing = (row['host'], row['port'])
-        if existing == target:
-            continue
+    def inspect(existing):
         for source, destination in ((existing, target), (target, existing)):
             label = f'{source[0]}:{source[1]} → {destination[0]}:{destination[1]}'
             try:
@@ -604,6 +615,14 @@ def check_citus_links(psql: Psql, members: dict, target_host: str, target_port: 
                 }.get(kind, 'Citus 仅返回连接失败，未提供具体原因；请检查源节点和目标节点日志中的认证、SSL 与网络详情。')
                 raise ScaleError(f'Citus 节点间连接 {label} 失败。{hint}')
 
+    peers = [(row['host'], row['port']) for row in members.get('control_nodes', members['nodes'])]
+    collect_node_probes(inspect, [peer for peer in peers if peer != target])
+    # A slow link may span an election or reconfiguration. Use the same
+    # durable membership and term witnessed at the quorum barrier.
+    leader, term = members['control_leader']
+    confirmed = psql.json(leader['host'], leader['port'], CONTROL_MEMBERSHIP_PROBE)
+    check_control_leader(confirmed, members['control_membership'], leader['id'], term)
+
 
 def probe(psql: Psql, host: str, port: int, label: str) -> dict:
     try:
@@ -615,26 +634,24 @@ def probe(psql: Psql, host: str, port: int, label: str) -> dict:
     # Do not reference the new function in BASE_PROBE itself: older installs
     # must return an actionable missing-SQL error rather than a parse error.
     info['hooks_ready'] = None
-    if info.get('hooks_ready_fn') is True:
-        try:
-            hooks = psql.json(host, port, HOOK_PROBE)
-        except ScaleError as exc:
-            raise ScaleError(f'{label} {host}:{port} 无法检查首分片事务钩子：{exc}') from None
-        if not isinstance(hooks, dict) or hooks.get('ready') not in (True, False):
-            raise ScaleError(f'{label} {host}:{port} 返回了无效的首分片事务钩子状态。')
-        info['hooks_ready'] = hooks['ready']
-    if info.get('identity_status_fn') is True and info['hooks_ready'] is True:
-        try:
-            info['node_identity'] = psql.json(host, port, NODE_IDENTITY_PROBE)
-        except ScaleError as exc:
-            raise ScaleError(f'{label} {host}:{port} 持久节点身份检查失败：{exc}；'
-                             '检查本地 incarnation、共同证书和控制日志，不能重新生成历史解锁。') from None
-    if info.get('service_probe_fn') is True and info.get('identity_status_fn') is True and info['hooks_ready'] is True:
-        try:
-            info['service_connectivity'] = psql.json(host, port, SERVICE_PROBE)
-        except ScaleError as exc:
-            raise ScaleError(f'{label} {host}:{port} 服务自连接检查失败：{exc}；'
-                             '管理客户端连接成功不代表 PostgreSQL 服务具有相同认证配置。') from None
+    if info.get('hooks_ready_fn') is not True:
+        return info
+    has_identity = info.get('identity_status_fn') is True
+    has_service = info.get('service_probe_fn') is True
+    sql = HOOK_PROBE
+    if has_identity:
+        sql = NODE_RUNTIME_PROBE.format(service='partdist.pg_raft_service_connectivity()' if has_service else 'NULL::jsonb')
+    try:
+        runtime = psql.json(host, port, sql)
+    except ScaleError as exc:
+        raise ScaleError(f'{label} {host}:{port} 无法核验事务钩子、持久身份或服务自连接：{exc}') from None
+    if not isinstance(runtime, dict) or type(runtime.get('ready')) is not bool:
+        raise ScaleError(f'{label} {host}:{port} 返回了无效的首分片事务钩子状态。')
+    info['hooks_ready'] = runtime['ready']
+    if runtime['ready'] and has_identity:
+        info['node_identity'] = runtime.get('node_identity')
+        if has_service:
+            info['service_connectivity'] = runtime.get('service_connectivity')
     return info
 
 
@@ -889,14 +906,8 @@ def _check_add_sql_contract(psql: Psql, coord: dict, nodes: list[dict], identiti
     reference = _add_sql_contract(psql, own['host'], own['port'], '协调者')
     reference_binary = _add_binary_protocol(psql, own['host'], own['port'], '协调者',
                                             require_business_ready=False)
-    endpoints = {(own['host'], own['port'])}
-    candidates = [(n['host'], n['port'], f"控制组节点 {n['id']}")
-                  for n in nodes if n['id'] in identities]
-    candidates.append((target_host, target_port, '目标节点'))
-    for host, port, label in candidates:
-        if (host, port) in endpoints:
-            continue
-        endpoints.add((host, port))
+    def compare(endpoint):
+        host, port, label = endpoint
         other = _add_sql_contract(psql, host, port, label)
         other_binary = _add_binary_protocol(psql, host, port, label, require_business_ready=False)
         for signature in ADD_SQL_CONTRACT:
@@ -913,6 +924,11 @@ def _check_add_sql_contract(psql: Psql, coord: dict, nodes: list[dict], identiti
             raise ScaleError(f'{label} ({host}:{port}) 的加载中复制协议与协调者不一致；'
                              f'差异字段：{", ".join(changed) or "附加协议字段"}；'
                              '请核对扩展二进制、服务预加载与一致的升级记录。')
+    endpoints = {(n['host'], n['port']): f"控制组节点 {n['id']}"
+                 for n in nodes if n['id'] in identities}
+    endpoints.setdefault((target_host, target_port), '目标节点')
+    endpoints.pop((own['host'], own['port']), None)
+    collect_node_probes(compare, [(h, p, label) for (h, p), label in endpoints.items()])
     worker = reference_binary['worker_create']
     if not reference_binary['first_shard']['router_hooks_ready']:
         print('VACU 首分片协调尚未就绪。请核对 Citus 分支及委托钩子、VACU 配置和 fsync。',
@@ -1065,12 +1081,29 @@ def _check_add_address_inventory(psql: Psql, coord: dict, nodes: list[dict], ide
                          '身份查询可能触发恢复和文件同步，本检查未主动更改 node_map 或发起加入。')
 
 
+def collect_node_probes(inspect, rows):
+    # Each task uses one management connection at a time. Finish the whole
+    # round before another round or an admission RPC can start.
+    pool = ThreadPoolExecutor(max_workers=3)
+    try:
+        futures = [pool.submit(inspect, row) for row in rows]
+        return [future.result() for future in futures]
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+
+
+def check_control_leader(state, expected, node_id, term):
+    if (not isinstance(state, dict) or type(state.get('current_term')) is not int or state['current_term'] != term or
+            type(state.get('local_node')) is not int or state['local_node'] != node_id or state.get('local_voter') is not True or
+            state.get('role') != 'leader' or any(state.get(k) != expected.get(k) for k in CONTROL_CONFIG_FIELDS)):
+        raise ScaleError('收集探测结果期间控制组任期、身份或配置发生变化，请重新预检。')
+
+
 def check_existing(psql: Psql, coord: dict, members: dict, target_host: str, target_port: int, nid: int, already: bool,
                    *, allow_resume: bool = True, verify_add_sql: bool = False) -> None:
     """Verify authoritative voters, including a committed join not yet in Citus."""
     expected, identities, nodes = control_members(psql, coord, members, allow_resume, nid)
-    leaders = []
-    for row in nodes:
+    def inspect(row):
         # node_map may already contain the target on an idempotent call or
         # after a partially completed add. It can also be the control-group
         # leader, so inspect it exactly like every other registered member.
@@ -1098,23 +1131,26 @@ def check_existing(psql: Psql, coord: dict, members: dict, target_host: str, tar
         if node['coordinator_id'] != coord['coordinator_id']:
             raise ScaleError(f"已有节点 {row['host']}:{row['port']} 的协调者节点号不一致。")
         if row['id'] not in identities:
-            continue  # Address-only/retired projections cannot supply a vote.
+            return None  # Address-only/retired projections cannot supply a vote.
         try:
             state = psql.json(row['host'], row['port'], CONTROL_MEMBERSHIP_PROBE)
         except ScaleError as exc:
             raise ScaleError(f"无法检查节点 {row['host']}:{row['port']} 的控制组状态：{exc}") from None
-        keys = ('group_id', 'cluster_uuid', 'generation', 'config_index', 'config_term', 'phase',
-                'committed_voters', 'committed_new_voters', 'effective_old_voters',
-                'effective_new_voters', 'learners', 'effective_learners')
-        if not isinstance(state, dict) or any(state.get(k) != expected.get(k) for k in keys):
+        if not isinstance(state, dict) or any(state.get(k) != expected.get(k) for k in CONTROL_CONFIG_FIELDS):
             raise ScaleError(f"节点 {row['host']}:{row['port']} 的持久控制组配置尚未一致；检查追平后按原请求重试。")
         if state.get('role') == 'leader':
-            if state.get('local_voter') is not True:
-                raise ScaleError('非投票成员报告为控制组 Leader；拒绝继续。')
-            leaders.append(row)
+            if state.get('local_voter') is not True or state.get('local_node') != row['id']:
+                raise ScaleError('控制组 Leader 的本机身份或投票资格无效。')
+            term = state.get('current_term')
+            if type(term) is not int or term <= 0:
+                raise ScaleError('控制组 Leader 未返回有效任期。')
+            return row, term
+        return None
+
+    leaders = [result for result in collect_node_probes(inspect, nodes) if result is not None]
     if len(leaders) != 1:
         raise ScaleError(f'控制组当前检测到 {len(leaders)} 个 Leader；请等待选举稳定后再执行。')
-    leader = leaders[0]
+    leader, term = leaders[0]
     try:
         quorum = psql.json(leader['host'], leader['port'], QUORUM_PROBE)
     except ScaleError as exc:
@@ -1133,6 +1169,8 @@ def check_existing(psql: Psql, coord: dict, members: dict, target_host: str, tar
         if quorum['leader'] is True and quorum['quorum'] is False:
             raise _QuorumNotObserved(detail)
         raise ScaleError(detail)
+    check_control_leader(quorum.get('membership'), expected, leader['id'], term)
+    members['control_leader'] = (leader, term)
     if verify_add_sql:
         _check_add_sql_contract(psql, coord, nodes, identities, target_host, target_port)
         _check_add_address_inventory(psql, coord, nodes, identities, target_host, target_port)
@@ -1567,6 +1605,22 @@ def prepare_identity(args, cluster_uuid: str, bootstrap_voters: str,
     return identity
 
 
+def verify_prepared_service(args, binary: Path, local_env: dict) -> None:
+    # The socket client authenticates the management query. The PostgreSQL
+    # backend opens a separate TCP connection with its own service credentials.
+    try:
+        raw = run_local([str(binary / 'psql'), '-X', '-qAt', '-v', 'ON_ERROR_STOP=1',
+                         '-c', SERVICE_PROBE], args.timeout, local_env)
+        health = json.loads(raw)
+        check_service_connectivity({'node_id': args.node_id, 'service_probe_fn': True,
+                                    'service_connectivity': health}, '新节点')
+        if type(health.get('port')) is not int or health['port'] != args.port:
+            raise ScaleError('服务自连接返回的端口与准备请求不一致。')
+    except (ScaleError, ValueError) as exc:
+        raise ScaleError(f'本地初始化已完成，服务自连接核验失败：{exc}\n'
+                         '保留现有 PGDATA 和准备标记，修复服务环境后以原参数重试 prepare-node。') from None
+
+
 def verify_prepared_local(args, coord: dict, members: dict, data: Path,
                           binary: Path, password: str, cidrs: list[str],
                           cluster_uuid: str, bootstrap_voters: str, peers: list[str], certificate: dict) -> None:
@@ -1672,6 +1726,7 @@ def verify_prepared_local(args, coord: dict, members: dict, data: Path,
     if failed:
         raise ScaleError(f'现有 PGDATA 与重复准备请求不一致（{", ".join(failed)}）；'
                          '保留目录，核对本地身份、配置和协调者扩展版本；不会修改现有数据。')
+    verify_prepared_service(args, binary, local_env)
     print(f'already_prepared: {data} 的节点 {args.node_id} ({args.host}:{args.port}) 已按相同参数准备并通过本地身份、扩展和配置核对；未修改 PGDATA。')
 
 
@@ -1874,7 +1929,8 @@ def prepare_local(psql: Psql, args, coord: dict, members: dict) -> None:
                          f'{state}；已保留 {data}，不会覆盖或自动删除。'
                          f'请检查 {data}/shardpgctl.log 和以上原因；不要对已有目录重复 initdb，'
                          '也不要通过补造空节点历史恢复旧数据。') from None
-    print('节点实例已初始化并启动；请配置各节点访问该实例及 TSO 的认证。接下来从管理机运行 add-node --check，再执行 add-node。')
+    verify_prepared_service(args, binary, bootstrap)
+    print('节点实例已初始化并通过服务自连接核验。从管理机运行 add-node --check 检查节点间连接，再执行 add-node。')
     if isinstance(args.node_name, str) and args.node_name:
         print(f'节点显示名 {args.node_name} 尚未写入控制组；执行 add-node 时须再次指定 --node-name {args.node_name}。')
     print('Citus 会同步角色定义；请确保 --password-file 与协调者 postgres 角色密码相容，且服务进程的 PGPASSFILE 可用。')

@@ -1,5 +1,6 @@
 import copy
 import contextlib
+from argparse import Namespace
 import importlib.util
 import io
 import json
@@ -66,7 +67,7 @@ def control_fixture(count=2, leader=1, quorum=True):
                  learners=[], effective_learners=[])
     identities = [dict(n['node_identity'], hostname=f'node{i}', port=5431+i) for i,n in nodes.items()]
     identities = [{k:v for k,v in n.items() if k != 'genesis'} for n in identities]
-    statuses = {i: dict(state, local_node=i, local_voter=True,
+    statuses = {i: dict(state, local_node=i, local_voter=True, current_term=4,
                         role='leader' if i==leader else 'follower') for i in nodes}
     def respond(host, port, query):
         i = int(host[4:])
@@ -76,7 +77,9 @@ def control_fixture(count=2, leader=1, quorum=True):
         if query == cli.HOOK_PROBE: return {'ready': True}
         if query == cli.NODE_IDENTITY_PROBE: return nodes[i]['node_identity']
         if query == cli.SERVICE_PROBE: return service_info(i)
-        if query == cli.QUORUM_PROBE: return dict(leader=i==leader, quorum=quorum)
+        if query == cli.NODE_RUNTIME_PROBE.format(service='partdist.pg_raft_service_connectivity()'):
+            return dict(ready=True, node_identity=nodes[i]['node_identity'], service_connectivity=service_info(i))
+        if query == cli.QUORUM_PROBE: return dict(leader=i==leader, quorum=quorum, membership=statuses[i])
         if query == cli.ADD_ADDRESS_INVENTORY_PROBE:
             return {'identities': [dict(identity, last_index=40, last_term=4, ledger_commit_index=40)
                                    for identity in identities],
@@ -516,7 +519,8 @@ class PreflightTests(unittest.TestCase):
         db = Mock()
         db.json.side_effect = [node(3, self.new), {'ready': False}]
         info = cli.probe(db, 'node3', 5434, '目标节点')
-        self.assertEqual(db.json.call_args.args[2], cli.HOOK_PROBE)
+        self.assertEqual(db.json.call_count, 2)
+        self.assertIn('CASE WHEN ready THEN partdist.pg_raft_node_identity_status()', db.json.call_args.args[2])
         with self.assertRaisesRegex(cli.ScaleError, '钩子未就绪.*Citus 0004'):
             cli.basic_check(info, '目标节点')
 
@@ -775,6 +779,7 @@ class PreflightTests(unittest.TestCase):
             cli.check_add(self.coord, self.target, self.members, 'node3', 5434)
 
     def test_citus_links_check_both_directions_and_explain_ssl_without_credentials(self):
+        self.members['control_nodes'] = self.members['nodes'][:1]
         db = Mock()
         db.json.side_effect = [{'ok': True}, {'ok': False, 'kind': 'ssl'}]
         with self.assertRaisesRegex(cli.ScaleError, 'node3:5434 → node1:5432.*SSL 不兼容') as raised:
@@ -793,6 +798,7 @@ class PreflightTests(unittest.TestCase):
             cli.check_citus_links(db, self.members, 'node3', 5434)
 
     def test_generic_citus_connection_error_reports_observable_ssl_mismatch(self):
+        self.members['control_nodes'] = self.members['nodes'][:1]
         # Citus 13 actually returns just "failed to connect to host:port";
         # the source's PostgreSQL log carries the libpq-specific reason.
         db = Mock()
@@ -809,11 +815,40 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(db.json.call_args.args[2], cli.TLS_CLASSIFICATION_PROBE)
 
     def test_generic_citus_error_does_not_claim_unobserved_cause(self):
+        self.members['control_nodes'] = self.members['nodes'][:1]
         db = Mock()
         db.json.side_effect = [{'ok': False, 'kind': 'unknown'},
                                {'ssl_required': False}, {'server_ssl': False}]
         with self.assertRaisesRegex(cli.ScaleError, '未提供具体原因.*日志中的认证、SSL 与网络详情'):
             cli.check_citus_links(db, self.members, 'node3', 5434)
+
+    def test_barrier_and_final_link_checks_require_the_original_control_epoch(self):
+        for field, value in [('current_term', 5), ('generation', 2), ('config_index', 41),
+                             ('committed_voters', [1, 2, 3]), ('local_node', 2), ('local_voter', False)]:
+            db, _, _, _, states = control_fixture()
+            respond = db.json.side_effect
+            changed = dict(states[1], **{field: value})
+            with self.subTest(field=field):
+                db.json.side_effect = lambda h, p, q: (
+                    dict(leader=True, quorum=True, membership=changed) if q == cli.QUORUM_PROBE
+                    else respond(h, p, q))
+                with self.assertRaisesRegex(cli.ScaleError, '控制组任期、身份或配置'):
+                    cli.check_existing(db, self.coord, self.members, 'node3', 5434, 3, False)
+                db.json.side_effect = respond
+                cli.check_existing(db, self.coord, self.members, 'node3', 5434, 3, False)
+                db.json.side_effect = lambda h, p, q: changed if q == cli.CONTROL_MEMBERSHIP_PROBE else {'ok': True}
+                with self.assertRaisesRegex(cli.ScaleError, '控制组任期、身份或配置'):
+                    cli.check_citus_links(db, self.members, 'node3', 5434)
+
+    def test_prepared_service_checks_its_endpoint_and_server_credentials(self):
+        args = Namespace(node_id=3, port=5434, timeout=5)
+        failures = (dict(port=5433), dict(node_id=7), dict(uses_server_credentials=False),
+                    dict(ok=False, reason='password_missing'))
+        for fields in failures:
+            reply = {**service_info(3), 'port': 5434, **fields}
+            with self.subTest(fields=fields), patch.object(cli, 'run_local', return_value=json.dumps(reply)), \
+                 self.assertRaisesRegex(cli.ScaleError, '保留现有 PGDATA 和准备标记'):
+                cli.verify_prepared_service(args, Path('/pg/bin'), {})
 
 
 class AddressInventoryTests(unittest.TestCase):
@@ -1123,6 +1158,8 @@ class NoOverwriteTests(unittest.TestCase):
                     (data / 'pg_hba.conf').write_text('')
                 if command[0].endswith('/pg_controldata'):
                     return 'Database system identifier: 1003\n'
+                if command[-1] == cli.SERVICE_PROBE:
+                    return json.dumps(dict(service_info(args.node_id), port=args.port))
             with patch.object(cli, 'run_local', side_effect=fake_run), \
                  patch.object(cli, 'check_prepare_password'), patch.object(cli, 'check_existing'), \
                  patch.object(cli, 'check_group0_change_supported',
@@ -1194,6 +1231,8 @@ class NoOverwriteTests(unittest.TestCase):
                                                   'name': local_name[0]}]})
                 if sql == cli.HOOK_PROBE:
                     return json.dumps({'ready': True})
+                if sql == cli.SERVICE_PROBE:
+                    return json.dumps(dict(service_info(args.node_id), port=args.port))
                 if sql == cli.NODE_IDENTITY_PROBE:
                     identity = certificate_info(coord)
                     identity.update(node_id=47, state='not_admitted')
@@ -1205,7 +1244,7 @@ class NoOverwriteTests(unittest.TestCase):
                  contextlib.redirect_stdout(io.StringIO()) as output:
                 cli.prepare_local(identity_db(coord), args, coord, members)
             self.assertIn('already_prepared', output.getvalue())
-            self.assertEqual(run.call_count, 4)
+            self.assertEqual(run.call_count, 5)
             self.assertEqual({p.name: p.read_bytes() for p in data.iterdir()}, before)
             coord['peers'] = info['peers']
             members['nodes'].append({'id': 47, 'host': 'node47', 'port': 5467, 'status': 'active'})

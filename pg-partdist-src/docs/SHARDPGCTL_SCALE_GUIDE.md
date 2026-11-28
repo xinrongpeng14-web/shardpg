@@ -89,6 +89,8 @@ SELECT partdist.node_recovery_ready(), partdist.demux_is_ready();
 
 ## 2. 初始化新节点
 
+首次准备在本机持久化初始化标记后，由 PostgreSQL 服务进程通过 TCP 回连本机，核对实际凭据、节点号及端口。若报 `password_missing` 等错误，保留运行中的实例及 PGDATA，修正服务凭据后以原参数重试 `prepare-node`。重试会重新核验本机身份、配置及服务自连接，成功时返回 `already_prepared`。
+
 以下在目标节点机器上，以将运行 PostgreSQL 的操作系统用户执行。此步骤创建全新数据库目录、启动实例、安装扩展并初始化本地地址簿；**它不使目标成为投票成员，也不注册 Citus 节点。** 不会覆盖任何已经存在的目录，即使目录为空也会拒绝。初始化中途失败可能留下目录或进程，不会自动删除；先检查报错和目录下 `shardpgctl.log`，确认状态再处理。
 
 初始化先从协调节点读取并校验规范格式的集群 UUID 及不可变的初始投票成员清单；`pg_raft_initdb --cluster-uuid --bootstrap-voters` 独占创建目录并同步父目录，然后运行 initdb、读取 system identifier、建立绑定集群 UUID、初始投票成员和 node ID 的节点历史，最后由 `shardpgctl` 写入配置、启动并安装扩展。`pg_raft_initdb`、`pg_raft_init_history` 和 `pg_controldata` 必须与安装产物一起存在；历史创建失败时不会发起启动，并保留现场和具体错误。首次初始化包装器只供建立全新实例，不授予成员资格；`add-node` 的成员能力门禁仍必须通过。已有分片的数据目录不可用该工具“补初始化”。
@@ -115,6 +117,8 @@ shardpgctl \
 `--node-name` 是可选的显示名，示例 `edge5` 与 Raft 节点号 5、连接地址 `worker5.example` 是三个独立字段。显示名须以 ASCII 字母开头，长度 1～63，可含数字、点、下划线及连字符。准备阶段仅校验名字；真正的名字登记由后续 `add-node --node-name` 通过控制组日志传播。未指定时，旧节点保留 `master`/`worker<节点号-1>` 的兼容显示名。
 
 ## 3. 预检和加入
+
+管理工具按本次读取的持久控制组配置检查各节点，每轮最多同时打开三个管理连接。核对各成员、SQL 接口及双向 Citus 连接后，工具再次读取多数派应答所对应的 Leader 身份、任期和配置。期间发生切主或成员变更时，使用原参数重新预检。
 
 以下命令可以从能访问协调者及所有节点的管理机运行；`--coordinator-host/port` 指向 Citus 协调者，执行数据库管理操作的连接也在协调者上。工具不要求登录到协调者机器运行。
 
