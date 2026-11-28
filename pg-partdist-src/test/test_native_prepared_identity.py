@@ -7,7 +7,8 @@ import re,subprocess,tempfile
 r=Path(__file__).resolve().parents[1];s=(r/'src/shard_xid.c').read_text()
 structs='\n'.join(re.search(r'typedef struct '+n+r'\n\{.*?\} '+n+r';',s,re.S).group() for n in ('ShardTwoPhasePayload','ShardTwoPhasePayloadV1'))
 funcs='\n'.join(re.search(r'static (?:bool|void)\n'+n+r'\([^)]*\)\n\{.*?\n\}',s,re.S).group() for n in ('shard_twophase_parse','shard_twophase_recover_impl'))
-code=r'''
+seal_info=re.search(r'^#define DTX_NATIVE_DRIVER_SEAL_INFO [0-9]+$',(r/'include/dtx_native_prepared.h').read_text(),re.M).group()
+code=seal_info+r'''
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -48,6 +49,8 @@ int main(void){
  }
  pins=remembered=registered=0;
  shard_twophase_recover_impl(129128,SHARD_2PC_INFO_DROPS,bytes,len);assert(!pins);
+ shard_twophase_recover_impl(129128,DTX_NATIVE_DRIVER_SEAL_INFO,bytes,len);
+ assert(!pins && !remembered && !registered);
  puts("PASS production native 2PC restore: exact original physical/logical branch and STS matching; native reclaim pin retained for terminal, foreign or missing clog; PG storage shims only");
 }
 '''

@@ -48,17 +48,22 @@ static size_t strlcpy(char*d,const char*s,size_t n){size_t k=strlen(s);assert(k<
 static int geterrcode(void){return EIO;}
 typedef struct{int64 index,term;char op_type[32],payload[768];} RaftLogEntry;
 typedef struct{int mutex;int64 last_log_index,commit_index;uint64 mutation_epoch;} Log;
-typedef struct{uint64 membership_replayed_epoch;} Group;
+typedef struct{uint64 membership_replayed_epoch;bool ingress_pending;} Group;
 typedef struct{Log*log;Group*g;int fenced;int64 group_id;} RaftGroupCtx;
 #define RAFT_CONTROL_GROUP 0
-typedef struct{int unused;} RaftMembershipMachine;
+typedef struct{int unused;} RaftMembershipMachine,RaftMembershipConfig;
+static bool origin_known=true;
+static bool data_group_replay_genesis(RaftGroupCtx*c,RaftMembershipConfig*g){(void)c;(void)g;return true;}
+static bool data_follower_origin(RaftGroupCtx*c,RaftMembershipConfig*g,uint64 index,uint64 term,bool*foreign){
+ assert(c&&g&&index==2&&term==7);*foreign=true;return origin_known;
+}
 typedef struct{RaftDurableLog*journal;} RaftJournalGuard;
 static RdlIdentity identity;static char path[1024];static RaftDurableLog*current;
 static int opens,physical_calls,physical_count,physical_error,fail_append;
 static int64 physical=0;
 static bool raft_journal_open(RaftGroupCtx*c,RaftJournalGuard*g){assert(!current);g->journal=rdl_open(path,&identity,c->log->commit_index);current=g->journal;opens++;return current!=NULL;}
 static void raft_journal_close(RaftJournalGuard*g){if(g->journal){assert(current==g->journal);rdl_close(g->journal);current=NULL;g->journal=NULL;}}
-static int64 entry_partition_lsn(const char*p){const char*k=strstr(p,"\"partition_lsn\":");return k?strtoll(k+16,NULL,10):0;}
+static int64 entry_partition_lsn(const char*p){const char*k=strstr(p,"\"partition_lsn\":");return k?strtoll(k+strlen("\"partition_lsn\":"),NULL,10):0;}
 static bool payload_json_equal(const char*a,const char*b){return !strcmp(a,b);}
 static int64 data_local_flush_plsn(RaftGroupCtx*c){assert(c);return physical;}
 static bool data_entries_verify_and_fence_on_error(RaftGroupCtx*c,const RaftLogEntry*e,char*const*h,int n,bool proven){
@@ -84,8 +89,6 @@ static bool handle_append_entries_inner(RaftGroupCtx*c,int64 term,int leader,int
 static int fail_sync;
 int __real_fdatasync(int);
 int __wrap_fdatasync(int fd){if(fail_sync){fail_sync=0;errno=EIO;return -1;}return __real_fdatasync(fd);}
-static int append(RaftDurableLog*j,uint64 i,uint64 t,const void*b,size_t n){if((int)i==fail_append){fail_append=0;fail_sync=1;}return rdl_append(j,i,t,b,n);}
-#define rdl_append append
 ''' + '\n'.join(extract(n,t) for n,t in [('data_entry_size_matches_hex','bool'),('raft_journal_put32','void'),('raft_journal_get32','uint32'),('raft_journal_encode',r'unsigned char \*'),('raft_journal_decode','bool'),('raft_journal_command_matches','bool')]) + '\n' + body + r'''
 #undef rdl_append
 static Log logstate;static Group group;static RaftGroupCtx ctx={&logstate,&group,0,42};
@@ -105,10 +108,15 @@ static void setup(const char*dir,int which,int prefix,int term){
 static int run(void){int64 term=0;return append_data_batch_locked(&ctx,7,49,1,5,7,32,indexes,payloads,hexes,nil,nil,nil,&term);}
 static void verify(uint64 last){RaftDurableLog*j=rdl_open(path,&identity,1);assert(j);uint64 a,b;assert(!rdl_last_index(j,&a)&&a==last);assert(!rdl_commit_index(j,&b)&&b==1);rdl_close(j);assert(!current&&!logstate.mutex);}
 int main(int argc,char**argv){assert(argc==2);
- /* The optimized batch cannot persist follower ingress provenance yet.
-  * Actual data groups must decline it before opening or mutating RDL. */
- setup(argv[1],1,0,7);assert(run()==-1&&!ctx.fenced&&!opens&&!physical_calls);verify(1);
- puts("PASS data-group fast batch refuses before RDL/physical mutation; per-entry FGI recovery is tested separately.");return 0;
+ setup(argv[1],1,0,7);origin_known=false;
+ assert(run()==0&&!ctx.fenced&&!opens&&!physical_calls);verify(1);
+ origin_known=true;
+ setup(argv[1],2,0,7);assert(run()==1 && !ctx.fenced && !group.ingress_pending && physical_count==32);verify(33);
+ setup(argv[1],3,0,7);physical_error=1;
+ assert(run()==0 && ctx.fenced && group.ingress_pending && physical_count==32);verify(33);
+ RaftDurableLog*j=rdl_open(path,&identity,1);uint64 pending=0;
+ assert(j && !rdl_first_ingress(j,&pending) && pending==1);rdl_close(j);
+ puts("PASS unknown origin refused, complete batch admitted, physical failure retains durable follower ingress.");return 0;
 }
 '''
 with tempfile.TemporaryDirectory() as d:

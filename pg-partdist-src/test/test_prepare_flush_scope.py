@@ -28,7 +28,14 @@ static jmp_buf *exception_stack;
 static bool partwal_in_flush,shardpg_first_shard_coordinator=true;
 static char *dtx_pending_gid;
 static int dtx_touched_count,branches=1,drains,quorums,native_prepares,votes,fail_at;
-static bool modes[8];
+static bool modes[8],driver_scope;
+static Oid touched=9,*dtx_touched_snapshot=&touched;
+static void DtxDriverPrepareBegin(const char *gid,const Oid *parts,int count){
+ assert(!driver_scope && gid==dtx_pending_gid && parts==dtx_touched_snapshot && count==dtx_touched_count);
+ driver_scope=true;
+}
+static void DtxDriverPrepareSucceeded(void){assert(driver_scope);}
+static void DtxDriverPrepareEnd(void){assert(driver_scope);driver_scope=false;}
 static void PartWALHandleLostRecords(void){}
 static void PartWALFlushImpl(XLogRecPtr lsn,bool marker,bool replicate){
  assert(!lsn&&!marker&&partwal_in_flush);modes[drains++]=replicate;
@@ -51,7 +58,7 @@ int main(void){
  for(int phase=1;phase<=2;phase++){
   reset();fail_at=phase;
   if(!setjmp(top)){prepare();assert(!"failure must abort before native prepare");}
-  assert(!partwal_in_flush&&!native_prepares&&!votes&&!quorums);
+  assert(!driver_scope&&!partwal_in_flush&&!native_prepares&&!votes&&!quorums);
   fail_at=0;PartWALFlush(0,false);assert(quorums==1&&modes[drains-1]);
  }
  reset();dtx_pending_gid="citus_1_2_3_4";prepare();assert(modes[0]&&modes[1]&&quorums==2);
