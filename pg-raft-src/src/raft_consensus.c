@@ -30750,10 +30750,11 @@ static bool raft_role_restoring = false;   /* 防重入：灌注册表的 SPI �
 static bool
 pg_raft_data_group_role_pinned(int64 group_id, bool *is_leader, int64 *term,
                         TimestampTz *leader_seen_at, bool *service_ready,
-                        bool require_ready)
+                        bool require_ready, const char **reason)
 {
     RaftGroupCtx ctx;
     bool ready;
+    const char *fence;
 
     if (!pg_raft_raft_enabled || RaftGroups == NULL || group_id <= 0)
         return false;
@@ -30780,10 +30781,22 @@ pg_raft_data_group_role_pinned(int64 group_id, bool *is_leader, int64 *term,
 
     SpinLockAcquire(&ctx.cons->mutex);
     SpinLockAcquire(&ctx.log->mutex);
-    ready = ctx.g->log_restored && !ctx.g->ingress_pending &&
-            ctx.g->ingress_inventory_pid == 0 && !ctx.g->ingress_inventory_recovery_required &&
-            ctx.g->hs_loaded && enableFsync && !ConfigReloadPending &&
-            !ctx.g->hs_failed && !ctx.g->physical_conflict_pending;
+    /* Take the diagnostic and the admission decision in the same snapshot.
+     * Ingress recovery can fence a leader without changing its term. */
+    if (!ctx.g->log_restored) fence = "log_not_restored";
+    else if (ctx.g->ingress_pending) fence = "ingress_pending";
+    else if (ctx.g->ingress_inventory_pid) fence = "ingress_inventory_active";
+    else if (ctx.g->ingress_inventory_recovery_required) fence = "ingress_recovery_required";
+    else if (!ctx.g->hs_loaded) fence = "hardstate_not_loaded";
+    else if (!enableFsync) fence = "fsync_disabled";
+    else if (ConfigReloadPending) fence = "reload_pending";
+    else if (ctx.g->hs_failed) fence = "hardstate_failed";
+    else if (ctx.g->physical_conflict_pending) fence = "physical_conflict_pending";
+    else fence = NULL;
+    ready = fence == NULL;
+    if (reason)
+        *reason = ctx.cons->state == RAFT_LEADER ? fence :
+                  ctx.cons->state == RAFT_FOLLOWER ? "follower" : "candidate";
     *is_leader = (!require_ready || ready) && ctx.cons->state == RAFT_LEADER;
     *term = ctx.cons->current_term;
     if (service_ready)
@@ -30796,13 +30809,13 @@ pg_raft_data_group_role_pinned(int64 group_id, bool *is_leader, int64 *term,
 }
 
 bool
-pg_raft_data_group_role(int64 group_id, bool *is_leader, int64 *term, TimestampTz *leader_seen_at)
+pg_raft_data_group_role_reason(int64 group_id, bool *is_leader, int64 *term, TimestampTz *leader_seen_at, const char **reason)
 {
     bool result = false;
     raft_pins_scope_begin();
     PG_TRY();
     {
-        result = pg_raft_data_group_role_pinned(group_id, is_leader, term, leader_seen_at, NULL, true);
+        result = pg_raft_data_group_role_pinned(group_id, is_leader, term, leader_seen_at, NULL, true, reason);
     }
     PG_FINALLY();
     {
@@ -30810,6 +30823,12 @@ pg_raft_data_group_role(int64 group_id, bool *is_leader, int64 *term, TimestampT
     }
     PG_END_TRY();
     return result;
+}
+
+bool
+pg_raft_data_group_role(int64 group_id, bool *is_leader, int64 *term, TimestampTz *leader_seen_at)
+{
+    return pg_raft_data_group_role_reason(group_id, is_leader, term, leader_seen_at, NULL);
 }
 
 /* Only for deciding whether a committed historical primary report has been
@@ -30826,7 +30845,7 @@ pg_raft_data_group_consensus_role(int64 group_id, bool *is_leader, int64 *term)
     raft_pins_scope_begin();
     PG_TRY();
     {
-        result = pg_raft_data_group_role_pinned(group_id, is_leader, term, NULL, NULL, false);
+        result = pg_raft_data_group_role_pinned(group_id, is_leader, term, NULL, NULL, false, NULL);
     }
     PG_FINALLY();
     {
@@ -30901,7 +30920,7 @@ pg_raft_data_group_service_ready(int64 group_id, int64 *term)
     raft_pins_scope_begin();
     PG_TRY();
     {
-        found = pg_raft_data_group_role_pinned(group_id, &leader, term, NULL, &ready, true);
+        found = pg_raft_data_group_role_pinned(group_id, &leader, term, NULL, &ready, true, NULL);
     }
     PG_FINALLY();
     {

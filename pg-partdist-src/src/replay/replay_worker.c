@@ -785,7 +785,10 @@ typedef bool (*RaftGroupServiceFn) (int64 group_id, int64 *term);
 static void
 ShardLeaderGate(Oid relid, const char *what, bool replica_shell)
 {
+    typedef bool (*RoleReasonFn)(int64, bool *, int64 *, TimestampTz *, const char **);
+    static RoleReasonFn role_reason = NULL;
     static RaftGroupRoleFn role_fn = NULL;
+    const char *reason = NULL;
     static RaftGroupServiceFn service_fn = NULL;
     char       *relname;
     char       *us;
@@ -799,6 +802,7 @@ ShardLeaderGate(Oid relid, const char *what, bool replica_shell)
         void **rv = find_rendezvous_variable("pg_raft_data_group_role_fn");
 
         role_fn = (RaftGroupRoleFn) *rv;
+        role_reason = (RoleReasonFn) *find_rendezvous_variable("pg_raft_data_group_role_reason_v1");
         if (role_fn == NULL)
             return;
     }
@@ -812,7 +816,8 @@ ShardLeaderGate(Oid relid, const char *what, bool replica_shell)
     gid = strtoll(us + 1, NULL, 10);
     if (gid <= 0)
         return;
-    if (!role_fn(gid, &is_leader, &term, NULL))
+    if (!(role_reason ? role_reason(gid, &is_leader, &term, NULL, &reason) :
+                        role_fn(gid, &is_leader, &term, NULL)))
     {
         ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
             errmsg("managed shard %lld has no active recovered local Raft role",(long long)gid),
@@ -842,10 +847,9 @@ ShardLeaderGate(Oid relid, const char *what, bool replica_shell)
 
     ereport(ERROR,
             (errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
-             errmsg("本节点此刻不是分片 %lld 的主（Raft 组任期 %lld），不能在这里%s",
+             errmsg("分片 %lld 在本节点暂不能提供服务（Raft 组任期 %lld），不能在这里%s",
                     (long long) gid, (long long) term, what),
-             errdetail("本地数据可能落后于现任主（例如本节点断电后刚被拉起，"
-                       "而路由还没切到新主）。"),
+             errdetail("Local Raft service gate: %s.", reason ? reason : "role_not_ready"),
              errhint("稍后重试本事务：路由会在新主登记后切过去（P7-N62）。")));
 }
 

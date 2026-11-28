@@ -141,6 +141,8 @@ extern bool pg_raft_catchup_wanted_local(void);   /* P7-N115：leader 组，或�
 /* Scheduling hint only. Never use these shared cursors as an ACK, a recovery
  * proof, or permission to advance application. The SQL applier validates disk. */
 extern bool pg_raft_control_apply_position_hint(int64 *committed, int64 *applied);
+extern bool pg_raft_data_group_role_reason(int64 group_id, bool *is_leader, int64 *term,
+                                           TimestampTz *last_seen, const char **reason);
 extern bool pg_raft_data_group_role(int64 group_id, bool *is_leader, int64 *term,
                                     TimestampTz *leader_seen_at);
 /* Historical route reconciliation only; does not authorize serving data. */

@@ -1109,6 +1109,8 @@ _PG_init(void)
         void **rv = find_rendezvous_variable("pg_raft_data_group_role_fn");
 
         *rv = (void *) pg_raft_data_group_role;
+        rv = find_rendezvous_variable("pg_raft_data_group_role_reason_v1");
+        *rv = (void *) pg_raft_data_group_role_reason;
         rv = find_rendezvous_variable("pg_raft_data_group_service_ready_fn");
         *rv = (void *) pg_raft_data_group_service_ready;
         rv = find_rendezvous_variable("pg_raft_wait_read_ingress_v1");
