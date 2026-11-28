@@ -1080,33 +1080,22 @@ ReplayDrainAndApplyFreeze(Oid shard_oid)
     Oid                toastoid = InvalidOid;
     Relation           shell;
 
-    /* 取走并清空，避免下一次 catchup 重复写 */
-    LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
-    for (i = 0; i < REPLAY_MAX_SHARDS; i++)
-    {
-        ReplayShardSlot *s = &ReplayCtl->slots[i];
+    bool               pending = false;
+    ReplayShardSlot   *slot;
 
-        if (s->shard_oid != shard_oid)
-            continue;
-        if (s->freeze_n > 0)
-        {
-            n = s->freeze_n;
-            memcpy(ents, s->freeze, (size_t) n * sizeof(PartWALFreezeEntry));
-            s->freeze_n = 0;
-        }
-        if (s->vacuum_wm_valid)
-        {
-            wm_tb = s->vacuum_trunc_before;
-            wm_vx = s->vacuum_xid;
-            have_wm = true;
-            s->vacuum_wm_valid = false;
-        }
-        if (s->alloc_wm > 0)
-        {
-            alloc_wm = s->alloc_wm;
-            s->alloc_wm = 0;
-        }
-        break;
+    /* A worker publishes only after its page and CLOG fsyncs. Keep the
+     * catalog work visible until its WAL has also reached disk. */
+    LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
+    slot = ReplaySlotFindLocked(shard_oid, false);
+    if (slot)
+    {
+        pending = slot->freeze_n > 0;
+        have_wm = slot->vacuum_wm_valid;
+        wm_tb = slot->vacuum_trunc_before;
+        wm_vx = slot->vacuum_xid;
+        alloc_wm = slot->alloc_wm;
+        slot->vacuum_wm_valid = false;
+        slot->alloc_wm = 0;
     }
     LWLockRelease(ReplayCtl->lock);
 
@@ -1141,15 +1130,27 @@ ReplayDrainAndApplyFreeze(Oid shard_oid)
                         shard_oid, wm_tb, wm_vx)));
     }
 
-    if (n == 0)
+    if (!pending || !ConditionalLockRelationOid(shard_oid, ShareUpdateExclusiveLock))
         return;
+    /* A second waiter may have finished while we acquired the lock. A
+     * worker leaves the published batch immutable until it sees the ACK. */
+    LWLockAcquire(ReplayCtl->lock, LW_SHARED);
+    slot = ReplaySlotFindLocked(shard_oid, false);
+    if (slot && slot->armed && !slot->promoted && !slot->mapping_invalid)
+    {
+        n = slot->freeze_n;
+        memcpy(ents, slot->freeze, n * sizeof(*ents));
+    }
+    LWLockRelease(ReplayCtl->lock);
+    if (!n)
+    {
+        UnlockRelationOid(shard_oid, ShareUpdateExclusiveLock);
+        return;
+    }
 
-    shell = try_relation_open(shard_oid, AccessShareLock);
-    if (shell == NULL)
-        return;
+    shell = relation_open(shard_oid, NoLock);
     toastoid = shell->rd_rel->reltoastrelid;
-    relation_close(shell, AccessShareLock);
-
+    relation_close(shell, NoLock);
     classRel = table_open(RelationRelationId, RowExclusiveLock);
 
     for (i = 0; i < n; i++)
@@ -1160,11 +1161,10 @@ ReplayDrainAndApplyFreeze(Oid shard_oid)
 
         relid = (ents[i].role == SHARD_REL_MAIN) ? shard_oid : toastoid;
         if (!OidIsValid(relid))
-            continue;
-
+            elog(ERROR, "replay freeze target for shard %u is missing", shard_oid);
         ctup = SearchSysCacheCopy1(RELOID, ObjectIdGetDatum(relid));
         if (!HeapTupleIsValid(ctup))
-            continue;           /* 关系没了；leader 下次变化时会重发 */
+            elog(ERROR, "replay freeze target %u no longer exists", relid);
 
         pgcform = (Form_pg_class) GETSTRUCT(ctup);
         if (pgcform->relfrozenxid != (TransactionId) ents[i].relfrozenxid ||
@@ -1178,6 +1178,14 @@ ReplayDrainAndApplyFreeze(Oid shard_oid)
     }
 
     table_close(classRel, RowExclusiveLock);
+    XLogFlush(GetXLogInsertEndRecPtr());
+    LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
+    slot = ReplaySlotFindLocked(shard_oid, false);
+    if (slot && slot->freeze_n == n && !memcmp(slot->freeze, ents, n * sizeof(*ents)))
+        slot->freeze_n = 0;
+    LWLockRelease(ReplayCtl->lock);
+    UnlockRelationOid(shard_oid, ShareUpdateExclusiveLock);
+
 
     ereport(DEBUG1,
             (errmsg("pg_partdist replay: shard %u 冻结账目已写入 pg_class"
@@ -1441,6 +1449,7 @@ ShardReplayCatchUp(Oid shard_oid, uint64 bound, int timeout_ms)
     {
         applied = s->applied;
         LWLockRelease(ReplayCtl->lock);
+        ReplayDrainAndApplyFreeze(shard_oid);
         return applied;
     }
 
@@ -1456,11 +1465,13 @@ ShardReplayCatchUp(Oid shard_oid, uint64 bound, int timeout_ms)
     for (;;)
     {
         bool done = false, failed = false, fenced = false;
+        bool freeze_pending;
 
         CHECK_FOR_INTERRUPTS();
 
         LWLockAcquire(ReplayCtl->lock, LW_SHARED);
         applied = s->applied;
+        freeze_pending = s->freeze_n > 0;
         if ((s->state == REPLAY_FAILED || s->state == REPLAY_NEEDS_STRUCT) &&
             s->generation >= gen)
         {
@@ -1472,6 +1483,8 @@ ShardReplayCatchUp(Oid shard_oid, uint64 bound, int timeout_ms)
             done = true;
         LWLockRelease(ReplayCtl->lock);
 
+        if (freeze_pending)
+            ReplayDrainAndApplyFreeze(shard_oid);
         if (failed)
             ereport(ERROR,
                     (errmsg("replay_catchup: shard %u 追平失败: %s",
@@ -1798,6 +1811,18 @@ ReplayWorkerReleaseClaims(int code, Datum arg)
         if (ReplayCtl->slots[i].claimed_by == MyProcPid)
             ReplayCtl->slots[i].claimed_by = 0;
     LWLockRelease(ReplayCtl->lock);
+}
+
+static void
+ReplayFreeContext(ShardReplayCtx *ctx)
+{
+    if (ctx == NULL) return;
+    if (ctx->reader) XLogReaderFree(ctx->reader);
+    if (ctx->seg_fd >= 0) CloseTransientFile(ctx->seg_fd);
+    if (ctx->loc_map) hash_destroy(ctx->loc_map);
+    if (ctx->xid_map) hash_destroy(ctx->xid_map);
+    ShardReplayResetScanCache(ctx);
+    pfree(ctx);
 }
 
 void
@@ -2138,6 +2163,7 @@ ReplayWorkerMain(Datum arg)
                         retry_after[i] = TimestampTzPlusMilliseconds(GetCurrentTimestamp(), 5000);
                     LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
                     s->state = REPLAY_FAILED;
+                    s->applied = ctxs[i]->durable_part_lsn;
                     strlcpy(s->errmsg, ed->message, REPLAY_ERRMSG_LEN);
                     LWLockRelease(ReplayCtl->lock);
                     ereport(WARNING,
@@ -2145,6 +2171,10 @@ ReplayWorkerMain(Datum arg)
                                     s->shard_oid, ed->message)));
                     FreeErrorData(ed);
                     FlushErrorState();
+                    /* Redo or a freeze acknowledgement can fail after some
+                     * pages have been written. Retry from the disk cursor. */
+                    ReplayFreeContext(ctxs[i]);
+                    ctxs[i] = NULL;
                     ok = false;
                 }
                 PG_END_TRY();
@@ -2215,12 +2245,6 @@ ReplayWorkerMain(Datum arg)
                                         replay_naptime_ms)));
                         wait_logged[i] = bound;
                     }
-                }
-                else
-                {
-                    LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
-                    s->applied = ctxs[i]->applied_part_lsn;
-                    LWLockRelease(ReplayCtl->lock);
                 }
             }
         }

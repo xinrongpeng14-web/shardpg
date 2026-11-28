@@ -17,6 +17,9 @@
  * 只是扫描起点提示（FRD §8.4）。
  */
 #include "postgres.h"
+#include "postmaster/interrupt.h"
+#include "storage/latch.h"
+#include "utils/wait_event.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -3037,6 +3040,8 @@ static void
 ShardReplayPublishPendingFreeze(ShardReplayCtx *ctx)
 {
     int i;
+    bool conflict = false;
+    TimestampTz started;
 
     if (ctx->pending_freeze_n == 0 && !ctx->pending_vacuum_wm &&
         ctx->pending_alloc_wm == 0)
@@ -3052,6 +3057,12 @@ ShardReplayPublishPendingFreeze(ShardReplayCtx *ctx)
 
         if (ctx->pending_freeze_n > 0)
         {
+            if (s->freeze_n && (s->freeze_n != ctx->pending_freeze_n ||
+                memcmp(s->freeze, ctx->pending_freeze, s->freeze_n * sizeof(*s->freeze))))
+            {
+                conflict = true;
+                break;
+            }
             memcpy(s->freeze, ctx->pending_freeze,
                    (size_t) ctx->pending_freeze_n * sizeof(PartWALFreezeEntry));
             s->freeze_n = ctx->pending_freeze_n;
@@ -3067,6 +3078,33 @@ ShardReplayPublishPendingFreeze(ShardReplayCtx *ctx)
         break;
     }
     LWLockRelease(ReplayCtl->lock);
+
+    if (conflict)
+        elog(ERROR, "shard %u has an earlier freeze record awaiting a catalog acknowledgement",
+             ctx->shard_oid);
+    started = GetCurrentTimestamp();
+    while (ctx->pending_freeze_n > 0)
+    {
+        bool confirmed = false;
+        bool eligible = false;
+
+        LWLockAcquire(ReplayCtl->lock, LW_SHARED);
+        if (i < REPLAY_MAX_SHARDS)
+        {
+            ReplayShardSlot *slot = &ReplayCtl->slots[i];
+            eligible = slot->shard_oid == ctx->shard_oid && slot->armed &&
+                       !slot->mapping_invalid && !slot->promoted && slot->claimed_by == MyProcPid;
+            confirmed = eligible && slot->freeze_n == 0;
+        }
+        LWLockRelease(ReplayCtl->lock);
+        if (confirmed) break;
+        if (!eligible || ShutdownRequestPending || TimestampDifferenceExceeds(started, GetCurrentTimestamp(), 2000))
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("shard %u freeze catalog acknowledgement is pending", ctx->shard_oid)));
+        (void) WaitLatch(MyLatch, WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH, 20L, PG_WAIT_EXTENSION);
+        ResetLatch(MyLatch);
+        CHECK_FOR_INTERRUPTS();
+    }
 
     REPLAY_TRACE("TRACE freeze: shard %u 发布 %d 条冻结账目 + vacuum 水位 %d",
                  ctx->shard_oid, ctx->pending_freeze_n,
