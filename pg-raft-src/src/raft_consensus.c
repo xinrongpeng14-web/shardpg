@@ -31913,14 +31913,14 @@ dtx_decision_barrier(RaftGroupCtx *ctx)
  * 协调组的公共前置：解析组、确认成员集已知、确认本节点是 leader。
  * 不是 leader 返回 false（调用方应返回 NULL，由上层按 partition_map 重新寻址）。
  */
-static bool
-dtx_coord_ctx(int64 coord_gsid, RaftGroupCtx *ctx, int64 *local_oid,
+static const char *
+dtx_coord_unavailable(int64 coord_gsid, RaftGroupCtx *ctx, int64 *local_oid,
               bool reconcile_ingress)
 {
     int state;
 
     if (!pg_raft_raft_enabled || RaftGroups == NULL)
-        return false;
+        return "Raft disabled or shared state unavailable";
     parse_peers();
     restore_groups_if_needed();
 
@@ -31938,24 +31938,33 @@ dtx_coord_ctx(int64 coord_gsid, RaftGroupCtx *ctx, int64 *local_oid,
     if (reconcile_ingress)
     {
         restore_hard_state_if_needed(ctx);
-        if (!restore_persistent_log_if_needed(ctx) || !raft_hardstate_healthy(ctx))
-            return false;
+        if (!restore_persistent_log_if_needed(ctx))
+            return "persistent log or local ingress not reconciled";
+        if (!raft_hardstate_healthy(ctx))
+            return "unhealthy durable HardState";
     }
     else if (!restore_committed_history_if_needed(ctx))
-        return false;
+        return "committed history unavailable";
 
     SpinLockAcquire(&ctx->cons->mutex);
     state = ctx->cons->state;
     SpinLockRelease(&ctx->cons->mutex);
     if (state != RAFT_LEADER)
-        return false;
+        return "local replica is not the leader";
 
     *local_oid = group_local_partition(ctx);
     if (*local_oid <= 0)
         ereport(ERROR,
                 (errmsg("pg_raft: 协调组 %lld 在本节点没有对应分片",
                         (long long) coord_gsid)));
-    return true;
+    return NULL;
+}
+
+static bool
+dtx_coord_ctx(int64 coord_gsid, RaftGroupCtx *ctx, int64 *local_oid,
+              bool reconcile_ingress)
+{
+    return dtx_coord_unavailable(coord_gsid, ctx, local_oid, reconcile_ingress) == NULL;
 }
 
 /* 把 int8[] 渲染成可嵌进 SQL 的字面量；NULL/空 → '{}'::bigint[] */
@@ -32094,7 +32103,9 @@ pg_raft_dtx_choose_commit(PG_FUNCTION_ARGS)
     int64 coord = PG_GETARG_INT64(0);
     int64 id = PG_GETARG_INT64(1);
     ArrayType *parts = PG_GETARG_ARRAYTYPE_P(2);
-    RaftGroupCtx ctx;
+    RaftGroupCtx ctx, verified;
+    const char *reason;
+    int64 verified_oid = 0;
     int64 oid = 0;
     char *parts_sql;
     int verdict = 0;
@@ -32106,13 +32117,27 @@ pg_raft_dtx_choose_commit(PG_FUNCTION_ARGS)
     if (coord <= 0 || id <= 0 || ARR_NDIM(parts) != 1 ||
         ArrayGetNItems(ARR_NDIM(parts), ARR_DIMS(parts)) <= 0 || ARR_HASNULL(parts))
         elog(ERROR, "COMMIT decision requires a coordinator, transaction and participants");
-    if (!dtx_coord_ctx(coord, &ctx, &oid, true)) PG_RETURN_NULL();
+    /* Resolve the candidate using committed history only. A concurrent
+     * replicator owns its live ingress until we acquire the group claim. */
+    reason = dtx_coord_unavailable(coord, &ctx, &oid, false);
+    if (reason)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("cannot choose COMMIT for transaction %lld on group %lld",
+                               (long long) id, (long long) coord), errdetail("%s", reason)));
     dtx_lock_transaction(id);
     parts_sql = dtx_participants_sql(parts);
     replicate_claim(&ctx);
     in_txn_replication = true;
     PG_TRY();
     {
+        /* Revalidate role, local binding, HardState and the complete log
+         * after waiting. A failed check precedes every decision proposal. */
+        reason = dtx_coord_unavailable(coord, &verified, &verified_oid, true);
+        if (reason || verified.g != ctx.g || verified_oid != oid)
+            ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                            errmsg("cannot choose COMMIT for transaction %lld on group %lld",
+                                   (long long) id, (long long) coord),
+                            errdetail("%s", reason ? reason : "local replica binding changed")));
         dtx_decision_barrier(&ctx);
         dtx_reject_legacy_driver_decision(&ctx, id);
         dtx_validate_retained_request(coord, id, parts_sql);
