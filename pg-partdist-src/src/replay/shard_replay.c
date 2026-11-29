@@ -3441,6 +3441,34 @@ ShardReplayDoCheckpoint(ShardReplayCtx *ctx)
 /* 回放主循环（阶段二~四）                                             */
 /* ================================================================== */
 
+/* Coalesce adjacent DTX metadata in explicit replay. It has no physical
+ * apply side effects. Keep DATA, marker, DDL and certified follower reads
+ * on their exact-record path. Conflict replay excludes file replacement and
+ * truncation, and the window never outlives this open file or batch. */
+static size_t
+ReplayContiguousBytes(const ParwalIndex *idx, int pos, size_t limit)
+{
+    const ParwalIndexEnt *first = &idx->ents[pos];
+    size_t total = 0;
+
+    for (; pos < idx->nents; pos++)
+    {
+        const ParwalIndexEnt *next = &idx->ents[pos];
+        size_t remaining = limit - total;
+        size_t bytes;
+
+        if (next->hdr.flags != PARTWAL_FLAG_DTX || remaining < sizeof(PartWALRecord) ||
+            next->hdr.data_len > remaining - sizeof(PartWALRecord))
+            break;
+        bytes = sizeof(PartWALRecord) + next->hdr.data_len;
+        if (next->file_idx != first->file_idx ||
+            next->off != first->off + (off_t) total)
+            break;
+        total += bytes;
+    }
+    return total;
+}
+
 static void
 ShardReplayRunUnfenced(ShardReplayCtx *ctx, uint64 bound)
 {
@@ -3458,6 +3486,9 @@ ShardReplayRunUnfenced(ShardReplayCtx *ctx, uint64 bound)
     uint32      body_cap = 0;
     volatile int cur_fd = -1;
     int         cur_file = -1;
+    char        window[8192];
+    off_t       window_start = 0;
+    size_t      window_len = 0;
     char        dirpath[MAXPGPATH];
 
     if (bound <= ctx->applied_part_lsn)
@@ -3582,6 +3613,7 @@ ShardReplayRunUnfenced(ShardReplayCtx *ctx, uint64 bound)
                          errmsg("shard replay: 无法打开段文件 \"%s\": %m",
                                 filepath)));
             cur_file = ent->file_idx;
+            window_len = 0;
         }
 
         /*
@@ -3597,8 +3629,28 @@ ShardReplayRunUnfenced(ShardReplayCtx *ctx, uint64 bound)
         {
             PartWALRecord actual;
 
-            if (pg_pread(cur_fd, &actual, sizeof(actual), ent->off) != sizeof(actual) ||
-                memcmp(&actual, &ent->hdr, sizeof(actual)) != 0)
+            bool read_header;
+
+            if (!window_len || ent->off < window_start ||
+                ent->off > window_start + (off_t) window_len - (off_t) sizeof(actual) -
+                           (off_t) ent->hdr.data_len)
+            {
+                window_start = ent->off;
+                window_len = 0;
+                if (!ctx->follower && ent->hdr.flags == PARTWAL_FLAG_DTX)
+                    window_len = ReplayContiguousBytes(&idx, pos, sizeof(window));
+                if (window_len &&
+                    pg_pread(cur_fd, window, window_len, window_start) != (ssize_t) window_len)
+                    window_len = 0; /* Use the ordinary exact reads and errors. */
+            }
+            if (window_len)
+            {
+                memcpy(&actual, window + (ent->off - window_start), sizeof(actual));
+                read_header = true;
+            }
+            else
+                read_header = pg_pread(cur_fd, &actual, sizeof(actual), ent->off) == sizeof(actual);
+            if (!read_header || memcmp(&actual, &ent->hdr, sizeof(actual)) != 0)
             {
                 ShardReplayResetScanCache(ctx);
                 ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
@@ -3620,8 +3672,15 @@ ShardReplayRunUnfenced(ShardReplayCtx *ctx, uint64 bound)
                     body     = palloc(body_cap);
                 }
 
-                nb = pg_pread(cur_fd, body, ent->hdr.data_len,
-                              ent->off + (off_t) sizeof(PartWALRecord));
+                if (window_len)
+                {
+                    memcpy(body, window + (ent->off - window_start) + sizeof(PartWALRecord),
+                           ent->hdr.data_len);
+                    nb = ent->hdr.data_len;
+                }
+                else
+                    nb = pg_pread(cur_fd, body, ent->hdr.data_len,
+                                  ent->off + (off_t) sizeof(PartWALRecord));
                 if (nb != (ssize_t) ent->hdr.data_len)
                     ereport(ERROR,
                             (errcode_for_file_access(),
