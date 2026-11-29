@@ -939,6 +939,7 @@ partwal_find_record_indexed(Oid partition_id, uint64 target,
 	off_t		off = 0;
 	bool		extend;
 	int			since;
+	const PwIdxPoint *checkpoint = NULL;
 
 	if (ix == NULL)
 		return 0;
@@ -969,33 +970,7 @@ partwal_find_record_indexed(Oid partition_id, uint64 target,
 		extend = (best == ix->npoints - 1);
 		since = 0;
 
-		/* 核对检查点：该偏移处必须还是那一条记录 */
-		{
-			char		filepath[MAXPGPATH];
-			int			fd;
-			PartWALRecord rec;
-			bool		ok = false;
-
-			snprintf(filepath, MAXPGPATH, "%s/%s/%u/%s", DataDir,
-					 PARTITION_WAL_DIR, partition_id, ix->segs[seg]);
-			fd = OpenTransientFile(filepath, O_RDONLY | PG_BINARY);
-			if (fd >= 0)
-			{
-				if (lseek(fd, off, SEEK_SET) == off &&
-					read(fd, &rec, sizeof(PartWALRecord)) == (ssize_t) sizeof(PartWALRecord) &&
-					rec.magic == PARTWAL_MAGIC &&
-					rec.partition_id == partition_id &&
-					rec.partition_lsn == ix->points[best].plsn &&
-					rec.data_len == ix->points[best].data_len)
-					ok = true;
-				CloseTransientFile(fd);
-			}
-			if (!ok)
-			{
-				pwidx_drop(ix);
-				return -1;
-			}
-		}
+		checkpoint = &ix->points[best];
 	}
 	else
 	{
@@ -1032,9 +1007,28 @@ partwal_find_record_indexed(Oid partition_id, uint64 target,
 			return -1;
 		}
 
-		while (read(fd, &rec, sizeof(PartWALRecord)) == (ssize_t) sizeof(PartWALRecord))
+		for (;;)
 		{
 			off_t		rec_off = off;
+			ssize_t		nread = read(fd, &rec, sizeof(PartWALRecord));
+
+			/* Verify the hint on the same open file used to read the result.
+			 * Replacement, short reads and stale offsets take the full path. */
+			if (checkpoint)
+			{
+				if (nread != (ssize_t) sizeof(rec) || rec.magic != PARTWAL_MAGIC ||
+					rec.partition_id != partition_id ||
+					rec.partition_lsn != checkpoint->plsn ||
+					rec.data_len != checkpoint->data_len)
+				{
+					CloseTransientFile(fd);
+					pwidx_drop(ix);
+					return -1;
+				}
+				checkpoint = NULL;
+			}
+			if (nread != (ssize_t) sizeof(rec))
+				break;
 
 			if (rec.magic != PARTWAL_MAGIC)
 				break;			/* 与全扫描一致：本段到此为止 */
