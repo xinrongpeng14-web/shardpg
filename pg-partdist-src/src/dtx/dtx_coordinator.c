@@ -1457,6 +1457,15 @@ static void
 router_begin(MultiConnection *connection, StringInfo command)
 {
     int64 gxid = TsoCurrentGxid();
+    /* Only the originating router can seal and hand off the original task
+     * sockets. A participant's connectionId is local to its backend and its
+     * outgoing sockets are invisible to that router's prepare barrier. */
+    if (branch_gid[0])
+        ereport(ERROR,
+                (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                 errmsg("a VACU participant cannot open a nested distributed transaction"),
+                 errdetail("Original branch %s has no protocol to hand off a downstream branch.", branch_gid),
+                 errhint("Issue the downstream shard operation from the originating router transaction.")));
     if (native_table_drop && !drop_utility_running)
         elog(ERROR, "finish the table drop before starting another distributed task");
     if (ShardSchemaCreateNativeCommit())
