@@ -2686,6 +2686,9 @@ typedef struct ParwalIndex
     ParwalIndexEnt  prior_boundary;
     uint64          next_after_bound;
     uint64          headers_read;
+    uint64          scan_bytes;
+    uint64          read_calls;
+    int             changed_segments;
 } ParwalIndex;
 
 #define REPLAY_SCAN_BLOCK_RECORDS 128
@@ -2919,25 +2922,40 @@ ReplayScanHeaders(ShardReplayCtx *ctx, ParwalIndex *idx, int file_idx, int fd,
                   ReplayScanSegment *save)
 {
     ReplayScanBlock block = {.start = start, .min_plsn = UINT64_MAX};
+    char buffer[8192];
+    off_t buffer_start = start, buffer_end = start;
     off_t offset = start;
+    unsigned small_headers = 0;
     int count = 0;
 
     while (offset < end)
     {
         ParwalIndexEnt entry = {.file_idx = file_idx, .off = offset};
-        ssize_t bytes;
-
         CHECK_FOR_INTERRUPTS();
-        bytes = pg_pread(fd, &entry.hdr, sizeof(entry.hdr), offset);
-        if (bytes < 0)
-            ereport(ERROR, (errcode_for_file_access(),
-                            errmsg("could not read ParWAL replay header: %m")));
-        if (bytes != sizeof(entry.hdr))
-            break;
+        if (buffer_end - offset < (off_t) sizeof(entry.hdr))
+        {
+            /* Sparse FPI runs need only their headers. Dense runs amortize
+             * the read syscall without trusting any offsets in a changed file. */
+            size_t limit = small_headers >= 8 ? sizeof(buffer) : sizeof(entry.hdr);
+            size_t request = Min((off_t) limit, end - offset);
+            ssize_t bytes = pg_pread(fd, buffer, request, offset);
+
+            idx->read_calls++;
+            if (bytes < 0)
+                ereport(ERROR, (errcode_for_file_access(),
+                                errmsg("could not read ParWAL replay header: %m")));
+            idx->scan_bytes += bytes;
+            if (bytes < (ssize_t) sizeof(entry.hdr))
+                break;
+            buffer_start = offset;
+            buffer_end = offset + bytes;
+        }
+        memcpy(&entry.hdr, buffer + (offset - buffer_start), sizeof(entry.hdr));
         idx->headers_read++;
         if (entry.hdr.magic != PARTWAL_MAGIC ||
             entry.hdr.partition_id != ctx->shard_oid)
             break;
+        small_headers = entry.hdr.data_len <= 128 ? Min(small_headers + 1, 8U) : 0;
         entry.plsn = entry.hdr.partition_lsn;
         CollectReplayEntry(idx, &entry, from, bound);
         offset += sizeof(entry.hdr) + (off_t) entry.hdr.data_len;
@@ -3002,6 +3020,8 @@ ReplayScanFile(ShardReplayCtx *ctx, ParwalIndex *idx, int file_idx, int fd,
         return;
     }
 
+    if (segment)
+        idx->changed_segments++;
     if (!segment && hash_get_num_entries(cache->segments) < REPLAY_SCAN_MAX_SEGMENTS)
     {
         segment = hash_search(cache->segments, name, HASH_ENTER, NULL);
@@ -3387,9 +3407,11 @@ ShardReplayRunUnfenced(ShardReplayCtx *ctx, uint64 bound)
 
         BuildParwalIndex(ctx, ctx->applied_part_lsn, bound, &idx);
         elog(DEBUG1, "ParWAL replay scan shard=%u from=" UINT64_FORMAT
-             " bound=" UINT64_FORMAT " segments=%d headers=" UINT64_FORMAT " us=" INT64_FORMAT,
+             " bound=" UINT64_FORMAT " segments=%d headers=" UINT64_FORMAT " us=" INT64_FORMAT
+             " scan_bytes=" UINT64_FORMAT " read_calls=" UINT64_FORMAT " changed_segments=%d",
              ctx->shard_oid, ctx->applied_part_lsn, bound, idx.nfiles,
-             idx.headers_read, GetCurrentTimestamp() - scan_started);
+             idx.headers_read, GetCurrentTimestamp() - scan_started,
+             idx.scan_bytes, idx.read_calls, idx.changed_segments);
     }
     boundary = idx.prior_boundary;
 
