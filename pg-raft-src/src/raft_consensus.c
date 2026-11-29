@@ -2833,26 +2833,31 @@ data_apply_dtx_one(RaftGroupCtx *ctx, int64 local_oid, int64 plsn, int info)
     }
     else if (info == 5)
     {
-        initStringInfo(&sql);
-        appendStringInfo(&sql,
-                         "DELETE FROM partdist.dtx_decision dd "
-                         "USING partdist.partwal_read_dtx_record(%u::oid, %lld) d "
-                         "WHERE dd.dtxid = d.dtxid",
-                         (unsigned) local_oid, (long long) plsn);
-        if (SPI_execute(sql.data, false, 0) != SPI_OK_DELETE)
-            elog(ERROR,
-                 "pg_raft: 组 %lld apply FORGET 记录（plsn=%lld）删除决议行失败",
-                 (long long) ctx->group_id, (long long) plsn);
-        pfree(sql.data);
-        initStringInfo(&sql);
-        appendStringInfo(&sql,
-                         "DELETE FROM partdist.dtx_commit_decided dd "
-                         "USING partdist.partwal_read_dtx_record(%u::oid,%lld) d "
-                         "WHERE dd.dtxid=d.dtxid",
-                         (unsigned) local_oid, (long long) plsn);
-        if (SPI_execute(sql.data, false, 0) != SPI_OK_DELETE)
-            elog(ERROR, "could not forget COMMIT decision");
-        pfree(sql.data);
+        /* Apply holds the group transition lock. A foreground decision can
+         * already own a projection row and need that transition to append.
+         * Fail the whole apply transaction on a busy row. Its cursor then
+         * retries the same FORGET, including both deletes, after release. */
+        static const char *const projections[] = {
+            "partdist.dtx_decision", "partdist.dtx_commit_decided"
+        };
+        int i;
+
+        for (i = 0; i < lengthof(projections); i++)
+        {
+            initStringInfo(&sql);
+            appendStringInfo(&sql,
+                             "WITH locked AS MATERIALIZED ("
+                             "SELECT dd.dtxid FROM %s dd "
+                             "JOIN partdist.partwal_read_dtx_record(%u::oid,%lld) d "
+                             "ON dd.dtxid=d.dtxid FOR UPDATE OF dd NOWAIT) "
+                             "DELETE FROM %s target USING locked "
+                             "WHERE target.dtxid=locked.dtxid",
+                             projections[i], (unsigned) local_oid, (long long) plsn,
+                             projections[i]);
+            if (SPI_execute(sql.data, false, 0) != SPI_OK_DELETE)
+                elog(ERROR, "could not apply FORGET to %s", projections[i]);
+            pfree(sql.data);
+        }
     }
     else if (info == 6)
     {
