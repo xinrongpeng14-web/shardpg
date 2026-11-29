@@ -8079,6 +8079,9 @@ typedef struct FollowerReplayWindow
     bool maintenance;
     bool local_image_prefix;
     bool closed_local_baseline;
+    bool freeze_after_local_end;
+    uint64 prior_local_end_term;
+    uint64 prior_local_end_base;
     bool unsafe;
     uint64 baseline;
     PartWALVerifyRecord records[SHARD_FOLLOWER_BATCH_RECORDS];
@@ -8150,7 +8153,30 @@ follower_window_record(FollowerReplayWindow *w, bool origin_known, bool foreign,
 
     if (strcmp(entry->op_type, RAFT_OP_PARWAL) || w->stopped) return true;
     if (!data_descriptor_parse(entry->payload, &d)) return false;
-    if (d.plsn <= w->after) return true;
+    if (d.plsn <= w->after)
+    {
+        /* A previous batch may already have checkpointed the image END.
+         * Only a directly adjacent FREEZE from the same writer and term
+         * can reuse that boundary. The image and catalog are reverified. */
+        if (d.plsn == w->after && origin_known && !foreign &&
+            d.flags == PARTWAL_FLAG_CTRL && d.rmid == PARTWAL_CTRL_RMID &&
+            d.info == PARTWAL_CTRL_BASELINE_END && d.nbytes == sizeof(PartWALCtrlBaselineEnd))
+        {
+            PartWALCtrlBaselineEnd end;
+            if (!raft_journal_decode(index, term, bytes, len, &decoded, &hex) ||
+                !hex || strlen(hex) != 2 * sizeof(end))
+                return false;
+            if (hex_decode(hex, strlen(hex), (char *) &end) != sizeof(end))
+                return false;
+            pfree(hex);
+            if (end.base_plsn > 0 && end.base_plsn < d.plsn)
+            {
+                w->prior_local_end_term = term;
+                w->prior_local_end_base = end.base_plsn;
+            }
+        }
+        return true;
+    }
     control = (d.flags & PARTWAL_FLAG_CTRL) != 0;
     if (!w->count)
     {
@@ -8160,7 +8186,7 @@ follower_window_record(FollowerReplayWindow *w, bool origin_known, bool foreign,
     /* A former writer can certify its own complete directed image export.
      * Only exact terminal/freeze evidence may precede the image. Preserve
      * ordinary local writes and unsupported effects for native recovery. */
-    if (w->local_image_prefix && w->closed_local_baseline)
+    if (w->local_image_prefix && (w->closed_local_baseline || w->freeze_after_local_end))
     {
         w->stopped = true;
         return true;
@@ -8194,6 +8220,10 @@ follower_window_record(FollowerReplayWindow *w, bool origin_known, bool foreign,
     }
     if (w->local_image_prefix && control && d.info == PARTWAL_CTRL_BASELINE_END)
         w->closed_local_baseline = true;
+    if (!w->count && w->local_image_prefix && w->prior_local_end_term &&
+        w->prior_local_end_term == term && d.flags == PARTWAL_FLAG_CTRL &&
+        d.rmid == PARTWAL_CTRL_RMID && d.info == PARTWAL_CTRL_FREEZE_UPDATE)
+        w->freeze_after_local_end = true;
     w->records[w->count++] = (PartWALVerifyRecord){d.plsn, d.orig_lsn, d.gxid,
                                       d.rmid, d.info, d.flags, d.nbytes, raw};
     w->bytes += d.nbytes;
@@ -24835,11 +24865,16 @@ pg_raft_replay_follower_batch(PG_FUNCTION_ARGS)
             typedef bool (*ImageVerifier)(Oid, int64, int64, const PartWALVerifyRecord *, int);
             ImageVerifier image = *find_rendezvous_variable("partdist_verify_local_image_prefix_v1");
             int64 handover = 0, physical = 0, inventory = 0;
+            /* The native handover scan requires actual local DATA. For a
+             * standalone FREEZE, include the preceding image named by END
+             * in that proof, without moving the durable replay start. */
+            int64 epoch_start = window.freeze_after_local_end ?
+                (int64) window.prior_local_end_base - 1 : (int64) batch.start;
 
             ShardFollowerReplayFn execute_image = *find_rendezvous_variable("partdist_follower_image_batch_v1");
 
-            valid = window.closed_local_baseline && image && execute_image &&
-                data_scan_local_epoch(&ctx,last,committed,batch.start,&handover) &&
+            valid = (window.closed_local_baseline || window.freeze_after_local_end) && image && execute_image &&
+                data_scan_local_epoch(&ctx,last,committed,epoch_start,&handover) &&
                 handover >= batch.end && raft_retirement_transactions_idle() &&
                 data_verify_rdl_physical_mode(&ctx,last,&physical,&inventory,true) &&
                 inventory == physical && physical > batch.end &&

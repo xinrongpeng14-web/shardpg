@@ -119,6 +119,27 @@ int main(void)
     assert(!w.local_image_prefix && w.count==0);
     w=(FollowerReplayWindow){.after=10}; page(&w,11,true,false,RM_HEAP_ID);
     assert(w.unsafe && !w.closed_local_baseline && w.count==0);
+    /* The previous durable batch ended immediately before a local FREEZE. */
+    end.base_plsn=11;
+    w=(FollowerReplayWindow){.after=13};
+    visit(&w,13,true,false,PARTWAL_FLAG_CTRL,PARTWAL_CTRL_RMID,PARTWAL_CTRL_BASELINE_END,&end,sizeof(end));
+    visit(&w,14,true,false,PARTWAL_FLAG_CTRL,PARTWAL_CTRL_RMID,PARTWAL_CTRL_FREEZE_UPDATE,&end,sizeof(end));
+    page(&w,15,true,true,RM_XLOG_ID);
+    assert(w.freeze_after_local_end && w.prior_local_end_base==11 && w.count==1 && w.stopped && !w.unsafe);
+    w=(FollowerReplayWindow){.after=13}; end.base_plsn=13;
+    visit(&w,13,true,false,PARTWAL_FLAG_CTRL,PARTWAL_CTRL_RMID,PARTWAL_CTRL_BASELINE_END,&end,sizeof(end));
+    visit(&w,14,true,false,PARTWAL_FLAG_CTRL,PARTWAL_CTRL_RMID,PARTWAL_CTRL_FREEZE_UPDATE,&end,sizeof(end));
+    assert(!w.freeze_after_local_end); end.base_plsn=11;
+    w=(FollowerReplayWindow){.after=13};
+    visit(&w,13,true,true,PARTWAL_FLAG_CTRL,PARTWAL_CTRL_RMID,PARTWAL_CTRL_BASELINE_END,&end,sizeof(end));
+    visit(&w,14,true,false,PARTWAL_FLAG_CTRL,PARTWAL_CTRL_RMID,PARTWAL_CTRL_FREEZE_UPDATE,&end,sizeof(end));
+    assert(!w.freeze_after_local_end);
+    w=(FollowerReplayWindow){.after=13,.prior_local_end_term=3};
+    visit(&w,14,true,false,PARTWAL_FLAG_CTRL,PARTWAL_CTRL_RMID,PARTWAL_CTRL_FREEZE_UPDATE,&end,sizeof(end));
+    assert(!w.freeze_after_local_end);
+    w=(FollowerReplayWindow){.after=13,.prior_local_end_term=4};
+    page(&w,14,true,false,RM_XLOG_ID);
+    assert(!w.freeze_after_local_end && w.unsafe);
     return 0;
 }
 '''
