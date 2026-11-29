@@ -21,6 +21,7 @@
 #include "access/xlogreader.h"
 #include "port/pg_crc32c.h"
 #include "storage/lwlock.h"
+#include "storage/lock.h"
 #include "storage/relfilelocator.h"
 #include "utils/hsearch.h"
 #include "utils/timestamp.h"
@@ -262,6 +263,7 @@ typedef struct ShardReplayCtx
     uint64             locmap_gen;
 
     /* 段文件流读取状态 */
+    bool follower_local_image;
     const struct ShardFollowerBatch *follower;
     int                seg_fd;
     uint64             seg_segno;          /* 当前段文件号（文件名序）        */
@@ -380,6 +382,16 @@ typedef bool (*ShardFollowerMappingFn)(Oid, uint64 *);
 typedef bool (*ShardFollowerReplayFn)(Oid, const ShardFollowerBatch *);
 typedef bool (*ShardFollowerGuardFn)(Oid, const ShardFollowerBatch *, bool);
 
+/* Captured by the connected image verifier; the database-less executor
+ * must overlap its locks before confirming a single former-writer record. */
+typedef struct ReplayImageLocks
+{
+    Oid database;
+    VirtualTransactionId verifier;
+    int count;
+    Oid relations[SHARD_FILESET_MAX_RELS];
+} ReplayImageLocks;
+
 typedef struct ReplayShardSlot
 {
     Oid     shard_oid;      /* InvalidOid = 空槽 */
@@ -442,6 +454,7 @@ typedef struct ReplayShardSlot
 
     TimestampTz retry_after;
     ShardFollowerBatch follower_batch;
+    ReplayImageLocks image_locks;
     uint64  target_plsn;    /* 触发目标；<= applied 即无待办（惰性的核心） */
     uint64  applied;        /* worker 单写、其他进程只读 */
     int     state;          /* ReplayState */
@@ -543,6 +556,9 @@ extern bool PartDistFlushExemptHook(const RelFileLocator *rlocator);
  * 以及 438 基线路径完全不受影响）。
  */
 extern bool ShardReplicaIsLocal(Oid relid);
+struct PartWALVerifyRecord;
+extern bool PartDistVerifyLocalImagePrefix(Oid shard, int64 retained, int64 prefix,
+                                           const struct PartWALVerifyRecord *records, int count);
 extern Datum PartDistVerifyReplayPrefix(Oid shard, int64 retained, int64 prefix);
 /* P7-N70：本节点上该分片的回放槽位是否已置"已升主"（已升主就不许再回放别人的流） */
 extern bool ReplaySlotPromoted(Oid shard_oid);

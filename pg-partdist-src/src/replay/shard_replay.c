@@ -70,6 +70,51 @@
 /* loc_map 装载                                                        */
 /* ================================================================== */
 
+/* A certified former-writer batch can cross several fileset records while
+ * its durable checkpoint remains at start. Publish both namespaces in one
+ * rename. The CRC-checked apply checkpoint selects the only usable mapping,
+ * including after an immediate stop on either side of its own rename. */
+typedef struct ReplayImageMapWindow
+{
+    uint32 magic;
+    Oid shard;
+    uint64 start;
+    uint64 end;
+    ReplayLocMapFile before;
+    ReplayLocMapFile after;
+    pg_crc32c crc;
+} ReplayImageMapWindow;
+
+#define REPLAY_IMAGE_MAP_MAGIC UINT32_C(0x4d415057)
+
+static bool
+ReplayReadImageMap(int fd, Oid shard, ReplayLocMapFile *map)
+{
+    ReplayImageMapWindow window;
+    ShardApplyCheckpoint checkpoint;
+    pg_crc32c crc;
+    ssize_t bytes;
+
+    do {
+        bytes = pg_pread(fd, &window, sizeof(window), 0);
+    } while (bytes < 0 && errno == EINTR);
+    if (bytes != sizeof(window) || window.magic != REPLAY_IMAGE_MAP_MAGIC ||
+        window.shard != shard || !window.start || window.start >= window.end)
+        return false;
+    INIT_CRC32C(crc);
+    COMP_CRC32C(crc, &window, offsetof(ReplayImageMapWindow, crc));
+    FIN_CRC32C(crc);
+    if (!EQ_CRC32C(crc, window.crc) || !ReadApplyCheckpoint(shard, &checkpoint, NULL))
+        return false;
+    if (checkpoint.durable_part_lsn == window.start)
+        *map = window.before;
+    else if (checkpoint.durable_part_lsn >= window.end)
+        *map = window.after;
+    else
+        return false;
+    return true;
+}
+
 bool
 ShardReplayReadLocMap(Oid shard_oid, ReplayLocMapFile *lm, const char **reason)
 {
@@ -105,7 +150,9 @@ ShardReplayReadLocMap(Oid shard_oid, ReplayLocMapFile *lm, const char **reason)
         if (fstat(fd, &st) != 0)
             ereport(ERROR, (errcode_for_file_access(),
                             errmsg("pg_partdist: cannot stat locmap \"%s\": %m", path)));
-        if (!S_ISREG(st.st_mode) || st.st_size != (off_t) sizeof(*lm))
+        if (S_ISREG(st.st_mode) && st.st_size == sizeof(ReplayImageMapWindow))
+            wrong_size = !ReplayReadImageMap(fd, shard_oid, lm);
+        else if (!S_ISREG(st.st_mode) || st.st_size != (off_t) sizeof(*lm))
             wrong_size = true;
         else
         {
@@ -198,8 +245,9 @@ ShardReplayReadLocMapForRecovery(Oid shard_oid, ReplayLocMapFile *lm,
     if (fd < 0)
         return false;
     if (fstat(fd, &before) != 0 || !S_ISREG(before.st_mode) ||
-        before.st_nlink != 1 || before.st_size != sizeof(current) ||
-        read(fd, &current, sizeof(current)) != sizeof(current) ||
+        before.st_nlink != 1 ||
+        !(before.st_size == sizeof(current) ? read(fd, &current, sizeof(current)) == sizeof(current) :
+          before.st_size == sizeof(ReplayImageMapWindow) && ReplayReadImageMap(fd, shard_oid, &current)) ||
         memcmp(lm, &current, sizeof(current)) != 0 || !enableFsync ||
         pg_fsync(fd) != 0)
         goto done;
@@ -230,16 +278,16 @@ ShardReplayStorageEnter(Oid shard)
 }
 
 static void
-ShardReplayWriteLocMapUnlocked(const ReplayLocMapFile *lm)
+ShardReplayWriteLocMapUnlocked(Oid shard, const void *contents, size_t length)
 {
     char    path[MAXPGPATH];
     char    tmp[MAXPGPATH];
     int     fd;
     ssize_t nb;
 
-    InitPartitionWALDirectory(lm->shard_oid);
+    InitPartitionWALDirectory(shard);
     snprintf(path, MAXPGPATH, "%s/%s/%u/%s",
-             DataDir, PARTITION_WAL_DIR, lm->shard_oid,
+             DataDir, PARTITION_WAL_DIR, shard,
              REPLAY_LOCMAP_FILENAME);
     snprintf(tmp, MAXPGPATH, "%s.tmp", path);
 
@@ -251,10 +299,10 @@ ShardReplayWriteLocMapUnlocked(const ReplayLocMapFile *lm)
                         tmp)));
 
     do {
-        nb = write(fd, lm, sizeof(*lm));
+        nb = write(fd, contents, length);
     } while (nb < 0 && errno == EINTR);
 
-    if (nb != (ssize_t) sizeof(*lm) || pg_fsync(fd) != 0)
+    if (nb != (ssize_t) length || pg_fsync(fd) != 0)
     {
         CloseTransientFile(fd);
         (void) unlink(tmp);
@@ -273,17 +321,42 @@ ShardReplayWriteLocMapUnlocked(const ReplayLocMapFile *lm)
     durable_rename(tmp, path, ERROR);
 }
 
+static void
+ReplayStoreLocMap(Oid shard, const void *contents, size_t length)
+{
+    volatile bool released = false;
+    ShardReplayStorageEnter(shard);
+    PG_TRY(); { ShardReplayWriteLocMapUnlocked(shard, contents, length); }
+    PG_FINALLY(); { released = ShardStorageReleaseWriteLock(shard); }
+    PG_END_TRY();
+    if (!released) elog(ERROR, "shard storage write lock was lost");
+}
+
 void
 ShardReplayWriteLocMap(const ReplayLocMapFile *lm)
 {
-    volatile bool released = false;
     if (lm == NULL || !OidIsValid(lm->shard_oid))
         ereport(ERROR, (errmsg("invalid replay mapping identity")));
-    ShardReplayStorageEnter(lm->shard_oid);
-    PG_TRY(); { ShardReplayWriteLocMapUnlocked(lm); }
-    PG_FINALLY(); { released = ShardStorageReleaseWriteLock(lm->shard_oid); }
-    PG_END_TRY();
-    if (!released) elog(ERROR, "shard storage write lock was lost");
+    ReplayStoreLocMap(lm->shard_oid, lm, sizeof(*lm));
+}
+
+static void
+ReplayStoreImageMap(const ShardReplayCtx *ctx, const ReplayLocMapFile *next)
+{
+    ReplayImageMapWindow window = {0};
+
+    window.magic = REPLAY_IMAGE_MAP_MAGIC;
+    window.shard = ctx->shard_oid;
+    window.start = ctx->follower->start;
+    window.end = ctx->follower->end;
+    if (ctx->durable_part_lsn != window.start ||
+        !ShardReplayReadLocMapForRecovery(window.shard, &window.before, NULL))
+        ereport(ERROR, (errmsg("former writer mapping lost its durable starting state")));
+    window.after = *next;
+    INIT_CRC32C(window.crc);
+    COMP_CRC32C(window.crc, &window, offsetof(ReplayImageMapWindow, crc));
+    FIN_CRC32C(window.crc);
+    ReplayStoreLocMap(window.shard, &window, sizeof(window));
 }
 
 /*
@@ -2644,7 +2717,10 @@ ApplyCtrlRecord(ShardReplayCtx *ctx, const PartWALRecord *hdr,
     ctx->loc_map = new_map;
 
     /* 持久化 + 刷新槽位（豁免钩子的数据源）*/
-    ShardReplayWriteLocMap(&lm);
+    if (ctx->follower && ctx->follower_local_image)
+        ReplayStoreImageMap(ctx, &lm);
+    else
+        ShardReplayWriteLocMap(&lm);
     ctx->base_part_lsn = lm.base_part_lsn;      /* T6.2：与文件保持一致 */
     ReplaySlotRefreshLocs(ctx->shard_oid);
 
@@ -3619,7 +3695,10 @@ ShardReplayRunUnfenced(ShardReplayCtx *ctx, uint64 bound)
                 REPLAY_TRACE("TRACE dtx skip: plsn=%llu kind=%u",
                              (unsigned long long) expected, ent->hdr.info);
             }
-            else
+            /* A former writer's directed export contains image copies of
+             * pages already verified and synced at this exact boundary. The
+             * ordinary control handlers still establish the mapping and END. */
+            else if (!ctx->follower || !ctx->follower_local_image)
                 ApplyDataRecord(ctx, &ent->hdr, body);
 
             REPLAY_TRACE("TRACE apply done: plsn=%llu",
@@ -3649,8 +3728,12 @@ ShardReplayRunUnfenced(ShardReplayCtx *ctx, uint64 bound)
         pos++;
 
         /* Reclaim must complete before any later record reuses a raw XID. */
-        if ((PartWALRecordIsCtrl(&ent->hdr) && ent->hdr.info == PARTWAL_CTRL_SHARD_XID_STATE) ||
-            ctx->pending_vacuum_wm || ctx->records_since_ckpt >= (uint64) replay_checkpoint_records)
+        /* A non-target image exports existing pages and CLOG, with no XID
+         * replacement or reclamation. Keep its certificate indivisible on
+         * disk so a restart can repeat the same full comparison. */
+        if ((!ctx->follower || !ctx->follower_local_image) &&
+            ((PartWALRecordIsCtrl(&ent->hdr) && ent->hdr.info == PARTWAL_CTRL_SHARD_XID_STATE) ||
+             ctx->pending_vacuum_wm || ctx->records_since_ckpt >= (uint64) replay_checkpoint_records))
             ShardReplayDoCheckpoint(ctx);
     }
 
@@ -3669,6 +3752,9 @@ ShardReplayRunUnfenced(ShardReplayCtx *ctx, uint64 bound)
     if (idx.files != NULL)
         pfree(idx.files);
 
+    if (ctx->follower && ctx->follower_local_image && ctx->applied_part_lsn != bound)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("former writer image batch stopped before its certified end")));
     /* 每轮收尾：落一次 checkpoint（若有进展） */
     ShardReplayDoCheckpoint(ctx);
 

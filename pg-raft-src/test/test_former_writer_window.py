@@ -1,0 +1,132 @@
+"""Exercise the production follower window, with the already-decoded RDL input supplied by a fixture."""
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+raft = Path(__file__).resolve().parents[1]
+source = (raft / "src/raft_consensus.c").read_text()
+
+
+def definition(pattern):
+    match = re.search(pattern, source, re.S)
+    assert match, pattern
+    return match.group()
+
+
+wire = "\n".join(definition(r"typedef struct " + name + r"\n\{.*?\n} " + name + ";")
+                 for name in ("DataPhysicalDescriptor", "FollowerReplayWindow"))
+functions = "\n".join(definition(r"static bool\n" + name + r"\(.*?\n\}")
+                      for name in ("follower_metadata_control", "follower_local_image_record",
+                                   "follower_window_record"))
+
+fixture = r'''
+#include "postgres.h"
+#include "access/rmgr.h"
+#include "access/xlogrecord.h"
+#include "catalog/pg_control.h"
+#include "dtx_record.h"
+#include "partition_wal_header.h"
+#include "shard_native_storage.h"
+#include "shard_replay.h"
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define RAFT_OP_PARWAL "OP_PARWAL"
+#define FOLLOWER_BATCH_RECORDS 32
+#define FOLLOWER_BATCH_BYTES (256 * 1024)
+#define palloc malloc
+#define pfree free
+typedef struct { const char *op_type, *payload; } RaftLogEntry;
+static int pg_raft_node_id = 2;
+'''
+mocks = r'''
+static DataPhysicalDescriptor current;
+static bool data_descriptor_parse(const char *payload, DataPhysicalDescriptor *d)
+{
+    (void)payload;
+    *d = current;
+    return true;
+}
+static bool raft_journal_decode(uint64 index, uint64 term, const void *bytes,
+                                size_t len, RaftLogEntry *out, char **hex)
+{
+    (void)index; (void)term; (void)out;
+    const unsigned char *p = bytes;
+    const char alphabet[] = "0123456789abcdef";
+    *hex = malloc(2 * len + 1);
+    for (size_t i=0; i<len; i++)
+    {
+        (*hex)[2*i] = alphabet[p[i] >> 4];
+        (*hex)[2*i+1] = alphabet[p[i] & 15];
+    }
+    (*hex)[2*len] = 0;
+    return true;
+}
+static unsigned decode(char c) { return c<='9' ? c-'0' : c-'a'+10; }
+static size_t fixture_decode(const char *s, size_t n, char *out)
+{
+    for (size_t i=0; i<n; i+=2) *out++ = (decode(s[i])<<4) | decode(s[i+1]);
+    return n/2;
+}
+#define hex_decode fixture_decode
+'''
+cases = r'''
+static void visit(FollowerReplayWindow *w, uint64 pos, bool known, bool foreign,
+                  uint8 flags, uint8 rmid, uint8 info, const void *body, size_t len)
+{
+    RaftLogEntry entry = {RAFT_OP_PARWAL, ""};
+    current = (DataPhysicalDescriptor){.plsn=pos, .flags=flags, .rmid=rmid, .info=info, .nbytes=len};
+    assert(follower_window_record(w,known,foreign,pos+10,4,body,len,&entry));
+}
+static void begin(FollowerReplayWindow *w, int target)
+{
+    PartWALCtrlFilesetUpdate hdr = {.flags=PARTWAL_FSUPD_FULL_BASELINE,.reserved=target};
+    visit(w,11,true,false,PARTWAL_FLAG_CTRL,PARTWAL_CTRL_RMID,PARTWAL_CTRL_FILESET_UPDATE,&hdr,sizeof(hdr));
+}
+static void page(FollowerReplayWindow *w,uint64 pos,bool known,bool foreign,uint8 rmid)
+{
+    char byte=0;
+    visit(w,pos,known,foreign,PARTWAL_FLAG_DATA,rmid,XLOG_FPI,&byte,1);
+}
+int main(void)
+{
+    PartWALCtrlBaselineEnd end = {.base_plsn=11};
+    FollowerReplayWindow w = {.after=10};
+    begin(&w,4);
+    page(&w,12,true,false,RM_XLOG_ID);
+    visit(&w,13,true,false,PARTWAL_FLAG_CTRL,PARTWAL_CTRL_RMID,PARTWAL_CTRL_BASELINE_END,&end,sizeof(end));
+    page(&w,14,true,true,RM_HEAP_ID);
+    assert(w.local_image_prefix && w.closed_local_baseline && !w.baseline && !w.unsafe && w.count==3);
+
+    w=(FollowerReplayWindow){.after=10}; begin(&w,2);
+    assert(w.unsafe && !w.closed_local_baseline);
+    w=(FollowerReplayWindow){.after=10}; begin(&w,4); page(&w,13,true,false,RM_XLOG_ID);
+    assert(w.unsafe && w.count==1);
+    w=(FollowerReplayWindow){.after=10}; begin(&w,4); page(&w,12,true,true,RM_XLOG_ID);
+    assert(w.unsafe && w.count==1);
+    w=(FollowerReplayWindow){.after=10}; begin(&w,4); page(&w,12,true,false,RM_HEAP_ID);
+    assert(w.unsafe && w.count==1);
+    w=(FollowerReplayWindow){.after=10}; begin(&w,4);
+    visit(&w,12,true,false,PARTWAL_FLAG_CTRL,PARTWAL_CTRL_RMID,PARTWAL_CTRL_DDL_HINT,"x",1);
+    assert(w.unsafe && !w.closed_local_baseline);
+    w=(FollowerReplayWindow){.after=10}; begin(&w,4); end.base_plsn++;
+    visit(&w,12,true,false,PARTWAL_FLAG_CTRL,PARTWAL_CTRL_RMID,PARTWAL_CTRL_BASELINE_END,&end,sizeof(end));
+    assert(w.unsafe && !w.closed_local_baseline);
+    w=(FollowerReplayWindow){.after=10}; page(&w,11,false,false,RM_HEAP_ID);
+    assert(!w.local_image_prefix && w.count==0);
+    w=(FollowerReplayWindow){.after=10}; page(&w,11,true,false,RM_HEAP_ID);
+    assert(w.unsafe && !w.closed_local_baseline && w.count==0);
+    return 0;
+}
+'''
+headers = subprocess.check_output([os.environ.get("PG_CONFIG", "pg_config"), "--includedir-server"], text=True).strip()
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp)
+    (path / "window.c").write_text(fixture + wire + mocks + functions + cases)
+    subprocess.run(["cc", "-std=gnu11", "-I" + headers, "-I" + str(raft.parent / "pg-partdist-src/include"),
+                    str(path / "window.c"), "-o", str(path / "window")], check=True)
+    subprocess.run([str(path / "window")], check=True)
+print("PASS former-writer window accepts one closed, contiguous, non-target export and yields unsupported effects")

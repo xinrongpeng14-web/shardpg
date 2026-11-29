@@ -1088,7 +1088,7 @@ image_pages_match(ImageProof *proof, Oid shard, int64 boundary, bool allow_lag)
 }
 
 static Datum
-verify_shard_log_image(Oid shard, int64 boundary, uint64 directed_start, int64 retained, bool allow_lag)
+verify_shard_log_image(Oid shard, int64 boundary, uint64 directed_start, int64 retained, bool allow_lag, bool pin_files)
 {
     Oid relids[SHARD_FILESET_MAX_RELS];
     ImageProof *proof;HASHCTL ctl={0};
@@ -1116,6 +1116,14 @@ verify_shard_log_image(Oid shard, int64 boundary, uint64 directed_start, int64 r
     proof->relations[0]=relation_open(shard,NoLock);
     if(!PartDistReplaySchemaPresent(shard) || BuildShardFileSetEx(shard,&proof->local,relids)<1 || relids[0]!=shard)
         elog(ERROR,"logged-image comparison requires the durable immutable replica schema");
+    /* A toast relation or an index can have an independent locker.
+     * Preserve all images from before the first comparison through the
+     * worker's overlapping ShareLocks, including VACUUM and file rewrites. */
+    if (pin_files)
+        for (i = 1; i < proof->local.nrels; i++)
+            if (!ConditionalLockRelationOid(relids[i], ShareLock))
+                ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                                errmsg("former writer image fileset is busy")));
     ctl.keysize=sizeof(ImageKey);ctl.entrysize=sizeof(ImagePage);
     proof->pages=hash_create("replica logged pages",128,&ctl,HASH_ELEM|HASH_BLOBS);
     ctl.keysize=sizeof(TransactionId);ctl.entrysize=sizeof(ImageOutcome);
@@ -1253,7 +1261,121 @@ PG_FUNCTION_INFO_V1(partdist_shard_log_image_status);
 Datum
 partdist_shard_log_image_status(PG_FUNCTION_ARGS)
 {
-    return verify_shard_log_image(PG_GETARG_OID(0), PG_GETARG_INT64(1), 0, 0, false);
+    return verify_shard_log_image(PG_GETARG_OID(0), PG_GETARG_INT64(1), 0, 0, false,false);
+}
+
+/* Authorize only the exact image before the foreign suffix. The relation
+ * stays locked through dispatch and the comparison includes referenced CLOG
+ * slots and the canonical decisions behind terminal prepared branches. */
+static bool
+local_terminal_matches(Oid shard, const PartWALVerifyRecord *record)
+{
+    const TxnMarkerPayload *m = (const TxnMarkerPayload *)record->data;
+    ShardClogSlot slot = {0};
+    TransactionId xid;
+    int op = record->info & XLOG_XACT_OPMASK;
+
+    if (record->rmid != RM_XACT_ID || record->len < sizeof(*m) || m->nsubxacts ||
+        (m->flags & ~PARTWAL_MARKER_KNOWN_FLAGS) ||
+        !(m->flags & PARTWAL_MARKER_HAS_SHARD_XID) ||
+        !(m->flags & PARTWAL_MARKER_STS_IS_TSO) || !m->start_ts ||
+        record->len != TxnMarkerPayloadSizeEx(0,m->flags) ||
+        !(op == XLOG_XACT_COMMIT || op == XLOG_XACT_ABORT))
+        return false;
+    xid = *TxnMarkerShardXidPtr(m);
+    if (!TransactionIdIsNormal(xid) || !record->gxid ||
+        (op == XLOG_XACT_COMMIT && (!(m->flags & PARTWAL_MARKER_CTS_IS_TSO) || !m->commit_ts)) ||
+        (op == XLOG_XACT_ABORT && m->commit_ts))
+        return false;
+    slot.global_xid = record->gxid;
+    slot.status = op == XLOG_XACT_COMMIT ? TXN_COMMITTED : TXN_ABORTED;
+    slot.start_ts = m->start_ts;
+    slot.commit_ts = m->commit_ts;
+    if (!ShardClogVerifyAndSyncSlot(shard, xid, &slot))
+        return false;
+    /* This narrow online path accepts a terminal only with its original
+     * branch identity and a matching independently durable decision. */
+    if (SPI_connect() != SPI_OK_CONNECT)
+        elog(ERROR, "cannot verify former writer branch decision");
+    {
+        bool isnull;
+        bool matched = false;
+        Datum value;
+
+        if (SPI_execute_with_args(
+                "SELECT dtxid>0 AND coord_gsid>0 AND transport_gxid=$4 AND verdict=$5 AND commit_ts=$6 "
+                "FROM partdist.prepared_branch_decision($1,$2,$3)", 6,
+                (Oid[]){OIDOID, INT8OID, INT8OID, INT8OID, INT4OID, INT8OID},
+                (Datum[]){ObjectIdGetDatum(shard), Int64GetDatum(xid), Int64GetDatum(slot.start_ts),
+                          Int64GetDatum(slot.global_xid), Int32GetDatum(op == XLOG_XACT_COMMIT ? 1 : 2),
+                          Int64GetDatum(slot.commit_ts)}, NULL, false, 2) == SPI_OK_SELECT && SPI_processed == 1)
+        {
+            value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
+            matched = !isnull && DatumGetBool(value);
+        }
+        SPI_finish();
+        return matched;
+    }
+}
+
+static bool
+local_freeze_matches(Oid shard, const PartWALVerifyRecord *record)
+{
+    const PartWALCtrlFreezeUpdate *u = (const PartWALCtrlFreezeUpdate *)record->data;
+    const PartWALFreezeEntry *entries;
+    Relation heap;
+    bool valid = true;
+    bool seen_main = false, seen_toast = false;
+
+    if (record->len < sizeof(*u) || u->flags || !u->nrels || u->nrels > 2 ||
+        record->len != PartWALCtrlFreezeUpdateSize(u->nrels))
+        return false;
+    entries = (const PartWALFreezeEntry *) (u + 1);
+    heap = relation_open(shard, NoLock);
+    for (int i = 0; i < u->nrels && valid; i++)
+    {
+        const PartWALFreezeEntry *e = &entries[i];
+        Relation rel;
+
+        if (e->reserved || e->ord || !(e->role == SHARD_REL_MAIN ||
+            (e->role == SHARD_REL_TOAST && OidIsValid(heap->rd_rel->reltoastrelid))))
+        {
+            valid = false;
+            break;
+        }
+        if ((e->role == SHARD_REL_MAIN && seen_main) || (e->role == SHARD_REL_TOAST && seen_toast))
+        {
+            valid = false;
+            break;
+        }
+        if (e->role == SHARD_REL_MAIN)
+            seen_main = true;
+        else
+            seen_toast = true;
+        rel = e->role == SHARD_REL_MAIN ? heap : relation_open(heap->rd_rel->reltoastrelid,AccessShareLock);
+        valid = rel->rd_rel->relfrozenxid == e->relfrozenxid && rel->rd_rel->relminmxid == e->relminmxid;
+        if (rel != heap) relation_close(rel,AccessShareLock);
+    }
+    relation_close(heap,NoLock);
+    return valid;
+}
+
+bool
+PartDistVerifyLocalImagePrefix(Oid shard, int64 retained, int64 prefix,
+                              const PartWALVerifyRecord *records, int count)
+{
+    if (!records || count <= 0 || prefix <= 0 || retained <= prefix ||
+        !verify_shard_log_image(shard,prefix,0,retained,false,true))
+        return false;
+    for (int i = 0; i < count; i++)
+    {
+        if (records[i].flags == PARTWAL_FLAG_MARKER && !local_terminal_matches(shard,&records[i]))
+            return false;
+        if (records[i].flags == PARTWAL_FLAG_CTRL && records[i].info == PARTWAL_CTRL_FREEZE_UPDATE &&
+            !local_freeze_matches(shard,&records[i]))
+            return false;
+    }
+    return true;
 }
 
 Datum
@@ -1264,11 +1386,11 @@ PartDistVerifyReplayPrefix(Oid shard, int64 retained, int64 prefix)
     Datum full;
 
     MemoryContextSwitchTo(probe);
-    full = verify_shard_log_image(shard, retained, 0, 0, true);
+    full = verify_shard_log_image(shard, retained, 0, 0, true,false);
     MemoryContextSwitchTo(parent);
     if (full) return full;
     MemoryContextDelete(probe);
-    return verify_shard_log_image(shard, prefix, 0, retained, false);
+    return verify_shard_log_image(shard, prefix, 0, retained, false,false);
 }
 
 bool
@@ -1278,7 +1400,7 @@ PartDistVerifyLearnerCrashImage(const ShardManagedDatabaseProofV1 *binding, Oid 
     if (!binding || !ShardRecoveryExclusiveHeld(binding) || !OidIsValid(shard) ||
         !begin || begin >= end || end > PG_INT64_MAX)
         return false;
-    (void)verify_shard_log_image(shard, (int64)end, begin, 0, false);
+    (void)verify_shard_log_image(shard, (int64)end, begin, 0, false,false);
     return true;
 }
 

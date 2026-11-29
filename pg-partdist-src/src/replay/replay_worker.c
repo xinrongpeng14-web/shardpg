@@ -91,6 +91,7 @@ bool replay_debug_trace            = false;
 
 static bool ReplayFollowerMapping(Oid shard, uint64 *mapping);
 static bool ReplayFollowerBatch(Oid shard, const ShardFollowerBatch *batch);
+static bool ReplayFollowerImageBatch(Oid shard, const ShardFollowerBatch *batch);
 
 void
 DefineReplayGUCs(void)
@@ -105,6 +106,7 @@ DefineReplayGUCs(void)
 
     *find_rendezvous_variable("partdist_follower_mapping_v1") = (void *) ReplayFollowerMapping;
     *find_rendezvous_variable("partdist_follower_replay_batch_v1") = (void *) ReplayFollowerBatch;
+    *find_rendezvous_variable("partdist_follower_image_batch_v1") = (void *) ReplayFollowerImageBatch;
 
     DefineCustomIntVariable("pg_partdist.replay_workers",
                             "Replay worker 池大小（FRD §7：池 + 轮转认领）",
@@ -515,7 +517,7 @@ pg_partdist_replay_mapping_status(PG_FUNCTION_ARGS)
             PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum("{\"state\":\"missing\"}")));
         ereport(ERROR, (errcode_for_file_access(), errmsg("cannot inspect replay mapping: %m")));
     }
-    if (!S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_size != sizeof(map) ||
+    if (!S_ISREG(st.st_mode) || st.st_nlink != 1 ||
         !ShardReplayReadLocMapForRecovery(relid, &map, &reason))
         ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
                         errmsg("replay mapping is malformed or unsafe"),
@@ -1077,7 +1079,7 @@ static void ReplayRecountReplicasLocked(void);
  * pg_class 的这几个字段是非事务性的账目字段。
  */
 static void
-ReplayDrainAndApplyFreeze(Oid shard_oid)
+ReplayDrainAndApplyFreeze(Oid shard_oid, bool verified_image)
 {
     PartWALFreezeEntry ents[SHARD_FILESET_MAX_RELS];
     int                n = 0;
@@ -1090,6 +1092,8 @@ ReplayDrainAndApplyFreeze(Oid shard_oid)
     Oid                toastoid = InvalidOid;
     Relation           shell;
 
+    LOCKTAG            relation_lock;
+    bool               have_share;
     bool               pending = false;
     ReplayShardSlot   *slot;
 
@@ -1140,7 +1144,11 @@ ReplayDrainAndApplyFreeze(Oid shard_oid)
                         shard_oid, wm_tb, wm_vx)));
     }
 
-    if (!pending || !ConditionalLockRelationOid(shard_oid, ShareUpdateExclusiveLock))
+    /* The image verifier already excludes writers and VACUUM. Its worker
+     * shares that lock, so an upgrade here would wait on our own batch. */
+    SET_LOCKTAG_RELATION(relation_lock, MyDatabaseId, shard_oid);
+    have_share = verified_image && LockHeldByMe(&relation_lock, ShareLock);
+    if (!pending || (!have_share && !ConditionalLockRelationOid(shard_oid, ShareUpdateExclusiveLock)))
         return;
     /* A second waiter may have finished while we acquired the lock. A
      * worker leaves the published batch immutable until it sees the ACK. */
@@ -1154,7 +1162,8 @@ ReplayDrainAndApplyFreeze(Oid shard_oid)
     LWLockRelease(ReplayCtl->lock);
     if (!n)
     {
-        UnlockRelationOid(shard_oid, ShareUpdateExclusiveLock);
+        if (!have_share)
+            UnlockRelationOid(shard_oid, ShareUpdateExclusiveLock);
         return;
     }
 
@@ -1194,7 +1203,8 @@ ReplayDrainAndApplyFreeze(Oid shard_oid)
     if (slot && slot->freeze_n == n && !memcmp(slot->freeze, ents, n * sizeof(*ents)))
         slot->freeze_n = 0;
     LWLockRelease(ReplayCtl->lock);
-    UnlockRelationOid(shard_oid, ShareUpdateExclusiveLock);
+    if (!have_share)
+        UnlockRelationOid(shard_oid, ShareUpdateExclusiveLock);
 
 
     ereport(DEBUG1,
@@ -1466,7 +1476,7 @@ ShardReplayCatchUp(Oid shard_oid, uint64 bound, int timeout_ms)
     {
         applied = s->applied;
         LWLockRelease(ReplayCtl->lock);
-        ReplayDrainAndApplyFreeze(shard_oid);
+        ReplayDrainAndApplyFreeze(shard_oid, false);
         return applied;
     }
 
@@ -1502,7 +1512,7 @@ ShardReplayCatchUp(Oid shard_oid, uint64 bound, int timeout_ms)
         LWLockRelease(ReplayCtl->lock);
 
         if (freeze_pending)
-            ReplayDrainAndApplyFreeze(shard_oid);
+            ReplayDrainAndApplyFreeze(shard_oid, false);
         if (failed)
             ereport(ERROR,
                     (errmsg("replay_catchup: shard %u 追平失败: %s",
@@ -1520,7 +1530,7 @@ ShardReplayCatchUp(Oid shard_oid, uint64 bound, int timeout_ms)
                              "replay_set_locmap()，再重新触发 replay_catchup()。")));
         if (done)
         {
-            ReplayDrainAndApplyFreeze(shard_oid);
+            ReplayDrainAndApplyFreeze(shard_oid, false);
             return applied;
         }
 
@@ -1554,20 +1564,76 @@ ReplayFollowerMapping(Oid shard, uint64 *mapping)
     return valid;
 }
 
+/* The main heap is still exclusively locked by verify_shard_log_image.
+ * Downgrade only after pinning the whole fileset, including independent
+ * index and toast relations. The consumer can then overlap these locks. */
+static bool
+ReplayShareVerifiedImage(Oid shard, ReplayImageLocks *image)
+{
+    ShardFileSet files;
+    LOCKTAG tag;
+
+    SET_LOCKTAG_RELATION(tag, MyDatabaseId, shard);
+    if (!LockHeldByMe(&tag, AccessExclusiveLock))
+        return false;
+    image->count = BuildShardFileSetEx(shard, &files, image->relations);
+    if (image->count <= 0 || image->relations[0] != shard)
+        return false;
+    for (int i = 1; i < image->count; i++)
+    {
+        LOCKTAG child;
+        SET_LOCKTAG_RELATION(child, MyDatabaseId, image->relations[i]);
+        if (!LockHeldByMe(&child, ShareLock))
+            return false;
+    }
+    if (!ConditionalLockRelationOid(shard, ShareLock))
+        return false;
+    image->database = MyDatabaseId;
+    GET_VXID_FROM_PGPROC(image->verifier, *MyProc);
+    UnlockRelationOid(shard, AccessExclusiveLock);
+    return true;
+}
+
+static bool
+ReplayPinVerifiedImage(const ReplayImageLocks *image, volatile int *locked)
+{
+    LOCKTAG tag;
+    VirtualTransactionId *holders;
+    int count;
+
+    if (image->count <= 0 || image->count > SHARD_FILESET_MAX_RELS)
+        return false;
+    for (int i = 0; i < image->count; i++)
+    {
+        SET_LOCKTAG_RELATION(tag, image->database, image->relations[i]);
+        if (LockAcquire(&tag, ShareLock, true, true) == LOCKACQUIRE_NOT_AVAIL)
+            return false;
+        (*locked)++;
+    }
+    SET_LOCKTAG_RELATION(tag, image->database, image->relations[0]);
+    holders = GetLockConflicts(&tag, RowExclusiveLock, &count);
+    for (int i = 0; i < count; i++)
+        if (VirtualTransactionIdEquals(holders[i], image->verifier))
+            return true;
+    return false;
+}
+
 /* Run at most the certified interval. A stopped, timed out, or superseded
  * requester cannot leave work queued. The executor rechecks Raft under the
  * transition fence independently and never applies a background target as
  * an ordinary promotion request. */
 static bool
-ReplayFollowerBatch(Oid shard, const ShardFollowerBatch *batch)
+ReplayFollowerBatchInternal(Oid shard, const ShardFollowerBatch *batch, bool local_image)
 {
     ReplayShardSlot *s;
     uint64 generation;
+    ReplayImageLocks image = {0};
     volatile bool complete = false;
     TimestampTz started = GetCurrentTimestamp();
 
     if (!ReplayCtl || !batch->group || batch->start >= batch->end ||
-        batch->end - batch->start > SHARD_FOLLOWER_BATCH_RECORDS)
+        batch->end - batch->start > SHARD_FOLLOWER_BATCH_RECORDS ||
+        (local_image && !ReplayShareVerifiedImage(shard, &image)))
         return false;
     LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
     s = ReplaySlotFindLocked(shard, false);
@@ -1579,6 +1645,10 @@ ReplayFollowerBatch(Oid shard, const ShardFollowerBatch *batch)
         return false;
     }
     generation = ++s->generation;
+    if (local_image)
+        s->image_locks = image;
+    else
+        s->image_locks.count = 0;
     s->follower_batch = *batch;
     LWLockRelease(ReplayCtl->lock);
 
@@ -1597,7 +1667,7 @@ ReplayFollowerBatch(Oid shard, const ShardFollowerBatch *batch)
             complete = s->shard_oid == shard && s->generation == generation && s->applied >= batch->end;
             LWLockRelease(ReplayCtl->lock);
             if (freeze_pending)
-                ReplayDrainAndApplyFreeze(shard);
+                ReplayDrainAndApplyFreeze(shard, local_image);
             if (!pending || complete || TimestampDifferenceExceeds(started, GetCurrentTimestamp(), 1500))
                 break;
             (void) WaitLatch(MyLatch, WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
@@ -1614,8 +1684,22 @@ ReplayFollowerBatch(Oid shard, const ShardFollowerBatch *batch)
     }
     PG_END_TRY();
     if (complete)
-        ReplayDrainAndApplyFreeze(shard);
+        ReplayDrainAndApplyFreeze(shard, local_image);
     return complete;
+}
+
+/* The ordinary rendezvous keeps its original wire layout and cannot request
+ * an image certificate. Only the verifier uses the image-specific entry. */
+static bool
+ReplayFollowerBatch(Oid shard, const ShardFollowerBatch *batch)
+{
+    return ReplayFollowerBatchInternal(shard, batch, false);
+}
+
+static bool
+ReplayFollowerImageBatch(Oid shard, const ShardFollowerBatch *batch)
+{
+    return ReplayFollowerBatchInternal(shard, batch, true);
 }
 
 /* ================================================================== */
@@ -2057,6 +2141,7 @@ ReplayWorkerMain(Datum arg)
             uint64           bound;
             uint64           request;
             ShardFollowerBatch batch;
+            ReplayImageLocks image;
 
             if (s->shard_oid == InvalidOid ||
                 s->claimed_by != MyProcPid)
@@ -2222,6 +2307,9 @@ ReplayWorkerMain(Datum arg)
 
             LWLockAcquire(ReplayCtl->lock, LW_SHARED);
             batch = s->follower_batch;
+            image.count = 0;
+            if (batch.group && s->image_locks.count > 0)
+                image = s->image_locks;
             request = s->generation;
             bound = batch.group ? batch.end : s->target_plsn;
             LWLockRelease(ReplayCtl->lock);
@@ -2268,6 +2356,7 @@ ReplayWorkerMain(Datum arg)
                             *find_rendezvous_variable("pg_raft_follower_batch_guard_v1");
                         if (before == batch.start && guard && guard(s->shard_oid, &batch, true))
                         {
+                            volatile int image_locked = 0;
                             PG_TRY(replay_batch);
                             {
                                 bool current;
@@ -2276,8 +2365,11 @@ ReplayWorkerMain(Datum arg)
                                     s->armed && !s->promoted && !s->mapping_invalid &&
                                     s->locmap_gen == batch.mapping && s->locmap_gen == ctxs[i]->locmap_gen;
                                 LWLockRelease(ReplayCtl->lock);
+                                if (current && image.count > 0)
+                                    current = ReplayPinVerifiedImage(&image, &image_locked);
                                 if (current)
                                 {
+                                    ctxs[i]->follower_local_image = image.count > 0;
                                     ctxs[i]->follower = &batch;
                                     ShardReplayRun(ctxs[i], bound);
                                     ShardReplayDoCheckpoint(ctxs[i]);
@@ -2285,7 +2377,15 @@ ReplayWorkerMain(Datum arg)
                             }
                             PG_FINALLY(replay_batch);
                             {
+                                ctxs[i]->follower_local_image = false;
                                 ctxs[i]->follower = NULL;
+                                while (image_locked > 0)
+                                {
+                                    LOCKTAG tag;
+                                    image_locked--;
+                                    SET_LOCKTAG_RELATION(tag, image.database, image.relations[image_locked]);
+                                    LockRelease(&tag, ShareLock, true);
+                                }
                                 guard(s->shard_oid, &batch, false);
                             }
                             PG_END_TRY(replay_batch);

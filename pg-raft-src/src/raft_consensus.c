@@ -23,6 +23,7 @@
  * partdist 元数据表，使任意 Leader 节点都能接管控制面。
  */
 #include "pg_raft.h"
+#include "catalog/pg_control.h"
 #include "parser/parse_func.h"
 #include "shard_initial_storage.h"
 #include "shard_mvcc_onboarding.h"
@@ -8071,6 +8072,8 @@ typedef struct FollowerReplayWindow
     Size bytes;
     bool stopped;
     bool maintenance;
+    bool local_image_prefix;
+    bool closed_local_baseline;
     bool unsafe;
     uint64 baseline;
     PartWALVerifyRecord records[SHARD_FOLLOWER_BATCH_RECORDS];
@@ -8105,8 +8108,32 @@ follower_metadata_control(FollowerReplayWindow *w, const DataPhysicalDescriptor 
             d->info == PARTWAL_CTRL_SHARD_MVCC));
 }
 
+/* A self-authored image export can contain only idempotent metadata and
+ * verified post-images. Ordinary heap/index changes need native recovery. */
 static bool
-follower_window_record(FollowerReplayWindow *w, bool foreign, uint64 index, uint64 term,
+follower_local_image_record(const FollowerReplayWindow *window,
+                            const DataPhysicalDescriptor *d, const char *raw)
+{
+    if (d->flags == PARTWAL_FLAG_CTRL)
+        return d->rmid == PARTWAL_CTRL_RMID;
+    if (window->baseline)
+        return d->flags == PARTWAL_FLAG_DATA && d->rmid == RM_XLOG_ID &&
+               (d->info & ~XLR_INFO_MASK) == XLOG_FPI;
+    if (d->rmid != RM_XACT_ID)
+        return false;
+    if (d->flags == PARTWAL_FLAG_MARKER)
+        return true; /* Full marker, physical slot and canonical verdict checked before dispatch. */
+    if (d->flags == PARTWAL_FLAG_DTX && d->nbytes == sizeof(DtxRecordPayload))
+    {
+        const DtxRecordPayload *p = (const DtxRecordPayload *) raw;
+        return p->dtxid && p->coord_gsid > 0 && !p->verdict && !p->nparticipants &&
+               ((d->info == DTX_COMMIT && p->commit_ts) || (d->info == DTX_ABORT && !p->commit_ts));
+    }
+    return false;
+}
+
+static bool
+follower_window_record(FollowerReplayWindow *w, bool origin_known, bool foreign, uint64 index, uint64 term,
                        const void *bytes, size_t len, const RaftLogEntry *entry)
 {
     DataPhysicalDescriptor d;
@@ -8120,9 +8147,22 @@ follower_window_record(FollowerReplayWindow *w, bool foreign, uint64 index, uint
     if (!data_descriptor_parse(entry->payload, &d)) return false;
     if (d.plsn <= w->after) return true;
     control = (d.flags & PARTWAL_FLAG_CTRL) != 0;
-    if (w->count == 0) w->maintenance = control;
+    if (!w->count)
+    {
+        w->local_image_prefix = origin_known && !foreign;
+        w->maintenance = control || w->local_image_prefix;
+    }
+    /* A former writer can certify its own complete directed image export.
+     * Only exact terminal/freeze evidence may precede the image. Preserve
+     * ordinary local writes and unsupported effects for native recovery. */
+    if (w->local_image_prefix && w->closed_local_baseline)
+    {
+        w->stopped = true;
+        return true;
+    }
     limit = w->maintenance ? 1024 * 1024 : FOLLOWER_BATCH_BYTES;
-    if ((!w->maintenance && control) || !foreign || (!d.nbytes && !control) ||
+    if ((!w->maintenance && control) || !origin_known ||
+        (w->local_image_prefix ? foreign : !foreign) || (!d.nbytes && !control) ||
         d.plsn != w->after + w->count + 1 ||
         w->count == (w->maintenance ? SHARD_FOLLOWER_BATCH_RECORDS : FOLLOWER_BATCH_RECORDS) ||
         d.nbytes > limit - w->bytes)
@@ -8137,11 +8177,18 @@ follower_window_record(FollowerReplayWindow *w, bool foreign, uint64 index, uint
     raw = palloc(Max((Size)1, (Size)d.nbytes));
     if (hex_decode(hex, strlen(hex), raw) != d.nbytes) return false;
     pfree(hex);
+    if (w->local_image_prefix && !follower_local_image_record(w, &d, raw))
+    {
+        w->unsafe = w->stopped = true;
+        return true;
+    }
     if (control && !follower_metadata_control(w, &d, raw))
     {
         w->unsafe = w->stopped = true;
         return true;
     }
+    if (w->local_image_prefix && control && d.info == PARTWAL_CTRL_BASELINE_END)
+        w->closed_local_baseline = true;
     w->records[w->count++] = (PartWALVerifyRecord){d.plsn, d.orig_lsn, d.gxid,
                                       d.rmid, d.info, d.flags, d.nbytes, raw};
     w->bytes += d.nbytes;
@@ -8201,7 +8248,7 @@ data_verification_copy_entry(void *arg, uint64 index, uint64 term,
      * derived from the SAME complete membership/epoch scan. It is neither
      * persisted recovery state nor a caller-provided authorization. */
     if (copy->window)
-        return follower_window_record(copy->window, copy->origin_found &&
+        return follower_window_record(copy->window, copy->origin_found, copy->origin_found &&
             !control_identity_equal(&copy->origin, &control_local_identity), index, term, bytes, len, &entry) ? 0 : -1;
     BufFileWrite(copy->file, envelope, sizeof(envelope));
     BufFileWrite(copy->file, bytes, len);
@@ -24778,7 +24825,23 @@ pg_raft_replay_follower_batch(PG_FUNCTION_ARGS)
                 pg_cryptohash_final(hash,out->digest,sizeof(out->digest)) == 0;
             if (hash) pg_cryptohash_free(hash);
         }
-        if (valid && window.maintenance)
+        if (valid && window.local_image_prefix)
+        {
+            typedef bool (*ImageVerifier)(Oid, int64, int64, const PartWALVerifyRecord *, int);
+            ImageVerifier image = *find_rendezvous_variable("partdist_verify_local_image_prefix_v1");
+            int64 handover = 0, physical = 0, inventory = 0;
+
+            ShardFollowerReplayFn execute_image = *find_rendezvous_variable("partdist_follower_image_batch_v1");
+
+            valid = window.closed_local_baseline && image && execute_image &&
+                data_scan_local_epoch(&ctx,last,committed,batch.start,&handover) &&
+                handover >= batch.end && raft_retirement_transactions_idle() &&
+                data_verify_rdl_physical_mode(&ctx,last,&physical,&inventory,true) &&
+                inventory == physical && physical > batch.end &&
+                image(local,physical,batch.end,window.records,window.count) && native_physical_read_check(&identity) &&
+                follower_batch_state(&ctx,local,&batch) && execute_image(local,&batch);
+        }
+        else if (valid && window.maintenance)
         {
             /* Prove the full stable voter prefix before dispatch, then recheck
              * membership, term, mapping and disk checkpoint after completion. */

@@ -1170,6 +1170,7 @@ _PG_init(void)
     /* Replay GUCs + launcher（FRD §7：worker 池 + 排他认领） */
     DefineReplayGUCs();
     RegisterReplayLauncher();
+    *find_rendezvous_variable("partdist_verify_local_image_prefix_v1") = (void *) PartDistVerifyLocalImagePrefix;
     *find_rendezvous_variable("partdist_verify_replay_prefix_v1") = (void *) PartDistVerifyReplayPrefix;
     *find_rendezvous_variable("partdist_replica_is_local_v1") = (void *) ShardReplicaIsLocal;
 
