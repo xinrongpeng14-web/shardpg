@@ -33428,6 +33428,7 @@ pg_raft_dtx_ack(PG_FUNCTION_ARGS)
     char        *gsids_sql;
     StringInfoData sql;
     bool         spi_owned;
+    int          guc_nest;
     bool         row_exists = false;
     bool         complete = false;
 
@@ -33441,9 +33442,15 @@ pg_raft_dtx_ack(PG_FUNCTION_ARGS)
      * advisory lock, replication claim, then SQL delivery rows/cursors. An
      * ACK must not retain a row lock while waiting for a refresher's claim. */
     replicate_claim(&ctx);
+    guc_nest = NewGUCNestLevel();
     in_txn_replication = true;
     PG_TRY();
     {
+        /* A timestamp writer can still hold replay-cursor rows from its
+         * required refresh when it next asks for this replication claim.
+         * Yield an ACK that cannot lock its delivery rows or refresh the
+         * index. A failed RPC leaves the participant registered for retry. */
+        raft_rpc_bound_lock_wait();
         if (!raft_persist_spi_begin(&spi_owned))
             ereport(ERROR, (errmsg("pg_raft: dtx_ack 需要 SPI")));
         initStringInfo(&sql);
@@ -33474,6 +33481,7 @@ pg_raft_dtx_ack(PG_FUNCTION_ARGS)
     {
         in_txn_replication = false;
         replicate_release(&ctx);
+        AtEOXact_GUC(false, guc_nest);
         pfree(gsids_sql);
     }
     PG_END_TRY();
@@ -33691,6 +33699,7 @@ dtx_forget_sweep(void)
     {
         RaftGroupCtx ctx;
         int64        local_oid = 0;
+        int          guc_nest;
 
         if (dtxids[i] <= 0 || coords[i] <= 0)
             continue;
@@ -33699,15 +33708,19 @@ dtx_forget_sweep(void)
 
         dtx_lock_transaction(dtxids[i]);
         replicate_claim(&ctx);
+        guc_nest = NewGUCNestLevel();
         in_txn_replication = true;
         PG_TRY();
         {
+            /* Same cursor/claim ordering as the ACK RPC above. */
+            raft_rpc_bound_lock_wait();
             dtx_forget_append(&ctx, local_oid, dtxids[i]);
         }
         PG_FINALLY();
         {
             in_txn_replication = false;
             replicate_release(&ctx);
+            AtEOXact_GUC(false, guc_nest);
         }
         PG_END_TRY();
     }
