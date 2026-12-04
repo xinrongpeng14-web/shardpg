@@ -1466,12 +1466,13 @@ local_coordinator_matches(Oid shard, const PartWALVerifyRecord *record)
         "      NOT EXISTS (SELECT FROM partdist.dtx_decision WHERE dtxid=$3) "
         "  AND NOT EXISTS (SELECT FROM partdist.dtx_commit_decided WHERE dtxid=$3) "
         "  AND (i.verdict=1 AND i.commit_ts>0 OR i.verdict=2 AND i.commit_ts=0) "
-        "ELSE i.verdict=1 AND i.commit_ts>0 AND ($4<>2 OR i.commit_ts=$5) "
+        "ELSE ((i.verdict=1 AND i.commit_ts>0 AND ($4<>2 OR i.commit_ts=$5)) "
+        " OR ($4=2 AND i.verdict=2 AND i.commit_ts=0 AND $5=0)) "
         " AND EXISTS (SELECT FROM partdist.dtx_outcome o, "
         "      partdist.partwal_read_dtx_record($1,$6) r "
         "      WHERE o.coord_gsid=$2 AND o.dtxid=$3 AND o.decided_plsn>0 "
         "      AND r.coord_gsid=$2 AND r.dtxid=$3 AND r.kind=$4 "
-        "      AND o.participants=r.participants) END "
+        "      AND r.verdict=i.verdict AND o.participants=r.participants) END "
         "FROM partdist.dtx_peek($2,$3) i WHERE $2=partdist.global_id_for_partition($1)";
 
     if (SPI_connect() != SPI_OK_CONNECT)

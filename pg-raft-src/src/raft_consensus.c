@@ -8149,6 +8149,8 @@ follower_local_image_record(const FollowerReplayWindow *window,
             return d->gxid && !p->nparticipants && !p->verdict && !p->commit_ts;
         if (d->info == DTX_FORGET)
             return !d->gxid && !p->nparticipants && !p->verdict && !p->commit_ts;
+        if (d->info == DTX_DECISION && p->verdict == DTX_VERDICT_ABORT)
+            return !d->gxid && p->nparticipants && !p->commit_ts;
         if (d->info == DTX_COMMIT_DECISION || d->info == DTX_DECISION)
             return !d->gxid && p->nparticipants && p->verdict == DTX_VERDICT_COMMIT &&
                    (d->info == DTX_DECISION ? p->commit_ts > 0 : p->commit_ts == 0);

@@ -160,6 +160,15 @@ int main(void)
     visit(&w,83,true,false,PARTWAL_FLAG_DTX,RM_XACT_ID,DTX_COMMIT_DECISION,&choice,sizeof(choice));
     choice.header.commit_ts=26;
     visit(&w,84,true,false,PARTWAL_FLAG_DTX,RM_XACT_ID,DTX_DECISION,&choice,sizeof(choice));
+    /* A different GXID may abort between the HOT and its PREPARE. Only a
+     * terminal ABORT with an explicit participant list and zero CTS qualifies. */
+    DtxRecordPayload *decision=&choice.header;
+    current.info=DTX_DECISION; decision->verdict=DTX_VERDICT_ABORT;
+    assert(!follower_local_image_record(&w,&current,(const char *)&choice));
+    decision->commit_ts=0;
+    assert(follower_local_image_record(&w,&current,(const char *)&choice));
+    current.info=DTX_COMMIT_DECISION;
+    assert(!follower_local_image_record(&w,&current,(const char *)&choice));
     gxid=281474976711685ULL;
     visit(&w,85,true,false,PARTWAL_FLAG_MARKER,RM_XACT_ID,XLOG_XACT_COMMIT,body,32);
     assert(!w.unsafe && !w.stopped && !w.reached_foreign && w.count==7);
@@ -173,6 +182,14 @@ int main(void)
     gxid=0;
     visit(&w,80,true,false,PARTWAL_FLAG_DATA,RM_HEAP_ID,XLOG_HEAP_HOT_UPDATE,body,sizeof(body));
     assert(w.unsafe && w.count==0);
+
+    /* An oversized local prefix must not be checkpointed as if the next
+     * record had come from a separately elected writer. */
+    w=(FollowerReplayWindow){.after=200};
+    gxid=281474976711685ULL;
+    for (int i=1;i<=SHARD_FOLLOWER_BATCH_RECORDS+1;i++)
+        visit(&w,200+i,true,false,PARTWAL_FLAG_DATA,RM_HEAP_ID,XLOG_HEAP_HOT_UPDATE,body,sizeof(body));
+    assert(w.unsafe && w.stopped && !w.reached_foreign && w.count==SHARD_FOLLOWER_BATCH_RECORDS);
     return 0;
 }
 '''
