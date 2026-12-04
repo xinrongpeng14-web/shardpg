@@ -1360,6 +1360,100 @@ local_freeze_matches(Oid shard, const PartWALVerifyRecord *record)
     return valid;
 }
 
+/* A prepared slot may already carry its final state on the former writer.
+ * Bind the transport writer, original DTX id, shard xid and start timestamp
+ * to the same committed PREPARE pair and later terminal inside this batch.
+ * A coordinator's timestamp-free choice alone cannot close it. */
+static bool
+local_prepare_matches(Oid shard, const PartWALVerifyRecord *records, int count,
+                      int at, const DtxRecordPayload *prep)
+{
+    const PartWALVerifyRecord *r = &records[at];
+    const TxnMarkerPayload *m = (const TxnMarkerPayload *) r->data;
+    TransactionId xid;
+
+    if (r->len < sizeof(*m) || m->nsubxacts || m->commit_ts || !m->start_ts ||
+        (m->flags & ~PARTWAL_MARKER_KNOWN_FLAGS) ||
+        !(m->flags & PARTWAL_MARKER_HAS_SHARD_XID) || !(m->flags & PARTWAL_MARKER_STS_IS_TSO) ||
+        r->len != TxnMarkerPayloadSizeEx(0,m->flags))
+        return false;
+    xid = *TxnMarkerShardXidPtr(m);
+    if (!TransactionIdIsNormal(xid)) return false;
+    for (int i = at + 1; i < count; i++)
+    {
+        const PartWALVerifyRecord *t = &records[i];
+        const TxnMarkerPayload *end = (const TxnMarkerPayload *) t->data;
+        bool matched, isnull;
+        int op = t->info & XLOG_XACT_OPMASK;
+        Datum value;
+
+        if (t->flags != PARTWAL_FLAG_MARKER || t->gxid != r->gxid)
+            continue;
+        if ((op != XLOG_XACT_COMMIT && op != XLOG_XACT_ABORT) ||
+            t->len < sizeof(*end) || end->nsubxacts ||
+            (end->flags & ~PARTWAL_MARKER_KNOWN_FLAGS) || !(end->flags & PARTWAL_MARKER_HAS_SHARD_XID) ||
+            t->len != TxnMarkerPayloadSizeEx(0,end->flags) ||
+            *TxnMarkerShardXidPtr(end) != xid || end->start_ts != m->start_ts)
+            return false;
+        if (SPI_connect() != SPI_OK_CONNECT) elog(ERROR,"cannot verify original prepared branch");
+        matched = SPI_execute_with_args(
+            "SELECT dtxid=$4 AND coord_gsid=$5 AND transport_gxid=$6 AND verdict=$7 AND commit_ts=$8 "
+            "FROM partdist.prepared_branch_decision($1,$2,$3)",8,
+            (Oid[]){OIDOID,INT8OID,INT8OID,INT8OID,INT8OID,INT8OID,INT4OID,INT8OID},
+            (Datum[]){ObjectIdGetDatum(shard),Int64GetDatum(xid),Int64GetDatum(m->start_ts),
+                Int64GetDatum(prep->dtxid),Int64GetDatum(prep->coord_gsid),Int64GetDatum(r->gxid),
+                Int32GetDatum(op == XLOG_XACT_COMMIT ? 1 : 2),Int64GetDatum(end->commit_ts)},
+            NULL,false,2) == SPI_OK_SELECT && SPI_processed == 1;
+        if (matched)
+        {
+            value = SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull);
+            matched = !isnull && DatumGetBool(value);
+        }
+        SPI_finish();
+        return matched;
+    }
+    return false;
+}
+
+/* The worker has no physical action for a DTX record. Coordinator delivery
+ * effects belong to Raft apply; verify the exact local group and original
+ * timestamped decision before including a choice, decision or cleanup. */
+static bool
+local_coordinator_matches(Oid shard, const PartWALVerifyRecord *record)
+{
+    const DtxRecordPayload *d = (const DtxRecordPayload *)record->data;
+    bool matched, isnull;
+    Datum value;
+    const char *sql =
+        "SELECT CASE WHEN $4=5 THEN "
+        "      NOT EXISTS (SELECT FROM partdist.dtx_decision WHERE dtxid=$3) "
+        "  AND NOT EXISTS (SELECT FROM partdist.dtx_commit_decided WHERE dtxid=$3) "
+        "  AND (i.verdict=1 AND i.commit_ts>0 OR i.verdict=2 AND i.commit_ts=0) "
+        "ELSE i.verdict=1 AND i.commit_ts>0 AND ($4<>2 OR i.commit_ts=$5) "
+        " AND EXISTS (SELECT FROM partdist.dtx_outcome o, "
+        "      partdist.partwal_read_dtx_record($1,$6) r "
+        "      WHERE o.coord_gsid=$2 AND o.dtxid=$3 AND o.decided_plsn>0 "
+        "      AND r.coord_gsid=$2 AND r.dtxid=$3 AND r.kind=$4 "
+        "      AND o.participants=r.participants) END "
+        "FROM partdist.dtx_peek($2,$3) i WHERE $2=partdist.global_id_for_partition($1)";
+
+    if (SPI_connect() != SPI_OK_CONNECT)
+        elog(ERROR, "cannot verify local coordinator record");
+    matched = SPI_execute_with_args(sql, 6,
+        (Oid[]){OIDOID, INT8OID, INT8OID, INT4OID, INT8OID, INT8OID},
+        (Datum[]){ObjectIdGetDatum(shard), Int64GetDatum(d->coord_gsid),
+                  Int64GetDatum(d->dtxid), Int32GetDatum(record->info),
+                  Int64GetDatum(d->commit_ts), Int64GetDatum(record->plsn)},
+        NULL, false, 2) == SPI_OK_SELECT && SPI_processed == 1;
+    if (matched)
+    {
+        value=SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull);
+        matched=!isnull && DatumGetBool(value);
+    }
+    SPI_finish();
+    return matched;
+}
+
 bool
 PartDistVerifyLocalImagePrefix(Oid shard, int64 retained, int64 prefix,
                               const PartWALVerifyRecord *records, int count)
@@ -1369,8 +1463,42 @@ PartDistVerifyLocalImagePrefix(Oid shard, int64 retained, int64 prefix,
         return false;
     for (int i = 0; i < count; i++)
     {
-        if (records[i].flags == PARTWAL_FLAG_MARKER && !local_terminal_matches(shard,&records[i]))
+        const PartWALVerifyRecord *r = &records[i];
+
+        if (r->flags == PARTWAL_FLAG_DATA && r->rmid == RM_HEAP_ID)
+        {
+            int j;
+            for (j = i+1; j < count; j++)
+                if (records[j].flags == PARTWAL_FLAG_DTX && records[j].info == DTX_PREPARE &&
+                    records[j].gxid == r->gxid) break;
+            if (j == count) return false;
+        }
+        if (r->flags == PARTWAL_FLAG_DTX && r->info == DTX_PREPARE)
+        {
+            int j;
+            for (j = i+1; j < count; j++)
+                if (records[j].flags == PARTWAL_FLAG_MARKER && records[j].gxid == r->gxid)
+                    break;
+            if (j == count || (records[j].info & XLOG_XACT_OPMASK) != XLOG_XACT_PREPARE ||
+                !local_prepare_matches(shard,records,count,j,(const DtxRecordPayload *)r->data))
+                return false;
+        }
+        if (r->flags == PARTWAL_FLAG_DTX && (r->info == DTX_DECISION ||
+            r->info == DTX_COMMIT_DECISION || r->info == DTX_FORGET) &&
+            !local_coordinator_matches(shard,r))
             return false;
+        if (r->flags == PARTWAL_FLAG_MARKER)
+        {
+            if ((r->info & XLOG_XACT_OPMASK) == XLOG_XACT_PREPARE)
+            {
+                int j;
+                for (j = i-1; j >= 0; j--)
+                    if (records[j].gxid == r->gxid && (records[j].flags == PARTWAL_FLAG_MARKER ||
+                        (records[j].flags == PARTWAL_FLAG_DTX && records[j].info == DTX_PREPARE))) break;
+                if (j < 0 || records[j].flags != PARTWAL_FLAG_DTX) return false;
+            }
+            else if (!local_terminal_matches(shard,r)) return false;
+        }
         if (records[i].flags == PARTWAL_FLAG_CTRL && records[i].info == PARTWAL_CTRL_FREEZE_UPDATE &&
             !local_freeze_matches(shard,&records[i]))
             return false;

@@ -24,6 +24,8 @@ functions = "\n".join(definition(r"static bool\n" + name + r"\(.*?\n\}")
 fixture = r'''
 #include "postgres.h"
 #include "access/rmgr.h"
+#include "access/xact.h"
+#include "access/heapam_xlog.h"
 #include "access/xlogrecord.h"
 #include "catalog/pg_control.h"
 #include "dtx_record.h"
@@ -74,11 +76,12 @@ static size_t fixture_decode(const char *s, size_t n, char *out)
 #define hex_decode fixture_decode
 '''
 cases = r'''
+static uint64 gxid;
 static void visit(FollowerReplayWindow *w, uint64 pos, bool known, bool foreign,
                   uint8 flags, uint8 rmid, uint8 info, const void *body, size_t len)
 {
     RaftLogEntry entry = {RAFT_OP_PARWAL, ""};
-    current = (DataPhysicalDescriptor){.plsn=pos, .flags=flags, .rmid=rmid, .info=info, .nbytes=len};
+    current = (DataPhysicalDescriptor){.plsn=pos, .gxid=gxid, .flags=flags, .rmid=rmid, .info=info, .nbytes=len};
     assert(follower_window_record(w,known,foreign,pos+10,4,body,len,&entry));
 }
 static void begin(FollowerReplayWindow *w, int target)
@@ -140,6 +143,36 @@ int main(void)
     w=(FollowerReplayWindow){.after=13,.prior_local_end_term=4};
     page(&w,14,true,false,RM_XLOG_ID);
     assert(!w.freeze_after_local_end && w.unsafe);
+    /* The two writes in the captured 78/102 incident share this shape.
+     * Window acceptance only authorizes the subsequent physical verifier. */
+    w=(FollowerReplayWindow){.after=78};
+    PartWALCtrlFilesetUpdate mapping={.flags=PARTWAL_FSUPD_PRIMARY_HANDOVER};
+    visit(&w,79,true,false,PARTWAL_FLAG_CTRL,PARTWAL_CTRL_RMID,PARTWAL_CTRL_FILESET_UPDATE,&mapping,sizeof(mapping));
+    char body[75]={0};
+    gxid=281474976711685ULL;
+    visit(&w,80,true,false,PARTWAL_FLAG_DATA,RM_HEAP_ID,XLOG_HEAP_HOT_UPDATE,body,sizeof(body));
+    DtxRecordPayload prep={.dtxid=13,.coord_gsid=102008};
+    visit(&w,81,true,false,PARTWAL_FLAG_DTX,RM_XACT_ID,DTX_PREPARE,&prep,sizeof(prep));
+    visit(&w,82,true,false,PARTWAL_FLAG_MARKER,RM_XACT_ID,XLOG_XACT_PREPARE,body,32);
+    gxid=0;
+    struct { DtxRecordPayload header; int64 participants[2]; } choice={
+        {.dtxid=13,.coord_gsid=102008,.verdict=DTX_VERDICT_COMMIT,.nparticipants=2},{102008,102009}};
+    visit(&w,83,true,false,PARTWAL_FLAG_DTX,RM_XACT_ID,DTX_COMMIT_DECISION,&choice,sizeof(choice));
+    choice.header.commit_ts=26;
+    visit(&w,84,true,false,PARTWAL_FLAG_DTX,RM_XACT_ID,DTX_DECISION,&choice,sizeof(choice));
+    gxid=281474976711685ULL;
+    visit(&w,85,true,false,PARTWAL_FLAG_MARKER,RM_XACT_ID,XLOG_XACT_COMMIT,body,32);
+    assert(!w.unsafe && !w.stopped && !w.reached_foreign && w.count==7);
+    FollowerReplayWindow gap=w, unknown=w;
+    page(&gap,87,true,true,RM_HEAP_ID);
+    page(&unknown,86,false,false,RM_HEAP_ID);
+    assert(gap.unsafe && !gap.reached_foreign && unknown.unsafe && !unknown.reached_foreign);
+    page(&w,86,true,true,RM_HEAP_ID);
+    assert(w.reached_foreign && w.stopped && w.count==7 && !w.unsafe);
+    w=(FollowerReplayWindow){.after=79};
+    gxid=0;
+    visit(&w,80,true,false,PARTWAL_FLAG_DATA,RM_HEAP_ID,XLOG_HEAP_HOT_UPDATE,body,sizeof(body));
+    assert(w.unsafe && w.count==0);
     return 0;
 }
 '''

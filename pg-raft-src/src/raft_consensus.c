@@ -48,6 +48,7 @@
 #include "shard_empty_recovery.h"
 #include "shard_replay.h"
 #include "raft_control_data_history.h"
+#include "access/heapam_xlog.h"
 #include "dtx_record.h"
 #include "dtx_native_prepared.h"
 #include "catalog/namespace.h"
@@ -8080,6 +8081,8 @@ typedef struct FollowerReplayWindow
     bool local_image_prefix;
     bool closed_local_baseline;
     bool freeze_after_local_end;
+    bool local_hot;
+    bool reached_foreign;
     uint64 prior_local_end_term;
     uint64 prior_local_end_base;
     bool unsafe;
@@ -8117,7 +8120,8 @@ follower_metadata_control(FollowerReplayWindow *w, const DataPhysicalDescriptor 
 }
 
 /* A self-authored image export can contain only idempotent metadata and
- * verified post-images. Ordinary heap/index changes need native recovery. */
+ * verified post-images. Only a closed self-authored HOT history can enter
+ * the separate, pinned logical and physical verification below. */
 static bool
 follower_local_image_record(const FollowerReplayWindow *window,
                             const DataPhysicalDescriptor *d, const char *raw)
@@ -8127,14 +8131,28 @@ follower_local_image_record(const FollowerReplayWindow *window,
     if (window->baseline)
         return d->flags == PARTWAL_FLAG_DATA && d->rmid == RM_XLOG_ID &&
                (d->info & ~XLR_INFO_MASK) == XLOG_FPI;
+    if (d->flags == PARTWAL_FLAG_DATA)
+        return d->rmid == RM_HEAP_ID && (d->info & ~XLR_INFO_MASK) == XLOG_HEAP_HOT_UPDATE &&
+               d->gxid != 0;
     if (d->rmid != RM_XACT_ID)
         return false;
     if (d->flags == PARTWAL_FLAG_MARKER)
         return true; /* Full marker, physical slot and canonical verdict checked before dispatch. */
-    if (d->flags == PARTWAL_FLAG_DTX && d->nbytes == sizeof(DtxRecordPayload))
+    if (d->flags == PARTWAL_FLAG_DTX && d->nbytes >= sizeof(DtxRecordPayload))
     {
         const DtxRecordPayload *p = (const DtxRecordPayload *) raw;
-        return p->dtxid && p->coord_gsid > 0 && !p->verdict && !p->nparticipants &&
+        if (!p->dtxid || p->coord_gsid <= 0 ||
+            p->nparticipants > (d->nbytes-sizeof(*p))/sizeof(int64) ||
+            DtxPayloadSize(p->nparticipants) != d->nbytes)
+            return false;
+        if (d->info == DTX_PREPARE)
+            return d->gxid && !p->nparticipants && !p->verdict && !p->commit_ts;
+        if (d->info == DTX_FORGET)
+            return !d->gxid && !p->nparticipants && !p->verdict && !p->commit_ts;
+        if (d->info == DTX_COMMIT_DECISION || d->info == DTX_DECISION)
+            return !d->gxid && p->nparticipants && p->verdict == DTX_VERDICT_COMMIT &&
+                   (d->info == DTX_DECISION ? p->commit_ts > 0 : p->commit_ts == 0);
+        return !p->verdict && !p->nparticipants &&
                ((d->info == DTX_COMMIT && p->commit_ts) || (d->info == DTX_ABORT && !p->commit_ts));
     }
     return false;
@@ -8185,10 +8203,16 @@ follower_window_record(FollowerReplayWindow *w, bool origin_known, bool foreign,
     }
     /* A former writer can certify its own complete directed image export.
      * Only exact terminal/freeze evidence may precede the image. Preserve
-     * ordinary local writes and unsupported effects for native recovery. */
+     * the first foreign record for the next, ordinary replay batch. */
     if (w->local_image_prefix && (w->closed_local_baseline || w->freeze_after_local_end))
     {
         w->stopped = true;
+        return true;
+    }
+    if (w->local_image_prefix && w->local_hot && !w->baseline && origin_known && foreign &&
+        d.plsn == w->after + w->count + 1)
+    {
+        w->reached_foreign = w->stopped = true;
         return true;
     }
     limit = w->maintenance ? 1024 * 1024 : FOLLOWER_BATCH_BYTES;
@@ -8218,6 +8242,8 @@ follower_window_record(FollowerReplayWindow *w, bool origin_known, bool foreign,
         w->unsafe = w->stopped = true;
         return true;
     }
+    if (w->local_image_prefix && d.flags == PARTWAL_FLAG_DATA && d.rmid == RM_HEAP_ID)
+        w->local_hot = true;
     if (w->local_image_prefix && control && d.info == PARTWAL_CTRL_BASELINE_END)
         w->closed_local_baseline = true;
     if (!w->count && w->local_image_prefix && w->prior_local_end_term &&
@@ -24873,7 +24899,18 @@ pg_raft_replay_follower_batch(PG_FUNCTION_ARGS)
 
             ShardFollowerReplayFn execute_image = *find_rendezvous_variable("partdist_follower_image_batch_v1");
 
-            valid = (window.closed_local_baseline || window.freeze_after_local_end) && image && execute_image &&
+            /* Projection of CHOICE, DECISION and FORGET happens in Raft apply,
+             * independently of the physical replay checkpoint. Never certify
+             * their effects while the apply transaction is outstanding. */
+            if (window.reached_foreign)
+            {
+                SpinLockAcquire(&ctx.log->mutex);
+                valid = !ctx.log->apply_owner_pid && ctx.log->last_applied == committed &&
+                        ctx.log->commit_index == committed;
+                SpinLockRelease(&ctx.log->mutex);
+            }
+            valid = valid && (window.closed_local_baseline || window.freeze_after_local_end || window.reached_foreign) &&
+                image && execute_image &&
                 data_scan_local_epoch(&ctx,last,committed,epoch_start,&handover) &&
                 handover >= batch.end && raft_retirement_transactions_idle() &&
                 data_verify_rdl_physical_mode(&ctx,last,&physical,&inventory,true) &&

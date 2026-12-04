@@ -1693,6 +1693,12 @@ ApplyMarkerRecord(ShardReplayCtx *ctx, const PartWALRecord *hdr, char *body)
      * **注意这只是本次启动内的内存影子**，跨重启的持久交接仍是缺口
      * （见 DEV PLAN U-P5-1 记要"未做的一半"）。
      */
+    /* The pinned former-writer image verifier matched this PREPARE to its
+     * final slot and canonical terminal. Never reopen that slot (including
+     * enhanced CLOG) between the durable checkpoint and the terminal. */
+    if (ctx->follower_local_image && op == XLOG_XACT_PREPARE)
+        return;
+
     if (TransactionIdIsNormal(sxid) &&
         ShardXidStreamIsNew(ctx->shard_oid, hdr->partition_lsn, false))
     {
