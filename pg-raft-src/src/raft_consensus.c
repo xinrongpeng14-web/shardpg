@@ -39745,26 +39745,36 @@ native_storage_origin(Oid relation, ShardNativeStorageOriginV1 *origin, RaftGrou
         native_verified_writer_ctx->slot_generation == ctx->slot_generation)
     {
         Oid admitted;
+        TimestampTz reload = PgReloadTime;
+        bool read_baseline = false;
         SpinLockAcquire(&ctx->log->mutex);
         admitted = ctx->g->admitted_local_oid;
         SpinLockRelease(&ctx->log->mutex);
         native_origin_stage = "verified_record_immutable_baseline";
         if (admitted != relation) return false;
+        errno = 0;
         if (!replica.authorization_group_id &&
-            data_initial_baseline_read(gid, &identity, &replica, &initial) && initial.local_oid == relation)
+            (read_baseline = data_initial_baseline_read(gid, &identity, &replica, &initial)) && initial.local_oid == relation)
         {
             origin->relfilenumber = initial.relfilenode;
             memcpy(origin->request.data, initial.allocation_request, 16);
             return true;
         }
         if (replica.authorization_group_id == (uint64)gid &&
-            data_learner_baseline_read(gid, &identity, &replica, &learner) && learner.origin.local_oid == relation)
+            (read_baseline = data_learner_baseline_read(gid, &identity, &replica, &learner)) && learner.origin.local_oid == relation)
         {
             origin->relfilenumber = learner.origin.relfilenode;
             origin->source_node = learner.origin.source_node;
             memcpy(origin->request.data, learner.origin.request, 16);
             return true;
         }
+        /* fsync refuses to certify across a configuration change. Preserve
+         * that temporary refusal without marking healthy Raft HardState as
+         * failed. Wrong identities, checksums and I/O failures stay fenced. */
+        if (!read_baseline && errno == EAGAIN &&
+            (ConfigReloadPending || PgReloadTime != reload))
+            ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                    errmsg("pg_raft: immutable baseline verification interrupted by configuration reload")));
         return false;
     }
     native_origin_stage = "original_physical_baseline";
