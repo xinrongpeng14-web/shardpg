@@ -55,6 +55,7 @@
 #include "shard_clog.h"
 #include "shard_xid.h"
 #include "dtx_record.h"
+#include "global_mvcc.h"
 
 typedef struct ImageKey { uint32 relation, fork, block; } ImageKey;
 typedef struct ImagePage
@@ -1360,6 +1361,33 @@ local_freeze_matches(Oid shard, const PartWALVerifyRecord *record)
     return valid;
 }
 
+/* The transport descriptor and the heap WAL record independently identify
+ * the updating transaction. Bind the shard xid stamped on the new tuple to
+ * the prepared marker as well, including records carrying a full page image. */
+static bool
+local_hot_branch_matches(Oid shard, const PartWALVerifyRecord *r, TransactionId sxid)
+{
+    XLogRecord *wal = (XLogRecord *) r->data;
+    XLogReaderState *reader;
+    DecodedXLogRecord *decoded;
+    char *error = NULL;
+    bool matches;
+
+    if (r->len < SizeOfXLogRecord || wal->xl_tot_len != r->len ||
+        wal->xl_rmid != RM_HEAP_ID || (wal->xl_info & ~XLR_INFO_MASK) != XLOG_HEAP_HOT_UPDATE ||
+        wal->xl_xid != GxidLocalXid(r->gxid))
+        return false;
+    reader = XLogReaderAllocate(wal_segment_size, NULL, XL_ROUTINE(), NULL);
+    if (!reader)
+        elog(ERROR, "cannot allocate former writer heap WAL reader");
+    decoded = palloc(DecodeXLogRecordRequiredSpace(r->len));
+    matches = DecodeXLogRecord(reader, decoded, wal, r->orig_lsn, &error) &&
+              ShardDataRecordShardXid(shard, wal, decoded) == sxid;
+    pfree(decoded);
+    XLogReaderFree(reader);
+    return matches;
+}
+
 /* A prepared slot may already carry its final state on the former writer.
  * Bind the transport writer, original DTX id, shard xid and start timestamp
  * to the same committed PREPARE pair and later terminal inside this batch.
@@ -1378,7 +1406,16 @@ local_prepare_matches(Oid shard, const PartWALVerifyRecord *records, int count,
         r->len != TxnMarkerPayloadSizeEx(0,m->flags))
         return false;
     xid = *TxnMarkerShardXidPtr(m);
-    if (!TransactionIdIsNormal(xid)) return false;
+    if (!TransactionIdIsNormal(xid))
+        return false;
+    for (int i = 0; i < at; i++)
+    {
+        const PartWALVerifyRecord *data = &records[i];
+
+        if (data->flags == PARTWAL_FLAG_DATA && data->rmid == RM_HEAP_ID &&
+            data->gxid == r->gxid && !local_hot_branch_matches(shard, data, xid))
+            return false;
+    }
     for (int i = at + 1; i < count; i++)
     {
         const PartWALVerifyRecord *t = &records[i];

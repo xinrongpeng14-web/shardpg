@@ -7,10 +7,14 @@ import tempfile
 
 partdist = Path(__file__).resolve().parents[1]
 source = (partdist / 'src/replay/replica_log_image.c').read_text()
+hot = re.search(r'static bool\nlocal_hot_branch_matches\(.*?\n\}', source, re.S)[0]
 entry = re.search(r'bool\nPartDistVerifyLocalImagePrefix\(.*?\n\}', source, re.S)[0]
 code = r'''
 #include "postgres.h"
 #include "access/xact.h"
+#include "access/xlogreader.h"
+#include "access/heapam_xlog.h"
+#include "global_mvcc.h"
 #include "access/rmgr.h"
 #include "partition_wal_header.h"
 #include "shard_native_storage.h"
@@ -22,7 +26,18 @@ static bool image=true, receipt=true, terminal=true, coordinator=true;
 #define local_terminal_matches(...) terminal
 #define local_coordinator_matches(...) coordinator
 #define local_freeze_matches(...) true
-''' + entry + r'''
+static bool decodable=true;
+static TransactionId stamped=1234;
+#undef elog
+#define elog(...) abort()
+#define XLogReaderAllocate(...) ((XLogReaderState *)1)
+#define XLogReaderFree(reader) ((void)0)
+#define palloc(size) malloc(size)
+#define pfree(ptr) free(ptr)
+#define DecodeXLogRecordRequiredSpace(len) 64
+#define DecodeXLogRecord(...) decodable
+#define ShardDataRecordShardXid(...) stamped
+''' + hot + entry + r'''
 int main(void)
 {
     PartWALVerifyRecord stream[] = {
@@ -37,6 +52,14 @@ int main(void)
     /* The recognizer, native image and native decision readers are separate
      * necessary conditions. No one of them alone can verify this prefix. */
     #define accept() PartDistVerifyLocalImagePrefix(123, 40, 30, stream, 7)
+    XLogRecord wal = {.xl_rmid=RM_HEAP_ID, .xl_info=XLOG_HEAP_HOT_UPDATE,
+                      .xl_tot_len=SizeOfXLogRecord, .xl_xid=71};
+    PartWALVerifyRecord data = {.gxid=71,.len=SizeOfXLogRecord,.data=(char *)&wal};
+    assert(local_hot_branch_matches(123,&data,1234));
+    assert(!local_hot_branch_matches(123,&data,1235));
+    data.gxid++; assert(!local_hot_branch_matches(123,&data,1234)); data.gxid--;
+    decodable=false; assert(!local_hot_branch_matches(123,&data,1234)); decodable=true;
+    wal.xl_tot_len++; assert(!local_hot_branch_matches(123,&data,1234));
     assert(accept());
     receipt=false; assert(!accept()); receipt=true;
     image=false; assert(!accept()); image=true;
