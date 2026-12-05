@@ -62,6 +62,7 @@ static bool enableFsync=true;
 static void shard_fileset_storage_enter(Oid shard) {(void) shard;}
 static bool ShardStorageReleaseWriteLock(Oid shard) {(void) shard; return true;}
 static int inject(const char *name) { const char *s=getenv("FAIL_IO"); return s && !strcmp(s,name); }
+static void shard_checkpoint_demoted_writer(Oid shard) { if (inject("checkpoint")) exit(42); }
 static size_t strlcpy(char *dst,const char *src,size_t sz) { size_t n=strlen(src); if(sz){size_t x=n<sz-1?n:sz-1;memcpy(dst,src,x);dst[x]=0;}return n; }
 static int pg_mkdir_p(const char *dir,int mode) {char p[1024]; strlcpy(p,dir,sizeof(p)); for(char *c=p+1;*c;c++) if(*c=='/'){*c=0;if(mkdir(p,mode)&&errno!=EEXIST)return -1;*c='/';} return mkdir(p,mode) && errno!=EEXIST ? -1 : 0;}
 static int fsync_fname_ext(const char *p,int isdir,int ignore,int level) {static int calls;int fd,r;(void)isdir;(void)ignore;(void)level;calls++;if(inject("dirsync") || (inject("dirsync_late") && calls==4) || (inject("dirsync_fifth") && calls==5)){errno=EIO;return -1;}fd=open(p,O_RDONLY|O_DIRECTORY);if(fd<0)return -1;r=fsync(fd);close(fd);return r;}
@@ -171,6 +172,8 @@ assert call('role') == '1 0'  # unknown outcome after foreign unlink
 # This observed visible state after ERROR is not a proof of completed role
 # publication; shared-memory publication and role concurrency need separate work.
 call('promote')
+call('demote', 'checkpoint', 42)
+assert call('role') == '1 1'  # disk stays fenced until native crash redo is excluded
 call('demote')
 assert call('role') == '0 1'
 print(f'PASS real marker file IO, process exit/retry, injected IO failures, malformed and symlink; fixture: {base}; PostgreSQL and rename wrappers are shims; no power-loss or database claim')

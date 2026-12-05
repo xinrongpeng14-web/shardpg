@@ -353,7 +353,10 @@ ShardReplicaSetPromoted(Oid relid, bool promoted)
             {
                 invalid_mapping = ReplayCtl->slots[i].mapping_invalid ||
                                   ReplayCtl->slots[i].nlocs == 0;
-                ReplayCtl->slots[i].promoted = false;
+                /* A former writer stays ineligible for physical replay until
+                 * its native checkpoint and disk marker removal succeed. */
+                if (promoted)
+                    ReplayCtl->slots[i].promoted = false;
                 ReplayCtl->slots[i].promoted_clean = false;
                 break;
             }

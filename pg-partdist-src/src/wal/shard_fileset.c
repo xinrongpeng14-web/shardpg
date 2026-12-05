@@ -36,8 +36,11 @@
 #include "access/xlog.h"
 #include "access/xlogrecord.h"
 #include "catalog/pg_class.h"
+#include "catalog/pg_control.h"
 #include "catalog/storage_xlog.h"
 #include "common/cryptohash.h"
+#include "common/controldata_utils.h"
+#include "postmaster/bgwriter.h"
 #include "lib/stringinfo.h"
 #include "miscadmin.h"
 #include "mb/pg_wchar.h"
@@ -5062,6 +5065,65 @@ shard_promoted_path(char *path, size_t len, Oid shard_oid)
              DataDir, PARTITION_WAL_DIR, shard_oid, SHARD_PROMOTED_FILENAME);
 }
 
+/* Crash redo installs a native full-page image unconditionally. Once a
+ * former writer starts applying foreign ParWAL, its older local images
+ * must be outside PostgreSQL's crash redo interval. The caller holds the
+ * shard storage and role fences through the durable marker removal. */
+static void
+shard_checkpoint_demoted_writer(Oid shard)
+{
+    XLogRecPtr      local_end;
+    TimeLineID      timeline;
+    ControlFileData *control;
+    bool            crc_ok = false;
+    bool            covered;
+
+    if (!enableFsync || RecoveryInProgress())
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("cannot fence native crash redo for demoted shard %u", shard)));
+    /* A backend can already hold its executor locks when the Raft term
+     * changes. Drain that command before sampling the native insert point.
+     * Acquire each lock without waiting under the replay fence. Reads can
+     * dirty hint bits too. Keep the files locked through role publication. */
+    for (Oid heap = shard; OidIsValid(heap);)
+    {
+        Relation rel;
+        List *indexes;
+        ListCell *cell;
+        Oid toast;
+
+        if (!ConditionalLockRelationOid(heap, AccessExclusiveLock))
+            ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                            errmsg("native writer or reader still holds demoting shard relation %u", heap)));
+        rel = relation_open(heap, NoLock);
+        toast = heap == shard ? rel->rd_rel->reltoastrelid : InvalidOid;
+        indexes = RelationGetIndexList(rel);
+        foreach(cell, indexes)
+        {
+            Oid index = lfirst_oid(cell);
+
+            if (!ConditionalLockRelationOid(index, AccessExclusiveLock))
+                ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                                errmsg("native access still holds demoting shard index %u", index)));
+        }
+        list_free(indexes);
+        relation_close(rel, NoLock);
+        heap = toast;
+    }
+    timeline = GetWALInsertionTimeLine();
+    local_end = GetXLogInsertEndRecPtr();
+    RequestCheckpoint(CHECKPOINT_IMMEDIATE | CHECKPOINT_FORCE | CHECKPOINT_WAIT);
+    control = get_controlfile(DataDir, &crc_ok);
+    covered = control && crc_ok && control->system_identifier == GetSystemIdentifier() &&
+              control->checkPointCopy.ThisTimeLineID == timeline &&
+              control->checkPointCopy.redo >= local_end;
+    if (control)
+        pfree(control);
+    if (!covered)
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("completed native checkpoint does not cover demotion of shard %u", shard)));
+}
+
 static void
 ShardPromotedMarkWriteUnlocked(Oid shard_oid, bool promoted)
 {
@@ -5075,7 +5137,10 @@ ShardPromotedMarkWriteUnlocked(Oid shard_oid, bool promoted)
         /* If unlink or its directory sync fails, recovery may see the old
          * promoted file.  Fence it before attempting the removal. */
         if (ShardPromotedMarkRead(shard_oid))
+        {
             ShardForeignMarkWrite(shard_oid, true);
+            shard_checkpoint_demoted_writer(shard_oid);
+        }
         shard_marker_remove(path);
         return;
     }
