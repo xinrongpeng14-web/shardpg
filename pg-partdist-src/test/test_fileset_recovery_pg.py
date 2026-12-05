@@ -40,7 +40,18 @@ void _PG_init(void) { ShardDurableIoInit(); }
 #define SHARD_FILESET_FILENAME "fileset"
 '''
 program += source[path_start:path_end] + source[reader_start:reader_end]
+register_start = source.index("static bool\nread_fileset_for_registration(")
+register_end = source.index("\n}", register_start) + 2
+program += source[register_start:register_end]
 program += r'''
+PG_FUNCTION_INFO_V1(test_fileset_registration_reload);
+Datum test_fileset_registration_reload(PG_FUNCTION_ARGS) {
+    Oid oid = PG_GETARG_OID(0);
+    ShardFileSet fs;
+    bool regular, durable;
+    if (kill(MyProcPid, SIGHUP) != 0) elog(ERROR,"test reload delivery failed");
+    PG_RETURN_BOOL(read_fileset_for_registration(oid, &fs, &regular, &durable) && regular && durable);
+}
 PG_FUNCTION_INFO_V1(test_fileset_seed);
 PG_FUNCTION_INFO_V1(test_fileset_probe);
 Datum test_fileset_seed(PG_FUNCTION_ARGS) {
@@ -86,7 +97,8 @@ conn = psycopg2.connect(host=os.environ.get("PGHOST", "127.0.0.1"),
 conn.autocommit = True
 c = conn.cursor()
 for name, params, result, symbol in [("fileset_test_seed", "oid,boolean", "void", "test_fileset_seed"),
-                                     ("fileset_test_probe", "oid", "integer[]", "test_fileset_probe")]:
+                                     ("fileset_test_probe", "oid", "integer[]", "test_fileset_probe"),
+                                     ("fileset_test_registration_reload", "oid", "boolean", "test_fileset_registration_reload")]:
     lib = psycopg2.extensions.adapt(str(library)).getquoted().decode()
     sym = psycopg2.extensions.adapt(symbol).getquoted().decode()
     c.execute("CREATE OR REPLACE FUNCTION public." + name + "(" + params + ") RETURNS " + result +
@@ -106,6 +118,14 @@ def probe():
 assert probe() == [0, 0, 0, errno.ENOENT]
 c.execute("SELECT public.fileset_test_seed(%s::oid,false)", (oid,))
 assert probe() == [1, 1, 1, 0]
+original = path.read_bytes()
+try:
+    c.execute("SELECT public.fileset_test_registration_reload(%s::oid)", (oid,))
+except psycopg2.errors.LockNotAvailable:
+    pass
+else:
+    raise AssertionError("registration did not refuse the interrupted sync")
+assert path.read_bytes() == original and probe() == [1, 1, 1, 0]
 os.chmod(path, 0)
 assert probe() == [0, 0, 0, errno.EACCES]
 os.chmod(path, 0o600)

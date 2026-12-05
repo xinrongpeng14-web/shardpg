@@ -1768,6 +1768,19 @@ static void shard_marker_remove(const char *path);
 static bool LoadShardFileSetForRecovery(Oid shard_oid, ShardFileSet *fs,
                                        bool *regular_exact, bool *durable);
 
+/* A transient refusal to certify this inode must abort its registration.
+ * Keep the ordinary status probe able to report its measured durability. */
+static bool
+read_fileset_for_registration(Oid shard, ShardFileSet *fs, bool *regular, bool *durable)
+{
+    bool loaded = LoadShardFileSetForRecovery(shard, fs, regular, durable);
+
+    if (!*durable && errno == EAGAIN && enableFsync && ShardDurableReloadPending())
+        ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                        errmsg("fileset verification for shard %u crossed a configuration reload", shard)));
+    return loaded;
+}
+
 static void
 fileset_intent_path(Oid shard, char path[MAXPGPATH])
 {
@@ -2289,7 +2302,7 @@ fileset_reconcile_intent(Oid shard, const ShardFileSet *requested)
         present = lstat(path, &st) == 0;
         if (!present && errno != ENOENT)
             ereport(ERROR, (errcode_for_file_access(), errmsg("cannot inspect fileset \"%s\": %m", path)));
-        if (present && (!LoadShardFileSetForRecovery(shard, &current, &regular, &durable) ||
+        if (present && (!read_fileset_for_registration(shard, &current, &regular, &durable) ||
                         !regular || !durable))
             ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
                             errmsg("fileset for shard %u is not verifiably durable", shard)));
@@ -2356,7 +2369,7 @@ fileset_reconcile_intent(Oid shard, const ShardFileSet *requested)
             present = lstat(path, &st) == 0;
             if (!present && errno != ENOENT)
                 ereport(ERROR, (errcode_for_file_access(), errmsg("cannot inspect fileset \"%s\": %m", path)));
-            if (present && (!LoadShardFileSetForRecovery(shard, &current, &regular, &durable) ||
+            if (present && (!read_fileset_for_registration(shard, &current, &regular, &durable) ||
                             !regular || !durable ||
                             (memcmp(&current, &intent.after, sizeof(current)) != 0 &&
                              (!intent.old_present || memcmp(&current, &intent.before, sizeof(current)) != 0))))
@@ -2500,7 +2513,7 @@ RegisterShardFileSetUnlocked(const ShardFileSet *fs, bool committed_layout)
     FileSetPath(fs->shard_oid, path, NULL);
     if (lstat(path, &st) == 0)
     {
-        if (!LoadShardFileSetForRecovery(fs->shard_oid, &cur,
+        if (!read_fileset_for_registration(fs->shard_oid, &cur,
                                         &regular_exact, &durable) ||
             !regular_exact || !durable)
         {
@@ -2533,7 +2546,7 @@ RegisterShardFileSetUnlocked(const ShardFileSet *fs, bool committed_layout)
                         errmsg("cannot inspect shard fileset \"%s\": %m", path)));
     /* A rename may have succeeded before a failed directory fsync or a lost
      * reply. Reread and synchronize the exact named inode on every retry. */
-    if (!LoadShardFileSetForRecovery(fs->shard_oid, &cur,
+    if (!read_fileset_for_registration(fs->shard_oid, &cur,
                                     &regular_exact, &durable) ||
         !regular_exact || !durable || memcmp(&cur, fs, sizeof(*fs)) != 0)
     {
@@ -2858,7 +2871,7 @@ LoadAndRegisterShardFileSet(Oid shard_oid)
         FileSetPath(shard_oid, path, NULL);
         if (lstat(path, &st) == 0)
         {
-            if (!LoadShardFileSetForRecovery(shard_oid, &fs,
+            if (!read_fileset_for_registration(shard_oid, &fs,
                                             &regular_exact, &durable) ||
                 !regular_exact || !durable)
             {
