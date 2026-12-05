@@ -63,6 +63,9 @@ typedef struct ImagePage
     ImageKey key;
     uint64 image_at, changed_at;
     int image_block;
+    uint64 hot_plsn, hot_writer;
+    TransactionId hot_xid;
+    OffsetNumber hot_old, hot_new;
     Page scratch;
     unsigned char digest[PG_SHA256_DIGEST_LENGTH];
 } ImagePage;
@@ -88,6 +91,7 @@ typedef struct ImageProof
     uint64 base, end, selected_base, after_outcome, unsupported_effect, blocks, zero_holes, limit;
     uint8 unsupported_rmid, unsupported_info;
     uint64 scratch_count, insert_deltas, hot_deltas;
+    uint64 local_window_start;
 } ImageProof;
 
 /* Segment names contain the original writer's PG WAL address. That address
@@ -592,6 +596,27 @@ image_redo_delta(ImageProof *proof, ImagePage *page, ImageHistory *history,
     if (heap && (header->info & ~XLR_INFO_MASK) == XLOG_HEAP_HOT_UPDATE)
     {
         if (!image_redo_hot(scratch, reader, data, size)) return false;
+        if (proof->local_window_start && header->partition_lsn >= proof->local_window_start &&
+            role == SHARD_REL_MAIN)
+        {
+            xl_heap_update *u = (xl_heap_update *) XLogRecGetData(reader);
+            uint64 writer = PartWALRecordGxid(header);
+            TransactionId sxid;
+
+            if ((u->flags & XLH_UPDATE_SHARD_XID) && writer &&
+                GxidLocalXid(writer) == XLogRecGetXid(reader))
+            {
+                memcpy(&sxid, (char *) u + SizeOfHeapUpdate, sizeof(sxid));
+                if (TransactionIdIsNormal(sxid) && u->old_xmax == sxid)
+                {
+                    page->hot_plsn = header->partition_lsn;
+                    page->hot_writer = writer;
+                    page->hot_xid = sxid;
+                    page->hot_old = u->old_offnum;
+                    page->hot_new = u->new_offnum;
+                }
+            }
+        }
     }
     else if (heap)
     {
@@ -1030,6 +1055,53 @@ verify_learner_transaction_inventory(Oid shard, ImageHistory *history, uint64 be
  * relation fences. Its directed FULL must close exactly at the proven cut. */
 /* A lagging former leader can qualify at one complete earlier boundary.
  * Only byte/length mismatch may trigger that second, independent proof. */
+/* HOT redo uses FirstCommandId for both tuple headers. The original writer
+ * stamps the statement's command ID, which only orders commands within that
+ * transaction. Compare these two representations only for the final logged
+ * local HOT on this block and a closed original branch. The caller still
+ * syncs that exact slot, verifies its canonical decision, and hashes every
+ * byte of this private page. No on-disk tuple or transaction state changes. */
+static bool
+image_normalize_closed_hot(ImageProof *proof, ImagePage *expected, Page page)
+{
+    ItemId old_item, new_item;
+    HeapTupleHeader old_tuple, new_tuple;
+    ImageOutcome *outcome;
+    CommandId command;
+
+    if (!proof->local_window_start || PageIsNew(page) ||
+        expected->hot_plsn < proof->local_window_start ||
+        expected->hot_plsn != expected->image_at ||
+        !OffsetNumberIsValid(expected->hot_old) || !OffsetNumberIsValid(expected->hot_new) ||
+        expected->hot_old >= expected->hot_new || expected->hot_new > PageGetMaxOffsetNumber(page))
+        return false;
+    outcome = hash_search(proof->outcomes, &expected->hot_xid, HASH_FIND, NULL);
+    if (!outcome || !outcome->known || !outcome->terminal_verified || outcome->unresolved_terminal ||
+        outcome->prepared_writer != expected->hot_writer || outcome->expected.global_xid != expected->hot_writer ||
+        !outcome->prepared_sts || outcome->expected.start_ts != outcome->prepared_sts || outcome->expected.parent_xid ||
+        outcome->expected.status != TXN_COMMITTED || !outcome->expected.commit_ts ||
+        memcmp(&outcome->actual, &outcome->expected, sizeof(ShardClogSlot)))
+        return false;
+    old_item = PageGetItemId(page, expected->hot_old);
+    new_item = PageGetItemId(page, expected->hot_new);
+    if (!ItemIdIsNormal(old_item) || !ItemIdIsNormal(new_item))
+        return false;
+    old_tuple = (HeapTupleHeader) PageGetItem(page, old_item);
+    new_tuple = (HeapTupleHeader) PageGetItem(page, new_item);
+    if (((old_tuple->t_infomask | new_tuple->t_infomask) & (HEAP_COMBOCID | HEAP_MOVED)) ||
+        HeapTupleHeaderGetRawXmax(old_tuple) != expected->hot_xid ||
+        HeapTupleHeaderGetRawXmin(new_tuple) != expected->hot_xid ||
+        TransactionIdIsValid(HeapTupleHeaderGetRawXmax(new_tuple)))
+        return false;
+    command = HeapTupleHeaderGetRawCommandId(old_tuple);
+    if (command == FirstCommandId || command == InvalidCommandId ||
+        command != HeapTupleHeaderGetRawCommandId(new_tuple))
+        return false;
+    HeapTupleHeaderSetCmax(old_tuple, FirstCommandId, false);
+    HeapTupleHeaderSetCmin(new_tuple, FirstCommandId);
+    return true;
+}
+
 static bool
 image_pages_match(ImageProof *proof, Oid shard, int64 boundary, bool allow_lag)
 {
@@ -1078,6 +1150,9 @@ image_pages_match(ImageProof *proof, Oid shard, int64 boundary, bool allow_lag)
                     PartDistReplicaCanonicalHeap(page.data,RelationGetDescr(rel),rel->rd_rel->reltoastrelid,shard,true,NULL);
                 ((PageHeader)page.data)->pd_checksum=0;image_hash(page.data,BLCKSZ,digest);
                 PartDistReplicaObservationFault(1);
+                if (memcmp(digest,expected->digest,sizeof(digest)) &&
+                    image_normalize_closed_hot(proof,expected,page.data))
+                    image_hash(page.data,BLCKSZ,digest);
                 if(allow_lag && memcmp(digest,expected->digest,sizeof(digest))) return false;
                 if(memcmp(digest,expected->digest,sizeof(digest)))
                     ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("physical page differs from committed full-page image"),
@@ -1089,7 +1164,7 @@ image_pages_match(ImageProof *proof, Oid shard, int64 boundary, bool allow_lag)
 }
 
 static Datum
-verify_shard_log_image(Oid shard, int64 boundary, uint64 directed_start, int64 retained, bool allow_lag, bool pin_files)
+verify_shard_log_image(Oid shard, int64 boundary, uint64 directed_start, int64 retained, bool allow_lag, uint64 local_window_start)
 {
     Oid relids[SHARD_FILESET_MAX_RELS];
     ImageProof *proof;HASHCTL ctl={0};
@@ -1120,7 +1195,8 @@ verify_shard_log_image(Oid shard, int64 boundary, uint64 directed_start, int64 r
     /* A toast relation or an index can have an independent locker.
      * Preserve all images from before the first comparison through the
      * worker's overlapping ShareLocks, including VACUUM and file rewrites. */
-    if (pin_files)
+    proof->local_window_start = local_window_start;
+    if (local_window_start)
         for (i = 1; i < proof->local.nrels; i++)
             if (!ConditionalLockRelationOid(relids[i], ShareLock))
                 ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
@@ -1262,7 +1338,7 @@ PG_FUNCTION_INFO_V1(partdist_shard_log_image_status);
 Datum
 partdist_shard_log_image_status(PG_FUNCTION_ARGS)
 {
-    return verify_shard_log_image(PG_GETARG_OID(0), PG_GETARG_INT64(1), 0, 0, false,false);
+    return verify_shard_log_image(PG_GETARG_OID(0), PG_GETARG_INT64(1), 0, 0, false,0);
 }
 
 /* Authorize only the exact image before the foreign suffix. The relation
@@ -1497,7 +1573,7 @@ PartDistVerifyLocalImagePrefix(Oid shard, int64 retained, int64 prefix,
                               const PartWALVerifyRecord *records, int count)
 {
     if (!records || count <= 0 || prefix <= 0 || retained <= prefix ||
-        !verify_shard_log_image(shard,prefix,0,retained,false,true))
+        !verify_shard_log_image(shard,prefix,0,retained,false,records[0].plsn))
         return false;
     for (int i = 0; i < count; i++)
     {
@@ -1552,11 +1628,11 @@ PartDistVerifyReplayPrefix(Oid shard, int64 retained, int64 prefix)
     Datum full;
 
     MemoryContextSwitchTo(probe);
-    full = verify_shard_log_image(shard, retained, 0, 0, true,false);
+    full = verify_shard_log_image(shard, retained, 0, 0, true,0);
     MemoryContextSwitchTo(parent);
     if (full) return full;
     MemoryContextDelete(probe);
-    return verify_shard_log_image(shard, prefix, 0, retained, false,false);
+    return verify_shard_log_image(shard, prefix, 0, retained, false,0);
 }
 
 bool
@@ -1566,7 +1642,7 @@ PartDistVerifyLearnerCrashImage(const ShardManagedDatabaseProofV1 *binding, Oid 
     if (!binding || !ShardRecoveryExclusiveHeld(binding) || !OidIsValid(shard) ||
         !begin || begin >= end || end > PG_INT64_MAX)
         return false;
-    (void)verify_shard_log_image(shard, (int64)end, begin, 0, false,false);
+    (void)verify_shard_log_image(shard, (int64)end, begin, 0, false,0);
     return true;
 }
 
