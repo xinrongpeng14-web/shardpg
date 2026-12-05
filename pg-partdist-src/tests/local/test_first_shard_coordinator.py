@@ -114,6 +114,18 @@ BEGIN
  PERFORM partdist.mock_append(c,x,6,1,0,ps);
  RETURN 1;
 END $$;
+-- This native C boundary attaches a timestamp only to the matching committed
+-- choice. The real PostgreSQL/Raft lock-order test uses two live backends.
+CREATE FUNCTION partdist.dtx_record_commit(c bigint,x bigint,ps bigint[],ts bigint) RETURNS bigint
+LANGUAGE plpgsql AS $$ DECLARE found_ts bigint; BEGIN
+ PERFORM partdist.dtx_refresh_required(c);
+ SELECT commit_ts INTO found_ts FROM partdist.dtx_outcome
+ WHERE coord_gsid=c AND dtxid=x AND participants=ps AND verdict=1 AND chosen_plsn>0;
+ IF NOT FOUND OR ts<=0 THEN RAISE EXCEPTION 'missing matching choice'; END IF;
+ IF found_ts>0 THEN RETURN found_ts; END IF;
+ PERFORM partdist.dtx_decide(c,x,1,ps,ts);
+ RETURN (SELECT commit_ts FROM partdist.dtx_effective_decision WHERE dtxid=x);
+END $$;
 CREATE FUNCTION partdist.dtx_decide(c bigint,x bigint,v integer,ps bigint[],ts bigint) RETURNS integer LANGUAGE plpgsql AS $$
 BEGIN
  IF v=2 AND EXISTS(SELECT FROM partdist.dtx_outcome WHERE dtxid=x AND chosen_plsn>0) THEN RETURN 0; END IF;
@@ -340,7 +352,7 @@ class CoordinatorSQLTests(unittest.TestCase):
         script = SQL.read_text()
         # Replace only C ABI declarations, not the PL/pgSQL under test.
         script = re.sub(r"CREATE OR REPLACE FUNCTION[^;]+?LANGUAGE c[^;]*;", "", script,
-                        flags=re.S)
+                        flags=re.S | re.I)
         # Preserve multiline bodies and terminate commands with a blank line in -j mode.
         script = re.sub(r"^--[^\n]*", "", script, flags=re.M)
         setup = STUBS

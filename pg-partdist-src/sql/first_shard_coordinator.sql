@@ -503,28 +503,8 @@ REVOKE ALL ON FUNCTION partdist.dtx_rejected_plan(bigint) FROM PUBLIC;
 -- here; it neither passes a participant list nor collects the prepare votes.
 CREATE OR REPLACE FUNCTION partdist.dtx_record_commit(p_coord bigint,p_xid bigint,
     p_shards bigint[],p_cts bigint) RETURNS bigint
-LANGUAGE plpgsql SET search_path=pg_catalog,partdist AS $$
-DECLARE v integer; result bigint; outcome partdist.dtx_outcome;
-BEGIN
-    PERFORM pg_advisory_xact_lock(p_xid);
-    IF p_cts <= 0 THEN RAISE EXCEPTION 'invalid commit timestamp'; END IF;
-    -- Busy background refresh is not proof of an absent canonical choice.
-    -- The foreground prerequisite waits or raises; only then validate history.
-    PERFORM partdist.dtx_refresh_required(p_coord);
-    SELECT * INTO outcome FROM partdist.dtx_outcome WHERE dtxid=p_xid;
-    IF NOT FOUND OR outcome.coord_gsid<>p_coord OR outcome.verdict<>1
-       OR outcome.participants IS DISTINCT FROM p_shards THEN
-        RAISE EXCEPTION 'COMMIT decision must precede its timestamp with the original coordinator and participants';
-    END IF;
-    -- A delayed timestamp request after FORGET returns the original CTS;
-    -- delivery-table GC never allocates another timestamp or rewrites history.
-    IF outcome.decided_plsn>0 THEN RETURN outcome.commit_ts; END IF;
-    IF outcome.chosen_plsn<=0 THEN RAISE EXCEPTION 'COMMIT choice is not durable'; END IF;
-    v:=partdist.dtx_decide(p_coord,p_xid,1,p_shards,p_cts);
-    IF v IS DISTINCT FROM 1 THEN RAISE EXCEPTION 'coordinator rejected commit'; END IF;
-    SELECT commit_ts INTO STRICT result FROM partdist.dtx_effective_decision WHERE dtxid=p_xid;
-    RETURN result;
-END $$;
+AS '$libdir/pg_raft','pg_raft_dtx_record_commit' LANGUAGE C VOLATILE
+SET search_path=pg_catalog,partdist;
 
 -- Also used after a crash between durable COMMIT and timestamp attachment.
 -- No failure here can change the already chosen COMMIT into ABORT.

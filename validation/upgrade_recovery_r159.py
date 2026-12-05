@@ -64,11 +64,11 @@ try:
   print('started',n,flush=True)
  # Definition-only upgrade from the exact source, all seven disposable nodes.
  raft_sql=pathlib.Path('/source/pg-raft-src/sql/first_shard_decision.sql').read_text()
- record_sql=re.search(r'CREATE OR REPLACE FUNCTION partdist\.dtx_record_commit\(.*?END \$\$;',pathlib.Path('/source/pg-partdist-src/sql/first_shard_coordinator.sql').read_text(),re.S).group()
+ record_sql=re.search(r'CREATE OR REPLACE FUNCTION partdist\.dtx_record_commit\([^;]*?LANGUAGE C[^;]*;',pathlib.Path('/source/pg-partdist-src/sql/first_shard_coordinator.sql').read_text(),re.S).group()
  for n in ports:
   sql(n,raft_sql)
   sql(n,record_sql)
-  assert 'dtx_refresh_required' in sql(n,"SELECT pg_get_functiondef('partdist.dtx_record_commit(bigint,bigint,bigint[],bigint)'::regprocedure)")[0][0]
+  assert sql(n,"SELECT prosrc FROM pg_proc WHERE oid='partdist.dtx_record_commit(bigint,bigint,bigint[],bigint)'::regprocedure")[0][0]=='pg_raft_dtx_record_commit'
  r['sql_definitions_installed']=['first_shard_decision.sql','dtx_record_commit'];save()
  fields=('generation','config_index','config_term','phase','committed_voters','learners',
   'effective_old_voters','effective_new_voters','configuration_snapshot_index','configuration_snapshot_term')

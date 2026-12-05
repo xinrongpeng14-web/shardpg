@@ -32196,6 +32196,92 @@ pg_raft_dtx_decide(PG_FUNCTION_ARGS)
     PG_RETURN_INT32(verdict);
 }
 
+/* A required refresh updates the group's SQL replay cursor. PostgreSQL keeps
+ * its row lock until transaction end. Do not drop the replication claim
+ * between that refresh and the timestamp append: a second decision can take
+ * the claim, wait for our cursor, and prevent us from reacquiring the claim. */
+PG_FUNCTION_INFO_V1(pg_raft_dtx_record_commit);
+Datum
+pg_raft_dtx_record_commit(PG_FUNCTION_ARGS)
+{
+    int64 coord, xid, requested, local;
+    ArrayType *participants;
+    RaftGroupCtx ctx, verified;
+    int64 verified_oid;
+    volatile int64 result = 0;
+
+    if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(2) || PG_ARGISNULL(3))
+        elog(ERROR, "timestamp attachment requires the original coordinator, transaction and participants");
+    coord = PG_GETARG_INT64(0);
+    xid = PG_GETARG_INT64(1);
+    participants = PG_GETARG_ARRAYTYPE_P(2);
+    requested = PG_GETARG_INT64(3);
+    if (requested <= 0 || coord <= 0 || xid <= 0 ||
+        ARR_NDIM(participants) != 1 || ARR_HASNULL(participants))
+        elog(ERROR, "invalid first-shard timestamp request");
+    if (!dtx_coord_ctx(coord, &ctx, &local, false))
+        elog(ERROR, "timestamp attachment requires a healthy coordinator leader");
+
+    dtx_lock_transaction(xid);
+    replicate_claim(&ctx);
+    in_txn_replication = true;
+    PG_TRY();
+    {
+        bool owned, isnull;
+        Datum value;
+        Oid types[] = {INT8OID, INT8OID, INT8ARRAYOID};
+        Datum args[] = {Int64GetDatum(xid), Int64GetDatum(coord), PointerGetDatum(participants)};
+        const char *reason = dtx_coord_unavailable(coord, &verified, &verified_oid, true);
+
+        if (reason || verified.g != ctx.g || verified_oid != local)
+            elog(ERROR, "timestamp attachment lost its verified coordinator: %s",
+                 reason ? reason : "local replica binding changed");
+        dtx_refresh_committed_index(&ctx);
+        if (!raft_persist_spi_begin(&owned))
+            elog(ERROR, "DTX requires SPI");
+        PushActiveSnapshot(GetLatestSnapshot());
+        if (SPI_execute_with_args(
+            "SELECT CASE WHEN decided_plsn>0 AND commit_ts>0 THEN commit_ts "
+            "WHEN decided_plsn=0 AND chosen_plsn>0 THEN 0::bigint END "
+            "FROM partdist.dtx_outcome WHERE dtxid=$1 AND coord_gsid=$2 AND verdict=1 "
+            "AND participants IS NOT DISTINCT FROM $3",
+            3, types, args, NULL, true, 1) != SPI_OK_SELECT || SPI_processed != 1)
+            elog(ERROR, "COMMIT decision must precede its timestamp with the original coordinator and participants");
+        value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
+        if (isnull)
+            elog(ERROR, "COMMIT decision lacks a durable choice or original timestamp");
+        result = DatumGetInt64(value);
+        PopActiveSnapshot();
+        raft_persist_spi_end(owned);
+        if (result == 0)
+        {
+            /* The existing decision path also settles any captured but not
+             * yet committed tail. Its nested group claim is reentrant. Read
+             * back the winning timestamp, including a recovered earlier one. */
+            Datum verdict = DirectFunctionCall5(pg_raft_dtx_decide, args[1], args[0],
+                                    Int32GetDatum(1), args[2], Int64GetDatum(requested));
+            if (DatumGetInt32(verdict) != 1 || !raft_persist_spi_begin(&owned))
+                elog(ERROR, "coordinator rejected commit");
+            if (SPI_execute_with_args("SELECT commit_ts FROM partdist.dtx_effective_decision "
+                                      "WHERE dtxid=$1 AND verdict=1 AND commit_ts>0",
+                    1, types, args, NULL, false, 1) != SPI_OK_SELECT || SPI_processed != 1)
+                elog(ERROR, "could not confirm the original transaction timestamp");
+            value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
+            if (isnull)
+                elog(ERROR, "completed decision lacks its timestamp");
+            result = DatumGetInt64(value);
+            raft_persist_spi_end(owned);
+        }
+    }
+    PG_FINALLY();
+    {
+        in_txn_replication = false;
+        replicate_release(&ctx);
+    }
+    PG_END_TRY();
+    PG_RETURN_INT64(result);
+}
+
 /* Irrevocable commit point for the first-shard protocol. Deliberately has no
  * TSO call: commit_ts is allocated only AFTER this request commits successfully.
  */
