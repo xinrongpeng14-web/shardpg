@@ -32644,7 +32644,7 @@ dtx_retained_verdict(int64 coord_gsid, int64 dtxid)
 }
 
 static int
-dtx_ask_coordinator(int64 coord_gsid, int64 dtxid)
+dtx_ask_coordinator(int64 coord_gsid, int64 dtxid, bool observe_only)
 {
     StringInfoData sql;
     bool      spi_owned;
@@ -32683,8 +32683,8 @@ dtx_ask_coordinator(int64 coord_gsid, int64 dtxid)
     if (coord_node <= 0)
         return 0;               /* 元数据还没追平：下轮再问 */
 
-    /* Even self-queries use an autonomous connection: a newly chosen ABORT
-     * must commit its SQL index before COMMIT/ROLLBACK PREPARED consults it. */
+    /* Legacy status can write an ABORT. Keep that transaction independent of
+     * native PREPARED completion, including on the coordinator itself. */
     for (i = 0; i < n_peers; i++)
         if (peers[i].node_id == coord_node)
         {
@@ -32699,8 +32699,14 @@ dtx_ask_coordinator(int64 coord_gsid, int64 dtxid)
     conn = dtx_recovery_connection(slot, &conn_owned);
     if (conn == NULL)
         return 0;
-    snprintf(qry, sizeof(qry), "SELECT partdist.dtx_status(%lld, %lld)",
-             (long long) coord_gsid, (long long) dtxid);
+    if (observe_only)
+        snprintf(qry, sizeof(qry),
+                 "SELECT verdict FROM partdist.dtx_peek(%lld,%lld) "
+                 "WHERE (verdict=1 AND commit_ts>0) OR (verdict=2 AND commit_ts=0)",
+                 (long long) coord_gsid, (long long) dtxid);
+    else
+        snprintf(qry, sizeof(qry), "SELECT partdist.dtx_status(%lld,%lld)",
+                 (long long) coord_gsid, (long long) dtxid);
     res = pq_exec_bounded(conn, qry);
     if (res == NULL)
     {
@@ -33178,8 +33184,20 @@ pg_raft_dtx_recover_prepared(PG_FUNCTION_ARGS)
         if (dtxid == 0 && !dtx_dtxid_from_gid(gids[i], &dtxid))
             continue;           /* 不认识的 gid：完全不碰 */
 
-        if (coord_gsid > 0)
-            verdict = dtx_ask_coordinator(coord_gsid, dtxid);
+        if (strncmp(gids[i], "shardpg_fc_", 11) == 0)
+        {
+            uint64 original, coordinator, connection;
+
+            /* The first-shard coordinator owns the registered votes, COMMIT
+             * choice and terminal delivery. A slow participant must not take
+             * the replication claim and propose an empty-set presumed ABORT. */
+            if (!dtx_driver_codec()->parse_gid(gids[i], &original, &coordinator, &connection) ||
+                original != (uint64) dtxid || coordinator != (uint64) coord_gsid)
+                continue;
+            verdict = dtx_ask_coordinator(coord_gsid, dtxid, true);
+        }
+        else if (coord_gsid > 0)
+            verdict = dtx_ask_coordinator(coord_gsid, dtxid, false);
         else
             verdict = dtx_ask_citus_coordinator(gids[i]);
 
@@ -34023,7 +34041,7 @@ dtx_resolve_verdict_anywhere(int64 dtxid, int64 reg_coord)
     /* a) 登记里的协调组：权威通道 */
     if (reg_coord > 0)
     {
-        verdict = dtx_ask_coordinator(reg_coord, dtxid);
+        verdict = dtx_ask_coordinator(reg_coord, dtxid, false);
         if (verdict == 1 || verdict == 2)
             return verdict;
     }
