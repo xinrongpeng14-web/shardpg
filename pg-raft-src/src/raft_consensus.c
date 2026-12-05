@@ -8101,6 +8101,7 @@ typedef struct FollowerReplayWindow
     bool freeze_after_local_end;
     bool local_hot;
     bool reached_foreign;
+    bool terminal_witness;
     uint64 prior_local_end_term;
     uint64 prior_local_end_base;
     bool unsafe;
@@ -8243,7 +8244,38 @@ follower_window_record(FollowerReplayWindow *w, bool origin_known, bool foreign,
     if (w->local_image_prefix && w->local_hot && !w->baseline && origin_known && foreign &&
         d.plsn == w->after + w->count + 1)
     {
+        int op = d.info & XLOG_XACT_OPMASK;
+
         w->reached_foreign = w->stopped = true;
+        /* A successor can finish the original branch immediately after
+         * transfer. Its marker is evidence of the former writer's already
+         * final slot, never authority to skip foreign physical replay. */
+        if (d.flags != PARTWAL_FLAG_MARKER || d.rmid != RM_XACT_ID || !d.gxid ||
+            (op != XLOG_XACT_COMMIT && op != XLOG_XACT_ABORT) ||
+            d.nbytes < TxnMarkerPayloadSizeEx(0, PARTWAL_MARKER_HAS_SHARD_XID) ||
+            d.nbytes > TxnMarkerPayloadSizeEx(0, PARTWAL_MARKER_KNOWN_FLAGS) ||
+            w->count >= SHARD_FOLLOWER_BATCH_RECORDS || d.nbytes > 1024 * 1024 - w->bytes)
+            return true;
+        for (int i = w->count - 1; i >= 0; i--)
+        {
+            const PartWALVerifyRecord *r = &w->records[i];
+
+            if (r->flags != PARTWAL_FLAG_MARKER || r->gxid != d.gxid)
+                continue;
+            if ((r->info & XLOG_XACT_OPMASK) != XLOG_XACT_PREPARE)
+                return true;
+            if (!raft_journal_decode(index, term, bytes, len, &decoded, &hex) ||
+                !hex || strlen(hex) != 2 * d.nbytes)
+                return false;
+            raw = palloc(d.nbytes);
+            if (hex_decode(hex, strlen(hex), raw) != d.nbytes)
+                return false;
+            pfree(hex);
+            w->records[w->count] = (PartWALVerifyRecord){d.plsn, d.orig_lsn, d.gxid,
+                                         d.rmid, d.info, d.flags, d.nbytes, raw};
+            w->terminal_witness = true;
+            break;
+        }
         return true;
     }
     limit = w->maintenance ? 1024 * 1024 : FOLLOWER_BATCH_BYTES;
@@ -24900,7 +24932,8 @@ pg_raft_replay_follower_batch(PG_FUNCTION_ARGS)
     {
         int i;
         valid = native_physical_read_begin(&ctx,local,&identity) &&
-            verify(local, window.after, window.records, window.count) && native_physical_read_check(&identity);
+            verify(local, window.after, window.records, window.count + window.terminal_witness) &&
+            native_physical_read_check(&identity);
         for (i = 0; valid && i < window.count; i++)
         {
             PartWALVerifyRecord *r = &window.records[i];
@@ -24945,8 +24978,9 @@ pg_raft_replay_follower_batch(PG_FUNCTION_ARGS)
                 data_scan_local_epoch(&ctx,last,committed,epoch_start,&handover) &&
                 handover >= batch.end && raft_retirement_transactions_idle() &&
                 data_verify_rdl_physical_mode(&ctx,last,&physical,&inventory,true) &&
-                inventory == physical && physical > batch.end &&
-                image(local,physical,batch.end,window.records,window.count) && native_physical_read_check(&identity) &&
+                inventory == physical && physical > batch.end + window.terminal_witness &&
+                image(local,physical,batch.end + window.terminal_witness,window.records,
+                      window.count + window.terminal_witness) && native_physical_read_check(&identity) &&
                 follower_batch_state(&ctx,local,&batch) && execute_image(local,&batch);
         }
         else if (valid && window.maintenance)

@@ -124,6 +124,22 @@ int main(void)
     visit(&mixed,14,true,false,PARTWAL_FLAG_DATA,RM_HEAP_ID,XLOG_HEAP_HOT_UPDATE,"x",1);
     assert(mixed.count==4 && mixed.local_hot && !mixed.stopped && !mixed.local_baseline_end_term &&
            !mixed.reached_foreign);
+    /* A newly elected writer may append the original terminal after the
+     * local PREPARE. The proof can read it, but the worker still stops at
+     * the last local record. Any gap or different transport is excluded. */
+    FollowerReplayWindow cross=mixed;
+    char marker[TxnMarkerPayloadSizeEx(0,PARTWAL_MARKER_KNOWN_FLAGS)]={0};
+    visit(&cross,15,true,false,PARTWAL_FLAG_MARKER,RM_XACT_ID,XLOG_XACT_PREPARE,marker,sizeof(marker));
+    FollowerReplayWindow marker_gap=cross,other_branch=cross,unknown_writer=cross;
+    visit(&cross,16,true,true,PARTWAL_FLAG_MARKER,RM_XACT_ID,XLOG_XACT_COMMIT,marker,sizeof(marker));
+    assert(cross.terminal_witness && cross.stopped && cross.reached_foreign && cross.count==5 &&
+           cross.records[cross.count-1].plsn==15 && cross.records[cross.count].plsn==16);
+    visit(&marker_gap,17,true,true,PARTWAL_FLAG_MARKER,RM_XACT_ID,XLOG_XACT_COMMIT,marker,sizeof(marker));
+    visit(&unknown_writer,16,false,true,PARTWAL_FLAG_MARKER,RM_XACT_ID,XLOG_XACT_COMMIT,marker,sizeof(marker));
+    gxid++;
+    visit(&other_branch,16,true,true,PARTWAL_FLAG_MARKER,RM_XACT_ID,XLOG_XACT_COMMIT,marker,sizeof(marker));
+    gxid--;
+    assert(!marker_gap.terminal_witness && !other_branch.terminal_witness && !unknown_writer.terminal_witness);
     page(&mixed,15,true,true,RM_HEAP_ID);
     assert(mixed.count==4 && mixed.reached_foreign && mixed.stopped && !mixed.unsafe);
     gxid=0;
