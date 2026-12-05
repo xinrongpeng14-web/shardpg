@@ -295,7 +295,8 @@ int rdp_mapping_at(RaftDurableLog *log,const RdpBaseline *baseline,
     uint64_t commit,index,term,plsn=0,previous=0,flags,rmid,info;
     const void *bytes;size_t length;
     char op[32],body[768];
-    int baseline_found=0;
+    int baseline_found=0, original_end_found=0;
+    uint64_t broadcast_index=0, broadcast_term=0, broadcast_plsn=0;
     if(!log||!baseline||!out||!target||target>=65535||!baseline->base_index||
        !baseline->base_plsn||baseline->end_plsn<baseline->base_plsn||
        checkpoint<baseline->end_plsn||rdl_commit_index(log,&commit)<0||
@@ -315,9 +316,38 @@ int rdp_mapping_at(RaftDurableLog *log,const RdpBaseline *baseline,
            entry_u64(body,"\"flags\"",&flags)<0||entry_u64(body,"\"rmid\"",&rmid)<0||
            entry_u64(body,"\"info\"",&info)<0)return -1;
         if(plsn>checkpoint)break;
+        if(broadcast_index && (term!=broadcast_term || plsn!=previous+1))goto bad;
         if((!previous&&plsn!=baseline->base_plsn)||
            (previous&&plsn!=previous&&plsn!=previous+1))goto bad;
         previous=plsn;
+        if(flags==4 && rmid==255 && info==7 &&
+           (index==baseline->end_index || broadcast_index))
+        {
+            uint64_t base;
+            uint32_t i;
+            p=bytes;
+            if(get32(p+12)!=16)goto bad;
+            p+=16+get32(p+4)+get32(p+8);
+            for(i=0;i<8;i++)
+            {
+                unsigned x=p[i*2],y=p[i*2+1];
+                raw[i]=(unsigned char)(((x<='9'?x-'0':x-'a'+10)<<4)|(y<='9'?y-'0':y-'a'+10));
+            }
+            memcpy(&base,raw,8);
+            if(index==baseline->end_index)
+            {
+                if(!baseline_found || base!=baseline->base_plsn || plsn!=baseline->end_plsn)goto bad;
+                original_end_found=1;
+            }
+            else
+            {
+                if(base!=broadcast_plsn || plsn<=base)goto bad;
+                map.base_index=broadcast_index;map.base_plsn=base;
+                map.end_index=index;map.end_plsn=plsn;
+                broadcast_index=0;
+            }
+            continue;
+        }
         if(!(flags&4)||rmid!=255||info!=1)
         {
             if(index==baseline->base_index)goto bad;
@@ -338,7 +368,15 @@ int rdp_mapping_at(RaftDurableLog *log,const RdpBaseline *baseline,
         {
             if(mode!=2||destination!=target||plsn!=baseline->base_plsn)goto bad;
         }
-        else if(mode==2&&(!destination||destination==target))goto bad;
+        else if(broadcast_index || (mode==2 && destination==target))goto bad;
+        else if(mode==2 && destination==0)
+        {
+            /* Replay truncates all receivers for this form of FULL. Publish
+             * its new physical coordinates only after the matching END.
+             * It cannot supply the original admission or change its identity. */
+            if(!original_end_found || flags!=4)goto bad;
+            broadcast_index=index;broadcast_plsn=plsn;broadcast_term=term;
+        }
         candidate.nrels=nrels;memset(candidate.rels,0,sizeof(candidate.rels));
         for(j=0;j<nrels;j++)
         {
@@ -361,7 +399,7 @@ int rdp_mapping_at(RaftDurableLog *log,const RdpBaseline *baseline,
         }
         map=candidate;
     }
-    if(!baseline_found||previous!=checkpoint)goto bad;
+    if(!original_end_found||broadcast_index||previous!=checkpoint)goto bad;
     *out=map;return 0;
 bad:errno=EILSEQ;return -1;
 }

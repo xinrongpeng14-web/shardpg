@@ -91,7 +91,16 @@ int main(int argc,char **argv){
  memcpy(hraw+4,&full,2);memcpy(hraw+6,&target49,2);newrel++;memcpy(hraw+16,&newrel,4);for(int j=0;j<24;j++)sprintf(hh+j*2,"%02x",hraw[j]);
  append(ml,8,2,"OP_PARWAL","{\"partition_lsn\":6,\"nbytes\":24,\"flags\":4,\"rmid\":255,\"info\":1}",hh);assert(!rdl_commit(ml,8));
  assert(!rdp_mapping_at(ml,&first,3,6,&map)&&map.rels[0].relnum==newrel&&map.base_plsn==first.base_plsn);
- assert(rdp_mapping_at(ml,&first,3,7,&map)<0);rdl_close(ml);
+ assert(rdp_mapping_at(ml,&first,3,7,&map)<0);
+ memset(hraw+6,0,2);for(int j=0;j<24;j++)sprintf(hh+j*2,"%02x",hraw[j]);
+ append(ml,9,3,"OP_PARWAL","{\"partition_lsn\":7,\"nbytes\":24,\"flags\":4,\"rmid\":255,\"info\":1}",hh);
+ assert(!rdl_commit(ml,9));assert(rdp_mapping_at(ml,&first,3,7,&map)<0);
+ base=7;memcpy(hraw,&base,8);for(int j=0;j<8;j++)sprintf(hh+j*2,"%02x",hraw[j]);
+ append(ml,10,3,"OP_PARWAL","{\"partition_lsn\":8,\"nbytes\":8,\"flags\":4,\"rmid\":255,\"info\":7}",hh);
+ assert(rdp_mapping_at(ml,&first,3,8,&map)<0);assert(!rdl_commit(ml,10));
+ assert(!rdp_mapping_at(ml,&first,3,8,&map)&&map.base_plsn==7&&map.end_plsn==8&&map.rels[0].relnum==newrel);
+ assert(rdp_mapping_at(ml,&first,4,8,&map)<0);
+ rdl_close(ml);
  }
 
  }

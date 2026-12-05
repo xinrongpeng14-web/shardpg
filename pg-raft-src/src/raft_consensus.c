@@ -3845,6 +3845,24 @@ data_learner_baseline_catalog(RaftGroupCtx *ctx, const RaftLearnerBaselineFile *
            !data_learner_mapping_plan(ctx,file,(uint64)checkpoint,&current_map))
             ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                            errmsg("pg_raft: replay mapping has no matching committed checkpoint history")));
+        if(current_map.base_index!=file->baseline.base_index)
+        {
+            RliIdentity identity={0};
+            RliRecord replica;
+            identity.system_identifier=GetSystemIdentifier();
+            identity.node_id=pg_raft_node_id;
+            if(current_map.base_index<=file->import_commit ||
+               !pg_raft_cluster_identity(identity.cluster_uuid) ||
+               rli_try_get(DataDir,&identity,ctx->group_id,&replica)!=1 ||
+               replica.state!=RLI_STATE_ACTIVE ||
+               replica.group_generation!=o->generation ||
+               replica.local_incarnation!=o->incarnation ||
+               replica.authorization_group_id!=(uint64)ctx->group_id ||
+               memcmp(replica.request_id,file->activation_request,16) ||
+               !local_history_record_anchored(&replica))
+                ereport(ERROR,(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                               errmsg("broadcast baseline requires an anchored active learner")));
+        }
         args[7]=DirectFunctionCall1(jsonb_in,CStringGetDatum(data_baseline_json(&current_map)));
         args[8]=Int64GetDatum(checkpoint);
         if (!raft_persist_spi_begin(&owned)) elog(ERROR,"pg_raft: learner map inspection requires SPI");
@@ -3860,9 +3878,9 @@ data_learner_baseline_catalog(RaftGroupCtx *ctx, const RaftLearnerBaselineFile *
             "AND c.relkind='r' AND c.relpersistence='p' AND si.logical_relid=ds.logicalrelid "
             "AND p.logical_oid=ds.logicalrelid) "
             "AND b.v->>'state'='complete' AND b.v->>'baseline_durable'='true' "
-            "AND b.v->>'base_plsn'=$6->>'base_plsn' AND b.v->>'end_plsn'=$6->>'end_plsn' "
+            "AND b.v->>'base_plsn'=$8->>'base_plsn' AND b.v->>'end_plsn'=$8->>'end_plsn' "
             "AND (b.v->>'checkpoint_durable')::bigint >= $7 AND (b.v->>'checkpoint_durable')::bigint=$9 "
-            "AND m.v->>'state'='present' AND m.v->>'base_plsn'=$6->>'base_plsn' "
+            "AND m.v->>'state'='present' AND m.v->>'base_plsn'=$8->>'base_plsn' "
             "AND (SELECT jsonb_agg(jsonb_build_array(x.role,x.ord,x.spc,x.db,x.relnum,l.spc::bigint,l.db::bigint,l.relnum::bigint) ORDER BY x.role,x.ord) "
             "FROM jsonb_to_recordset($8->'fileset') x(role integer,ord integer,spc bigint,db bigint,relnum bigint) "
             "FULL JOIN partdist.shard_fileset($2::regclass) l ON x.role=l.role AND x.ord=l.ord) "
@@ -10309,9 +10327,9 @@ data_initial_replay_catalog(RaftGroupCtx *ctx, Oid local, int64 minimum,
     if(!raft_persist_spi_begin(&owned))return false;
     if(SPI_execute_with_args(
         "SELECT b.v->>'state'='complete' AND b.v->>'baseline_durable'='true' "
-        "AND b.v->>'base_plsn'=$2->>'base_plsn' AND b.v->>'end_plsn'=$2->>'end_plsn' "
+        "AND b.v->>'base_plsn'=$3->>'base_plsn' AND b.v->>'end_plsn'=$3->>'end_plsn' "
         "AND (b.v->>'checkpoint_durable')::bigint=$4 "
-        "AND m.v->>'state'='present' AND m.v->>'base_plsn'=$2->>'base_plsn' "
+        "AND m.v->>'state'='present' AND m.v->>'base_plsn'=$3->>'base_plsn' "
         "AND (SELECT jsonb_agg(jsonb_build_array(x.role,x.ord,x.spc,x.db,x.relnum,l.spc::bigint,l.db::bigint,l.relnum::bigint) ORDER BY x.role,x.ord) "
         "FROM jsonb_to_recordset($3->'fileset') x(role integer,ord integer,spc bigint,db bigint,relnum bigint) "
         "FULL JOIN partdist.shard_fileset($1::regclass) l ON x.role=l.role AND x.ord=l.ord) "
