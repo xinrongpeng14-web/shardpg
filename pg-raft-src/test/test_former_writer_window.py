@@ -18,7 +18,7 @@ def definition(pattern):
 wire = "\n".join(definition(r"typedef struct " + name + r"\n\{.*?\n} " + name + ";")
                  for name in ("DataPhysicalDescriptor", "FollowerReplayWindow"))
 functions = "\n".join(definition(r"static bool\n" + name + r"\(.*?\n\}")
-                      for name in ("follower_metadata_control", "follower_local_image_record",
+                      for name in ("follower_metadata_control", "follower_local_hot", "follower_local_image_record",
                                    "follower_window_record"))
 
 fixture = r'''
@@ -77,12 +77,13 @@ static size_t fixture_decode(const char *s, size_t n, char *out)
 '''
 cases = r'''
 static uint64 gxid;
+static uint64 fixture_term=4;
 static void visit(FollowerReplayWindow *w, uint64 pos, bool known, bool foreign,
                   uint8 flags, uint8 rmid, uint8 info, const void *body, size_t len)
 {
     RaftLogEntry entry = {RAFT_OP_PARWAL, ""};
     current = (DataPhysicalDescriptor){.plsn=pos, .gxid=gxid, .flags=flags, .rmid=rmid, .info=info, .nbytes=len};
-    assert(follower_window_record(w,known,foreign,pos+10,4,body,len,&entry));
+    assert(follower_window_record(w,known,foreign,pos+10,fixture_term,body,len,&entry));
 }
 static void begin(FollowerReplayWindow *w, int target)
 {
@@ -102,10 +103,33 @@ int main(void)
     page(&w,12,true,false,RM_XLOG_ID);
     visit(&w,13,true,false,PARTWAL_FLAG_CTRL,PARTWAL_CTRL_RMID,PARTWAL_CTRL_BASELINE_END,&end,sizeof(end));
     page(&w,14,true,true,RM_HEAP_ID);
-    assert(w.local_image_prefix && w.closed_local_baseline && !w.baseline && !w.unsafe && w.count==3);
+    assert(w.local_image_prefix && w.local_baseline_end_term && !w.baseline && !w.unsafe && w.count==3);
+
+    /* An exported page can have a newer local HOT version on disk. Native
+     * proofs must compare the end of this whole local run before dispatch. */
+    FollowerReplayWindow mixed = {.after=10};
+    begin(&mixed,4); page(&mixed,12,true,false,RM_XLOG_ID);
+    visit(&mixed,13,true,false,PARTWAL_FLAG_CTRL,PARTWAL_CTRL_RMID,PARTWAL_CTRL_BASELINE_END,&end,sizeof(end));
+    FollowerReplayWindow unknown_hot=mixed, gap_hot=mixed, ddl=mixed, changed_term=mixed;
+    gxid=281474976711685ULL;
+    visit(&unknown_hot,14,false,false,PARTWAL_FLAG_DATA,RM_HEAP_ID,XLOG_HEAP_HOT_UPDATE,"x",1);
+    visit(&gap_hot,15,true,false,PARTWAL_FLAG_DATA,RM_HEAP_ID,XLOG_HEAP_HOT_UPDATE,"x",1);
+    visit(&ddl,14,true,false,PARTWAL_FLAG_CTRL,PARTWAL_CTRL_RMID,PARTWAL_CTRL_DDL_HINT,"x",1);
+    assert(unknown_hot.count==3 && unknown_hot.stopped && gap_hot.count==3 && gap_hot.stopped &&
+           ddl.count==3 && ddl.stopped);
+    fixture_term=5;
+    visit(&changed_term,14,true,false,PARTWAL_FLAG_DATA,RM_HEAP_ID,XLOG_HEAP_HOT_UPDATE,"x",1);
+    assert(changed_term.stopped && changed_term.count==3 && !changed_term.local_hot);
+    fixture_term=4;
+    visit(&mixed,14,true,false,PARTWAL_FLAG_DATA,RM_HEAP_ID,XLOG_HEAP_HOT_UPDATE,"x",1);
+    assert(mixed.count==4 && mixed.local_hot && !mixed.stopped && !mixed.local_baseline_end_term &&
+           !mixed.reached_foreign);
+    page(&mixed,15,true,true,RM_HEAP_ID);
+    assert(mixed.count==4 && mixed.reached_foreign && mixed.stopped && !mixed.unsafe);
+    gxid=0;
 
     w=(FollowerReplayWindow){.after=10}; begin(&w,2);
-    assert(w.unsafe && !w.closed_local_baseline);
+    assert(w.unsafe && !w.local_baseline_end_term);
     w=(FollowerReplayWindow){.after=10}; begin(&w,4); page(&w,13,true,false,RM_XLOG_ID);
     assert(w.unsafe && w.count==1);
     w=(FollowerReplayWindow){.after=10}; begin(&w,4); page(&w,12,true,true,RM_XLOG_ID);
@@ -114,14 +138,14 @@ int main(void)
     assert(w.unsafe && w.count==1);
     w=(FollowerReplayWindow){.after=10}; begin(&w,4);
     visit(&w,12,true,false,PARTWAL_FLAG_CTRL,PARTWAL_CTRL_RMID,PARTWAL_CTRL_DDL_HINT,"x",1);
-    assert(w.unsafe && !w.closed_local_baseline);
+    assert(w.unsafe && !w.local_baseline_end_term);
     w=(FollowerReplayWindow){.after=10}; begin(&w,4); end.base_plsn++;
     visit(&w,12,true,false,PARTWAL_FLAG_CTRL,PARTWAL_CTRL_RMID,PARTWAL_CTRL_BASELINE_END,&end,sizeof(end));
-    assert(w.unsafe && !w.closed_local_baseline);
+    assert(w.unsafe && !w.local_baseline_end_term);
     w=(FollowerReplayWindow){.after=10}; page(&w,11,false,false,RM_HEAP_ID);
     assert(!w.local_image_prefix && w.count==0);
     w=(FollowerReplayWindow){.after=10}; page(&w,11,true,false,RM_HEAP_ID);
-    assert(w.unsafe && !w.closed_local_baseline && w.count==0);
+    assert(w.unsafe && !w.local_baseline_end_term && w.count==0);
     /* The previous durable batch ended immediately before a local FREEZE. */
     end.base_plsn=11;
     w=(FollowerReplayWindow){.after=13};
@@ -200,4 +224,4 @@ with tempfile.TemporaryDirectory() as temp:
     subprocess.run(["cc", "-std=gnu11", "-I" + headers, "-I" + str(raft.parent / "pg-partdist-src/include"),
                     str(path / "window.c"), "-o", str(path / "window")], check=True)
     subprocess.run([str(path / "window")], check=True)
-print("PASS former-writer window accepts one closed, contiguous, non-target export and yields unsupported effects")
+print("PASS former-writer export, ordinary and mixed HOT windows, epoch boundary and unsupported effects")

@@ -8079,7 +8079,7 @@ typedef struct FollowerReplayWindow
     bool stopped;
     bool maintenance;
     bool local_image_prefix;
-    bool closed_local_baseline;
+    uint64 local_baseline_end_term;
     bool freeze_after_local_end;
     bool local_hot;
     bool reached_foreign;
@@ -8119,6 +8119,13 @@ follower_metadata_control(FollowerReplayWindow *w, const DataPhysicalDescriptor 
             d->info == PARTWAL_CTRL_SHARD_MVCC));
 }
 
+static bool
+follower_local_hot(const DataPhysicalDescriptor *d)
+{
+    return d->flags == PARTWAL_FLAG_DATA && d->rmid == RM_HEAP_ID &&
+           (d->info & ~XLR_INFO_MASK) == XLOG_HEAP_HOT_UPDATE && d->gxid != 0;
+}
+
 /* A self-authored image export can contain only idempotent metadata and
  * verified post-images. Only a closed self-authored HOT history can enter
  * the separate, pinned logical and physical verification below. */
@@ -8132,8 +8139,7 @@ follower_local_image_record(const FollowerReplayWindow *window,
         return d->flags == PARTWAL_FLAG_DATA && d->rmid == RM_XLOG_ID &&
                (d->info & ~XLR_INFO_MASK) == XLOG_FPI;
     if (d->flags == PARTWAL_FLAG_DATA)
-        return d->rmid == RM_HEAP_ID && (d->info & ~XLR_INFO_MASK) == XLOG_HEAP_HOT_UPDATE &&
-               d->gxid != 0;
+        return follower_local_hot(d);
     if (d->rmid != RM_XACT_ID)
         return false;
     if (d->flags == PARTWAL_FLAG_MARKER)
@@ -8203,10 +8209,15 @@ follower_window_record(FollowerReplayWindow *w, bool origin_known, bool foreign,
         w->local_image_prefix = origin_known && !foreign;
         w->maintenance = control || w->local_image_prefix;
     }
-    /* A former writer can certify its own complete directed image export.
-     * Only exact terminal/freeze evidence may precede the image. Preserve
-     * the first foreign record for the next, ordinary replay batch. */
-    if (w->local_image_prefix && (w->closed_local_baseline || w->freeze_after_local_end))
+    /* An export describes the page at END. If the same writer immediately
+     * updates that page, disk already contains the later version. Verify the
+     * entire closed local run at its later boundary in the same pinned batch.
+     * Never use the earlier END as authority for the extra records. */
+    if (w->local_baseline_end_term && w->local_baseline_end_term == term &&
+        origin_known && !foreign && d.plsn == w->after + w->count + 1 &&
+        follower_local_hot(&d))
+        w->local_baseline_end_term = 0;
+    if (w->local_baseline_end_term || w->freeze_after_local_end)
     {
         w->stopped = true;
         return true;
@@ -8247,7 +8258,7 @@ follower_window_record(FollowerReplayWindow *w, bool origin_known, bool foreign,
     if (w->local_image_prefix && d.flags == PARTWAL_FLAG_DATA && d.rmid == RM_HEAP_ID)
         w->local_hot = true;
     if (w->local_image_prefix && control && d.info == PARTWAL_CTRL_BASELINE_END)
-        w->closed_local_baseline = true;
+        w->local_baseline_end_term = term;
     if (!w->count && w->local_image_prefix && w->prior_local_end_term &&
         w->prior_local_end_term == term && d.flags == PARTWAL_FLAG_CTRL &&
         d.rmid == PARTWAL_CTRL_RMID && d.info == PARTWAL_CTRL_FREEZE_UPDATE)
@@ -24904,14 +24915,14 @@ pg_raft_replay_follower_batch(PG_FUNCTION_ARGS)
             /* Projection of CHOICE, DECISION and FORGET happens in Raft apply,
              * independently of the physical replay checkpoint. Never certify
              * their effects while the apply transaction is outstanding. */
-            if (window.reached_foreign)
+            if (window.local_hot)
             {
                 SpinLockAcquire(&ctx.log->mutex);
                 valid = !ctx.log->apply_owner_pid && ctx.log->last_applied == committed &&
                         ctx.log->commit_index == committed;
                 SpinLockRelease(&ctx.log->mutex);
             }
-            valid = valid && (window.closed_local_baseline || window.freeze_after_local_end || window.reached_foreign) &&
+            valid = valid && (window.local_baseline_end_term || window.freeze_after_local_end || window.reached_foreign) &&
                 image && execute_image &&
                 data_scan_local_epoch(&ctx,last,committed,epoch_start,&handover) &&
                 handover >= batch.end && raft_retirement_transactions_idle() &&
