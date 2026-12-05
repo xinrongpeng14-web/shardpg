@@ -40,6 +40,8 @@ typedef int64_t int64;
 static int live_count,partwal_abort_count,partwal_my_ntouched;
 static int64 live_ts,partwal_abort_start_ts;
 static uint64 partwal_my_flushed_lsn;
+static uint32 abort_origin_lxid;
+#define InvalidLocalTransactionId 0
 #define InvalidXLogRecPtr 0
 static int xactGetCommittedChildren(TransactionId **x){*x=NULL;return 0;}
 static int ShardXidXactCount(void){return live_count;}
@@ -54,6 +56,7 @@ static PartWALAbortIdentity partwal_abort_identities[SHARD_XID_MAX_PER_XACT];
 int main(void){
  uint32 len;char *b;TxnMarkerPayload *m;
  for(int cycle=0;cycle<3;cycle++){
+  abort_origin_lxid=cycle+1;
   live_count=256;live_ts=2600014+cycle;
   for(Oid i=1;i<=256;i++)PartWALPreserveAbortIdentity(i,i+100,live_ts);
   live_count=0;live_ts=0; /* exact callback lifetime boundary */
@@ -63,6 +66,7 @@ int main(void){
   PartWALMarkerSetShardXid(b,900,0);assert(!*TxnMarkerShardXidPtr(m));
   PartWALMarkerSetShardXid(b,1,999);assert(*TxnMarkerShardXidPtr(m)==999);
   free(b);PartWALEndTxn();assert(!partwal_abort_count&&!partwal_abort_start_ts);
+  assert(abort_origin_lxid==InvalidLocalTransactionId);
   b=PartWALBuildMarkerPayload(false,false,&len);m=(void *)b;assert(len==24&&!m->flags);free(b);
  }
  live_count=1;live_ts=88;b=PartWALBuildMarkerPayload(true,true,&len);m=(void *)b;
