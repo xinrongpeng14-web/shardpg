@@ -28,6 +28,7 @@
 #include "dtx_coordinator.h"
 
 #include "access/htup_details.h"
+#include "access/heapam_xlog.h"
 #include "access/xlog_internal.h"
 #include "executor/spi.h"
 #include "fmgr.h"
@@ -1642,7 +1643,7 @@ partwal_verify_and_sync_locked(Oid partition_id, uint64 target,
 	return target;
 }
 
-static bool partwal_verify_present_batch_locked(Oid,const PartWALVerifyRecord *,int,bool,bool,uint64 *);
+static bool partwal_verify_present_batch_locked(Oid,const PartWALVerifyRecord *,int,bool,bool,uint64 *,uint64);
 
 static Datum
 pg_partdist_partwal_verify_and_sync_record_storage_impl(PG_FUNCTION_ARGS)
@@ -1682,7 +1683,7 @@ pg_partdist_partwal_verify_and_sync_record_storage_impl(PG_FUNCTION_ARGS)
 	LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
 	PG_TRY();
 	{
-		present=partwal_verify_present_batch_locked(partition_id,&record,1,false,true,&through);
+		present=partwal_verify_present_batch_locked(partition_id,&record,1,false,true,&through, 0);
 	}
 	PG_FINALLY(); {LWLockRelease(PartWALCtl->lock);} PG_END_TRY();
 	if (present) PG_RETURN_INT64(plsn);
@@ -1758,7 +1759,7 @@ pg_partdist_partwal_verify_foreign_and_sync_record_storage_impl(PG_FUNCTION_ARGS
             LWLockAcquire(PartWALCtl->lock,LW_EXCLUSIVE);
             PG_TRY(_foreign_present);
             {
-                if(partwal_verify_present_batch_locked(partition_id,&record,1,false,true,&through))
+                if(partwal_verify_present_batch_locked(partition_id,&record,1,false,true,&through, 0))
                     result=(uint64)plsn;
             }
             PG_FINALLY(_foreign_present); {LWLockRelease(PartWALCtl->lock);} PG_END_TRY(_foreign_present);
@@ -1819,7 +1820,8 @@ pg_partdist_partwal_foreign_marker_state_storage_impl(PG_FUNCTION_ARGS)
 static bool
 partwal_verify_present_batch_locked(Oid partition_id,
 								   const PartWALVerifyRecord *records, int count,
-								   bool append_tail, bool present_only, uint64 *verified_through)
+								   bool append_tail, bool present_only, uint64 *verified_through,
+                                  uint64 required_tip)
 {
 	PartWALCheckpointFile chk;
 	PartWALSegName *segments;
@@ -1953,6 +1955,8 @@ partwal_verify_present_batch_locked(Oid partition_id,
 	}
 	if (segments != NULL)
 		pfree(segments);
+	if (required_tip && physical_max != required_tip)
+		return false;
 	if (present_only)
 	{
 		/* Exact RDL permits and the transaction storage fence authorize this
@@ -2098,6 +2102,60 @@ partwal_verify_present_batch_locked(Oid partition_id,
  * segment pass. Use the ordinary verifier for a missing tail, an outstanding
  * foreign replay or a non-contiguous range. The original replay checkpoint,
  * storage fence, fsync and descriptor/header/body comparisons still apply. */
+/* On ordinary abort another backend may already have flushed the original
+ * DATA in its group commit. Accept only a consecutive exact original batch
+ * followed by at most 16 later local HOT records from other transactions.
+ * A protocol record, baseline, missing slot, gap or ambiguous physical tail
+ * requires the ordinary recovery path. The writer's lease remains held. */
+bool
+PartWALVerifyPeerDrainedHOT(Oid relation, const PartWALVerifyRecord *original,
+                           int count, uint64 tip)
+{
+    PartWALCheckpointFile checkpoint;
+    PartWALVerifyRecord *range;
+    TimestampTz reload = PgReloadTime;
+    uint64 last, through = 0;
+    int peers;
+
+    Assert(LWLockHeldByMeInMode(PartWALCtl->lock, LW_EXCLUSIVE));
+    if (count < 1 || !original || !original[0].plsn || !enableFsync ||
+        ConfigReloadPending || !ReadPartWALCheckpointDurable(relation, &checkpoint) ||
+        checkpoint.last_part_lsn != tip)
+        return false;
+    last = original[count - 1].plsn;
+    if (last > tip || tip - last > 16)
+        return false;
+    peers = (int) (tip - last);
+    range = palloc(sizeof(*range) * (count + peers));
+    memcpy(range, original, sizeof(*range) * count);
+    for (int i = 0; i < peers; i++)
+    {
+        PartWALRecord rec;
+        char *bytes;
+        XLogRecord native;
+        uint64 pos = last + i + 1;
+
+        if (!partwal_find_record(relation, pos, &rec, &bytes) ||
+            rec.magic != PARTWAL_MAGIC || rec.version != PARTWAL_RECORD_VERSION_3 ||
+            rec.partition_id != relation || rec.partition_lsn != pos ||
+            rec.flags != PARTWAL_FLAG_DATA || rec.rmid != RM_HEAP_ID ||
+            (rec.info & XLOG_HEAP_OPMASK) != XLOG_HEAP_HOT_UPDATE ||
+            rec.orig_lsn <= range[count+i-1].orig_lsn ||
+            rec.gxid == original[0].gxid || GxidNodeId(rec.gxid) != GxidNodeId(original[0].gxid) ||
+            rec.data_len < SizeOfXLogRecord || !bytes)
+            return false;
+        memcpy(&native, bytes, SizeOfXLogRecord);
+        if (native.xl_xid != GxidLocalXid(rec.gxid) || native.xl_tot_len != rec.data_len ||
+            native.xl_info != rec.info || native.xl_rmid != rec.rmid)
+            return false;
+        range[count+i] = (PartWALVerifyRecord) {pos, rec.orig_lsn, rec.gxid,
+            rec.rmid, rec.info, rec.flags, rec.data_len, bytes};
+    }
+    return partwal_verify_present_batch_locked(relation, range, count + peers,
+                                                false, true, &through, tip) &&
+           through == tip && enableFsync && !ConfigReloadPending && reload == PgReloadTime;
+}
+
 bool
 PartWALVerifyPresentPrefix(Oid relation, const PartWALVerifyRecord *records,
                            int count, uint64 foreign_through, uint64 *replayed_through)
@@ -2132,7 +2190,7 @@ PartWALVerifyPresentPrefix(Oid relation, const PartWALVerifyRecord *records,
             LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
             PG_TRY(_prefix);
             {
-                ok = partwal_verify_present_batch_locked(relation, records, count, false, true, &through);
+                ok = partwal_verify_present_batch_locked(relation, records, count, false, true, &through, 0);
             }
             PG_FINALLY(_prefix); { LWLockRelease(PartWALCtl->lock); } PG_END_TRY(_prefix);
         }
@@ -2163,7 +2221,7 @@ PartWALVerifyFollowerRange(Oid relation, uint64 after, const PartWALVerifyRecord
             LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
             PG_TRY(check_range);
             {
-                ok = partwal_verify_present_batch_locked(relation, records, count, false, true, &through);
+                ok = partwal_verify_present_batch_locked(relation, records, count, false, true, &through, 0);
             }
             PG_FINALLY(check_range); { LWLockRelease(PartWALCtl->lock); } PG_END_TRY(check_range);
         }
@@ -2263,7 +2321,7 @@ pg_partdist_partwal_verify_and_sync_batch_storage_impl(PG_FUNCTION_ARGS)
 	LWLockAcquire(PartWALCtl->lock,LW_EXCLUSIVE);
 	PG_TRY();
 	{
-		present=partwal_verify_present_batch_locked(partition_id,records,count,false,true,&verified_through);
+		present=partwal_verify_present_batch_locked(partition_id,records,count,false,true,&verified_through, 0);
 	}
 	PG_FINALLY(); {LWLockRelease(PartWALCtl->lock);} PG_END_TRY();
 	if (!present)
@@ -2274,7 +2332,7 @@ pg_partdist_partwal_verify_and_sync_batch_storage_impl(PG_FUNCTION_ARGS)
 	{
 		PartWALConflictRecoveryBegin();
 		if (!partwal_verify_present_batch_locked(partition_id, records, count, true,false,
-												 &verified_through))
+												 &verified_through, 0))
 			for (i = 0; i < count; i++)
 				if (records[i].plsn > verified_through)
 				(void) partwal_verify_and_sync_locked(partition_id, records[i].plsn,

@@ -23,6 +23,9 @@ typedef struct ShardNativeStorageOriginV1
 typedef bool (*ShardNativeLayoutReaderV1)(const ShardNativeStorageOriginV1 *,
                                          const ShardFileSet *, bool initialize_learner);
 
+/* Scheduling feedback for the abort helper. This carries no storage permit. */
+typedef void (*ShardAbortCaptureClaimedFn)(Oid relation);
+
 struct PartWALCheckpointFile;
 /* A read-only comparison of already present records from one verified RDL
  * prefix. This interface never appends, advances a cursor or grants a vote. */
@@ -36,6 +39,9 @@ typedef struct PartWALVerifyRecord
     char *data;
 } PartWALVerifyRecord;
 
+/* Caller holds the current native writer and the physical drain lock. */
+extern bool PartWALVerifyPeerDrainedHOT(Oid relation, const PartWALVerifyRecord *original,
+                                        int count, uint64 tip);
 typedef bool (*ShardVerifyFollowerRangeV1)(Oid, uint64, const PartWALVerifyRecord *, int);
 extern bool PartWALVerifyFollowerRange(Oid relation, uint64 after, const PartWALVerifyRecord *records, int count);
 

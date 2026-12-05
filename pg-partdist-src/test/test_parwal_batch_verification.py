@@ -107,29 +107,32 @@ int main(int argc,char**argv){
  assert(argc==2);DataDir=argv[1];char p[MAXPGPATH];snprintf(p,sizeof(p),"%s/pg_parwal",DataDir);assert(!mkdir(p,0700));strcat(p,"/42");assert(!mkdir(p,0700));snprintf(segment,sizeof(segment),"%s/000000010000000000000001",p);
  PartWALVerifyRecord r[32];uint64 bytes[32];
  for(int i=0;i<32;i++){bytes[i]=5001+i;r[i]=(PartWALVerifyRecord){.plsn=i+1,.orig_lsn=(i+1)*100,.gxid=1001+i,.rmid=1,.info=2,.flags=4,.len=8,.data=(char*)&bytes[i]};}
- reset();emit(32,false,false);assert(partwal_verify_present_batch_locked(42,r,32,false,false,&through));assert(scans==1&&syncs==1&&dirs==2&&checkpoints==1&&through==32);
- reset();assert(partwal_verify_present_batch_locked(42,r,32,false,true,&through));
+ reset();emit(32,false,false);assert(partwal_verify_present_batch_locked(42,r,32,false,false,&through,0));assert(scans==1&&syncs==1&&dirs==2&&checkpoints==1&&through==32);
+ reset();assert(partwal_verify_present_batch_locked(42,r,32,false,true,&through,0));
  assert(through==32&&scans==1&&syncs==1&&dirs==1&&checkpoints==0);
- reset();checkpoint_lsn=31;assert(!partwal_verify_present_batch_locked(42,r,32,false,true,&through));
+ reset();assert(partwal_verify_present_batch_locked(42,r,32,false,true,&through,32)&&through==32);
+ reset();assert(!partwal_verify_present_batch_locked(42,r,31,false,true,&through,31));
+ assert(!checkpoints&&!through); /* A physical suffix cannot be ignored by the peer-drain proof. */
+ reset();checkpoint_lsn=31;assert(!partwal_verify_present_batch_locked(42,r,32,false,true,&through,0));
  assert(through==0&&scans==0&&checkpoints==0);
- reset();r[1]=r[0];assert(!partwal_verify_present_batch_locked(42,r,32,false,false,&through));
+ reset();r[1]=r[0];assert(!partwal_verify_present_batch_locked(42,r,32,false,false,&through,0));
  assert(through==0&&scans==0&&checkpoints==0);r[1]=(PartWALVerifyRecord){.plsn=2,.orig_lsn=200,.gxid=1002,.rmid=1,.info=2,.flags=4,.len=8,.data=(char*)&bytes[1]};
- reset();checkpoint_lsn=31;assert(partwal_verify_present_batch_locked(42,r,32,false,false,&through)&&checkpoint_lsn==32);
- reset();emit(31,false,false);assert(!partwal_verify_present_batch_locked(42,r,32,false,false,&through)&&!checkpoints);
- reset();emit(32,false,true);assert(!partwal_verify_present_batch_locked(42,r,32,false,false,&through)&&!checkpoints);
- reset();checkpoint_present=false;assert(!partwal_verify_present_batch_locked(42,r,32,false,false,&through)&&!scans&&!checkpoints);
- reset();checkpoint_lsn=10;assert(!partwal_verify_present_batch_locked(42,r,32,false,false,&through)&&!scans&&!checkpoints);
- reset();emit(32,true,false);if(!setjmp(failure)){partwal_verify_present_batch_locked(42,r,32,false,false,&through);assert(!"duplicate physical record accepted");}assert(!checkpoints);
- reset();emit(32,false,false);bytes[15]^=1;if(!setjmp(failure)){partwal_verify_present_batch_locked(42,r,32,false,false,&through);assert(!"bad bytes accepted");}assert(!checkpoints);bytes[15]^=1;
- reset();r[15].gxid++;if(!setjmp(failure)){partwal_verify_present_batch_locked(42,r,32,false,false,&through);assert(!"bad header accepted");}assert(!checkpoints);r[15].gxid--;
- for(int f=1;f<=4;f++){reset();fail_kind=f;if(!setjmp(failure)){partwal_verify_present_batch_locked(42,r,32,false,false,&through);assert(!"I/O failure acknowledged");}assert(!checkpoints);}
- reset();assert(partwal_verify_present_batch_locked(42,r,32,false,false,&through)&&checkpoints==1);
- reset();emit(3,false,false);checkpoint_lsn=3;appended=0;assert(partwal_verify_present_batch_locked(42,r,32,true,false,&through)&&scans==1&&appended==29&&checkpoint_lsn==32);
- reset();appended=0;assert(partwal_verify_present_batch_locked(42,r,32,true,false,&through)&&appended==0);
+ reset();checkpoint_lsn=31;assert(partwal_verify_present_batch_locked(42,r,32,false,false,&through,0)&&checkpoint_lsn==32);
+ reset();emit(31,false,false);assert(!partwal_verify_present_batch_locked(42,r,32,false,false,&through,0)&&!checkpoints);
+ reset();emit(32,false,true);assert(!partwal_verify_present_batch_locked(42,r,32,false,false,&through,0)&&!checkpoints);
+ reset();checkpoint_present=false;assert(!partwal_verify_present_batch_locked(42,r,32,false,false,&through,0)&&!scans&&!checkpoints);
+ reset();checkpoint_lsn=10;assert(!partwal_verify_present_batch_locked(42,r,32,false,false,&through,0)&&!scans&&!checkpoints);
+ reset();emit(32,true,false);if(!setjmp(failure)){partwal_verify_present_batch_locked(42,r,32,false,false,&through,0);assert(!"duplicate physical record accepted");}assert(!checkpoints);
+ reset();emit(32,false,false);bytes[15]^=1;if(!setjmp(failure)){partwal_verify_present_batch_locked(42,r,32,false,false,&through,0);assert(!"bad bytes accepted");}assert(!checkpoints);bytes[15]^=1;
+ reset();r[15].gxid++;if(!setjmp(failure)){partwal_verify_present_batch_locked(42,r,32,false,false,&through,0);assert(!"bad header accepted");}assert(!checkpoints);r[15].gxid--;
+ for(int f=1;f<=4;f++){reset();fail_kind=f;if(!setjmp(failure)){partwal_verify_present_batch_locked(42,r,32,false,false,&through,0);assert(!"I/O failure acknowledged");}assert(!checkpoints);}
+ reset();assert(partwal_verify_present_batch_locked(42,r,32,false,false,&through,0)&&checkpoints==1);
+ reset();emit(3,false,false);checkpoint_lsn=3;appended=0;assert(partwal_verify_present_batch_locked(42,r,32,true,false,&through,0)&&scans==1&&appended==29&&checkpoint_lsn==32);
+ reset();appended=0;assert(partwal_verify_present_batch_locked(42,r,32,true,false,&through,0)&&appended==0);
  reset();emit(3,false,false);checkpoint_lsn=2;appended=0;
- assert(partwal_verify_present_batch_locked(42,r,32,true,false,&through)&&appended==29&&checkpoint_lsn==32);
- reset();emit(3,false,true);checkpoint_lsn=3;appended=0;assert(!partwal_verify_present_batch_locked(42,r,32,true,false,&through)&&appended==0);
- reset();emit(3,false,false);checkpoint_lsn=3;appended=0;r[3].plsn=5;assert(!partwal_verify_present_batch_locked(42,r,32,true,false,&through)&&appended==0);r[3].plsn=4;
+ assert(partwal_verify_present_batch_locked(42,r,32,true,false,&through,0)&&appended==29&&checkpoint_lsn==32);
+ reset();emit(3,false,true);checkpoint_lsn=3;appended=0;assert(!partwal_verify_present_batch_locked(42,r,32,true,false,&through,0)&&appended==0);
+ reset();emit(3,false,false);checkpoint_lsn=3;appended=0;r[3].plsn=5;assert(!partwal_verify_present_batch_locked(42,r,32,true,false,&through,0)&&appended==0);r[3].plsn=4;
  puts("PASS production ParWAL batch scan over real files: exact 32 records, present-only proof, repeated descriptor refusal, one segment sync, checkpoint ordering, missing/torn/duplicate/conflicting rejection and simulated sync/dir/checkpoint/close failures. PG boundaries instrumented; not power loss.");return 0;
 }
 '''

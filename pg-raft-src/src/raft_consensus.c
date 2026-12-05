@@ -40152,6 +40152,7 @@ typedef struct NativeWriterProof
     struct NativeWriterProof *next;
 } NativeWriterProof;
 static NativeWriterProof *native_writers;
+static void **abort_claim_observer;
 static const char *native_writer_stage = "unprepared";
 
 static void
@@ -40215,6 +40216,8 @@ native_writer_build_impl(Oid relation, NativeWriterProof *out)
         native_writer_stage = "replication_owner";
         replicate_claim(&ctx);
         out->replication_owned = true;
+        if (abort_claim_observer && *abort_claim_observer)
+            ((ShardAbortCaptureClaimedFn) *abort_claim_observer)(relation);
         for (;;)
         {
             bool pending, busy;
@@ -40531,6 +40534,7 @@ native_storage_install(void)
 {
     static const ShardNativeFileSetProviderV1 provider = {1, sizeof(ShardNativeFileSetProviderV1),
         native_fileset_begin, native_fileset_held, native_fileset_end};
+    abort_claim_observer = find_rendezvous_variable("partdist_abort_capture_claimed_v1");
     *find_rendezvous_variable("partdist_abort_capture_epoch_v1") = (void *)data_abort_capture_epoch;
     *find_rendezvous_variable("partdist_native_fileset_v1") = (void *)&provider;
     {

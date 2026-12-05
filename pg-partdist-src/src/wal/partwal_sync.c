@@ -867,6 +867,7 @@ PartWALInsert(XLogRecPtr end_lsn,
         slot->xid          = GetCurrentTransactionIdIfAny();
         slot->rmid         = rmid;
         slot->info         = info;
+        slot->drained_plsn = 0;
         slot->valid        = true;
         slot->backend_id   = MyBackendId;
 
@@ -2435,6 +2436,7 @@ PartWALFlushImpl(XLogRecPtr upto_lsn, bool write_marker, bool replicate)
                                         wal_data, wal_len,
                                         MakeGlobalXid(PartDistLocalNodeId(), wal_xid),
                                         PARTWAL_FLAG_DATA);
+                    slot->drained_plsn = writer->last_partition_lsn;
                 }
 
                 if (read_buf != NULL)
@@ -2652,10 +2654,26 @@ typedef struct AbortCaptureRequest
         char bytes[64];
     } marker;
     pg_atomic_uint32 state;
+    pg_atomic_uint32 proof_stage;
     AbortHOTDescriptor records[FLEXIBLE_ARRAY_MEMBER];
 } AbortCaptureRequest;
 
 enum { ABORT_CAPTURE_PENDING, ABORT_CAPTURE_WRITING, ABORT_CAPTURE_DONE, ABORT_CAPTURE_CANCELLED };
+enum { ABORT_PROOF_INITIAL, ABORT_PROOF_SOURCE_WAL, ABORT_PROOF_CLAIMED, ABORT_PROOF_WRITER };
+#define ABORT_CAPTURE_STALL_MS 3000
+#define ABORT_CAPTURE_MAX_MS (4 * ABORT_CAPTURE_STALL_MS)
+
+/* Only this helper writes its proof stage. Acquiring a claim twice cannot
+ * renew the timeout at the same stage or authorize a physical append. */
+static AbortCaptureRequest *abort_proving;
+
+static void
+PartWALAbortCaptureClaimed(Oid relation)
+{
+    if (abort_proving && relation == abort_proving->origin.shard &&
+        pg_atomic_read_u32(&abort_proving->proof_stage) == ABORT_PROOF_SOURCE_WAL)
+        pg_atomic_write_u32(&abort_proving->proof_stage, ABORT_PROOF_CLAIMED);
+}
 
 typedef bool (*AbortEpochFn)(Oid, int64, int64, uint64 *);
 
@@ -2694,14 +2712,30 @@ PartWALWriteAbortedHOT(AbortCaptureRequest *req, char **raw)
     PartitionWALWriter *volatile writer = NULL;
     RelFileNumber file = InvalidRelFileNumber;
 
-    if (PartWALCtl->flushed_upto >= req->records[0].end ||
-        PartWALCtl->lost_overflow || PartWALCtl->nlost)
-        elog(ERROR, "aborted HOT prefix has pending loss or was concurrently drained");
+    bool peer_drained = PartWALCtl->flushed_upto >= req->records[0].end;
+    PartWALVerifyRecord *proof = NULL;
+    XLogRecPtr marker_origin = req->upto;
+
+    if (PartWALCtl->lost_overflow || PartWALCtl->nlost ||
+        (peer_drained && PartWALCtl->flushed_upto < req->upto))
+        elog(ERROR, "aborted HOT prefix has pending loss or is partially drained");
+    if (peer_drained)
+        proof = palloc0(sizeof(*proof) * req->count);
     for (int i = 0; i < PARTWAL_BUFFER_SLOTS; i++)
     {
         PartWALSlot *slot = &PartWALCtl->slots[i];
 
-        if (!slot->valid || slot->orig_lsn > req->upto)
+        if (slot->orig_lsn > req->upto)
+            continue;
+        if (peer_drained)
+        {
+            if (slot->valid)
+                elog(ERROR, "drained abort prefix still contains a live slot");
+            if (!slot->drained_plsn || slot->backend_id != req->backend ||
+                slot->xid != req->xid || slot->partition_id != req->origin.shard)
+                continue;
+        }
+        else if (!slot->valid)
             continue;
         if (count >= req->count || slot->backend_id != req->backend ||
             slot->xid != req->xid || slot->partition_id != req->origin.shard ||
@@ -2730,6 +2764,22 @@ PartWALWriteAbortedHOT(AbortCaptureRequest *req, char **raw)
         if (record->xl_crc != desc->crc || record->xl_rmid != slot->rmid ||
             record->xl_info != slot->info)
             elog(ERROR, "original aborted HOT bytes changed");
+        if (peer_drained)
+            proof[i] = (PartWALVerifyRecord) {slot->drained_plsn, desc->end,
+                MakeGlobalXid(PartDistLocalNodeId(), req->xid), slot->rmid, slot->info,
+                PARTWAL_FLAG_DATA, desc->size, raw[i]};
+    }
+    if (peer_drained)
+    {
+        uint64 tip = GetLastWrittenPartitionLSN(req->origin.shard);
+
+        if (!PartWALVerifyPeerDrainedHOT(req->origin.shard, proof, count, tip))
+            elog(ERROR, "cannot verify already-drained aborted HOT at original PLSN " UINT64_FORMAT
+                 " through checkpoint " UINT64_FORMAT, proof[0].plsn, tip);
+        /* A delayed transaction marker follows intervening DATA using the
+         * logical marker format. It leaves the native WAL checkpoint intact. */
+        if (tip > proof[count - 1].plsn)
+            marker_origin = InvalidXLogRecPtr;
     }
     if (!pg_atomic_compare_exchange_u32(&req->state, &expected, ABORT_CAPTURE_WRITING))
         return;
@@ -2737,7 +2787,7 @@ PartWALWriteAbortedHOT(AbortCaptureRequest *req, char **raw)
     PG_TRY();
     {
         writer = CreatePartitionWALWriter(req->origin.shard, file);
-        for (int i = 0; i < count; i++)
+        for (int i = 0; !peer_drained && i < count; i++)
         {
             PartWALSlot *slot = &PartWALCtl->slots[drain_order[i]];
 
@@ -2746,14 +2796,17 @@ PartWALWriteAbortedHOT(AbortCaptureRequest *req, char **raw)
                                 MakeGlobalXid(PartDistLocalNodeId(), req->xid),
                                 PARTWAL_FLAG_DATA);
         }
-        PartWALAppendTxnMarker(writer, req->upto, req->xid, false,
+        PartWALAppendTxnMarker(writer, marker_origin, req->xid, false,
                                req->marker.bytes, req->marker_len);
         DestroyPartitionWALWriter(writer);
         writer = NULL;
-        for (int i = 0; i < count; i++)
-            PartWALCtl->slots[drain_order[i]].valid = false;
-        PartWALCtl->nvalid -= count;
-        PartWALCtl->flushed_upto = req->upto;
+        if (!peer_drained)
+        {
+            for (int i = 0; i < count; i++)
+                PartWALCtl->slots[drain_order[i]].valid = false;
+            PartWALCtl->nvalid -= count;
+            PartWALCtl->flushed_upto = req->upto;
+        }
     }
     PG_FINALLY();
     {
@@ -2817,11 +2870,28 @@ PartWALAbortCaptureMain(Datum arg)
     PushActiveSnapshot(GetTransactionSnapshot());
     if (!TransactionIdDidAbort(req->xid) || !PartWALVerifyOriginalAbort(req))
         elog(ERROR, "native abort status is unavailable for xid %u", req->xid);
-    PartWALPrepareCaptureContext(req->origin.shard);
+    pg_atomic_write_u32(&req->proof_stage, ABORT_PROOF_SOURCE_WAL);
+    {
+        void **observer = find_rendezvous_variable("partdist_abort_capture_claimed_v1");
+
+        abort_proving = req;
+        *observer = (void *) PartWALAbortCaptureClaimed;
+        PG_TRY();
+        {
+            PartWALPrepareCaptureContext(req->origin.shard);
+        }
+        PG_FINALLY();
+        {
+            *observer = NULL;
+            abort_proving = NULL;
+        }
+        PG_END_TRY();
+    }
     current = req->origin;
     if (!PartWALReadWriterEpoch(&current) ||
         memcmp(current.stamp, req->origin.stamp, sizeof(current.stamp)))
         elog(ERROR, "aborted HOT writer epoch has changed");
+    pg_atomic_write_u32(&req->proof_stage, ABORT_PROOF_WRITER);
     raw = palloc(req->count * sizeof(char *));
     LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
     PG_TRY();
@@ -2895,6 +2965,7 @@ PartWALCaptureAbortedHOT(TransactionId xid, char *marker, uint32 marker_len)
                                                 partwal_pending[i].data_len, r->xl_crc };
     }
     pg_atomic_init_u32(&req->state, ABORT_CAPTURE_PENDING);
+    pg_atomic_init_u32(&req->proof_stage, ABORT_PROOF_INITIAL);
     snprintf(worker.bgw_name, BGW_MAXLEN, "ParWAL abort capture %u", xid);
     strlcpy(worker.bgw_type, "ParWAL abort capture", BGW_MAXLEN);
     strlcpy(worker.bgw_library_name, "pg_partdist", BGW_MAXLEN);
@@ -2907,14 +2978,28 @@ PartWALCaptureAbortedHOT(TransactionId xid, char *marker, uint32 marker_len)
     if (RegisterDynamicBackgroundWorker(&worker, &handle))
     {
         TimestampTz start = GetCurrentTimestamp();
+        TimestampTz last_advanced = start;
+        uint32 last_stage = ABORT_PROOF_INITIAL;
         pid_t pid;
         BgwHandleStatus status;
         uint32 expected = ABORT_CAPTURE_PENDING;
 
         while ((status = GetBackgroundWorkerPid(handle, &pid)) != BGWH_STOPPED &&
-               status != BGWH_POSTMASTER_DIED &&
-               !TimestampDifferenceExceeds(start, GetCurrentTimestamp(), 3000))
+               status != BGWH_POSTMASTER_DIED)
+        {
+            TimestampTz now = GetCurrentTimestamp();
+            uint32 stage = pg_atomic_read_u32(&req->proof_stage);
+
+            if (stage > last_stage)
+            {
+                last_stage = stage;
+                last_advanced = now;
+            }
+            if (TimestampDifferenceExceeds(start, now, ABORT_CAPTURE_MAX_MS) ||
+                TimestampDifferenceExceeds(last_advanced, now, ABORT_CAPTURE_STALL_MS))
+                break;
             pg_usleep(10000L);
+        }
         if (status != BGWH_STOPPED && status != BGWH_POSTMASTER_DIED)
         {
             /* Cancellation before the first append needs no acknowledgement.

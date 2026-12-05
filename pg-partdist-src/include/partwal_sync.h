@@ -73,6 +73,10 @@ typedef struct PartWALSlot
     uint8           rmid;
     uint8           info;
     bool            valid;          /* true = unconsumed */
+    /* Advisory location of the original DATA after a peer drains this slot.
+     * Reset on reuse. Only exact native WAL and durable file comparison can
+     * certify a drained slot. This value never authorizes an append. */
+    uint64          drained_plsn;
     int             backend_id;     /* MyBackendId of inserting backend */
 } PartWALSlot;
 
