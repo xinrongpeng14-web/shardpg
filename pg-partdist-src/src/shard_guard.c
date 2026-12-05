@@ -491,7 +491,8 @@ ShardGuardCheckPlan(PlannedStmt *pstmt)
 		{
 			if (pstmt->commandType == CMD_SELECT && !pstmt->hasModifyingCTE && pstmt->rowMarks == NIL)
 				ShardReplicaWaitReadIngress(rte->relid);
-			ShardReplicaAccessGate(rte->relid, "查询");
+			ShardReplicaAccessGate(rte->relid, "查询",
+				list_member_int(pstmt->resultRelations, foreach_current_index(lc) + 1));
 		}
 	}
 

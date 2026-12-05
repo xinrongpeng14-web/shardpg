@@ -28,6 +28,13 @@
  * segments and writes data_len>0 records for any records missed at runtime.
  */
 #include "postgres.h"
+#include "storage/dsm.h"
+#include "storage/ipc.h"
+#include "storage/proc.h"
+#include "postmaster/bgworker.h"
+#include "tcop/tcopprot.h"
+#include "utils/snapmgr.h"
+#include "libpq/pqsignal.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -195,6 +202,16 @@ typedef struct PartWALAbortIdentity
 static PartWALAbortIdentity partwal_abort_identities[SHARD_XID_MAX_PER_XACT];
 static int partwal_abort_count = 0;
 static int64 partwal_abort_start_ts = 0;
+
+typedef struct AbortWriterEpoch
+{
+    Oid shard;
+    int64 group;
+    int64 term;
+    uint64 stamp[3];
+} AbortWriterEpoch;
+static AbortWriterEpoch abort_origin;
+static LocalTransactionId abort_origin_lxid;
 
 void
 PartWALPreserveAbortIdentity(Oid shard, TransactionId sxid, int64 start_ts)
@@ -2596,6 +2613,7 @@ PartWALFlushImpl(XLogRecPtr upto_lsn, bool write_marker, bool replicate)
 void
 PartWALEndTxn(void)
 {
+    abort_origin_lxid = InvalidLocalTransactionId;
     partwal_my_flushed_lsn = InvalidXLogRecPtr;
     partwal_my_ntouched    = 0;
     partwal_abort_count = 0;
@@ -2605,6 +2623,314 @@ PartWALEndTxn(void)
 /* ================================================================== */
 /* PartWALAbort -- 中止：排空本事务的记录，补 ABORT 标记                */
 /* ================================================================== */
+
+/* The abort callback has lost its catalog transaction. A separate backend can
+ * obtain the standard native writer lease. The original backend keeps its
+ * ring slots alive until the helper has completed or relinquished the work. */
+typedef struct AbortHOTDescriptor
+{
+    XLogRecPtr end;
+    uint32 size;
+    pg_crc32c crc;
+} AbortHOTDescriptor;
+
+typedef struct AbortCaptureRequest
+{
+    AbortWriterEpoch origin;
+    Oid database;
+    TransactionId xid;
+    int backend;
+    int count;
+    XLogRecPtr upto;
+    XLogRecPtr abort_start;
+    XLogRecPtr flush_upto;
+    TransactionId shard_xid;
+    uint32 marker_len;
+    union
+    {
+        uint64 alignment;
+        char bytes[64];
+    } marker;
+    pg_atomic_uint32 state;
+    AbortHOTDescriptor records[FLEXIBLE_ARRAY_MEMBER];
+} AbortCaptureRequest;
+
+enum { ABORT_CAPTURE_PENDING, ABORT_CAPTURE_WRITING, ABORT_CAPTURE_DONE, ABORT_CAPTURE_CANCELLED };
+
+typedef bool (*AbortEpochFn)(Oid, int64, int64, uint64 *);
+
+static bool
+PartWALReadWriterEpoch(AbortWriterEpoch *origin)
+{
+    AbortEpochFn provider = (AbortEpochFn)
+        *find_rendezvous_variable("partdist_abort_capture_epoch_v1");
+
+    return provider && provider(origin->shard, origin->group, origin->term, origin->stamp);
+}
+
+void
+PartWALNoteServingTerm(Oid shard, int64 group, int64 term)
+{
+    if (abort_origin_lxid == MyProc->lxid)
+    {
+        if (abort_origin.shard != shard || abort_origin.term != term)
+            abort_origin.shard = InvalidOid;
+        return;
+    }
+    abort_origin_lxid = MyProc->lxid;
+    abort_origin = (AbortWriterEpoch) { .shard = shard, .group = group, .term = term };
+    if (!PartWALReadWriterEpoch(&abort_origin))
+        abort_origin.shard = InvalidOid;
+}
+
+/* Called under the normal exclusive drain lock, after preparing the native
+ * writer outside it. Validate the entire ordered input before emitting a byte.
+ * In particular a peer's earlier slot cannot be skipped by flushed_upto. */
+static void
+PartWALWriteAbortedHOT(AbortCaptureRequest *req, char **raw)
+{
+    int count = 0;
+    uint32 expected = ABORT_CAPTURE_PENDING;
+    PartitionWALWriter *volatile writer = NULL;
+    RelFileNumber file = InvalidRelFileNumber;
+
+    if (PartWALCtl->flushed_upto >= req->records[0].end ||
+        PartWALCtl->lost_overflow || PartWALCtl->nlost)
+        elog(ERROR, "aborted HOT prefix has pending loss or was concurrently drained");
+    for (int i = 0; i < PARTWAL_BUFFER_SLOTS; i++)
+    {
+        PartWALSlot *slot = &PartWALCtl->slots[i];
+
+        if (!slot->valid || slot->orig_lsn > req->upto)
+            continue;
+        if (count >= req->count || slot->backend_id != req->backend ||
+            slot->xid != req->xid || slot->partition_id != req->origin.shard ||
+            slot->rmid != RM_HEAP_ID || (slot->info & XLOG_HEAP_OPMASK) != XLOG_HEAP_HOT_UPDATE ||
+            (file != InvalidRelFileNumber && file != slot->relfilenode))
+            elog(ERROR, "aborted HOT drain does not own the complete ordered prefix");
+        file = slot->relfilenode;
+        drain_order[count++] = i;
+    }
+    if (count != req->count || file == InvalidRelFileNumber)
+        elog(ERROR, "original aborted HOT ring prefix is unavailable");
+    qsort(drain_order, count, sizeof(int), PartWALSlotCmp);
+    for (int i = 0; i < count; i++)
+    {
+        PartWALSlot *slot = &PartWALCtl->slots[drain_order[i]];
+        const AbortHOTDescriptor *desc = &req->records[i];
+        XLogRecord *record;
+        uint32 size;
+        TransactionId xid;
+
+        if (slot->orig_lsn != desc->end ||
+            !ReadRawWALRecordAt(slot->start_lsn, desc->end, &raw[i], &size, &xid) ||
+            xid != req->xid || size != desc->size || size < SizeOfXLogRecord)
+            elog(ERROR, "original aborted HOT WAL range does not match its ring descriptor");
+        record = (XLogRecord *) raw[i];
+        if (record->xl_crc != desc->crc || record->xl_rmid != slot->rmid ||
+            record->xl_info != slot->info)
+            elog(ERROR, "original aborted HOT bytes changed");
+    }
+    if (!pg_atomic_compare_exchange_u32(&req->state, &expected, ABORT_CAPTURE_WRITING))
+        return;
+
+    PG_TRY();
+    {
+        writer = CreatePartitionWALWriter(req->origin.shard, file);
+        for (int i = 0; i < count; i++)
+        {
+            PartWALSlot *slot = &PartWALCtl->slots[drain_order[i]];
+
+            AppendPartWALRecord(writer, slot->orig_lsn, slot->rmid, slot->info,
+                                raw[i], req->records[i].size,
+                                MakeGlobalXid(PartDistLocalNodeId(), req->xid),
+                                PARTWAL_FLAG_DATA);
+        }
+        PartWALAppendTxnMarker(writer, req->upto, req->xid, false,
+                               req->marker.bytes, req->marker_len);
+        DestroyPartitionWALWriter(writer);
+        writer = NULL;
+        for (int i = 0; i < count; i++)
+            PartWALCtl->slots[drain_order[i]].valid = false;
+        PartWALCtl->nvalid -= count;
+        PartWALCtl->flushed_upto = req->upto;
+    }
+    PG_FINALLY();
+    {
+        AbandonPartitionWALWriter(writer);
+    }
+    PG_END_TRY();
+}
+
+/* PG may have sent the client ERROR before the asynchronous abort WAL was
+ * flushed. Bind the marker to the same native abort and per-shard XID, then
+ * synchronize it before making either physical record durable. */
+static bool
+PartWALVerifyOriginalAbort(const AbortCaptureRequest *req)
+{
+    XLogReaderState *reader;
+    char *error = NULL;
+    XLogRecord *record;
+    bool valid = false;
+
+    if (req->abort_start < req->upto || req->flush_upto <= req->abort_start)
+        return false;
+    XLogFlush(req->flush_upto);
+    reader = XLogReaderAllocate(wal_segment_size, NULL,
+                                XL_ROUTINE(.page_read = PartWALReadPage,
+                                           .segment_open = PartWALOpenSegment,
+                                           .segment_close = PartWALCloseSegment), NULL);
+    if (!reader)
+        return false;
+    XLogBeginRead(reader, req->abort_start);
+    record = XLogReadRecord(reader, &error);
+    if (record && reader->ReadRecPtr == req->abort_start && reader->EndRecPtr <= req->flush_upto &&
+        record->xl_xid == req->xid && record->xl_rmid == RM_XACT_ID &&
+        (record->xl_info & XLOG_XACT_OPMASK) == XLOG_XACT_ABORT &&
+        XLogRecGetDataLen(reader) >= MinSizeOfXactAbort)
+    {
+        xl_xact_parsed_abort parsed;
+        ParseAbortRecord(record->xl_info, (xl_xact_abort *) XLogRecGetData(reader), &parsed);
+        valid = parsed.nsubxacts == 0 && parsed.nshardxids == 1 && parsed.shard_commit_ts == 0 &&
+                parsed.shardxids[0] == req->origin.shard && parsed.shardxids[1] == req->shard_xid;
+    }
+    XLogReaderFree(reader);
+    return valid;
+}
+
+void
+PartWALAbortCaptureMain(Datum arg)
+{
+    dsm_segment *seg;
+    AbortCaptureRequest *req;
+    AbortWriterEpoch current;
+    char **raw;
+
+    pqsignal(SIGTERM, die);
+    BackgroundWorkerUnblockSignals();
+    seg = dsm_attach(DatumGetUInt32(arg));
+    if (!seg)
+        proc_exit(1);
+    req = dsm_segment_address(seg);
+    BackgroundWorkerInitializeConnectionByOid(req->database, InvalidOid, 0);
+    StartTransactionCommand();
+    PushActiveSnapshot(GetTransactionSnapshot());
+    if (!TransactionIdDidAbort(req->xid) || !PartWALVerifyOriginalAbort(req))
+        elog(ERROR, "native abort status is unavailable for xid %u", req->xid);
+    PartWALPrepareCaptureContext(req->origin.shard);
+    current = req->origin;
+    if (!PartWALReadWriterEpoch(&current) ||
+        memcmp(current.stamp, req->origin.stamp, sizeof(current.stamp)))
+        elog(ERROR, "aborted HOT writer epoch has changed");
+    raw = palloc(req->count * sizeof(char *));
+    LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+    PG_TRY();
+    {
+        PartWALWriteAbortedHOT(req, raw);
+    }
+    PG_FINALLY();
+    {
+        LWLockRelease(PartWALCtl->lock);
+    }
+    PG_END_TRY();
+    PopActiveSnapshot();
+    CommitTransactionCommand();
+    if (pg_atomic_read_u32(&req->state) == ABORT_CAPTURE_WRITING)
+        pg_atomic_write_u32(&req->state, ABORT_CAPTURE_DONE);
+    dsm_detach(seg);
+    proc_exit(0);
+}
+
+static bool
+PartWALCaptureAbortedHOT(TransactionId xid, char *marker, uint32 marker_len)
+{
+    BackgroundWorker worker = {0};
+    BackgroundWorkerHandle *handle;
+    dsm_segment *seg;
+    AbortCaptureRequest *req;
+    XLogRecPtr previous = InvalidXLogRecPtr;
+    bool done = false;
+
+    if (partwal_my_ntouched != 1 || abort_origin.shard != partwal_my_touched[0] ||
+        !partwal_pending_count || partwal_pending_count > PARTWAL_BUFFER_SLOTS ||
+        partwal_my_flushed_lsn != InvalidXLogRecPtr || !marker || !marker_len ||
+        marker_len > sizeof(req->marker.bytes) || partwal_abort_count != 1 ||
+        partwal_abort_identities[0].shard != abort_origin.shard || !TransactionIdIsNormal(xid))
+        return false;
+    for (int i = 0; i < partwal_pending_count; i++)
+    {
+        XLogRecord *r = (XLogRecord *) partwal_pending[i].data;
+
+        if (!r || partwal_pending[i].data_len < SizeOfXLogRecord ||
+            r->xl_xid != xid || r->xl_rmid != RM_HEAP_ID ||
+            (r->xl_info & XLOG_HEAP_OPMASK) != XLOG_HEAP_HOT_UPDATE ||
+            partwal_pending[i].orig_lsn <= previous)
+            return false;
+        previous = partwal_pending[i].orig_lsn;
+    }
+    if (previous != partwal_my_max_lsn)
+        return false;
+    seg = dsm_create(offsetof(AbortCaptureRequest, records) +
+                     partwal_pending_count * sizeof(AbortHOTDescriptor), DSM_CREATE_NULL_IF_MAXSEGMENTS);
+    if (!seg)
+        return false;
+    req = dsm_segment_address(seg);
+    req->origin = abort_origin;
+    req->database = MyDatabaseId;
+    req->xid = xid;
+    req->backend = MyBackendId;
+    req->upto = previous;
+    req->abort_start = ProcLastRecPtr;
+    /* The next insertion pointer can include a not-yet-written page header. */
+    req->flush_upto = GetXLogInsertEndRecPtr();
+    req->shard_xid = partwal_abort_identities[0].sxid;
+    req->count = partwal_pending_count;
+    req->marker_len = marker_len;
+    memcpy(req->marker.bytes, marker, marker_len);
+    PartWALMarkerSetShardXid(req->marker.bytes, abort_origin.shard, partwal_abort_identities[0].sxid);
+    for (int i = 0; i < req->count; i++)
+    {
+        XLogRecord *r = (XLogRecord *) partwal_pending[i].data;
+        req->records[i] = (AbortHOTDescriptor) { partwal_pending[i].orig_lsn,
+                                                partwal_pending[i].data_len, r->xl_crc };
+    }
+    pg_atomic_init_u32(&req->state, ABORT_CAPTURE_PENDING);
+    snprintf(worker.bgw_name, BGW_MAXLEN, "ParWAL abort capture %u", xid);
+    strlcpy(worker.bgw_type, "ParWAL abort capture", BGW_MAXLEN);
+    strlcpy(worker.bgw_library_name, "pg_partdist", BGW_MAXLEN);
+    strlcpy(worker.bgw_function_name, "PartWALAbortCaptureMain", BGW_MAXLEN);
+    worker.bgw_flags = BGWORKER_SHMEM_ACCESS | BGWORKER_BACKEND_DATABASE_CONNECTION;
+    worker.bgw_start_time = BgWorkerStart_RecoveryFinished;
+    worker.bgw_restart_time = BGW_NEVER_RESTART;
+    worker.bgw_main_arg = UInt32GetDatum(dsm_segment_handle(seg));
+    worker.bgw_notify_pid = MyProcPid;
+    if (RegisterDynamicBackgroundWorker(&worker, &handle))
+    {
+        TimestampTz start = GetCurrentTimestamp();
+        pid_t pid;
+        BgwHandleStatus status;
+        uint32 expected = ABORT_CAPTURE_PENDING;
+
+        while ((status = GetBackgroundWorkerPid(handle, &pid)) != BGWH_STOPPED &&
+               status != BGWH_POSTMASTER_DIED &&
+               !TimestampDifferenceExceeds(start, GetCurrentTimestamp(), 3000))
+            pg_usleep(10000L);
+        if (status != BGWH_STOPPED && status != BGWH_POSTMASTER_DIED)
+        {
+            /* Cancellation before the first append needs no acknowledgement.
+             * Once writing, wait for durable completion or process exit before
+             * letting the original recovery path inspect the ring. */
+            if (pg_atomic_compare_exchange_u32(&req->state, &expected, ABORT_CAPTURE_CANCELLED))
+                TerminateBackgroundWorker(handle);
+            else
+                WaitForBackgroundWorkerShutdown(handle);
+        }
+        done = pg_atomic_read_u32(&req->state) == ABORT_CAPTURE_DONE;
+        pfree(handle);
+    }
+    dsm_detach(seg);
+    return done;
+}
 
 #define PARTWAL_ABORT_LOST_MAX 32
 
@@ -2618,6 +2944,7 @@ PartWALAbortImpl(bool explicit_rollback)
     uint32          payload_len = 0;
     bool            already_on_disk;
     bool            drain_failed = false;
+    volatile bool   captured = false;
     char            drain_err[256] = "";
     Oid             lost[PARTWAL_ABORT_LOST_MAX];
     int             nlost = 0;
@@ -2682,7 +3009,9 @@ PartWALAbortImpl(bool explicit_rollback)
         partdist_nodeid_catalog_forbidden = true;
         PG_TRY();
         {
-            PartWALFlushImpl(partwal_my_max_lsn, false, false);
+            captured = !explicit_rollback && PartWALCaptureAbortedHOT(my_xid, payload, payload_len);
+            if (!captured)
+                PartWALFlushImpl(partwal_my_max_lsn, false, false);
         }
         PG_CATCH();
         {
@@ -2700,6 +3029,14 @@ PartWALAbortImpl(bool explicit_rollback)
         PG_END_TRY();
         partdist_nodeid_catalog_forbidden = saved_catalog_forbidden;
         partwal_in_flush = save_flush;
+        if (captured)
+        {
+            pfree(payload);
+            FreePartWALPendingContent();
+            partwal_my_max_lsn = InvalidXLogRecPtr;
+            PartWALEndTxn();
+            return;
+        }
     }
 
     LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
@@ -2800,10 +3137,11 @@ PartWALAbortImpl(bool explicit_rollback)
             MemoryContextSwitchTo(abort_context);
             ed = CopyErrorData();
             FlushErrorState();
+            drain_failed = true;
+            strlcpy(drain_err, ed->message, sizeof(drain_err));
             ereport(WARNING,
                     (errmsg("pg_partdist: 中止标记落盘失败：%s", ed->message),
-                     errdetail("该事务的 xid 在 follower 侧将保持未决状态，"
-                               "直到同分区的下一次写入把标记带过去。")));
+                     errdetail("原物理事务尚无可验证的中止标记，受影响分区将交由原恢复流程处理。")));
             FreeErrorData(ed);
         }
         PG_END_TRY();

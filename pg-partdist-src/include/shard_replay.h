@@ -586,7 +586,7 @@ extern bool allow_replica_access;
 
 /* 副本壳表的本地访问闸门（fail-closed）；what 用于错误文案 */
 extern void ShardReplicaWaitReadIngress(Oid relid);
-extern void ShardReplicaAccessGate(Oid relid, const char *what);
+extern void ShardReplicaAccessGate(Oid relid, const char *what, bool write_target);
 
 /*
  * 从 locmap 文件重新灌一遍槽位的本地文件号。CTRL:FILESET_UPDATE 换表之后

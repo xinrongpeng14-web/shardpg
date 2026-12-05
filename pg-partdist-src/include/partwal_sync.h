@@ -36,6 +36,8 @@
 
 /* Preserve scalar abort identity before the earlier LIFO callback clears the
  * shard xid map and TSO cache. No allocation, catalog access or I/O. */
+extern void PartWALNoteServingTerm(Oid shard, int64 group, int64 term);
+extern PGDLLEXPORT void PartWALAbortCaptureMain(Datum arg);
 extern void PartWALPreserveAbortIdentity(Oid shard, TransactionId sxid, int64 start_ts);
 
 /* ------------------------------------------------------------------ */

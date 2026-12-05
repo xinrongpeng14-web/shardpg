@@ -15,6 +15,7 @@
  * 补丁 0002 的豁免钩子也在本文件：判据 = 槽位里登记的本地副本文件号。
  */
 #include "postgres.h"
+#include "partwal_sync.h"
 #include "shard_schema_create.h"
 #include "catalog/pg_namespace_d.h"
 
@@ -785,7 +786,7 @@ typedef bool (*RaftGroupRoleFn) (int64 group_id, bool *is_leader, int64 *term,
 typedef bool (*RaftGroupServiceFn) (int64 group_id, int64 *term);
 
 static void
-ShardLeaderGate(Oid relid, const char *what, bool replica_shell)
+ShardLeaderGate(Oid relid, const char *what, bool replica_shell, bool write_target)
 {
     typedef bool (*RoleReasonFn)(int64, bool *, int64 *, TimestampTz *, const char **);
     static RoleReasonFn role_reason = NULL;
@@ -838,7 +839,11 @@ ShardLeaderGate(Oid relid, const char *what, bool replica_shell)
                 service_fn = (RaftGroupServiceFn) *rv;
             }
             if (service_fn != NULL && service_fn(gid, &service_term) && service_term == term)
+            {
+                if (write_target)
+                    PartWALNoteServingTerm(relid, gid, term);
                 return;
+            }
         }
         ereport(ERROR,
                 (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
@@ -906,7 +911,7 @@ ShardReplicaWaitReadIngress(Oid relid)
 }
 
 void
-ShardReplicaAccessGate(Oid relid, const char *what)
+ShardReplicaAccessGate(Oid relid, const char *what, bool write_target)
 {
     bool invalid_mapping, dirty_promoted;
 
@@ -925,7 +930,7 @@ ShardReplicaAccessGate(Oid relid, const char *what)
         return;
     if (!ShardReplicaIsLocal(relid))
     {
-        ShardLeaderGate(relid, what, false);
+        ShardLeaderGate(relid, what, false, write_target);
         return;
     }
 
@@ -973,7 +978,7 @@ ShardReplicaAccessGate(Oid relid, const char *what)
         pg_usleep(20000L);
         if (!ShardReplicaIsLocal(relid))
         {
-            ShardLeaderGate(relid, what, false);
+            ShardLeaderGate(relid, what, false, write_target);
             return;
         }
     }
@@ -983,7 +988,7 @@ ShardReplicaAccessGate(Oid relid, const char *what)
      * handover a task planned on the old route can arrive after demotion.
      * Classify the managed shard's rejection by its current Raft role.
      * The generic shell refusal covers copies without a recognized group. */
-    ShardLeaderGate(relid, what, true);
+    ShardLeaderGate(relid, what, true, write_target);
 
     ereport(ERROR,
             (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),

@@ -2575,7 +2575,7 @@ shard_replica_guard_rv(RangeVar *rv, const char *what)
 	if (rv == NULL)
 		return;
 	relid = RangeVarGetRelid(rv, NoLock, true /* missing_ok */);
-	ShardReplicaAccessGate(relid, what);
+	ShardReplicaAccessGate(relid, what, false);
 }
 
 static void
@@ -2643,7 +2643,7 @@ shard_replica_utility_guard(Node *parsetree)
 			VacuumRelation *vrel = lfirst_node(VacuumRelation, lc);
 
 			if (OidIsValid(vrel->oid))
-				ShardReplicaAccessGate(vrel->oid, what);
+				ShardReplicaAccessGate(vrel->oid, what, false);
 			shard_replica_guard_rv(vrel->relation, what);
 		}
 	}

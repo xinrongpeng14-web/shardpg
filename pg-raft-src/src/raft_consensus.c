@@ -40361,11 +40361,47 @@ native_writer_xact(XactEvent event, void *arg)
         for (p = native_writers; p; p = p->next) native_writer_close(p);
 }
 
+/* A postmaster-local witness for handing an already aborted heap update to
+ * a database-capable capture worker. It never grants a writer token. */
+static bool
+data_abort_capture_epoch(Oid relation, int64 group, int64 term, uint64 stamp[3])
+{
+    RaftGroupCtx ctx;
+    RaftMembershipMachine membership;
+    bool valid = false;
+    raft_pins_scope_begin();
+    PG_TRY();
+    {
+        if (raft_group_ctx(group, &ctx))
+        {
+            SpinLockAcquire(&ctx.cons->mutex);
+            valid = ctx.cons->state == RAFT_LEADER && ctx.cons->current_term == term &&
+                    ctx.g->hs_loaded && !ctx.g->hs_failed && !ctx.g->physical_conflict_pending;
+            SpinLockRelease(&ctx.cons->mutex);
+            SpinLockAcquire(&ctx.log->mutex);
+            valid = valid && ctx.g->admitted_local_oid == relation &&
+                    group_membership_machine_locked(&ctx, &membership) &&
+                    !membership.has_pending && membership.committed.phase == RAFT_MEMBERSHIP_STABLE &&
+                    raft_membership_is_voter(&membership.committed, pg_raft_node_id) == 1;
+            if (valid)
+            {
+                stamp[0] = ctx.slot_generation;
+                stamp[1] = membership.committed.identity.group_generation;
+                stamp[2] = membership.committed.config_index;
+            }
+            SpinLockRelease(&ctx.log->mutex);
+        }
+    }
+    PG_FINALLY(); { raft_pins_scope_end(); } PG_END_TRY();
+    return valid;
+}
+
 static void
 native_storage_install(void)
 {
     static const ShardNativeFileSetProviderV1 provider = {1, sizeof(ShardNativeFileSetProviderV1),
         native_fileset_begin, native_fileset_held, native_fileset_end};
+    *find_rendezvous_variable("partdist_abort_capture_epoch_v1") = (void *)data_abort_capture_epoch;
     *find_rendezvous_variable("partdist_native_fileset_v1") = (void *)&provider;
     {
         static const ShardWriterAuthorityV2 writer = {2, sizeof(ShardWriterAuthorityV2),
