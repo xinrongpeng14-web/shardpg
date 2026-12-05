@@ -3783,7 +3783,7 @@ partwal_storage_transaction_call(FunctionCallInfo fcinfo, PGFunction operation)
     Datum result;
     TimestampTz reload_time = PgReloadTime;
     if (!enableFsync || ConfigReloadPending)
-        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+        ereport(ERROR, (errcode(enableFsync ? ERRCODE_LOCK_NOT_AVAILABLE : ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                         errmsg("ParWAL operation requires fsync=on and no pending configuration reload")));
     ShardDurablePinTransaction();
     if (!ShardStorageTryTransactionWriteLock(shard))
@@ -3792,7 +3792,7 @@ partwal_storage_transaction_call(FunctionCallInfo fcinfo, PGFunction operation)
                         errhint("Release the Raft transition and retry the same request.")));
     result = operation(fcinfo);
     if (!enableFsync || ConfigReloadPending || PgReloadTime != reload_time)
-        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+        ereport(ERROR, (errcode(enableFsync ? ERRCODE_LOCK_NOT_AVAILABLE : ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                         errmsg("configuration changed or is pending during a ParWAL operation"),
                         errhint("Retry the original request after configuration reload completes.")));
     return result;
@@ -3806,7 +3806,7 @@ pg_partdist_shard_storage_fence(PG_FUNCTION_ARGS)
         ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
                         errmsg("shard storage fence requires superuser")));
     if (!enableFsync || ConfigReloadPending)
-        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+        ereport(ERROR, (errcode(enableFsync ? ERRCODE_LOCK_NOT_AVAILABLE : ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                         errmsg("shard storage fence requires fsync=on and no pending configuration reload")));
     ShardDurablePinTransaction();
     if (!ShardStorageTryTransactionWriteLock(shard))

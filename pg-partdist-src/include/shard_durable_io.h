@@ -8,5 +8,6 @@ extern int ShardDurableSyncDirectory(const char *path);
 extern int ShardDurableRenameSameDirectory(const char *source, const char *target);
 extern void ShardDurableIoInit(void);
 extern void ShardDurablePinTransaction(void);
+extern bool ShardDurableReloadPending(void);
 
 #endif

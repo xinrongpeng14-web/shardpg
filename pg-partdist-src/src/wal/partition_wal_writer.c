@@ -585,7 +585,10 @@ failed:
     if (dfd >= 0)
         (void) close(dfd);
     errno = saved_errno;
-    ereport(ERROR, (errcode_for_file_access(),
+    /* A reload crossing a successful kernel sync still forbids this ACK.
+     * Retry the exact original evidence without quarantining intact storage. */
+    ereport(ERROR, (saved_errno == EAGAIN && enableFsync && ShardDurableReloadPending() ?
+                    errcode(ERRCODE_LOCK_NOT_AVAILABLE) : errcode_for_file_access(),
                     errmsg("could not %s for partition %u: %m", stage, partition_id),
                     errhint("Preserve the original files; verify identity and reconcile against durable Raft history.")));
     return false;

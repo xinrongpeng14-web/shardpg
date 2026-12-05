@@ -14,13 +14,19 @@
 static bool durable_xact_used;
 static TimestampTz durable_reload_epoch;
 
+bool
+ShardDurableReloadPending(void)
+{
+    return ConfigReloadPending || (durable_xact_used && PgReloadTime != durable_reload_epoch);
+}
+
 static void
 shard_durable_xact(XactEvent event, void *arg)
 {
     if ((event == XACT_EVENT_PRE_COMMIT || event == XACT_EVENT_PRE_PREPARE) &&
         durable_xact_used &&
-        (!enableFsync || ConfigReloadPending || PgReloadTime != durable_reload_epoch))
-        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+        (!enableFsync || ShardDurableReloadPending()))
+        ereport(ERROR, (errcode(enableFsync ? ERRCODE_LOCK_NOT_AVAILABLE : ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                         errmsg("durable shard transaction crossed a configuration reload or disabled fsync"),
                         errhint("Retry after configuration settles with fsync enabled; preserve the original request.")));
     if (event == XACT_EVENT_ABORT || event == XACT_EVENT_COMMIT ||
@@ -38,9 +44,8 @@ ShardDurableIoInit(void)
 void
 ShardDurablePinTransaction(void)
 {
-    if (!IsTransactionState() || !enableFsync || ConfigReloadPending ||
-        (durable_xact_used && PgReloadTime != durable_reload_epoch))
-        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+    if (!IsTransactionState() || !enableFsync || ShardDurableReloadPending())
+        ereport(ERROR, (errcode(IsTransactionState() && enableFsync ? ERRCODE_LOCK_NOT_AVAILABLE : ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                         errmsg("durable shard transaction requires fsync and a stable configuration"),
                         errhint("Enable fsync, let configuration reload finish, and retry the same request.")));
     if (!durable_xact_used)
@@ -54,9 +59,15 @@ int
 ShardDurableSyncFd(int fd)
 {
     int rc;
+    if (!enableFsync)
+    {
+        ereport(WARNING, (errmsg("durable shard I/O cannot proceed while fsync is off")));
+        errno = EPERM;
+        return -1;
+    }
     if (IsTransactionState())
     {
-        if (ConfigReloadPending || (durable_xact_used && PgReloadTime != durable_reload_epoch))
+        if (ShardDurableReloadPending())
         {
             ereport(WARNING, (errmsg("durable shard I/O crossed a configuration reload")));
             errno = EAGAIN;
@@ -68,22 +79,14 @@ ShardDurableSyncFd(int fd)
             durable_xact_used = true;
         }
     }
-    if (!enableFsync)
-    {
-        ereport(WARNING, (errmsg("durable shard I/O cannot proceed while fsync is off")));
-        errno = EPERM;
-        return -1;
-    }
     /* Do not use pg_fsync here: it deliberately returns success without a
      * syscall when fsync is off. A later config change cannot undo this OS
      * sync, and off at either boundary still makes the operation fail. */
     do { rc = fsync(fd); } while (rc < 0 && errno == EINTR);
-    if (rc == 0 && (!enableFsync ||
-                    (durable_xact_used && (ConfigReloadPending ||
-                                           PgReloadTime != durable_reload_epoch))))
+    if (rc == 0 && (!enableFsync || (durable_xact_used && ShardDurableReloadPending())))
     {
         ereport(WARNING, (errmsg("fsync was disabled or configuration reloaded during durable shard I/O")));
-        errno = EPERM;
+        errno = enableFsync ? EAGAIN : EPERM;
         return -1;
     }
     return rc;
