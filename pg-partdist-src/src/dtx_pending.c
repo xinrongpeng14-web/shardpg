@@ -35,6 +35,8 @@
 #include "storage/shmem.h"
 #include "storage/spin.h"
 #include "utils/builtins.h"
+#include "nodes/makefuncs.h"
+#include "parser/parse_func.h"
 #include "utils/hsearch.h"
 #include "utils/memutils.h"
 #include "utils/resowner.h"
@@ -77,6 +79,9 @@ typedef struct DtxPendingCtl
 	uint64      journal_count;
 	pg_crc32c   journal_crc;  /* running CRC, before FIN_CRC32C */
 	DtxPendingEntry e[DTX_PENDING_MAX];
+    int request_entry;
+    int request_pair;
+    TimestampTz next_terminal_request;
 	int			recent_next;
 	DtxRecentEnt recent[DTX_RECENT_MAX];
 } DtxPendingCtl;
@@ -1393,12 +1398,87 @@ dtx_pending_apply_verdict(const DtxPendingEntry *ent, int verdict, int64 cts)
 
 /* ---- 清扫（backend 语境） ---- */
 
+/* Select one original pair across all sweeps on this postmaster. A normal
+ * local leader, a missing native PREPARE or an unknown outcome needs no RPC.
+ * No physical verification lock is held across the remote request. */
+static void
+dtx_request_moved_terminal(void)
+{
+    Oid types[] = {OIDOID, INT8OID, INT8OID, INT8OID, INT8OID, INT8OID};
+    Datum args[lengthof(types)];
+    TimestampTz now = GetCurrentTimestamp();
+    Oid shard = InvalidOid;
+    TransactionId sxid = InvalidTransactionId;
+    int64 sts = 0, tx = 0, coord = 0;
+    TransactionId native_xid;
+    Oid fn;
+    uint16 node;
+
+    if (!superuser() || IsTransactionBlock() || IsSubTransaction() ||
+        TransactionIdIsValid(GetTopTransactionIdIfAny()))
+        return;
+    SpinLockAcquire(&PendingCtl->mutex);
+    if (PendingCtl->nused && now >= PendingCtl->next_terminal_request)
+    {
+        for (int i = 0; i < DTX_PENDING_MAX; i++)
+        {
+            DtxPendingEntry *ent = &PendingCtl->e[PendingCtl->request_entry];
+            int pair = PendingCtl->request_pair;
+
+            if (ent->gxid && pair < ent->nxids)
+            {
+                shard = ent->pairs[2 * pair];
+                sxid = ent->pairs[2 * pair + 1];
+                sts = ent->start_ts;
+                coord = ent->coord_gsid;
+                tx = ent->dtxid;
+                PendingCtl->next_terminal_request = TimestampTzPlusMilliseconds(now, 15000);
+            }
+            if (OidIsValid(shard) && pair + 1 < ent->nxids)
+                PendingCtl->request_pair++;
+            else
+            {
+                PendingCtl->request_entry = (PendingCtl->request_entry + 1) % DTX_PENDING_MAX;
+                PendingCtl->request_pair = 0;
+            }
+            if (OidIsValid(shard))
+                break;
+        }
+    }
+    SpinLockRelease(&PendingCtl->mutex);
+
+    if (!OidIsValid(shard) || sts <= 0 || tx <= 0 || coord <= 0)
+        return;
+    native_xid = ShardCommitPreparedNativeXid(shard, sxid);
+    if (!TransactionIdIsNormal(native_xid) || !dtx_pending_branch_moved(shard))
+        return;
+    node = PartDistLocalNodeId();
+    if (!node)
+        return;
+    /* During an extension upgrade legacy databases still run their normal
+     * local verification and delivery sweep until the receiver is installed. */
+    fn = LookupFuncName(list_make2(makeString("partdist"),makeString("request_moved_branch_terminal")),
+                        lengthof(types),types,true);
+    if (!OidIsValid(fn))
+        return;
+    args[0] = ObjectIdGetDatum(shard);
+    args[1] = Int64GetDatum((int64) sxid);
+    args[2] = Int64GetDatum(sts);
+    args[3] = Int64GetDatum(tx);
+    args[4] = Int64GetDatum(coord);
+    args[5] = Int64GetDatum((int64) MakeGlobalXid(node, native_xid));
+    /* A lost/successful reply never completes local accounting. The
+     * ordinary sweep below still needs the quorum-backed local terminal. */
+    (void) OidFunctionCall6(fn,args[0],args[1],args[2],args[3],args[4],args[5]);
+}
+
 int
 DtxPendingSweep(void)
 {
     DtxPendingEntry snap[DTX_PENDING_MAX];
     int nsnap = 0, ndone = 0, i;
     if (PendingCtl == NULL) return 0;
+    dtx_request_moved_terminal();
     SpinLockAcquire(&PendingCtl->mutex);
     for (i = 0; i < DTX_PENDING_MAX; i++)
         if (PendingCtl->e[i].gxid != 0) snap[nsnap++] = PendingCtl->e[i];

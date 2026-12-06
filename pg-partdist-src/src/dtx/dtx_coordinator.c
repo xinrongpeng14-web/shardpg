@@ -1750,6 +1750,30 @@ router_commit(void)
 }
 
 /* SQL control-plane helpers are restricted to the extension's administrator. */
+/* An unresponsive replacement leader may delay one maintenance sweep for at
+ * most twelve seconds. The remote append may have committed after reply loss. */
+PG_FUNCTION_INFO_V1(partdist_moved_branch_terminal_rpc);
+Datum
+partdist_moved_branch_terminal_rpc(PG_FUNCTION_ARGS)
+{
+    char *sql;
+    char *reply;
+    char *identity;
+
+    if (!superuser())
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                        errmsg("participant recovery requires superuser")));
+    identity = DatumGetCString(DirectFunctionCall1(jsonb_out,PG_GETARG_DATUM(2)));
+    sql = psprintf("SELECT partdist.repair_moved_branch_identity(%s::jsonb,"
+                   INT64_FORMAT "," INT64_FORMAT "," INT64_FORMAT ","
+                   INT64_FORMAT "," INT64_FORMAT "," INT64_FORMAT ")",
+                   quote_literal_cstr(identity),PG_GETARG_INT64(3),PG_GETARG_INT64(4),
+                   PG_GETARG_INT64(5),PG_GETARG_INT64(6),PG_GETARG_INT64(7),PG_GETARG_INT64(8));
+    reply = rpc_with_budget(text_to_cstring(PG_GETARG_TEXT_PP(0)),PG_GETARG_INT32(1),
+                            NULL,sql,12000);
+    PG_RETURN_BOOL(strcmp(reply,"t") == 0);
+}
+
 PG_FUNCTION_INFO_V1(partdist_dtx_rpc);
 Datum partdist_dtx_rpc(PG_FUNCTION_ARGS)
 {
