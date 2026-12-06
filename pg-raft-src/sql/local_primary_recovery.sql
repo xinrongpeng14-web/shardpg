@@ -65,6 +65,9 @@ BEGIN
     IF ndiv IS NULL THEN
         RAISE LOG 'pg_raft: 分片 % (组 %) 段流里有本机提交途中的事务（标记已写、本地提交未落），升主前置稍后再查（P7-N111）',
                   loid, p_group_id;
+        -- The native participant may need a different leader to complete
+        -- delivery. At the normal deadline yield without disarming replay.
+        IF p_force THEN RETURN -1; END IF;
         RETURN 0;
     END IF;
     IF ndiv > 0 THEN
@@ -292,4 +295,137 @@ BEGIN
     RETURN 1;
 END
 $promox$;
+CREATE OR REPLACE FUNCTION partdist.pg_raft_check_fastpath_divergence(
+    p_loid OID,
+    p_max_scan INTEGER DEFAULT 200)
+    RETURNS BIGINT
+    LANGUAGE plpgsql VOLATILE    -- P7-N111：要等 prepared 事务、读的是实时事务状态
+AS $div$
+DECLARE
+    tip      BIGINT;
+    self_gid INTEGER;
+    i        BIGINT;
+    scanned  INTEGER := 0;
+    ndiv     BIGINT  := 0;
+    rec      RECORD;
+    nid      INTEGER;
+    lo       BIGINT;
+    st       TEXT;
+    cur_full BIGINT;
+    full_xid BIGINT;
+    is_prep  BOOLEAN;
+    managed_prepare BOOLEAN;
+    undecided BOOLEAN := false;  -- P7-N111：有标记的事务还在本机提交途中
+    k        INTEGER;
+BEGIN
+    SELECT groupid INTO self_gid FROM pg_dist_local_group;
+    IF self_gid IS NULL THEN RETURN 0; END IF;
+
+    -- pg_xact_status 接的是 **xid8**（64 位 full xid），而 gxid 低位存的是
+    -- 32 位 TransactionId。要按当前 epoch 还原，不能硬转：epoch 边界上
+    -- 硬转会查到隔了一整个 epoch 的另一笔事务的判决。
+    cur_full := pg_current_xact_id()::text::bigint;
+
+    tip := partdist.get_partition_flush_lsn(p_loid);
+    IF tip IS NULL OR tip <= 0 THEN RETURN 0; END IF;
+
+    i := tip;
+    WHILE i >= 1 AND scanned < p_max_scan LOOP
+        scanned := scanned + 1;
+        BEGIN
+            SELECT r.flags, r.info, r.gxid, r.data INTO rec
+              FROM partdist.partwal_read_record(p_loid, i) r;
+        EXCEPTION WHEN OTHERS THEN
+            EXIT;                       -- 读不出来（截断/损坏）：不再往前
+        END;
+
+        -- ★★ T7.14（P7-E3）2026-09-11：遇到**物理基线**即停 —— 它之前的记录
+        --   已被基线取代，不可能再造成分叉。
+        --
+        --   为什么非加不可：此前本函数只管从流尾往前扫，**完全不看基线**。
+        --   于是快路径分叉一旦发生就**没有任何归队路径** —— 重做物理基线之后
+        --   判据依然是 1、promote_prepare 依然返回 -1（永不放行），该副本被
+        --   永久判死，等于那个分片从此少一个副本。实测：基线发射成功
+        --   （base_plsn=35）而 d 仍为 1。
+        --   计划里"分叉是既成事实，**只有重做物理基线才行**"这句话，在本次
+        --   实装前是**不成立**的 —— 基线做了也不消除。现在才名副其实。
+        --
+        --   判据是 FILESET_UPDATE(opcode=0x01) 且载荷 flags 含 FULL_BASELINE
+        --   (0x0002)；载荷布局见 PartWALCtrlFilesetUpdate：nrels(4B) + flags(2B)，
+        --   故 flags 在偏移 4 的两字节小端。基线之后 follower 从新游标起放，
+        --   陈旧 COMMIT 标记永远不会被重放，所以"基线之前"确实与分叉无关。
+        IF rec.flags = 4 AND rec.info = 1
+           AND rec.data IS NOT NULL AND length(rec.data) >= 6
+           AND ((get_byte(rec.data, 5) << 8) | get_byte(rec.data, 4)) & 2 <> 0 THEN
+            EXIT;
+        END IF;
+
+        -- flags=2 MARKER, info=0 XLOG_XACT_COMMIT
+        IF rec.flags = 2 AND rec.info = 0 THEN
+            nid := (rec.gxid >> 48)::int;
+            lo  := rec.gxid & ((1::bigint << 48) - 1);
+            IF nid = self_gid AND lo > 0 THEN
+                full_xid := cur_full - (cur_full % 4294967296) + lo;
+                IF full_xid > cur_full THEN
+                    full_xid := full_xid - 4294967296;   -- 属上一个 epoch
+                END IF;
+                BEGIN
+                    st := pg_xact_status(full_xid::text::xid8);
+                EXCEPTION WHEN OTHERS THEN
+                    st := NULL;         -- xid 已过 CLOG 截断点：无从判定，跳过
+                END;
+                -- Read the original GXACT and its registration in the same
+                -- snapshot. Native close may remove both between two SQL reads.
+                is_prep := false;
+                managed_prepare := false;
+                IF st = 'in progress' THEN
+                    SELECT count(*) > 0, coalesce(bool_or(
+                        x.database = current_database() AND EXISTS (
+                            SELECT FROM partdist.dtx_participant p
+                            JOIN partdist.shard_identity s ON s.local_oid = p_loid
+                                AND s.global_shard_id = ANY(p.gsids)
+                            WHERE p.gid = x.gid AND p.dtxid > 0 AND p.coord_gsid > 0
+                              AND p.gid ~ format('^shardpg_fc_%s_%s_[1-9][0-9]*$',
+                                                 p.dtxid, p.coord_gsid)
+                        )), false)
+                    INTO is_prep, managed_prepare
+                    FROM pg_catalog.pg_prepared_xacts x
+                    WHERE x.transaction::text = lo::text;
+                    IF is_prep AND NOT managed_prepare THEN
+                        FOR k IN 1..15 LOOP
+                            PERFORM pg_sleep(0.02);
+                            st := pg_xact_status(full_xid::text::xid8);
+                            EXIT WHEN st <> 'in progress';
+                        END LOOP;
+                    END IF;
+                END IF;
+                IF st IS NULL THEN
+                    NULL;
+                ELSIF st = 'committed' THEN
+                    EXIT;               -- [B] 已完成，更早的不可能分叉
+                -- An original first-shard participant may already have
+                -- published its shard marker while native close is waiting
+                -- for another shard. The registration identifies outstanding
+                -- recovery work only; promotion still needs a terminal CLOG.
+                ELSIF st = 'in progress' AND (NOT is_prep OR managed_prepare) THEN
+                    undecided := true;  -- 本机事务提交途中：不计分叉，继续往前查更早的标记
+                ELSE
+                    ndiv := ndiv + 1;   -- 流说提交、本地说没有 ⇒ 分叉
+                END IF;
+            END IF;
+        END IF;
+        i := i - 1;
+    END LOOP;
+
+    -- ★ P7-N111：没有确凿的分叉、但有标记的事务还在本机提交途中 ⇒ NULL（尚未判定，调用方稍后再查）
+    IF ndiv = 0 AND undecided THEN
+        RETURN NULL;
+    END IF;
+    RETURN ndiv;
+END
+$div$;
+
+COMMENT ON FUNCTION partdist.pg_raft_check_fastpath_divergence(OID, INTEGER) IS
+    '检测快路径分叉：段流里本节点写的 COMMIT 标记，其 xid 在本地 CLOG 却不是 committed。返回分叉条数。0 表示检查通过。NULL 表示本机事务正在提交或已登记的原生分支仍在等待收尾，升主必须重试。';
+
 COMMIT;
