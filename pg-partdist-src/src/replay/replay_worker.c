@@ -93,6 +93,7 @@ bool replay_debug_trace            = false;
 static bool ReplayFollowerMapping(Oid shard, uint64 *mapping);
 static bool ReplayFollowerBatch(Oid shard, const ShardFollowerBatch *batch);
 static bool ReplayFollowerImageBatch(Oid shard, const ShardFollowerBatch *batch);
+static ShardFollowerExecution ReplayFollowerBatchInternal(Oid shard, const ShardFollowerBatch *batch, bool local_image);
 
 void
 DefineReplayGUCs(void)
@@ -108,6 +109,8 @@ DefineReplayGUCs(void)
     *find_rendezvous_variable("partdist_follower_mapping_v1") = (void *) ReplayFollowerMapping;
     *find_rendezvous_variable("partdist_follower_replay_batch_v1") = (void *) ReplayFollowerBatch;
     *find_rendezvous_variable("partdist_follower_image_batch_v1") = (void *) ReplayFollowerImageBatch;
+
+    *find_rendezvous_variable("partdist_follower_execution_v1") = (void *) ReplayFollowerBatchInternal;
 
     DefineCustomIntVariable("pg_partdist.replay_workers",
                             "Replay worker 池大小（FRD §7：池 + 轮转认领）",
@@ -1630,19 +1633,20 @@ ReplayPinVerifiedImage(const ReplayImageLocks *image, volatile int *locked)
  * requester cannot leave work queued. The executor rechecks Raft under the
  * transition fence independently and never applies a background target as
  * an ordinary promotion request. */
-static bool
+static ShardFollowerExecution
 ReplayFollowerBatchInternal(Oid shard, const ShardFollowerBatch *batch, bool local_image)
 {
     ReplayShardSlot *s;
     uint64 generation;
     ReplayImageLocks image = {0};
     volatile bool complete = false;
+    volatile bool guard_refused = false;
     TimestampTz started = GetCurrentTimestamp();
 
     if (!ReplayCtl || !batch->group || batch->start >= batch->end ||
         batch->end - batch->start > SHARD_FOLLOWER_BATCH_RECORDS ||
         (local_image && !ReplayShareVerifiedImage(shard, &image)))
-        return false;
+        return SHARD_FOLLOWER_UNAVAILABLE;
     LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
     s = ReplaySlotFindLocked(shard, false);
     if (!s || !s->armed || s->promoted || s->mapping_invalid || s->baseline_pending ||
@@ -1650,9 +1654,10 @@ ReplayFollowerBatchInternal(Oid shard, const ShardFollowerBatch *batch, bool loc
         s->follower_batch.group || s->locmap_gen != batch->mapping || (s->applied && s->applied != batch->start))
     {
         LWLockRelease(ReplayCtl->lock);
-        return false;
+        return SHARD_FOLLOWER_UNAVAILABLE;
     }
     generation = ++s->generation;
+    s->follower_guard_refused = false;
     if (local_image)
         s->image_locks = image;
     else
@@ -1672,6 +1677,8 @@ ReplayFollowerBatchInternal(Oid shard, const ShardFollowerBatch *batch, bool loc
             pending = s->shard_oid == shard && s->generation == generation &&
                       s->follower_batch.group && s->state == REPLAY_IDLE;
             freeze_pending = pending && s->freeze_n > 0;
+            guard_refused = s->shard_oid == shard && s->generation == generation &&
+                            s->follower_guard_refused;
             complete = s->shard_oid == shard && s->generation == generation && s->applied >= batch->end;
             LWLockRelease(ReplayCtl->lock);
             if (freeze_pending)
@@ -1693,7 +1700,9 @@ ReplayFollowerBatchInternal(Oid shard, const ShardFollowerBatch *batch, bool loc
     PG_END_TRY();
     if (complete)
         ReplayDrainAndApplyFreeze(shard, local_image);
-    return complete;
+    if (complete)
+        return SHARD_FOLLOWER_COMPLETE;
+    return guard_refused ? SHARD_FOLLOWER_GUARD_REFUSED : SHARD_FOLLOWER_UNAVAILABLE;
 }
 
 /* The ordinary rendezvous keeps its original wire layout and cannot request
@@ -1701,13 +1710,13 @@ ReplayFollowerBatchInternal(Oid shard, const ShardFollowerBatch *batch, bool loc
 static bool
 ReplayFollowerBatch(Oid shard, const ShardFollowerBatch *batch)
 {
-    return ReplayFollowerBatchInternal(shard, batch, false);
+    return ReplayFollowerBatchInternal(shard, batch, false) == SHARD_FOLLOWER_COMPLETE;
 }
 
 static bool
 ReplayFollowerImageBatch(Oid shard, const ShardFollowerBatch *batch)
 {
-    return ReplayFollowerBatchInternal(shard, batch, true);
+    return ReplayFollowerBatchInternal(shard, batch, true) == SHARD_FOLLOWER_COMPLETE;
 }
 
 /* ================================================================== */
@@ -2349,6 +2358,7 @@ ReplayWorkerMain(Datum arg)
                 MemoryContext old = MemoryContextSwitchTo(work_cxt);
                 uint64         before = ctxs[i]->applied_part_lsn;
                 bool           ok = true;
+                volatile bool  guard_refused = false;
                 bool           progressed;
 
                 /*
@@ -2362,7 +2372,11 @@ ReplayWorkerMain(Datum arg)
                     {
                         ShardFollowerGuardFn guard = (ShardFollowerGuardFn)
                             *find_rendezvous_variable("pg_raft_follower_batch_guard_v1");
-                        if (before == batch.start && guard && guard(s->shard_oid, &batch, true))
+                        bool requested = before == batch.start && guard != NULL;
+                        bool admitted = requested && guard(s->shard_oid, &batch, true);
+
+                        guard_refused = requested && !admitted;
+                        if (admitted)
                         {
                             volatile int image_locked = 0;
                             PG_TRY(replay_batch);
@@ -2458,7 +2472,10 @@ ReplayWorkerMain(Datum arg)
                     LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
                     s->applied = ctxs[i]->applied_part_lsn;
                     if (batch.group && s->generation == request)
+                    {
+                        s->follower_guard_refused = guard_refused;
                         s->follower_batch.group = 0;
+                    }
                     if (ctxs[i]->needs_struct)
                     {
                         /*
@@ -2479,7 +2496,7 @@ ReplayWorkerMain(Datum arg)
                                 (errmsg("pg_partdist replay: shard %u 追平至 %llu",
                                         s->shard_oid,
                                         (unsigned long long) ctxs[i]->applied_part_lsn)));
-                    else if (!ctxs[i]->needs_struct && wait_logged[i] != bound)
+                    else if (!guard_refused && !ctxs[i]->needs_struct && wait_logged[i] != bound)
                     {
                         /*
                          * 等尾部不许静默：每个目标只报一次（有进展后重新计），

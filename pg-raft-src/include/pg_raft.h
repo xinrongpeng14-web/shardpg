@@ -133,6 +133,20 @@ extern int  pg_raft_catchup_interval_ms;
 extern int  pg_raft_compact_threshold;
 struct ShardFollowerBatch;
 extern bool pg_raft_follower_replay;
+typedef enum RaftFollowerBatchResult
+{
+    RAFT_FOLLOWER_CAUGHT_UP = 0,
+    RAFT_FOLLOWER_ROLE_CHANGED = -1,
+    RAFT_FOLLOWER_CATALOG_FENCE = -2,
+    RAFT_FOLLOWER_MISSING_HISTORY = -3,
+    RAFT_FOLLOWER_UNSUPPORTED_PREFIX = -4,
+    RAFT_FOLLOWER_UNVERIFIED_BATCH = -5,
+    RAFT_FOLLOWER_TRANSIENT = -6,
+    RAFT_FOLLOWER_AWAITING_COMMIT = -7,
+    RAFT_FOLLOWER_ADMISSION_HISTORY = -8,
+    RAFT_FOLLOWER_JOURNAL_UNAVAILABLE = -9,
+    RAFT_FOLLOWER_EXECUTION_GUARD = -10
+} RaftFollowerBatchResult;
 extern int64 pg_raft_follower_work_hint(void);
 extern void pg_raft_follower_work_progress(int64 gid);
 extern bool pg_raft_follower_batch_guard(Oid, const struct ShardFollowerBatch *, bool);

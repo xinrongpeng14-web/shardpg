@@ -23,6 +23,9 @@ COMMENT ON FUNCTION partdist.pg_raft_group_verify_replicas(bigint) IS
 CREATE OR REPLACE FUNCTION partdist.pg_raft_replay_follower_batch(bigint)
 RETURNS integer AS '$libdir/pg_raft','pg_raft_replay_follower_batch' LANGUAGE C STRICT VOLATILE;
 REVOKE ALL ON FUNCTION partdist.pg_raft_replay_follower_batch(bigint) FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.pg_raft_replay_follower_batch(bigint,integer)
+RETURNS bigint[] AS '$libdir/pg_raft','pg_raft_follower_batch_report' LANGUAGE C STRICT VOLATILE;
+REVOKE ALL ON FUNCTION partdist.pg_raft_replay_follower_batch(bigint,integer) FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION partdist.pg_raft_group_local_recovery_status(bigint)
 RETURNS jsonb AS '$libdir/pg_raft','pg_raft_group_local_recovery_status'

@@ -379,6 +379,14 @@ typedef struct ShardFollowerBatch
 } ShardFollowerBatch;
 
 typedef bool (*ShardFollowerMappingFn)(Oid, uint64 *);
+typedef enum ShardFollowerExecution
+{
+    SHARD_FOLLOWER_UNAVAILABLE,
+    SHARD_FOLLOWER_COMPLETE,
+    SHARD_FOLLOWER_GUARD_REFUSED
+} ShardFollowerExecution;
+
+typedef ShardFollowerExecution (*ShardFollowerExecuteFn)(Oid, const ShardFollowerBatch *, bool);
 typedef bool (*ShardFollowerReplayFn)(Oid, const ShardFollowerBatch *);
 typedef bool (*ShardFollowerGuardFn)(Oid, const ShardFollowerBatch *, bool);
 
@@ -454,6 +462,8 @@ typedef struct ReplayShardSlot
 
     TimestampTz retry_after;
     ShardFollowerBatch follower_batch;
+    /* Execution feedback belongs to the current request generation only. */
+    bool follower_guard_refused;
     ReplayImageLocks image_locks;
     uint64  target_plsn;    /* 触发目标；<= applied 即无待办（惰性的核心） */
     uint64  applied;        /* worker 单写、其他进程只读 */

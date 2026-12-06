@@ -8102,6 +8102,7 @@ typedef struct FollowerReplayWindow
     bool local_hot;
     bool reached_foreign;
     bool terminal_witness;
+    int record_limit;
     uint64 prior_local_end_term;
     uint64 prior_local_end_base;
     bool unsafe;
@@ -8282,7 +8283,8 @@ follower_window_record(FollowerReplayWindow *w, bool origin_known, bool foreign,
     if ((!w->maintenance && control) || !origin_known ||
         (w->local_image_prefix ? foreign : !foreign) || (!d.nbytes && !control) ||
         d.plsn != w->after + w->count + 1 ||
-        w->count == (w->maintenance ? SHARD_FOLLOWER_BATCH_RECORDS : FOLLOWER_BATCH_RECORDS) ||
+        w->count == (w->maintenance ? SHARD_FOLLOWER_BATCH_RECORDS :
+                     (w->record_limit ? w->record_limit : FOLLOWER_BATCH_RECORDS)) ||
         d.nbytes > limit - w->bytes)
     {
         w->unsafe = w->maintenance;
@@ -24834,9 +24836,8 @@ pg_raft_follower_batch_guard(Oid local, const ShardFollowerBatch *batch, bool ac
 /* Rebuild the complete membership/writer proof from durable RDL. Extract
  * only the next contiguous foreign payloads; do not repair or manufacture
  * missing bytes. Neither the scheduler nor this result can authorize service. */
-PG_FUNCTION_INFO_V1(pg_raft_replay_follower_batch);
-Datum
-pg_raft_replay_follower_batch(PG_FUNCTION_ARGS)
+static Datum
+follower_run_certified_batch(FunctionCallInfo fcinfo, int64 *durable, int64 *upper)
 {
     int64 gid = PG_GETARG_INT64(0);
     RaftGroupCtx ctx;
@@ -24858,11 +24859,23 @@ pg_raft_replay_follower_batch(PG_FUNCTION_ARGS)
     volatile bool valid = false;
     uint64 last, committed, visited, barrier_term;
 
+    volatile bool awaiting_commit = false;
+    bool detailed = PG_NARGS() == 2;
+    ShardFollowerExecuteFn report_execution = detailed ?
+        *find_rendezvous_variable("partdist_follower_execution_v1") : NULL;
+    int execution = SHARD_FOLLOWER_UNAVAILABLE;
+
+    if (detailed)
+    {
+        window.record_limit = PG_GETARG_INT32(1);
+        if (window.record_limit < 1 || window.record_limit > FOLLOWER_BATCH_RECORDS)
+            ereport(ERROR, (errmsg("invalid follower batch size")));
+    }
     if (!superuser() || IsTransactionBlock() || TransactionIdIsValid(GetTopTransactionIdIfAny()))
         ereport(ERROR, (errmsg("follower replay requires standalone privileged maintenance")));
     if (!pg_raft_follower_replay || !enableFsync || !pg_raft_raft_enabled || !verify || !execute || gid <= 0 ||
         !raft_group_ctx(gid, &ctx))
-        PG_RETURN_INT32(0);
+        PG_RETURN_INT32(detailed ? RAFT_FOLLOWER_ROLE_CHANGED : 0);
     SpinLockAcquire(&ctx.cons->mutex);
     batch.term = ctx.cons->current_term;
     batch.leader = ctx.cons->leader_id;
@@ -24873,9 +24886,9 @@ pg_raft_replay_follower_batch(PG_FUNCTION_ARGS)
     SpinLockRelease(&ctx.log->mutex);
     batch.incarnation = ctx.slot_generation;
     if (!OidIsValid(local) || !follower_batch_state(&ctx, local, &batch) || !mapping || !mapping(local,&batch.mapping))
-        PG_RETURN_INT32(0);
+        PG_RETURN_INT32(detailed ? RAFT_FOLLOWER_CATALOG_FENCE : 0);
     arg = ObjectIdGetDatum(local);
-    if (!raft_persist_spi_begin(&owned)) PG_RETURN_INT32(0);
+    if (!raft_persist_spi_begin(&owned)) PG_RETURN_INT32(detailed ? RAFT_FOLLOWER_TRANSIENT : 0);
     if (SPI_execute_with_args(
         "SELECT (partdist.shard_baseline_status($1)->>'checkpoint_durable')::bigint "
         "WHERE partdist.node_recovery_ready() AND partdist.demux_is_ready() "
@@ -24889,22 +24902,37 @@ pg_raft_replay_follower_batch(PG_FUNCTION_ARGS)
     raft_persist_spi_end(owned);
     if (!valid || group_local_partition(&ctx) != local || !refresh_control_genesis() ||
         control_local_identity_state != RNI_ACTIVE)
-        PG_RETURN_INT32(0);
-    if ((uint64)DatumGetInt64(DirectFunctionCall1(pg_raft_group_committed_plsn, Int64GetDatum(gid))) <= window.after)
-        PG_RETURN_INT32(0);
+        PG_RETURN_INT32(detailed ? RAFT_FOLLOWER_CATALOG_FENCE : 0);
+    {
+        int64 bound = DatumGetInt64(DirectFunctionCall1(pg_raft_group_committed_plsn,
+                                                         Int64GetDatum(gid)));
+        if (durable) *durable = window.after;
+        if (upper) *upper = bound;
+        if (bound <= 0 || (uint64)bound < window.after)
+            PG_RETURN_INT32(detailed ? RAFT_FOLLOWER_MISSING_HISTORY : 0);
+        if ((uint64)bound == window.after)
+            PG_RETURN_INT32(RAFT_FOLLOWER_CAUGHT_UP);
+    }
     data_storage_fence_acquire(local);
     if (!(data_admission_baseline(&ctx, &initial) ?
           initial.local_oid == local && data_initial_replay_catalog(&ctx, local, 0, true) :
           data_learner_admission_baseline(&ctx, &learner) && learner.origin.local_oid == local &&
           data_learner_baseline_catalog(&ctx, &learner)) ||
-        !data_group_replay_genesis(&ctx, &genesis) || !raft_journal_open(&ctx, &journal))
-        PG_RETURN_INT32(0);
+        !data_group_replay_genesis(&ctx, &genesis))
+        PG_RETURN_INT32(detailed ? RAFT_FOLLOWER_ADMISSION_HISTORY : 0);
+    if (!raft_journal_open(&ctx, &journal))
+        PG_RETURN_INT32(detailed ? RAFT_FOLLOWER_JOURNAL_UNAVAILABLE : 0);
     PG_TRY();
     {
         proof.window = &window;
         valid = rdl_data_evidence_ready(journal.journal) == 0 &&
             rdl_last_index(journal.journal, &last) == 0 && rdl_commit_index(journal.journal, &committed) == 0 &&
-            committed > 0 && last == committed;
+            committed > 0;
+        if (valid)
+        {
+            awaiting_commit = last > committed;
+            valid = last == committed;
+        }
         if (valid)
         {
             const void *entry;
@@ -24923,9 +24951,16 @@ pg_raft_replay_follower_batch(PG_FUNCTION_ARGS)
         }
     }
     PG_FINALLY(); { raft_journal_close(&journal); } PG_END_TRY();
-    if (!valid || !window.count || window.unsafe || window.baseline ||
-        !follower_batch_state(&ctx,local,&batch))
-        PG_RETURN_INT32(0);
+    if (!valid)
+    {
+        if (detailed && awaiting_commit)
+            PG_RETURN_INT32(RAFT_FOLLOWER_AWAITING_COMMIT);
+        PG_RETURN_INT32(detailed ? RAFT_FOLLOWER_MISSING_HISTORY : 0);
+    }
+    if (!window.count || window.unsafe || window.baseline)
+        PG_RETURN_INT32(detailed ? RAFT_FOLLOWER_UNSUPPORTED_PREFIX : 0);
+    if (!follower_batch_state(&ctx,local,&batch))
+        PG_RETURN_INT32(detailed ? RAFT_FOLLOWER_ROLE_CHANGED : 0);
     batch.start = window.after;
     batch.end = window.records[window.count-1].plsn;
     PG_TRY();
@@ -24981,7 +25016,13 @@ pg_raft_replay_follower_batch(PG_FUNCTION_ARGS)
                 inventory == physical && physical > batch.end + window.terminal_witness &&
                 image(local,physical,batch.end + window.terminal_witness,window.records,
                       window.count + window.terminal_witness) && native_physical_read_check(&identity) &&
-                follower_batch_state(&ctx,local,&batch) && execute_image(local,&batch);
+                follower_batch_state(&ctx,local,&batch);
+            if (valid)
+            {
+                if (report_execution)
+                    execution = report_execution(local, &batch, true);
+                valid = report_execution ? execution == SHARD_FOLLOWER_COMPLETE : execute_image(local, &batch);
+            }
         }
         else if (valid && window.maintenance)
         {
@@ -24992,11 +25033,38 @@ pg_raft_replay_follower_batch(PG_FUNCTION_ARGS)
                      Int64GetDatum(committed), Int64GetDatum(barrier_term), Int64GetDatum(batch.config),
                      Int64GetDatum(recovered.committed.config_term), PointerGetDatum(&batch));
         }
-        else
-            valid = valid && execute(local,&batch);
+        else if (valid)
+        {
+            if (report_execution)
+                execution = report_execution(local, &batch, false);
+            valid = report_execution ? execution == SHARD_FOLLOWER_COMPLETE : execute(local, &batch);
+        }
     }
     PG_FINALLY(); { if (identity.fd >= 0) close(identity.fd); } PG_END_TRY();
-    PG_RETURN_INT32(valid ? window.count : 0);
+    if (execution == SHARD_FOLLOWER_GUARD_REFUSED)
+        PG_RETURN_INT32(RAFT_FOLLOWER_EXECUTION_GUARD);
+    PG_RETURN_INT32(valid ? window.count : (detailed ? RAFT_FOLLOWER_UNVERIFIED_BATCH : 0));
+}
+
+PG_FUNCTION_INFO_V1(pg_raft_replay_follower_batch);
+Datum
+pg_raft_replay_follower_batch(PG_FUNCTION_ARGS)
+{
+    return follower_run_certified_batch(fcinfo, NULL, NULL);
+}
+
+PG_FUNCTION_INFO_V1(pg_raft_follower_batch_report);
+Datum
+pg_raft_follower_batch_report(PG_FUNCTION_ARGS)
+{
+    int64 durable = 0, upper = 0;
+    int result = DatumGetInt32(follower_run_certified_batch(fcinfo, &durable, &upper));
+    Datum values[3];
+
+    values[0] = Int64GetDatum(result);
+    values[1] = Int64GetDatum(durable);
+    values[2] = Int64GetDatum(upper);
+    PG_RETURN_ARRAYTYPE_P(construct_array(values, 3, INT8OID, 8, FLOAT8PASSBYVAL, TYPALIGN_DOUBLE));
 }
 
 /* Local recovery observation for a migration restart receipt. Use the same
