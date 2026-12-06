@@ -209,6 +209,58 @@ EnhancedClogWriteStatusWithParent(GlobalTransactionId gxid,
     GClogMarkDirty(node_id, segno);
 }
 
+/* Read the transport writer's own slot. A prepared child's parent can
+ * answer a visibility lookup, but cannot attest an original top-level abort. */
+bool
+EnhancedClogReadDurableSlot(GlobalTransactionId gxid, EnhancedClogSlot *slot)
+{
+    uint16 node_id = GxidNodeId(gxid);
+    uint64 local_xid = GxidLocalXid(gxid);
+    uint32 segno;
+    off_t off;
+    int fd;
+    ssize_t nb;
+
+    if (local_xid == 0)
+        return false;
+    segno = (uint32) (local_xid / GCLOG_XIDS_PER_SEGMENT);
+    off   = (off_t) (local_xid % GCLOG_XIDS_PER_SEGMENT) * GCLOG_SLOT_SIZE;
+
+    fd = GClogOpenSegFile(node_id, segno, false);
+    if (fd < 0)
+        return false;            /* 整段没建过 = 全洞 = 未决 */
+
+    PG_TRY();
+    {
+        do {
+            nb = pg_pread(fd, slot, sizeof(*slot), off);
+        } while (nb < 0 && errno == EINTR);
+        if (nb != (ssize_t)sizeof(*slot) && nb != 0)
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("invalid global outcome slot in node %u segment %08X", node_id, segno)));
+        if (nb == (ssize_t)sizeof(*slot))
+        {
+            EnhancedClogSlot check;
+            char dir[MAXPGPATH];
+            if (pg_fsync(fd) < 0)
+                ereport(ERROR, (errcode_for_file_access(), errmsg("cannot sync global outcome: %m")));
+            snprintf(dir, sizeof(dir), "%s/%u", GCLOG_DIR, node_id);
+            fsync_fname(dir, true);
+            fsync_fname(GCLOG_DIR, true);
+            do {
+                nb = pg_pread(fd, &check, sizeof(check), off);
+            } while (nb < 0 && errno == EINTR);
+            if (nb < 0)
+                ereport(ERROR, (errcode_for_file_access(), errmsg("cannot recheck global outcome: %m")));
+            if (nb != sizeof(check) || memcmp(slot, &check, sizeof(check)))
+                nb = 0;
+        }
+    }
+    PG_FINALLY(); { CloseTransientFile(fd); } PG_END_TRY();
+
+    return nb == (ssize_t)sizeof(*slot);
+}
+
 bool
 EnhancedClogReadStatus(GlobalTransactionId gxid, TxnStatus *status,
                        uint64 *start_ts, uint64 *commit_ts)

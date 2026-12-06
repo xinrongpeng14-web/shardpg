@@ -119,6 +119,9 @@ extern void EnhancedClogWriteStatusWithParent(GlobalTransactionId gxid,
                                               TransactionId parent_xid,
                                               bool cts_is_tso);
 
+/* Read only the named physical slot. Missing segments and EOF return false. */
+extern bool EnhancedClogReadDurableSlot(GlobalTransactionId gxid, EnhancedClogSlot *slot);
+
 /* 读一条判决。未写过的槽返回 true 且 status = TXN_RUNNING（空洞语义）。
  * 段文件不存在同样按空洞处理。R3 读路径的入口，本期供验收用例核账。 */
 extern bool EnhancedClogReadStatus(GlobalTransactionId gxid,

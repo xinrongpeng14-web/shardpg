@@ -56,6 +56,7 @@
 #include "shard_xid.h"
 #include "dtx_record.h"
 #include "global_mvcc.h"
+#include "enhanced_clog.h"
 
 typedef struct ImageKey { uint32 relation, fork, block; } ImageKey;
 typedef struct ImagePage
@@ -92,6 +93,10 @@ typedef struct ImageProof
     uint8 unsupported_rmid, unsupported_info;
     uint64 scratch_count, insert_deltas, hot_deltas;
     uint64 local_window_start;
+    uint64 checkpointed_hot_plsn;
+    XLogRecPtr checkpointed_hot_lsn;
+    GlobalTransactionId checkpointed_hot_writer;
+    TransactionId checkpointed_hot_xid;
 } ImageProof;
 
 /* Segment names contain the original writer's PG WAL address. That address
@@ -316,6 +321,38 @@ image_role(ImageProof *proof, uint8 role, uint8 ord)
     return -1;
 }
 
+/* A rollback before native PREPARE has no prepared writer in shard CLOG.
+ * This comparison is limited to an already-checkpointed HOT followed directly
+ * by its original ABORT. No part of that historical pair is dispatched. */
+static bool
+image_checkpointed_abort(ImageProof *proof, ImageOutcome *entry,
+                         const PartWALRecord *header, const TxnMarkerPayload *m)
+{
+    GlobalTransactionId writer = PartWALRecordGxid(header);
+    ShardClogSlot expected = {.start_ts = m->start_ts, .status = TXN_ABORTED};
+    EnhancedClogSlot global;
+
+    if (!proof->local_window_start || header->partition_lsn >= proof->local_window_start ||
+        header->partition_lsn <= proof->selected_base || !proof->checkpointed_hot_plsn ||
+        proof->checkpointed_hot_plsn + 1 != header->partition_lsn ||
+        proof->checkpointed_hot_writer != writer || proof->checkpointed_hot_xid != entry->xid ||
+        !header->orig_lsn || header->orig_lsn != proof->checkpointed_hot_lsn ||
+        header->flags != PARTWAL_FLAG_MARKER || header->rmid != RM_XACT_ID ||
+        header->info != XLOG_XACT_ABORT || m->commit_ts ||
+        (m->flags & PARTWAL_MARKER_CTS_IS_TSO) || entry->unresolved_terminal ||
+        entry->prepared_writer || entry->terminal_verified ||
+        (entry->known && (entry->expected.status != TXN_RUNNING || entry->expected.global_xid ||
+         entry->expected.commit_ts || entry->expected.parent_xid ||
+         (entry->expected.start_ts && entry->expected.start_ts != m->start_ts))) ||
+        memcmp(&entry->actual, &expected, sizeof(expected)) ||
+        !EnhancedClogReadDurableSlot(writer, &global) || global.status != TXN_ABORTED ||
+        global.start_ts != m->start_ts || global.commit_ts || global.parent_xid)
+        return false;
+    entry->expected = expected;
+    entry->known = true;
+    return true;
+}
+
 static void
 image_marker(ImageProof *proof,const PartWALRecord *header,const TxnMarkerPayload *m)
 {
@@ -361,6 +398,8 @@ image_marker(ImageProof *proof,const PartWALRecord *header,const TxnMarkerPayloa
         }
         return;
     }
+    if (!entry->prepared_writer && image_checkpointed_abort(proof, entry, header, m))
+        return;
     if(!entry->prepared_writer || entry->prepared_sts!=m->start_ts)
         ereport(ERROR,(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
             errmsg("post-baseline terminal marker lacks its original PREPARE")));
@@ -379,7 +418,7 @@ image_marker(ImageProof *proof,const PartWALRecord *header,const TxnMarkerPayloa
 
 /* These two insertion redo routines skip page modification after restoring
  * an APPLY image. Heap insertion can also clear a VM bit, so reject that
- * case (and initialization/speculative/frozen/unknown flags) rather than
+ * case (and speculative/frozen/unknown flags) rather than
  * inventing an image for an unreferenced VM page. Other rmgr operations
  * remain unsupported even when they happen to contain a backup image. */
 static bool
@@ -415,11 +454,17 @@ image_supported_shape(XLogReaderState *reader, XLogRecord *record)
         memcpy(&shard_xid,(const char *)update+SizeOfHeapUpdate,sizeof(shard_xid));
         return TransactionIdIsNormal(shard_xid);
     }
-    if(record->xl_rmid==RM_HEAP_ID && info==XLOG_HEAP_INSERT &&
+    if(record->xl_rmid==RM_HEAP_ID && (info & ~XLOG_HEAP_INIT_PAGE)==XLOG_HEAP_INSERT &&
        XLogRecGetDataLen(reader)>=SizeOfHeapInsert)
     {
         xl_heap_insert *insert=(void *)XLogRecGetData(reader);
         Size expected=SizeOfHeapInsert;
+        const DecodedBkpBlock *block=&reader->record->blocks[0];
+        bool init=(info & XLOG_HEAP_INIT_PAGE)!=0;
+
+        if (init != ((block->flags & BKPBLOCK_WILL_INIT)!=0) ||
+            (init && (block->has_image || !block->has_data || insert->offnum!=FirstOffsetNumber)))
+            return false;
         /* Patch 0005 appends the shard xid to main data; its redo uses that
          * xid only in BLK_NEEDS_REDO. An APPLY image is already stamped. */
         if(insert->flags & XLH_INSERT_SHARD_XID)
@@ -435,6 +480,81 @@ image_supported_shape(XLogReaderState *reader, XLogRecord *record)
     }
     return record->xl_rmid==RM_BTREE_ID && info==XLOG_BTREE_INSERT_LEAF &&
            XLogRecGetDataLen(reader)==SizeOfBtreeInsert;
+}
+
+/* The first leaf root has exactly two initialized pages. An internal root
+ * can clear a child's split flag and needs a separate reconstruction. */
+static bool
+image_initial_root(XLogReaderState *reader, const XLogRecord *record)
+{
+    DecodedBkpBlock *root, *meta;
+    xl_btree_newroot *nr;
+    xl_btree_metadata m;
+    char *data;
+    Size size;
+
+    if (record->xl_rmid != RM_BTREE_ID ||
+        (record->xl_info & ~XLR_INFO_MASK) != XLOG_BTREE_NEWROOT ||
+        XLogRecGetDataLen(reader) != sizeof(*nr) || reader->record->max_block_id != 2 ||
+        reader->record->blocks[1].in_use)
+        return false;
+    nr = (xl_btree_newroot *) XLogRecGetData(reader);
+    root = &reader->record->blocks[0];
+    meta = &reader->record->blocks[2];
+    if (nr->rootblk != 1 || nr->level || !root->in_use || !meta->in_use ||
+        root->blkno != nr->rootblk || meta->blkno != BTREE_METAPAGE ||
+        root->forknum != MAIN_FORKNUM || meta->forknum != MAIN_FORKNUM ||
+        !RelFileLocatorEquals(root->rlocator, meta->rlocator) ||
+        !(root->flags & BKPBLOCK_WILL_INIT) || !(meta->flags & BKPBLOCK_WILL_INIT) ||
+        root->has_data || root->has_image || meta->has_image || !meta->has_data)
+        return false;
+    data = XLogRecGetBlockData(reader, 2, &size);
+    if (!data || size != sizeof(m) ||
+        (unsigned char)data[offsetof(xl_btree_metadata, allequalimage)] > 1)
+        return false;
+    memcpy(&m, data, sizeof(m));
+    return m.version == BTREE_VERSION && m.root == nr->rootblk &&
+           m.fastroot == nr->rootblk && !m.level && !m.fastlevel &&
+           !m.last_cleanup_num_delpages;
+}
+
+static Page
+image_new_scratch(ImageProof *proof, ImagePage *page)
+{
+    if (!page->scratch)
+    {
+        if (++proof->scratch_count > (uint64)work_mem * 1024 / BLCKSZ)
+            ereport(ERROR, (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                            errmsg("incremental page verification exceeds work_mem")));
+        page->scratch = palloc(BLCKSZ);
+    }
+    return page->scratch;
+}
+
+/* Initialize both pages using the same PG primitives as btree_xlog_newroot
+ * and _bt_restore_meta. No relation or buffer is modified. */
+static void
+image_build_initial_root(ImageProof *proof, ImagePage *page, int id)
+{
+    Page scratch = image_new_scratch(proof, page);
+
+    if (id == 0)
+    {
+        BTPageOpaque opaque;
+        _bt_pageinit(scratch, BLCKSZ);
+        opaque = BTPageGetOpaque(scratch);
+        opaque->btpo_flags = BTP_ROOT | BTP_LEAF;
+        opaque->btpo_prev = opaque->btpo_next = P_NONE;
+        opaque->btpo_level = 0;
+        opaque->btpo_cycleid = 0;
+    }
+    else
+    {
+        xl_btree_metadata meta;
+        Size size;
+        memcpy(&meta, XLogRecGetBlockData(proof->reader, 2, &size), sizeof(meta));
+        _bt_initmetapage(scratch, meta.root, 0, meta.allequalimage);
+    }
 }
 
 /* Restore the last authenticated page image on demand. Only pages with
@@ -577,13 +697,28 @@ image_redo_delta(ImageProof *proof, ImagePage *page, ImageHistory *history,
     bool heap = header->rmid == RM_HEAP_ID;
     uint8 role = proof->local.rels[slot].role;
 
+    bool init = heap && (header->info & ~XLR_INFO_MASK) == (XLOG_HEAP_INIT_PAGE | XLOG_HEAP_INSERT);
+
     if (!proof->end || proof->base != proof->selected_base ||
-        page->image_at <= proof->base || page->image_at != page->changed_at ||
-        !block->has_data || block->has_image || (block->flags & BKPBLOCK_WILL_INIT) ||
+        !block->has_data || block->has_image ||
         (heap ? (role != SHARD_REL_MAIN && role != SHARD_REL_TOAST) :
                 (role != SHARD_REL_INDEX && role != SHARD_REL_TOAST_INDEX)))
         return false;
-    scratch = image_delta_base(proof,page,history);
+    if (init)
+    {
+        if (!proof->local_window_start || header->partition_lsn >= proof->local_window_start ||
+            page->changed_at || !(block->flags & BKPBLOCK_WILL_INIT))
+            return false;
+        scratch = image_new_scratch(proof, page);
+        PageInit(scratch, BLCKSZ, 0);
+    }
+    else
+    {
+        if (page->image_at <= proof->base || page->image_at != page->changed_at ||
+            (block->flags & BKPBLOCK_WILL_INIT))
+            return false;
+        scratch = image_delta_base(proof,page,history);
+    }
     if (PageIsNew(scratch) || PageGetPageSize(scratch) != BLCKSZ ||
         PageGetPageLayoutVersion(scratch) != PG_PAGE_LAYOUT_VERSION ||
         ((PageHeader)scratch)->pd_lower < SizeOfPageHeaderData ||
@@ -834,7 +969,7 @@ image_record(ImageProof *proof,ImageHistory *history,const PartWALRecord *header
     {
         XLogRecord *record=(void *)body;DecodedXLogRecord *decoded;char *error=NULL;
         pg_crc32c crc;int id;
-        bool complete;
+        bool complete, initial_root;
         if(header->data_len<SizeOfXLogRecord || record->xl_tot_len!=header->data_len ||
            record->xl_rmid!=header->rmid || record->xl_info!=header->info || !proof->mapped)
             elog(ERROR,"invalid or unmapped physical record in logged-image recovery");
@@ -854,7 +989,10 @@ image_record(ImageProof *proof,ImageHistory *history,const PartWALRecord *header
          * operation's unreferenced VM/FSM or structural side effects. Require
          * supported complete operations throughout the post-baseline tail,
          * not merely an image for each final visible heap page. */
-        complete = image_supported_shape(proof->reader, record);
+        initial_root = proof->local_window_start && plsn < proof->local_window_start &&
+                            proof->end && proof->base == proof->selected_base &&
+                            image_initial_root(proof->reader, record);
+        complete = initial_root || image_supported_shape(proof->reader, record);
         for(id=0;id<=decoded->max_block_id;id++)
         {
             DecodedBkpBlock *block=&decoded->blocks[id];int slot;ImageKey key;ImagePage *page;bool found;
@@ -875,7 +1013,21 @@ image_record(ImageProof *proof,ImageHistory *history,const PartWALRecord *header
             {
                 PGAlignedBlock scratch;
                 Relation rel=proof->relations[slot];
-                if(block->has_image && block->apply_image)
+                if (initial_root)
+                {
+                    uint8 role = proof->local.rels[slot].role;
+                    if ((role != SHARD_REL_INDEX && role != SHARD_REL_TOAST_INDEX) ||
+                        (id == 0 && found))
+                    {
+                        complete = false;
+                        page->changed_at = plsn;
+                        continue;
+                    }
+                    image_build_initial_root(proof, page, id);
+                    PageSetLSN(page->scratch, header->orig_lsn);
+                    memcpy(scratch.data, page->scratch, BLCKSZ);
+                }
+                else if(block->has_image && block->apply_image)
                 {
                     if(!RestoreBlockImage(proof->reader,id,scratch.data))
                         elog(ERROR,"cannot restore logged physical image");
@@ -907,6 +1059,16 @@ image_record(ImageProof *proof,ImageHistory *history,const PartWALRecord *header
             proof->unsupported_effect = plsn;
             proof->unsupported_rmid = header->rmid;
             proof->unsupported_info = header->info;
+        }
+        if (complete && plsn > proof->selected_base && plsn < proof->local_window_start &&
+            header->flags == PARTWAL_FLAG_DATA && record->xl_rmid == RM_HEAP_ID &&
+            (record->xl_info & ~XLR_INFO_MASK) == XLOG_HEAP_HOT_UPDATE &&
+            header->orig_lsn && GxidLocalXid(PartWALRecordGxid(header)) == record->xl_xid)
+        {
+            proof->checkpointed_hot_plsn = plsn;
+            proof->checkpointed_hot_lsn = header->orig_lsn;
+            proof->checkpointed_hot_writer = PartWALRecordGxid(header);
+            proof->checkpointed_hot_xid = ShardDataRecordShardXid(proof->shard, record, decoded);
         }
         proof->reader->record=NULL;pfree(decoded);
     }
