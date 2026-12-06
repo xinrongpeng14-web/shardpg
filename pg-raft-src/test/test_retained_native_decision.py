@@ -40,19 +40,23 @@ static Datum SPI_getbinval(int row,int desc,int col,bool *isnull){
 }
 '''+fn+r'''
 int main(void){
- SPI_processed=1;verdict=1;cts=77;assert(dtx_retained_verdict(102013,122881)==1);
- verdict=2;cts=0;assert(dtx_retained_verdict(102013,122881)==2);
+ int64 observed_cts=-1;
+ SPI_processed=1;verdict=1;cts=77;assert(dtx_retained_verdict(102013,122881,&observed_cts)==1 && observed_cts==77);
+ verdict=2;cts=0;assert(dtx_retained_verdict(102013,122881,&observed_cts)==2 && observed_cts==0);
  for(int v=-1;v<=3;v++)for(int t=-1;t<=1;t++){
   verdict=v;cts=t;
+  observed_cts=-1;
   int expected=((v==1&&t>0)||(v==2&&t==0))?v:0;
-  assert(dtx_retained_verdict(102013,122881)==expected);
+  assert(dtx_retained_verdict(102013,122881,&observed_cts)==expected);
+  assert(observed_cts==(expected?cts:-1));
  }
- verdict=1;cts=77;vnull=true;assert(dtx_retained_verdict(102013,122881)==0);
- vnull=false;cnull=true;assert(dtx_retained_verdict(102013,122881)==0);cnull=false;
- SPI_processed=0;assert(dtx_retained_verdict(102013,122881)==0);
- int p=proofs,e=ends;connect_ok=false;assert(dtx_retained_verdict(102013,122881)==0&&proofs==p&&ends==e);
+ verdict=1;cts=77;vnull=true;assert(dtx_retained_verdict(102013,122881,&observed_cts)==0);
+ vnull=false;cnull=true;assert(dtx_retained_verdict(102013,122881,&observed_cts)==0);cnull=false;
+ verdict=1;cts=133;assert(dtx_retained_verdict(102013,122881,NULL)==1);
+ SPI_processed=0;assert(dtx_retained_verdict(102013,122881,&observed_cts)==0);
+ int p=proofs,e=ends;connect_ok=false;assert(dtx_retained_verdict(102013,122881,&observed_cts)==0&&proofs==p&&ends==e);
  connect_ok=true;SPI_processed=1;corrupt=true;
- if(!setjmp(failure)){dtx_retained_verdict(102013,122881);assert(!"corrupt proof must propagate");}
+ if(!setjmp(failure)){dtx_retained_verdict(102013,122881,&observed_cts);assert(!"corrupt proof must propagate");}
  assert(proofs==p+1&&ends==e); /* PG abort owns failed SPI cleanup */
 }
 '''

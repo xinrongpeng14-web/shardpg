@@ -32730,7 +32730,7 @@ dtx_recovery_connection(int slot, bool *owned)
 }
 
 static int
-dtx_retained_verdict(int64 coord_gsid, int64 dtxid)
+dtx_retained_verdict(int64 coord_gsid, int64 dtxid, int64 *commit_ts)
 {
     bool spi_owned;
     int verdict = 0;
@@ -32764,7 +32764,11 @@ dtx_retained_verdict(int64 coord_gsid, int64 dtxid)
                 int v = DatumGetInt32(vd);
                 int64 cts = DatumGetInt64(cd);
                 if ((v == 1 && cts > 0) || (v == 2 && cts == 0))
+                {
                     verdict = v;
+                    if (commit_ts)
+                        *commit_ts = cts;
+                }
             }
         }
     }
@@ -32774,7 +32778,7 @@ dtx_retained_verdict(int64 coord_gsid, int64 dtxid)
 }
 
 static int
-dtx_ask_coordinator(int64 coord_gsid, int64 dtxid, bool observe_only)
+dtx_ask_coordinator(int64 coord_gsid, int64 dtxid, bool observe_only, int64 *commit_ts)
 {
     StringInfoData sql;
     bool      spi_owned;
@@ -32788,7 +32792,9 @@ dtx_ask_coordinator(int64 coord_gsid, int64 dtxid, bool observe_only)
     bool      conn_owned;
     PGresult *res;
 
-    verdict = dtx_retained_verdict(coord_gsid, dtxid);
+    if (commit_ts)
+        *commit_ts = 0;
+    verdict = dtx_retained_verdict(coord_gsid, dtxid, commit_ts);
     if (verdict != 0)
         return verdict;
 
@@ -32831,7 +32837,7 @@ dtx_ask_coordinator(int64 coord_gsid, int64 dtxid, bool observe_only)
         return 0;
     if (observe_only)
         snprintf(qry, sizeof(qry),
-                 "SELECT verdict FROM partdist.dtx_peek(%lld,%lld) "
+                 "SELECT verdict,commit_ts FROM partdist.dtx_peek(%lld,%lld) "
                  "WHERE (verdict=1 AND commit_ts>0) OR (verdict=2 AND commit_ts=0)",
                  (long long) coord_gsid, (long long) dtxid);
     else
@@ -32845,8 +32851,33 @@ dtx_ask_coordinator(int64 coord_gsid, int64 dtxid, bool observe_only)
         return 0;
     }
     if (PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) == 1 &&
-        !PQgetisnull(res, 0, 0))
-        verdict = atoi(PQgetvalue(res, 0, 0));
+        PQnfields(res) == (observe_only ? 2 : 1) && !PQgetisnull(res, 0, 0))
+    {
+        const char *value = PQgetvalue(res, 0, 0);
+
+        if (!observe_only)
+            verdict = strcmp(value, "1") == 0 ? 1 : strcmp(value, "2") == 0 ? 2 : 0;
+        else if (!PQgetisnull(res, 0, 1) && PQftype(res, 1) == INT8OID)
+        {
+            const char *timestamp = PQgetvalue(res, 0, 1);
+            char *end;
+            int64 cts;
+
+            errno = 0;
+            cts = strtoll(timestamp, &end, 10);
+            if (timestamp[0] >= '0' && timestamp[0] <= '9' && *end == '\0' && errno != ERANGE)
+            {
+                if (strcmp(value, "1") == 0 && cts > 0)
+                {
+                    verdict = 1;
+                    if (commit_ts)
+                        *commit_ts = cts;
+                }
+                else if (strcmp(value, "2") == 0 && cts == 0)
+                    verdict = 2;
+            }
+        }
+    }
     PQclear(res);
     if (conn_owned) PQfinish(conn);
     return verdict == 1 || verdict == 2 ? verdict : 0;
@@ -33264,6 +33295,7 @@ pg_raft_dtx_recover_prepared(PG_FUNCTION_ARGS)
         int64 mygsids[64];
         int   nmygsids = 0;
         int   verdict;
+        int64 dcts = 0;
         bool  decision_applied;
 
         /*
@@ -33324,10 +33356,10 @@ pg_raft_dtx_recover_prepared(PG_FUNCTION_ARGS)
             if (!dtx_driver_codec()->parse_gid(gids[i], &original, &coordinator, &connection) ||
                 original != (uint64) dtxid || coordinator != (uint64) coord_gsid)
                 continue;
-            verdict = dtx_ask_coordinator(coord_gsid, dtxid, true);
+            verdict = dtx_ask_coordinator(coord_gsid, dtxid, true, &dcts);
         }
         else if (coord_gsid > 0)
-            verdict = dtx_ask_coordinator(coord_gsid, dtxid, false);
+            verdict = dtx_ask_coordinator(coord_gsid, dtxid, false, &dcts);
         else
             verdict = dtx_ask_citus_coordinator(gids[i]);
 
@@ -33366,51 +33398,27 @@ pg_raft_dtx_recover_prepared(PG_FUNCTION_ARGS)
                     find_rendezvous_variable("partdist_dtx_apply_decision_fn");
             if (*apply_rv != NULL && dtxid != 0)
             {
-                int64 dcts = 0;
-                bool  ts_isnull = true;
-
-                /*
-                 * commit_ts 从**本地** dtx_decision 取：决议条目经组日志
-                 * 复制、各成员 apply 时各自登记，所以本节点若参与过这笔
-                 * 事务、其协调组决议必已 apply 到本地（§6.2）。取不到就
-                 * 传 0——落账侧对 ABORT 本就忽略 ts，对 COMMIT 传 0 会被
-                 * 视为遗留语义（对一切快照可见），因此**取不到时不落账**，
-                 * 留给拉取通道带着正确 ts 收敛。
-                 */
-                initStringInfo(&sql);
-                appendStringInfo(&sql,
-                                 "SELECT commit_ts FROM partdist.dtx_peek(%lld, %lld) WHERE verdict = 1",
-                                 (long long) coord_gsid, (long long) dtxid);
-                if (SPI_execute(sql.data, true, 1) == SPI_OK_SELECT &&
-                    SPI_processed > 0)
+                /* An unqualified inquiry can acquire a projection cursor even
+                 * when this transaction has already verified the terminal on
+                 * another voter. Carry that exact timestamp through physical
+                 * completion, before releasing the original prepared GID.
+                 * Legacy arbitration still returns a verdict alone. */
+                if (verdict == 1 && dcts <= 0)
                 {
-                    Datum d = SPI_getbinval(SPI_tuptable->vals[0],
-                                            SPI_tuptable->tupdesc, 1,
-                                            &ts_isnull);
+                    bool ts_isnull = true;
 
-                    if (!ts_isnull)
-                        dcts = DatumGetInt64(d);
-                }
-                pfree(sql.data);
-
-                /*
-                 * 本地取不到 ⇒ 向协调组 leader 补取一次（决议本就是问来的，
-                 * dtx_peek 是 T4.5 的只读窥视口，绝不写推定中止）。
-                 * 实测必要性：参与者崩溃重启后本地 dtx_decision 尚未 apply
-                 * 回来（决议写在切主后的新 leader 上），只查本地必然落空，
-                 * 判决就永远落不进分片 clog（R-P4-9 首版即栽在这里）。
-                 */
-                if (verdict == 1 && dcts <= 0 && coord_gsid > 0)
-                {
-                    int   cnode = 0;
-                    int   cslot = -1;
-                    int   ci;
-
+                    /*
+                     * commit_ts 从**本地** dtx_decision 取：决议条目经组日志
+                     * 复制、各成员 apply 时各自登记，所以本节点若参与过这笔
+                     * 事务、其协调组决议必已 apply 到本地（§6.2）。取不到就
+                     * 传 0——落账侧对 ABORT 本就忽略 ts，对 COMMIT 传 0 会被
+                     * 视为遗留语义（对一切快照可见），因此**取不到时不落账**，
+                     * 留给拉取通道带着正确 ts 收敛。
+                     */
                     initStringInfo(&sql);
                     appendStringInfo(&sql,
-                                     "SELECT primary_node FROM partdist.partition_map "
-                                     " WHERE partition_id = %llu::oid",
-                                     (unsigned long long) coord_gsid);
+                                     "SELECT commit_ts FROM partdist.dtx_peek(%lld, %lld) WHERE verdict = 1",
+                                     (long long) coord_gsid, (long long) dtxid);
                     if (SPI_execute(sql.data, true, 1) == SPI_OK_SELECT &&
                         SPI_processed > 0)
                     {
@@ -33419,42 +33427,74 @@ pg_raft_dtx_recover_prepared(PG_FUNCTION_ARGS)
                                                 &ts_isnull);
 
                         if (!ts_isnull)
-                            cnode = DatumGetInt32(d);
+                            dcts = DatumGetInt64(d);
                     }
                     pfree(sql.data);
 
-                    for (ci = 0; ci < n_peers && cnode > 0; ci++)
-                        if (peers[ci].node_id == cnode)
-                        {
-                            cslot = ci;
-                            break;
-                        }
-                    if (cslot >= 0)
+                    /*
+                     * 本地取不到 ⇒ 向协调组 leader 补取一次（决议本就是问来的，
+                     * dtx_peek 是 T4.5 的只读窥视口，绝不写推定中止）。
+                     * 实测必要性：参与者崩溃重启后本地 dtx_decision 尚未 apply
+                     * 回来（决议写在切主后的新 leader 上），只查本地必然落空，
+                     * 判决就永远落不进分片 clog（R-P4-9 首版即栽在这里）。
+                     */
+                    if (verdict == 1 && dcts <= 0 && coord_gsid > 0)
                     {
-                        bool pc_owned;
-                        PGconn *pc = dtx_recovery_connection(cslot, &pc_owned);
-                        if (pc != NULL)
+                        int   cnode = 0;
+                        int   cslot = -1;
+                        int   ci;
+
+                        initStringInfo(&sql);
+                        appendStringInfo(&sql,
+                                         "SELECT primary_node FROM partdist.partition_map "
+                                         " WHERE partition_id = %llu::oid",
+                                         (unsigned long long) coord_gsid);
+                        if (SPI_execute(sql.data, true, 1) == SPI_OK_SELECT &&
+                            SPI_processed > 0)
                         {
-                            char pqry[192];
-                            PGresult *pres;
-                            snprintf(pqry, sizeof(pqry),
-                                     "SELECT commit_ts FROM partdist.dtx_peek(%lld, %lld) WHERE verdict = 1",
-                                     (long long) coord_gsid, (long long) dtxid);
-                            pres = pq_exec_bounded(pc, pqry);
-                            if (pres == NULL)
+                            Datum d = SPI_getbinval(SPI_tuptable->vals[0],
+                                                    SPI_tuptable->tupdesc, 1,
+                                                    &ts_isnull);
+
+                            if (!ts_isnull)
+                                cnode = DatumGetInt32(d);
+                        }
+                        pfree(sql.data);
+
+                        for (ci = 0; ci < n_peers && cnode > 0; ci++)
+                            if (peers[ci].node_id == cnode)
                             {
-                                if (!pc_owned) peer_conn_reset(cslot);
+                                cslot = ci;
+                                break;
                             }
-                            else
+                        if (cslot >= 0)
+                        {
+                            bool pc_owned;
+                            PGconn *pc = dtx_recovery_connection(cslot, &pc_owned);
+                            if (pc != NULL)
                             {
-                                if (PQresultStatus(pres) == PGRES_TUPLES_OK &&
-                                    PQntuples(pres) == 1 && !PQgetisnull(pres, 0, 0))
-                                    dcts = strtoll(PQgetvalue(pres, 0, 0), NULL, 10);
-                                PQclear(pres);
+                                char pqry[192];
+                                PGresult *pres;
+                                snprintf(pqry, sizeof(pqry),
+                                         "SELECT commit_ts FROM partdist.dtx_peek(%lld, %lld) WHERE verdict = 1",
+                                         (long long) coord_gsid, (long long) dtxid);
+                                pres = pq_exec_bounded(pc, pqry);
+                                if (pres == NULL)
+                                {
+                                    if (!pc_owned) peer_conn_reset(cslot);
+                                }
+                                else
+                                {
+                                    if (PQresultStatus(pres) == PGRES_TUPLES_OK &&
+                                        PQntuples(pres) == 1 && !PQgetisnull(pres, 0, 0))
+                                        dcts = strtoll(PQgetvalue(pres, 0, 0), NULL, 10);
+                                    PQclear(pres);
+                                }
+                                if (pc_owned) PQfinish(pc);
                             }
-                            if (pc_owned) PQfinish(pc);
                         }
                     }
+
                 }
 
                 /*
@@ -34171,7 +34211,7 @@ dtx_resolve_verdict_anywhere(int64 dtxid, int64 reg_coord)
     /* a) 登记里的协调组：权威通道 */
     if (reg_coord > 0)
     {
-        verdict = dtx_ask_coordinator(reg_coord, dtxid, false);
+        verdict = dtx_ask_coordinator(reg_coord, dtxid, false, NULL);
         if (verdict == 1 || verdict == 2)
             return verdict;
     }
