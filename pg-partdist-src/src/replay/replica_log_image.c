@@ -1319,6 +1319,30 @@ image_pages_match(ImageProof *proof, Oid shard, int64 boundary, bool allow_lag)
         {
             BlockNumber block;
             PartDistReplicaObservationFault(2);
+            /* log_newpage_range omits PageIsNew blocks. A former writer can
+             * have allocated an empty first visibility-map block with no WAL
+             * image. An absent VM and a byte-zero VM assert no visibility for
+             * any tuple. Never infer an extra heap, index, FSM or nonempty VM
+             * page from this rule. The caller holds the relation and storage
+             * locks and has already flushed and synced every fork. */
+            if (proof->own && proof->local.rels[i].role == SHARD_REL_MAIN &&
+                fork == VISIBILITYMAP_FORKNUM && proof->actual[i][fork] == 1 &&
+                proof->historical[i][fork] == 0)
+            {
+                ImageKey key = {i, fork, 0};
+                PGAlignedBlock vm;
+                static const char zero[BLCKSZ] = {0};
+
+                if (!hash_search(proof->pages, &key, HASH_FIND, NULL))
+                {
+                    smgrread(smgr, fork, 0, vm.data);
+                    if (memcmp(vm.data, zero, BLCKSZ) == 0)
+                    {
+                        proof->zero_holes++;
+                        continue;
+                    }
+                }
+            }
             if(proof->actual[i][fork]!=proof->historical[i][fork] && allow_lag) return false;
             if(proof->actual[i][fork]!=proof->historical[i][fork])
                 ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("current physical length differs from retained log history"),
