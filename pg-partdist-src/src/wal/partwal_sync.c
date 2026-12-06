@@ -2870,11 +2870,36 @@ original_abort_transaction_id(GlobalTransactionId gxid, int node,
     return true;
 }
 
+/* EndRecPtr includes alignment and WAL continuation headers. Work backwards
+ * over payload bytes only. A candidate offset never certifies a record. */
+static XLogRecPtr
+original_hot_start(XLogRecPtr end, uint32 len)
+{
+    Size remaining = MAXALIGN(len);
+
+    while (end > 0 && remaining > 0)
+    {
+        XLogRecPtr page = (end - 1) - (end - 1) % XLOG_BLCKSZ;
+        uint32 header = XLogSegmentOffset(page, wal_segment_size) == 0 ?
+                        SizeOfXLogLongPHD : SizeOfXLogShortPHD;
+        uint32 available = end - page;
+
+        if (available <= header)
+            return InvalidXLogRecPtr;
+        available -= header;
+        if (remaining <= available)
+            return end - remaining;
+        remaining -= available;
+        end = page;
+    }
+    return InvalidXLogRecPtr;
+}
+
 /* The former writer's native WAL and pg_xact can attest a plain abort
  * even if this node has never replayed a transport marker into pg_gclog.
- * Only a byte-identical, same-page HOT followed by the top-level native
- * ABORT for this xid and shard is supported. A recycled page, crossing a
- * page, PREPARE, or any other same-xid record hands back to recovery. */
+ * Only a byte-identical HOT followed by the top-level native ABORT for
+ * this xid and shard is supported. A recycled page, PREPARE or any other
+ * intervening same-xid record hands back to recovery. */
 bool
 PartWALOriginalPlainAbort(Oid shard, TransactionId sxid, const PartWALVerifyRecord *hot)
 {
@@ -2894,10 +2919,9 @@ PartWALOriginalPlainAbort(Oid shard, TransactionId sxid, const PartWALVerifyReco
         hot->len < SizeOfXLogRecord || hot->len > XLOG_BLCKSZ ||
         hot->orig_lsn <= MAXALIGN(hot->len) || !TransactionIdDidAbort((TransactionId)local_xid))
         return false;
-    start = hot->orig_lsn - MAXALIGN(hot->len);
-    page_start = start - XLogSegmentOffset(start, XLOG_BLCKSZ);
+    start = original_hot_start(hot->orig_lsn, hot->len);
     flush = GetFlushRecPtr(NULL);
-    if (flush < hot->orig_lsn || hot->orig_lsn >= page_start + XLOG_BLCKSZ)
+    if (!XLogRecPtrIsValid(start) || hot->orig_lsn % MAXIMUM_ALIGNOF != 0 || flush < hot->orig_lsn)
         return false;
 
     reader = XLogReaderAllocate(wal_segment_size, NULL,
@@ -2908,18 +2932,54 @@ PartWALOriginalPlainAbort(Oid shard, TransactionId sxid, const PartWALVerifyReco
     reader->system_identifier = GetSystemIdentifier();
     PG_TRY();
     {
-        int offset = start - page_start;
-        available = PartWALReadPage(reader, page_start, offset + hot->len, start, page.data);
-        if (available >= offset + (int)hot->len &&
-            memcmp(page.data + offset, hot->data, hot->len) == 0)
+        XLogRecord *record = NULL;
+        uint32 length;
+        uint32 offset = start % XLOG_BLCKSZ;
+        bool identical = false;
+
+        page_start = start - offset;
+        available = PartWALReadPage(reader, page_start, offset + sizeof(length), start, page.data);
+        if (available >= 0)
+        {
+            memcpy(&length, page.data + offset, sizeof(length));
+            if (length == hot->len)
+            {
+                if (hot->len <= available - offset)
+                    identical = memcmp(page.data + offset, hot->data, hot->len) == 0;
+                else
+                {
+                    char *raw = AssembleRawWALRecord(reader, start, hot->len);
+
+                    if (raw)
+                    {
+                        identical = memcmp(raw, hot->data, hot->len) == 0;
+                        pfree(raw);
+                    }
+                }
+            }
+        }
+        if (identical)
         {
             XLogBeginRead(reader, start);
-            position = start;
-            while (position >= start && position - page_start + SizeOfXLogRecord <= available)
+            record = XLogReadRecord(reader, &error);
+        }
+        if (record && reader->ReadRecPtr == start && reader->EndRecPtr == hot->orig_lsn &&
+            record->xl_tot_len == hot->len && record->xl_xid == local_xid &&
+            record->xl_rmid == hot->rmid && record->xl_info == hot->info &&
+            ShardDataRecordShardXid(shard, record, reader->record) == sxid)
+        {
+            /* The native reader validates the page headers, continuation and
+             * CRC. Search at most one more page for the next same-xid record. */
+            position = hot->orig_lsn;
+            page_start = position - position % XLOG_BLCKSZ;
+            if (position == page_start)
+                position += XLogSegmentOffset(page_start, wal_segment_size) == 0 ?
+                            SizeOfXLogLongPHD : SizeOfXLogShortPHD;
+            offset = position - page_start;
+            available = offset + sizeof(length) <= XLOG_BLCKSZ ?
+                PartWALReadPage(reader, page_start, offset + sizeof(length), position, page.data) : -1;
+            while (available >= 0 && position - page_start + SizeOfXLogRecord <= available)
             {
-                XLogRecord *record;
-                uint32 length;
-
                 memcpy(&length, page.data + (position - page_start), sizeof(length));
                 if (length < SizeOfXLogRecord || length > available - (position - page_start))
                     break;
@@ -2927,14 +2987,7 @@ PartWALOriginalPlainAbort(Oid shard, TransactionId sxid, const PartWALVerifyReco
                 if (!record || reader->ReadRecPtr != position || record->xl_tot_len != length ||
                     reader->EndRecPtr <= position || reader->EndRecPtr > flush)
                     break;
-                if (position == start)
-                {
-                    if (reader->EndRecPtr != hot->orig_lsn || record->xl_xid != local_xid ||
-                        record->xl_rmid != hot->rmid || record->xl_info != hot->info ||
-                        ShardDataRecordShardXid(shard, record, reader->record) != sxid)
-                        break;
-                }
-                else if (record->xl_xid == local_xid)
+                if (record->xl_xid == local_xid)
                 {
                     if (record->xl_rmid == RM_XACT_ID &&
                         (record->xl_info & XLOG_XACT_OPMASK) == XLOG_XACT_ABORT &&
