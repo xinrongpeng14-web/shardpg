@@ -4324,6 +4324,68 @@ cached_hardstate_matches(RaftGroupCtx *ctx, const unsigned char *expected,
     return ok;
 }
 
+/* During configuration reload no caller may acknowledge a term, vote or
+ * append. For an established data group, distinguish a refused request
+ * from loss of its previously synchronized hardstate. Never use this to
+ * clear a prior failure or to approve an unpersisted memory transition. */
+static bool
+hardstate_reload_matches_memory(RaftGroupCtx *ctx)
+{
+    bool match;
+
+    SpinLockAcquire(&ctx->cons->mutex);
+    SpinLockAcquire(&ctx->log->mutex);
+    match = ctx->g->hs_loaded && !ctx->g->hs_failed &&
+        ctx->g->hs_saved_valid && ctx->g->hs_disk_expected &&
+        ctx->g->hs_saved_term == ctx->cons->current_term &&
+        ctx->g->hs_saved_vote == ctx->cons->voted_for &&
+        ctx->g->hs_saved_commit == ctx->log->commit_index &&
+        ctx->g->hs_saved_applied == ctx->log->last_applied &&
+        ctx->g->hs_saved_base_index == ctx->log->base_index &&
+        ctx->g->hs_saved_base_term == ctx->log->base_term;
+    SpinLockRelease(&ctx->log->mutex);
+    SpinLockRelease(&ctx->cons->mutex);
+    return match;
+}
+
+static bool
+hardstate_refuse_reload(RaftGroupCtx *ctx, int64 cut)
+{
+    bool live;
+    bool marker = false;
+    volatile bool intact = false;
+    LWLock *lock = raft_hardstate_lock(ctx->group_id);
+
+    if (!cut && ctx->group_id > RAFT_CONTROL_GROUP && enableFsync)
+    {
+        LWLockAcquire(lock, LW_EXCLUSIVE);
+        PG_TRY();
+        {
+            SpinLockAcquire(&RaftGroups->mutex);
+            live = ctx->g->in_use && ctx->g->group_id == ctx->group_id &&
+                   ctx->g->slot_generation == ctx->slot_generation;
+            SpinLockRelease(&RaftGroups->mutex);
+            intact = live && hardstate_reload_matches_memory(ctx) &&
+                pg_raft_history_check(ctx->group_id, false, true) &&
+                raft_seen_marker(ctx, false, &marker) && marker &&
+                cached_hardstate_matches(ctx, ctx->g->hs_disk_raw, ctx->g->hs_disk_len) &&
+                hardstate_reload_matches_memory(ctx) && enableFsync;
+        }
+        PG_CATCH();
+        {
+            raft_hardstate_fail(ctx);
+            LWLockRelease(lock);
+            PG_RE_THROW();
+        }
+        PG_END_TRY();
+        LWLockRelease(lock);
+    }
+    if (!intact)
+        raft_hardstate_fail(ctx);
+    errno = enableFsync ? EAGAIN : EPERM;
+    return false;
+}
+
 static bool
 persist_hard_state_cut(RaftGroupCtx *ctx, int64 old_base, int64 cut, int64 cut_term)
 {
@@ -4332,11 +4394,7 @@ persist_hard_state_cut(RaftGroupCtx *ctx, int64 old_base, int64 cut, int64 cut_t
     TimestampTz epoch = PgReloadTime;
 
     if (!enableFsync || ConfigReloadPending)
-    {
-        errno = !enableFsync ? EPERM : EAGAIN;
-        raft_hardstate_fail(ctx);
-        return false;
-    }
+        return hardstate_refuse_reload(ctx, cut);
 
     if (ctx->group_id == RAFT_CONTROL_GROUP &&
         !control_certificate_prechecked && !control_rli_ready)
@@ -4449,11 +4507,7 @@ persist_hard_state_cut(RaftGroupCtx *ctx, int64 old_base, int64 cut, int64 cut_t
     PG_END_TRY();
     LWLockRelease(lock);
     if (!enableFsync || ConfigReloadPending || PgReloadTime != epoch)
-    {
-        errno = EAGAIN;
-        raft_hardstate_fail(ctx);
-        return false;
-    }
+        return hardstate_refuse_reload(ctx, cut);
     return success;
 }
 
