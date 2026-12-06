@@ -39,6 +39,8 @@ typedef struct PartWALVerifyRecord
     char *data;
 } PartWALVerifyRecord;
 
+extern bool PartWALOriginalPlainAbort(Oid shard, TransactionId sxid, const PartWALVerifyRecord *hot);
+
 /* Caller holds the current native writer and the physical drain lock. */
 extern bool PartWALVerifyPeerDrainedHOT(Oid relation, const PartWALVerifyRecord *original,
                                         int count, uint64 tip);

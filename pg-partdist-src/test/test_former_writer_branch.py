@@ -9,6 +9,7 @@ partdist = Path(__file__).resolve().parents[1]
 source = (partdist / 'src/replay/replica_log_image.c').read_text()
 hot = re.search(r'static bool\nlocal_hot_branch_matches\(.*?\n\}', source, re.S)[0]
 entry = re.search(r'bool\nPartDistVerifyLocalImagePrefix\(.*?\n\}', source, re.S)[0]
+window = re.search(r'typedef struct OwnAbortWindow\n\{.*?\} OwnAbortWindow;', source, re.S)[0]
 code = r'''
 #include "postgres.h"
 #include "access/xact.h"
@@ -18,10 +19,18 @@ code = r'''
 #include "access/rmgr.h"
 #include "partition_wal_header.h"
 #include "shard_native_storage.h"
+#include "shard_replay.h"
 #include "dtx_record.h"
 #include <assert.h>
+''' + window + r'''
 static bool image=true, receipt=true, terminal=true, coordinator=true;
-#define verify_shard_log_image(...) image
+static int verified_abort = -1;
+static bool verify_window(OwnAbortWindow *window) {
+    if (verified_abort >= 0 && verified_abort < window->count)
+        window->proven[verified_abort] = true;
+    return image;
+}
+#define verify_shard_log_image(s,p,a,r,d,l,w) verify_window(w)
 #define local_prepare_matches(...) receipt
 #define local_terminal_matches(...) terminal
 #define local_coordinator_matches(...) coordinator
@@ -33,6 +42,7 @@ static TransactionId stamped=1234;
 #define XLogReaderAllocate(...) ((XLogReaderState *)1)
 #define XLogReaderFree(reader) ((void)0)
 #define palloc(size) malloc(size)
+#define palloc0(size) calloc(1,size)
 #define pfree(ptr) free(ptr)
 #define DecodeXLogRecordRequiredSpace(len) 64
 #define DecodeXLogRecord(...) decodable
@@ -68,6 +78,20 @@ int main(void)
     stream[1].gxid=9; assert(!accept()); stream[1].gxid=71;
     stream[2].gxid=9; assert(!accept()); stream[2].gxid=71;
     stream[2].info=XLOG_XACT_ABORT; assert(!accept());
+    PartWALVerifyRecord aborted[] = {
+        {.gxid=71,.flags=PARTWAL_FLAG_DATA,.rmid=RM_HEAP_ID},
+        {.gxid=71,.flags=PARTWAL_FLAG_MARKER,.info=XLOG_XACT_ABORT}
+    };
+    terminal=false;
+    assert(!PartDistVerifyLocalImagePrefix(123,40,30,aborted,2));
+    verified_abort=0;
+    assert(!PartDistVerifyLocalImagePrefix(123,40,30,aborted,2));
+    verified_abort=1;
+    assert(PartDistVerifyLocalImagePrefix(123,40,30,aborted,2));
+    assert(!PartDistVerifyLocalImagePrefix(123,40,30,aborted,1));
+    assert(!PartDistVerifyLocalImagePrefix(123,40,30,aborted,2*SHARD_FOLLOWER_BATCH_RECORDS+1));
+    image=false;
+    assert(!PartDistVerifyLocalImagePrefix(123,40,30,aborted,2));
     return 0;
 }
 '''

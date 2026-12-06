@@ -211,8 +211,8 @@ EnhancedClogWriteStatusWithParent(GlobalTransactionId gxid,
 
 /* Read the transport writer's own slot. A prepared child's parent can
  * answer a visibility lookup, but cannot attest an original top-level abort. */
-bool
-EnhancedClogReadDurableSlot(GlobalTransactionId gxid, EnhancedClogSlot *slot)
+int
+EnhancedClogProbeDurableSlot(GlobalTransactionId gxid, EnhancedClogSlot *slot)
 {
     uint16 node_id = GxidNodeId(gxid);
     uint64 local_xid = GxidLocalXid(gxid);
@@ -222,13 +222,13 @@ EnhancedClogReadDurableSlot(GlobalTransactionId gxid, EnhancedClogSlot *slot)
     ssize_t nb;
 
     if (local_xid == 0)
-        return false;
+        return -1;
     segno = (uint32) (local_xid / GCLOG_XIDS_PER_SEGMENT);
     off   = (off_t) (local_xid % GCLOG_XIDS_PER_SEGMENT) * GCLOG_SLOT_SIZE;
 
     fd = GClogOpenSegFile(node_id, segno, false);
     if (fd < 0)
-        return false;            /* 整段没建过 = 全洞 = 未决 */
+        return 0;                /* No segment has been created. */
 
     PG_TRY();
     {
@@ -253,12 +253,18 @@ EnhancedClogReadDurableSlot(GlobalTransactionId gxid, EnhancedClogSlot *slot)
             if (nb < 0)
                 ereport(ERROR, (errcode_for_file_access(), errmsg("cannot recheck global outcome: %m")));
             if (nb != sizeof(check) || memcmp(slot, &check, sizeof(check)))
-                nb = 0;
+                nb = -1;
         }
     }
     PG_FINALLY(); { CloseTransientFile(fd); } PG_END_TRY();
 
-    return nb == (ssize_t)sizeof(*slot);
+    return nb == (ssize_t)sizeof(*slot) ? 1 : nb == 0 ? 0 : -1;
+}
+
+bool
+EnhancedClogReadDurableSlot(GlobalTransactionId gxid, EnhancedClogSlot *slot)
+{
+    return EnhancedClogProbeDurableSlot(gxid, slot) == 1;
 }
 
 bool

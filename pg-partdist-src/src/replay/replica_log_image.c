@@ -58,6 +58,13 @@
 #include "global_mvcc.h"
 #include "enhanced_clog.h"
 
+typedef struct OwnAbortWindow
+{
+    const PartWALVerifyRecord *records;
+    int count;
+    bool *proven;
+} OwnAbortWindow;
+
 typedef struct ImageKey { uint32 relation, fork, block; } ImageKey;
 typedef struct ImagePage
 {
@@ -92,6 +99,7 @@ typedef struct ImageProof
     uint64 base, end, selected_base, after_outcome, unsupported_effect, blocks, zero_holes, limit;
     uint8 unsupported_rmid, unsupported_info;
     uint64 scratch_count, insert_deltas, hot_deltas;
+    OwnAbortWindow *own;
     uint64 local_window_start;
     uint64 checkpointed_hot_plsn;
     XLogRecPtr checkpointed_hot_lsn;
@@ -325,6 +333,40 @@ image_role(ImageProof *proof, uint8 role, uint8 ord)
  * This comparison is limited to an already-checkpointed HOT followed directly
  * by its original ABORT. No part of that historical pair is dispatched. */
 static bool
+local_plain_abort(Oid shard, const PartWALVerifyRecord *hot, const PartWALVerifyRecord *end)
+{
+    const TxnMarkerPayload *m = (const TxnMarkerPayload *)end->data;
+    EnhancedClogSlot global;
+    ShardClogSlot slot = {0};
+    TransactionId sxid;
+    int stored;
+    const EnhancedClogSlot empty = {0};
+
+    if (end->flags != PARTWAL_FLAG_MARKER || end->rmid != RM_XACT_ID ||
+        end->info != XLOG_XACT_ABORT || end->len < sizeof(*m) ||
+        !m->start_ts || m->commit_ts || m->nsubxacts ||
+        (m->flags & ~(PARTWAL_MARKER_HAS_ALLOC_WM | PARTWAL_MARKER_HAS_SHARD_XID |
+                      PARTWAL_MARKER_STS_IS_TSO)) ||
+        !(m->flags & PARTWAL_MARKER_HAS_SHARD_XID) || !(m->flags & PARTWAL_MARKER_STS_IS_TSO) ||
+        end->len != TxnMarkerPayloadSizeEx(0, m->flags) ||
+        !hot->gxid || end->gxid != hot->gxid || end->plsn != hot->plsn + 1 ||
+        !hot->orig_lsn || end->orig_lsn != hot->orig_lsn)
+        return false;
+    sxid = *TxnMarkerShardXidPtr(m);
+    slot.start_ts = m->start_ts;
+    slot.status = TXN_ABORTED;
+    if (!TransactionIdIsNormal(sxid) || !ShardClogVerifyAndSyncSlot(shard, sxid, &slot) ||
+        !PartWALOriginalPlainAbort(shard, sxid, hot))
+        return false;
+    /* The local writer normally has no transport slot for its own native xid.
+     * An existing conflicting transport outcome cannot authorize this marker. */
+    stored = EnhancedClogProbeDurableSlot(hot->gxid, &global);
+    return stored == 0 || (stored == 1 && (!memcmp(&global, &empty, sizeof(empty)) ||
+            (global.status == TXN_ABORTED && global.start_ts == m->start_ts &&
+             !global.commit_ts && !global.parent_xid)));
+}
+
+static bool
 image_checkpointed_abort(ImageProof *proof, ImageOutcome *entry,
                          const PartWALRecord *header, const TxnMarkerPayload *m)
 {
@@ -332,7 +374,10 @@ image_checkpointed_abort(ImageProof *proof, ImageOutcome *entry,
     ShardClogSlot expected = {.start_ts = m->start_ts, .status = TXN_ABORTED};
     EnhancedClogSlot global;
 
-    if (!proof->local_window_start || header->partition_lsn >= proof->local_window_start ||
+    bool own = proof->own && header->partition_lsn >= proof->local_window_start &&
+        header->partition_lsn - proof->local_window_start < (uint64) proof->own->count &&
+        proof->own->proven[header->partition_lsn - proof->local_window_start];
+    if (!proof->local_window_start || (!own && header->partition_lsn >= proof->local_window_start) ||
         header->partition_lsn <= proof->selected_base || !proof->checkpointed_hot_plsn ||
         proof->checkpointed_hot_plsn + 1 != header->partition_lsn ||
         proof->checkpointed_hot_writer != writer || proof->checkpointed_hot_xid != entry->xid ||
@@ -345,8 +390,8 @@ image_checkpointed_abort(ImageProof *proof, ImageOutcome *entry,
          entry->expected.commit_ts || entry->expected.parent_xid ||
          (entry->expected.start_ts && entry->expected.start_ts != m->start_ts))) ||
         memcmp(&entry->actual, &expected, sizeof(expected)) ||
-        !EnhancedClogReadDurableSlot(writer, &global) || global.status != TXN_ABORTED ||
-        global.start_ts != m->start_ts || global.commit_ts || global.parent_xid)
+        (!own && (!EnhancedClogReadDurableSlot(writer, &global) || global.status != TXN_ABORTED ||
+         global.start_ts != m->start_ts || global.commit_ts || global.parent_xid)))
         return false;
     entry->expected = expected;
     entry->known = true;
@@ -706,7 +751,7 @@ image_redo_delta(ImageProof *proof, ImagePage *page, ImageHistory *history,
         return false;
     if (init)
     {
-        if (!proof->local_window_start || header->partition_lsn >= proof->local_window_start ||
+        if (!proof->local_window_start || (!proof->own && header->partition_lsn >= proof->local_window_start) ||
             page->changed_at || !(block->flags & BKPBLOCK_WILL_INIT))
             return false;
         scratch = image_new_scratch(proof, page);
@@ -989,7 +1034,7 @@ image_record(ImageProof *proof,ImageHistory *history,const PartWALRecord *header
          * operation's unreferenced VM/FSM or structural side effects. Require
          * supported complete operations throughout the post-baseline tail,
          * not merely an image for each final visible heap page. */
-        initial_root = proof->local_window_start && plsn < proof->local_window_start &&
+        initial_root = proof->local_window_start && (plsn < proof->local_window_start || proof->own) &&
                             proof->end && proof->base == proof->selected_base &&
                             image_initial_root(proof->reader, record);
         complete = initial_root || image_supported_shape(proof->reader, record);
@@ -1060,7 +1105,7 @@ image_record(ImageProof *proof,ImageHistory *history,const PartWALRecord *header
             proof->unsupported_rmid = header->rmid;
             proof->unsupported_info = header->info;
         }
-        if (complete && plsn > proof->selected_base && plsn < proof->local_window_start &&
+        if (complete && plsn > proof->selected_base && (plsn < proof->local_window_start || proof->own) &&
             header->flags == PARTWAL_FLAG_DATA && record->xl_rmid == RM_HEAP_ID &&
             (record->xl_info & ~XLR_INFO_MASK) == XLOG_HEAP_HOT_UPDATE &&
             header->orig_lsn && GxidLocalXid(PartWALRecordGxid(header)) == record->xl_xid)
@@ -1326,7 +1371,7 @@ image_pages_match(ImageProof *proof, Oid shard, int64 boundary, bool allow_lag)
 }
 
 static Datum
-verify_shard_log_image(Oid shard, int64 boundary, uint64 directed_start, int64 retained, bool allow_lag, uint64 local_window_start)
+verify_shard_log_image(Oid shard, int64 boundary, uint64 directed_start, int64 retained, bool allow_lag, uint64 local_window_start, OwnAbortWindow *own)
 {
     Oid relids[SHARD_FILESET_MAX_RELS];
     ImageProof *proof;HASHCTL ctl={0};
@@ -1358,11 +1403,15 @@ verify_shard_log_image(Oid shard, int64 boundary, uint64 directed_start, int64 r
      * Preserve all images from before the first comparison through the
      * worker's overlapping ShareLocks, including VACUUM and file rewrites. */
     proof->local_window_start = local_window_start;
+    proof->own = own;
     if (local_window_start)
         for (i = 1; i < proof->local.nrels; i++)
             if (!ConditionalLockRelationOid(relids[i], ShareLock))
                 ereport(ERROR, (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
                                 errmsg("former writer image fileset is busy")));
+    if (own)
+        for (i = 1; i < own->count; i++)
+            own->proven[i] = local_plain_abort(shard, &own->records[i-1], &own->records[i]);
     ctl.keysize=sizeof(ImageKey);ctl.entrysize=sizeof(ImagePage);
     proof->pages=hash_create("replica logged pages",128,&ctl,HASH_ELEM|HASH_BLOBS);
     ctl.keysize=sizeof(TransactionId);ctl.entrysize=sizeof(ImageOutcome);
@@ -1500,7 +1549,7 @@ PG_FUNCTION_INFO_V1(partdist_shard_log_image_status);
 Datum
 partdist_shard_log_image_status(PG_FUNCTION_ARGS)
 {
-    return verify_shard_log_image(PG_GETARG_OID(0), PG_GETARG_INT64(1), 0, 0, false,0);
+    return verify_shard_log_image(PG_GETARG_OID(0), PG_GETARG_INT64(1), 0, 0, false,0,NULL);
 }
 
 /* Authorize only the exact image before the foreign suffix. The relation
@@ -1612,7 +1661,8 @@ local_hot_branch_matches(Oid shard, const PartWALVerifyRecord *r, TransactionId 
     bool matches;
 
     if (r->len < SizeOfXLogRecord || wal->xl_tot_len != r->len ||
-        wal->xl_rmid != RM_HEAP_ID || (wal->xl_info & ~XLR_INFO_MASK) != XLOG_HEAP_HOT_UPDATE ||
+        wal->xl_rmid != RM_HEAP_ID || ((wal->xl_info & ~XLR_INFO_MASK) != XLOG_HEAP_HOT_UPDATE &&
+         (wal->xl_info & ~XLR_INFO_MASK) != (XLOG_HEAP_INIT_PAGE | XLOG_HEAP_INSERT)) ||
         wal->xl_xid != GxidLocalXid(r->gxid))
         return false;
     reader = XLogReaderAllocate(wal_segment_size, NULL, XL_ROUTINE(), NULL);
@@ -1734,8 +1784,13 @@ bool
 PartDistVerifyLocalImagePrefix(Oid shard, int64 retained, int64 prefix,
                               const PartWALVerifyRecord *records, int count)
 {
-    if (!records || count <= 0 || prefix <= 0 || retained <= prefix ||
-        !verify_shard_log_image(shard,prefix,0,retained,false,records[0].plsn))
+    OwnAbortWindow own = {.records=records, .count=count};
+
+    if (!records || count <= 0 || count > 2 * SHARD_FOLLOWER_BATCH_RECORDS ||
+        prefix <= 0 || retained <= prefix)
+        return false;
+    own.proven = palloc0(count * sizeof(bool));
+    if (!verify_shard_log_image(shard,prefix,0,retained,false,records[0].plsn,&own))
         return false;
     for (int i = 0; i < count; i++)
     {
@@ -1747,7 +1802,7 @@ PartDistVerifyLocalImagePrefix(Oid shard, int64 retained, int64 prefix,
             for (j = i+1; j < count; j++)
                 if (records[j].flags == PARTWAL_FLAG_DTX && records[j].info == DTX_PREPARE &&
                     records[j].gxid == r->gxid) break;
-            if (j == count) return false;
+            if (j == count && !(i+1 < count && own.proven[i+1])) return false;
         }
         if (r->flags == PARTWAL_FLAG_DTX && r->info == DTX_PREPARE)
         {
@@ -1773,7 +1828,7 @@ PartDistVerifyLocalImagePrefix(Oid shard, int64 retained, int64 prefix,
                         (records[j].flags == PARTWAL_FLAG_DTX && records[j].info == DTX_PREPARE))) break;
                 if (j < 0 || records[j].flags != PARTWAL_FLAG_DTX) return false;
             }
-            else if (!local_terminal_matches(shard,r)) return false;
+            else if (!own.proven[i] && !local_terminal_matches(shard,r)) return false;
         }
         if (records[i].flags == PARTWAL_FLAG_CTRL && records[i].info == PARTWAL_CTRL_FREEZE_UPDATE &&
             !local_freeze_matches(shard,&records[i]))
@@ -1790,11 +1845,11 @@ PartDistVerifyReplayPrefix(Oid shard, int64 retained, int64 prefix)
     Datum full;
 
     MemoryContextSwitchTo(probe);
-    full = verify_shard_log_image(shard, retained, 0, 0, true,0);
+    full = verify_shard_log_image(shard, retained, 0, 0, true,0,NULL);
     MemoryContextSwitchTo(parent);
     if (full) return full;
     MemoryContextDelete(probe);
-    return verify_shard_log_image(shard, prefix, 0, retained, false,0);
+    return verify_shard_log_image(shard, prefix, 0, retained, false,0,NULL);
 }
 
 bool
@@ -1804,7 +1859,7 @@ PartDistVerifyLearnerCrashImage(const ShardManagedDatabaseProofV1 *binding, Oid 
     if (!binding || !ShardRecoveryExclusiveHeld(binding) || !OidIsValid(shard) ||
         !begin || begin >= end || end > PG_INT64_MAX)
         return false;
-    (void)verify_shard_log_image(shard, (int64)end, begin, 0, false,0);
+    (void)verify_shard_log_image(shard, (int64)end, begin, 0, false,0,NULL);
     return true;
 }
 

@@ -120,6 +120,7 @@ extern void EnhancedClogWriteStatusWithParent(GlobalTransactionId gxid,
                                               bool cts_is_tso);
 
 /* Read only the named physical slot. Missing segments and EOF return false. */
+extern int EnhancedClogProbeDurableSlot(GlobalTransactionId gxid, EnhancedClogSlot *slot);
 extern bool EnhancedClogReadDurableSlot(GlobalTransactionId gxid, EnhancedClogSlot *slot);
 
 /* 读一条判决。未写过的槽返回 true 且 status = TXN_RUNNING（空洞语义）。

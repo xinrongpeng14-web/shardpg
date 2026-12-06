@@ -49,6 +49,7 @@
 #include "shard_replay.h"
 #include "raft_control_data_history.h"
 #include "access/heapam_xlog.h"
+#include "access/nbtxlog.h"
 #include "dtx_record.h"
 #include "dtx_native_prepared.h"
 #include "catalog/namespace.h"
@@ -8159,7 +8160,26 @@ follower_local_image_record(const FollowerReplayWindow *window,
         return d->flags == PARTWAL_FLAG_DATA && d->rmid == RM_XLOG_ID &&
                (d->info & ~XLR_INFO_MASK) == XLOG_FPI;
     if (d->flags == PARTWAL_FLAG_DATA)
-        return follower_local_hot(d);
+    {
+        const PartWALVerifyRecord *prev = window->count ? &window->records[window->count-1] : NULL;
+        XLogRecord wal;
+        uint8 kind = d->info & ~XLR_INFO_MASK;
+
+        if (follower_local_hot(d)) return true;
+        if (!d->gxid || d->nbytes < SizeOfXLogRecord) return false;
+        memcpy(&wal, raw, SizeOfXLogRecord);
+        if (wal.xl_tot_len != d->nbytes || wal.xl_xid != (d->gxid & UINT64CONST(0x0000ffffffffffff)) ||
+            wal.xl_rmid != d->rmid || wal.xl_info != d->info) return false;
+        if (d->rmid == RM_HEAP_ID)
+            return kind == (XLOG_HEAP_INIT_PAGE | XLOG_HEAP_INSERT);
+        if (d->rmid != RM_BTREE_ID || !prev || prev->flags != PARTWAL_FLAG_DATA ||
+            prev->gxid != d->gxid || prev->plsn + 1 != d->plsn) return false;
+        if (kind == XLOG_BTREE_NEWROOT)
+            return prev->rmid == RM_HEAP_ID &&
+                   (prev->info & ~XLR_INFO_MASK) == (XLOG_HEAP_INIT_PAGE | XLOG_HEAP_INSERT);
+        return kind == XLOG_BTREE_INSERT_LEAF && prev->rmid == RM_BTREE_ID &&
+               (prev->info & ~XLR_INFO_MASK) == XLOG_BTREE_NEWROOT;
+    }
     if (d->rmid != RM_XACT_ID)
         return false;
     if (d->flags == PARTWAL_FLAG_MARKER)
@@ -8235,7 +8255,7 @@ follower_window_record(FollowerReplayWindow *w, bool origin_known, bool foreign,
      * Never use the earlier END as authority for the extra records. */
     if (w->local_baseline_end_term && w->local_baseline_end_term == term &&
         origin_known && !foreign && d.plsn == w->after + w->count + 1 &&
-        follower_local_hot(&d))
+        d.flags == PARTWAL_FLAG_DATA && d.rmid == RM_HEAP_ID)
         w->local_baseline_end_term = 0;
     if (w->local_baseline_end_term || w->freeze_after_local_end)
     {

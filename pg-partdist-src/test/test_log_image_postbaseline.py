@@ -46,8 +46,9 @@ static void fail(void){longjmp(trap,1);}
 typedef struct {uint64 start_ts,commit_ts;uint32 nsubxacts,flags;} TxnMarkerPayload;
 typedef struct {uint64 global_xid,start_ts,commit_ts;uint32 status,parent_xid;} ShardClogSlot;
 typedef struct {TransactionId xid;bool known;ShardClogSlot actual,expected;uint64 prepared_writer,prepared_sts;bool terminal_verified,unresolved_terminal;} ImageOutcome;
+typedef struct {const void *records;int count;bool *proven;} OwnAbortWindow;
 typedef struct {void *outcomes;uint64 end,selected_base,local_window_start,checkpointed_hot_plsn,
- checkpointed_hot_lsn,checkpointed_hot_writer;uint32 checkpointed_hot_xid;} ImageProof;
+ checkpointed_hot_lsn,checkpointed_hot_writer;uint32 checkpointed_hot_xid;OwnAbortWindow *own;} ImageProof;
 typedef uint64 GlobalTransactionId;
 typedef struct {uint64 start_ts,commit_ts;uint32 status,parent_xid;} EnhancedClogSlot;
 static EnhancedClogSlot global_slot;
@@ -168,6 +169,22 @@ int main(void){
  proof=(ImageProof){.end=90,.selected_base=39,.local_window_start=111,.checkpointed_hot_plsn=93,
   .checkpointed_hot_writer=global_writer,.checkpointed_hot_lsn=h.orig_lsn,.checkpointed_hot_xid=8194};
  global_writer=1008;REJECT(image_marker(&proof,&h,&original.m));global_writer=h.gxid;
+ image_marker(&proof,&h,&original.m);assert(entry.known&&entry.expected.status==TXN_ABORTED);
+ /* Node 4, group 102009. A verified native HOT/ABORT pair in the current
+  * window has no global transport slot. Its shard outcome must still match. */
+ bool proven[15]={false};
+ OwnAbortWindow own={.count=15,.proven=proven};
+ entry.known=false;
+ global_writer=123;
+ h.partition_lsn=26;
+ proof.selected_base=10;proof.local_window_start=12;proof.checkpointed_hot_plsn=25;
+ proof.own=&own;
+ REJECT(image_marker(&proof,&h,&original.m));
+ proven[14]=true;
+ own.count=14;REJECT(image_marker(&proof,&h,&original.m));own.count=15;
+ proof.checkpointed_hot_xid++;REJECT(image_marker(&proof,&h,&original.m));proof.checkpointed_hot_xid--;
+ h.orig_lsn++;REJECT(image_marker(&proof,&h,&original.m));h.orig_lsn--;
+ entry.actual.start_ts++;REJECT(image_marker(&proof,&h,&original.m));entry.actual.start_ts--;
  image_marker(&proof,&h,&original.m);assert(entry.known&&entry.expected.status==TXN_ABORTED);
  global_writer=123;proof=(ImageProof){.end=100,.selected_base=90};
  initial();image_marker(&proof,&h,&mark.m);assert(entry.known&&entry.prepared_writer==123&&entry.expected.status==0);

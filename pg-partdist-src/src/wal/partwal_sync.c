@@ -51,6 +51,7 @@
 #include "demux_worker.h"
 #include "shard_fileset.h"
 #include "shard_native_storage.h"
+#include "shard_replay.h"
 #include "shard_xid.h"		/* U-P5-1：MARKER 携带分片 xid */
 #include "shard_worker_create.h"
 #include "global_mvcc.h"		/* T7.32：中止路径禁读 catalog 取节点号 */
@@ -2849,6 +2850,111 @@ PartWALVerifyOriginalAbort(const AbortCaptureRequest *req)
     }
     XLogReaderFree(reader);
     return valid;
+}
+
+/* Native transaction status is keyed by a 32-bit xid. The transport field
+ * has 48 bits, so compare its complete canonical encoding. A stored plain
+ * ABORT has no full-xid epoch. Leave a wrapped cluster to native recovery
+ * until the original WAL identifies an unambiguous epoch. */
+static bool
+original_abort_transaction_id(GlobalTransactionId gxid, int node,
+                              FullTransactionId next, TransactionId *xid)
+{
+    TransactionId local = GxidLocalXid(gxid);
+
+    if (node <= 0 || !TransactionIdIsNormal(local) ||
+        gxid != MakeGlobalXid(node, local) ||
+        EpochFromFullTransactionId(next) != 0 || local >= XidFromFullTransactionId(next))
+        return false;
+    *xid = local;
+    return true;
+}
+
+/* The former writer's native WAL and pg_xact can attest a plain abort
+ * even if this node has never replayed a transport marker into pg_gclog.
+ * Only a byte-identical, same-page HOT followed by the top-level native
+ * ABORT for this xid and shard is supported. A recycled page, crossing a
+ * page, PREPARE, or any other same-xid record hands back to recovery. */
+bool
+PartWALOriginalPlainAbort(Oid shard, TransactionId sxid, const PartWALVerifyRecord *hot)
+{
+    XLogReaderState *reader;
+    XLogRecPtr start, page_start, position, flush;
+    int available;
+    PGAlignedBlock page;
+    TransactionId local_xid;
+    bool matched = false;
+    char *error = NULL;
+
+    if (RecoveryInProgress() || !OidIsValid(shard) || !TransactionIdIsNormal(sxid) ||
+        !hot || !hot->data || !original_abort_transaction_id(hot->gxid, PartDistLocalNodeId(),
+                                                            ReadNextFullTransactionId(), &local_xid) ||
+        hot->flags != PARTWAL_FLAG_DATA || hot->rmid != RM_HEAP_ID ||
+        (hot->info & ~XLR_INFO_MASK) != XLOG_HEAP_HOT_UPDATE ||
+        hot->len < SizeOfXLogRecord || hot->len > XLOG_BLCKSZ ||
+        hot->orig_lsn <= MAXALIGN(hot->len) || !TransactionIdDidAbort((TransactionId)local_xid))
+        return false;
+    start = hot->orig_lsn - MAXALIGN(hot->len);
+    page_start = start - XLogSegmentOffset(start, XLOG_BLCKSZ);
+    flush = GetFlushRecPtr(NULL);
+    if (flush < hot->orig_lsn || hot->orig_lsn >= page_start + XLOG_BLCKSZ)
+        return false;
+
+    reader = XLogReaderAllocate(wal_segment_size, NULL,
+              XL_ROUTINE(.page_read = PartWALReadPage, .segment_open = PartWALOpenSegment,
+                         .segment_close = PartWALCloseSegment), NULL);
+    if (!reader)
+        return false;
+    reader->system_identifier = GetSystemIdentifier();
+    PG_TRY();
+    {
+        int offset = start - page_start;
+        available = PartWALReadPage(reader, page_start, offset + hot->len, start, page.data);
+        if (available >= offset + (int)hot->len &&
+            memcmp(page.data + offset, hot->data, hot->len) == 0)
+        {
+            XLogBeginRead(reader, start);
+            position = start;
+            while (position >= start && position - page_start + SizeOfXLogRecord <= available)
+            {
+                XLogRecord *record;
+                uint32 length;
+
+                memcpy(&length, page.data + (position - page_start), sizeof(length));
+                if (length < SizeOfXLogRecord || length > available - (position - page_start))
+                    break;
+                record = XLogReadRecord(reader, &error);
+                if (!record || reader->ReadRecPtr != position || record->xl_tot_len != length ||
+                    reader->EndRecPtr <= position || reader->EndRecPtr > flush)
+                    break;
+                if (position == start)
+                {
+                    if (reader->EndRecPtr != hot->orig_lsn || record->xl_xid != local_xid ||
+                        record->xl_rmid != hot->rmid || record->xl_info != hot->info ||
+                        ShardDataRecordShardXid(shard, record, reader->record) != sxid)
+                        break;
+                }
+                else if (record->xl_xid == local_xid)
+                {
+                    if (record->xl_rmid == RM_XACT_ID &&
+                        (record->xl_info & XLOG_XACT_OPMASK) == XLOG_XACT_ABORT &&
+                        XLogRecGetDataLen(reader) >= MinSizeOfXactAbort)
+                    {
+                        xl_xact_parsed_abort parsed;
+                        ParseAbortRecord(record->xl_info, (xl_xact_abort *)XLogRecGetData(reader), &parsed);
+                        matched = !parsed.nsubxacts && !parsed.nrels && !parsed.nstats &&
+                            !parsed.twophase_xid && !parsed.origin_lsn && !parsed.shard_commit_ts &&
+                            parsed.nshardxids == 1 && parsed.shardxids[0] == shard &&
+                            parsed.shardxids[1] == sxid;
+                    }
+                    break;
+                }
+                position = reader->EndRecPtr;
+            }
+        }
+    }
+    PG_FINALLY(); { XLogReaderFree(reader); } PG_END_TRY();
+    return matched && EpochFromFullTransactionId(ReadNextFullTransactionId()) == 0;
 }
 
 void
