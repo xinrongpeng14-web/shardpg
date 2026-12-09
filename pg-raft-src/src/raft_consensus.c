@@ -24786,26 +24786,38 @@ follower_batch_state(RaftGroupCtx *ctx, Oid local, const ShardFollowerBatch *bat
 
 typedef struct FollowerReplayHint
 {
+    int64 group;
     uint64 generation;
     int64 observed_commit;
     int64 checked_commit;
     TimestampTz changed;
     TimestampTz dirty_since;
     TimestampTz checked;
+    int blocked;
+    int repeats;
+    int64 blocked_at;
+    int64 blocked_term;
+    int64 blocked_config;
+    int64 previous_bound;
+    TimestampTz bound_sampled;
+    TimestampTz lag_since;
+    bool backlog_growing;
 } FollowerReplayHint;
 static FollowerReplayHint *follower_hints;
 static int follower_cursor;
-static int follower_selected;
-static int64 follower_selected_gid;
+
 
 /* Local process bookkeeping only. New commits coalesce. Retry an unchanged
  * prefix occasionally as a busy receiver, mapping or DDL fence can recover
  * without a new Raft record. A postmaster restart reconstructs this from disk. */
 int64
-pg_raft_follower_work_hint(void)
+pg_raft_follower_work_hint(bool adaptive, int64 busy1, int64 busy2,
+                           RaftFollowerWork *work, int *deferred)
 {
     volatile int64 selected = 0;
+    int origin = follower_cursor;
     TimestampTz now = GetCurrentTimestamp();
+    if (deferred) *deferred = 0;
     if (!pg_raft_follower_replay || !RaftGroups || !enableFsync) return 0;
     if (!follower_hints)
         follower_hints = MemoryContextAllocZero(TopMemoryContext,sizeof(*follower_hints) * RAFT_MAX_GROUPS);
@@ -24818,14 +24830,16 @@ pg_raft_follower_work_hint(void)
             int slot = follower_cursor;
             RaftGroupCtx ctx;
             Oid local;
-            int64 commit;
+            int64 commit, last;
             ShardFollowerBatch batch = {0};
             FollowerReplayHint *hint = &follower_hints[slot];
             follower_cursor = (slot + 1) % RAFT_MAX_GROUPS;
-            if (!slot || !raft_group_ctx_slot(slot, &ctx)) continue;
+            if (!slot || !raft_group_ctx_slot(slot, &ctx) ||
+                ctx.group_id == busy1 || ctx.group_id == busy2) continue;
             SpinLockAcquire(&ctx.log->mutex);
             local = ctx.g->admitted_local_oid;
             commit = ctx.log->commit_index;
+            last = ctx.log->last_log_index;
             batch.config = ctx.g->recovered_membership.committed.config_index;
             SpinLockRelease(&ctx.log->mutex);
             if (!OidIsValid(local) || !commit) continue;
@@ -24833,44 +24847,135 @@ pg_raft_follower_work_hint(void)
             {
                 memset(hint,0,sizeof(*hint));
                 hint->generation = ctx.slot_generation;
+                hint->group = ctx.group_id;
             }
+            SpinLockAcquire(&ctx.cons->mutex);
+            batch.term = ctx.cons->current_term;
+            batch.leader = ctx.cons->leader_id;
+            SpinLockRelease(&ctx.cons->mutex);
             if (hint->observed_commit != commit)
             {
                 hint->observed_commit = commit;
                 hint->changed = now;
                 if (!hint->dirty_since) hint->dirty_since = now;
             }
-            if (hint->checked_commit == commit &&
+            /* A new term or configuration can have the same commit index.
+             * Recheck the actual execution guard before reusing an idle or
+             * deferred result. Neither a hint nor a reset grants admission. */
+            if (hint->blocked_term != batch.term || hint->blocked_config != batch.config)
+            {
+                if (adaptive)
+                {
+                    hint->checked = 0;
+                    hint->checked_commit = 0;
+                }
+                hint->blocked = 0;
+                hint->repeats = 0;
+                hint->previous_bound = 0;
+                hint->bound_sampled = 0;
+                hint->lag_since = 0;
+                hint->backlog_growing = false;
+                hint->blocked_term = batch.term;
+                hint->blocked_config = batch.config;
+            }
+            if (adaptive && hint->blocked)
+            {
+                int delay = 30000 << hint->repeats;
+
+                /* A complete journal with an append awaiting commitment has
+                 * a directly observable wake condition. Shared positions
+                 * schedule a new disk proof and never authorize replay. */
+                if (hint->blocked == RAFT_FOLLOWER_AWAITING_COMMIT)
+                    delay = last == commit ? 250 : 30000;
+                else if (hint->blocked == RAFT_FOLLOWER_EXECUTION_GUARD)
+                    delay = hint->repeats < 3 ? (1000 << hint->repeats) : 30000;
+                else if (hint->blocked == RAFT_FOLLOWER_TRANSIENT)
+                    delay = 4000;
+                if (!TimestampDifferenceExceeds(hint->checked, now, delay))
+                {
+                    if (deferred && (!*deferred || hint->blocked != RAFT_FOLLOWER_AWAITING_COMMIT))
+                        *deferred = hint->blocked;
+                    continue;
+                }
+            }
+            if ((!adaptive || !hint->blocked) && hint->checked_commit == commit &&
                 !TimestampDifferenceExceeds(hint->checked, now, 60000))
                 continue;
-            /* Coalesce a foreground burst. A group under sustained writes
-             * still gets a bounded opportunity every thirty seconds. */
-            if (!TimestampDifferenceExceeds(hint->changed, now, 4000) &&
-                !TimestampDifferenceExceeds(hint->dirty_since, now, 30000))
+            /* The ring guarantees a turn to a cold group. A growing queue or
+             * an old pending request need not wait for a quiet period. */
+            if (adaptive)
+            {
+                if (!hint->backlog_growing &&
+                    (!hint->lag_since || !TimestampDifferenceExceeds(hint->lag_since, now, 4000)) &&
+                    !TimestampDifferenceExceeds(hint->changed, now, 1000) &&
+                    !TimestampDifferenceExceeds(hint->dirty_since, now, 4000))
+                    continue;
+            }
+            else if (!TimestampDifferenceExceeds(hint->changed, now, 4000) &&
+                     !TimestampDifferenceExceeds(hint->dirty_since, now, 30000))
                 continue;
-            SpinLockAcquire(&ctx.cons->mutex);
-            batch.term = ctx.cons->current_term;
-            batch.leader = ctx.cons->leader_id;
-            SpinLockRelease(&ctx.cons->mutex);
             batch.incarnation = ctx.slot_generation;
             if (!follower_batch_state(&ctx,local,&batch)) continue;
-            hint->checked_commit = commit;
-            hint->dirty_since = 0;
-            hint->checked = now;
-            follower_selected = slot;
-            follower_selected_gid = selected = ctx.group_id;
+            if (work)
+            {
+                *work = (RaftFollowerWork) {.slot = slot, .group = ctx.group_id,
+                    .incarnation = ctx.slot_generation, .term = batch.term, .config = batch.config};
+                hint->checked_commit = commit;
+                hint->dirty_since = 0;
+                hint->checked = now;
+            }
+            selected = ctx.group_id;
             break;
         }
     }
     PG_FINALLY(); { raft_pins_scope_end(); } PG_END_TRY();
+    if (!work) follower_cursor = origin;
     return selected;
 }
 
 void
-pg_raft_follower_work_progress(int64 gid)
+pg_raft_follower_work_result(const RaftFollowerWork *work, int reason, int64 durable, int64 bound)
 {
-    if (follower_hints && gid == follower_selected_gid)
-        follower_hints[follower_selected].checked = 0;
+    FollowerReplayHint *hint;
+
+    if (!follower_hints || work->slot <= 0 || work->slot >= RAFT_MAX_GROUPS)
+        return;
+    hint = &follower_hints[work->slot];
+    if (hint->group == work->group && hint->generation == work->incarnation &&
+        hint->blocked_term == work->term && hint->blocked_config == work->config)
+    {
+        int previous = hint->blocked;
+        TimestampTz now = GetCurrentTimestamp();
+
+        if (durable > 0 && bound >= durable)
+        {
+            /* Both positions came from this node. A new physical arrival
+             * per second is enough to bypass the debounce, never a guard. */
+            hint->backlog_growing = hint->bound_sampled && now > hint->bound_sampled &&
+                bound > hint->previous_bound &&
+                (double)(bound - hint->previous_bound) * USECS_PER_SEC >= now - hint->bound_sampled;
+            if (bound > durable)
+            {
+                if (!hint->lag_since) hint->lag_since = now;
+            }
+            else
+                hint->lag_since = 0;
+            hint->previous_bound = bound;
+            hint->bound_sampled = now;
+        }
+
+        hint->repeats = reason < 0 && reason == previous && hint->blocked_at == durable ?
+                        Min(hint->repeats + 1, 3) : 0;
+        hint->blocked_at = durable;
+        hint->blocked = reason < 0 ? reason : 0;
+        if (reason > 0)
+            hint->checked = 0;
+        else if (reason == RAFT_FOLLOWER_AWAITING_COMMIT || reason == RAFT_FOLLOWER_EXECUTION_GUARD)
+            hint->checked = now;
+        if (hint->blocked && hint->blocked != previous)
+            elog(DEBUG1, "pg_raft: follower group " INT64_FORMAT " deferred, proof status %d",
+                 work->group, reason);
+    }
 }
 
 bool

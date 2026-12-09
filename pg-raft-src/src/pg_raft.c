@@ -1249,6 +1249,9 @@ _PG_init(void)
                              PGC_SIGHUP, 0, NULL, NULL, NULL);
 
     *find_rendezvous_variable("pg_raft_follower_batch_guard_v1") = (void *) pg_raft_follower_batch_guard;
+    DefineCustomBoolVariable("pg_raft.adaptive_follower_replay",
+                             "Adjust certified follower replay to this node's foreground WAL and scheduler pressure.",
+                             NULL, &pg_raft_adaptive_follower_replay, false, PGC_SIGHUP, 0, NULL, NULL, NULL);
     DefineCustomBoolVariable("pg_raft.follower_replay",
                              "Incrementally replay verified foreign writes on healthy voting replicas.",
                              NULL, &pg_raft_follower_replay, true, PGC_SIGHUP, 0, NULL, NULL, NULL);

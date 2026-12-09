@@ -3,6 +3,7 @@
 #include "pg_raft.h"
 
 #include "libpq-fe.h"
+#include "pgstat.h"
 #include "miscadmin.h"
 #include "postmaster/bgworker.h"
 #include "postmaster/interrupt.h"
@@ -10,6 +11,10 @@
 #include "storage/ipc.h"
 #include "storage/latch.h"
 #include "storage/proc.h"
+#include "storage/procarray.h"
+#include "storage/lwlock.h"
+#include "utils/backend_status.h"
+#include "utils/memutils.h"
 #include "tcop/tcopprot.h"
 #include "utils/guc.h"
 #include "utils/wait_event.h"
@@ -609,12 +614,143 @@ pg_raft_apply_main(Datum main_arg)
     }
 }
 
+/* The node's maintenance process owns the budget. Sample only client
+ * processes of this postmaster. Linux schedstat's second counter is time
+ * runnable but waiting for CPU, distinct from either CPU usage or I/O sleep.
+ * Missing schedstat still leaves the active WAL write/sync wait signal. */
+bool pg_raft_adaptive_follower_replay = false;
+
+/* A library update can precede the database's SQL update. Preserve the
+ * existing one-argument maintenance path until this database can return the
+ * detailed batch result. SIGHUP or a postmaster restart is not required. */
+static bool
+follower_catalog_supports_budget(void)
+{
+    static TimestampTz next_check;
+    static bool supported;
+    TimestampTz now = GetCurrentTimestamp();
+    PGconn *conn;
+    PGresult *res;
+
+    if (now < next_check)
+        return supported;
+    if (!(conn = maintenance_connection()))
+        return false;
+    res = PQexec(conn, "SELECT pg_catalog.to_regprocedure("
+                 "'partdist.pg_raft_replay_follower_batch(bigint,integer)') IS NOT NULL");
+    supported = res && PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) == 1 &&
+                !PQgetisnull(res, 0, 0) && strcmp(PQgetvalue(res, 0, 0), "t") == 0;
+    next_check = TimestampTzPlusMilliseconds(now, 60000);
+    PQclear(res);
+    return supported;
+}
+
+typedef struct FollowerPressureSample
+{
+    int pid;
+    TimestampTz birth;
+    TimestampTz sampled;
+    uint64 runnable_ns;
+} FollowerPressureSample;
+
+static bool
+follower_foreground_busy(void)
+{
+    static FollowerPressureSample *samples;
+    static int cursor;
+    static TimestampTz last_sample;
+    static PgStat_Counter last_sync_time;
+    TimestampTz now = GetCurrentTimestamp();
+    int wal_waits = 0, delayed = 0, observed = 0, count;
+    int self = maintenance_conn ? PQbackendPID(maintenance_conn) : 0;
+    bool slow_sync = false;
+
+    if (!samples)
+        samples = MemoryContextAllocZero(TopMemoryContext,
+                                         sizeof(*samples) * (MaxBackends + 1));
+    pgstat_clear_backend_activity_snapshot();
+    count = pgstat_fetch_stat_numbackends();
+    for (int i = 0; i < count && observed < 16; i++)
+    {
+        LocalPgBackendStatus *local;
+        PgBackendStatus *be;
+        PGPROC *proc;
+        uint32 event;
+
+        cursor = cursor % count + 1;
+        local = pgstat_get_local_beentry_by_index(cursor);
+        if (!local || local->backend_id < 1 || local->backend_id > MaxBackends)
+            continue;
+        be = &local->backendStatus;
+        if (be->st_backendType != B_BACKEND || be->st_procpid == self ||
+            (be->st_appname && strcmp(be->st_appname, "pg_raft_follower_budget") == 0) ||
+            (be->st_state != STATE_RUNNING &&
+             (be->st_state != STATE_IDLE || now < be->st_state_start_timestamp ||
+              now - be->st_state_start_timestamp > USECS_PER_SEC)) ||
+            (be->st_activity_raw && strncmp(be->st_activity_raw,
+                "SELECT partdist.pg_raft_", strlen("SELECT partdist.pg_raft_")) == 0))
+            continue;
+        proc = BackendPidGetProc(be->st_procpid);
+        if (!proc) continue;
+        observed++;
+        event = proc->wait_event_info;
+        if (event == WAIT_EVENT_WAL_SYNC || event == WAIT_EVENT_WAL_WRITE ||
+            (event >> 24 == PG_WAIT_LWLOCK >> 24 &&
+             (event & 0xffff) == WALWriteLock->tranche))
+            wal_waits++;
+#ifdef __linux__
+        {
+            char path[64];
+            unsigned long long execution, runnable;
+            FILE *file;
+            FollowerPressureSample *previous = &samples[local->backend_id];
+
+            snprintf(path, sizeof(path), "/proc/%d/schedstat", be->st_procpid);
+            file = fopen(path, "r");
+            if (file)
+            {
+                if (fscanf(file, "%llu %llu", &execution, &runnable) == 2)
+                {
+                    if (previous->pid == be->st_procpid &&
+                        previous->birth == be->st_proc_start_timestamp &&
+                        runnable >= previous->runnable_ns && now > previous->sampled &&
+                        now - previous->sampled < 5000000 &&
+                        runnable - previous->runnable_ns > (uint64)(now - previous->sampled) * 50)
+                        delayed++;
+                    *previous = (FollowerPressureSample){be->st_procpid,
+                        be->st_proc_start_timestamp, now, runnable};
+                }
+                fclose(file);
+            }
+        }
+#endif
+    }
+    pgstat_clear_backend_activity_snapshot();
+    /* Short queries can finish between two wait-event samples. When the
+     * server records WAL I/O timing, include actual sync time accumulated
+     * locally while foreground sessions are present. Never require timing
+     * to be enabled for the direct WAL wait signal to work. */
+    if (track_wal_io_timing)
+    {
+        PgStat_Counter sync_time;
+
+        pgstat_clear_snapshot();
+        sync_time = pgstat_fetch_stat_wal()->wal_sync_time;
+        if (observed && last_sample && now > last_sample && sync_time >= last_sync_time)
+            slow_sync = sync_time - last_sync_time > (now - last_sample) / 20;
+        last_sync_time = sync_time;
+        last_sample = now;
+    }
+    return wal_waits > 0 || delayed > 0 || slow_sync;
+}
+
 /* Run physical evidence checks and catalog accounting in a connected
  * transaction. Heartbeat, election and projection workers stay independent. */
 static void
 pg_raft_self_replay_follower(void)
 {
-    int64 group = pg_raft_follower_work_hint();
+    RaftFollowerWork work;
+    int64 group = pg_raft_follower_work_hint(false, 0, 0, &work, NULL);
     char sql[96];
     PGconn *conn;
     PGresult *res;
@@ -624,12 +760,242 @@ pg_raft_self_replay_follower(void)
     res = PQexec(conn, sql);
     if (res && PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) == 1)
     {
-        if (atoi(PQgetvalue(res,0,0)) > 0)
-            pg_raft_follower_work_progress(group);
+        int applied = atoi(PQgetvalue(res,0,0));
+
+        if (applied > 0)
+            pg_raft_follower_work_result(&work, applied, 0, 0);
     }
     else
         elog(DEBUG1, "pg_raft: follower batch for group " INT64_FORMAT " deferred: %s", group, PQerrorMessage(conn));
     PQclear(res);
+}
+
+/* Arbitration only. The SQL backend still proves the local Raft prefix,
+ * and the existing replay pool owns page application and durable accounting. */
+typedef struct FollowerLane
+{
+    PGconn *conn;
+    RaftFollowerWork work;
+    int limit;
+    bool answered;
+} FollowerLane;
+
+static FollowerLane follower_lanes[2];
+static long follower_wait_ms = 1000;
+
+static void
+follower_disconnect(FollowerLane *lane)
+{
+    if (lane->conn)
+        PQfinish(lane->conn);
+    memset(lane, 0, sizeof(*lane));
+}
+
+static void
+follower_lanes_exit(int code, Datum arg)
+{
+    for (int i = 0; i < lengthof(follower_lanes); i++)
+        follower_disconnect(&follower_lanes[i]);
+}
+
+static void
+follower_poll_lane(FollowerLane *lane)
+{
+    PGresult *res;
+    int reason = RAFT_FOLLOWER_TRANSIENT;
+
+    if (!lane->work.group)
+        return;
+    if (PQflush(lane->conn) < 0 || !PQconsumeInput(lane->conn))
+        goto failed;
+    while (!PQisBusy(lane->conn))
+    {
+        res = PQgetResult(lane->conn);
+        if (!res)
+        {
+            if (!lane->answered)
+                goto failed;
+            lane->work.group = 0;
+            return;
+        }
+        if (PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) == 1 &&
+            PQnfields(res) == 3 && !PQgetisnull(res,0,0) &&
+            !PQgetisnull(res,0,1) && !PQgetisnull(res,0,2))
+        {
+            int result = atoi(PQgetvalue(res,0,0));
+            int64 durable = strtoll(PQgetvalue(res,0,1),NULL,10);
+            int64 bound = strtoll(PQgetvalue(res,0,2),NULL,10);
+
+            const char *state;
+            char activity[192];
+
+            switch (result)
+            {
+                case RAFT_FOLLOWER_CAUGHT_UP: state = "caught up"; break;
+                case RAFT_FOLLOWER_ROLE_CHANGED: state = "role changed"; break;
+                case RAFT_FOLLOWER_CATALOG_FENCE: state = "mapping or admission fence"; break;
+                case RAFT_FOLLOWER_EXECUTION_GUARD: state = "executor admission guard deferred replay"; break;
+                case RAFT_FOLLOWER_AWAITING_COMMIT: state = "waiting for local Raft commit"; break;
+                case RAFT_FOLLOWER_ADMISSION_HISTORY: state = "admission or genesis evidence unavailable"; break;
+                case RAFT_FOLLOWER_JOURNAL_UNAVAILABLE: state = "local journal unavailable"; break;
+                case RAFT_FOLLOWER_MISSING_HISTORY: state = "missing local history"; break;
+                case RAFT_FOLLOWER_UNSUPPORTED_PREFIX: state = "unverified prefix"; break;
+                case RAFT_FOLLOWER_UNVERIFIED_BATCH: state = "physical or transaction proof unavailable"; break;
+                case RAFT_FOLLOWER_TRANSIENT: state = "storage or connection busy"; break;
+                default: state = "progress"; break;
+            }
+            snprintf(activity,sizeof(activity),"follower replay: group " INT64_FORMAT
+                     ", %s, limit %d, checkpoint " INT64_FORMAT ", bound " INT64_FORMAT,
+                     lane->work.group,state,lane->limit,durable,bound);
+            pgstat_report_activity(STATE_IDLE,activity);
+            pg_raft_follower_work_result(&lane->work, result, durable, bound);
+            elog(DEBUG1, "pg_raft: adaptive follower group " INT64_FORMAT
+                 " limit %d result %d checkpoint " INT64_FORMAT " bound " INT64_FORMAT,
+                 lane->work.group, lane->limit, result, durable, bound);
+            lane->answered = true;
+        }
+        else
+        {
+            const char *state = PQresultErrorField(res, PG_DIAG_SQLSTATE);
+            if (state && strncmp(state,"08",2) && strcmp(state,"55P03") &&
+                strcmp(state,"40001") && strcmp(state,"57014"))
+                reason = RAFT_FOLLOWER_UNVERIFIED_BATCH;
+            elog(DEBUG1, "pg_raft: adaptive follower group " INT64_FORMAT " deferred: %s",
+                 lane->work.group,PQresultErrorMessage(res));
+            PQclear(res);
+            goto failed;
+        }
+        PQclear(res);
+    }
+    return;
+failed:
+    pg_raft_follower_work_result(&lane->work, reason, 0, 0);
+    follower_disconnect(lane);
+}
+
+static bool
+follower_send_lane(FollowerLane *lane, const RaftFollowerWork *work, int limit)
+{
+    char sql[168];
+
+    if (!lane->conn)
+    {
+        char conninfo[256];
+        const char *keys[] = {"dbname", "application_name", NULL};
+        const char *values[] = {conninfo, "pg_raft_follower_budget", NULL};
+
+        pg_raft_format_conninfo("127.0.0.1", PostPortNumber, conninfo, sizeof(conninfo));
+        lane->conn = PQconnectdbParams(keys,values,1);
+        if (PQstatus(lane->conn) != CONNECTION_OK || PQsetnonblocking(lane->conn,1) != 0)
+            goto failed;
+    }
+    snprintf(sql,sizeof(sql),"SELECT r[1],r[2],r[3] FROM partdist.pg_raft_replay_follower_batch("
+             INT64_FORMAT ",%d) r", work->group, limit);
+    if (!PQsendQuery(lane->conn,sql))
+        goto failed;
+    lane->work = *work;
+    lane->limit = limit;
+    lane->answered = false;
+    return true;
+failed:
+    pg_raft_follower_work_result(work, RAFT_FOLLOWER_TRANSIENT, 0, 0);
+    follower_disconnect(lane);
+    return false;
+}
+
+/* Charge verifier setup once per substantial batch. Under pressure defer the
+ * next admission. A bounded turn every twenty seconds prevents indefinite
+ * starvation while both the foreground and the backlog remain active. */
+static bool
+follower_schedule(bool enabled, TimestampTz now)
+{
+    static TimestampTz quiet_after, last_dispatch, next_probe;
+    static bool registered, yielding;
+    static int lanes, idle_message;
+    int busy = 0;
+    bool pressured;
+    int deferred;
+
+    if (!registered)
+    {
+        const char *pool_size = GetConfigOption("pg_partdist.replay_workers", true, false);
+        /* This GUC is fixed when the postmaster starts. Keep a single lane
+         * if the physical worker count could not be resolved. */
+        lanes = pool_size ? Min(lengthof(follower_lanes), Max(1, atoi(pool_size))) : 1;
+        before_shmem_exit(follower_lanes_exit,(Datum)0);
+        registered = true;
+    }
+    for (int i = 0; i < lengthof(follower_lanes); i++)
+    {
+        FollowerLane *lane = &follower_lanes[i];
+        follower_poll_lane(lane);
+        if (lane->work.group) busy++;
+        else if (!enabled && lane->conn) follower_disconnect(lane);
+    }
+    if (!enabled)
+        return busy != 0;
+
+    if (now < next_probe)
+        return true;
+    next_probe = TimestampTzPlusMilliseconds(now,250);
+    /* Pressure is a reason to defer an eligible admission. In an idle or
+     * evidence-blocked interval there is no I/O budget to revoke. Avoid a
+     * process-wide /proc and statistics poll until a free lane has work. */
+    follower_wait_ms = 250;
+    if (busy >= lanes)
+        return true;
+    if (!pg_raft_follower_work_hint(true, follower_lanes[0].work.group,
+                                    follower_lanes[1].work.group, NULL, &deferred))
+    {
+        if (!busy)
+        {
+            int message = deferred == RAFT_FOLLOWER_AWAITING_COMMIT ? 3 : (deferred ? 2 : 1);
+            next_probe = TimestampTzPlusMilliseconds(now,1000);
+            follower_wait_ms = 1000;
+            if (idle_message != message)
+                pgstat_report_activity(STATE_IDLE,message == 3 ?
+                "follower replay: waiting for local Raft commit" : deferred ?
+                "follower replay: waiting to recheck a deferred group" :
+                "follower replay: no due work after checking local commits");
+            idle_message = message;
+        }
+        yielding = false;
+        return true;
+    }
+    idle_message = 0;
+    if (follower_foreground_busy())
+        quiet_after = TimestampTzPlusMilliseconds(now,1250);
+    pressured = now < quiet_after;
+    if (pressured && (busy || (last_dispatch &&
+        !TimestampDifferenceExceeds(last_dispatch,now,20000))))
+    {
+        if (!yielding)
+            pgstat_report_activity(STATE_IDLE,"follower replay: yielding to foreground");
+        yielding = true;
+        return true;
+    }
+    yielding = false;
+    for (int i = 0; i < lanes; i++)
+    {
+        FollowerLane *lane = &follower_lanes[i];
+        RaftFollowerWork work;
+
+        if (lane->work.group)
+            continue;
+        if (!pg_raft_follower_work_hint(true, follower_lanes[0].work.group,
+                                        follower_lanes[1].work.group, &work, NULL))
+        {
+            if (!busy) next_probe = TimestampTzPlusMilliseconds(now,1000);
+            break;
+        }
+        if (follower_send_lane(lane, &work, pressured ? 12 : 32))
+        {
+            last_dispatch = now;
+            busy++;
+        }
+        if (pressured) break;
+    }
+    return true;
 }
 
 void
@@ -642,6 +1008,8 @@ pg_raft_maintenance_main(Datum main_arg)
     TimestampTz last_align = 0;
     TimestampTz last_allocation_reconcile = 0;
     TimestampTz next_follower_batch = 0;
+    TimestampTz next_maintenance_tick = 0;
+
 
     (void) main_arg;
 
@@ -654,6 +1022,8 @@ pg_raft_maintenance_main(Datum main_arg)
 
     for (;;)
     {
+        bool adaptive;
+
         /*
          * 固定 1 s 一圈，不跟 pg_raft.heartbeat_ms 走：心跳间隔会被调大（测试里调到 60 s 造"提交后不再有
          * 心跳推送已提交"的窗口），那时本进程的追平 / 路由对账 / DTX 恢复也跟着一分钟才转一圈。
@@ -661,7 +1031,7 @@ pg_raft_maintenance_main(Datum main_arg)
          */
         (void) WaitLatch(MyLatch,
                          WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
-                         1000L,
+                         pg_raft_adaptive_follower_replay && pg_raft_follower_replay ? follower_wait_ms : 1000L,
                          PG_WAIT_EXTENSION);
         ResetLatch(MyLatch);
 
@@ -676,19 +1046,25 @@ pg_raft_maintenance_main(Datum main_arg)
         if (!pg_raft_raft_enabled)
             continue;
 
-        if (pg_raft_follower_replay && GetCurrentTimestamp() >= next_follower_batch)
+        adaptive = pg_raft_adaptive_follower_replay && pg_raft_follower_replay &&
+                   follower_catalog_supports_budget();
+        if (!follower_schedule(adaptive,GetCurrentTimestamp()) &&
+            pg_raft_follower_replay && GetCurrentTimestamp() >= next_follower_batch)
         {
             TimestampTz started = GetCurrentTimestamp();
             TimestampTz finished;
             long elapsed;
             pg_raft_self_replay_follower();
             finished = GetCurrentTimestamp();
-            elapsed = TimestampDifferenceMilliseconds(started, finished);
-            /* Charge evidence verification and fsync as well as heap redo.
-             * Explicit recovery and promotion do not use this cooldown. */
-            next_follower_batch = TimestampTzPlusMilliseconds(finished,
-                                    Max(2000L, 8 * Min(elapsed, 3750L)));
+            elapsed = TimestampDifferenceMilliseconds(started,finished);
+            next_follower_batch = TimestampTzPlusMilliseconds(finished,Max(2000L,8 * Min(elapsed,3750L)));
         }
+
+        /* Only the replay controller samples at 250 ms. Preserve the
+         * ordinary maintenance scan cadence while the controller is active. */
+        if (adaptive && GetCurrentTimestamp() < next_maintenance_tick)
+            continue;
+        next_maintenance_tick = TimestampTzPlusMilliseconds(GetCurrentTimestamp(),1000);
 
         /*
          * 仅当本节点是 Leader 才触发控制面探测。探测较重（查 node_map + 连各

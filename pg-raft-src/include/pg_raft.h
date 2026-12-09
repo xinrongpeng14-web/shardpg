@@ -133,6 +133,8 @@ extern int  pg_raft_catchup_interval_ms;
 extern int  pg_raft_compact_threshold;
 struct ShardFollowerBatch;
 extern bool pg_raft_follower_replay;
+extern bool pg_raft_adaptive_follower_replay;
+
 typedef enum RaftFollowerBatchResult
 {
     RAFT_FOLLOWER_CAUGHT_UP = 0,
@@ -147,8 +149,20 @@ typedef enum RaftFollowerBatchResult
     RAFT_FOLLOWER_JOURNAL_UNAVAILABLE = -9,
     RAFT_FOLLOWER_EXECUTION_GUARD = -10
 } RaftFollowerBatchResult;
-extern int64 pg_raft_follower_work_hint(void);
-extern void pg_raft_follower_work_progress(int64 gid);
+/* Local routing for a completed maintenance query. The executor independently
+ * checks the durable upper bound and role before applying any records. */
+typedef struct RaftFollowerWork
+{
+    int slot;
+    int64 group;
+    uint64 incarnation;
+    int64 term;
+    int64 config;
+} RaftFollowerWork;
+extern int64 pg_raft_follower_work_hint(bool adaptive, int64 busy1, int64 busy2,
+                                        RaftFollowerWork *work, int *deferred);
+extern void pg_raft_follower_work_result(const RaftFollowerWork *work, int reason,
+                                         int64 durable, int64 bound);
 extern bool pg_raft_follower_batch_guard(Oid, const struct ShardFollowerBatch *, bool);
 extern bool pg_raft_any_group_leader_local(void);
 extern bool pg_raft_catchup_wanted_local(void);   /* P7-N115：leader 组，或有待看结局的 prepared 事务 */
