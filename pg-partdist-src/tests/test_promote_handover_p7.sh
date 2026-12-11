@@ -386,10 +386,11 @@ SQL
 )
 check "新主上写入成功" "$([[ "$wout" == *"w_done"* ]] && echo ok)" "ok"
 
-# ★★ 打标身份：新写入那行的 xmin 必须是**分片 xid**（小整数），不是原生 xid
+# ★★ 打标身份：新写入那行的 xmin 必须是**分片 xid**（小整数，4096 批量发号 ⇒ nxmin+1 == shard_xid_next），不是原生 xid
 nxmin=$(PSQLV $NEWP -Atc "SELECT xmin::text::bigint FROM ${TBL} WHERE v='after-promote'" </dev/null | tail -1)
-check "★★ 新主写入带分片 xid（xmin=$nxmin，应 < 1000；未继承打标时是原生大 xid）" \
-      "$([[ -n "$nxmin" && "$nxmin" -lt 1000 ]] && echo ok)" "ok"
+nxnext=$(PSQLV $NEWP -Atc "SELECT partdist.shard_xid_next(${NOID}::oid)" </dev/null | tail -1)
+check "★★ 新主写入带分片 xid（xmin=$nxmin, next=$nxnext；未继承打标时是原生大 xid）" \
+      "$([[ -n "$nxmin" && -n "$nxnext" && "$nxnext" -eq $((nxmin + 1)) ]] && echo ok)" "ok"
 
 # ★★ 另一个副本能回放新主的流（修复前恒报"未知 relfilelocator"）
 oerr=""; ook=""

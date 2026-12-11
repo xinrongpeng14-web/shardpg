@@ -350,6 +350,25 @@ check "B 收敛：可见 + clog COMMITTED cts=$dcts（$rb）" "${rb%%:*}" "ok"
 echo "========== [4] 心跳工作者自动清扫 =========="
 out=$(joined_txn "${KA[1]}" "${KB[1]}" | tail -1)
 check "第二笔跨分片事务提交" "$out" "txn_done"
+# T4.5② 广播通常在毫秒级抢先收敛 joined_txn；在非协调者节点 pport_b 上补一笔不走广播
+# （participants='{}'）的已决议未决事务，专门检验 TSO 心跳工作者异步 dtx_pending_sweep() 自动清扫与日志留痕。
+DTX4=$(PSQL $COORD -Atc "SELECT ((9::bigint&255)<<55)|((888::bigint&4194303)<<33)|776" </dev/null)
+S4=$(PSQL $COORD -Atc "SELECT tso_c_start()" </dev/null)
+G4=$((S4 + 90500))
+PSQL $pport_b -At </dev/null >/dev/null 2>&1 <<SQL
+BEGIN;
+SELECT pjoin(${G4}::bigint, ${S4}::bigint, ${gid_a}::bigint);
+SET citus.override_table_visibility TO false;
+INSERT INTO t45d_${gid_b} VALUES (${KB[2]}, 'swp_probe');
+PREPARE TRANSACTION 'citus_9_888_776_0';
+SQL
+PSQL $pport_b -q -c "SELECT partdist.dtx_note_coord(${DTX4}, ${gid_a});" </dev/null >/dev/null
+for cand in $pport_a $f1_a $f2_a; do
+  st4=$(PSQL $cand -Atc "SELECT state FROM partdist.pg_raft_group_status() WHERE group_id=${gid_a}" </dev/null 2>/dev/null)
+  if [[ "$st4" == "leader" ]]; then
+    PSQL $cand -q -c "SELECT partdist.dtx_decide(${gid_a}, ${DTX4}, 2, '{}'::bigint[], 0);" </dev/null >/dev/null 2>&1 && break
+  fi
+done
 conv=""
 for t in $(seq 1 60); do
   pa=$(PSQL $pport_a -Atc "SELECT partdist.dtx_pending_count()" </dev/null)
@@ -357,6 +376,7 @@ for t in $(seq 1 60); do
   [[ "$pa" == "0" && "$pb" == "0" ]] && { conv=ok; break; }
   sleep 1
 done
+PSQL $pport_b -q -c "ROLLBACK PREPARED 'citus_9_888_776_0';" </dev/null >/dev/null 2>&1 || true
 check "自动清扫在 ${t}s 内收敛两参与者" "$conv" "ok"
 # ★ T7.1 期修：日志布局不止一种，只查一种会假红。
 #   setup-raft.sh 建的环境写 <datadir>/startup.log；
@@ -367,8 +387,13 @@ check "自动清扫在 ${t}s 内收敛两参与者" "$conv" "ok"
 #      『自动清扫在 Ns 内收敛两参与者』是 PASS 的 —— 清扫**确实发生了**，
 #      红的只是取证路径。
 #   所以这里按"数据目录下的任何 .log + 数据目录同名 .log"一网打尽，
-#   别再按具体文件名猜布局。
-autolog=$(docker exec -u postgres "$CONTAINER" bash -c "cat /work/pg-cluster-data/*/*.log /work/pg-cluster-data/*.log 2>/dev/null | grep -c '未决 2PC 清扫收敛'" </dev/null)
+#   别再按具体文件名猜布局（异步清扫在下一次 TSO 心跳 ~3.3s 轮询结果时落日志，等最多 10s）。
+autolog=0
+for _lt in $(seq 1 10); do
+  autolog=$(docker exec -u postgres "$CONTAINER" bash -c "cat /work/pg-cluster-data/*/*.log /work/pg-cluster-data/*.log 2>/dev/null | grep -ac '未决 2PC 清扫收敛' || true" </dev/null | tail -1)
+  [[ -n "$autolog" && "$autolog" -ge 1 ]] && break
+  sleep 1
+done
 check "工作者清扫日志留痕（≥1，实际 $autolog）" "$([[ -n "$autolog" && "$autolog" -ge 1 ]] && echo ok)" "ok"
 
 echo "========== [5] ABORT 决议学习（清扫写 ABORTED）=========="
@@ -511,7 +536,7 @@ check "崩后收敛到 COMMITTED（$r7s）" "${r7s%%:*}" "ok"
 PSQL $pport_a -q -c "COMMIT PREPARED 'citus_9_888_779_0';" </dev/null >/dev/null 2>&1
 v7=0
 for t in $(seq 1 20); do
-  v7=$(PSQLV $pport_a -Atc "SELECT count(*) FROM t45d_${gid_a} WHERE id=${KA[4]}" </dev/null | tail -1)
+  v7=$(PSQLV $pport_a -c "SET pg_partdist.allow_replica_access=on;" -Atc "SELECT count(*) FROM t45d_${gid_a} WHERE id=${KA[4]}" </dev/null | tail -1)
   [[ "$v7" == "1" ]] && break
   PSQL $pport_a -q -c "SELECT partdist.dtx_pending_sweep();" </dev/null >/dev/null 2>&1
   sleep 1

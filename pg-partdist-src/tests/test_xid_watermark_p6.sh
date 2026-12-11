@@ -106,7 +106,7 @@ CATCH() { local t=$1; PSQL $f1 -Atc "SELECT partdist.replay_catchup(${foid}::reg
 PSQL $f1 -q -c "ALTER SYSTEM SET pg_partdist.replay_debug_trace = on;" </dev/null >/dev/null
 PSQL $f1 -q -c "SELECT pg_reload_conf();" </dev/null >/dev/null
 f1data=$(PSQL $f1 -Atc "SHOW data_directory" </dev/null)
-TRACE_N() { DEX bash -c "grep -ac '在分片 xid 宇宙，跳过原生 nextXid 推进' '$f1data/pg.log' 2>/dev/null || true" </dev/null; }
+TRACE_N() { DEX bash -c "cat '$f1data'/*.log '${f1data}.log' 2>/dev/null | grep -ac '在分片 xid 宇宙，跳过原生 nextXid 推进' || true" </dev/null | tail -1; }
 
 echo "================ [1] ★ 遗留流：未打标 ⇒ 老规则原样保留 ================"
 # 此刻 leader 还没打标，元组带的是**原生 xid**，那条规则对它仍然必需。

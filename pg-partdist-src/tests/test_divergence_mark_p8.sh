@@ -62,11 +62,13 @@ members="ARRAY[${pnode}, ${f1node}, ${f2node}]"
 st=""
 for round in 1 2 3; do
   PSQL $PA -q -c "SELECT partdist.pg_raft_group_create(${GID}, ${members});" </dev/null >/dev/null
-  sleep 3
   for p in $f1 $f2; do PSQL $p -q -c "SELECT partdist.pg_raft_group_create(${GID}, ${members});" </dev/null >/dev/null; done
+  PSQL $PA -q -c "SELECT partdist.pg_raft_group_campaign(${GID});" </dev/null >/dev/null 2>&1 || true
   for t in $(seq 1 20); do
     st=$(PSQL $PA -Atc "SELECT state FROM partdist.pg_raft_group_status() WHERE group_id=${GID}" </dev/null 2>/dev/null)
-    [[ "$st" == "leader" ]] && break; sleep 1
+    [[ "$st" == "leader" ]] && break
+    (( t % 5 == 0 )) && PSQL $PA -q -c "SELECT partdist.pg_raft_group_campaign(${GID});" </dev/null >/dev/null 2>&1 || true
+    sleep 1
   done
   [[ "$st" == "leader" ]] && break
   for p in $PA $f1 $f2; do PSQL $p -q -c "SELECT partdist.pg_raft_group_reset();" </dev/null >/dev/null 2>&1; done
@@ -76,6 +78,15 @@ check "分区组 leader 就位（落在 placement 主上）" "$st" "leader"
 for tn in $f1node $f2node; do
   r=$(PSQL $PA -Atc "SELECT partdist.provision_shard_replica(${GID}::bigint, ${tn})" </dev/null 2>&1 | tr '\n' ' ')
   check "  供给副本到 node ${tn}" "$([[ "$r" == shard=* ]] && echo ok)" "ok"
+done
+ldir="worker$((PA - 5432))"
+ar_guc=$(PSQL $PA -Atc "SELECT name FROM pg_settings WHERE name LIKE '%auto_repair%' AND vartype='bool' LIMIT 1" </dev/null 2>/dev/null || echo "")
+if [[ -n "$ar_guc" ]]; then
+  PSQL $PA -q -c "ALTER SYSTEM SET ${ar_guc} = off; SELECT pg_reload_conf();" </dev/null >/dev/null 2>&1 || true
+fi
+for _wt in $(seq 1 100); do
+  DEX test -f "/work/pg-cluster-data/${ldir}/pg_parwal/${SOID}/promoted" </dev/null 2>/dev/null && break
+  sleep 0.2
 done
 
 echo "================ [1] 干净态：没有分叉标记 ================"
@@ -113,17 +124,26 @@ echo "================ [4] ★★ 修复：重做物理基线 ⇒ 标记自动�
 st2=""
 for round in 1 2 3; do
   PSQL $PA -q -c "SELECT partdist.pg_raft_group_create(${GID}, ${members});" </dev/null >/dev/null 2>&1
-  sleep 3
   for p in $f1 $f2; do PSQL $p -q -c "SELECT partdist.pg_raft_group_create(${GID}, ${members});" </dev/null >/dev/null 2>&1; done
+  PSQL $PA -q -c "SELECT partdist.pg_raft_group_campaign(${GID});" </dev/null >/dev/null 2>&1 || true
   for t in $(seq 1 20); do
     st2=$(PSQL $PA -Atc "SELECT state FROM partdist.pg_raft_group_status() WHERE group_id=${GID}" </dev/null 2>/dev/null)
-    [[ "$st2" == "leader" ]] && break; sleep 1
+    [[ "$st2" == "leader" ]] && break
+    (( t % 5 == 0 )) && PSQL $PA -q -c "SELECT partdist.pg_raft_group_campaign(${GID});" </dev/null >/dev/null 2>&1 || true
+    sleep 1
   done
   [[ "$st2" == "leader" ]] && break
   for p in $PA $f1 $f2; do PSQL $p -q -c "SELECT partdist.pg_raft_group_reset();" </dev/null >/dev/null 2>&1; done
   sleep 2
 done
 check "  组已恢复（基线也要走 raft 写路径）" "$st2" "leader"
+for _wt in $(seq 1 75); do
+  qok=$(PSQL $PA -Atc "SELECT partdist.pg_raft_group_quorum_alive(${GID})" </dev/null 2>/dev/null || echo "")
+  if [[ "$qok" == "t" ]] && DEX test -f "/work/pg-cluster-data/${ldir}/pg_parwal/${SOID}/promoted" </dev/null 2>/dev/null; then
+    break
+  fi
+  sleep 0.2
+done
 # ★★ 用**一条命令**修：repair_diverged_shards() 扫全部带标记的分片、逐个重发
 #   基线。这把"见到标记就逐个分片手工重做"变成一次调用（批次 #9）。
 rp=$(PSQL $PA -Atc "SELECT partdist.repair_diverged_shards()" </dev/null 2>&1|tail -1)
@@ -149,6 +169,9 @@ d4=$(PSQL $PA -Atc "SELECT coalesce(partdist.shard_divergence(999999::oid),'CLEA
 check "★ 不存在的分片查标记 ⇒ 无标记（不报错）" "$d4" "CLEAN"
 
 echo "================ [6] 清理 ================"
+if [[ -n "${ar_guc:-}" ]]; then
+  PSQL $PA -q -c "ALTER SYSTEM RESET ${ar_guc}; SELECT pg_reload_conf();" </dev/null >/dev/null 2>&1 || true
+fi
 for p in $PA $f1 $f2; do
   PSQL $p -q -c "SELECT partdist.replay_disable('${TBL}'::regclass)" </dev/null >/dev/null 2>&1
   PSQL $p -q -c "SET citus.enable_ddl_propagation=off; DROP TABLE IF EXISTS ${TBL}" </dev/null >/dev/null 2>&1

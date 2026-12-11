@@ -54,7 +54,7 @@ echo "========== [0] 前置：节点/符号/函数/TSO 配置 =========="
 up=$(PSQL "$WPORT" -Atc "SELECT 1" </dev/null)
 check "worker :$WPORT 可用" "$up" "1"
 CDATA=$(PSQL "$CPORT" -Atc "SHOW data_directory" </dev/null)
-DEX rm -f "$CDATA/pg_tso_boot" </dev/null
+DEX rm -f "$CDATA/pg_tso_boot" "$CDATA/pg_tso_hwm" </dev/null
 PSQL "$CPORT" -v ON_ERROR_STOP=1 -q <<'SQL'
 SET citus.enable_ddl_propagation TO off;
 CREATE OR REPLACE FUNCTION partdist_tso_start_ts(int, bigint) RETURNS bigint
@@ -253,6 +253,7 @@ PSQL "$WPORT" -q -c "SELECT pg_reload_conf();" </dev/null >/dev/null
 sleep 1
 
 echo "========== [8] ★ boot 防呆（出口门禁：重启拒发号） =========="
+DEX rm -f "$CDATA/pg_tso_hwm" </dev/null
 restart_coord
 check "coordinator 重启存活" "$?" "0"
 neg "重启后发号被拒（响亮停摆）" "boot 标记" "$CPORT" "SELECT partdist_tso_start_ts(2, 0)"
@@ -261,7 +262,7 @@ check "status 报 blocked=t" "$(echo "$st" | grep -oc 'blocked=t')" "1"
 # errdetail 会内嵌远端 "ERROR:" 串，按特征文案计数而非 ERROR 行数
 fcw=$(PSQL "$WPORT" -Atc "SELECT count(*) FROM p3si" </dev/null 2>&1 | grep -c "TSO 不可达")
 check "worker 侧读经 RPC 传导 fail-closed" "$fcw" "1"
-DEX rm -f "$CDATA/pg_tso_boot" </dev/null
+DEX rm -f "$CDATA/pg_tso_boot" "$CDATA/pg_tso_hwm" </dev/null
 restart_coord
 check "删标记重启 = 新纪元" "$?" "0"
 tn=$(PSQL "$CPORT" -Atc "SELECT partdist_tso_start_ts(2, 0)" </dev/null)
@@ -277,7 +278,7 @@ PSQL "$WPORT" -q -c "DROP FUNCTION IF EXISTS tso_c_start(); DROP FUNCTION IF EXI
 PSQL "$CPORT" -q -c "ALTER SYSTEM RESET pg_partdist.tso_master;" </dev/null >/dev/null
 PSQL "$CPORT" -q -c "ALTER SYSTEM RESET pg_partdist.tso_lease_ms;" </dev/null >/dev/null
 PSQL "$CPORT" -q -c "DROP FUNCTION IF EXISTS partdist_tso_start_ts(int,bigint); DROP FUNCTION IF EXISTS partdist_tso_commit_ts(); DROP FUNCTION IF EXISTS partdist_tso_heartbeat(int,bigint); DROP FUNCTION IF EXISTS partdist_global_safe_ts(); DROP FUNCTION IF EXISTS partdist_tso_status();" </dev/null >/dev/null
-DEX rm -f "$CDATA/pg_tso_boot" </dev/null
+DEX rm -f "$CDATA/pg_tso_boot" "$CDATA/pg_tso_hwm" </dev/null
 restart_coord >/dev/null 2>&1
 health_check_no_crash
 

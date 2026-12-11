@@ -220,7 +220,7 @@ rotate_logs() {
   #   不重启，当前实例照样拒发号。而这里刚好是全批唯一一次"所有节点都停着"的
   #   时刻，删完再拉起，整批就以一个干净纪元起跑。
   docker exec -i -u postgres "$C" bash -lc \
-    'rm -f /work/pg-cluster-data/coordinator/pg_tso_boot' >/dev/null 2>&1
+    'rm -f /work/pg-cluster-data/coordinator/pg_tso_boot /work/pg-cluster-data/coordinator/pg_tso_hwm' >/dev/null 2>&1
   docker exec -i -u postgres "$C" bash -lc "
     n=0
     for f in /work/pg-cluster-data/*/*.log /work/pg-cluster-data/*.log; do
@@ -349,7 +349,7 @@ tso_epoch_reset_if_blocked() {
   started=$(PS 5432 -Atc "SELECT floor(extract(epoch FROM pg_postmaster_start_time()))::bigint" </dev/null 2>/dev/null)
   [[ "$started" =~ ^[0-9]+$ ]] || return 0
   [[ "$mtime" -lt "$started" ]] || return 0 # 标记是本实例自己写的：没被拦
-  DEX rm -f "$cdata/pg_tso_boot" </dev/null 2>/dev/null
+  DEX rm -f "$cdata/pg_tso_boot" "$cdata/pg_tso_hwm" </dev/null 2>/dev/null
   DEX /work/pg-install/bin/pg_ctl -D "$cdata" -m fast -l "$cdata/pg.log" \
       restart -w -t 40 </dev/null >/dev/null 2>&1
   for i in $(seq 1 30); do

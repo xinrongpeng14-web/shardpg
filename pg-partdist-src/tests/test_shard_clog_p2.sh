@@ -163,7 +163,7 @@ check "redo 落账：ABORTED 持久"   "$(PSQL "$WPORT" -Atc "SELECT sclog_read(
 check "无主事务已被认领改判 ABORTED" "$(PSQL "$WPORT" -Atc "SELECT sclog_read($OB::oid,${SB3}::bigint)" </dev/null)" "3"
 check "跳号洞一并改判（sxid=2000）" "$(PSQL "$WPORT" -Atc "SELECT sclog_read($OB::oid,2000::bigint)" </dev/null)" "3"
 check "认领上限之上未动（4099=洞）" "$(PSQL "$WPORT" -Atc "SELECT sclog_read($OB::oid,4099::bigint)" </dev/null)" "0"
-wmv=$(DEX od -An -tu4 "$DATADIR/pg_shard_xid/$OB" </dev/null | tr -s ' ' | sed 's/^ //;s/ $//')
+wmv=$(DEX od -An -v -tu4 "$DATADIR/pg_shard_xid/$OB" </dev/null | tr -s ' \n' ' ' | awk '{if($1==1398289202) print $3,$4,$5,$6; else print $1,$2,$3,$4}')
 # T5.1 起水位文件扩为 16 字节 {alloc_wm, claim_wm, clog_truncate_before,
 # shard_vacuum_xid}；后两者在没跑过 vacuum 的分片上恒为 0。
 check "水位文件 {4099,4099,0,0}" "$wmv" "4099 4099 0 0"
