@@ -8,6 +8,12 @@ CREATE OR REPLACE FUNCTION partdist.dtx_refresh(bigint)
 RETURNS boolean LANGUAGE c STRICT VOLATILE
 AS '$libdir/pg_raft', 'pg_raft_dtx_refresh';
 REVOKE ALL ON FUNCTION partdist.dtx_refresh(bigint) FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.dtx_try_refresh(bigint)
+RETURNS boolean LANGUAGE c STRICT VOLATILE
+AS '$libdir/pg_raft', 'pg_raft_dtx_try_refresh';
+REVOKE ALL ON FUNCTION partdist.dtx_try_refresh(bigint) FROM PUBLIC;
+COMMENT ON FUNCTION partdist.dtx_try_refresh(bigint) IS
+    'Best-effort idle index refresh. Returns false when replication is busy; required decision barriers continue to use dtx_refresh.';
 REVOKE ALL ON FUNCTION partdist.dtx_choose_commit(bigint,bigint,bigint[]) FROM PUBLIC;
 COMMENT ON FUNCTION partdist.dtx_choose_commit(bigint,bigint,bigint[]) IS
     'Replicate irrevocable COMMIT before requesting commit_ts. Returns 1 for COMMIT, 2 for an existing ABORT, NULL on a non-leader. No visibility is published until the timestamped decision is replicated.';

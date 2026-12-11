@@ -1,4 +1,6 @@
 #include "pg_raft.h"
+#include "raft_data_log.h"
+#include "perf_stats.h"
 
 #include "miscadmin.h"
 #include "storage/ipc.h"
@@ -15,6 +17,7 @@ int  pg_raft_self_connect_timeout_s = 10;   /* P7-N8 */
 bool pg_raft_loopback_node_names = true;    /* coordinator/master/worker1..3 ⇒ 127.0.0.1 */
 int  pg_raft_peer_connect_timeout_s = 1;    /* 连别的节点（探活 / RPC）的建连超时 */
 int  pg_raft_replicate_batch_max = 32;      /* P7-N41 */
+bool pg_raft_single_member_fast_commit = false;
 int  pg_raft_probe_fail_threshold = 2;
 int  pg_raft_leader_lease_ms = 10000;
 int  pg_raft_coordinator_node_id = 1;
@@ -25,7 +28,8 @@ LWLock           *RaftLeaderLock = NULL;
 Size
 pg_raft_shmem_size(void)
 {
-    return MAXALIGN(sizeof(RaftLeaderShmem)) + pg_raft_consensus_shmem_size();
+    return MAXALIGN(sizeof(RaftLeaderShmem)) + pg_raft_consensus_shmem_size() +
+           raft_data_log_shmem_size() + RaftPerfShmemSize();
 }
 
 void
@@ -33,6 +37,10 @@ pg_raft_shmem_request(void)
 {
     RequestAddinShmemSpace(pg_raft_shmem_size());
     RequestNamedLWLockTranche("pg_raft", 1);
+    RequestNamedLWLockTranche("pg_raft_hardstate", pg_raft_max_groups);
+    RequestNamedLWLockTranche("pg_raft_prepare_store", 2);
+    RequestNamedLWLockTranche("pg_raft_rmb_coalesce", 32);
+    raft_data_log_shmem_request();
 }
 
 void
@@ -55,6 +63,8 @@ pg_raft_shmem_startup(void)
 
     /* 真 Raft 共识的共享内存段 */
     pg_raft_consensus_shmem_init();
+    raft_data_log_shmem_init();
+    RaftPerfShmemInit();
 
     LWLockRelease(AddinShmemInitLock);
 }

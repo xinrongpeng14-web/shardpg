@@ -1,14 +1,16 @@
 MODULE_big = pg_raft
 OBJS = \
+	src/perf_stats.o \
 	src/pg_raft.o \
 	src/raft_leader.o \
+	src/raft_data_log.o \
 	src/raft_consensus.o \
 	src/raft_apply.o \
 	src/raft_remote.o \
 	src/topology_monitor.o
 
 EXTENSION = pg_raft
-DATA = sql/pg_raft--1.0.sql sql/first_shard_decision.sql
+DATA = sql/pg_raft--1.0.sql sql/first_shard_decision.sql sql/raft_log_uncommitted_index.sql
 
 PG_CONFIG ?= $(if $(wildcard $(CURDIR)/../pg-install/bin/pg_config),$(CURDIR)/../pg-install/bin/pg_config,pg_config)
 

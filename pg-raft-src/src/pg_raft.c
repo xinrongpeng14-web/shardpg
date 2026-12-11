@@ -10,6 +10,7 @@
 #include "storage/ipc.h"
 #include "storage/lwlock.h"
 #include "storage/shmem.h"
+#include "perf_stats.h"
 #include "utils/builtins.h"
 #include "utils/json.h"
 #include "utils/memutils.h"
@@ -1082,10 +1083,16 @@ _PG_init(void)
 
         *rv = (void *) pg_raft_data_group_role;
     }
+    {
+        void **rv = find_rendezvous_variable("pg_raft_is_single_member_fn");
+
+        *rv = (void *) pg_raft_is_single_member_partition;
+    }
 
     /* POSTMASTER GUC 只能在 shared_preload 阶段注册；CREATE EXTENSION 会再次加载 .so */
     if (process_shared_preload_libraries_in_progress)
     {
+        RaftPerfDefineGuc();
         DefineCustomIntVariable("pg_raft.node_id",
                                 "Local node id for control-plane Raft.",
                                 NULL, &pg_raft_node_id, 1, 1, 65534,
@@ -1158,8 +1165,20 @@ _PG_init(void)
                             "P7-N41: records queued behind the replication claim are shipped in one "
                             "multi-entry AppendEntries to all members concurrently, and each follower "
                             "fsyncs once per batch. 1 = legacy one-record-per-round path.",
-                            &pg_raft_replicate_batch_max, 32, 1, 100,
+                            &pg_raft_replicate_batch_max, 32, 1, 500,
                             PGC_SIGHUP, 0, NULL, NULL, NULL);
+
+    DefineCustomBoolVariable("pg_raft.prepare_log_batch",
+                             "Combine ready PREPARE log appends from different local data groups.",
+                             "Only the local synchronous SQL write is shared. Each group still confirms separately.",
+                             &pg_raft_prepare_log_batch, false,
+                             PGC_SIGHUP, 0, NULL, NULL, NULL);
+
+    DefineCustomBoolVariable("pg_raft.single_member_fast_commit",
+                             "Fast commit for single-member data groups (REPLICAS=0 only).",
+                             "Skip raft_log persistence/fsync on 1-member data groups while preserving leader write fence.",
+                             &pg_raft_single_member_fast_commit, false,
+                             PGC_SIGHUP, 0, NULL, NULL, NULL);
 
     DefineCustomIntVariable("pg_raft.probe_interval_ms",
                             "Topology probe interval in milliseconds.",
@@ -1202,8 +1221,10 @@ _PG_init(void)
      */
     {
         void **rv = find_rendezvous_variable("partdist_partwal_replicate_hook");
+        void **brv = find_rendezvous_variable("partdist_partwal_replicate_batch_hook");
 
         *rv = (void *) pg_raft_partwal_replicate;
+        *brv = (void *) pg_raft_partwal_replicate_batch;
     }
 
     DefineCustomBoolVariable("pg_raft.dtx_2pc_enabled",

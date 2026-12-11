@@ -32,6 +32,11 @@ ALTER TABLE raft_log ADD COLUMN IF NOT EXISTS group_id BIGINT NOT NULL DEFAULT 0
 DROP INDEX IF EXISTS idx_raft_log_log_index;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_raft_log_group_index
     ON raft_log(group_id, log_index);
+-- Keep commit marking proportional to the outstanding log tail, including
+-- holes skipped because another writer owns the row. Do not trust a high-water
+-- mark to prove that those holes were marked.
+CREATE INDEX IF NOT EXISTS idx_raft_log_uncommitted
+    ON raft_log(group_id, log_index) WHERE committed = false;
 
 -- 组注册表：重启后 shmem 只剩控制面组，数据组由此恢复。
 CREATE TABLE IF NOT EXISTS raft_group (
@@ -158,6 +163,10 @@ CREATE OR REPLACE FUNCTION pg_raft_group_drain_apply(p_group_id bigint)
     RETURNS bigint LANGUAGE c VOLATILE
     AS 'MODULE_PATHNAME', 'pg_raft_group_drain_apply';
 
+CREATE OR REPLACE FUNCTION pg_raft_group_is_leader(p_group_id bigint)
+    RETURNS boolean LANGUAGE c VOLATILE
+    AS 'MODULE_PATHNAME', 'pg_raft_group_is_leader';
+
 CREATE OR REPLACE FUNCTION dtx_status(
     p_coord_gsid bigint,
     p_dtxid bigint
@@ -270,6 +279,13 @@ CREATE OR REPLACE FUNCTION pg_raft_append_entries_batch(
 
 COMMENT ON FUNCTION pg_raft_append_entries_batch(bigint, integer, bigint, bigint, bigint, bigint, bigint[], bigint, text[], text[]) IS
     'P7-N41 批量 AppendEntries：数据组一批 parwal 记录一条 RPC、对端一次 fsync。';
+
+CREATE OR REPLACE FUNCTION pg_raft_append_entries_multi_bin(p_req bytea)
+    RETURNS bytea LANGUAGE c STRICT VOLATILE
+    AS 'MODULE_PATHNAME', 'pg_raft_append_entries_multi_bin';
+
+COMMENT ON FUNCTION pg_raft_append_entries_multi_bin(bytea) IS
+    'R5 跨分片二进制批量 AppendEntries：单条 RPC 携带多组原始 PartWAL 字节，对端逐组校验并在单次落盘后返回逐组确认。';
 
 CREATE OR REPLACE FUNCTION pg_raft_apply_committed()
     RETURNS boolean LANGUAGE c STRICT VOLATILE
@@ -647,7 +663,8 @@ BEGIN
     SELECT last_log_index > commit_index INTO has_tail
       FROM partdist.pg_raft_group_status()
      WHERE group_id = p_group_id
-     ORDER BY (state = 'leader') DESC LIMIT 1;
+       AND state = 'leader'
+     LIMIT 1;
     IF coalesce(has_tail, false) THEN
         BEGIN
             noop_idx := partdist.pg_raft_group_propose(p_group_id, 'OP_NOOP', '{}');
@@ -1033,6 +1050,24 @@ CREATE OR REPLACE FUNCTION partdist.dtx_refresh(bigint)
 RETURNS boolean LANGUAGE c STRICT VOLATILE
 AS '$libdir/pg_raft', 'pg_raft_dtx_refresh';
 REVOKE ALL ON FUNCTION partdist.dtx_refresh(bigint) FROM PUBLIC;
+CREATE OR REPLACE FUNCTION partdist.dtx_try_refresh(bigint)
+RETURNS boolean LANGUAGE c STRICT VOLATILE
+AS '$libdir/pg_raft', 'pg_raft_dtx_try_refresh';
+REVOKE ALL ON FUNCTION partdist.dtx_try_refresh(bigint) FROM PUBLIC;
+COMMENT ON FUNCTION partdist.dtx_try_refresh(bigint) IS
+    'Best-effort idle index refresh. Returns false when replication is busy; required decision barriers continue to use dtx_refresh.';
 REVOKE ALL ON FUNCTION partdist.dtx_choose_commit(bigint,bigint,bigint[]) FROM PUBLIC;
 COMMENT ON FUNCTION partdist.dtx_choose_commit(bigint,bigint,bigint[]) IS
     'Replicate irrevocable COMMIT before requesting commit_ts. Returns 1 for COMMIT, 2 for an existing ABORT, NULL on a non-leader. No visibility is published until the timestamped decision is replicated.';
+-- Cumulative, nontransactional performance counters (reset only at restart).
+-- Format version 1; no SQL writes, persistence, or reset side effects.
+CREATE OR REPLACE FUNCTION partdist.pg_raft_perf_stats()
+RETURNS TABLE(
+    stage text, scope text, enabled boolean,
+    calls bigint, errors bigint, skips bigint,
+    total_ns bigint, max_ns bigint, wait_ns bigint, max_wait_ns bigint,
+    hold_ns bigint, max_hold_ns bigint, matched_rows bigint,
+    saturated boolean, format_version integer
+) LANGUAGE c VOLATILE
+AS 'MODULE_PATHNAME', 'pg_raft_perf_stats';
+

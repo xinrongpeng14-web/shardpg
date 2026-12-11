@@ -23,6 +23,8 @@
  * partdist 元数据表，使任意 Leader 节点都能接管控制面。
  */
 #include "pg_raft.h"
+#include "raft_data_log.h"
+#include "perf_stats.h"
 
 #include "access/xact.h"             /* 内核补丁 0004：pre_record_commit_hook */
 #include "access/transam.h"          /* P7-N115：prepared 事务的结局（TransactionIdDidCommit） */
@@ -36,11 +38,16 @@
 #include "storage/fd.h"
 #include "postmaster/postmaster.h"   /* PostPortNumber：dtx 恢复连回本节点 */
 #include "storage/procarray.h"
+#include "storage/proc.h"
 #include "storage/shmem.h"
 #include "storage/spin.h"
+#include "storage/condition_variable.h"
+#include "storage/lwlock.h"
 #include "lib/stringinfo.h"
 #include "catalog/pg_type.h"
 #include "catalog/pg_namespace.h"
+#include "catalog/namespace.h"
+#include "commands/dbcommands.h"
 #include "pgstat.h"
 #include "utils/lsyscache.h"
 #include "utils/rel.h"
@@ -71,7 +78,7 @@
 
 /* 1 coordinator + 16 worker 拓扑共 17 个 group0 成员；parse_peers 超限会静默丢弃 */
 #define RAFT_MAX_PEERS     32
-#define RAFT_LOG_CAPACITY  128
+#define RAFT_LOG_CAPACITY  512
 
 /* data_entry_apply 返回 false 的原因（写进 RaftLogShmem.last_apply_fail） */
 #define RAFT_APPLYFAIL_NONE       0
@@ -116,6 +123,10 @@
  * **提交点语义完全不变**。
  */
 static bool in_txn_replication = false;
+/* True ONLY inside user PRE_COMMIT / PRE_PREPARE PartWAL replication hooks:
+ * never mutate partdist.dtx_decision / dtx_commit_decided inside a user xact
+ * that may subsequently enter PREPARE TRANSACTION and hold row/index locks! */
+static bool in_user_hook_replication = false;
 #define RAFT_HARDSTATE_MAGIC   UINT32_C(0x52484654)
 /*
  * v2 起 hardstate 增加 last_applied。v1 文件仍可读（last_applied 视为 0），
@@ -290,6 +301,7 @@ typedef struct RaftGroupState
     bool                replicate_in_progress; /* 本组的 prepare 复制正在进行（串行化，见 replicate_claim） */
     int                 replicate_pid;         /* 持有者 backend PID；持有者消失时由等待者回收 */
     TimestampTz         replicate_wait_seen;   /* P7-N99：最近一次有人在 replicate_claim 里排队的时刻（追平通道见到就让路） */
+    ConditionVariable   replicate_cv;          /* R10: zero-polling wakeup on claim release */
     int                 n_members;
     int                 members[RAFT_MAX_PEERS];
 
@@ -316,20 +328,14 @@ typedef struct RaftGroupState
     int64               pending_cfg_index;  /* 未提交的 CONFIG 条目 index；0 = 无 */
     int                 n_committed_members;
     int                 committed_members[RAFT_MAX_PEERS];
-    /*
-     * P7-N41：hardstate 落盘去重。合并心跳之后每台 worker 每秒要处理 ~100 个组的心跳，
-     * 原来每条心跳都 open/write/fsync/rename 一次 hardstate —— 而绝大多数心跳里
-     * term/vote/commit/applied 一个都没变。这里记下"文件里现在是什么"，没变就不写。
-     * 受 cons.mutex 保护。只有在**唯一写者**完成时才记账：并发写者的 rename 先后
-     * 不可知，有过重叠就把记账作废（下一次必写），保证 hs_saved_valid ⇒ 文件内容 == hs_saved_*。
-     */
-    int                 hs_writers;
-    bool                hs_overlap;
+    /* Protected by the per-slot hardstate LWLock, including disk I/O. */
     bool                hs_saved_valid;
     int64               hs_saved_term;
     int                 hs_saved_vote;
     int64               hs_saved_commit;
     int64               hs_saved_applied;
+    int64               hs_saved_base;
+    int64               hs_saved_base_term;
     /*
      * P7-N41：raft_log.committed 已标到哪。原来每条心跳都跑一次
      * UPDATE ... WHERE committed=false（百组 × 每秒），绝大多数一行都不改。
@@ -337,6 +343,7 @@ typedef struct RaftGroupState
      * 截断 / 删行时水位退回。
      */
     int64               sql_marked_upto;
+    uint64              sql_mark_generation; /* log.mutex; fences concurrent repairs */
     /*
      * P7-N57（2026-10-04）：本节点**已知**没有该组的分片副本（拒收过数据条目，或当选后
      * 升主前置判了不可升主）。这种成员不主动竞选 —— 否则两个都没数据的成员之间互相投票、
@@ -344,6 +351,7 @@ typedef struct RaftGroupState
      * 漂到 23）。收到数据条目且本地已有分片时清掉。只在 tick 里读、在 RPC 后端里写，布尔量无需加锁。
      */
     bool                no_local_shard;
+    Oid                 cached_local_oid;
     /*
      * ★ P7-N46 根因（2026-10-04）：SQL 日志要从哪个 index 起按环重写（0 = 不需要）。
      * 写 raft_log 行的事务（AppendEntries RPC / 提案会话）后来回滚时，行随之撤销，
@@ -351,6 +359,8 @@ typedef struct RaftGroupState
      * 下一个有 SPI 的落盘点（persist_log_entry_sql）按环把那一段补写回去。
      */
     int64               repersist_from;
+    bool                prepare_store_uncertain;
+    int64               prepare_store_from;  /* log.mutex; earliest staged local append */
     /*
      * ★ P7-N115（2026-10-21）：PREPARE 掉的事务里写过本组 raft_log 行的，记下事务号和 index 范围。
      * 事务一 PREPARE，上面那套回滚回调就管不着了：之后的 ROLLBACK PREPARED 在别的会话里执行，
@@ -375,6 +385,69 @@ typedef struct RaftGroupState
     RaftLogShmem        log;
 } RaftGroupState;
 
+/* Bounded shared input. Oversize requests use their original storage connection. */
+#define PREPARE_STORE_SLOTS 16
+#define PREPARE_STORE_BYTES (16 * 1024)
+
+/* R11: Cross-backend RMB1 replication coalescer per (peer, lane). */
+#define RMB_COALESCE_PEERS      4
+#define RMB_COALESCE_LANES      4
+#define RMB_COALESCE_SLOTS      16
+#define RMB_SLOT_MAX_GROUPS     32
+#define RMB_SLOT_BYTES          (192 * 1024)
+
+typedef enum RmbSlotState
+{
+    RMB_SLOT_FREE = 0,
+    RMB_SLOT_READY,
+    RMB_SLOT_INFLIGHT,
+    RMB_SLOT_DONE
+} RmbSlotState;
+
+typedef struct RmbSlotGroupRes
+{
+    int64           gid;
+    int64           rterm;
+    int32           rok;
+    bool            got_reply;
+} RmbSlotGroupRes;
+
+typedef struct RmbCoalesceSlot
+{
+    RmbSlotState    state;
+    int             owner_pid;
+    int             ngroups;
+    int             nentries;
+    int32           payload_len;
+    bool            rpc_ok;
+    RmbSlotGroupRes groups[RMB_SLOT_MAX_GROUPS];
+    char            payload[RMB_SLOT_BYTES];
+} RmbCoalesceSlot;
+
+typedef struct RmbCoalesceShmem
+{
+    RmbCoalesceSlot slots[RMB_COALESCE_PEERS][RMB_COALESCE_LANES][RMB_COALESCE_SLOTS];
+} RmbCoalesceShmem;
+
+typedef enum PrepareStoreState
+{
+    STORE_FREE, STORE_READY, STORE_WRITING, STORE_DONE, STORE_FAILED
+} PrepareStoreState;
+
+typedef struct PrepareStoreRequest
+{
+    PrepareStoreState state;
+    Oid               db;
+    int               phase;
+    int               nrows;
+    int64             gid;
+    int               owner;
+    int               group_slot;
+    int64             term;
+    int64             first;
+    char              tuples[PREPARE_STORE_BYTES];
+} PrepareStoreRequest;
+
 typedef struct RaftGroupTable
 {
     slock_t         mutex;              /* 仅保护注册表本身（in_use/group_id/members） */
@@ -387,6 +460,7 @@ typedef struct RaftGroupTable
     int64           tomb_gid[64];
     TimestampTz     tomb_at[64];
     int             tomb_next;
+    PrepareStoreRequest prepare_store[PREPARE_STORE_SLOTS];
     RaftGroupState  groups[FLEXIBLE_ARRAY_MEMBER];
 } RaftGroupTable;
 
@@ -432,7 +506,15 @@ int   pg_raft_propose_wait_ms = 10000;
 int   pg_raft_catchup_interval_ms = 5000;
 int   pg_raft_compact_threshold = 500;
 
+bool pg_raft_prepare_log_batch = false;
 static RaftGroupTable *RaftGroups = NULL;
+static LWLock *PrepareQueueLock;
+static LWLock *PrepareWriterLock;
+static RmbCoalesceShmem *RmbCoalesce = NULL;
+static LWLock *RmbQueueLock[RMB_COALESCE_PEERS][RMB_COALESCE_LANES];
+static LWLock *RmbSendLock[RMB_COALESCE_PEERS][RMB_COALESCE_LANES];
+/* Locks live outside reusable group slots; never memset a lock with waiters. */
+static LWLockPadded *HardStateLocks = NULL;
 
 static RaftPeer peers[RAFT_MAX_PEERS];
 static int      n_peers = 0;
@@ -489,6 +571,7 @@ static int64 group_local_partition(RaftGroupCtx *ctx);
 static bool raft_spi_ctx = false;
 
 static bool raft_persist_spi_begin(bool *spi_owned);
+static PGresult *pq_exec_bounded(PGconn *conn, const char *sql);
 static bool raft_config_persist(RaftGroupCtx *ctx, const char *payload);
 static void group_apply_pending(RaftGroupCtx *ctx);
 static bool dtx_dtxid_from_gid(const char *gid, int64 *dtxid);
@@ -520,11 +603,18 @@ static void control_maybe_compact(RaftGroupCtx *ctx);
 
 /* ---- 共享内存 ---- */
 
-Size
-pg_raft_consensus_shmem_size(void)
+static Size
+pg_raft_groups_shmem_size(void)
 {
     return MAXALIGN(offsetof(RaftGroupTable, groups) +
                     mul_size((Size) pg_raft_max_groups, sizeof(RaftGroupState)));
+}
+
+Size
+pg_raft_consensus_shmem_size(void)
+{
+    return add_size(pg_raft_groups_shmem_size(),
+                    MAXALIGN(sizeof(RmbCoalesceShmem)));
 }
 
 static void
@@ -572,27 +662,55 @@ raft_group_init_slot(RaftGroupState *g, int64 group_id,
     g->last_data_plsn = 0;
     g->replicate_in_progress = false;
     g->replicate_pid = 0;
+    ConditionVariableInit(&g->replicate_cv);
 }
 
 void
 pg_raft_consensus_shmem_init(void)
 {
     bool found;
+    bool rmb_found;
+    int  p, l;
+
+    LWLockPadded *prepare_locks = GetNamedLWLockTranche("pg_raft_prepare_store");
+    LWLockPadded *rmb_locks = GetNamedLWLockTranche("pg_raft_rmb_coalesce");
+
+    PrepareQueueLock = &prepare_locks[0].lock;
+    PrepareWriterLock = &prepare_locks[1].lock;
+    for (p = 0; p < RMB_COALESCE_PEERS; p++)
+    {
+        for (l = 0; l < RMB_COALESCE_LANES; l++)
+        {
+            int idx = (p * RMB_COALESCE_LANES + l) * 2;
+            RmbQueueLock[p][l] = &rmb_locks[idx].lock;
+            RmbSendLock[p][l] = &rmb_locks[idx + 1].lock;
+        }
+    }
+    HardStateLocks = GetNamedLWLockTranche("pg_raft_hardstate");
 
     RaftGroups = (RaftGroupTable *)
-        ShmemInitStruct("pg_raft_groups", pg_raft_consensus_shmem_size(), &found);
+        ShmemInitStruct("pg_raft_groups", pg_raft_groups_shmem_size(), &found);
 
     if (!found)
     {
-        memset(RaftGroups, 0, pg_raft_consensus_shmem_size());
+        int gi;
+
+        memset(RaftGroups, 0, pg_raft_groups_shmem_size());
         SpinLockInit(&RaftGroups->mutex);
         RaftGroups->max_groups = pg_raft_max_groups;
         RaftGroups->n_groups = 0;
+        for (gi = 0; gi < pg_raft_max_groups; gi++)
+            ConditionVariableInit(&RaftGroups->groups[gi].replicate_cv);
         /* 控制面组恒存在，且成员为全体 peers（members 留空表示全体） */
         raft_group_init_slot(&RaftGroups->groups[0], RAFT_CONTROL_GROUP, NULL, 0);
         RaftGroups->n_groups = 1;
         raft_hardstate_tmp_cleanup();       /* P7-N110 */
     }
+
+    RmbCoalesce = (RmbCoalesceShmem *)
+        ShmemInitStruct("pg_raft_rmb_coalesce", MAXALIGN(sizeof(RmbCoalesceShmem)), &rmb_found);
+    if (!rmb_found)
+        memset(RmbCoalesce, 0, sizeof(RmbCoalesceShmem));
 }
 
 /* 填充 ctx；组不存在返回 false */
@@ -1228,23 +1346,71 @@ entry_partition_lsn(const char *payload)
     return (int64) v;
 }
 
+/* Cache the plan only. Mapping rows and flush positions must be read again
+ * under the caller's snapshot on every invocation. */
+static SPIPlanPtr
+raft_saved_plan(SPIPlanPtr *slot, const char *sql, int nargs, Oid *types)
+{
+    if (*slot == NULL)
+    {
+        SPIPlanPtr plan = SPI_prepare(sql, nargs, types);
+
+        if (plan == NULL || SPI_keepplan(plan) != 0)
+            elog(ERROR, "pg_raft: could not prepare storage query: %s",
+                 SPI_result_code_string(SPI_result));
+        *slot = plan;
+    }
+    return *slot;
+}
+
+typedef bool (*PartWALFollowerAppendHookFn)(Oid partition_id,
+                                            int64 partition_lsn,
+                                            XLogRecPtr orig_lsn,
+                                            int32 rmid,
+                                            int32 info,
+                                            int32 flags,
+                                            int64 gxid,
+                                            const char *raw_data,
+                                            uint32 data_len,
+                                            bool fresh_append);
+typedef void (*PartWALDeferBeginHookFn)(void);
+typedef int  (*PartWALDeferEndHookFn)(void);
+typedef void (*PartWALDeferResetHookFn)(void);
+typedef uint64 (*PartWALFlushLsnHookFn)(Oid partition_id);
+
+static bool raft_defer_fmap_sql = false;
+
+typedef struct DeferredFmapUpdate
+{
+    Oid     local_oid;
+    int64   plsn;
+    int64   group_id;
+} DeferredFmapUpdate;
+
+#define MAX_DEFERRED_FMAP 256
+static DeferredFmapUpdate deferred_fmap[MAX_DEFERRED_FMAP];
+static int                n_deferred_fmap = 0;
+
 /* 本节点承载该组分片的本地 OID（P0：global_shard_id -> local_oid） */
 static int64
 group_local_partition(RaftGroupCtx *ctx)
 {
-    StringInfoData sql;
+    static SPIPlanPtr plan;
+    Oid            type = INT8OID;
+    Datum          value = Int64GetDatum(ctx->group_id);
     bool           spi_owned;
     bool           isnull;
     int64          local_oid = 0;
 
+    if (ctx->g != NULL && OidIsValid(ctx->g->cached_local_oid))
+        return (int64) ctx->g->cached_local_oid;
+
     if (!raft_persist_spi_begin(&spi_owned))
         return 0;
 
-    initStringInfo(&sql);
-    appendStringInfo(&sql,
-                     "SELECT partdist.local_partition_for_shard(%lld)::bigint",
-                     (long long) ctx->group_id);
-    if (SPI_execute(sql.data, true, 1) == SPI_OK_SELECT && SPI_processed > 0)
+    raft_saved_plan(&plan, "SELECT partdist.local_partition_for_shard($1)::bigint",
+                    1, &type);
+    if (SPI_execute_plan(plan, &value, NULL, true, 1) == SPI_OK_SELECT && SPI_processed > 0)
     {
         local_oid = DatumGetInt64(SPI_getbinval(SPI_tuptable->vals[0],
                                                 SPI_tuptable->tupdesc,
@@ -1252,8 +1418,9 @@ group_local_partition(RaftGroupCtx *ctx)
         if (isnull)
             local_oid = 0;
     }
-    pfree(sql.data);
     raft_persist_spi_end(spi_owned);
+    if (local_oid > 0 && ctx->g != NULL)
+        ctx->g->cached_local_oid = (Oid) local_oid;
     return local_oid;
 }
 
@@ -1311,12 +1478,22 @@ data_entry_fetch_hex(RaftGroupCtx *ctx, int64 partition_lsn)
 static int64
 data_local_flush_plsn(RaftGroupCtx *ctx)
 {
-    StringInfoData sql;
-    bool           spi_owned;
-    int64          local_oid = group_local_partition(ctx);
-    int64          v = -1;
+    static void       **flsn_rv = NULL;
+    PartWALFlushLsnHookFn flsn_fn;
+    StringInfoData      sql;
+    bool                spi_owned;
+    int64               local_oid = group_local_partition(ctx);
+    int64               v = -1;
 
-    if (local_oid <= 0 || !raft_persist_spi_begin(&spi_owned))
+    if (local_oid <= 0)
+        return -1;
+    if (flsn_rv == NULL)
+        flsn_rv = find_rendezvous_variable("partdist_partwal_flush_lsn_hook");
+    flsn_fn = (PartWALFlushLsnHookFn) *flsn_rv;
+    if (flsn_fn != NULL)
+        return (int64) flsn_fn((Oid) local_oid);
+
+    if (!raft_persist_spi_begin(&spi_owned))
         return -1;
     initStringInfo(&sql);
     appendStringInfo(&sql, "SELECT partdist.get_partition_flush_lsn(%u::oid)", (unsigned) local_oid);
@@ -1401,7 +1578,14 @@ static bool
 data_entry_store(RaftGroupCtx *ctx, const char *payload, const char *data_hex,
                  bool fresh_append)
 {
-    StringInfoData sql;
+    static SPIPlanPtr plans[2];
+    const char    *stmt;
+    Oid            types[] = {OIDOID, INT8OID, PG_LSNOID, INT4OID,
+                              INT4OID, INT4OID, INT8OID, BYTEAOID};
+    Datum          values[8];
+    size_t         hexlen;
+    size_t         decoded;
+    bytea         *bytes;
     bool           spi_owned;
     bool           ok = false;
     int64          local_oid;
@@ -1451,7 +1635,6 @@ data_entry_store(RaftGroupCtx *ctx, const char *payload, const char *data_hex,
     if (!raft_persist_spi_begin(&spi_owned))
         return false;
 
-    initStringInfo(&sql);
     /*
      * 必须把 leader 指定的 partition_lsn 一并传下去：follower 按该编号落盘，
      * 否则本地自增计数器会和 leader 的编号空间错位（本节点同一 pg_parwal 树下
@@ -1464,19 +1647,25 @@ data_entry_store(RaftGroupCtx *ctx, const char *payload, const char *data_hex,
      * 条目，流里更靠后的记录必然是孤儿；重传则只标分叉、不截断
      * （截了 raft 日志却没截，leader 不会重发，那段字节就丢了）。
      */
-    appendStringInfo(&sql,
-                     "SELECT partdist.%s("
-                     "%u::oid, %lld::bigint, %s::pg_lsn, %d, %d, %d, %lld::bigint, "
-                     "decode(%s, 'hex'))",
-                     fresh_append ? "partwal_follower_append_fresh"
-                                  : "partwal_follower_append",
-                     (unsigned) local_oid,
-                     (long long) entry_partition_lsn(payload),
-                     quote_literal_cstr(orig_lsn),
-                     rmid, info, flags, gxid,
-                     quote_literal_cstr(data_hex != NULL ? data_hex : ""));
-    ok = (SPI_execute(sql.data, false, 1) == SPI_OK_SELECT && SPI_processed > 0);
-    pfree(sql.data);
+    stmt = fresh_append
+        ? "SELECT partdist.partwal_follower_append_fresh($1,$2,$3,$4,$5,$6,$7,$8)"
+        : "SELECT partdist.partwal_follower_append($1,$2,$3,$4,$5,$6,$7,$8)";
+    raft_saved_plan(&plans[fresh_append], stmt, lengthof(types), types);
+    hexlen = data_hex ? strlen(data_hex) : 0;
+    bytes = palloc(add_size(VARHDRSZ, hexlen / 2));
+    decoded = hexlen ? hex_decode(data_hex, hexlen, VARDATA(bytes)) : 0;
+    SET_VARSIZE(bytes, VARHDRSZ + decoded);
+    values[0] = ObjectIdGetDatum((Oid) local_oid);
+    values[1] = Int64GetDatum(entry_partition_lsn(payload));
+    values[2] = DirectFunctionCall1(pg_lsn_in, CStringGetDatum(orig_lsn));
+    values[3] = Int32GetDatum(rmid);
+    values[4] = Int32GetDatum(info);
+    values[5] = Int32GetDatum(flags);
+    values[6] = Int64GetDatum((int64) gxid);
+    values[7] = PointerGetDatum(bytes);
+    ok = SPI_execute_plan(plans[fresh_append], values, NULL, false, 1) == SPI_OK_SELECT &&
+         SPI_processed > 0;
+    pfree(bytes);
     raft_persist_spi_end(spi_owned);
 
     if (!ok)
@@ -1627,10 +1816,14 @@ static bool
 data_apply_advance(RaftGroupCtx *ctx, int64 plsn,
                    const DtxApplyItem *dtx_items, int ndtx)
 {
+    typedef bool (*FollowerNoteAppliedFn) (Oid, int64);
+    static void **note_slot = NULL;
     StringInfoData sql;
-    bool           spi_owned;
+    bool           spi_owned = false;
+    bool           spi_started = false;
     int64          local_oid;
-    bool           ok;
+    bool           ok = true;
+    bool           need_single_sql = false;
 
     if (plsn <= 0)
         return true;            /* 无进度可推，视为已应用 */
@@ -1642,33 +1835,64 @@ data_apply_advance(RaftGroupCtx *ctx, int64 plsn,
         return false;           /* P0 映射还没建好，重试而不是跳过 */
     }
 
-    if (!raft_persist_spi_begin(&spi_owned))
+    if (in_txn_replication)
     {
-        ctx->log->last_apply_fail = RAFT_APPLYFAIL_NO_SPI;
-        return false;           /* 拿不到 SPI（如 BGW），下轮再来 */
+        ok = true;
+    }
+    else if (raft_defer_fmap_sql)
+    {
+        FollowerNoteAppliedFn note_fn;
+        bool                  absorbed = false;
+
+        if (note_slot == NULL)
+            note_slot = find_rendezvous_variable("partdist_follower_note_applied_hook");
+        note_fn = (FollowerNoteAppliedFn) *note_slot;
+        if (note_fn != NULL && note_fn((Oid) local_oid, plsn))
+            absorbed = true;
+
+        if (!absorbed)
+        {
+            int fi;
+
+            for (fi = 0; fi < n_deferred_fmap; fi++)
+            {
+                if (deferred_fmap[fi].local_oid == (Oid) local_oid)
+                {
+                    if (plsn > deferred_fmap[fi].plsn)
+                        deferred_fmap[fi].plsn = plsn;
+                    break;
+                }
+            }
+            if (fi == n_deferred_fmap && n_deferred_fmap < MAX_DEFERRED_FMAP)
+            {
+                deferred_fmap[n_deferred_fmap].local_oid = (Oid) local_oid;
+                deferred_fmap[n_deferred_fmap].plsn = plsn;
+                deferred_fmap[n_deferred_fmap].group_id = ctx->group_id;
+                n_deferred_fmap++;
+            }
+            else if (fi == n_deferred_fmap)
+                need_single_sql = true;
+        }
+    }
+    else
+    {
+        need_single_sql = true;
     }
 
-    /*
-     * ★ 只有这条会与 prepared 事务撞锁，所以只跳过它（in_txn_replication）。
-     *
-     * 冲突链：prepare 路径在用户事务内触发复制 → apply → UPSERT
-     * `follower_partition_map` 的进度行 → 事务进入 PREPARED，**行锁一直被持有**
-     * → 协调者 dtx_decide 的复制再触发 apply 撞上同一行 → 永久阻塞。
-     *
-     * 初版是"用户事务内整个跳过 group_apply_pending"，太粗暴：写入负载下每次
-     * propose 都在用户事务里，`last_applied` 永不推进，环容量检查
-     * （last_log_index - last_applied）很快判满、拒收新条目 —— raft_17 实测
-     * follower 卡死在 127（RAFT_LOG_CAPACITY=128）。
-     *
-     * 现在只跳过这条 SQL，**游标照常推进、DTX 决议索引照常维护**，
-     * 环不会被撑满。代价：本节点这张表里的 applied_part_lsn 在纯 2PC 负载下
-     * 会滞后（follower 侧不受影响——它们的 apply 跑在 pg_raft_append_entries
-     * 这个顶层 SQL 调用里，不在任何 prepared 事务内）。该列服务于切主候选
-     * 筛选，滞后只会让本节点显得"没追平"，是保守方向，不会误判为已追平。
-     */
-    if (in_txn_replication)
-        ok = true;
-    else
+    if (in_user_hook_replication)
+        ndtx = 0;
+
+    if (need_single_sql || ndtx > 0)
+    {
+        if (!raft_persist_spi_begin(&spi_owned))
+        {
+            ctx->log->last_apply_fail = RAFT_APPLYFAIL_NO_SPI;
+            return false;       /* 拿不到 SPI（如 BGW），下轮再来 */
+        }
+        spi_started = true;
+    }
+
+    if (need_single_sql)
     {
         initStringInfo(&sql);
         appendStringInfo(&sql,
@@ -1680,14 +1904,8 @@ data_apply_advance(RaftGroupCtx *ctx, int64 plsn,
 
     /*
      * ★ DTX DECISION/FORGET 登记必须**逐条**处理，不随批量合并吞掉
-     * （#39 批量 apply 与 DTX §6.2/§9.7 的合并适配，2026-08-13）。
-     * 游标推进合并成一次没问题 —— 中间值没有读者；但 DECISION(info=2)
-     * 要把决议登记进本地 partdist.dtx_decision、FORGET(info=5) 要删掉
-     * 对应行，每条都有独立副作用。批量扫描按日志序收集 (plsn, info)
-     * 清单随批传入，这里按同一顺序落账；载荷由 partwal_read_dtx_record
-     * 从**本节点已落盘的字节**解析，只需要 plsn，不需要日志条目本身。
      */
-    if (ok)
+    if (ok && ndtx > 0)
     {
         int i;
 
@@ -1696,7 +1914,8 @@ data_apply_advance(RaftGroupCtx *ctx, int64 plsn,
                                dtx_items[i].info);
     }
 
-    raft_persist_spi_end(spi_owned);
+    if (spi_started)
+        raft_persist_spi_end(spi_owned);
     ctx->log->last_apply_fail = ok ? RAFT_APPLYFAIL_NONE : RAFT_APPLYFAIL_SPI_EXEC;
     return ok;
 }
@@ -1757,6 +1976,23 @@ data_group_truncate_parwal(RaftGroupCtx *ctx, int64 keep_upto_plsn)
     raft_persist_spi_end(spi_owned);
 }
 
+static LWLock *
+hard_state_lock(RaftGroupCtx *ctx)
+{
+    int slot = (int) (ctx->g - RaftGroups->groups);
+
+    Assert(slot >= 0 && slot < RAFT_MAX_GROUPS);
+    return &HardStateLocks[slot].lock;
+}
+
+static void
+hard_state_check_live(RaftGroupCtx *ctx)
+{
+    if (!ctx->g->in_use || ctx->g->group_id != ctx->group_id)
+        ereport(ERROR, (errmsg("pg_raft: hardstate group %lld was removed",
+                               (long long) ctx->group_id)));
+}
+
 static void
 hard_state_path(RaftGroupCtx *ctx, char *path, size_t pathlen)
 {
@@ -1770,7 +2006,8 @@ hard_state_path(RaftGroupCtx *ctx, char *path, size_t pathlen)
 
 static bool
 persist_hard_state_values(RaftGroupCtx *ctx, int64 current_term, int voted_for,
-                          int64 commit_index, int64 last_applied)
+                          int64 commit_index, int64 last_applied,
+                          int64 base_index, int64 base_term)
 {
     char              path[MAXPGPATH];
     char              tmppath[MAXPGPATH];
@@ -1780,33 +2017,18 @@ persist_hard_state_values(RaftGroupCtx *ctx, int64 current_term, int voted_for,
 
     hard_state_path(ctx, path, sizeof(path));
 
-    /*
-     * 临时文件名必须**按进程唯一**。
-     *
-     * persist_hard_state_unlocked() 在读完 term/vote 后就释放了自旋锁，文件
-     * I/O 完全没有跨进程同步：BGW tick 与走 prepare 路径的 client backend 可以
-     * 同时进入本函数。若共用固定的 "<path>.tmp"：
-     *   1. 两者 open(O_TRUNC) 到同一个文件、各写各的；
-     *   2. 先完成者 rename 走，后到者的 rename 报 ENOENT ——
-     *      **该次 hardstate 没有落盘，而 Raft 已经据其 term/vote 行动了**；
-     *      崩溃重启后可能在同一任期内重复投票。
-     *   3. 失败分支的 unlink(tmppath) 还会误删第三个写入者正在写的 tmp，
-     *      把单次丢失放大成连环丢失。
-     * 实测后果：L1 验收中 group 102027 连环改选（node2→node3→node4），
-     * 原 placement 节点丢主后写入被拒，下游误判成回放缺陷。
-     */
+    /* Caller holds this slot's hardstate lock from snapshot through rename. */
     snprintf(tmppath, sizeof(tmppath), "%s.tmp.%d", path, (int) MyProcPid);
 
+    memset(&hs, 0, sizeof(hs));
     hs.magic = RAFT_HARDSTATE_MAGIC;
     hs.version = RAFT_HARDSTATE_VERSION;
     hs.current_term = current_term;
     hs.voted_for = voted_for;
     hs.commit_index = commit_index;
     hs.last_applied = last_applied;
-    SpinLockAcquire(&ctx->log->mutex);
-    hs.base_index = ctx->log->base_index;
-    hs.base_term = ctx->log->base_term;
-    SpinLockRelease(&ctx->log->mutex);
+    hs.base_index = base_index;
+    hs.base_term = base_term;
 
     fd = open(tmppath, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd < 0)
@@ -1824,7 +2046,9 @@ persist_hard_state_values(RaftGroupCtx *ctx, int64 current_term, int voted_for,
         return false;
     }
 
-    if (pg_fsync(fd) != 0)
+    if (!(pg_raft_single_member_fast_commit && ctx->group_id != RAFT_CONTROL_GROUP &&
+          group_cluster_size(ctx) == 1) &&
+        pg_fsync(fd) != 0)
     {
         elog(WARNING, "pg_raft: fsync hardstate 失败 \"%s\": %m", tmppath);
         close(fd);
@@ -1832,7 +2056,12 @@ persist_hard_state_values(RaftGroupCtx *ctx, int64 current_term, int voted_for,
         return false;
     }
 
-    close(fd);
+    if (close(fd) != 0)
+    {
+        elog(WARNING, "pg_raft: close hardstate failed: %m");
+        unlink(tmppath);
+        return false;
+    }
 
     if (rename(tmppath, path) != 0)
     {
@@ -1841,28 +2070,9 @@ persist_hard_state_values(RaftGroupCtx *ctx, int64 current_term, int voted_for,
         return false;
     }
 
-    /*
-     * ★ P7-N110（2026-10-20）：rename 之后再确认一次组还在。删组先把槽位标成空闲、再删文件；
-     * 本次 rename 若落在删文件之后，会把文件重新写出来 —— 组已不在内存，之后谁也不会再删它
-     * （pg-test 四台 worker 攒了 85 个；实验室演示删表后也偶发留下）。两边都是"先改自己的状态、
-     * 后看对方"：删组先标空闲再删文件，这里先落文件再看槽位，无论谁先谁后文件都不会留下。
-     * 槽位已被别的组复用（组号变了）同样算不在。
-     */
-    if (ctx->group_id != RAFT_CONTROL_GROUP)
-    {
-        bool live;
-
-        SpinLockAcquire(&RaftGroups->mutex);
-        live = ctx->g->in_use && ctx->g->group_id == ctx->group_id;
-        SpinLockRelease(&RaftGroups->mutex);
-        if (!live)
-        {
-            if (unlink(path) != 0 && errno != ENOENT)
-                elog(WARNING, "pg_raft: 删除已拆组 %lld 的 hardstate 文件 \"%s\" 失败: %m",
-                     (long long) ctx->group_id, path);
-            return false;
-        }
-    }
+    /* The rename itself must survive power loss before a vote is acknowledged. */
+    if (fsync_fname_ext(DataDir, true, false, WARNING) != 0)
+        return false;
 
     return true;
 }
@@ -1902,63 +2112,7 @@ raft_hardstate_tmp_cleanup(void)
 }
 
 static void
-persist_hard_state_unlocked(RaftGroupCtx *ctx)
-{
-    int64 current_term;
-    int   voted_for;
-    int64 commit_index;
-    int64 last_applied;
-    bool  ok;
-
-    SpinLockAcquire(&ctx->cons->mutex);
-    current_term = ctx->cons->current_term;
-    voted_for = ctx->cons->voted_for;
-    SpinLockRelease(&ctx->cons->mutex);
-
-    SpinLockAcquire(&ctx->log->mutex);
-    commit_index = ctx->log->commit_index;
-    last_applied = ctx->log->last_applied;
-    SpinLockRelease(&ctx->log->mutex);
-
-    /* P7-N41：文件里已经是这组值、且此刻没有别的写者 ⇒ 不必再 fsync 一次 */
-    SpinLockAcquire(&ctx->cons->mutex);
-    if (ctx->g->hs_saved_valid && ctx->g->hs_writers == 0 &&
-        ctx->g->hs_saved_term == current_term &&
-        ctx->g->hs_saved_vote == voted_for &&
-        ctx->g->hs_saved_commit == commit_index &&
-        ctx->g->hs_saved_applied == last_applied)
-    {
-        SpinLockRelease(&ctx->cons->mutex);
-        return;
-    }
-    if (ctx->g->hs_writers > 0)
-        ctx->g->hs_overlap = true;
-    ctx->g->hs_writers++;
-    ctx->g->hs_saved_valid = false;
-    SpinLockRelease(&ctx->cons->mutex);
-
-    ok = persist_hard_state_values(ctx, current_term, voted_for, commit_index,
-                                   last_applied);
-
-    SpinLockAcquire(&ctx->cons->mutex);
-    ctx->g->hs_writers--;
-    if (ctx->g->hs_writers == 0)
-    {
-        if (ok && !ctx->g->hs_overlap)
-        {
-            ctx->g->hs_saved_valid = true;
-            ctx->g->hs_saved_term = current_term;
-            ctx->g->hs_saved_vote = voted_for;
-            ctx->g->hs_saved_commit = commit_index;
-            ctx->g->hs_saved_applied = last_applied;
-        }
-        ctx->g->hs_overlap = false;
-    }
-    SpinLockRelease(&ctx->cons->mutex);
-}
-
-static void
-restore_hard_state_if_needed(RaftGroupCtx *ctx)
+restore_hard_state_locked(RaftGroupCtx *ctx)
 {
     char              path[MAXPGPATH];
     RaftHardStateFile hs;
@@ -1968,12 +2122,17 @@ restore_hard_state_if_needed(RaftGroupCtx *ctx)
     if (ctx->g->hs_loaded)
         return;
 
-    ctx->g->hs_loaded = true;
     hard_state_path(ctx, path, sizeof(path));
 
     fd = open(path, O_RDONLY, 0);
     if (fd < 0)
+    {
+        if (errno != ENOENT)
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("pg_raft: could not read hardstate \"%s\": %m", path)));
+        ctx->g->hs_loaded = true; /* A new group has no previous vote. */
         return;
+    }
 
     memset(&hs, 0, sizeof(hs));
     nread = read(fd, &hs, sizeof(hs));
@@ -1988,11 +2147,11 @@ restore_hard_state_if_needed(RaftGroupCtx *ctx)
         hs.magic != RAFT_HARDSTATE_MAGIC ||
         hs.version < RAFT_HARDSTATE_VERSION_MIN ||
         hs.version > RAFT_HARDSTATE_VERSION ||
-        (hs.version >= RAFT_HARDSTATE_VERSION &&
-         nread != (ssize_t) sizeof(hs)))
+        (hs.version == 1 && nread != (ssize_t) RAFT_HARDSTATE_V1_SIZE) ||
+        (hs.version == 2 && nread != (ssize_t) RAFT_HARDSTATE_V2_SIZE) ||
+        (hs.version == 3 && nread != (ssize_t) sizeof(hs)))
     {
-        elog(WARNING, "pg_raft: 忽略损坏的 hardstate 文件 \"%s\"", path);
-        return;
+        ereport(ERROR, (errmsg("pg_raft: invalid hardstate file \"%s\"", path)));
     }
 
     if (hs.version < 2)
@@ -2001,9 +2160,11 @@ restore_hard_state_if_needed(RaftGroupCtx *ctx)
         hs.base_index = hs.base_term = 0;   /* v1/v2：从未压缩过 */
 
     SpinLockAcquire(&ctx->cons->mutex);
-    if (hs.current_term > ctx->cons->current_term)
+    if (hs.current_term >= ctx->cons->current_term)
+    {
         ctx->cons->current_term = hs.current_term;
-    ctx->cons->voted_for = hs.voted_for;
+        ctx->cons->voted_for = hs.voted_for;
+    }
     SpinLockRelease(&ctx->cons->mutex);
 
     SpinLockAcquire(&ctx->log->mutex);
@@ -2029,6 +2190,135 @@ restore_hard_state_if_needed(RaftGroupCtx *ctx)
     if (ctx->log->last_applied < ctx->log->base_index)
         ctx->log->last_applied = ctx->log->base_index;
     SpinLockRelease(&ctx->log->mutex);
+    ctx->g->hs_loaded = true;
+}
+
+/* No caller may observe hs_loaded until the complete state is installed. */
+static void
+restore_hard_state_if_needed(RaftGroupCtx *ctx)
+{
+    LWLock *lock = hard_state_lock(ctx);
+
+    LWLockAcquire(lock, LW_EXCLUSIVE);
+    PG_TRY();
+    {
+        hard_state_check_live(ctx);
+        restore_hard_state_locked(ctx);
+    }
+    PG_CATCH();
+    {
+        /* ERROR reset the holdoff owned by the still-held LWLock. */
+        HOLD_INTERRUPTS();
+        LWLockRelease(lock);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    LWLockRelease(lock);
+}
+
+static void
+persist_hard_state_unlocked(RaftGroupCtx *ctx)
+{
+    LWLock *lock = hard_state_lock(ctx);
+    int64 current_term, commit_index, last_applied, base_index, base_term;
+    int voted_for;
+
+    /* Serialize BEFORE taking the snapshot, not merely before the rename. */
+    LWLockAcquire(lock, LW_EXCLUSIVE);
+    PG_TRY();
+    {
+        hard_state_check_live(ctx);
+        restore_hard_state_locked(ctx);
+        SpinLockAcquire(&ctx->cons->mutex);
+        current_term = ctx->cons->current_term;
+        voted_for = ctx->cons->voted_for;
+        SpinLockRelease(&ctx->cons->mutex);
+        SpinLockAcquire(&ctx->log->mutex);
+        commit_index = ctx->log->commit_index;
+        last_applied = ctx->log->last_applied;
+        base_index = ctx->log->base_index;
+        base_term = ctx->log->base_term;
+        SpinLockRelease(&ctx->log->mutex);
+
+        /*
+         * R1 optimization: Raft safety requires synchronous persistence of
+         * (current_term, voted_for) plus snapshot compaction bounds
+         * (base_index, base_term). commit_index is volatile Raft state
+         * recovered from committed raft_log entries on startup; last_applied
+         * is idempotently re-advanced from the in-memory log ring on startup
+         * as long as (last_applied - hs_saved_applied) stays well within
+         * RAFT_LOG_CAPACITY. Skip the expensive .tmp + fsync + rename +
+         * fsync(DataDir) sequence when none of those bounds require a flush.
+         */
+        if (!ctx->g->hs_saved_valid ||
+            ctx->g->hs_saved_term != current_term ||
+            ctx->g->hs_saved_vote != voted_for ||
+            ctx->g->hs_saved_base != base_index ||
+            ctx->g->hs_saved_base_term != base_term ||
+            commit_index < ctx->g->hs_saved_commit ||
+            last_applied < ctx->g->hs_saved_applied ||
+            (last_applied - ctx->g->hs_saved_applied) >= (RAFT_LOG_CAPACITY / 2))
+        {
+            ctx->g->hs_saved_valid = false;
+            if (!persist_hard_state_values(ctx, current_term, voted_for,
+                                            commit_index, last_applied, base_index, base_term))
+                /* Shared state already contains this promise. Do not let any
+                 * other backend continue on a node with failed stable storage. */
+                ereport(PANIC, (errmsg("pg_raft: could not persist hardstate for group %lld",
+                                      (long long) ctx->group_id)));
+            ctx->g->hs_saved_term = current_term;
+            ctx->g->hs_saved_vote = voted_for;
+            ctx->g->hs_saved_commit = commit_index;
+            ctx->g->hs_saved_applied = last_applied;
+            ctx->g->hs_saved_base = base_index;
+            ctx->g->hs_saved_base_term = base_term;
+            ctx->g->hs_saved_valid = true;
+        }
+    }
+    PG_CATCH();
+    {
+        /* ERROR reset the holdoff owned by the still-held LWLock. */
+        HOLD_INTERRUPTS();
+        LWLockRelease(lock);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    LWLockRelease(lock);
+}
+
+/* Group removal shares the I/O lock with restore and persistence. */
+static void
+drop_group_hard_state(RaftGroupCtx *ctx)
+{
+    LWLock *lock = hard_state_lock(ctx);
+    char path[MAXPGPATH];
+
+    LWLockAcquire(lock, LW_EXCLUSIVE);
+    PG_TRY();
+    {
+        hard_state_check_live(ctx);
+        hard_state_path(ctx, path, sizeof(path));
+        SpinLockAcquire(&RaftGroups->mutex);
+        ctx->g->in_use = false;
+        RaftGroups->n_groups--;
+        SpinLockRelease(&RaftGroups->mutex);
+        raft_tombstone_add(ctx->group_id);
+        if (ctx->group_id != RAFT_CONTROL_GROUP)
+            raft_data_log_drop_group(ctx->group_id);
+        if (unlink(path) != 0 && errno != ENOENT)
+            ereport(ERROR, (errcode_for_file_access(),
+                            errmsg("pg_raft: could not remove hardstate \"%s\": %m", path)));
+        fsync_fname(DataDir, true);
+    }
+    PG_CATCH();
+    {
+        /* ERROR reset the holdoff owned by the still-held LWLock. */
+        HOLD_INTERRUPTS();
+        LWLockRelease(lock);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    LWLockRelease(lock);
 }
 
 static bool
@@ -2055,11 +2345,98 @@ raft_persist_spi_end(bool spi_owned)
 static bool
 raft_log_table_ready(void)
 {
-    return (SPI_execute("SELECT 1 FROM information_schema.columns "
-                        "WHERE table_schema = 'partdist' "
-                        "AND table_name = 'raft_log' "
-                        "AND column_name = 'group_id'",
-                        true, 1) == SPI_OK_SELECT && SPI_processed > 0);
+    Oid ns = get_namespace_oid("partdist", true);
+    Oid rel;
+    if (!OidIsValid(ns)) return false;
+    rel = get_relname_relid("raft_log", ns);
+    return OidIsValid(rel) && get_attnum(rel, "group_id") != InvalidAttrNumber;
+}
+
+/* Raft storage is independent of the business transaction. In particular a
+ * PREPARED branch must not retain raft_log row locks needed by its decision.
+ * Only data groups use this path; control snapshots retain their atomic SQL
+ * transaction with metadata. Never retry a submitted statement on disconnect. */
+static PGconn *data_log_conn;
+static bool data_log_exit_registered;
+static void sql_mark_invalidate(RaftGroupCtx *ctx, int64 from);
+
+static void
+data_log_close(int code, Datum arg)
+{
+    if (data_log_conn) PQfinish(data_log_conn);
+    data_log_conn = NULL;
+}
+
+static int
+raft_log_write(RaftGroupCtx *ctx, const char *sql, int local_result)
+{
+    PGresult *volatile result = NULL;
+    if (ctx->group_id == RAFT_CONTROL_GROUP)
+        return SPI_execute(sql, false, 0);
+    PG_TRY();
+    {
+        if (!data_log_conn || PQstatus(data_log_conn) != CONNECTION_OK)
+        {
+            char port[16];
+            const char *keys[] = {"host","port","dbname","user","connect_timeout",
+                                  "application_name","options",NULL};
+            const char *values[] = {"127.0.0.1",port,get_database_name(MyDatabaseId),"postgres","5",
+                "shardpg_raft_store","-c synchronous_commit=on -c statement_timeout=5000 -c lock_timeout=1000",NULL};
+            if (data_log_conn) PQfinish(data_log_conn);
+            snprintf(port,sizeof(port),"%d",PostPortNumber);
+            data_log_conn = PQconnectdbParams(keys,values,false);
+            if (!data_log_conn || PQstatus(data_log_conn) != CONNECTION_OK)
+                elog(ERROR,"pg_raft: autonomous log connection failed");
+            if (!data_log_exit_registered)
+            {
+                before_shmem_exit(data_log_close,0);
+                data_log_exit_registered = true;
+            }
+        }
+        result = pq_exec_bounded(data_log_conn,sql);
+        if (!result || PQresultStatus(result) != PGRES_COMMAND_OK)
+            ereport(ERROR,(errmsg("pg_raft: autonomous log write failed"),
+                errdetail("%s",result ? PQresultErrorMessage(result) : "reply lost; do not replay")));
+        SPI_processed = strtoull(PQcmdTuples(result),NULL,10);
+        PQclear(result); result = NULL;
+    }
+    PG_CATCH();
+    {
+        if (result) PQclear(result);
+        data_log_close(0,0);
+        sql_mark_invalidate(ctx, 1); /* Submitted write may have committed. */
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    return local_result;
+}
+
+/* Data logs committed after a REPEATABLE READ business snapshot must remain
+ * visible to Raft. This does not change the business query's snapshot. */
+static int
+raft_log_read(const char *sql, long count)
+{
+    int rc;
+    PushActiveSnapshot(GetLatestSnapshot());
+    PG_TRY(); { rc=SPI_execute(sql,true,count); }
+    PG_CATCH(); { PopActiveSnapshot(); PG_RE_THROW(); }
+    PG_END_TRY();
+    PopActiveSnapshot();
+    return rc;
+}
+
+/* Call before AND after a SQL log mutation that can recreate/remove entries.
+ * A marker query runs outside log.mutex. The generation prevents it from
+ * publishing a stale prefix over a concurrent repair, even when the numeric
+ * watermark was already below the repaired range. No spinlock covers I/O. */
+static void
+sql_mark_invalidate(RaftGroupCtx *ctx, int64 from)
+{
+    SpinLockAcquire(&ctx->log->mutex);
+    ctx->g->sql_mark_generation++;
+    if (ctx->g->sql_marked_upto >= from)
+        ctx->g->sql_marked_upto = Max(from - 1, 0);
+    SpinLockRelease(&ctx->log->mutex);
 }
 
 static void logtrack_note(int64 group_id, int64 index);   /* P7-N46，定义见下 */
@@ -2070,10 +2447,16 @@ delete_log_entry_sql(RaftGroupCtx *ctx, int64 index)
     StringInfoData sql;
     bool           spi_owned;
 
-    if (ctx->g->sql_marked_upto > index - 1)
-        ctx->g->sql_marked_upto = index - 1;   /* P7-N41：水位随删行退回 */
-
-    if (index <= 0 || !raft_persist_spi_begin(&spi_owned))
+    if (index <= 0)
+        return;
+    if (ctx->group_id != RAFT_CONTROL_GROUP)
+    {
+        sql_mark_invalidate(ctx, index);
+        raft_data_log_truncate_after(ctx->group_id, index - 1, true);
+        sql_mark_invalidate(ctx, index);
+        return;
+    }
+    if (!raft_persist_spi_begin(&spi_owned))
         return;
 
     if (!raft_log_table_ready())
@@ -2082,13 +2465,15 @@ delete_log_entry_sql(RaftGroupCtx *ctx, int64 index)
         return;
     }
 
-    logtrack_note(ctx->group_id, index);    /* P7-N46：删行回滚会让旧行复活 */
+    if (ctx->group_id == RAFT_CONTROL_GROUP) logtrack_note(ctx->group_id, index);    /* P7-N46：删行回滚会让旧行复活 */
     initStringInfo(&sql);
     appendStringInfo(&sql,
                      "DELETE FROM partdist.raft_log "
                      "WHERE group_id = %lld AND log_index = %lld",
                      (long long) ctx->group_id, (long long) index);
-    (void) SPI_execute(sql.data, false, 0);
+    sql_mark_invalidate(ctx, index);
+    (void) raft_log_write(ctx,sql.data,SPI_OK_INSERT);
+    sql_mark_invalidate(ctx, index);
     pfree(sql.data);
 
     raft_persist_spi_end(spi_owned);
@@ -2107,10 +2492,16 @@ delete_log_entries_after_sql(RaftGroupCtx *ctx, int64 index)
     StringInfoData sql;
     bool           spi_owned;
 
-    if (ctx->g->sql_marked_upto > index)
-        ctx->g->sql_marked_upto = index;   /* P7-N41：水位随删行退回 */
-
-    if (index < 0 || !raft_persist_spi_begin(&spi_owned))
+    if (index < 0)
+        return;
+    if (ctx->group_id != RAFT_CONTROL_GROUP)
+    {
+        sql_mark_invalidate(ctx, index + 1);
+        raft_data_log_truncate_after(ctx->group_id, index, false);
+        sql_mark_invalidate(ctx, index + 1);
+        return;
+    }
+    if (!raft_persist_spi_begin(&spi_owned))
         return;
 
     if (!raft_log_table_ready())
@@ -2119,13 +2510,15 @@ delete_log_entries_after_sql(RaftGroupCtx *ctx, int64 index)
         return;
     }
 
-    logtrack_note(ctx->group_id, index + 1);    /* P7-N46：删行回滚会让旧行复活 */
+    if (ctx->group_id == RAFT_CONTROL_GROUP) logtrack_note(ctx->group_id, index + 1);    /* P7-N46：删行回滚会让旧行复活 */
     initStringInfo(&sql);
     appendStringInfo(&sql,
                      "DELETE FROM partdist.raft_log "
                      "WHERE group_id = %lld AND log_index > %lld",
                      (long long) ctx->group_id, (long long) index);
-    (void) SPI_execute(sql.data, false, 0);
+    sql_mark_invalidate(ctx, index + 1);
+    (void) raft_log_write(ctx,sql.data,SPI_OK_INSERT);
+    sql_mark_invalidate(ctx, index + 1);
     pfree(sql.data);
 
     raft_persist_spi_end(spi_owned);
@@ -2173,6 +2566,18 @@ log_get_entry_sql(RaftGroupCtx *ctx, int64 index, RaftLogEntry *out)
 
     if (index <= 0)
         return false;
+    if (ctx->group_id != RAFT_CONTROL_GROUP)
+    {
+        RaftDataLogEntry de;
+        if (raft_data_log_get_entry(ctx->group_id, index, &de))
+        {
+            out->index = de.index;
+            out->term = de.term;
+            strlcpy(out->op_type, de.op_type, RAFT_OP_LEN);
+            strlcpy(out->payload, de.payload, RAFT_PAYLOAD_MAX);
+            return true;
+        }
+    }
     if (!raft_persist_spi_begin(&spi_owned))
         return false;
     if (!raft_log_table_ready())
@@ -2186,7 +2591,7 @@ log_get_entry_sql(RaftGroupCtx *ctx, int64 index, RaftLogEntry *out)
                      "SELECT term, op_type, payload::text "
                      "FROM partdist.raft_log WHERE group_id = %lld AND log_index = %lld",
                      (long long) ctx->group_id, (long long) index);
-    if (SPI_execute(sql.data, true, 1) == SPI_OK_SELECT && SPI_processed > 0)
+    if (raft_log_read(sql.data,1) == SPI_OK_SELECT && SPI_processed > 0)
     {
         HeapTuple tup = SPI_tuptable->vals[0];
         TupleDesc desc = SPI_tuptable->tupdesc;
@@ -2223,8 +2628,22 @@ log_get_entry_ext(RaftGroupCtx *ctx, int64 index, RaftLogEntry *out)
     got = log_get_entry_locked(ctx, index, out);
     SpinLockRelease(&ctx->log->mutex);
 
-    if (got || !raft_spi_ctx)
-        return got;
+    if (got)
+        return true;
+    if (ctx->group_id != RAFT_CONTROL_GROUP)
+    {
+        RaftDataLogEntry de;
+        if (raft_data_log_get_entry(ctx->group_id, index, &de))
+        {
+            out->index = de.index;
+            out->term = de.term;
+            strlcpy(out->op_type, de.op_type, RAFT_OP_LEN);
+            strlcpy(out->payload, de.payload, RAFT_PAYLOAD_MAX);
+            return true;
+        }
+    }
+    if (!raft_spi_ctx)
+        return false;
 
     return log_get_entry_sql(ctx, index, out);
 }
@@ -2490,6 +2909,7 @@ static int   logtrack_n = 0;
 static bool  logtrack_overflow = false;
 static bool  logtrack_cb_registered = false;
 static TransactionId logtrack_prep_xid = InvalidTransactionId;  /* PRE_PREPARE 时记下的本事务号 */
+static LocalTransactionId sql_repair_deferred_lxid = InvalidLocalTransactionId;
 
 /*
  * ★ P7-N116：当前是不是在后台追平通道（pg_raft_catchup）里。只有这里才从其他成员补本节点日志的洞：
@@ -2590,6 +3010,7 @@ logtrack_flush_to_shmem(void)
             g->repersist_from = from;
         if (g->sql_marked_upto > from - 1)
             g->sql_marked_upto = from - 1;  /* committed 标记也一起撤销了 */
+        g->sql_mark_generation++;
         SpinLockRelease(&g->log.mutex);
     }
 }
@@ -2597,6 +3018,10 @@ logtrack_flush_to_shmem(void)
 static void
 logtrack_xact_cb(XactEvent event, void *arg)
 {
+    if (event == XACT_EVENT_ABORT || event == XACT_EVENT_PARALLEL_ABORT ||
+        event == XACT_EVENT_COMMIT || event == XACT_EVENT_PARALLEL_COMMIT ||
+        event == XACT_EVENT_PREPARE)
+        sql_repair_deferred_lxid = InvalidLocalTransactionId;
     if (event == XACT_EVENT_PRE_PREPARE)
     {
         logtrack_prep_xid = GetTopTransactionIdIfAny();
@@ -2673,6 +3098,12 @@ logtrack_note(int64 group_id, int64 index)
  * 被回滚"复活"的旧行。环窗口之外的那段已经无从补起（与修前一致，靠 N46 自愈的快照兜底）。
  * 调用方已持 SPI。
  */
+static const char raft_staged_conflict_guard[] =
+    " WHERE (partdist.raft_log.term = EXCLUDED.term AND "
+    "partdist.raft_log.op_type = EXCLUDED.op_type AND "
+    "partdist.raft_log.payload = EXCLUDED.payload) OR "
+    "(NOT partdist.raft_log.committed AND partdist.raft_log.term < EXCLUDED.term)";
+
 static void
 repersist_from_ring(RaftGroupCtx *ctx)
 {
@@ -2682,10 +3113,19 @@ repersist_from_ring(RaftGroupCtx *ctx)
     int64          commit;
     int64          idx;
     int64          orig;
-    int            n = 0;
+    bool           uncertain;
+    volatile int   n = 0;
+    volatile bool  healed = false;
+    MemoryContext oldcxt = CurrentMemoryContext;
+    ResourceOwner oldowner = CurrentResourceOwner;
     StringInfoData sql;
 
+    /* A bulk replication claim can append thousands of entries. After one
+     * blocked repair, do not pay the timeout again for every entry while the
+     * other prepared writer is waiting for this claim. */
+
     SpinLockAcquire(&ctx->log->mutex);
+    uncertain = ctx->g->prepare_store_uncertain;
     from = ctx->g->repersist_from;
     last = ctx->log->last_log_index;
     commit = ctx->log->commit_index;
@@ -2696,40 +3136,104 @@ repersist_from_ring(RaftGroupCtx *ctx)
     if (from <= 0)
         return;
     orig = from;
+    if (uncertain && from < floor_idx && from > ctx->log->base_index)
+        elog(ERROR, "pg_raft: missing recoverable PREPARE log range");
     if (from < floor_idx)
         from = floor_idx;
 
-    initStringInfo(&sql);
-    appendStringInfo(&sql,
-                     "DELETE FROM partdist.raft_log WHERE group_id = %lld AND log_index > %lld",
-                     (long long) ctx->group_id, (long long) last);
-    (void) SPI_execute(sql.data, false, 0);
+    /* A rolled-back writer's min/max range may interleave another writer's
+     * still-PREPARED raft_log rows. Never hold the replication claim waiting
+     * for those rows: their owner may need this group to decide COMMIT/ABORT.
+     * Repair is retryable bookkeeping; the current new entry must still be
+     * persisted normally. Preserve repersist_from until a whole repair works.
+     */
+    if (!uncertain && (IsTransactionPreparing() ||
+        (LocalTransactionIdIsValid(MyProc->lxid) && sql_repair_deferred_lxid == MyProc->lxid)))
+        return; /* Retain repair intent; current records are still persisted. */
 
-    for (idx = from; idx <= last; idx++)
+    if (ctx->group_id != RAFT_CONTROL_GROUP)
     {
-        RaftLogEntry e;
-        bool         got;
-
         SpinLockAcquire(&ctx->log->mutex);
-        got = log_get_entry_locked(ctx, idx, &e);
+        if (ctx->g->repersist_from == orig)
+        {
+            ctx->g->repersist_from = 0;
+            ctx->g->prepare_store_from = 0;
+            ctx->g->prepare_store_uncertain = false;
+        }
         SpinLockRelease(&ctx->log->mutex);
-        if (!got)
-            continue;
-        resetStringInfo(&sql);
-        appendStringInfo(&sql,
-                         "INSERT INTO partdist.raft_log "
-                         "(group_id, log_index, term, op_type, payload, committed) "
-                         "VALUES (%lld, %lld, %lld, %s, %s::jsonb, %s) "
-                         "ON CONFLICT (group_id, log_index) DO UPDATE SET "
-                         "term = EXCLUDED.term, op_type = EXCLUDED.op_type, "
-                         "payload = EXCLUDED.payload, committed = EXCLUDED.committed",
-                         (long long) ctx->group_id, (long long) idx, (long long) e.term,
-                         quote_literal_cstr(e.op_type), quote_literal_cstr(e.payload),
-                         idx <= commit ? "true" : "false");
-        (void) SPI_execute(sql.data, false, 0);
-        n++;
+        return;
     }
-    pfree(sql.data);
+    BeginInternalSubTransaction(NULL);
+    PG_TRY();
+    {
+        int guc_nest = NewGUCNestLevel();
+        char timeout[32];
+
+        snprintf(timeout, sizeof(timeout), "%d",
+                 LockTimeout > 0 ? Min(LockTimeout, 500) : 500);
+        (void) set_config_option("lock_timeout", timeout, PGC_USERSET,
+                                 PGC_S_SESSION, GUC_ACTION_SAVE, true, ERROR, false);
+        initStringInfo(&sql);
+        appendStringInfo(&sql,
+                         "DELETE FROM partdist.raft_log WHERE group_id = %lld AND log_index > %lld",
+                         (long long) ctx->group_id, (long long) last);
+        (void) raft_log_write(ctx,sql.data,SPI_OK_INSERT);
+
+        for (idx = from; idx <= last; idx++)
+        {
+            RaftLogEntry e;
+            bool         got;
+
+            SpinLockAcquire(&ctx->log->mutex);
+            got = log_get_entry_locked(ctx, idx, &e);
+            SpinLockRelease(&ctx->log->mutex);
+            if (!got)
+                continue;
+            resetStringInfo(&sql);
+            appendStringInfo(&sql,
+                             "INSERT INTO partdist.raft_log "
+                             "(group_id, log_index, term, op_type, payload, committed) "
+                             "VALUES (%lld, %lld, %lld, %s, %s::jsonb, %s) "
+                             "ON CONFLICT (group_id, log_index) DO UPDATE SET "
+                             "term = EXCLUDED.term, op_type = EXCLUDED.op_type, "
+                             "payload = EXCLUDED.payload, committed = EXCLUDED.committed",
+                             (long long) ctx->group_id, (long long) idx, (long long) e.term,
+                             quote_literal_cstr(e.op_type), quote_literal_cstr(e.payload),
+                             idx <= commit ? "true" : "false");
+            (void) raft_log_write(ctx,sql.data,SPI_OK_INSERT);
+            n++;
+        }
+        pfree(sql.data);
+
+        /* SAVE, unlike SET LOCAL, restores the caller's timeout on subcommit. */
+        AtEOXact_GUC(true, guc_nest);
+        ReleaseCurrentSubTransaction();
+        MemoryContextSwitchTo(oldcxt);
+        CurrentResourceOwner = oldowner;
+        healed = true;
+    }
+    PG_CATCH();
+    {
+        ErrorData *edata;
+
+        MemoryContextSwitchTo(oldcxt);
+        edata = CopyErrorData();
+        FlushErrorState();
+        RollbackAndReleaseCurrentSubTransaction();
+        MemoryContextSwitchTo(oldcxt);
+        CurrentResourceOwner = oldowner;
+        if (edata->sqlerrcode != ERRCODE_LOCK_NOT_AVAILABLE)
+            ReThrowError(edata);
+        sql_repair_deferred_lxid = MyProc->lxid;
+        FreeErrorData(edata);
+    }
+    PG_END_TRY();
+    if (!healed)
+    {
+        elog(DEBUG1, "pg_raft: group %lld defers SQL log repair %lld..%lld behind a concurrent transaction",
+             (long long) ctx->group_id, (long long) from, (long long) last);
+        return;
+    }
 
     /* 本次补写自己也可能回滚 —— 先登记，回滚时回调会把标记重新立起来 */
     logtrack_note_range(ctx->group_id, from, last);
@@ -2758,6 +3262,9 @@ sql_log_heal_range(RaftGroupCtx *ctx, int64 lo, int64 hi)
     int           n = 0;
     bool          ok = true;
 
+    if (ctx->group_id != RAFT_CONTROL_GROUP)
+        return true;
+
     SpinLockAcquire(&ctx->log->mutex);
     last = ctx->log->last_log_index;
     commit = ctx->log->commit_index;
@@ -2772,6 +3279,7 @@ sql_log_heal_range(RaftGroupCtx *ctx, int64 lo, int64 hi)
     if (lo > hi)
         return true;
 
+    sql_mark_invalidate(ctx, lo);
     BeginInternalSubTransaction(NULL);
     PG_TRY();
     {
@@ -2802,7 +3310,7 @@ sql_log_heal_range(RaftGroupCtx *ctx, int64 lo, int64 hi)
                                  (long long) ctx->group_id, (long long) idx, (long long) e.term,
                                  quote_literal_cstr(e.op_type), quote_literal_cstr(e.payload),
                                  idx <= commit ? "true" : "false");
-                if (SPI_execute(sql.data, false, 0) == SPI_OK_INSERT)
+                if (raft_log_write(ctx,sql.data,SPI_OK_INSERT) == SPI_OK_INSERT)
                     n += (int) SPI_processed;
             }
             pfree(sql.data);
@@ -2833,6 +3341,7 @@ sql_log_heal_range(RaftGroupCtx *ctx, int64 lo, int64 hi)
     }
     PG_END_TRY();
 
+    sql_mark_invalidate(ctx, lo);
     if (n > 0)
         elog(LOG, "pg_raft: group %lld SQL 日志按环补回 %lld..%lld 里缺的 %d 条（写它们的 prepared 事务已回滚，P7-N115）",
              (long long) ctx->group_id, (long long) lo, (long long) hi, n);
@@ -2955,44 +3464,415 @@ prep_markers_pending_local(void)
     return false;
 }
 
+static const char raft_insert_prefix[] =
+    "INSERT INTO partdist.raft_log (group_id,log_index,term,op_type,payload,committed) VALUES ";
+static const char raft_insert_suffix[] =
+    " ON CONFLICT (group_id,log_index) DO UPDATE SET term=EXCLUDED.term,"
+    "op_type=EXCLUDED.op_type,payload=EXCLUDED.payload,"
+    "committed=partdist.raft_log.committed OR EXCLUDED.committed";
+
+static int my_prepare_slot = -1;
+static bool prepare_exit_registered;
+
+/* A request may have waited behind another fsync. Recheck the originating
+ * leader, claim and exact term/index range before writing and on return. */
+static bool
+prepare_store_current(const PrepareStoreRequest *req)
+{
+    RaftGroupState *g = &RaftGroups->groups[req->group_slot];
+    RaftGroupCtx ctx = {.group_id = req->gid, .g = g, .cons = &g->cons, .log = &g->log};
+    bool ok;
+
+    SpinLockAcquire(&RaftGroups->mutex);
+    ok = g->in_use && g->group_id == req->gid && g->replicate_in_progress &&
+         g->replicate_pid == req->owner;
+    SpinLockRelease(&RaftGroups->mutex);
+    if (!ok)
+        return false;
+    SpinLockAcquire(&g->cons.mutex);
+    ok = g->cons.state == RAFT_LEADER && g->cons.current_term == req->term;
+    SpinLockRelease(&g->cons.mutex);
+    if (!ok)
+        return false;
+    SpinLockAcquire(&g->log.mutex);
+    for (int k = 0; k < req->nrows; k++)
+    {
+        RaftLogEntry entry;
+
+        if (!log_get_entry_locked(&ctx, req->first + k, &entry) ||
+            entry.term != req->term || strcmp(entry.op_type, RAFT_OP_PARWAL) != 0)
+        {
+            ok = false;
+            break;
+        }
+    }
+    SpinLockRelease(&g->log.mutex);
+    return ok;
+}
+
+/* The original ring append precedes autonomous SQL persistence. After an
+ * uncertain send, retain the earliest repair point for the group's normal
+ * ring-to-SQL reconciliation. Never replay a batch on a broken connection. */
+static void
+prepare_store_note_repair(const PrepareStoreRequest *req)
+{
+    RaftGroupState *g = &RaftGroups->groups[req->group_slot];
+
+    SpinLockAcquire(&RaftGroups->mutex);
+    if (g->in_use && g->group_id == req->gid && g->replicate_pid == req->owner)
+    {
+        SpinLockAcquire(&g->log.mutex);
+        g->prepare_store_uncertain = true;
+        if (g->repersist_from == 0 || g->repersist_from > req->first)
+            g->repersist_from = req->first;
+        g->sql_mark_generation++;
+        if (g->sql_marked_upto >= req->first)
+            g->sql_marked_upto = req->first - 1;
+        SpinLockRelease(&g->log.mutex);
+    }
+    SpinLockRelease(&RaftGroups->mutex);
+}
+
+/* Both locks held. WRITING belongs exclusively to the current writer. If a
+ * writer exits, PostgreSQL releases its LWLocks before exit callbacks, so the
+ * next holder must fail abandoned WRITING slots, never execute them again. */
+static void
+prepare_store_finish(bool success)
+{
+    for (int i = 0; i < PREPARE_STORE_SLOTS; i++)
+    {
+        PrepareStoreRequest *req = &RaftGroups->prepare_store[i];
+
+        if (req->state == STORE_WRITING)
+        {
+            if (!success)
+                prepare_store_note_repair(req);
+            req->state = success ? STORE_DONE : STORE_FAILED;
+        }
+    }
+}
+
+static void
+prepare_store_exit(int code, Datum arg)
+{
+    if (my_prepare_slot < 0)
+        return;
+    LWLockAcquire(PrepareWriterLock, LW_EXCLUSIVE);
+    LWLockAcquire(PrepareQueueLock, LW_EXCLUSIVE);
+    prepare_store_finish(false);
+    if (RaftGroups->prepare_store[my_prepare_slot].state == STORE_READY)
+        prepare_store_note_repair(&RaftGroups->prepare_store[my_prepare_slot]);
+    RaftGroups->prepare_store[my_prepare_slot].state = STORE_FREE;
+    my_prepare_slot = -1;
+    LWLockRelease(PrepareQueueLock);
+    LWLockRelease(PrepareWriterLock);
+}
+
+/* Called on entering a fresh replication claim, before reserving any
+ * indices. An interrupted previous owner may have exited even before it could
+ * register a queue slot. Repair from the current log while holding the claim. */
+static void
+prepare_store_reconcile(RaftGroupCtx *ctx)
+{
+    int64 from;
+
+    SpinLockAcquire(&ctx->log->mutex);
+    from = ctx->g->prepare_store_from;
+    if (from > 0)
+    {
+        ctx->g->prepare_store_uncertain = true;
+        if (ctx->g->repersist_from == 0 || ctx->g->repersist_from > from)
+            ctx->g->repersist_from = from;
+    }
+    SpinLockRelease(&ctx->log->mutex);
+    if (from > 0)
+        repersist_from_ring(ctx);
+}
+
+/* Callers hold their own group's replication claim until this returns. A
+ * caller either submits its rows or observes the writer's durable result.
+ * Only READY slots can be selected; others are immutable until their owner
+ * has acquired PrepareWriterLock. No timer or artificial collection delay. */
+static bool
+prepare_store_write(RaftGroupCtx *ctx, int phase, const StringInfoData *tuples,
+                    int n, int64 first, int64 term)
+{
+    PrepareStoreRequest *slots = RaftGroups->prepare_store;
+    int members[PREPARE_STORE_SLOTS];
+    int nmembers = 0;
+    int total = 0;
+    bool ok;
+
+    if (tuples->len >= PREPARE_STORE_BYTES || my_prepare_slot >= 0)
+        return false;
+    if (!prepare_exit_registered)
+    {
+        before_shmem_exit(prepare_store_exit, (Datum) 0);
+        prepare_exit_registered = true;
+    }
+    LWLockAcquire(PrepareQueueLock, LW_EXCLUSIVE);
+    for (int i = 0; i < PREPARE_STORE_SLOTS; i++)
+    {
+        if (slots[i].state != STORE_FREE)
+            continue;
+        slots[i].db = MyDatabaseId;
+        slots[i].phase = phase;
+        slots[i].gid = ctx->group_id;
+        slots[i].nrows = n;
+        slots[i].owner = MyProcPid;
+        slots[i].group_slot = ctx->g - RaftGroups->groups;
+        slots[i].term = term;
+        slots[i].first = first;
+        memcpy(slots[i].tuples, tuples->data, tuples->len + 1);
+        slots[i].state = STORE_READY;
+        my_prepare_slot = i;
+        break;
+    }
+    LWLockRelease(PrepareQueueLock);
+    if (my_prepare_slot < 0)
+        return false;
+
+    LWLockAcquire(PrepareWriterLock, LW_EXCLUSIVE);
+    LWLockAcquire(PrepareQueueLock, LW_EXCLUSIVE);
+    prepare_store_finish(false);
+    if (slots[my_prepare_slot].state == STORE_READY)
+    {
+        /* One normal proposal per group can hold its claim at a time. */
+        for (int i = 0; i < PREPARE_STORE_SLOTS; i++)
+        {
+            if (slots[i].state == STORE_READY && slots[i].db == MyDatabaseId &&
+                slots[i].phase == phase)
+            {
+                slots[i].state = STORE_WRITING;
+                members[nmembers++] = i;
+                total += slots[i].nrows;
+            }
+        }
+    }
+    LWLockRelease(PrepareQueueLock);
+
+    PG_TRY();
+    {
+        if (nmembers)
+        {
+            StringInfoData sql;
+
+            initStringInfo(&sql);
+            appendStringInfoString(&sql, raft_insert_prefix);
+            for (int i = 0; i < nmembers; i++)
+            {
+                if (!prepare_store_current(&slots[members[i]]))
+                    elog(ERROR, "pg_raft: PREPARE proposal superseded before local log write");
+                if (i > 0)
+                    appendStringInfoChar(&sql, ',');
+                appendStringInfoString(&sql, slots[members[i]].tuples);
+            }
+            appendStringInfoString(&sql, raft_insert_suffix);
+            /* Never replace a committed entry or a newer term while a
+             * delayed batch is racing log repair on the storage connection. */
+            appendStringInfoString(&sql, raft_staged_conflict_guard);
+            raft_log_write(ctx, sql.data, SPI_OK_INSERT);
+            if (SPI_processed != (uint64) total)
+                elog(ERROR, "pg_raft: incomplete synchronous PREPARE log write");
+            pfree(sql.data);
+        }
+    }
+    PG_CATCH();
+    {
+        /* ERROR reset the interrupt holdoff owned by PrepareWriterLock. */
+        HOLD_INTERRUPTS();
+        LWLockAcquire(PrepareQueueLock, LW_EXCLUSIVE);
+        prepare_store_finish(false);
+        slots[my_prepare_slot].state = STORE_FREE;
+        my_prepare_slot = -1;
+        LWLockRelease(PrepareQueueLock);
+        LWLockRelease(PrepareWriterLock);
+        sql_mark_invalidate(ctx, 1);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    LWLockAcquire(PrepareQueueLock, LW_EXCLUSIVE);
+    prepare_store_finish(true);
+    ok = slots[my_prepare_slot].state == STORE_DONE &&
+         prepare_store_current(&slots[my_prepare_slot]);
+    if (!ok && slots[my_prepare_slot].state == STORE_DONE)
+        prepare_store_note_repair(&slots[my_prepare_slot]);
+    slots[my_prepare_slot].state = STORE_FREE;
+    my_prepare_slot = -1;
+    LWLockRelease(PrepareQueueLock);
+    LWLockRelease(PrepareWriterLock);
+    if (!ok)
+    {
+        sql_mark_invalidate(ctx, 1);
+        elog(ERROR, "pg_raft: synchronous PREPARE log batch failed or its reply was lost");
+    }
+    SPI_processed = n;
+    return true;
+}
+
+static int
+prepare_store_phase(RaftGroupCtx *ctx, const char *op_type)
+{
+    static void **phase_slot;
+    int p;
+
+    if (!pg_raft_prepare_log_batch || !in_txn_replication ||
+        ctx->group_id == RAFT_CONTROL_GROUP || strcmp(op_type, RAFT_OP_PARWAL) != 0)
+        return 0;
+    if (!phase_slot)
+        phase_slot = find_rendezvous_variable("partdist_partwal_prepare_phase_v1");
+    p = *phase_slot ? *(const int *) *phase_slot : 0;
+    if (p == 0 && group_cluster_size(ctx) == 1)
+        return 3; /* 1PC single-member data group cross-backend group commit */
+    return p;
+}
+
+/* Catch changes of leadership or voter set over the extra queue wait.
+ * For a staged write hold the registry and term stable through the original
+ * per-group commit-index calculation. No file or network I/O in this region. */
+typedef struct PrepareVoters
+{
+    int count;
+    int ids[RAFT_MAX_PEERS];
+} PrepareVoters;
+
+static void
+prepare_capture_voters(RaftGroupCtx *ctx, const char *op, PrepareVoters *voters)
+{
+    voters->count = 0;
+    if (!prepare_store_phase(ctx, op))
+        return;
+    SpinLockAcquire(&RaftGroups->mutex);
+    voters->count = ctx->g->n_members;
+    memcpy(voters->ids, ctx->g->members, voters->count * sizeof(int));
+    SpinLockRelease(&RaftGroups->mutex);
+    if (voters->count == 0)
+        elog(ERROR, "pg_raft: unknown PREPARE voter set");
+}
+
+static void
+proposal_lock_commit(RaftGroupCtx *ctx, int64 term, const PrepareVoters *voters)
+{
+    if (voters->count)
+    {
+        SpinLockAcquire(&RaftGroups->mutex);
+        SpinLockAcquire(&ctx->cons->mutex);
+        if (!ctx->g->in_use || ctx->g->group_id != ctx->group_id ||
+            ctx->g->replicate_pid != MyProcPid || ctx->cons->state != RAFT_LEADER ||
+            ctx->cons->current_term != term || ctx->g->n_members != voters->count ||
+            memcmp(ctx->g->members, voters->ids, voters->count * sizeof(int)) != 0)
+        {
+            SpinLockRelease(&ctx->cons->mutex);
+            SpinLockRelease(&RaftGroups->mutex);
+            raft_spi_ctx = false;
+            elog(ERROR, "pg_raft: leadership or voters changed before PREPARE confirmation");
+        }
+    }
+    SpinLockAcquire(&ctx->log->mutex);
+}
+
+static void
+proposal_unlock_commit(RaftGroupCtx *ctx, const PrepareVoters *voters)
+{
+    SpinLockRelease(&ctx->log->mutex);
+    if (voters->count)
+    {
+        SpinLockRelease(&ctx->cons->mutex);
+        SpinLockRelease(&RaftGroups->mutex);
+    }
+}
+
+/* The control group keeps its caller's SQL transaction. Data groups use
+ * the autonomous synchronous store; only a native PREPARE can offer tuples
+ * for a combined INSERT. Quorum tracking and HardState stay per group. */
+static void
+persist_log_entry_batch_sql(RaftGroupCtx *ctx, int n, const int64 *indices,
+                            int64 term, const char *op_type,
+                            const char *const *payloads, bool committed)
+{
+    StringInfoData tuples;
+    bool           spi_owned;
+    char          *op_lit;
+    int            phase;
+
+    if (n <= 0)
+        return;
+    if (ctx->group_id != RAFT_CONTROL_GROUP)
+    {
+        bool do_sync = !(pg_raft_single_member_fast_commit && group_cluster_size(ctx) == 1);
+
+        raft_data_log_append_batch(ctx->group_id, n, indices, term, op_type,
+                                   payloads, committed, do_sync);
+        if (committed)
+        {
+            SpinLockAcquire(&ctx->log->mutex);
+            if (ctx->g->sql_marked_upto >= indices[0] - 1 &&
+                indices[n - 1] > ctx->g->sql_marked_upto)
+                ctx->g->sql_marked_upto = indices[n - 1];
+            SpinLockRelease(&ctx->log->mutex);
+        }
+        else
+            sql_mark_invalidate(ctx, indices[0]);
+        return;
+    }
+    phase = prepare_store_phase(ctx, op_type);
+    if (!raft_persist_spi_begin(&spi_owned))
+    {
+        if (phase)
+            elog(ERROR, "pg_raft: cannot open SPI for a staged PREPARE log write");
+        return;
+    }
+    if (!raft_log_table_ready())
+    {
+        if (phase)
+            elog(ERROR, "pg_raft: raft_log unavailable for a staged PREPARE");
+        raft_persist_spi_end(spi_owned);
+        return;
+    }
+    if (ctx->g->repersist_from > 0)
+        repersist_from_ring(ctx);
+
+    op_lit = quote_literal_cstr(op_type);
+    initStringInfo(&tuples);
+    if (!phase)
+        appendStringInfoString(&tuples, raft_insert_prefix);
+    for (int k = 0; k < n; k++)
+    {
+        char *pl_lit = quote_literal_cstr(payloads[k]);
+
+        if (ctx->group_id == RAFT_CONTROL_GROUP)
+            logtrack_note(ctx->group_id, indices[k]);
+        if (k > 0)
+            appendStringInfoChar(&tuples, ',');
+        appendStringInfo(&tuples, "(%lld,%lld,%lld,%s,%s::jsonb,%s)",
+                         (long long) ctx->group_id, (long long) indices[k],
+                         (long long) term, op_lit, pl_lit, committed ? "true" : "false");
+        pfree(pl_lit);
+    }
+    pfree(op_lit);
+    sql_mark_invalidate(ctx, indices[0]);
+    if (!phase)
+    {
+        appendStringInfoString(&tuples, raft_insert_suffix);
+        raft_log_write(ctx, tuples.data, SPI_OK_INSERT);
+    }
+    else if (!prepare_store_write(ctx, phase, &tuples, n, indices[0], term))
+    {
+        char *sql = psprintf("%s%s%s", raft_insert_prefix, tuples.data, raft_insert_suffix);
+
+        raft_log_write(ctx, sql, SPI_OK_INSERT);
+        pfree(sql);
+    }
+    sql_mark_invalidate(ctx, indices[0]);
+    pfree(tuples.data);
+    raft_persist_spi_end(spi_owned);
+}
+
 static void
 persist_log_entry_sql(RaftGroupCtx *ctx, int64 index, int64 term,
                       const char *op_type, const char *payload, bool committed)
 {
-    StringInfoData sql;
-    bool           spi_owned;
-
-    if (!raft_persist_spi_begin(&spi_owned))
-        return;
-
-    if (!raft_log_table_ready())
-    {
-        raft_persist_spi_end(spi_owned);
-        return;
-    }
-
-    if (ctx->g->repersist_from > 0)
-        repersist_from_ring(ctx);
-    logtrack_note(ctx->group_id, index);
-
-    initStringInfo(&sql);
-    appendStringInfo(&sql,
-                     "INSERT INTO partdist.raft_log "
-                     "(group_id, log_index, term, op_type, payload, committed) "
-                     "VALUES (%lld, %lld, %lld, %s, %s::jsonb, %s) "
-                     "ON CONFLICT (group_id, log_index) DO UPDATE SET "
-                     "term = EXCLUDED.term, op_type = EXCLUDED.op_type, "
-                     "payload = EXCLUDED.payload, committed = partdist.raft_log.committed OR EXCLUDED.committed",
-                     (long long) ctx->group_id,
-                     (long long) index,
-                     (long long) term,
-                     quote_literal_cstr(op_type),
-                     quote_literal_cstr(payload),
-                     committed ? "true" : "false");
-    (void) SPI_execute(sql.data, false, 0);
-    pfree(sql.data);
-
-    raft_persist_spi_end(spi_owned);
+    persist_log_entry_batch_sql(ctx, 1, &index, term, op_type, &payload, committed);
 }
 
 static void
@@ -3000,8 +3880,37 @@ mark_log_committed_sql(RaftGroupCtx *ctx, int64 upto_index)
 {
     StringInfoData sql;
     bool           spi_owned;
+    bool           verified = false;
+    int64          lower = 0;
+    uint64         generation = 0;
 
-    if (upto_index <= 0 || upto_index <= ctx->g->sql_marked_upto ||
+    /* Control metadata still shares its caller's transaction and rollback
+     * tracking. Only autonomous data-log writes can publish a durable cache. */
+    if (ctx->group_id != RAFT_CONTROL_GROUP)
+    {
+        bool do_sync;
+
+        if (upto_index <= 0)
+            return;
+        SpinLockAcquire(&ctx->log->mutex);
+        lower = Max(ctx->g->sql_marked_upto, ctx->log->base_index);
+        generation = ctx->g->sql_mark_generation;
+        SpinLockRelease(&ctx->log->mutex);
+        if (upto_index <= lower)
+            return;
+
+        do_sync = !(pg_raft_single_member_fast_commit && group_cluster_size(ctx) == 1);
+        raft_data_log_mark_committed(ctx->group_id, upto_index, do_sync);
+
+        SpinLockAcquire(&ctx->log->mutex);
+        if (ctx->g->sql_mark_generation == generation &&
+            upto_index > ctx->g->sql_marked_upto)
+            ctx->g->sql_marked_upto = upto_index;
+        SpinLockRelease(&ctx->log->mutex);
+        return;
+    }
+
+    if (upto_index <= 0 ||
         !raft_persist_spi_begin(&spi_owned))
         return;
 
@@ -3014,11 +3923,38 @@ mark_log_committed_sql(RaftGroupCtx *ctx, int64 upto_index)
     initStringInfo(&sql);
     appendStringInfo(&sql,
                      "UPDATE partdist.raft_log SET committed = true "
-                     "WHERE group_id = %lld AND log_index <= %lld AND committed = false",
-                     (long long) ctx->group_id, (long long) upto_index);
-    if (SPI_execute(sql.data, false, 0) == SPI_OK_UPDATE &&
-        upto_index > ctx->g->sql_marked_upto)
-        ctx->g->sql_marked_upto = upto_index;
+                     "WHERE (group_id,log_index) IN (SELECT group_id,log_index FROM partdist.raft_log "
+                     "WHERE group_id = %lld AND log_index > %lld AND log_index <= %lld AND committed = false "
+                     "FOR UPDATE SKIP LOCKED)",
+                     (long long) ctx->group_id, (long long) lower, (long long) upto_index);
+    if (raft_log_write(ctx,sql.data,SPI_OK_UPDATE) == SPI_OK_UPDATE &&
+        ctx->group_id != RAFT_CONTROL_GROUP)
+    {
+        /* SKIP LOCKED is not proof of a complete prefix. Check both holes and
+         * unmarked rows in a fresh snapshot AFTER the autonomous UPDATE commits.
+         * An unresolved row leaves the cache behind for a subsequent retry. */
+        resetStringInfo(&sql);
+        appendStringInfo(&sql,
+                         "SELECT count(*) = %lld AND coalesce(bool_and(committed), true) "
+                         "FROM partdist.raft_log WHERE group_id = %lld "
+                         "AND log_index > %lld AND log_index <= %lld",
+                         (long long) (upto_index - lower), (long long) ctx->group_id,
+                         (long long) lower, (long long) upto_index);
+        if (raft_log_read(sql.data, 1) == SPI_OK_SELECT && SPI_processed == 1)
+        {
+            bool isnull;
+            Datum d = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
+            verified = !isnull && DatumGetBool(d);
+        }
+        if (verified)
+        {
+            SpinLockAcquire(&ctx->log->mutex);
+            if (ctx->g->sql_mark_generation == generation &&
+                upto_index > ctx->g->sql_marked_upto)
+                ctx->g->sql_marked_upto = upto_index;
+            SpinLockRelease(&ctx->log->mutex);
+        }
+    }
     pfree(sql.data);
 
     raft_persist_spi_end(spi_owned);
@@ -3138,11 +4074,20 @@ restore_persistent_log_if_needed(RaftGroupCtx *ctx)
     }
 
     initStringInfo(&sql);
-    appendStringInfo(&sql,
-                     "SELECT log_index, term, op_type, payload::text, committed "
-                     "FROM partdist.raft_log WHERE group_id = %lld ORDER BY log_index",
-                     (long long) ctx->group_id);
-    ret = SPI_execute(sql.data, true, 0);
+    if (ctx->group_id != RAFT_CONTROL_GROUP)
+        appendStringInfo(&sql,
+                         "SELECT log_index, term, op_type, payload::text, committed "
+                         "FROM (SELECT log_index, term, op_type, payload, committed "
+                         "      FROM partdist.raft_log WHERE group_id = %lld "
+                         "      ORDER BY log_index DESC LIMIT 1024) s "
+                         "ORDER BY log_index",
+                         (long long) ctx->group_id);
+    else
+        appendStringInfo(&sql,
+                         "SELECT log_index, term, op_type, payload::text, committed "
+                         "FROM partdist.raft_log WHERE group_id = %lld ORDER BY log_index",
+                         (long long) ctx->group_id);
+    ret = raft_log_read(sql.data,0);
     pfree(sql.data);
     if (ret != SPI_OK_SELECT)
     {
@@ -3151,37 +4096,150 @@ restore_persistent_log_if_needed(RaftGroupCtx *ctx)
     }
 
     SpinLockAcquire(&ctx->log->mutex);
-    for (i = 0; i < (int) SPI_processed; i++)
     {
-        HeapTuple     tup = SPI_tuptable->vals[i];
-        TupleDesc     desc = SPI_tuptable->tupdesc;
-        bool          isnull;
-        int64         idx;
-        int64         term;
-        char         *op;
-        char         *payload;
-        bool          committed;
-        RaftLogEntry *e;
+        int64 max_committed_sql = ctx->log->commit_index;
+        int64 expected_uncommitted;
+        int64 truncate_uncommitted_from = 0;
 
-        idx = DatumGetInt64(SPI_getbinval(tup, desc, 1, &isnull));
-        term = DatumGetInt64(SPI_getbinval(tup, desc, 2, &isnull));
-        op = TextDatumGetCString(SPI_getbinval(tup, desc, 3, &isnull));
-        payload = TextDatumGetCString(SPI_getbinval(tup, desc, 4, &isnull));
-        committed = DatumGetBool(SPI_getbinval(tup, desc, 5, &isnull));
+        for (i = 0; i < (int) SPI_processed; i++)
+        {
+            HeapTuple tup = SPI_tuptable->vals[i];
+            TupleDesc desc = SPI_tuptable->tupdesc;
+            bool      isnull;
+            int64     idx = DatumGetInt64(SPI_getbinval(tup, desc, 1, &isnull));
+            bool      committed = DatumGetBool(SPI_getbinval(tup, desc, 5, &isnull));
 
-        e = log_slot(ctx, idx);
-        e->index = idx;
-        e->term = term;
-        strlcpy(e->op_type, op, RAFT_OP_LEN);
-        strlcpy(e->payload, payload, RAFT_PAYLOAD_MAX);
+            if (committed && idx > max_committed_sql)
+                max_committed_sql = idx;
+        }
+        expected_uncommitted = max_committed_sql + 1;
 
-        if (idx > ctx->log->last_log_index)
-            ctx->log->last_log_index = idx;
-        if (committed && idx > ctx->log->commit_index)
-            ctx->log->commit_index = idx;
+        for (i = 0; i < (int) SPI_processed; i++)
+        {
+            HeapTuple     tup = SPI_tuptable->vals[i];
+            TupleDesc     desc = SPI_tuptable->tupdesc;
+            bool          isnull;
+            int64         idx;
+            int64         term;
+            char         *op;
+            char         *payload;
+            bool          committed;
+            RaftLogEntry *e;
 
-        pfree(op);
-        pfree(payload);
+            idx = DatumGetInt64(SPI_getbinval(tup, desc, 1, &isnull));
+            if (idx > max_committed_sql)
+            {
+                if (idx != expected_uncommitted)
+                {
+                    truncate_uncommitted_from = expected_uncommitted;
+                    break;
+                }
+                expected_uncommitted++;
+            }
+            term = DatumGetInt64(SPI_getbinval(tup, desc, 2, &isnull));
+            op = TextDatumGetCString(SPI_getbinval(tup, desc, 3, &isnull));
+            payload = TextDatumGetCString(SPI_getbinval(tup, desc, 4, &isnull));
+            committed = DatumGetBool(SPI_getbinval(tup, desc, 5, &isnull));
+
+            e = log_slot(ctx, idx);
+            e->index = idx;
+            e->term = term;
+            strlcpy(e->op_type, op, RAFT_OP_LEN);
+            strlcpy(e->payload, payload, RAFT_PAYLOAD_MAX);
+
+            if (idx > ctx->log->last_log_index)
+                ctx->log->last_log_index = idx;
+            if (committed && idx > ctx->log->commit_index)
+                ctx->log->commit_index = idx;
+
+            pfree(op);
+            pfree(payload);
+        }
+        if (truncate_uncommitted_from > 0 && ctx->group_id == RAFT_CONTROL_GROUP)
+        {
+            SpinLockRelease(&ctx->log->mutex);
+            PG_TRY();
+            {
+                StringInfoData del;
+                initStringInfo(&del);
+                appendStringInfo(&del,
+                                 "DELETE FROM partdist.raft_log "
+                                 "WHERE group_id = %lld AND log_index >= %lld AND NOT committed",
+                                 (long long) ctx->group_id,
+                                 (long long) truncate_uncommitted_from);
+                sql_mark_invalidate(ctx, truncate_uncommitted_from);
+                (void) raft_log_write(ctx, del.data, SPI_OK_INSERT);
+                sql_mark_invalidate(ctx, truncate_uncommitted_from);
+                pfree(del.data);
+            }
+            PG_CATCH();
+            {
+                FlushErrorState();
+            }
+            PG_END_TRY();
+            SpinLockAcquire(&ctx->log->mutex);
+        }
+    }
+
+    if (ctx->group_id != RAFT_CONTROL_GROUP)
+    {
+        RaftDataLogEntry *dlog_entries = NULL;
+        int               ndlog = 0;
+        int64             dlog_max_commit = 0;
+        int64             dlog_trunc_after = -1;
+        bool              dlog_dropped = false;
+        int64             dlog_hole_from = 0;
+        int64             base_commit;
+
+        base_commit = ctx->log->commit_index;
+        SpinLockRelease(&ctx->log->mutex);
+
+        if (raft_data_log_load_group(ctx->group_id, base_commit,
+                                     &dlog_entries, &ndlog,
+                                     &dlog_max_commit, &dlog_trunc_after,
+                                     &dlog_dropped, &dlog_hole_from))
+        {
+            SpinLockAcquire(&ctx->log->mutex);
+            if (dlog_dropped)
+            {
+                memset(ctx->log->ring, 0, sizeof(ctx->log->ring));
+                ctx->log->last_log_index = ctx->log->base_index;
+                ctx->log->commit_index = ctx->log->base_index;
+            }
+            else if (dlog_trunc_after >= 0 && dlog_trunc_after < ctx->log->last_log_index)
+            {
+                log_truncate_after_locked(ctx, dlog_trunc_after);
+            }
+            if (dlog_max_commit > ctx->log->commit_index)
+                ctx->log->commit_index = dlog_max_commit;
+
+            for (i = 0; i < ndlog; i++)
+            {
+                RaftLogEntry *e = log_slot(ctx, dlog_entries[i].index);
+
+                e->index = dlog_entries[i].index;
+                e->term = dlog_entries[i].term;
+                strlcpy(e->op_type, dlog_entries[i].op_type, RAFT_OP_LEN);
+                strlcpy(e->payload, dlog_entries[i].payload, RAFT_PAYLOAD_MAX);
+                if (e->index > ctx->log->last_log_index)
+                    ctx->log->last_log_index = e->index;
+                if (dlog_entries[i].committed && e->index > ctx->log->commit_index)
+                    ctx->log->commit_index = e->index;
+            }
+            ctx->g->sql_marked_upto = ctx->log->commit_index;
+            SpinLockRelease(&ctx->log->mutex);
+
+            pfree(dlog_entries);
+            if (dlog_hole_from > 0)
+                raft_data_log_truncate_after(ctx->group_id, dlog_hole_from - 1, true);
+        }
+        else
+        {
+            SpinLockAcquire(&ctx->log->mutex);
+            ctx->g->sql_marked_upto = ctx->log->commit_index;
+            SpinLockRelease(&ctx->log->mutex);
+        }
+        SpinLockAcquire(&ctx->log->mutex);
     }
     /*
      * 如果 SQL 日志被重建或清空，但 hardstate 文件仍保留旧 commit_index，
@@ -3218,6 +4276,14 @@ restore_persistent_log_if_needed(RaftGroupCtx *ctx)
     raft_persist_spi_end(spi_owned);
     if (clamped_hardstate)
         persist_hard_state_unlocked(ctx);
+
+    /*
+     * Catch up last_applied on data groups immediately upon post-crash restore
+     * before incoming AppendEntries waves can overwrite unapplied ring slots.
+     */
+    if (ctx->group_id != RAFT_CONTROL_GROUP && IsTransactionState() &&
+        !in_user_hook_replication)
+        group_apply_pending(ctx);
 }
 
 /*
@@ -3533,26 +4599,12 @@ group_apply_pending(RaftGroupCtx *ctx)
             int64 oldest = 0;
             bool  skipped = false;
 
-            /*
-             * 环里已没有这条：重启后 SQL 日志长于环容量时，restore 只能把最新
-             * RAFT_LOG_CAPACITY 条灌回环，恢复出的 last_applied 若低于环窗口，
-             * apply 会在这里永久卡死；容量检查（last_log_index - last_applied）
-             * 随之恒满，本节点从此拒收一切新条目——环满诚实拒绝(不再假 ack)后
-             * 这条链在回归里整体停摆过一次。控制面语义本就是"元数据表持久、
-             * 跳过安全"(见 apply_one_entry)，把游标快进到环内最老一条继续。
-             * 数据面不允许跳——漏一条 redo 就是堆表分叉，维持卡住等追平通道。
-             */
             if (ctx->group_id == RAFT_CONTROL_GROUP)
             {
                 RaftLogEntry probe;
                 int64        lo = ctx->log->last_log_index - RAFT_LOG_CAPACITY + 1;
                 int64        p;
 
-                /*
-                 * 环不一定是满的（节点的 SQL 日志可能只覆盖它在线期间收到的
-                 * 一段），不能按容量倒推窗口起点；在 [下一条, commit] 里向前
-                 * 扫描第一条真实存在的条目（至多 CAPACITY 次探测）。
-                 */
                 if (lo < idx + 1)
                     lo = idx + 1;
                 for (p = lo; p <= ctx->log->commit_index; p++)
@@ -3565,37 +4617,151 @@ group_apply_pending(RaftGroupCtx *ctx)
                         break;
                     }
                 }
+                SpinLockRelease(&ctx->log->mutex);
+                if (skipped)
+                {
+                    elog(WARNING,
+                         "pg_raft: group 0 apply 游标 %lld 已滑出环窗口，快进到 %lld"
+                         "（被跳过的控制面条目已反映在持久化元数据表/快照中）",
+                         (long long) idx, (long long) oldest);
+                    persist_hard_state_unlocked(ctx);
+                    continue;
+                }
+                break;
             }
-            SpinLockRelease(&ctx->log->mutex);
-            if (skipped)
+
+            /*
+             * Data group: idx aged out of the 512-entry in-memory ring (e.g.
+             * after kill -9 crash recovery when unpersisted hardstate lag +
+             * incoming AppendEntries exceeded RAFT_LOG_CAPACITY). Read up to
+             * RAFT_LOG_CAPACITY committed entries from raft_data_log / raft_log
+             * in a single pass and apply them without skipping any plsn or DTX!
+             */
             {
-                elog(WARNING,
-                     "pg_raft: group 0 apply 游标 %lld 已滑出环窗口，快进到 %lld"
-                     "（被跳过的控制面条目已反映在持久化元数据表/快照中）",
-                     (long long) idx, (long long) oldest);
+                int64             commit_snap = ctx->log->commit_index;
+                int64             range_end = Min(commit_snap, idx + RAFT_LOG_CAPACITY - 1);
+                RaftDataLogEntry *dlog_slice = NULL;
+                int               n_slice = 0;
+                int               s_cur = 0;
+                int64             p;
+                bool              is_cfg_first = false;
+                char              cfg_payload[RAFT_PAYLOAD_MAX];
+
+                ctx->log->apply_owner_pid = MyProcPid;
+                SpinLockRelease(&ctx->log->mutex);
+
+                batch_end = idx - 1;
+                batch_plsn = 0;
+                ndtx = 0;
+                applied_ok = false;
+
+                PG_TRY();
+                {
+                    (void) raft_data_log_load_range(ctx->group_id, idx, range_end,
+                                                    &dlog_slice, &n_slice);
+                    for (p = idx; p <= range_end; p++)
+                    {
+                        RaftLogEntry be;
+                        bool         got_p = false;
+
+                        while (s_cur < n_slice && dlog_slice[s_cur].index < p)
+                            s_cur++;
+                        if (s_cur < n_slice && dlog_slice[s_cur].index == p)
+                        {
+                            be.index = dlog_slice[s_cur].index;
+                            be.term = dlog_slice[s_cur].term;
+                            strlcpy(be.op_type, dlog_slice[s_cur].op_type, RAFT_OP_LEN);
+                            strlcpy(be.payload, dlog_slice[s_cur].payload, RAFT_PAYLOAD_MAX);
+                            got_p = true;
+                        }
+                        else
+                        {
+                            SpinLockAcquire(&ctx->log->mutex);
+                            got_p = log_get_entry_locked(ctx, p, &be);
+                            SpinLockRelease(&ctx->log->mutex);
+                            if (!got_p && IsTransactionState())
+                                got_p = log_get_entry_sql(ctx, p, &be);
+                        }
+
+                        if (!got_p)
+                            break;
+
+                        if (strcmp(be.op_type, RAFT_OP_CONFIG) == 0)
+                        {
+                            if (p == idx)
+                            {
+                                is_cfg_first = true;
+                                strlcpy(cfg_payload, be.payload, sizeof(cfg_payload));
+                                batch_end = idx;
+                            }
+                            break;
+                        }
+                        if (strcmp(be.op_type, RAFT_OP_PARWAL) == 0)
+                        {
+                            int64 pl = entry_partition_lsn(be.payload);
+                            if (pl > batch_plsn)
+                                batch_plsn = pl;
+                            if ((entry_record_flags(be.payload) & PARTWAL_FLAG_DTX) != 0)
+                            {
+                                int inf = entry_record_info(be.payload);
+                                if ((inf == 2 || inf == 5 || inf == 6 || (inf >= 7 && inf <= 10)) &&
+                                    ndtx < RAFT_LOG_CAPACITY)
+                                {
+                                    dtx_items[ndtx].plsn = pl;
+                                    dtx_items[ndtx].info = inf;
+                                    ndtx++;
+                                }
+                            }
+                        }
+                        batch_end = p;
+                    }
+                    if (dlog_slice != NULL)
+                    {
+                        pfree(dlog_slice);
+                        dlog_slice = NULL;
+                    }
+
+                    if (batch_end >= idx)
+                    {
+                        if (is_cfg_first)
+                            applied_ok = raft_config_persist(ctx, cfg_payload);
+                        else if (batch_plsn > 0 || ndtx > 0)
+                            applied_ok = data_apply_advance(ctx, batch_plsn,
+                                                            dtx_items, ndtx);
+                        else
+                            applied_ok = true;
+                    }
+                }
+                PG_CATCH();
+                {
+                    if (dlog_slice != NULL)
+                        pfree(dlog_slice);
+                    SpinLockAcquire(&ctx->log->mutex);
+                    if (ctx->log->apply_owner_pid == MyProcPid)
+                        ctx->log->apply_owner_pid = 0;
+                    SpinLockRelease(&ctx->log->mutex);
+                    PG_RE_THROW();
+                }
+                PG_END_TRY();
+
+                SpinLockAcquire(&ctx->log->mutex);
+                if (ctx->log->apply_owner_pid == MyProcPid)
+                    ctx->log->apply_owner_pid = 0;
+                if (batch_end >= idx && applied_ok && ctx->log->last_applied < batch_end)
+                    ctx->log->last_applied = batch_end;
+                SpinLockRelease(&ctx->log->mutex);
+
+                if (batch_end < idx || !applied_ok)
+                    break;
+
                 persist_hard_state_unlocked(ctx);
                 continue;
             }
-            break;
         }
         ctx->log->apply_owner_pid = MyProcPid;
 
         /*
          * ★ 数据组把 [idx, commit_index] 的连续段**合并成一次游标推进**。
-         *
-         * 数据条目的 apply = follower_set_applied_part_lsn 单调推进游标，
-         * 逐条推与只推到最后一条**语义等价** —— 中间值没有任何读者。
-         * 而逐条推的代价是每条一次 SPI(UPDATE + WAL)：实测 FPI 洪水下
-         * apply 只有 ~13 条/秒，128 槽的环持续饱和，总有提案等满
-         * propose_wait_ms 被丢弃(m 轮 6 次丢弃全部由此而来，每次丢弃 =
-         * 副本永久分叉)。合并后一批一次 SPI，apply 成本除以批长。
-         *
-         * 只认环里**连续**存在的条目(log_get_entry_locked 失败即止)；
-         * plsn 取批内最大值 —— 重复 propose 同一 plsn 时序上乱不了
-         * (follower_set_applied 本就单调)。控制面不合并：它的 apply
-         * 写的是各不相同的元数据表，逐条语义必须保留。
-         * entry_partition_lsn 是纯字符串扫描(无 palloc/elog)，锁下可用；
-         * 至多 CAPACITY 次，几十微秒。
          */
         batch_end  = idx;
         batch_plsn = 0;
@@ -3605,14 +4771,13 @@ group_apply_pending(RaftGroupCtx *ctx)
             RaftLogEntry be;
             int64        p;
             int64        pl;
+            int64        max_batch_idx = Min(ctx->log->commit_index, idx + RAFT_LOG_CAPACITY - 1);
 
-            /*
-             * DTX DECISION/FORGET 逐条语义的保留：扫描时按日志序收集
-             * (plsn, info)，随批传给 data_apply_advance 逐条落账。
-             * entry_record_flags/info 与 entry_partition_lsn 同为纯字符串
-             * 扫描（strstr/sscanf，无 palloc/elog），锁下可用。
-             */
-            if (strcmp(e.op_type, RAFT_OP_PARWAL) == 0)
+            if (strcmp(e.op_type, RAFT_OP_CONFIG) == 0)
+            {
+                max_batch_idx = idx; /* apply OP_CONFIG singly */
+            }
+            else if (strcmp(e.op_type, RAFT_OP_PARWAL) == 0)
             {
                 batch_plsn = entry_partition_lsn(e.payload);
                 if ((entry_record_flags(e.payload) & PARTWAL_FLAG_DTX) != 0)
@@ -3627,9 +4792,11 @@ group_apply_pending(RaftGroupCtx *ctx)
                     }
                 }
             }
-            for (p = idx + 1; p <= ctx->log->commit_index; p++)
+            for (p = idx + 1; p <= max_batch_idx; p++)
             {
                 if (!log_get_entry_locked(ctx, p, &be))
+                    break;
+                if (strcmp(be.op_type, RAFT_OP_CONFIG) == 0)
                     break;
                 if (strcmp(be.op_type, RAFT_OP_PARWAL) == 0)
                 {
@@ -3653,28 +4820,12 @@ group_apply_pending(RaftGroupCtx *ctx)
         }
         SpinLockRelease(&ctx->log->mutex);
 
-        /*
-         * **游标只在 apply 成功之后才推进**。原先是先推进再 apply，一旦
-         * apply 抛错或进程在两者之间死掉，这条就被永久标记为已应用却从未
-         * 生效；物理回放下这等于静默丢一条 redo。
-         */
-        /*
-         * ★★ apply 认领必须在抛错路径上归还。控制面走 apply_one_entry_guarded
-         * （子事务内接 ERROR，正常返回 bool），但数据面的 data_apply_advance
-         * 走 SPI（follower_set_applied_part_lsn），任何一次 ERROR 都是
-         * longjmp —— 后面的 SpinLockAcquire 根本不会执行。
-         *
-         * PG_CATCH 只接 ERROR；FATAL 由常驻 before_shmem_exit 回调归还
-         * （raft_apply_claim_release_on_exit），kill -9 由 postmaster 的节点
-         * 重置清零 —— 三条死亡路径各有各的归还机制。修此缺陷前实测：
-         *     last_log=2767 commit=2767 applied=2640（差恰好 127）
-         *     apply 最近一次失败原因：无
-         * 即条目全都提交了、apply 也没报错，纯粹是没人能拿到认领。
-         */
         PG_TRY();
         {
             if (ctx->group_id == RAFT_CONTROL_GROUP)
                 applied_ok = apply_one_entry_guarded(ctx, &e);
+            else if (batch_end == idx && strcmp(e.op_type, RAFT_OP_CONFIG) == 0)
+                applied_ok = raft_config_persist(ctx, e.payload);
             else if (batch_plsn > 0 || ndtx > 0)
                 applied_ok = data_apply_advance(ctx, batch_plsn,
                                                 dtx_items, ndtx);
@@ -4773,6 +5924,8 @@ compute_new_commit_index(RaftGroupCtx *ctx, int64 current_term)
     }
 
     idx = matches[cluster_majority(ctx) - 1];
+    if (ctx->g->prepare_store_from > 0)
+        idx = Min(idx, ctx->g->prepare_store_from - 1);
     if (idx <= ctx->log->commit_index)
         return ctx->log->commit_index;
 
@@ -4978,13 +6131,29 @@ data_log_heal_from_peers(RaftGroupCtx *ctx, int64 from, int target_slot)
             continue;
         }
 
-        if (raft_persist_spi_begin(&spi_owned))
+        if (ctx->group_id != RAFT_CONTROL_GROUP)
+        {
+            int j;
+            for (j = 0; j < m; j++)
+            {
+                int64 idx_j = strtoll(PQgetvalue(res, j, 0), NULL, 10);
+                int64 term_j = strtoll(PQgetvalue(res, j, 1), NULL, 10);
+                const char *op_j = PQgetvalue(res, j, 2);
+                const char *pl_j = PQgetvalue(res, j, 3);
+                raft_data_log_append_batch(ctx->group_id, 1, &idx_j, term_j, op_j, &pl_j, true, true);
+            }
+            elog(LOG, "pg_raft: group %lld restored %d missing entries (%lld..%lld) from peer %d",
+                 (long long) ctx->group_id, m, (long long) from, (long long) (from + m - 1),
+                 peers[p].node_id);
+        }
+        else if (raft_persist_spi_begin(&spi_owned))
         {
             StringInfoData ins;
             int            j;
             int            added = 0;
 
             initStringInfo(&ins);
+            sql_mark_invalidate(ctx, from);
             for (j = 0; j < m; j++)
             {
                 resetStringInfo(&ins);
@@ -4996,9 +6165,10 @@ data_log_heal_from_peers(RaftGroupCtx *ctx, int64 from, int target_slot)
                                  (long long) ctx->group_id, PQgetvalue(res, j, 0), PQgetvalue(res, j, 1),
                                  quote_literal_cstr(PQgetvalue(res, j, 2)),
                                  quote_literal_cstr(PQgetvalue(res, j, 3)));
-                if (SPI_execute(ins.data, false, 0) == SPI_OK_INSERT)
+                if (raft_log_write(ctx,ins.data,SPI_OK_INSERT) == SPI_OK_INSERT)
                     added += (int) SPI_processed;
             }
+            sql_mark_invalidate(ctx, from);
             pfree(ins.data);
             raft_persist_spi_end(spi_owned);
             elog(LOG, "pg_raft: group %lld 本节点（leader）日志缺第 %lld–%lld 条（写它们的事务回滚、重启后环里也没了），"
@@ -6322,8 +7492,13 @@ data_group_try_report(RaftGroupCtx *ctx)
 
         if (pr < 0)
         {
-            /* P7-N14：不可升主就别占着 leader 位 */
-            raft_abdicate_unpromotable(ctx);
+            /*
+             * Only abdicate when other replicas exist to take over. A
+             * single-member group has no other voter; abdicating makes the
+             * shard unavailable for 30s. Retry next tick instead.
+             */
+            if (group_cluster_size(ctx) > 1)
+                raft_abdicate_unpromotable(ctx);
             promote_slot_clear(ctx->group_id);
             return;
         }
@@ -6509,22 +7684,8 @@ data_group_try_report(RaftGroupCtx *ctx)
 }
 
 
-/*
- * ★ P7-N26（2026-09-18）：当选即把本组的复制增量下界抬到**日志里最后一条数据条目**。
- *
- * last_data_plsn 是运行期游标，只在"本节点当 leader、propose 成功"时推进；它**不随
- * 丢主清零**。于是一个当过主、又当回主的节点，拿着上一任期的旧值开写：
- * replicate_group_upto 从 旧值+1 起把**前任主写的整段尾巴**（本节点早已作为 follower
- * 收进日志）逐条重新 propose，每条一次同步往返，全程持着复制认领位 —— 此间所有写入
- * 排队等认领位，超 60 s 即 `等待组 N 的复制认领位超过 60000 ms，prepare 失败`。
- * 实测（N25 回归 [5]，组 102768）：A 在 term 3 把 B 在 term 2 写的 plsn 140–216 共 77 条
- * 原样重提，fileset 交接广播卡了 110 s，协调者那笔 INSERT 失败。
- *
- * 那段尾巴已在本节点日志里，新 leader 的常规 AppendEntries（init_leader_replication 设好
- * next_index）自会把它复制齐，不需要也不应该作为新条目再提一遍。只抬不降：环里找不到
- * 数据条目（全被挤出窗口）时维持原值，退回修前行为（多提几条，正确性无损）。
- * BGW 可调：纯共享内存，环内读取不走 SPI（与 replicate_group_upto 的回推同一写法）。
- */
+/* On election, rebuild the confirmed PartWAL prefix from committed entries
+ * only. A prior leader may have staged a local row and lost the store ACK. */
 static void
 data_group_refresh_last_plsn(RaftGroupCtx *ctx)
 {
@@ -6532,7 +7693,7 @@ data_group_refresh_last_plsn(RaftGroupCtx *ctx)
     int64   last = 0;
 
     SpinLockAcquire(&ctx->log->mutex);
-    for (p = ctx->log->last_log_index; p > 0 &&
+    for (p = Min(ctx->log->commit_index, ctx->log->last_log_index); p > 0 &&
          p > ctx->log->last_log_index - RAFT_LOG_CAPACITY; p--)
     {
         RaftLogEntry e;
@@ -6819,7 +7980,9 @@ group_tick(RaftGroupCtx *ctx)
     SpinLockAcquire(&ctx->cons->mutex);
     state = ctx->cons->state;
     deadline = ctx->cons->election_deadline;
-    if (deadline == 0)
+    if (deadline == 0 ||
+        (!ctx->g->no_local_shard &&
+         deadline > now + (TimestampTz) pg_raft_election_timeout_ms * 2000L))
     {
         reset_election_deadline_locked(ctx);
         deadline = ctx->cons->election_deadline;
@@ -6966,6 +8129,8 @@ pg_raft_consensus_apply_all_data(void)
 /* ---- Propose（Leader client backend 调用） ---- */
 
 /* 同步复制单条日志；返回收到确认的节点数（含 Leader 自身） */
+static bool catchup_batch_to_peer(RaftGroupCtx *ctx, int slot);
+
 static int
 sync_replicate_index(RaftGroupCtx *ctx, int64 idx, int64 term)
 {
@@ -6974,8 +8139,10 @@ sync_replicate_index(RaftGroupCtx *ctx, int64 idx, int64 term)
     int64        prev_term = 0;
     int64        leader_commit;
     int          acks = 1;
+    int          majority = cluster_majority(ctx);
     int          i;
     char        *data_hex = NULL;
+    bool         rejected[RAFT_MAX_PEERS] = {false};
 
     SpinLockAcquire(&ctx->log->mutex);
     if (!log_get_entry_locked(ctx, idx, &entry))
@@ -6989,6 +8156,8 @@ sync_replicate_index(RaftGroupCtx *ctx, int64 idx, int64 term)
         RaftLogEntry *pe = log_slot(ctx, prev_idx);
         if (pe->index == prev_idx)
             prev_term = pe->term;
+        else if (prev_idx == ctx->log->base_index)
+            prev_term = ctx->log->base_term;
     }
     leader_commit = ctx->log->commit_index;
     if (!ctx->log->repl_inited)
@@ -7005,8 +8174,15 @@ sync_replicate_index(RaftGroupCtx *ctx, int64 idx, int64 term)
     }
     SpinLockRelease(&ctx->log->mutex);
 
-    /* 只有 parwal 数据条目才需要随行字节；组内的其它条目按普通描述符复制 */
-    if (strcmp(entry.op_type, RAFT_OP_PARWAL) == 0)
+    if (prev_idx > 0 && prev_term == 0 && raft_spi_ctx)
+    {
+        RaftLogEntry old;
+        if (log_get_entry_sql(ctx, prev_idx, &old))
+            prev_term = old.term;
+    }
+
+    /* 只有多成员组且是 parwal 数据条目才需要随行字节；单成员组无需经网络发送 */
+    if (group_cluster_size(ctx) > 1 && strcmp(entry.op_type, RAFT_OP_PARWAL) == 0)
     {
         data_hex = data_entry_fetch_hex(ctx, entry_partition_lsn(entry.payload));
         if (data_hex == NULL)
@@ -7044,6 +8220,57 @@ sync_replicate_index(RaftGroupCtx *ctx, int64 idx, int64 term)
             SpinLockAcquire(&ctx->log->mutex);
             ctx->log->peer_match_index[i] = idx;
             ctx->log->peer_next_index[i] = idx + 1;
+            SpinLockRelease(&ctx->log->mutex);
+        }
+        else if (i < RAFT_MAX_PEERS)
+            rejected[i] = true;
+    }
+
+    if (acks < majority && raft_spi_ctx)
+    {
+        for (i = 0; i < n_peers && i < RAFT_MAX_PEERS && acks < majority; i++)
+        {
+            int step;
+
+            if (!rejected[i])
+                continue;
+            SpinLockAcquire(&ctx->log->mutex);
+            if (ctx->log->peer_next_index[i] > prev_idx)
+                ctx->log->peer_next_index[i] = Max((int64) 1, prev_idx);
+            SpinLockRelease(&ctx->log->mutex);
+
+            for (step = 0; step < 512; step++)
+            {
+                int64 b_next, b_match, a_next, a_match;
+                bool  still_leader;
+
+                SpinLockAcquire(&ctx->cons->mutex);
+                still_leader = (ctx->cons->state == RAFT_LEADER &&
+                                ctx->cons->current_term == term);
+                SpinLockRelease(&ctx->cons->mutex);
+                if (!still_leader)
+                    return acks;
+
+                SpinLockAcquire(&ctx->log->mutex);
+                b_next = ctx->log->peer_next_index[i];
+                b_match = ctx->log->peer_match_index[i];
+                SpinLockRelease(&ctx->log->mutex);
+                if (b_match >= idx)
+                    break;
+
+                if (!catchup_batch_to_peer(ctx, i))
+                    replicate_to_peer(ctx, i);
+
+                SpinLockAcquire(&ctx->log->mutex);
+                a_next = ctx->log->peer_next_index[i];
+                a_match = ctx->log->peer_match_index[i];
+                SpinLockRelease(&ctx->log->mutex);
+                if (a_match >= idx || (a_next == b_next && a_match == b_match))
+                    break;
+            }
+            SpinLockAcquire(&ctx->log->mutex);
+            if (ctx->log->peer_match_index[i] >= idx)
+                acks++;
             SpinLockRelease(&ctx->log->mutex);
         }
     }
@@ -7162,7 +8389,17 @@ discard_uncommitted_entry(RaftGroupCtx *ctx, int64 idx)
      * 幂等去重会错误保留旧字节。
      */
 
-    delete_log_entry_sql(ctx, idx);
+    PG_TRY();
+    {
+        delete_log_entry_sql(ctx, idx);
+    }
+    PG_CATCH();
+    {
+        FlushErrorState();
+        elog(WARNING, "pg_raft: group %lld could not delete uncommitted SQL log entry %lld during rollback",
+             (long long) ctx->group_id, (long long) idx);
+    }
+    PG_END_TRY();
     persist_hard_state_unlocked(ctx);
 }
 
@@ -7175,6 +8412,10 @@ group_propose(RaftGroupCtx *ctx, const char *op_type, const char *payload)
     int   acks;
     int   majority;
     bool  is_leader;
+    bool  single_member_data;
+    bool  already_marked = false;
+
+    PrepareVoters voters;
 
     SpinLockAcquire(&ctx->cons->mutex);
     is_leader = (ctx->cons->state == RAFT_LEADER);
@@ -7184,7 +8425,8 @@ group_propose(RaftGroupCtx *ctx, const char *op_type, const char *payload)
 
     restore_persistent_log_if_needed(ctx);
     parse_peers();
-    majority = cluster_majority(ctx);
+    prepare_capture_voters(ctx, op_type, &voters);
+    majority = voters.count ? voters.count / 2 + 1 : cluster_majority(ctx);
 
     /*
      * 先把已提交的积压 apply 掉再 append：重启后恢复出的 last_applied 可能
@@ -7239,6 +8481,8 @@ group_propose(RaftGroupCtx *ctx, const char *op_type, const char *payload)
 
     SpinLockAcquire(&ctx->log->mutex);
     idx = log_append_locked(ctx, term, op_type, payload);
+    if (voters.count && idx > 0 && ctx->g->prepare_store_from == 0)
+        ctx->g->prepare_store_from = idx;
     SpinLockRelease(&ctx->log->mutex);
 
     if (idx <= 0)
@@ -7256,12 +8500,47 @@ group_propose(RaftGroupCtx *ctx, const char *op_type, const char *payload)
         majority = cluster_majority(ctx);
     }
 
-    persist_log_entry_sql(ctx, idx, term, op_type, payload, false);
+    single_member_data = (ctx->group_id != RAFT_CONTROL_GROUP &&
+                          majority == 1 && group_cluster_size(ctx) == 1);
+
+    /* A combined local write is staging only, including on RF1. Publish the
+     * SQL committed bit through the existing mark after this group's ACKs. */
+    if (single_member_data && voters.count)
+        single_member_data = false;
+    PG_TRY();
+    {
+        persist_log_entry_sql(ctx, idx, term, op_type, payload, single_member_data);
+    }
+    PG_CATCH();
+    {
+        int j;
+        SpinLockAcquire(&ctx->log->mutex);
+        if (voters.count && ctx->g->prepare_store_from == idx)
+            ctx->g->prepare_store_from = 0;
+        if (ctx->log->last_log_index == idx && idx > ctx->log->commit_index)
+        {
+            log_truncate_after_locked(ctx, idx - 1);
+            for (j = 0; j < RAFT_MAX_PEERS; j++)
+            {
+                if (ctx->log->peer_match_index[j] > ctx->log->last_log_index)
+                    ctx->log->peer_match_index[j] = ctx->log->last_log_index;
+                if (ctx->log->peer_next_index[j] > ctx->log->last_log_index + 1)
+                    ctx->log->peer_next_index[j] = ctx->log->last_log_index + 1;
+            }
+        }
+        SpinLockRelease(&ctx->log->mutex);
+        raft_config_rollback(ctx, idx - 1);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
     raft_spi_ctx = true;
     acks = sync_replicate_index(ctx, idx, term);
 
-    SpinLockAcquire(&ctx->log->mutex);
-    if (acks >= majority && idx > ctx->log->commit_index)
+    proposal_lock_commit(ctx, term, &voters);
+    if (voters.count && ctx->g->prepare_store_from == idx)
+        ctx->g->prepare_store_from = 0;
+    if (acks >= majority && idx > ctx->log->commit_index &&
+        (ctx->g->prepare_store_from == 0 || idx < ctx->g->prepare_store_from))
         ctx->log->commit_index = idx;
     else
     {
@@ -7270,7 +8549,13 @@ group_propose(RaftGroupCtx *ctx, const char *op_type, const char *payload)
             ctx->log->commit_index = nc;
     }
     committed_upto = ctx->log->commit_index;
-    SpinLockRelease(&ctx->log->mutex);
+    if (single_member_data && committed_upto == idx &&
+        ctx->g->sql_marked_upto >= idx - 1)
+    {
+        ctx->g->sql_marked_upto = idx;
+        already_marked = true;
+    }
+    proposal_unlock_commit(ctx, &voters);
     persist_hard_state_unlocked(ctx);
 
     /* T7.20：提交点越过那条 CONFIG ⇒ 成员变更定案 */
@@ -7291,7 +8576,8 @@ group_propose(RaftGroupCtx *ctx, const char *op_type, const char *payload)
     }
 
     /* 多数派提交后，继续推送到所有 Follower 再 apply（控制面需全节点一致） */
-    mark_log_committed_sql(ctx, committed_upto);
+    if (!already_marked)
+        mark_log_committed_sql(ctx, committed_upto);
     flush_replication(ctx, idx, term);
     raft_spi_ctx = false;
     group_apply_pending(ctx);
@@ -7922,31 +9208,42 @@ pg_raft_append_entries_batch(PG_FUNCTION_ARGS)
         deferred = (SPI_execute("SELECT partdist.partwal_defer_sync_begin()", false, 1) == SPI_OK_SELECT);
         raft_persist_spi_end(spi_owned);
     }
+    raft_data_log_defer_sync_begin();
 
-    for (k = 0; k < n; k++)
+    PG_TRY();
     {
-        int64  eidx;
-        char  *pl;
-        char  *hx;
+        for (k = 0; k < n; k++)
+        {
+            int64  eidx;
+            char  *pl;
+            char  *hx;
 
-        if (n_idx[k] || n_pl[k] || n_hex[k])
-            break;
-        eidx = DatumGetInt64(d_idx[k]);
-        pl = TextDatumGetCString(d_pl[k]);
-        hx = TextDatumGetCString(d_hex[k]);
-        success = 0;
-        (void) handle_append_entries(&ctx, in_term, leader_id, prev_idx, prev_term,
-                                     leader_commit, eidx, entry_term,
-                                     RAFT_OP_PARWAL, pl, hx, &out_term, &success);
-        pfree(pl);
-        pfree(hx);
-        if (!success)
-            break;
-        prev_idx = eidx;
-        prev_term = entry_term;
+            if (n_idx[k] || n_pl[k] || n_hex[k])
+                break;
+            eidx = DatumGetInt64(d_idx[k]);
+            pl = TextDatumGetCString(d_pl[k]);
+            hx = TextDatumGetCString(d_hex[k]);
+            success = 0;
+            (void) handle_append_entries(&ctx, in_term, leader_id, prev_idx, prev_term,
+                                         leader_commit, eidx, entry_term,
+                                         RAFT_OP_PARWAL, pl, hx, &out_term, &success);
+            pfree(pl);
+            pfree(hx);
+            if (!success)
+                break;
+            prev_idx = eidx;
+            prev_term = entry_term;
+        }
     }
+    PG_CATCH();
+    {
+        raft_data_log_defer_sync_abort();
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
 
     /* 全批一次 fsync；失败即 ERROR（不 ack） */
+    raft_data_log_defer_sync_end();
     if (deferred && raft_persist_spi_begin(&spi_owned))
     {
         if (SPI_execute("SELECT partdist.partwal_defer_sync_end()", false, 1) != SPI_OK_SELECT)
@@ -7965,6 +9262,499 @@ pg_raft_append_entries_batch(PG_FUNCTION_ARGS)
     snprintf(out, sizeof(out), "%lld %d", (long long) out_term,
              (k == n && success) ? 1 : 0);
     PG_RETURN_TEXT_P(cstring_to_text(out));
+}
+
+#define RAFT_MULTI_BIN_REQ_MAGIC    UINT32_C(0x524D4231) /* 'RMB1' */
+#define RAFT_MULTI_BIN_RESP_MAGIC   UINT32_C(0x524D5231) /* 'RMR1' */
+
+static inline void
+rbin_put_u32(StringInfo s, uint32 v)
+{
+    appendBinaryStringInfo(s, (const char *) &v, sizeof(v));
+}
+
+static inline void
+rbin_put_i32(StringInfo s, int32 v)
+{
+    appendBinaryStringInfo(s, (const char *) &v, sizeof(v));
+}
+
+static inline void
+rbin_put_i64(StringInfo s, int64 v)
+{
+    appendBinaryStringInfo(s, (const char *) &v, sizeof(v));
+}
+
+static inline bool
+rbin_get_u32(const char **p, const char *end, uint32 *out)
+{
+    if ((size_t) (end - *p) < sizeof(uint32))
+        return false;
+    memcpy(out, *p, sizeof(uint32));
+    *p += sizeof(uint32);
+    return true;
+}
+
+static inline bool
+rbin_get_i32(const char **p, const char *end, int32 *out)
+{
+    if ((size_t) (end - *p) < sizeof(int32))
+        return false;
+    memcpy(out, *p, sizeof(int32));
+    *p += sizeof(int32);
+    return true;
+}
+
+static inline bool
+rbin_get_i64(const char **p, const char *end, int64 *out)
+{
+    if ((size_t) (end - *p) < sizeof(int64))
+        return false;
+    memcpy(out, *p, sizeof(int64));
+    *p += sizeof(int64);
+    return true;
+}
+
+static void
+flush_deferred_fmap_sql(void)
+{
+    typedef void (*FollowerMarkSqlFlushedFn) (Oid, int64);
+    static void   **mark_slot = NULL;
+    FollowerMarkSqlFlushedFn mark_fn;
+    StringInfoData sql;
+    bool           spi_owned;
+    int            i;
+    int            count = n_deferred_fmap;
+
+    if (count <= 0)
+        return;
+
+    if (!raft_persist_spi_begin(&spi_owned))
+        ereport(ERROR, (errmsg("pg_raft: SPI unavailable for batched follower_partition_map update")));
+
+    initStringInfo(&sql);
+    appendStringInfoString(&sql,
+                           "INSERT INTO partdist.follower_partition_map "
+                           "(partition_id, local_relname, applied_part_lsn, global_shard_id) "
+                           "SELECT v.pid, coalesce(si.local_relname, v.pid::text), v.plsn, "
+                           "       coalesce(si.global_shard_id, v.gid) "
+                           "FROM (VALUES ");
+    for (i = 0; i < count; i++)
+    {
+        appendStringInfo(&sql, "%s(%u::oid, %lld::bigint, %lld::bigint)",
+                         (i > 0) ? "," : "",
+                         (unsigned) deferred_fmap[i].local_oid,
+                         (long long) deferred_fmap[i].plsn,
+                         (long long) deferred_fmap[i].group_id);
+    }
+    appendStringInfoString(&sql,
+                           ") AS v(pid, plsn, gid) "
+                           "LEFT JOIN partdist.shard_identity si ON si.local_oid = v.pid "
+                           "ON CONFLICT (partition_id) DO UPDATE SET "
+                           "applied_part_lsn = GREATEST(partdist.follower_partition_map.applied_part_lsn, "
+                           "EXCLUDED.applied_part_lsn), "
+                           "global_shard_id = coalesce(EXCLUDED.global_shard_id, "
+                           "partdist.follower_partition_map.global_shard_id)");
+
+    n_deferred_fmap = 0;
+    if (SPI_execute(sql.data, false, 0) != SPI_OK_INSERT)
+    {
+        pfree(sql.data);
+        raft_persist_spi_end(spi_owned);
+        ereport(ERROR, (errmsg("pg_raft: batched follower_partition_map upsert failed")));
+    }
+    pfree(sql.data);
+    raft_persist_spi_end(spi_owned);
+
+    if (mark_slot == NULL)
+        mark_slot = find_rendezvous_variable("partdist_follower_mark_sql_flushed_hook");
+    mark_fn = (FollowerMarkSqlFlushedFn) *mark_slot;
+    if (mark_fn != NULL)
+    {
+        for (i = 0; i < count; i++)
+            mark_fn(deferred_fmap[i].local_oid, deferred_fmap[i].plsn);
+    }
+}
+
+static void
+handle_append_entry_raw(RaftGroupCtx *ctx, int64 in_term, int leader_id,
+                        int64 prev_idx, int64 prev_term, int64 leader_commit,
+                        int64 entry_idx, int64 entry_term,
+                        int64 eplsn, XLogRecPtr orig_lsn,
+                        int32 rmid, int32 info, int32 flags, int64 gxid,
+                        const char *entry_payload,
+                        const char *raw_bytes, uint32 raw_len,
+                        PartWALFollowerAppendHookFn append_fn,
+                        int64 *out_term, int *success)
+{
+    int64 commit_to_mark;
+    bool  fresh_append = false;
+    int64 conflict_plsn = -1;
+    int64 local_oid;
+
+    *success = 0;
+    restore_hard_state_if_needed(ctx);
+    restore_persistent_log_if_needed(ctx);
+
+    SpinLockAcquire(&ctx->cons->mutex);
+    if (in_term > ctx->cons->current_term)
+    {
+        ctx->cons->current_term = in_term;
+        ctx->cons->state = RAFT_FOLLOWER;
+        ctx->cons->voted_for = 0;
+        ctx->cons->leader_id = 0;
+    }
+    *out_term = ctx->cons->current_term;
+    if (in_term < ctx->cons->current_term)
+    {
+        SpinLockRelease(&ctx->cons->mutex);
+        return;
+    }
+    ctx->cons->state = RAFT_FOLLOWER;
+    ctx->cons->leader_id = leader_id;
+    ctx->cons->last_leader_contact = GetCurrentTimestamp();
+    reset_election_deadline_locked(ctx);
+    SpinLockRelease(&ctx->cons->mutex);
+
+    if (prev_idx > 0)
+    {
+        int64 my_prev_term = 0;
+        bool  prev_ok = false;
+
+        SpinLockAcquire(&ctx->log->mutex);
+        if (prev_idx == ctx->log->base_index)
+        {
+            my_prev_term = ctx->log->base_term;
+            prev_ok = (my_prev_term == prev_term);
+        }
+        else
+        {
+            RaftLogEntry *pe = log_slot(ctx, prev_idx);
+            if (pe->index == prev_idx)
+            {
+                my_prev_term = pe->term;
+                prev_ok = (my_prev_term == prev_term);
+            }
+        }
+        SpinLockRelease(&ctx->log->mutex);
+
+        if (!prev_ok)
+        {
+            raft_spi_ctx = true;
+            prev_ok = (log_term_at(ctx, prev_idx, &my_prev_term) &&
+                       my_prev_term == prev_term);
+            raft_spi_ctx = false;
+            if (!prev_ok)
+                return;
+        }
+    }
+
+    local_oid = group_local_partition(ctx);
+    ctx->g->no_local_shard = (local_oid <= 0);
+    if (ctx->g->no_local_shard)
+        return;
+
+    if (eplsn > 1)
+    {
+        int64 flushed = data_local_flush_plsn(ctx);
+        if (flushed >= 0 && eplsn > flushed + 1)
+            return;
+    }
+
+    SpinLockAcquire(&ctx->log->mutex);
+    {
+        bool already_present = false;
+
+        if (entry_idx <= ctx->log->last_log_index)
+        {
+            RaftLogEntry *exist = log_slot(ctx, entry_idx);
+            RaftLogEntry  old;
+            bool          have_old = false;
+
+            if (exist->index == entry_idx)
+            {
+                old = *exist;
+                have_old = true;
+            }
+            else
+            {
+                SpinLockRelease(&ctx->log->mutex);
+                raft_spi_ctx = true;
+                have_old = log_get_entry_sql(ctx, entry_idx, &old);
+                raft_spi_ctx = false;
+                SpinLockAcquire(&ctx->log->mutex);
+                if (!have_old)
+                {
+                    SpinLockRelease(&ctx->log->mutex);
+                    return;
+                }
+            }
+
+            if (old.term != entry_term)
+            {
+                if (strcmp(old.op_type, RAFT_OP_PARWAL) == 0)
+                    conflict_plsn = entry_partition_lsn(old.payload);
+                log_truncate_after_locked(ctx, entry_idx - 1);
+                SpinLockRelease(&ctx->log->mutex);
+                delete_log_entries_after_sql(ctx, entry_idx - 1);
+                raft_config_rollback(ctx, entry_idx - 1);
+                SpinLockAcquire(&ctx->log->mutex);
+            }
+            else
+                already_present = true;
+        }
+
+        if (entry_idx == ctx->log->last_log_index + 1)
+        {
+            fresh_append = true;
+            if (log_append_locked(ctx, entry_term, RAFT_OP_PARWAL, entry_payload) <= 0)
+            {
+                SpinLockRelease(&ctx->log->mutex);
+                return;
+            }
+            SpinLockRelease(&ctx->log->mutex);
+            persist_log_entry_sql(ctx, entry_idx, entry_term, RAFT_OP_PARWAL, entry_payload, false);
+            SpinLockAcquire(&ctx->log->mutex);
+        }
+        else if (already_present)
+        {
+            SpinLockRelease(&ctx->log->mutex);
+            persist_log_entry_sql(ctx, entry_idx, entry_term, RAFT_OP_PARWAL, entry_payload, false);
+            SpinLockAcquire(&ctx->log->mutex);
+        }
+        else
+        {
+            SpinLockRelease(&ctx->log->mutex);
+            return;
+        }
+    }
+
+    advance_commit_index_locked(ctx, Min(leader_commit, entry_idx));
+    commit_to_mark = ctx->log->commit_index;
+    SpinLockRelease(&ctx->log->mutex);
+
+    if (conflict_plsn > 0)
+        data_group_truncate_parwal(ctx, conflict_plsn - 1);
+
+    if (!append_fn((Oid) local_oid, eplsn, orig_lsn, rmid, info, flags, gxid,
+                   raw_bytes, raw_len, fresh_append))
+    {
+        if (fresh_append)
+        {
+            bool undone = false;
+            SpinLockAcquire(&ctx->log->mutex);
+            if (ctx->log->last_log_index == entry_idx && entry_idx > ctx->log->commit_index)
+            {
+                log_truncate_after_locked(ctx, entry_idx - 1);
+                undone = true;
+            }
+            SpinLockRelease(&ctx->log->mutex);
+            if (undone)
+                delete_log_entry_sql(ctx, entry_idx);
+        }
+        return;
+    }
+
+    persist_hard_state_unlocked(ctx);
+    if (commit_to_mark > 0)
+        mark_log_committed_sql(ctx, commit_to_mark);
+
+    *success = 1;
+}
+
+PG_FUNCTION_INFO_V1(pg_raft_append_entries_multi_bin);
+
+Datum
+pg_raft_append_entries_multi_bin(PG_FUNCTION_ARGS)
+{
+    static void               **append_rv = NULL;
+    static void               **dbegin_rv = NULL;
+    static void               **dend_rv = NULL;
+    static void               **dreset_rv = NULL;
+    PartWALFollowerAppendHookFn append_fn;
+    PartWALDeferBeginHookFn     dbegin_fn;
+    PartWALDeferEndHookFn       dend_fn;
+    PartWALDeferResetHookFn     dreset_fn;
+    bytea                      *req = PG_GETARG_BYTEA_PP(0);
+    const char                 *p = VARDATA_ANY(req);
+    const char                 *end = p + VARSIZE_ANY_EXHDR(req);
+    uint32                      magic = 0;
+    int32                       leader_id = 0;
+    int32                       ngroups = 0;
+    StringInfoData              resp;
+    bytea                      *out_bytea;
+    RaftGroupCtx               *apply_ctxs = NULL;
+    int                         n_apply = 0;
+    int32                       g;
+
+    if (!rbin_get_u32(&p, end, &magic) || magic != RAFT_MULTI_BIN_REQ_MAGIC ||
+        !rbin_get_i32(&p, end, &leader_id) ||
+        !rbin_get_i32(&p, end, &ngroups) || ngroups < 0 || ngroups > 4096)
+        ereport(ERROR, (errmsg("pg_raft: malformed multi_bin AppendEntries header")));
+
+    initStringInfo(&resp);
+    rbin_put_u32(&resp, RAFT_MULTI_BIN_RESP_MAGIC);
+    rbin_put_i32(&resp, ngroups);
+
+    if (RaftGroups == NULL || !pg_raft_raft_enabled || ngroups == 0)
+    {
+        for (g = 0; g < ngroups; g++)
+        {
+            rbin_put_i64(&resp, 0);
+            rbin_put_i64(&resp, 0);
+            rbin_put_i32(&resp, 0);
+        }
+        out_bytea = (bytea *) palloc(VARHDRSZ + resp.len);
+        SET_VARSIZE(out_bytea, VARHDRSZ + resp.len);
+        memcpy(VARDATA(out_bytea), resp.data, resp.len);
+        pfree(resp.data);
+        PG_RETURN_BYTEA_P(out_bytea);
+    }
+
+    if (append_rv == NULL)
+        append_rv = find_rendezvous_variable("partdist_partwal_follower_append_hook");
+    if (dbegin_rv == NULL)
+        dbegin_rv = find_rendezvous_variable("partdist_partwal_defer_begin_hook");
+    if (dend_rv == NULL)
+        dend_rv = find_rendezvous_variable("partdist_partwal_defer_end_hook");
+    if (dreset_rv == NULL)
+        dreset_rv = find_rendezvous_variable("partdist_partwal_defer_reset_hook");
+
+    append_fn = (PartWALFollowerAppendHookFn) *append_rv;
+    dbegin_fn = (PartWALDeferBeginHookFn) *dbegin_rv;
+    dend_fn = (PartWALDeferEndHookFn) *dend_rv;
+    dreset_fn = (PartWALDeferResetHookFn) *dreset_rv;
+    if (append_fn == NULL || dbegin_fn == NULL || dend_fn == NULL || dreset_fn == NULL)
+        ereport(ERROR, (errmsg("pg_raft: partdist C follower hooks not initialized")));
+
+    parse_peers();
+    apply_ctxs = (RaftGroupCtx *) palloc(sizeof(RaftGroupCtx) * ngroups);
+
+    dbegin_fn();
+    raft_data_log_defer_sync_begin();
+
+    PG_TRY();
+    {
+        for (g = 0; g < ngroups; g++)
+        {
+            int64        group_id, in_term, prev_idx, prev_term, leader_commit, entry_term;
+            int32        nentries, k;
+            int64        out_term = 0;
+            int          success = 0;
+            RaftGroupCtx ctx;
+            bool         ctx_ok;
+
+            if (!rbin_get_i64(&p, end, &group_id) ||
+                !rbin_get_i64(&p, end, &in_term) ||
+                !rbin_get_i64(&p, end, &prev_idx) ||
+                !rbin_get_i64(&p, end, &prev_term) ||
+                !rbin_get_i64(&p, end, &leader_commit) ||
+                !rbin_get_i64(&p, end, &entry_term) ||
+                !rbin_get_i32(&p, end, &nentries) || nentries <= 0 || nentries > RAFT_LOG_CAPACITY)
+                ereport(ERROR, (errmsg("pg_raft: malformed multi_bin group header")));
+
+            ctx_ok = (group_id > 0 && raft_group_ensure(group_id, NULL, 0, &ctx, true));
+            if (ctx_ok)
+                (void) group_resolve_membership(&ctx);
+
+            for (k = 0; k < nentries; k++)
+            {
+                int64       eidx, eplsn, gxid;
+                uint64      orig_u64 = 0;
+                int32       rmid, info, flags;
+                uint32      plen = 0, rlen = 0;
+                char        pl_buf[RAFT_PAYLOAD_MAX];
+                const char *raw_ptr = NULL;
+
+                if (!rbin_get_i64(&p, end, &eidx) ||
+                    !rbin_get_i64(&p, end, &eplsn) ||
+                    !rbin_get_i64(&p, end, (int64 *) &orig_u64) ||
+                    !rbin_get_i32(&p, end, &rmid) ||
+                    !rbin_get_i32(&p, end, &info) ||
+                    !rbin_get_i32(&p, end, &flags) ||
+                    !rbin_get_i64(&p, end, &gxid) ||
+                    !rbin_get_u32(&p, end, &plen) || plen >= RAFT_PAYLOAD_MAX ||
+                    (size_t) (end - p) < plen)
+                    ereport(ERROR, (errmsg("pg_raft: malformed multi_bin entry header")));
+
+                memcpy(pl_buf, p, plen);
+                pl_buf[plen] = '\0';
+                p += plen;
+
+                if (!rbin_get_u32(&p, end, &rlen) || (size_t) (end - p) < rlen)
+                    ereport(ERROR, (errmsg("pg_raft: malformed multi_bin entry data")));
+                raw_ptr = p;
+                p += rlen;
+
+                if (!ctx_ok || (k > 0 && !success))
+                    continue;
+
+                success = 0;
+                handle_append_entry_raw(&ctx, in_term, leader_id, prev_idx, prev_term,
+                                        leader_commit, eidx, entry_term,
+                                        eplsn, (XLogRecPtr) orig_u64,
+                                        rmid, info, flags, gxid,
+                                        pl_buf, raw_ptr, rlen,
+                                        append_fn, &out_term, &success);
+                if (success)
+                {
+                    prev_idx = eidx;
+                    prev_term = entry_term;
+                }
+            }
+
+            if (ctx_ok)
+            {
+                int a;
+                for (a = 0; a < n_apply; a++)
+                    if (apply_ctxs[a].group_id == ctx.group_id)
+                        break;
+                if (a == n_apply)
+                    apply_ctxs[n_apply++] = ctx;
+            }
+
+            rbin_put_i64(&resp, group_id);
+            rbin_put_i64(&resp, out_term);
+            rbin_put_i32(&resp, (ctx_ok && success) ? 1 : 0);
+        }
+    }
+    PG_CATCH();
+    {
+        raft_data_log_defer_sync_abort();
+        dreset_fn();
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+
+    /* Single durable sync wave across ALL groups on Follower before returning acks! */
+    raft_data_log_defer_sync_end();
+    (void) dend_fn();
+
+    /* Advance last_applied per group and batch follower_partition_map into ONE SQL upsert! */
+    n_deferred_fmap = 0;
+    raft_defer_fmap_sql = true;
+    PG_TRY();
+    {
+        int a;
+        for (a = 0; a < n_apply; a++)
+            group_apply_pending(&apply_ctxs[a]);
+        raft_defer_fmap_sql = false;
+        flush_deferred_fmap_sql();
+    }
+    PG_CATCH();
+    {
+        raft_defer_fmap_sql = false;
+        n_deferred_fmap = 0;
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+
+    pfree(apply_ctxs);
+    out_bytea = (bytea *) palloc(VARHDRSZ + resp.len);
+    SET_VARSIZE(out_bytea, VARHDRSZ + resp.len);
+    memcpy(VARDATA(out_bytea), resp.data, resp.len);
+    pfree(resp.data);
+    PG_RETURN_BYTEA_P(out_bytea);
 }
 PG_FUNCTION_INFO_V1(pg_raft_heartbeat_multi);
 
@@ -8453,7 +10243,6 @@ pg_raft_group_drop(PG_FUNCTION_ARGS)
 {
     int64        group_id = PG_GETARG_INT64(0);
     RaftGroupCtx ctx;
-    char         path[MAXPGPATH];
 
     if (RaftGroups == NULL)
         PG_RETURN_BOOL(false);
@@ -8463,20 +10252,7 @@ pg_raft_group_drop(PG_FUNCTION_ARGS)
     if (!raft_group_ctx(group_id, &ctx))
         PG_RETURN_BOOL(false);
 
-    SpinLockAcquire(&RaftGroups->mutex);
-    ctx.g->in_use = false;
-    RaftGroups->n_groups--;
-    SpinLockRelease(&RaftGroups->mutex);
-    raft_tombstone_add(group_id);       /* P7-N21：不许 hearsay 马上把它再建出来 */
-
-    /*
-     * 连同 HardState 文件一起删除：否则 group_id 被回收重建时会继承旧 term，
-     * 新组一上来就带着历史任期。
-     * ★ P7-N110：先标空闲、后删文件 —— 与写者"rename 之后再看槽位"配对，见 persist_hard_state_values。
-     */
-    hard_state_path(&ctx, path, sizeof(path));
-    if (unlink(path) != 0 && errno != ENOENT)
-        elog(WARNING, "pg_raft: 删除 hardstate 文件 \"%s\" 失败: %m", path);
+    drop_group_hard_state(&ctx);
 
     PG_RETURN_BOOL(true);
 }
@@ -9061,6 +10837,14 @@ group_quorum_alive_excl(int64 gid, int exclude_node)
         return false;
 
     majority = cluster_majority(&ctx);
+    /*
+     * In a 2-member (RF2) group, majority is 2 (leader + the single peer).
+     * Excluding target would leave at most 1 < 2 forever and permanently
+     * block P7-N25 demoted-primary reprovisioning even when target is alive
+     * and actively acknowledging AppendEntries.
+     */
+    if (group_cluster_size(&ctx) <= 2)
+        exclude_node = 0;
     SpinLockAcquire(&ctx.log->mutex);
     memcpy(acks, ctx.log->peer_last_ack, sizeof(acks));
     memcpy(fails, ctx.log->peer_last_fail, sizeof(fails));
@@ -9140,128 +10924,147 @@ pg_raft_group_flow_stats(PG_FUNCTION_ARGS)
     PG_RETURN_VOID();
 }
 
-/*
- * 数据条目提交核心：把本节点 pg_parwal 里 partition_lsn 这条记录作为 Raft entry
- * 提交到 ctx 组。返回 Raft log index，0 表示失败（非 leader / 记录不存在 /
- * 未达多数派）。成功时推进本组的 last_data_plsn（prepare 接线的增量下界）。
- * 重复 propose 同一 plsn 无害：follower 落盘幂等，apply 单调。
- */
-static int64
-data_propose_one(RaftGroupCtx *ctx, int64 partition_lsn)
+typedef bool (*PartWALReadHookFn) (Oid, uint64, XLogRecPtr *, int *, int *,
+                                   int *, int64 *, char **, uint32 *);
+
+/* Compatibility when pg_partdist does not export the native reader. */
+static int
+read_proposal_rows_sql(Oid local_oid, int64 lo, int64 hi, char **payload,
+                       char **hex, bool send_bytes)
 {
-    StringInfoData payload;
+    MemoryContext  caller = CurrentMemoryContext;
+    MemoryContext  oldcxt;
     StringInfoData sql;
-    bool         spi_owned;
-    bool         isnull;
-    char        *orig_lsn = NULL;
-    char         orig_lsn_buf[32];
-    int          rmid = 0;
-    int          info = 0;
-    int          flags = 0;
-    int64        gxid = 0;
-    int64        nbytes = 0;
-    int64        local_oid;
-    int64        idx;
+    bool           spi_owned;
+    int            want = (int) (hi - lo + 1);
+    int            n = 0;
+    uint64         r;
 
-    local_oid = group_local_partition(ctx);
-    if (local_oid <= 0)
-        ereport(ERROR,
-                (errmsg("pg_raft: group %lld 在本节点没有对应分片（先跑 partdist.rebuild_shard_identity()）",
-                        (long long) ctx->group_id)));
-
-    /* 读出记录头部字段，组装描述符 */
     if (!raft_persist_spi_begin(&spi_owned))
         return 0;
-
     initStringInfo(&sql);
     appendStringInfo(&sql,
-                     "SELECT orig_lsn::text, rmid, info, gxid, length(data), flags "
-                     "FROM partdist.partwal_read_record(%u::oid, %lld)",
-                     (unsigned) local_oid, (long long) partition_lsn);
-    if (SPI_execute(sql.data, true, 1) != SPI_OK_SELECT || SPI_processed == 0)
+                     "SELECT s, r.orig_lsn::text, r.rmid, r.info, r.gxid, length(r.data), r.flags, "
+                     "       %s "
+                     "FROM generate_series(%lld::bigint, %lld::bigint) s "
+                     "LEFT JOIN LATERAL partdist.partwal_read_record(%u::oid, s) r ON true "
+                     "ORDER BY s",
+                     send_bytes ? "encode(r.data, 'hex')" : "''::text",
+                     (long long) lo, (long long) hi, (unsigned) local_oid);
+    if (SPI_execute(sql.data, true, 0) == SPI_OK_SELECT)
     {
-        pfree(sql.data);
-        raft_persist_spi_end(spi_owned);
-        elog(WARNING,
-             "pg_raft: 组 %lld 读不到本地 parwal 记录 plsn=%lld(local_oid=%lld)——"
-             "该 partition_lsn 在本节点不存在",
-             (long long) ctx->group_id, (long long) partition_lsn,
-             (long long) local_oid);
-        return 0;
-    }
-    /*
-     * ★ 逐列判 NULL（2026-08-03 修，gdb 实锤的 SIGSEGV）。
-     *
-     * partwal_read_record 查不到记录时 PG_RETURN_NULL() —— 在
-     * `SELECT ... FROM f(...)` 形态下这不是"零行"，而是**一行全 NULL**
-     * （SPI_processed == 1），上面的 SPI_processed == 0 挡不住它。
-     * 此前对第 1 列直接 TextDatumGetCString(0) → text_to_cstring(NULL)
-     * → pg_detoast_datum_packed 解引用空指针，si_addr=0x0。
-     *
-     * 何时会读到不存在的 plsn：历史上是 leader 失败回滚的
-     * partwal_truncate_to 把并发事务的字节一起截掉（该截断已随本次修复
-     * 移除，见 discard_uncommitted_entry）；今后仍可能出现的场景是
-     * 归队 follower 被 AppendEntries 冲突截断后本地游标短暂超前，以及
-     * 段文件损坏/被运维清理。无论成因，正确行为都是按"记录不存在"
-     * 返回 0 —— 调用方 ERROR、事务中止；绝不是崩掉整个节点。
-     */
-    {
-        Datum d;
-        bool  null1;
-
-        d = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &null1);
-        if (!null1)
+        oldcxt = MemoryContextSwitchTo(caller);
+        for (r = 0; r < SPI_processed && n < want; r++)
         {
-            /*
-             * ★ 拷出 SPI 上下文（顺手修的同族隐患）：TextDatumGetCString 的
-             * 结果分配在 SPI proc context 里，raft_persist_spi_end（内部
-             * SPI_finish）会释放它 —— 旧代码在 end 之后仍拿它拼 payload，
-             * 是潜伏的 use-after-free，只是该内存至今未被覆写过。
-             */
-            strlcpy(orig_lsn_buf, TextDatumGetCString(d), sizeof(orig_lsn_buf));
-            orig_lsn = orig_lsn_buf;
-        }
-        d = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 2, &isnull);
-        rmid = isnull ? 0 : DatumGetInt32(d);
-        d = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 3, &isnull);
-        info = isnull ? 0 : DatumGetInt32(d);
-        d = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 4, &isnull);
-        gxid = isnull ? 0 : DatumGetInt64(d);
-        d = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 5, &isnull);
-        nbytes = isnull ? 0 : DatumGetInt32(d);
-        d = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 6, &isnull);
-        flags = isnull ? PARTWAL_FLAG_DATA : DatumGetInt32(d);
+            HeapTuple  tup = SPI_tuptable->vals[r];
+            TupleDesc  td = SPI_tuptable->tupdesc;
+            bool       isnull;
+            Datum      d;
+            char      *orig;
+            int64      plsn;
+            int        rmid, info, flags;
+            int64      gxid, nbytes;
+            StringInfoData pl;
 
-        if (null1)
-        {
-            pfree(sql.data);
-            raft_persist_spi_end(spi_owned);
-            elog(WARNING,
-                 "pg_raft: 组 %lld 本地 parwal 无记录 plsn=%lld(local_oid=%lld，"
-                 "可能已被失多数派回滚截断)，按 propose 失败处理",
-                 (long long) ctx->group_id, (long long) partition_lsn,
-                 (long long) local_oid);
-            return 0;
+            plsn = DatumGetInt64(SPI_getbinval(tup, td, 1, &isnull));
+            d = SPI_getbinval(tup, td, 2, &isnull);
+            if (isnull || plsn != lo + n)
+                break;          /* 记录不存在：停在这里，剩下的交给逐条路径去报错 */
+            orig = TextDatumGetCString(d);
+            d = SPI_getbinval(tup, td, 3, &isnull);  rmid = isnull ? 0 : DatumGetInt32(d);
+            d = SPI_getbinval(tup, td, 4, &isnull);  info = isnull ? 0 : DatumGetInt32(d);
+            d = SPI_getbinval(tup, td, 5, &isnull);  gxid = isnull ? 0 : DatumGetInt64(d);
+            d = SPI_getbinval(tup, td, 6, &isnull);  nbytes = isnull ? 0 : DatumGetInt32(d);
+            d = SPI_getbinval(tup, td, 7, &isnull);  flags = isnull ? PARTWAL_FLAG_DATA : DatumGetInt32(d);
+            d = SPI_getbinval(tup, td, 8, &isnull);
+            if (isnull)
+                break;
+            if (hex != NULL)
+                hex[n] = TextDatumGetCString(d);
+
+            initStringInfo(&pl);
+            appendStringInfo(&pl,
+                             "{\"partition_lsn\":%lld,\"orig_lsn\":\"%s\",\"rmid\":%d,"
+                             "\"info\":%d,\"flags\":%d,\"gxid\":%lld,\"nbytes\":%lld}",
+                             (long long) plsn, orig, rmid, info, flags,
+                             (long long) gxid, (long long) nbytes);
+            payload[n] = pl.data;
+            n++;
         }
+        MemoryContextSwitchTo(oldcxt);
     }
     pfree(sql.data);
     raft_persist_spi_end(spi_owned);
 
-    /*
-     * 描述符里带的是 **gxid**（含来源节点号）与记录类别 flags：follower 落盘时
-     * 必须原样写回头部。若只传 32 位本地 xid，同一节点上两个 leader 的副本在
-     * 事务层就会撞号（FRD §9.1）。
-     */
-    initStringInfo(&payload);
-    appendStringInfo(&payload,
-                     "{\"partition_lsn\":%lld,\"orig_lsn\":\"%s\",\"rmid\":%d,"
-                     "\"info\":%d,\"flags\":%d,\"gxid\":%lld,\"nbytes\":%lld}",
-                     (long long) partition_lsn, orig_lsn, rmid, info, flags,
-                     (long long) gxid, (long long) nbytes);
+    return n;
+}
 
-    idx = group_propose(ctx, RAFT_OP_PARWAL, payload.data);
+/* Read only a contiguous prefix. The reader owns no durability or quorum
+ * state. Every proposal still goes through group_propose[_batch]. */
+static int
+read_proposal_rows(RaftGroupCtx *ctx, int64 lo, int64 hi, char **payload, char **hex)
+{
+    static void    **reader_slot;
+    PartWALReadHookFn reader;
+    int64            local_oid = group_local_partition(ctx);
+    bool             send_bytes = hex != NULL && group_cluster_size(ctx) > 1;
+    int              n;
+    int              want = (int) (hi - lo + 1);
 
-    pfree(payload.data);
+    if (local_oid <= 0)
+        ereport(ERROR, (errmsg("pg_raft: missing local partition for group %lld",
+                               (long long) ctx->group_id)));
+    if (reader_slot == NULL)
+        reader_slot = find_rendezvous_variable("partdist_partwal_read_hook");
+    reader = (PartWALReadHookFn) *reader_slot;
+    if (!reader)
+        return read_proposal_rows_sql((Oid) local_oid, lo, hi, payload, hex, send_bytes);
+
+    for (n = 0; n < want; n++)
+    {
+        XLogRecPtr orig;
+        int        rmid, info, flags;
+        int64      gxid;
+        uint32     len;
+        char      *raw = NULL;
+        int64      plsn = lo + n;
+
+        CHECK_FOR_INTERRUPTS();
+        if (plsn <= 0 || !reader((Oid) local_oid, (uint64) plsn, &orig,
+                                 &rmid, &info, &flags, &gxid, &raw, &len))
+            break;
+        payload[n] = psprintf("{\"partition_lsn\":%lld,\"orig_lsn\":\"%X/%X\",\"rmid\":%d,"
+                              "\"info\":%d,\"flags\":%d,\"gxid\":%lld,\"nbytes\":%u}",
+                              (long long) plsn, LSN_FORMAT_ARGS(orig), rmid, info,
+                              flags, (long long) gxid, len);
+        if (hex != NULL)
+        {
+            Size encoded = send_bytes ? mul_size(len, 2) : 0;
+            hex[n] = palloc(add_size(encoded, 1));
+            if (encoded)
+                hex_encode(raw, len, hex[n]);
+            hex[n][encoded] = '\0';
+        }
+        if (raw != NULL)
+            pfree(raw);
+    }
+    return n;
+}
+
+static int64
+data_propose_one(RaftGroupCtx *ctx, int64 partition_lsn)
+{
+    char  *payload;
+    int64  idx;
+
+    if (read_proposal_rows(ctx, partition_lsn, partition_lsn, &payload, NULL) == 0)
+    {
+        elog(WARNING, "pg_raft: no local PartWAL record for group %lld at %lld",
+             (long long) ctx->group_id, (long long) partition_lsn);
+        return 0;
+    }
+    idx = group_propose(ctx, RAFT_OP_PARWAL, payload);
+    pfree(payload);
 
     if (idx <= 0)
     {
@@ -9361,6 +11164,7 @@ gc_replicate_batch(RaftGroupCtx *ctx, int64 term, int64 first, int n,
     PGconn        *conns[GC_MAX_PEERS];
     bool           sent[GC_MAX_PEERS];
     bool           done[GC_MAX_PEERS];
+    bool           rejected[GC_MAX_PEERS] = {false};
     int64          prev_idx = first - 1;
     int64          prev_term = 0;
     int64          leader_commit;
@@ -9401,6 +11205,17 @@ gc_replicate_batch(RaftGroupCtx *ctx, int64 term, int64 first, int n,
         ctx->log->repl_inited = true;
     }
     SpinLockRelease(&ctx->log->mutex);
+
+    if (prev_idx > 0 && prev_term == 0 && raft_spi_ctx)
+    {
+        RaftLogEntry old;
+        if (log_get_entry_sql(ctx, prev_idx, &old))
+            prev_term = old.term;
+    }
+
+    /* 单成员组没有对端副本，无需拼装大段 SQL 和十六进制载荷 */
+    if (group_cluster_size(ctx) <= 1)
+        return 1;
 
     initStringInfo(&sql);
     gc_build_batch_sql(&sql, ctx, term, prev_idx, prev_term, leader_commit, n, idx, term, payload, hex);
@@ -9508,6 +11323,8 @@ gc_replicate_batch(RaftGroupCtx *ctx, int64 term, int64 first, int n,
                 ctx->log->peer_next_index[i] = last + 1;
                 SpinLockRelease(&ctx->log->mutex);
             }
+            else
+                rejected[i] = true;
         }
         if (pending == 0 || stepped)
             break;
@@ -9582,6 +11399,61 @@ gc_replicate_batch(RaftGroupCtx *ctx, int64 term, int64 first, int n,
         }
     }
     pfree(late.data);
+
+    if (!stepped && acks < majority && raft_spi_ctx)
+    {
+        for (i = 0; i < n_peers && i < GC_MAX_PEERS && acks < majority && !stepped; i++)
+        {
+            int step;
+
+            if (!rejected[i])
+                continue;
+            SpinLockAcquire(&ctx->log->mutex);
+            if (ctx->log->peer_next_index[i] > prev_idx)
+                ctx->log->peer_next_index[i] = Max((int64) 1, prev_idx);
+            SpinLockRelease(&ctx->log->mutex);
+
+            for (step = 0; step < 512; step++)
+            {
+                int64 b_next, b_match, a_next, a_match;
+                bool  still_leader;
+
+                SpinLockAcquire(&ctx->cons->mutex);
+                still_leader = (ctx->cons->state == RAFT_LEADER &&
+                                ctx->cons->current_term == term);
+                SpinLockRelease(&ctx->cons->mutex);
+                if (!still_leader)
+                {
+                    stepped = true;
+                    break;
+                }
+
+                SpinLockAcquire(&ctx->log->mutex);
+                b_next = ctx->log->peer_next_index[i];
+                b_match = ctx->log->peer_match_index[i];
+                SpinLockRelease(&ctx->log->mutex);
+                if (b_match >= last)
+                    break;
+
+                if (!catchup_batch_to_peer(ctx, i))
+                    replicate_to_peer(ctx, i);
+
+                SpinLockAcquire(&ctx->log->mutex);
+                a_next = ctx->log->peer_next_index[i];
+                a_match = ctx->log->peer_match_index[i];
+                SpinLockRelease(&ctx->log->mutex);
+                if (a_match >= last || (a_next == b_next && a_match == b_match))
+                    break;
+            }
+            if (!stepped)
+            {
+                SpinLockAcquire(&ctx->log->mutex);
+                if (ctx->log->peer_match_index[i] >= last)
+                    acks++;
+                SpinLockRelease(&ctx->log->mutex);
+            }
+        }
+    }
     return stepped ? 1 : acks;
 }
 
@@ -9758,6 +11630,8 @@ group_propose_batch(RaftGroupCtx *ctx, int n, char **payload, char **hex)
     int    room;
     bool   is_leader;
 
+    PrepareVoters voters;
+
     SpinLockAcquire(&ctx->cons->mutex);
     is_leader = (ctx->cons->state == RAFT_LEADER);
     term = ctx->cons->current_term;
@@ -9767,7 +11641,8 @@ group_propose_batch(RaftGroupCtx *ctx, int n, char **payload, char **hex)
 
     restore_persistent_log_if_needed(ctx);
     parse_peers();
-    majority = cluster_majority(ctx);
+    prepare_capture_voters(ctx, RAFT_OP_PARWAL, &voters);
+    majority = voters.count ? voters.count / 2 + 1 : cluster_majority(ctx);
 
     if (!wait_for_log_room(ctx))
         return 0;               /* 交给逐条路径去报"环满"那条详尽的 WARNING */
@@ -9783,6 +11658,8 @@ group_propose_batch(RaftGroupCtx *ctx, int n, char **payload, char **hex)
         if (idx[k] <= 0)
             break;
     }
+    if (voters.count && k > 0 && ctx->g->prepare_store_from == 0)
+        ctx->g->prepare_store_from = idx[0];
     SpinLockRelease(&ctx->log->mutex);
     n = k;
     if (n <= 0)
@@ -9790,44 +11667,169 @@ group_propose_batch(RaftGroupCtx *ctx, int n, char **payload, char **hex)
     first = idx[0];
     last = idx[n - 1];
 
-    for (k = 0; k < n; k++)
-        persist_log_entry_sql(ctx, idx[k], term, RAFT_OP_PARWAL, payload[k], false);
-
-    raft_spi_ctx = true;
-    acks = gc_replicate_batch(ctx, term, first, n, idx,
-                              (const char *const *) payload, (const char *const *) hex);
-
-    SpinLockAcquire(&ctx->log->mutex);
-    if (acks >= majority && last > ctx->log->commit_index)
-        ctx->log->commit_index = last;
-    else
     {
-        int64 nc = compute_new_commit_index(ctx, term);
+        bool single_member_data = (ctx->group_id != RAFT_CONTROL_GROUP &&
+                                   majority == 1 && group_cluster_size(ctx) == 1);
+        bool already_marked = false;
+        int  store_phase = prepare_store_phase(ctx, RAFT_OP_PARWAL);
 
-        if (nc > ctx->log->commit_index)
-            ctx->log->commit_index = nc;
-    }
-    committed_upto = ctx->log->commit_index;
-    SpinLockRelease(&ctx->log->mutex);
-    persist_hard_state_unlocked(ctx);
+        if (single_member_data && voters.count && store_phase != 3)
+            single_member_data = false;
+        PG_TRY();
+        {
+            persist_log_entry_batch_sql(ctx, n, idx, term, RAFT_OP_PARWAL,
+                                        (const char *const *) payload, single_member_data);
+        }
+        PG_CATCH();
+        {
+            int p;
+            SpinLockAcquire(&ctx->log->mutex);
+            if (voters.count && ctx->g->prepare_store_from == first)
+                ctx->g->prepare_store_from = 0;
+            if (ctx->log->last_log_index == last && first > ctx->log->commit_index)
+            {
+                log_truncate_after_locked(ctx, first - 1);
+                for (p = 0; p < RAFT_MAX_PEERS; p++)
+                {
+                    if (ctx->log->peer_match_index[p] > ctx->log->last_log_index)
+                        ctx->log->peer_match_index[p] = ctx->log->last_log_index;
+                    if (ctx->log->peer_next_index[p] > ctx->log->last_log_index + 1)
+                        ctx->log->peer_next_index[p] = ctx->log->last_log_index + 1;
+                }
+            }
+            SpinLockRelease(&ctx->log->mutex);
+            PG_RE_THROW();
+        }
+        PG_END_TRY();
 
-    if (committed_upto < last)
-    {
-        int64 j;
-
-        elog(LOG,
-             "pg_raft: group %lld 批量 propose idx=%lld..%lld term=%lld 多数派不足（%d/%d），丢弃未提交的尾巴",
-             (long long) ctx->group_id, (long long) first, (long long) last,
-             (long long) term, acks, majority);
-        raft_spi_ctx = false;
-        for (j = last; j > committed_upto && j >= first; j--)
-            discard_uncommitted_entry(ctx, j);
-        if (committed_upto < first)
-            return 0;
         raft_spi_ctx = true;
-    }
+        acks = gc_replicate_batch(ctx, term, first, n, idx,
+                                  (const char *const *) payload, (const char *const *) hex);
 
-    mark_log_committed_sql(ctx, Min(committed_upto, last));
+        proposal_lock_commit(ctx, term, &voters);
+        if (voters.count && ctx->g->prepare_store_from == first)
+            ctx->g->prepare_store_from = 0;
+        if (acks >= majority && last > ctx->log->commit_index &&
+            (ctx->g->prepare_store_from == 0 || last < ctx->g->prepare_store_from))
+            ctx->log->commit_index = last;
+        else
+        {
+            int64 nc = compute_new_commit_index(ctx, term);
+
+            if (nc > ctx->log->commit_index)
+                ctx->log->commit_index = nc;
+        }
+        committed_upto = ctx->log->commit_index;
+        if (single_member_data && committed_upto >= last &&
+            ctx->g->sql_marked_upto >= first - 1)
+        {
+            ctx->g->sql_marked_upto = last;
+            already_marked = true;
+        }
+        proposal_unlock_commit(ctx, &voters);
+        /*
+         * When single-member data entries are already durably committed in
+         * partdist.raft_log (fsync=on, committed=true) and term/base have not
+         * changed since the last HardState write, skip rewriting & fsyncing the
+         * HardState file + DataDir on every batch. Crash recovery restores
+         * commit_index from raft_log WHERE committed = true.
+         */
+        if (!(already_marked && ctx->g->hs_saved_valid &&
+              ctx->g->hs_saved_term == term &&
+              ctx->g->hs_saved_base == ctx->log->base_index &&
+              ctx->g->hs_saved_base_term == ctx->log->base_term))
+            persist_hard_state_unlocked(ctx);
+
+        if (committed_upto < last)
+        {
+            int64 keep = Max(committed_upto, first - 1);
+            int64 j;
+            int   p;
+
+            elog(LOG,
+                 "pg_raft: group %lld 批量 propose idx=%lld..%lld term=%lld 多数派不足（%d/%d），丢弃未提交的尾巴",
+                 (long long) ctx->group_id, (long long) first, (long long) last,
+                 (long long) term, acks, majority);
+            raft_spi_ctx = false;
+            SpinLockAcquire(&ctx->log->mutex);
+            if (last == ctx->log->last_log_index && keep < last)
+            {
+                for (j = last; j > keep; j--)
+                {
+                    RaftLogEntry dropped;
+                    if (log_get_entry_locked(ctx, j, &dropped) &&
+                        strcmp(dropped.op_type, RAFT_OP_PARWAL) == 0)
+                    {
+                        ctx->log->quorum_drops++;
+                        ctx->log->last_drop_plsn = entry_partition_lsn(dropped.payload);
+                    }
+                }
+                log_truncate_after_locked(ctx, keep);
+                for (p = 0; p < RAFT_MAX_PEERS; p++)
+                {
+                    if (ctx->log->peer_match_index[p] > ctx->log->last_log_index)
+                        ctx->log->peer_match_index[p] = ctx->log->last_log_index;
+                    if (ctx->log->peer_next_index[p] > ctx->log->last_log_index + 1)
+                        ctx->log->peer_next_index[p] = ctx->log->last_log_index + 1;
+                }
+            }
+            SpinLockRelease(&ctx->log->mutex);
+            if (ctx->group_id != RAFT_CONTROL_GROUP)
+            {
+                PG_TRY();
+                {
+                    sql_mark_invalidate(ctx, keep + 1);
+                    raft_data_log_truncate_after(ctx->group_id, keep, true);
+                    sql_mark_invalidate(ctx, keep + 1);
+                }
+                PG_CATCH();
+                {
+                    FlushErrorState();
+                    elog(WARNING, "pg_raft: group %lld could not truncate uncommitted data log > %lld",
+                         (long long) ctx->group_id, (long long) keep);
+                }
+                PG_END_TRY();
+            }
+            else
+            {
+                PG_TRY();
+                {
+                    bool spi_owned;
+                    if (raft_persist_spi_begin(&spi_owned))
+                    {
+                        if (raft_log_table_ready())
+                        {
+                            StringInfoData del;
+                            initStringInfo(&del);
+                            appendStringInfo(&del,
+                                             "DELETE FROM partdist.raft_log "
+                                             "WHERE group_id = %lld AND log_index > %lld AND NOT committed",
+                                             (long long) ctx->group_id, (long long) keep);
+                            sql_mark_invalidate(ctx, keep + 1);
+                            (void) raft_log_write(ctx, del.data, SPI_OK_INSERT);
+                            sql_mark_invalidate(ctx, keep + 1);
+                            pfree(del.data);
+                        }
+                        raft_persist_spi_end(spi_owned);
+                    }
+                }
+                PG_CATCH();
+                {
+                    FlushErrorState();
+                    elog(WARNING, "pg_raft: group %lld could not batch-delete uncommitted SQL log > %lld",
+                         (long long) ctx->group_id, (long long) keep);
+                }
+                PG_END_TRY();
+            }
+            persist_hard_state_unlocked(ctx);
+            if (committed_upto < first)
+                return 0;
+            raft_spi_ctx = true;
+        }
+
+        if (!already_marked)
+            mark_log_committed_sql(ctx, Min(committed_upto, last));
+    }
     flush_replication(ctx, Min(committed_upto, last), term);
     raft_spi_ctx = false;
     group_apply_pending(ctx);
@@ -9841,83 +11843,20 @@ group_propose_batch(RaftGroupCtx *ctx, int n, char **payload, char **hex)
 static int
 data_propose_batch(RaftGroupCtx *ctx, int64 lo, int64 hi)
 {
-    StringInfoData sql;
-    bool           spi_owned;
-    int64          local_oid;
-    int            n = 0;
-    int            want = (int) (hi - lo + 1);
-    int            done;
-    char         **payload;
-    char         **hex;
-    MemoryContext  oldcxt;
-    uint64         r;
+    int    want = (int) (hi - lo + 1);
+    char **payload = palloc(sizeof(char *) * want);
+    char **hex = palloc(sizeof(char *) * want);
+    int    n = read_proposal_rows(ctx, lo, hi, payload, hex);
+    int    done = n ? group_propose_batch(ctx, n, payload, hex) : 0;
+    int    i;
 
-    local_oid = group_local_partition(ctx);
-    if (local_oid <= 0)
-        ereport(ERROR,
-                (errmsg("pg_raft: group %lld 在本节点没有对应分片（先跑 partdist.rebuild_shard_identity()）",
-                        (long long) ctx->group_id)));
-    if (!raft_persist_spi_begin(&spi_owned))
-        return 0;
-
-    payload = (char **) MemoryContextAllocZero(TopTransactionContext, sizeof(char *) * want);
-    hex = (char **) MemoryContextAllocZero(TopTransactionContext, sizeof(char *) * want);
-
-    initStringInfo(&sql);
-    appendStringInfo(&sql,
-                     "SELECT s, r.orig_lsn::text, r.rmid, r.info, r.gxid, length(r.data), r.flags, "
-                     "       encode(r.data, 'hex') "
-                     "FROM generate_series(%lld::bigint, %lld::bigint) s "
-                     "LEFT JOIN LATERAL partdist.partwal_read_record(%u::oid, s) r ON true "
-                     "ORDER BY s",
-                     (long long) lo, (long long) hi, (unsigned) local_oid);
-    if (SPI_execute(sql.data, true, 0) == SPI_OK_SELECT)
+    for (i = 0; i < n; i++)
     {
-        oldcxt = MemoryContextSwitchTo(TopTransactionContext);
-        for (r = 0; r < SPI_processed && n < want; r++)
-        {
-            HeapTuple  tup = SPI_tuptable->vals[r];
-            TupleDesc  td = SPI_tuptable->tupdesc;
-            bool       isnull;
-            Datum      d;
-            char      *orig;
-            int64      plsn;
-            int        rmid, info, flags;
-            int64      gxid, nbytes;
-            StringInfoData pl;
-
-            plsn = DatumGetInt64(SPI_getbinval(tup, td, 1, &isnull));
-            d = SPI_getbinval(tup, td, 2, &isnull);
-            if (isnull || plsn != lo + n)
-                break;          /* 记录不存在：停在这里，剩下的交给逐条路径去报错 */
-            orig = TextDatumGetCString(d);
-            d = SPI_getbinval(tup, td, 3, &isnull);  rmid = isnull ? 0 : DatumGetInt32(d);
-            d = SPI_getbinval(tup, td, 4, &isnull);  info = isnull ? 0 : DatumGetInt32(d);
-            d = SPI_getbinval(tup, td, 5, &isnull);  gxid = isnull ? 0 : DatumGetInt64(d);
-            d = SPI_getbinval(tup, td, 6, &isnull);  nbytes = isnull ? 0 : DatumGetInt32(d);
-            d = SPI_getbinval(tup, td, 7, &isnull);  flags = isnull ? PARTWAL_FLAG_DATA : DatumGetInt32(d);
-            d = SPI_getbinval(tup, td, 8, &isnull);
-            if (isnull)
-                break;
-            hex[n] = TextDatumGetCString(d);
-
-            initStringInfo(&pl);
-            appendStringInfo(&pl,
-                             "{\"partition_lsn\":%lld,\"orig_lsn\":\"%s\",\"rmid\":%d,"
-                             "\"info\":%d,\"flags\":%d,\"gxid\":%lld,\"nbytes\":%lld}",
-                             (long long) plsn, orig, rmid, info, flags,
-                             (long long) gxid, (long long) nbytes);
-            payload[n] = pl.data;
-            n++;
-        }
-        MemoryContextSwitchTo(oldcxt);
+        pfree(payload[i]);
+        pfree(hex[i]);
     }
-    pfree(sql.data);
-    raft_persist_spi_end(spi_owned);
-
-    if (n == 0)
-        return 0;
-    done = group_propose_batch(ctx, n, payload, hex);
+    pfree(payload);
+    pfree(hex);
     if (done > 0 && lo + done - 1 > ctx->g->last_data_plsn)
         ctx->g->last_data_plsn = lo + done - 1;
     return done;
@@ -10030,6 +11969,7 @@ pg_raft_catchup(PG_FUNCTION_ARGS)
             int p0;
 
             restore_persistent_log_if_needed(&ctx);
+            prepare_store_reconcile(&ctx);
 
             /*
              * ★ R-P4-12（2026-08-15 解冻批次 #4，周期化）：先把**本节点自己**
@@ -10171,6 +12111,19 @@ pg_raft_catchup(PG_FUNCTION_ARGS)
         PG_END_TRY();
     }
 
+    /* A merged heartbeat advances follower commit_index without applying in
+     * its RPC transaction. Drain locally after all outbound catchup RPCs and
+     * replication claims are released, in this ordinary backend's SPI context. */
+    raft_spi_ctx = true;
+    PG_TRY();
+    {
+        pg_raft_consensus_apply_all_data();
+    }
+    PG_FINALLY();
+    {
+        raft_spi_ctx = false;
+    }
+    PG_END_TRY();
     PG_RETURN_INT64(shipped);
 }
 
@@ -10181,7 +12134,24 @@ pg_raft_catchup(PG_FUNCTION_ARGS)
 bool
 pg_raft_catchup_wanted_local(void)
 {
-    return pg_raft_any_group_leader_local() || prep_markers_pending_local();
+    int i;
+    if (pg_raft_any_group_leader_local() || prep_markers_pending_local())
+        return true;
+    if (RaftGroups == NULL)
+        return false;
+    for (i = 0; i < RAFT_MAX_GROUPS; i++)
+    {
+        RaftGroupState *g = &RaftGroups->groups[i];
+        bool pending;
+        if (!g->in_use || g->group_id == RAFT_CONTROL_GROUP)
+            continue;
+        SpinLockAcquire(&g->log.mutex);
+        pending = g->log.last_applied < g->log.commit_index;
+        SpinLockRelease(&g->log.mutex);
+        if (pending)
+            return true;
+    }
+    return false;
 }
 
 /*
@@ -10345,96 +12315,170 @@ self_claim_depth(int64 group_id, bool create)
     return &raft_self_claims[free_i].depth;
 }
 
-static void
-replicate_claim(RaftGroupCtx *ctx)
+static bool
+raft_plsn_already_committed(RaftGroupCtx *ctx, int64 required_plsn)
+{
+    bool ok = false;
+
+    if (required_plsn <= 0)
+        return true;
+    SpinLockAcquire(&ctx->cons->mutex);
+    if (ctx->cons->state == RAFT_LEADER)
+    {
+        SpinLockAcquire(&ctx->log->mutex);
+        if (ctx->g->prepare_store_from == 0 &&
+            ctx->g->repersist_from == 0 &&
+            ctx->g->last_data_plsn >= required_plsn)
+            ok = true;
+        SpinLockRelease(&ctx->log->mutex);
+    }
+    SpinLockRelease(&ctx->cons->mutex);
+    return ok;
+}
+
+static bool
+replicate_claim_internal(RaftGroupCtx *ctx, int64 required_plsn)
 {
     /*
      * ★ P7-N99：超时按墙钟算。原来按 1 ms 睡眠的次数累计（waited_us += 1000），
      * 2 vCPU 满载时一次 1 ms 睡眠墙钟要 2.7–2.9 ms，"60 s" 实际要等 3 分钟。
      */
-    TimestampTz wait_start = GetCurrentTimestamp();
-    int  timeout_ms = raft_in_control_apply ? RAFT_REPLICATE_CLAIM_APPLY_MS
-                                            : RAFT_REPLICATE_CLAIM_TIMEOUT_MS;
-    int *depth = self_claim_depth(ctx->group_id, false);
+    TimestampTz   wait_start = GetCurrentTimestamp();
+    int           timeout_ms = raft_in_control_apply ? RAFT_REPLICATE_CLAIM_APPLY_MS
+                                                     : RAFT_REPLICATE_CLAIM_TIMEOUT_MS;
+    int          *depth = self_claim_depth(ctx->group_id, false);
+    int           spins = 0;
+    volatile bool already_done = false;
 
     if (depth != NULL)          /* 已经是自己持有：重入，不要等自己 */
     {
         (*depth)++;
-        return;
+        return true;
     }
 
-    for (;;)
+    if (required_plsn > 0 && raft_plsn_already_committed(ctx, required_plsn))
+        return false;
+
+    /* Fast uncontended attempt before registering on ConditionVariable. */
     {
-        bool got = false;
-        int  holder = 0;
-        TimestampTz now = GetCurrentTimestamp();
+        bool got_fast = false;
 
         SpinLockAcquire(&RaftGroups->mutex);
-        if (!ctx->g->replicate_in_progress)
+        if (!ctx->g->replicate_in_progress || ctx->g->replicate_pid == MyProcPid)
         {
             ctx->g->replicate_in_progress = true;
             ctx->g->replicate_pid = MyProcPid;
-            got = true;
+            got_fast = true;
         }
         else
         {
-            holder = ctx->g->replicate_pid;
-            if (holder == MyProcPid)
-            {
-                /* shmem 记着我、本后端却没有在册深度 ⇒ 上一笔事务 ERROR 后的残留，收回继续用 */
-                ctx->g->replicate_in_progress = true;
-                got = true;
-            }
-            else
-                ctx->g->replicate_wait_seen = now;   /* P7-N99：告诉追平通道有人在等 */
+            ctx->g->replicate_wait_seen = wait_start;
         }
         SpinLockRelease(&RaftGroups->mutex);
 
-        if (got)
+        if (got_fast)
         {
             depth = self_claim_depth(ctx->group_id, true);
             if (depth != NULL)
                 *depth = 1;
-            return;
+            return true;
         }
+    }
 
-        /* 持有者还活着吗？（出锁后做：BackendPidGetProc 会取 ProcArrayLock） */
-        if (holder != 0 && holder != MyProcPid &&
-            BackendPidGetProc(holder) == NULL)
+    ConditionVariablePrepareToSleep(&ctx->g->replicate_cv);
+    PG_TRY();
+    {
+        for (;;)
         {
-            SpinLockAcquire(&RaftGroups->mutex);
-            if (ctx->g->replicate_in_progress &&
-                ctx->g->replicate_pid == holder)
+            bool got = false;
+            int  holder = 0;
+            TimestampTz now = 0;
+
+            if (required_plsn > 0 && raft_plsn_already_committed(ctx, required_plsn))
             {
+                already_done = true;
+                break;
+            }
+
+            SpinLockAcquire(&RaftGroups->mutex);
+            if (!ctx->g->replicate_in_progress || ctx->g->replicate_pid == MyProcPid)
+            {
+                ctx->g->replicate_in_progress = true;
                 ctx->g->replicate_pid = MyProcPid;
                 got = true;
+            }
+            else
+            {
+                holder = ctx->g->replicate_pid;
+                now = GetCurrentTimestamp();
+                ctx->g->replicate_wait_seen = now;
             }
             SpinLockRelease(&RaftGroups->mutex);
 
             if (got)
             {
-                elog(WARNING,
-                     "pg_raft: 组 %lld 的复制认领位由已消失的 backend %d 持有，已回收",
-                     (long long) ctx->group_id, holder);
                 depth = self_claim_depth(ctx->group_id, true);
                 if (depth != NULL)
                     *depth = 1;
-                return;
+                break;
             }
+
+            spins++;
+            if ((spins & 7) == 0)
+            {
+                if (now == 0)
+                    now = GetCurrentTimestamp();
+                if (holder != 0 && holder != MyProcPid &&
+                    BackendPidGetProc(holder) == NULL)
+                {
+                    SpinLockAcquire(&RaftGroups->mutex);
+                    if (ctx->g->replicate_in_progress &&
+                        ctx->g->replicate_pid == holder)
+                    {
+                        ctx->g->replicate_pid = MyProcPid;
+                        got = true;
+                    }
+                    SpinLockRelease(&RaftGroups->mutex);
+
+                    if (got)
+                    {
+                        elog(WARNING,
+                             "pg_raft: 组 %lld 的复制认领位由已消失的 backend %d 持有，已回收",
+                             (long long) ctx->group_id, holder);
+                        depth = self_claim_depth(ctx->group_id, true);
+                        if (depth != NULL)
+                            *depth = 1;
+                        break;
+                    }
+                }
+
+                if (TimestampDifferenceExceeds(wait_start, now, timeout_ms))
+                    ereport(ERROR,
+                            (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
+                             errmsg("pg_raft: 等待组 %lld 的复制认领位超过 %d ms，%s",
+                                    (long long) ctx->group_id, timeout_ms,
+                                    raft_in_control_apply ? "本次控制面 apply 放弃（回滚后由下一次 AE 重做，P7-N34）"
+                                                          : "prepare 失败"),
+                             errdetail("持有者 backend %d 可能卡在对端 RPC 上。", holder)));
+            }
+
+            CHECK_FOR_INTERRUPTS();
+            (void) ConditionVariableTimedSleep(&ctx->g->replicate_cv, 2, PG_WAIT_EXTENSION);
         }
-
-        if (TimestampDifferenceExceeds(wait_start, now, timeout_ms))
-            ereport(ERROR,
-                    (errcode(ERRCODE_LOCK_NOT_AVAILABLE),
-                     errmsg("pg_raft: 等待组 %lld 的复制认领位超过 %d ms，%s",
-                            (long long) ctx->group_id, timeout_ms,
-                            raft_in_control_apply ? "本次控制面 apply 放弃（回滚后由下一次 AE 重做，P7-N34）"
-                                                  : "prepare 失败"),
-                     errdetail("持有者 backend %d 可能卡在对端 RPC 上。", holder)));
-
-        CHECK_FOR_INTERRUPTS();
-        pg_usleep(1000L);       /* 1ms */
     }
+    PG_FINALLY();
+    {
+        ConditionVariableCancelSleep();
+    }
+    PG_END_TRY();
+
+    return !already_done;
+}
+
+static void
+replicate_claim(RaftGroupCtx *ctx)
+{
+    (void) replicate_claim_internal(ctx, 0);
 }
 
 /*
@@ -10502,13 +12546,21 @@ replicate_release(RaftGroupCtx *ctx)
         *depth = 0;
     }
 
-    SpinLockAcquire(&RaftGroups->mutex);
-    if (ctx->g->replicate_in_progress && ctx->g->replicate_pid == MyProcPid)
     {
-        ctx->g->replicate_in_progress = false;
-        ctx->g->replicate_pid = 0;
+        bool released = false;
+
+        SpinLockAcquire(&RaftGroups->mutex);
+        if (ctx->g->replicate_in_progress && ctx->g->replicate_pid == MyProcPid)
+        {
+            ctx->g->replicate_in_progress = false;
+            ctx->g->replicate_pid = 0;
+            released = true;
+        }
+        SpinLockRelease(&RaftGroups->mutex);
+
+        if (released)
+            ConditionVariableBroadcast(&ctx->g->replicate_cv);
     }
-    SpinLockRelease(&RaftGroups->mutex);
 }
 
 /*
@@ -10530,6 +12582,14 @@ replicate_group_upto(RaftGroupCtx *ctx, int64 cur_plsn, Oid partition_id)
     int64 last;
     int64 plsn;
 
+    if (pg_raft_single_member_fast_commit && group_cluster_size(ctx) == 1)
+    {
+        if (cur_plsn > ctx->g->last_data_plsn)
+            ctx->g->last_data_plsn = cur_plsn;
+        return;
+    }
+
+    prepare_store_reconcile(ctx);
     last = ctx->g->last_data_plsn;
     if (last == 0)
     {
@@ -10537,7 +12597,8 @@ replicate_group_upto(RaftGroupCtx *ctx, int64 cur_plsn, Oid partition_id)
 
         /* 重启后运行期游标为 0：从环内最后一条 OP_PARWAL 回推 */
         SpinLockAcquire(&ctx->log->mutex);
-        for (p = ctx->log->last_log_index; p > 0 &&
+        /* Queued or failed local writes do not establish a replicated prefix. */
+        for (p = Min(ctx->log->commit_index, ctx->log->last_log_index); p > 0 &&
              p > ctx->log->last_log_index - RAFT_LOG_CAPACITY; p--)
         {
             RaftLogEntry e;
@@ -10616,9 +12677,73 @@ replicate_group_upto(RaftGroupCtx *ctx, int64 cur_plsn, Oid partition_id)
  *   - 增量下界取本组 last_data_plsn（重启后从环内最后一条 OP_PARWAL 回推），
  *     配合幂等落盘，重复/回退都无害；顺带把组建立前的历史记录自动补齐复制。
  */
+bool
+pg_raft_is_single_member_partition(Oid partition_id)
+{
+    static Oid   sm_part[64];
+    static int64 sm_gid[64];
+    static int   sm_n = 0;
+    int64        gid = 0;
+    int          k;
+    RaftGroupCtx ctx;
+    int          st;
+
+    if (!OidIsValid(partition_id) || RaftGroups == NULL)
+        return false;
+
+    for (k = 0; k < sm_n; k++)
+    {
+        if (sm_part[k] == partition_id)
+        {
+            gid = sm_gid[k];
+            break;
+        }
+    }
+    if (k == sm_n)
+    {
+        bool spi_owned;
+        if (raft_persist_spi_begin(&spi_owned))
+        {
+            StringInfoData sql;
+            bool isnull;
+            initStringInfo(&sql);
+            appendStringInfo(&sql,
+                             "SELECT partdist.global_id_for_partition(%u::oid)::bigint",
+                             (unsigned) partition_id);
+            if (SPI_execute(sql.data, true, 1) == SPI_OK_SELECT && SPI_processed > 0)
+            {
+                Datum d = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
+                if (!isnull)
+                    gid = DatumGetInt64(d);
+            }
+            pfree(sql.data);
+            raft_persist_spi_end(spi_owned);
+            if (gid > 0 && sm_n < 64)
+            {
+                sm_part[sm_n] = partition_id;
+                sm_gid[sm_n] = gid;
+                sm_n++;
+            }
+        }
+    }
+    if (gid <= 0)
+        return false;
+    if (!raft_group_ctx(gid, &ctx))
+        return false;
+    if (group_cluster_size(&ctx) != 1)
+        return false;
+    SpinLockAcquire(&ctx.cons->mutex);
+    st = ctx.cons->state;
+    SpinLockRelease(&ctx.cons->mutex);
+    return (st == RAFT_LEADER);
+}
+
 void
 pg_raft_partwal_replicate(Oid partition_id)
 {
+    static SPIPlanPtr position_plan;
+    Oid          position_type = OIDOID;
+    Datum        position_arg = ObjectIdGetDatum(partition_id);
     RaftGroupCtx ctx;
     StringInfoData sql;
     bool         spi_owned;
@@ -10635,14 +12760,69 @@ pg_raft_partwal_replicate(Oid partition_id)
         return;
     restore_groups_if_needed();
 
+    if (pg_raft_single_member_fast_commit)
+    {
+#define FAST_GID_CACHE 1024
+        static Oid   fc_part[FAST_GID_CACHE];
+        static int64 fc_gid[FAST_GID_CACHE];
+        static int   fc_n = 0;
+        int64        fgid = 0;
+        int          k;
+
+        for (k = 0; k < fc_n; k++)
+        {
+            if (fc_part[k] == partition_id)
+            {
+                fgid = fc_gid[k];
+                break;
+            }
+        }
+        if (k == fc_n && raft_persist_spi_begin(&spi_owned))
+        {
+            initStringInfo(&sql);
+            appendStringInfo(&sql,
+                             "SELECT partdist.global_id_for_partition(%u::oid)::bigint",
+                             (unsigned) partition_id);
+            if (SPI_execute(sql.data, true, 1) == SPI_OK_SELECT && SPI_processed > 0)
+            {
+                Datum d = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
+                if (!isnull)
+                    fgid = DatumGetInt64(d);
+            }
+            pfree(sql.data);
+            raft_persist_spi_end(spi_owned);
+            if (fgid > 0 && fc_n < FAST_GID_CACHE)
+            {
+                fc_part[fc_n] = partition_id;
+                fc_gid[fc_n] = fgid;
+                fc_n++;
+            }
+        }
+        if (fgid <= 0)
+            return;
+        if (raft_group_ctx(fgid, &ctx) && group_cluster_size(&ctx) == 1)
+        {
+            SpinLockAcquire(&ctx.cons->mutex);
+            state = ctx.cons->state;
+            SpinLockRelease(&ctx.cons->mutex);
+            if (state != RAFT_LEADER)
+                ereport(ERROR,
+                        (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                         errmsg("pg_raft: 分区 %u(组 %lld)的本地写入被拒：本节点不是该分区组的 leader",
+                                partition_id, (long long) fgid),
+                         errdetail("分区主副本可能已切换，请经路由层重试。")));
+            return;
+        }
+    }
+
     if (!raft_persist_spi_begin(&spi_owned))
         return;
-    initStringInfo(&sql);
-    appendStringInfo(&sql,
-                     "SELECT partdist.global_id_for_partition(%u::oid)::bigint, "
-                     "       partdist.get_partition_flush_lsn(%u::oid)",
-                     (unsigned) partition_id, (unsigned) partition_id);
-    if (SPI_execute(sql.data, true, 1) == SPI_OK_SELECT && SPI_processed > 0)
+    raft_saved_plan(&position_plan,
+                    "SELECT partdist.global_id_for_partition($1)::bigint, "
+                    "       partdist.get_partition_flush_lsn($1)",
+                    1, &position_type);
+    if (SPI_execute_plan(position_plan, &position_arg, NULL, true, 1) == SPI_OK_SELECT &&
+        SPI_processed > 0)
     {
         Datum d;
 
@@ -10653,7 +12833,6 @@ pg_raft_partwal_replicate(Oid partition_id)
         if (!isnull)
             cur = DatumGetInt64(d);
     }
-    pfree(sql.data);
     raft_persist_spi_end(spi_owned);
 
     if (gid <= 0)
@@ -10694,6 +12873,13 @@ pg_raft_partwal_replicate(Oid partition_id)
     if (cur <= 0)
         return;
 
+    if (pg_raft_single_member_fast_commit && group_cluster_size(&ctx) == 1)
+    {
+        if (cur > ctx.g->last_data_plsn)
+            ctx.g->last_data_plsn = cur;
+        return;
+    }
+
     /*
      * cur 是取自本地 parwal 的当前 flush 点，它必然 >= 本事务刚落盘的那些记录的
      * partition_lsn —— group commit 让路时本事务的记录是被并发 backend 写下去的，
@@ -10702,6 +12888,7 @@ pg_raft_partwal_replicate(Oid partition_id)
      */
     replicate_claim(&ctx);
     in_txn_replication = true;
+    in_user_hook_replication = true;
     PG_TRY();
     {
         /*
@@ -10712,8 +12899,1494 @@ pg_raft_partwal_replicate(Oid partition_id)
     }
     PG_FINALLY();
     {
+        in_user_hook_replication = false;
         in_txn_replication = false;
         replicate_release(&ctx);
+    }
+    PG_END_TRY();
+}
+
+typedef struct MultiRepEntry
+{
+    int64       idx;
+    int64       plsn;
+    XLogRecPtr  orig_lsn;
+    int32       rmid;
+    int32       info;
+    int32       flags;
+    int64       gxid;
+    char       *payload_json;
+    char       *raw_bytes;
+    uint32      raw_len;
+} MultiRepEntry;
+
+typedef struct MultiRepGroup
+{
+    Oid             part_oid;
+    int             orig_idx;
+    int64           gid;
+    int64           cur_plsn;
+    RaftGroupCtx    ctx;
+    PrepareVoters   voters;
+    int             majority;
+    bool            single_member_data;
+    bool            already_marked;
+    int64           term;
+    int64           prev_idx;
+    int64           prev_term;
+    int64           leader_commit;
+    int64           first;
+    int64           last_idx;
+    int64           committed_upto;
+    int64           batch_lo;
+    int             n;
+    int             acks;
+    bool            stepped;
+    bool            claimed;
+    bool            needs_fallback;
+    MultiRepEntry  *entries;
+} MultiRepGroup;
+
+static int
+multi_rep_group_cmp(const void *a, const void *b)
+{
+    const MultiRepGroup *ga = (const MultiRepGroup *) a;
+    const MultiRepGroup *gb = (const MultiRepGroup *) b;
+
+    return (ga->gid < gb->gid) ? -1 : ((ga->gid > gb->gid) ? 1 : 0);
+}
+
+static int64
+lookup_gid_for_partition_cached(Oid partition_id)
+{
+#define PART_GID_CACHE_MAX 512
+    static Oid        c_part[PART_GID_CACHE_MAX];
+    static int64      c_gid[PART_GID_CACHE_MAX];
+    static int        c_n = 0;
+    static SPIPlanPtr gid_plan = NULL;
+    Oid               arg_type = OIDOID;
+    Datum             arg_val = ObjectIdGetDatum(partition_id);
+    bool              spi_owned;
+    bool              isnull;
+    int64             gid = 0;
+    int               k;
+
+    for (k = 0; k < c_n; k++)
+    {
+        if (c_part[k] == partition_id)
+            return c_gid[k];
+    }
+
+    if (!raft_persist_spi_begin(&spi_owned))
+        return 0;
+    raft_saved_plan(&gid_plan,
+                    "SELECT partdist.global_id_for_partition($1)::bigint",
+                    1, &arg_type);
+    if (SPI_execute_plan(gid_plan, &arg_val, NULL, true, 1) == SPI_OK_SELECT &&
+        SPI_processed > 0)
+    {
+        Datum d = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
+        if (!isnull)
+            gid = DatumGetInt64(d);
+    }
+    raft_persist_spi_end(spi_owned);
+
+    if (gid > 0 && c_n < PART_GID_CACHE_MAX)
+    {
+        c_part[c_n] = partition_id;
+        c_gid[c_n] = gid;
+        c_n++;
+    }
+    return gid;
+}
+
+static void
+free_multi_rep_entries(MultiRepGroup *mg)
+{
+    int k;
+
+    if (mg->entries == NULL)
+        return;
+    for (k = 0; k < mg->n; k++)
+    {
+        if (mg->entries[k].payload_json != NULL)
+            pfree(mg->entries[k].payload_json);
+        if (mg->entries[k].raw_bytes != NULL)
+            pfree(mg->entries[k].raw_bytes);
+    }
+    pfree(mg->entries);
+    mg->entries = NULL;
+    mg->n = 0;
+}
+
+static void
+multi_rep_persist_append_wave(MultiRepGroup *groups, int ngroups, int *failed_idx_out)
+{
+    int g;
+
+    raft_data_log_defer_sync_begin();
+    PG_TRY();
+    {
+        for (g = 0; g < ngroups; g++)
+        {
+            MultiRepGroup *mg = &groups[g];
+            int64          idxs[RAFT_LOG_CAPACITY];
+            const char    *pls[RAFT_LOG_CAPACITY];
+            int            k;
+
+            if (mg->n <= 0)
+                continue;
+            if (failed_idx_out != NULL)
+                *failed_idx_out = mg->orig_idx;
+            for (k = 0; k < mg->n; k++)
+            {
+                idxs[k] = mg->entries[k].idx;
+                pls[k] = mg->entries[k].payload_json;
+            }
+            persist_log_entry_batch_sql(&mg->ctx, mg->n, idxs, mg->term,
+                                        RAFT_OP_PARWAL, pls, mg->single_member_data);
+        }
+        raft_data_log_defer_sync_end();
+    }
+    PG_CATCH();
+    {
+        raft_data_log_defer_sync_abort();
+        for (g = 0; g < ngroups; g++)
+        {
+            MultiRepGroup *mg = &groups[g];
+            int            pj;
+
+            if (mg->n <= 0)
+                continue;
+            SpinLockAcquire(&mg->ctx.log->mutex);
+            if (mg->voters.count && mg->ctx.g->prepare_store_from == mg->first)
+                mg->ctx.g->prepare_store_from = 0;
+            if (mg->ctx.log->last_log_index == mg->last_idx &&
+                mg->first > mg->ctx.log->commit_index)
+            {
+                log_truncate_after_locked(&mg->ctx, mg->first - 1);
+                for (pj = 0; pj < RAFT_MAX_PEERS; pj++)
+                {
+                    if (mg->ctx.log->peer_match_index[pj] > mg->ctx.log->last_log_index)
+                        mg->ctx.log->peer_match_index[pj] = mg->ctx.log->last_log_index;
+                    if (mg->ctx.log->peer_next_index[pj] > mg->ctx.log->last_log_index + 1)
+                        mg->ctx.log->peer_next_index[pj] = mg->ctx.log->last_log_index + 1;
+                }
+            }
+            SpinLockRelease(&mg->ctx.log->mutex);
+            free_multi_rep_entries(mg);
+        }
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+}
+
+static void
+multi_rep_truncate_uncommitted(RaftGroupCtx *ctx, int64 keep)
+{
+    PG_TRY();
+    {
+        sql_mark_invalidate(ctx, keep + 1);
+        raft_data_log_truncate_after(ctx->group_id, keep, true);
+        sql_mark_invalidate(ctx, keep + 1);
+    }
+    PG_CATCH();
+    {
+        FlushErrorState();
+    }
+    PG_END_TRY();
+}
+
+static void
+multi_rep_persist_commit_wave(MultiRepGroup *groups, int ngroups)
+{
+    int g;
+
+    raft_data_log_defer_sync_begin();
+    PG_TRY();
+    {
+        for (g = 0; g < ngroups; g++)
+        {
+            MultiRepGroup *mg = &groups[g];
+            if (mg->n > 0 && mg->committed_upto >= mg->first && !mg->already_marked)
+                mark_log_committed_sql(&mg->ctx, Min(mg->committed_upto, mg->last_idx));
+        }
+        raft_data_log_defer_sync_end();
+    }
+    PG_CATCH();
+    {
+        raft_data_log_defer_sync_abort();
+        for (g = 0; g < ngroups; g++)
+            free_multi_rep_entries(&groups[g]);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+}
+
+static int  rmb_active_peer = -1;
+static int  rmb_active_lane = -1;
+static int  rmb_active_slot = -1;
+static bool rmb_active_is_leader = false;
+static bool rmb_exit_registered = false;
+
+static void
+rmb_fail_inflight_locked(RmbCoalesceSlot *slots)
+{
+    int i;
+
+    for (i = 0; i < RMB_COALESCE_SLOTS; i++)
+    {
+        if (slots[i].state == RMB_SLOT_INFLIGHT)
+        {
+            if (slots[i].owner_pid < 0)
+            {
+                slots[i].state = RMB_SLOT_FREE;
+                slots[i].owner_pid = 0;
+            }
+            else
+            {
+                slots[i].rpc_ok = false;
+                slots[i].state = RMB_SLOT_DONE;
+            }
+        }
+    }
+}
+
+static void
+rmb_coalesce_shmem_exit(int code, Datum arg)
+{
+    int             p = rmb_active_peer;
+    int             l = rmb_active_lane;
+    int             s = rmb_active_slot;
+    bool            was_leader = rmb_active_is_leader;
+    RmbCoalesceSlot *slots;
+
+    (void) code;
+    (void) arg;
+    if (s < 0 || p < 0 || l < 0 || RmbCoalesce == NULL)
+        return;
+
+    slots = RmbCoalesce->slots[p][l];
+    LWLockAcquire(RmbQueueLock[p][l], LW_EXCLUSIVE);
+    if (was_leader)
+        rmb_fail_inflight_locked(slots);
+    if (slots[s].owner_pid == MyProcPid)
+    {
+        if (slots[s].state == RMB_SLOT_INFLIGHT && !was_leader)
+            slots[s].owner_pid = -1;
+        else
+        {
+            slots[s].state = RMB_SLOT_FREE;
+            slots[s].owner_pid = 0;
+        }
+    }
+    rmb_active_slot = -1;
+    rmb_active_peer = -1;
+    rmb_active_lane = -1;
+    rmb_active_is_leader = false;
+    LWLockRelease(RmbQueueLock[p][l]);
+}
+
+/*
+ * R11: Coalesce concurrent backends' RMB1 group blocks targeting peer p into
+ * shared pipelined waves (RMB_COALESCE_LANES per peer). Returns true when
+ * handled (success or peer failure), or false when oversize/slot-full so the
+ * caller falls back transparently to its direct per-backend RPC path.
+ */
+static bool
+rmb_coalesced_send_to_peer(int p, MultiRepGroup *groups, int ngroups)
+{
+    int                 lane;
+    int                 my_ng = 0;
+    int                 my_entries = 0;
+    StringInfoData      grp_buf;
+    RmbSlotGroupRes     my_res[RMB_SLOT_MAX_GROUPS];
+    bool                my_rpc_ok = false;
+    RmbCoalesceSlot    *slots;
+    int                 my_slot = -1;
+    volatile bool       send_locked = false;
+    volatile bool       queue_locked = false;
+    int                 g, i, j;
+
+    if (RmbCoalesce == NULL || p < 0 || p >= RMB_COALESCE_PEERS)
+        return false;
+
+    if (peer_in_backoff(&peers[p]))
+        return true;
+
+    for (g = 0; g < ngroups; g++)
+    {
+        if (groups[g].n > 0 &&
+            group_cluster_size(&groups[g].ctx) > 1 &&
+            peer_in_group(&groups[g].ctx, p))
+        {
+            my_ng++;
+            my_entries += groups[g].n;
+        }
+    }
+    if (my_ng == 0)
+        return true;
+    if (my_ng > RMB_SLOT_MAX_GROUPS)
+        return false;
+
+    initStringInfo(&grp_buf);
+    j = 0;
+    for (g = 0; g < ngroups; g++)
+    {
+        MultiRepGroup *mg = &groups[g];
+        int            k;
+
+        if (mg->n <= 0 || group_cluster_size(&mg->ctx) <= 1 ||
+            !peer_in_group(&mg->ctx, p))
+            continue;
+
+        my_res[j].gid = mg->gid;
+        my_res[j].rterm = 0;
+        my_res[j].rok = 0;
+        my_res[j].got_reply = false;
+        j++;
+
+        rbin_put_i64(&grp_buf, mg->gid);
+        rbin_put_i64(&grp_buf, mg->term);
+        rbin_put_i64(&grp_buf, mg->prev_idx);
+        rbin_put_i64(&grp_buf, mg->prev_term);
+        rbin_put_i64(&grp_buf, mg->leader_commit);
+        rbin_put_i64(&grp_buf, mg->term);
+        rbin_put_i32(&grp_buf, mg->n);
+
+        for (k = 0; k < mg->n; k++)
+        {
+            MultiRepEntry *me = &mg->entries[k];
+            uint32         plen = (uint32) strlen(me->payload_json);
+
+            rbin_put_i64(&grp_buf, me->idx);
+            rbin_put_i64(&grp_buf, me->plsn);
+            rbin_put_i64(&grp_buf, (int64) me->orig_lsn);
+            rbin_put_i32(&grp_buf, me->rmid);
+            rbin_put_i32(&grp_buf, me->info);
+            rbin_put_i32(&grp_buf, me->flags);
+            rbin_put_i64(&grp_buf, me->gxid);
+            rbin_put_u32(&grp_buf, plen);
+            appendBinaryStringInfo(&grp_buf, me->payload_json, (int) plen);
+            rbin_put_u32(&grp_buf, me->raw_len);
+            if (me->raw_len > 0 && me->raw_bytes != NULL)
+                appendBinaryStringInfo(&grp_buf, me->raw_bytes, (int) me->raw_len);
+        }
+    }
+
+    if (grp_buf.len <= 0 || grp_buf.len > RMB_SLOT_BYTES || rmb_active_slot >= 0)
+    {
+        pfree(grp_buf.data);
+        return false;
+    }
+
+    if (!rmb_exit_registered)
+    {
+        before_shmem_exit(rmb_coalesce_shmem_exit, (Datum) 0);
+        rmb_exit_registered = true;
+    }
+
+    lane = (MyProcPid >> 1) & (RMB_COALESCE_LANES - 1);
+    slots = RmbCoalesce->slots[p][lane];
+
+    LWLockAcquire(RmbQueueLock[p][lane], LW_EXCLUSIVE);
+    for (i = 0; i < RMB_COALESCE_SLOTS; i++)
+    {
+        if (slots[i].state == RMB_SLOT_FREE ||
+            (slots[i].state != RMB_SLOT_INFLIGHT &&
+             slots[i].owner_pid > 0 &&
+             slots[i].owner_pid != MyProcPid &&
+             BackendPidGetProc(slots[i].owner_pid) == NULL))
+        {
+            my_slot = i;
+            slots[i].state = RMB_SLOT_READY;
+            slots[i].owner_pid = MyProcPid;
+            slots[i].ngroups = my_ng;
+            slots[i].nentries = my_entries;
+            slots[i].payload_len = grp_buf.len;
+            slots[i].rpc_ok = false;
+            memcpy(slots[i].groups, my_res, sizeof(RmbSlotGroupRes) * my_ng);
+            memcpy(slots[i].payload, grp_buf.data, grp_buf.len);
+            rmb_active_peer = p;
+            rmb_active_lane = lane;
+            rmb_active_slot = i;
+            rmb_active_is_leader = false;
+            break;
+        }
+    }
+    LWLockRelease(RmbQueueLock[p][lane]);
+    pfree(grp_buf.data);
+
+    if (my_slot < 0)
+        return false;
+
+    PG_TRY();
+    {
+        LWLockAcquire(RmbSendLock[p][lane], LW_EXCLUSIVE);
+        send_locked = true;
+
+        LWLockAcquire(RmbQueueLock[p][lane], LW_EXCLUSIVE);
+        queue_locked = true;
+        rmb_fail_inflight_locked(slots);
+
+        if (slots[my_slot].state == RMB_SLOT_DONE)
+        {
+            my_rpc_ok = slots[my_slot].rpc_ok;
+            memcpy(my_res, slots[my_slot].groups, sizeof(RmbSlotGroupRes) * my_ng);
+            slots[my_slot].state = RMB_SLOT_FREE;
+            slots[my_slot].owner_pid = 0;
+            rmb_active_slot = -1;
+            rmb_active_peer = -1;
+            rmb_active_lane = -1;
+            LWLockRelease(RmbQueueLock[p][lane]);
+            queue_locked = false;
+        }
+        else if (slots[my_slot].state == RMB_SLOT_READY)
+        {
+            int             members[RMB_COALESCE_SLOTS];
+            int             nmembers = 0;
+            int32           total_ng = 0;
+            int             total_entries = 0;
+            int32           total_bytes = 0;
+            StringInfoData  req_buf;
+            PGconn         *conn = NULL;
+            bool            wave_ok = false;
+            RmbSlotGroupRes *wave_replies = NULL;
+            int32           n_wave_replies = 0;
+            int             m;
+
+            rmb_active_is_leader = true;
+
+            /* Always include my_slot first, then coalesce co-waiting READY slots. */
+            slots[my_slot].state = RMB_SLOT_INFLIGHT;
+            members[nmembers++] = my_slot;
+            total_ng += slots[my_slot].ngroups;
+            total_entries += slots[my_slot].nentries;
+            total_bytes += slots[my_slot].payload_len;
+
+            for (i = 0; i < RMB_COALESCE_SLOTS; i++)
+            {
+                if (i == my_slot || slots[i].state != RMB_SLOT_READY)
+                    continue;
+                if (total_ng + slots[i].ngroups > 1024 ||
+                    total_bytes + slots[i].payload_len > (4 * 1024 * 1024))
+                    break;
+                slots[i].state = RMB_SLOT_INFLIGHT;
+                members[nmembers++] = i;
+                total_ng += slots[i].ngroups;
+                total_entries += slots[i].nentries;
+                total_bytes += slots[i].payload_len;
+            }
+
+            initStringInfo(&req_buf);
+            enlargeStringInfo(&req_buf, 16 + total_bytes);
+            rbin_put_u32(&req_buf, RAFT_MULTI_BIN_REQ_MAGIC);
+            rbin_put_i32(&req_buf, pg_raft_node_id);
+            rbin_put_i32(&req_buf, total_ng);
+            for (m = 0; m < nmembers; m++)
+            {
+                int s = members[m];
+                appendBinaryStringInfo(&req_buf, slots[s].payload, slots[s].payload_len);
+            }
+
+            LWLockRelease(RmbQueueLock[p][lane]);
+            queue_locked = false;
+
+            if (!peer_in_backoff(&peers[p]))
+            {
+                conn = peer_conn_get(&peers[p]);
+                if (conn == NULL)
+                    peer_mark_result(&peers[p], false);
+            }
+
+            if (conn != NULL)
+            {
+                Oid         paramTypes[1] = { BYTEAOID };
+                const char *paramValues[1];
+                int         paramLengths[1];
+                int         paramFormats[1] = { 1 };
+                int         timeout_ms = Min(RAFT_RPC_EXEC_TIMEOUT_MS + 300 * Max(total_entries, 1), 30000);
+                TimestampTz start = GetCurrentTimestamp();
+                bool        sent_ok;
+
+                paramValues[0] = req_buf.data;
+                paramLengths[0] = req_buf.len;
+                sent_ok = (PQsendQueryParams(conn,
+                                             "SELECT partdist.pg_raft_append_entries_multi_bin($1)",
+                                             1, paramTypes, paramValues, paramLengths, paramFormats,
+                                             1) == 1);
+                pfree(req_buf.data);
+                req_buf.data = NULL;
+
+                if (!sent_ok)
+                {
+                    peer_conn_reset(p);
+                    peer_mark_result(&peers[p], false);
+                }
+                else
+                {
+                    bool got_done = false;
+
+                    for (;;)
+                    {
+                        fd_set         rf;
+                        int            sock;
+                        struct timeval tv;
+
+                        if (!PQconsumeInput(conn) || !PQisBusy(conn))
+                        {
+                            got_done = true;
+                            break;
+                        }
+                        if (TimestampDifferenceExceeds(start, GetCurrentTimestamp(), timeout_ms))
+                            break;
+                        sock = PQsocket(conn);
+                        if (sock < 0)
+                            break;
+                        FD_ZERO(&rf);
+                        FD_SET(sock, &rf);
+                        tv.tv_sec = 0;
+                        tv.tv_usec = 50 * 1000;
+                        (void) select(sock + 1, &rf, NULL, NULL, &tv);
+                        CHECK_FOR_INTERRUPTS();
+                    }
+
+                    if (!got_done)
+                    {
+                        peer_conn_reset(p);
+                        peer_mark_result(&peers[p], false);
+                    }
+                    else
+                    {
+                        PGresult *res = pq_result_bounded(conn, start, timeout_ms);
+
+                        if (res != NULL && PQresultStatus(res) == PGRES_TUPLES_OK &&
+                            PQntuples(res) == 1 && !PQgetisnull(res, 0, 0))
+                        {
+                            const char *rp = PQgetvalue(res, 0, 0);
+                            const char *rend = rp + PQgetlength(res, 0, 0);
+                            uint32      rmagic = 0;
+                            int32       rng = 0;
+
+                            peer_mark_result(&peers[p], true);
+                            if (rbin_get_u32(&rp, rend, &rmagic) &&
+                                rmagic == RAFT_MULTI_BIN_RESP_MAGIC &&
+                                rbin_get_i32(&rp, rend, &rng) &&
+                                rng >= 0 && rng <= 4096)
+                            {
+                                int32 rg;
+
+                                wave_ok = true;
+                                if (rng > 0)
+                                    wave_replies = (RmbSlotGroupRes *) palloc0(sizeof(RmbSlotGroupRes) * rng);
+                                for (rg = 0; rg < rng; rg++)
+                                {
+                                    int64 rgid = 0, rterm = 0;
+                                    int32 rok = 0;
+
+                                    if (!rbin_get_i64(&rp, rend, &rgid) ||
+                                        !rbin_get_i64(&rp, rend, &rterm) ||
+                                        !rbin_get_i32(&rp, rend, &rok))
+                                        break;
+                                    wave_replies[n_wave_replies].gid = rgid;
+                                    wave_replies[n_wave_replies].rterm = rterm;
+                                    wave_replies[n_wave_replies].rok = rok;
+                                    wave_replies[n_wave_replies].got_reply = true;
+                                    n_wave_replies++;
+                                }
+                            }
+                            PQclear(res);
+                        }
+                        else
+                        {
+                            if (res != NULL)
+                                PQclear(res);
+                            if (PQstatus(conn) != CONNECTION_OK)
+                            {
+                                peer_conn_reset(p);
+                                peer_mark_result(&peers[p], false);
+                            }
+                        }
+                    }
+                }
+            }
+            else
+            {
+                pfree(req_buf.data);
+                req_buf.data = NULL;
+            }
+
+            LWLockAcquire(RmbQueueLock[p][lane], LW_EXCLUSIVE);
+            queue_locked = true;
+            for (m = 0; m < nmembers; m++)
+            {
+                int s = members[m];
+
+                slots[s].rpc_ok = wave_ok;
+                if (wave_ok && n_wave_replies > 0)
+                {
+                    int sg, wr;
+                    for (sg = 0; sg < slots[s].ngroups; sg++)
+                    {
+                        int64 want_gid = slots[s].groups[sg].gid;
+                        for (wr = 0; wr < n_wave_replies; wr++)
+                        {
+                            if (wave_replies[wr].gid == want_gid)
+                            {
+                                slots[s].groups[sg].rterm = wave_replies[wr].rterm;
+                                slots[s].groups[sg].rok = wave_replies[wr].rok;
+                                slots[s].groups[sg].got_reply = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if (s == my_slot)
+                {
+                    my_rpc_ok = slots[s].rpc_ok;
+                    memcpy(my_res, slots[s].groups, sizeof(RmbSlotGroupRes) * my_ng);
+                    slots[s].state = RMB_SLOT_FREE;
+                    slots[s].owner_pid = 0;
+                }
+                else if (slots[s].owner_pid < 0)
+                {
+                    slots[s].state = RMB_SLOT_FREE;
+                    slots[s].owner_pid = 0;
+                }
+                else
+                {
+                    slots[s].state = RMB_SLOT_DONE;
+                }
+            }
+            rmb_active_slot = -1;
+            rmb_active_peer = -1;
+            rmb_active_lane = -1;
+            rmb_active_is_leader = false;
+            LWLockRelease(RmbQueueLock[p][lane]);
+            queue_locked = false;
+
+            if (wave_replies != NULL)
+                pfree(wave_replies);
+        }
+        else
+        {
+            slots[my_slot].state = RMB_SLOT_FREE;
+            slots[my_slot].owner_pid = 0;
+            rmb_active_slot = -1;
+            rmb_active_peer = -1;
+            rmb_active_lane = -1;
+            LWLockRelease(RmbQueueLock[p][lane]);
+            queue_locked = false;
+        }
+
+        LWLockRelease(RmbSendLock[p][lane]);
+        send_locked = false;
+    }
+    PG_CATCH();
+    {
+        HOLD_INTERRUPTS();
+        if (!queue_locked)
+        {
+            LWLockAcquire(RmbQueueLock[p][lane], LW_EXCLUSIVE);
+            queue_locked = true;
+        }
+        if (rmb_active_is_leader)
+        {
+            peer_conn_reset(p);
+            rmb_fail_inflight_locked(slots);
+        }
+        if (my_slot >= 0 && slots[my_slot].owner_pid == MyProcPid)
+        {
+            if (slots[my_slot].state == RMB_SLOT_INFLIGHT && !rmb_active_is_leader)
+                slots[my_slot].owner_pid = -1;
+            else
+            {
+                slots[my_slot].state = RMB_SLOT_FREE;
+                slots[my_slot].owner_pid = 0;
+            }
+        }
+        rmb_active_slot = -1;
+        rmb_active_peer = -1;
+        rmb_active_lane = -1;
+        rmb_active_is_leader = false;
+        if (queue_locked)
+            LWLockRelease(RmbQueueLock[p][lane]);
+        if (send_locked)
+            LWLockRelease(RmbSendLock[p][lane]);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+
+    if (my_rpc_ok)
+    {
+        for (j = 0; j < my_ng; j++)
+        {
+            int64 rgid = my_res[j].gid;
+            int64 rterm = my_res[j].rterm;
+            int32 rok = my_res[j].rok;
+
+            if (!my_res[j].got_reply)
+                continue;
+            for (g = 0; g < ngroups; g++)
+            {
+                MultiRepGroup *mg = &groups[g];
+                if (mg->gid != rgid || mg->n <= 0)
+                    continue;
+                peer_stamp(&mg->ctx, p, true);
+                if (rterm > mg->term)
+                {
+                    mg->stepped = true;
+                    step_down_if_higher(&mg->ctx, rterm);
+                }
+                else if (rok)
+                {
+                    mg->acks++;
+                    peer_straggle_until[p] = 0;
+                    SpinLockAcquire(&mg->ctx.log->mutex);
+                    if (mg->last_idx > mg->ctx.log->peer_match_index[p])
+                        mg->ctx.log->peer_match_index[p] = mg->last_idx;
+                    mg->ctx.log->peer_next_index[p] = mg->last_idx + 1;
+                    SpinLockRelease(&mg->ctx.log->mutex);
+                }
+                break;
+            }
+        }
+    }
+
+    return true;
+}
+
+void
+pg_raft_partwal_replicate_batch(const Oid *parts, int nparts, int *failed_idx_out)
+{
+    static void          **reader_slot = NULL;
+    static void          **flsn_slot = NULL;
+    PartWALReadHookFn      reader_fn;
+    PartWALFlushLsnHookFn  flsn_fn;
+    MultiRepGroup         *groups = NULL;
+    int                    ngroups = 0;
+    volatile int           nclaimed = 0;
+    int                    i, g;
+
+    if (failed_idx_out != NULL)
+        *failed_idx_out = 0;
+
+    if (!pg_raft_raft_enabled || RaftGroups == NULL || nparts <= 0)
+        return;
+
+    if (reader_slot == NULL)
+        reader_slot = find_rendezvous_variable("partdist_partwal_read_hook");
+    if (flsn_slot == NULL)
+        flsn_slot = find_rendezvous_variable("partdist_partwal_flush_lsn_hook");
+    reader_fn = (PartWALReadHookFn) *reader_slot;
+    flsn_fn = (PartWALFlushLsnHookFn) *flsn_slot;
+
+    if (reader_fn == NULL || flsn_fn == NULL || pg_raft_replicate_batch_max <= 1)
+    {
+        for (i = 0; i < nparts; i++)
+        {
+            if (failed_idx_out != NULL)
+                *failed_idx_out = i;
+            pg_raft_partwal_replicate(parts[i]);
+        }
+        return;
+    }
+
+    parse_peers();
+    if (n_peers == 0)
+        return;
+    restore_groups_if_needed();
+
+    groups = (MultiRepGroup *) palloc0(sizeof(MultiRepGroup) * nparts);
+
+    for (i = 0; i < nparts; i++)
+    {
+        Oid          pid = parts[i];
+        int64        gid;
+        int64        cur;
+        RaftGroupCtx ctx;
+        int          state;
+        int          dup;
+
+        if (failed_idx_out != NULL)
+            *failed_idx_out = i;
+
+        gid = lookup_gid_for_partition_cached(pid);
+        if (gid <= 0)
+            continue;
+        if (!raft_group_ctx(gid, &ctx))
+            continue;
+        if (ctx.g != NULL && !OidIsValid(ctx.g->cached_local_oid))
+            ctx.g->cached_local_oid = pid;
+
+        if (!group_resolve_membership(&ctx))
+            ereport(ERROR,
+                    (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                     errmsg("pg_raft: 分区 %u(组 %lld)的成员集未知，写入被拒",
+                            pid, (long long) gid)));
+
+        restore_hard_state_if_needed(&ctx);
+        restore_persistent_log_if_needed(&ctx);
+
+        SpinLockAcquire(&ctx.cons->mutex);
+        state = ctx.cons->state;
+        SpinLockRelease(&ctx.cons->mutex);
+        if (state != RAFT_LEADER)
+            ereport(ERROR,
+                    (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                     errmsg("pg_raft: 分区 %u(组 %lld)的本地写入被拒：本节点不是该分区组的 leader",
+                            pid, (long long) gid),
+                     errdetail("分区主副本可能已切换，请经路由层重试。")));
+
+        cur = (int64) flsn_fn(pid);
+        if (cur <= 0)
+            continue;
+
+        if (pg_raft_single_member_fast_commit && group_cluster_size(&ctx) == 1)
+        {
+            if (cur > ctx.g->last_data_plsn)
+                ctx.g->last_data_plsn = cur;
+            continue;
+        }
+
+        if (ctx.g->last_data_plsn >= cur)
+            continue;
+
+        for (dup = 0; dup < ngroups; dup++)
+        {
+            if (groups[dup].gid == gid)
+            {
+                if (cur > groups[dup].cur_plsn)
+                    groups[dup].cur_plsn = cur;
+                break;
+            }
+        }
+        if (dup == ngroups)
+        {
+            groups[ngroups].part_oid = pid;
+            groups[ngroups].orig_idx = i;
+            groups[ngroups].gid = gid;
+            groups[ngroups].cur_plsn = cur;
+            groups[ngroups].ctx = ctx;
+            ngroups++;
+        }
+    }
+
+    if (ngroups == 0)
+    {
+        pfree(groups);
+        return;
+    }
+
+    if (ngroups > 1)
+        qsort(groups, ngroups, sizeof(MultiRepGroup), multi_rep_group_cmp);
+
+    PG_TRY();
+    {
+        for (g = 0; g < ngroups; g++)
+        {
+            if (failed_idx_out != NULL)
+                *failed_idx_out = groups[g].orig_idx;
+            groups[g].claimed = replicate_claim_internal(&groups[g].ctx, groups[g].cur_plsn);
+            nclaimed = g + 1;
+        }
+
+        in_txn_replication = true;
+        in_user_hook_replication = true;
+
+        {
+        int wave_pass = 0;
+        for (;; wave_pass++)
+        {
+            int  nactive = 0;
+            int  max_entries_in_wave = 0;
+            bool any_more = false;
+
+            for (g = 0; g < ngroups; g++)
+            {
+                MultiRepGroup *mg = &groups[g];
+                RaftGroupCtx  *ctx = &mg->ctx;
+                int64          last;
+                int64          lo, hi;
+                int            want, k, room;
+                bool           is_leader;
+
+                mg->n = 0;
+                mg->entries = NULL;
+                mg->acks = 1;
+                mg->stepped = false;
+
+                if (!mg->claimed || mg->needs_fallback)
+                    continue;
+
+                prepare_store_reconcile(ctx);
+                last = ctx->g->last_data_plsn;
+                if (last == 0)
+                {
+                    int64 p_idx;
+                    SpinLockAcquire(&ctx->log->mutex);
+                    for (p_idx = Min(ctx->log->commit_index, ctx->log->last_log_index);
+                         p_idx > 0 && p_idx > ctx->log->last_log_index - RAFT_LOG_CAPACITY;
+                         p_idx--)
+                    {
+                        RaftLogEntry e;
+                        if (log_get_entry_locked(ctx, p_idx, &e) &&
+                            strcmp(e.op_type, RAFT_OP_PARWAL) == 0)
+                        {
+                            last = entry_partition_lsn(e.payload);
+                            break;
+                        }
+                    }
+                    SpinLockRelease(&ctx->log->mutex);
+                    if (last > 0)
+                        ctx->g->last_data_plsn = last;
+                }
+
+                if (wave_pass == 0)
+                {
+                    int64 latest_cur = (int64) flsn_fn(mg->part_oid);
+                    if (latest_cur > mg->cur_plsn)
+                        mg->cur_plsn = latest_cur;
+                }
+
+                if (last >= mg->cur_plsn)
+                    continue;
+
+                SpinLockAcquire(&ctx->cons->mutex);
+                is_leader = (ctx->cons->state == RAFT_LEADER);
+                mg->term = ctx->cons->current_term;
+                SpinLockRelease(&ctx->cons->mutex);
+                if (!is_leader || !wait_for_log_room(ctx))
+                {
+                    mg->needs_fallback = true;
+                    continue;
+                }
+
+                prepare_capture_voters(ctx, RAFT_OP_PARWAL, &mg->voters);
+                mg->majority = mg->voters.count ? (mg->voters.count / 2 + 1) : cluster_majority(ctx);
+                mg->single_member_data = (mg->majority == 1 && group_cluster_size(ctx) == 1);
+                if (mg->single_member_data && mg->voters.count && prepare_store_phase(ctx, RAFT_OP_PARWAL) != 3)
+                    mg->single_member_data = false;
+                mg->already_marked = false;
+
+                lo = last + 1;
+                hi = Min(mg->cur_plsn, lo + pg_raft_replicate_batch_max - 1);
+                want = (int) (hi - lo + 1);
+                mg->batch_lo = lo;
+                mg->entries = (MultiRepEntry *) palloc0(sizeof(MultiRepEntry) * want);
+
+                for (k = 0; k < want; k++)
+                {
+                    XLogRecPtr orig = InvalidXLogRecPtr;
+                    int        rmid = 0, info = 0, flags = 0;
+                    int64      gxid = 0;
+                    uint32     rlen = 0;
+                    char      *raw = NULL;
+                    int64      plsn = lo + k;
+
+                    CHECK_FOR_INTERRUPTS();
+                    if (!reader_fn(mg->part_oid, (uint64) plsn, &orig,
+                                   &rmid, &info, &flags, &gxid, &raw, &rlen))
+                        break;
+                    mg->entries[k].plsn = plsn;
+                    mg->entries[k].orig_lsn = orig;
+                    mg->entries[k].rmid = rmid;
+                    mg->entries[k].info = info;
+                    mg->entries[k].flags = flags;
+                    mg->entries[k].gxid = gxid;
+                    mg->entries[k].raw_bytes = raw;
+                    mg->entries[k].raw_len = rlen;
+                    mg->entries[k].payload_json =
+                        psprintf("{\"partition_lsn\":%lld,\"orig_lsn\":\"%X/%X\",\"rmid\":%d,"
+                                 "\"info\":%d,\"flags\":%d,\"gxid\":%lld,\"nbytes\":%u}",
+                                 (long long) plsn, LSN_FORMAT_ARGS(orig), rmid, info,
+                                 flags, (long long) gxid, rlen);
+                }
+
+                if (k == 0)
+                {
+                    free_multi_rep_entries(mg);
+                    mg->needs_fallback = true;
+                    continue;
+                }
+
+                SpinLockAcquire(&ctx->log->mutex);
+                room = (int) (RAFT_LOG_CAPACITY - 1 - (ctx->log->last_log_index - ctx->log->last_applied));
+                if (k > room)
+                {
+                    int ex;
+                    for (ex = Max(room, 0); ex < k; ex++)
+                    {
+                        pfree(mg->entries[ex].payload_json);
+                        mg->entries[ex].payload_json = NULL;
+                        if (mg->entries[ex].raw_bytes != NULL)
+                        {
+                            pfree(mg->entries[ex].raw_bytes);
+                            mg->entries[ex].raw_bytes = NULL;
+                        }
+                    }
+                    k = Max(room, 0);
+                }
+                for (i = 0; i < k; i++)
+                {
+                    mg->entries[i].idx = log_append_locked(ctx, mg->term, RAFT_OP_PARWAL,
+                                                           mg->entries[i].payload_json);
+                    if (mg->entries[i].idx <= 0)
+                        break;
+                }
+                if (i < k)
+                {
+                    int ex;
+                    for (ex = i; ex < k; ex++)
+                    {
+                        pfree(mg->entries[ex].payload_json);
+                        mg->entries[ex].payload_json = NULL;
+                        if (mg->entries[ex].raw_bytes != NULL)
+                        {
+                            pfree(mg->entries[ex].raw_bytes);
+                            mg->entries[ex].raw_bytes = NULL;
+                        }
+                    }
+                    k = i;
+                }
+                if (k > 0)
+                {
+                    mg->first = mg->entries[0].idx;
+                    mg->last_idx = mg->entries[k - 1].idx;
+                    mg->prev_idx = mg->first - 1;
+                    mg->prev_term = 0;
+                    if (mg->prev_idx > 0)
+                    {
+                        RaftLogEntry *pe = log_slot(ctx, mg->prev_idx);
+                        if (pe->index == mg->prev_idx)
+                            mg->prev_term = pe->term;
+                        else if (mg->prev_idx == ctx->log->base_index)
+                            mg->prev_term = ctx->log->base_term;
+                    }
+                    mg->leader_commit = ctx->log->commit_index;
+                    if (!ctx->log->repl_inited)
+                    {
+                        int64 nx = ctx->log->last_log_index + 1;
+                        int   pj;
+                        for (pj = 0; pj < RAFT_MAX_PEERS; pj++)
+                        {
+                            ctx->log->peer_next_index[pj] = nx;
+                            ctx->log->peer_match_index[pj] = 0;
+                        }
+                        ctx->log->repl_inited = true;
+                    }
+                    if (mg->voters.count && ctx->g->prepare_store_from == 0)
+                        ctx->g->prepare_store_from = mg->first;
+                }
+                SpinLockRelease(&ctx->log->mutex);
+
+                mg->n = k;
+                if (k <= 0)
+                {
+                    free_multi_rep_entries(mg);
+                    mg->needs_fallback = true;
+                    continue;
+                }
+
+                nactive++;
+                max_entries_in_wave += k;
+            }
+
+            if (nactive == 0)
+                break;
+
+            /* 1) Persist ALL active groups' APPEND records on Leader in ONE fdatasync wave! */
+            multi_rep_persist_append_wave(groups, ngroups, failed_idx_out);
+
+            /* 2) Send ONE combined binary multi-group AppendEntries RPC per target peer! */
+            {
+                int single_peer = -1;
+                int active_peers = 0;
+                int p;
+
+                for (p = 0; p < n_peers && p < GC_MAX_PEERS; p++)
+                {
+                    for (g = 0; g < ngroups; g++)
+                    {
+                        if (groups[g].n > 0 &&
+                            group_cluster_size(&groups[g].ctx) > 1 &&
+                            peer_in_group(&groups[g].ctx, p))
+                        {
+                            single_peer = p;
+                            active_peers++;
+                            break;
+                        }
+                    }
+                }
+
+                if (active_peers == 1 && single_peer >= 0 &&
+                    single_peer < RMB_COALESCE_PEERS &&
+                    rmb_coalesced_send_to_peer(single_peer, groups, ngroups))
+                {
+                    /* Coalesced cross-backend RMB1 wave completed! */
+                }
+                else if (active_peers > 0)
+                {
+                PGconn     *conns[GC_MAX_PEERS];
+                bool        sent[GC_MAX_PEERS];
+                bool        done_peer[GC_MAX_PEERS];
+                int         pending = 0;
+                int         timeout_ms = Min(RAFT_RPC_EXEC_TIMEOUT_MS + 300 * max_entries_in_wave, 30000);
+                TimestampTz start = GetCurrentTimestamp();
+                TimestampTz quorum_at = 0;
+
+                for (p = 0; p < n_peers && p < GC_MAX_PEERS; p++)
+                {
+                    int            ng_for_peer = 0;
+                    StringInfoData req_buf;
+                    Oid            paramTypes[1] = { BYTEAOID };
+                    const char    *paramValues[1];
+                    int            paramLengths[1];
+                    int            paramFormats[1] = { 1 };
+
+                    conns[p] = NULL;
+                    sent[p] = false;
+                    done_peer[p] = true;
+
+                    if (peer_in_backoff(&peers[p]))
+                        continue;
+
+                    for (g = 0; g < ngroups; g++)
+                    {
+                        if (groups[g].n > 0 &&
+                            group_cluster_size(&groups[g].ctx) > 1 &&
+                            peer_in_group(&groups[g].ctx, p))
+                            ng_for_peer++;
+                    }
+                    if (ng_for_peer == 0)
+                        continue;
+
+                    conns[p] = peer_conn_get(&peers[p]);
+                    if (conns[p] == NULL)
+                    {
+                        peer_mark_result(&peers[p], false);
+                        continue;
+                    }
+
+                    initStringInfo(&req_buf);
+                    rbin_put_u32(&req_buf, RAFT_MULTI_BIN_REQ_MAGIC);
+                    rbin_put_i32(&req_buf, pg_raft_node_id);
+                    rbin_put_i32(&req_buf, ng_for_peer);
+
+                    for (g = 0; g < ngroups; g++)
+                    {
+                        MultiRepGroup *mg = &groups[g];
+                        int            k;
+
+                        if (mg->n <= 0 || group_cluster_size(&mg->ctx) <= 1 ||
+                            !peer_in_group(&mg->ctx, p))
+                            continue;
+
+                        rbin_put_i64(&req_buf, mg->gid);
+                        rbin_put_i64(&req_buf, mg->term);
+                        rbin_put_i64(&req_buf, mg->prev_idx);
+                        rbin_put_i64(&req_buf, mg->prev_term);
+                        rbin_put_i64(&req_buf, mg->leader_commit);
+                        rbin_put_i64(&req_buf, mg->term);
+                        rbin_put_i32(&req_buf, mg->n);
+
+                        for (k = 0; k < mg->n; k++)
+                        {
+                            MultiRepEntry *me = &mg->entries[k];
+                            uint32         plen = (uint32) strlen(me->payload_json);
+
+                            rbin_put_i64(&req_buf, me->idx);
+                            rbin_put_i64(&req_buf, me->plsn);
+                            rbin_put_i64(&req_buf, (int64) me->orig_lsn);
+                            rbin_put_i32(&req_buf, me->rmid);
+                            rbin_put_i32(&req_buf, me->info);
+                            rbin_put_i32(&req_buf, me->flags);
+                            rbin_put_i64(&req_buf, me->gxid);
+                            rbin_put_u32(&req_buf, plen);
+                            appendBinaryStringInfo(&req_buf, me->payload_json, (int) plen);
+                            rbin_put_u32(&req_buf, me->raw_len);
+                            if (me->raw_len > 0 && me->raw_bytes != NULL)
+                                appendBinaryStringInfo(&req_buf, me->raw_bytes, (int) me->raw_len);
+                        }
+                    }
+
+                    paramValues[0] = req_buf.data;
+                    paramLengths[0] = req_buf.len;
+                    sent[p] = (PQsendQueryParams(conns[p],
+                                                 "SELECT partdist.pg_raft_append_entries_multi_bin($1)",
+                                                 1, paramTypes, paramValues, paramLengths, paramFormats,
+                                                 1) == 1);
+                    pfree(req_buf.data);
+
+                    if (sent[p])
+                    {
+                        done_peer[p] = false;
+                        pending++;
+                    }
+                    else
+                    {
+                        peer_conn_reset(p);
+                        peer_mark_result(&peers[p], false);
+                    }
+                }
+
+                while (pending > 0)
+                {
+                    fd_set         rf;
+                    int            maxfd = -1;
+                    struct timeval tv;
+                    TimestampTz    now;
+                    bool           all_quorum = true;
+
+                    for (p = 0; p < n_peers && p < GC_MAX_PEERS; p++)
+                    {
+                        PGresult *res;
+
+                        if (done_peer[p])
+                            continue;
+                        if (PQconsumeInput(conns[p]) && PQisBusy(conns[p]))
+                            continue;
+
+                        done_peer[p] = true;
+                        pending--;
+                        res = pq_result_bounded(conns[p], start, timeout_ms);
+                        if (res != NULL && PQresultStatus(res) == PGRES_TUPLES_OK &&
+                            PQntuples(res) == 1 && !PQgetisnull(res, 0, 0))
+                        {
+                            const char *rp = PQgetvalue(res, 0, 0);
+                            const char *rend = rp + PQgetlength(res, 0, 0);
+                            uint32      rmagic = 0;
+                            int32       rng = 0;
+
+                            peer_mark_result(&peers[p], true);
+                            if (rbin_get_u32(&rp, rend, &rmagic) &&
+                                rmagic == RAFT_MULTI_BIN_RESP_MAGIC &&
+                                rbin_get_i32(&rp, rend, &rng))
+                            {
+                                int32 rg;
+                                for (rg = 0; rg < rng; rg++)
+                                {
+                                    int64 rgid = 0, rterm = 0;
+                                    int32 rok = 0;
+
+                                    if (!rbin_get_i64(&rp, rend, &rgid) ||
+                                        !rbin_get_i64(&rp, rend, &rterm) ||
+                                        !rbin_get_i32(&rp, rend, &rok))
+                                        break;
+
+                                    for (g = 0; g < ngroups; g++)
+                                    {
+                                        MultiRepGroup *mg = &groups[g];
+                                        if (mg->gid != rgid || mg->n <= 0)
+                                            continue;
+                                        peer_stamp(&mg->ctx, p, true);
+                                        if (rterm > mg->term)
+                                        {
+                                            mg->stepped = true;
+                                            step_down_if_higher(&mg->ctx, rterm);
+                                        }
+                                        else if (rok)
+                                        {
+                                            mg->acks++;
+                                            peer_straggle_until[p] = 0;
+                                            SpinLockAcquire(&mg->ctx.log->mutex);
+                                            if (mg->last_idx > mg->ctx.log->peer_match_index[p])
+                                                mg->ctx.log->peer_match_index[p] = mg->last_idx;
+                                            mg->ctx.log->peer_next_index[p] = mg->last_idx + 1;
+                                            SpinLockRelease(&mg->ctx.log->mutex);
+                                        }
+                                        break;
+                                    }
+                                }
+                            }
+                            PQclear(res);
+                        }
+                        else
+                        {
+                            if (res != NULL)
+                                PQclear(res);
+                            if (PQstatus(conns[p]) != CONNECTION_OK)
+                            {
+                                peer_conn_reset(p);
+                                peer_mark_result(&peers[p], false);
+                            }
+                        }
+                    }
+
+                    if (pending == 0)
+                        break;
+
+                    now = GetCurrentTimestamp();
+                    if (TimestampDifferenceExceeds(start, now, timeout_ms))
+                        break;
+
+                    for (g = 0; g < ngroups; g++)
+                    {
+                        if (groups[g].n > 0 && groups[g].acks < groups[g].majority)
+                        {
+                            all_quorum = false;
+                            break;
+                        }
+                    }
+                    if (all_quorum)
+                    {
+                        if (quorum_at == 0)
+                            quorum_at = now;
+                        else if (TimestampDifferenceExceeds(quorum_at, now, RAFT_STRAGGLER_GRACE_MS))
+                            break;
+                    }
+
+                    FD_ZERO(&rf);
+                    for (p = 0; p < n_peers && p < GC_MAX_PEERS; p++)
+                    {
+                        int sock;
+                        if (done_peer[p] || (sock = PQsocket(conns[p])) < 0)
+                            continue;
+                        FD_SET(sock, &rf);
+                        if (sock > maxfd)
+                            maxfd = sock;
+                    }
+                    tv.tv_sec = 0;
+                    tv.tv_usec = 50 * 1000;
+                    (void) select(maxfd + 1, &rf, NULL, NULL, &tv);
+                    CHECK_FOR_INTERRUPTS();
+                }
+
+                for (p = 0; p < n_peers && p < GC_MAX_PEERS; p++)
+                {
+                    if (!done_peer[p])
+                    {
+                        peer_conn_reset(p);
+                        peer_mark_result(&peers[p], false);
+                    }
+                }
+                }
+            }
+
+            /* 3) Advance commit_index per group, unwind any failed group, and batch REC_COMMIT in ONE fdatasync! */
+            for (g = 0; g < ngroups; g++)
+            {
+                MultiRepGroup *mg = &groups[g];
+                RaftGroupCtx  *ctx = &mg->ctx;
+                int            acks_eff;
+
+                if (mg->n <= 0)
+                    continue;
+
+                acks_eff = mg->stepped ? 1 : mg->acks;
+                proposal_lock_commit(ctx, mg->term, &mg->voters);
+                if (mg->voters.count && ctx->g->prepare_store_from == mg->first)
+                    ctx->g->prepare_store_from = 0;
+                if (acks_eff >= mg->majority && mg->last_idx > ctx->log->commit_index &&
+                    (ctx->g->prepare_store_from == 0 || mg->last_idx < ctx->g->prepare_store_from))
+                    ctx->log->commit_index = mg->last_idx;
+                else
+                {
+                    int64 nc = compute_new_commit_index(ctx, mg->term);
+                    if (nc > ctx->log->commit_index)
+                        ctx->log->commit_index = nc;
+                }
+                mg->committed_upto = ctx->log->commit_index;
+                if (mg->single_member_data && mg->committed_upto >= mg->last_idx &&
+                    ctx->g->sql_marked_upto >= mg->first - 1)
+                {
+                    ctx->g->sql_marked_upto = mg->last_idx;
+                    mg->already_marked = true;
+                }
+                proposal_unlock_commit(ctx, &mg->voters);
+
+                if (!(mg->already_marked && ctx->g->hs_saved_valid &&
+                      ctx->g->hs_saved_term == mg->term &&
+                      ctx->g->hs_saved_base == ctx->log->base_index &&
+                      ctx->g->hs_saved_base_term == ctx->log->base_term))
+                    persist_hard_state_unlocked(ctx);
+
+                if (mg->committed_upto < mg->last_idx)
+                {
+                    int64 keep = Max(mg->committed_upto, mg->first - 1);
+                    int64 j;
+                    int   pj;
+
+                    SpinLockAcquire(&ctx->log->mutex);
+                    if (mg->last_idx == ctx->log->last_log_index && keep < mg->last_idx)
+                    {
+                        for (j = mg->last_idx; j > keep; j--)
+                        {
+                            RaftLogEntry dropped;
+                            if (log_get_entry_locked(ctx, j, &dropped) &&
+                                strcmp(dropped.op_type, RAFT_OP_PARWAL) == 0)
+                            {
+                                ctx->log->quorum_drops++;
+                                ctx->log->last_drop_plsn = entry_partition_lsn(dropped.payload);
+                            }
+                        }
+                        log_truncate_after_locked(ctx, keep);
+                        for (pj = 0; pj < RAFT_MAX_PEERS; pj++)
+                        {
+                            if (ctx->log->peer_match_index[pj] > ctx->log->last_log_index)
+                                ctx->log->peer_match_index[pj] = ctx->log->last_log_index;
+                            if (ctx->log->peer_next_index[pj] > ctx->log->last_log_index + 1)
+                                ctx->log->peer_next_index[pj] = ctx->log->last_log_index + 1;
+                        }
+                    }
+                    SpinLockRelease(&ctx->log->mutex);
+                    multi_rep_truncate_uncommitted(ctx, keep);
+                    persist_hard_state_unlocked(ctx);
+                    mg->needs_fallback = true;
+                }
+            }
+
+            multi_rep_persist_commit_wave(groups, ngroups);
+
+            for (g = 0; g < ngroups; g++)
+            {
+                MultiRepGroup *mg = &groups[g];
+                if (mg->n <= 0)
+                    continue;
+                if (mg->committed_upto >= mg->first)
+                {
+                    int   done_cnt = (int) (Min(mg->committed_upto, mg->last_idx) - mg->first + 1);
+                    int64 new_plsn = mg->batch_lo + done_cnt - 1;
+
+                    if (new_plsn > mg->ctx.g->last_data_plsn)
+                        mg->ctx.g->last_data_plsn = new_plsn;
+                    flush_replication(&mg->ctx, Min(mg->committed_upto, mg->last_idx), mg->term);
+                    group_apply_pending(&mg->ctx);
+                    if (mg->ctx.g->last_data_plsn < mg->cur_plsn && !mg->needs_fallback)
+                        any_more = true;
+                }
+                free_multi_rep_entries(mg);
+            }
+
+            if (!any_more)
+                break;
+        }
+        }
+
+        /* 4) Fallback via standard replicate_group_upto for any group needing backtrack or quorum error! */
+        for (g = 0; g < ngroups; g++)
+        {
+            MultiRepGroup *mg = &groups[g];
+            if (mg->claimed && (mg->needs_fallback || mg->ctx.g->last_data_plsn < mg->cur_plsn))
+            {
+                if (failed_idx_out != NULL)
+                    *failed_idx_out = mg->orig_idx;
+                replicate_group_upto(&mg->ctx, mg->cur_plsn, mg->part_oid);
+            }
+        }
+    }
+    PG_FINALLY();
+    {
+        int rel_i;
+        in_user_hook_replication = false;
+        in_txn_replication = false;
+        for (g = 0; g < ngroups; g++)
+            free_multi_rep_entries(&groups[g]);
+        for (rel_i = nclaimed - 1; rel_i >= 0; rel_i--)
+            if (groups[rel_i].claimed)
+                replicate_release(&groups[rel_i].ctx);
+        pfree(groups);
     }
     PG_END_TRY();
 }
@@ -10743,7 +14416,6 @@ pg_raft_group_reset(PG_FUNCTION_ARGS)
     {
         RaftGroupState *g = &RaftGroups->groups[i];
         RaftGroupCtx    ctx;
-        char            path[MAXPGPATH];
 
         if (!g->in_use || g->group_id == RAFT_CONTROL_GROUP)
             continue;
@@ -10753,16 +14425,7 @@ pg_raft_group_reset(PG_FUNCTION_ARGS)
         ctx.cons = &g->cons;
         ctx.log = &g->log;
 
-        /* ★ P7-N110：先标空闲、后删文件（与 pg_raft_group_drop 同序） */
-        SpinLockAcquire(&RaftGroups->mutex);
-        g->in_use = false;
-        RaftGroups->n_groups--;
-        SpinLockRelease(&RaftGroups->mutex);
-        raft_tombstone_add(ctx.group_id);   /* P7-N21 */
-
-        hard_state_path(&ctx, path, sizeof(path));
-        if (unlink(path) != 0 && errno != ENOENT)
-            elog(WARNING, "pg_raft: 删除 hardstate 文件 \"%s\" 失败: %m", path);
+        drop_group_hard_state(&ctx);
         dropped++;
     }
 
@@ -10832,10 +14495,20 @@ dtx_write_decision(RaftGroupCtx *ctx, int64 local_oid, int64 dtxid,
                          "INSERT INTO partdist.dtx_decision"
                          "(dtxid, coord_gsid, verdict, commit_ts, participants, decided_plsn) "
                          "VALUES (%lld, %lld, %d, %llu, %s, %lld) "
-                         "ON CONFLICT (dtxid) DO NOTHING",
+                         "ON CONFLICT (dtxid) DO NOTHING; "
+                         "INSERT INTO partdist.dtx_decision_replay(coord_gsid, plsn) "
+                         "SELECT %lld, %lld WHERE NOT EXISTS ("
+                         "  SELECT 1 FROM partdist.dtx_ddl_shard WHERE group_id = %lld"
+                         ") ON CONFLICT (coord_gsid) DO UPDATE "
+                         "SET plsn = GREATEST(partdist.dtx_decision_replay.plsn, EXCLUDED.plsn); "
+                         "SELECT CASE WHEN NOT EXISTS ("
+                         "  SELECT 1 FROM partdist.dtx_ddl_shard WHERE group_id = %lld"
+                         ") THEN partdist.dtx_ctrl_mark_replayed(%u::oid, %lld) END",
                          (long long) dtxid, (long long) ctx->group_id, verdict,
                          (unsigned long long) commit_ts, participants_sql,
-                         (long long) plsn);
+                         (long long) plsn,
+                         (long long) ctx->group_id, (long long) plsn, (long long) ctx->group_id,
+                         (long long) ctx->group_id, (unsigned) local_oid, (long long) plsn);
         (void) SPI_execute(sql.data, false, 0);
         pfree(sql.data);
         raft_persist_spi_end(spi_owned);
@@ -10938,6 +14611,7 @@ dtx_decision_barrier(RaftGroupCtx *ctx)
     int64 term, commit;
     bool current;
     bool owned;
+    TimestampTz apply_started;
     StringInfoData sql;
     RaftLogEntry entry;
     SpinLockAcquire(&ctx->cons->mutex);
@@ -10949,11 +14623,43 @@ dtx_decision_barrier(RaftGroupCtx *ctx)
     SpinLockRelease(&ctx->log->mutex);
     if (!current && group_propose(ctx, "OP_NOOP", "{}") <= 0)
         elog(ERROR, "DTX coordinator could not establish a current-term quorum");
-    group_apply_pending(ctx);
-    SpinLockAcquire(&ctx->log->mutex);
-    current = ctx->log->last_applied >= ctx->log->commit_index;
-    SpinLockRelease(&ctx->log->mutex);
-    if (!current) elog(ERROR, "DTX coordinator decision index is not caught up");
+    /* group_apply_pending deliberately returns while another backend owns
+     * apply. That is normal concurrency, not evidence that the committed
+     * prefix is unavailable. Join its progress before interpreting absence
+     * in the SQL decision indexes. Never skip entries or advance a cursor.
+     * Keep the wait bounded and preserve the non-reentrant apply contract.
+     */
+    apply_started = GetCurrentTimestamp();
+    for (;;)
+    {
+        int owner;
+        int64 applied;
+        int64 required;
+        bool leader;
+
+        group_apply_pending(ctx);
+        SpinLockAcquire(&ctx->log->mutex);
+        applied = ctx->log->last_applied;
+        required = ctx->log->commit_index;
+        owner = ctx->log->apply_owner_pid;
+        SpinLockRelease(&ctx->log->mutex);
+        if (applied >= required)
+            break;
+        SpinLockAcquire(&ctx->cons->mutex);
+        leader = ctx->cons->state == RAFT_LEADER &&
+                 ctx->cons->current_term == term;
+        SpinLockRelease(&ctx->cons->mutex);
+        if (!leader || owner == MyProcPid ||
+            TimestampDifferenceExceeds(apply_started, GetCurrentTimestamp(),
+                                       Max(pg_raft_propose_wait_ms, 1)))
+            ereport(ERROR,
+                    (errmsg("DTX coordinator decision index is not caught up"),
+                     errdetail("group=%lld applied=%lld committed=%lld apply_owner=%d leader=%s",
+                               (long long) ctx->group_id, (long long) applied,
+                               (long long) required, owner, leader ? "true" : "false")));
+        CHECK_FOR_INTERRUPTS();
+        pg_usleep(1000L);
+    }
     /* A quorum record can outlive the SQL transaction that indexed it. Replay
      * from a transactional cursor before interpreting absence as ABORT or
      * selecting a second timestamp. Only the committed prefix is authoritative.
@@ -11239,7 +14945,29 @@ pg_raft_dtx_choose_commit(PG_FUNCTION_ARGS)
             raft_persist_spi_end(owned);
             replicate_group_upto(&ctx, plsn, (Oid) oid);
             if (!raft_persist_spi_begin(&owned)) elog(ERROR, "DTX requires SPI");
-            data_apply_dtx_one(&ctx, oid, plsn, 6);
+            initStringInfo(&q);
+            appendStringInfo(&q,
+                "INSERT INTO partdist.dtx_commit_decided"
+                "(dtxid,coord_gsid,participants,decided_plsn) "
+                "VALUES (%lld,%lld,%s,%lld) ON CONFLICT(dtxid) DO NOTHING",
+                (long long) id, (long long) coord, parts_sql, (long long) plsn);
+            if (SPI_execute(q.data, false, 0) != SPI_OK_INSERT)
+                elog(ERROR, "could not index durable COMMIT decision");
+            pfree(q.data);
+            initStringInfo(&q);
+            appendStringInfo(&q,
+                "INSERT INTO partdist.dtx_decision_replay(coord_gsid, plsn) "
+                "SELECT %lld, %lld WHERE NOT EXISTS ("
+                "  SELECT 1 FROM partdist.dtx_ddl_shard WHERE group_id = %lld"
+                ") ON CONFLICT (coord_gsid) DO UPDATE "
+                "SET plsn = GREATEST(partdist.dtx_decision_replay.plsn, EXCLUDED.plsn); "
+                "SELECT CASE WHEN NOT EXISTS ("
+                "  SELECT 1 FROM partdist.dtx_ddl_shard WHERE group_id = %lld"
+                ") THEN partdist.dtx_ctrl_mark_replayed(%u::oid, %lld) END",
+                (long long) coord, (long long) plsn, (long long) coord,
+                (long long) coord, (unsigned) oid, (long long) plsn);
+            (void) SPI_execute(q.data, false, 0);
+            pfree(q.data);
             raft_persist_spi_end(owned);
         }
         if (verdict == 0) verdict = 1;
@@ -11254,14 +14982,16 @@ pg_raft_dtx_choose_commit(PG_FUNCTION_ARGS)
     PG_RETURN_INT32(verdict);
 }
 
-PG_FUNCTION_INFO_V1(pg_raft_dtx_refresh);
-Datum
-pg_raft_dtx_refresh(PG_FUNCTION_ARGS)
+static bool
+dtx_refresh_group(int64 group_id, bool wait)
 {
     RaftGroupCtx ctx;
     int64 oid;
-    if (!dtx_coord_ctx(PG_GETARG_INT64(0), &ctx, &oid)) PG_RETURN_BOOL(false);
-    replicate_claim(&ctx);
+    if (!dtx_coord_ctx(group_id, &ctx, &oid)) return false;
+    if (wait)
+        replicate_claim(&ctx);
+    else if (!replicate_try_claim(&ctx))
+        return false; /* Idle maintenance retries; do not preempt catchup. */
     in_txn_replication = true;
     PG_TRY();
     {
@@ -11273,7 +15003,21 @@ pg_raft_dtx_refresh(PG_FUNCTION_ARGS)
         replicate_release(&ctx);
     }
     PG_END_TRY();
-    PG_RETURN_BOOL(true);
+    return true;
+}
+
+PG_FUNCTION_INFO_V1(pg_raft_dtx_refresh);
+Datum
+pg_raft_dtx_refresh(PG_FUNCTION_ARGS)
+{
+    PG_RETURN_BOOL(dtx_refresh_group(PG_GETARG_INT64(0), true));
+}
+
+PG_FUNCTION_INFO_V1(pg_raft_dtx_try_refresh);
+Datum
+pg_raft_dtx_try_refresh(PG_FUNCTION_ARGS)
+{
+    PG_RETURN_BOOL(dtx_refresh_group(PG_GETARG_INT64(0), false));
 }
 
 /*
@@ -11440,6 +15184,30 @@ pg_raft_group_drain_apply(PG_FUNCTION_ARGS)
     PG_RETURN_INT64(applied);
 }
 
+PG_FUNCTION_INFO_V1(pg_raft_group_is_leader);
+
+Datum
+pg_raft_group_is_leader(PG_FUNCTION_ARGS)
+{
+    int64        group_id = PG_GETARG_INT64(0);
+    RaftGroupCtx ctx;
+    bool         is_leader = false;
+
+    if (!pg_raft_raft_enabled || RaftGroups == NULL)
+        PG_RETURN_BOOL(false);
+
+    parse_peers();
+    restore_groups_if_needed();
+    if (!raft_group_ctx(group_id, &ctx))
+        PG_RETURN_BOOL(false);
+
+    SpinLockAcquire(&ctx.cons->mutex);
+    is_leader = (ctx.cons->state == RAFT_LEADER);
+    SpinLockRelease(&ctx.cons->mutex);
+
+    PG_RETURN_BOOL(is_leader);
+}
+
 PG_FUNCTION_INFO_V1(pg_raft_dtx_status);
 
 Datum
@@ -11581,6 +15349,8 @@ dtx_ask_coordinator(int64 coord_gsid, int64 dtxid)
         PQfinish(conn);
         return 0;               /* 协调者不可达：保持 prepared，下轮再问 */
     }
+    res = PQexec(conn, "SET statement_timeout = '5000ms'");
+    PQclear(res);
     snprintf(qry, sizeof(qry), "SELECT partdist.dtx_status(%lld, %lld)",
              (long long) coord_gsid, (long long) dtxid);
     res = PQexec(conn, qry);
@@ -11836,6 +15606,11 @@ pg_raft_dtx_recover_prepared(PG_FUNCTION_ARGS)
         int   nmygsids = 0;
         int   verdict;
         int   k;
+
+        /* Also covers a previous iteration that took a soft-failure
+         * continue after writing local verdict/index records. */
+        if (TransactionIdIsValid(GetCurrentTransactionIdIfAny()))
+            break;
 
         /*
          * 决议的寻址依据，按优先级：
@@ -12133,7 +15908,22 @@ pg_raft_dtx_recover_prepared(PG_FUNCTION_ARGS)
 
         elog(LOG, "pg_raft: dtx 恢复：gid=%s 决议=%s，已闭合",
              gids[i], (verdict == 1) ? "COMMIT" : "ABORT");
+
+        /* Verdict replication above can INSERT raft_log in this SQL
+         * transaction. A later autonomous status/ACK request may need the same
+         * unique-index entry while this backend waits for its reply. The
+         * replication claim is invisible to PostgreSQL's deadlock detector.
+         * Commit this recovery unit before making another autonomous request;
+         * the monitor invokes us again in a fresh top-level transaction. */
+        if (TransactionIdIsValid(GetCurrentTransactionIdIfAny()))
+            break;
     }
+
+    /* In particular, never synchronously ACK our own uncommitted verdict
+     * records. Keep the participant registration for the next recovery call;
+     * all native/partition durability and ACK/FORGET gates remain unchanged. */
+    if (TransactionIdIsValid(GetCurrentTransactionIdIfAny()))
+        PG_RETURN_INT32(handled);
 
     /*
      * 回执清扫（§9.7 acked）：本节点已闭合（prepared 已不在）但登记还在的行，
@@ -12144,12 +15934,20 @@ pg_raft_dtx_recover_prepared(PG_FUNCTION_ARGS)
      */
     dtx_ack_sweep();
 
+    /* ACK cleanup deletes participant rows. End this SQL transaction before
+     * FORGET or GC can make another autonomous call or take a group claim. */
+    if (TransactionIdIsValid(GetCurrentTransactionIdIfAny()))
+        PG_RETURN_INT32(handled);
+
     /*
      * FORGET 重试清扫：acked 已收齐但 FORGET 尚未写成（当时失多数派等）的
      * 决议行，由现任协调组 leader 补写。acked 是 leader 本地的 GC 提示，
      * 选举转移会丢——那些行保守地留在表里（正确性不受影响），见 §9.7。
      */
     dtx_forget_sweep();
+
+    if (TransactionIdIsValid(GetCurrentTransactionIdIfAny()))
+        PG_RETURN_INT32(handled);
 
     /*
      * 顺手做参与登记的 GC（§9.7）：dtx_gc_participant 此前没有任何自动调用方
@@ -12243,6 +16041,23 @@ dtx_forget_append(RaftGroupCtx *ctx, int64 local_oid, int64 dtxid)
                         (long long) ctx->group_id, (long long) dtxid)));
 
     replicate_group_upto(ctx, plsn, (Oid) local_oid);
+    if (pg_raft_single_member_fast_commit && group_cluster_size(ctx) == 1 &&
+        raft_persist_spi_begin(&spi_owned))
+    {
+        initStringInfo(&sql);
+        appendStringInfo(&sql,
+                         "DELETE FROM partdist.dtx_decision WHERE dtxid = %lld",
+                         (long long) dtxid);
+        (void) SPI_execute(sql.data, false, 0);
+        pfree(sql.data);
+        initStringInfo(&sql);
+        appendStringInfo(&sql,
+                         "DELETE FROM partdist.dtx_commit_decided WHERE dtxid = %lld",
+                         (long long) dtxid);
+        (void) SPI_execute(sql.data, false, 0);
+        pfree(sql.data);
+        raft_persist_spi_end(spi_owned);
+    }
 }
 
 /*
@@ -12267,8 +16082,6 @@ pg_raft_dtx_ack(PG_FUNCTION_ARGS)
     char        *gsids_sql;
     StringInfoData sql;
     bool         spi_owned;
-    bool         row_exists = false;
-    bool         complete = false;
 
     if (!dtx_coord_ctx(coord_gsid, &ctx, &local_oid))
         PG_RETURN_NULL();
@@ -12283,39 +16096,17 @@ pg_raft_dtx_ack(PG_FUNCTION_ARGS)
                      "UPDATE partdist.dtx_decision SET acked = "
                      " (SELECT coalesce(array_agg(DISTINCT t.x ORDER BY t.x), '{}'::bigint[]) "
                      "    FROM unnest(acked || %s) AS t(x)) "
-                     " WHERE dtxid = %lld "
-                     " RETURNING acked @> participants AND participants <> '{}'::bigint[]",
+                     " WHERE dtxid = %lld",
                      gsids_sql, (long long) dtxid);
-    if (SPI_execute(sql.data, false, 1) == SPI_OK_UPDATE_RETURNING &&
-        SPI_processed > 0)
-    {
-        bool  isnull;
-        Datum d = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc,
-                                1, &isnull);
-
-        row_exists = true;
-        if (!isnull)
-            complete = DatumGetBool(d);
-    }
+    (void) SPI_execute(sql.data, false, 0);
+    /* ACK is a durable GC hint, not a new decision. FORGET is proposed by
+     * the recovery worker in a later transaction, after this UPDATE has
+     * committed and released its row/advisory locks. Taking a replication
+     * claim here can deadlock with refresh holding that claim while
+     * waiting for this row. */
     pfree(sql.data);
     raft_persist_spi_end(spi_owned);
     pfree(gsids_sql);
-
-    if (row_exists && complete)
-    {
-        replicate_claim(&ctx);
-        in_txn_replication = true;
-        PG_TRY();
-        {
-            dtx_forget_append(&ctx, local_oid, dtxid);
-        }
-        PG_FINALLY();
-        {
-            in_txn_replication = false;
-            replicate_release(&ctx);
-        }
-        PG_END_TRY();
-    }
 
     PG_RETURN_BOOL(true);
 }
@@ -12401,6 +16192,11 @@ dtx_ack_sweep(void)
         PGconn   *conn;
         PGresult *res;
         bool      acked_ok = false;
+
+        /* A previous ACK deleted a local participant row. Its transaction
+         * must commit before another peer/self RPC can wait on those locks. */
+        if (TransactionIdIsValid(GetCurrentTransactionIdIfAny()))
+            break;
 
         if (dtx_pending_check != NULL && dtx_pending_check(dtxids[i]))
             continue;       /* R-P4-5：本节点 TX2 收敛未完成，回执后移 */
@@ -12530,6 +16326,9 @@ dtx_forget_sweep(void)
     {
         RaftGroupCtx ctx;
         int64        local_oid = 0;
+
+        if (TransactionIdIsValid(GetCurrentTransactionIdIfAny()))
+            break;
 
         if (dtxids[i] <= 0 || coords[i] <= 0)
             continue;
@@ -13149,19 +16948,19 @@ pg_raft_dtx_close_indoubt(PG_FUNCTION_ARGS)
     initStringInfo(&sql);
     appendStringInfo(&sql,
         "WITH recs AS ("
-        "  SELECT g AS plsn, d.kind, d.dtxid, d.commit_ts"
-        "    FROM generate_series(1, partdist.get_partition_flush_lsn(%u::oid)) g"
-        "    LEFT JOIN LATERAL partdist.partwal_read_dtx_record(%u::oid, g) d ON true"
+        "  SELECT d.plsn, d.kind, d.dtxid, d.commit_ts"
+        "    FROM partdist.partwal_read_dtx_stream(%u::oid, "
+        "              partdist.get_partition_flush_lsn(%u::oid),true) d"
         "   WHERE d.dtxid IS NOT NULL), "
-        "prep AS (SELECT DISTINCT dtxid FROM recs WHERE kind = 1), "
+        "prep AS (SELECT dtxid, min(plsn) AS prepare_plsn FROM recs WHERE kind = 1 GROUP BY dtxid), "
         "cl AS (SELECT dtxid, max(CASE kind WHEN 3 THEN 1 WHEN 4 THEN 2 ELSE 0 END) AS v, "
         "              max(CASE WHEN kind = 3 THEN commit_ts ELSE 0 END) AS cts "
         "         FROM recs WHERE kind IN (3, 4) GROUP BY dtxid) "
         "SELECT p.dtxid, coalesce(cl.v, 0), coalesce(cl.cts, 0), "
         "       coalesce(m.sxid, 0), coalesce(m.hdr_gxid, 0) "
         "  FROM prep p LEFT JOIN cl ON cl.dtxid = p.dtxid "
-        "  LEFT JOIN LATERAL partdist.partwal_prepare_sxid(%u::oid, p.dtxid, "
-        "                       partdist.get_partition_flush_lsn(%u::oid)) m ON true "
+        "  LEFT JOIN LATERAL partdist.partwal_prepare_sxid_at(%u::oid, p.dtxid, "
+        "                       partdist.get_partition_flush_lsn(%u::oid), p.prepare_plsn) m ON true "
         " WHERE (m.sxid IS NOT NULL AND partdist.shard_is_prepared(%u::oid, m.sxid)) "
         "    OR (m.sxid IS NULL AND cl.v IS NULL) "
         " LIMIT 64",
@@ -13752,6 +17551,51 @@ dtx_maybe_wrote_dist_transaction(void)
     return maybe;
 }
 
+/* Keep instrumentation outside the gate body so both generated A/B sides
+ * count calls, skips and failures identically. Preserve all original rules. */
+static bool
+dtx_timed_maybe_wrote_dist_transaction(void)
+{
+    volatile ShardpgPerfSpan span = {0};
+    bool maybe;
+
+    RaftPerfBegin(&span, RAFT_PERF_PROBE_GATE);
+    PG_TRY();
+    {
+        maybe = dtx_maybe_wrote_dist_transaction();
+    }
+    PG_CATCH();
+    {
+        RaftPerfEnd(&span, true, false, 0);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    RaftPerfEnd(&span, false, !maybe, 0);
+    return maybe;
+}
+
+static int
+dtx_timed_xmin_probe(const char *query)
+{
+    volatile ShardpgPerfSpan span = {0};
+    int rc;
+
+    RaftPerfBegin(&span, RAFT_PERF_PROBE_XMIN);
+    PG_TRY();
+    {
+        rc = SPI_execute(query, true, 0);
+    }
+    PG_CATCH();
+    {
+        RaftPerfEnd(&span, true, false, 0);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    RaftPerfEnd(&span, rc != SPI_OK_SELECT, false,
+                rc == SPI_OK_SELECT ? SPI_processed : 0);
+    return rc;
+}
+
 static void
 dtx_master_pre_record_commit(void)
 {
@@ -13792,7 +17636,7 @@ dtx_master_pre_record_commit(void)
     if (!IsTransactionState() || GetTopTransactionIdIfAny() == InvalidTransactionId)
         return;
 
-    if (!dtx_maybe_wrote_dist_transaction())
+    if (!dtx_timed_maybe_wrote_dist_transaction())
         return;
 
     /* ---- 1) 本事务刚写进 pg_dist_transaction 的行 = 已 prepare 的参与节点 ---- */
@@ -13824,7 +17668,7 @@ dtx_master_pre_record_commit(void)
         " WHERE t.xmin = pg_catalog.pg_current_xact_id()::xid");
 
     probe_rows = -1;
-    if (SPI_execute(sql.data, true, 0) == SPI_OK_SELECT && SPI_processed > 0)
+    if (dtx_timed_xmin_probe(sql.data) == SPI_OK_SELECT && SPI_processed > 0)
     {
         probe_rows = (int) SPI_processed;
         for (i = 0; i < (int) SPI_processed; i++)
@@ -14084,49 +17928,75 @@ dtx_master_pre_record_commit(void)
  * 登记落盘 < [B] < ack ⇒ "prepared 存在 ⇒ 登记必在"。一次小事务的 fsync
  * 换写集完整性，值得。
  */
+static PGconn *note_part_conn = NULL;
+static bool    note_part_exit_registered = false;
+
+static void
+note_part_conn_close(int code, Datum arg)
+{
+    (void) code;
+    (void) arg;
+    if (note_part_conn != NULL)
+    {
+        PQfinish(note_part_conn);
+        note_part_conn = NULL;
+    }
+}
+
 bool
 pg_raft_dtx_note_participant(int64 dtxid, const char *gid,
                              const int64 *gsids, int ngsids)
 {
     StringInfoData sql;
-    PGconn        *conn;
     PGresult      *res;
     bool           ok = false;
     int            i;
-    char           selfconn[256];
 
     if (gid == NULL)
         return true;
 
-    pg_raft_format_conninfo("127.0.0.1", PostPortNumber, selfconn, sizeof(selfconn));
-    conn = PQconnectdb(selfconn);
-    if (PQstatus(conn) != CONNECTION_OK)
+    if (!note_part_exit_registered)
     {
-        elog(WARNING, "pg_raft: DTX 参与登记连回本节点失败: %s", PQerrorMessage(conn));
-        PQfinish(conn);
-        return false;
+        before_shmem_exit(note_part_conn_close, (Datum) 0);
+        note_part_exit_registered = true;
+    }
+
+    if (note_part_conn != NULL &&
+        (PQstatus(note_part_conn) != CONNECTION_OK ||
+         PQtransactionStatus(note_part_conn) != PQTRANS_IDLE))
+    {
+        PQfinish(note_part_conn);
+        note_part_conn = NULL;
+    }
+
+    if (note_part_conn == NULL)
+    {
+        char baseconn[256];
+        char fullconn[320];
+
+        pg_raft_format_conninfo("127.0.0.1", PostPortNumber, baseconn, sizeof(baseconn));
+        snprintf(fullconn, sizeof(fullconn),
+                 "%s application_name=shardpg_note_part options='-c synchronous_commit=on'",
+                 baseconn);
+        note_part_conn = PQconnectdb(fullconn);
+        if (PQstatus(note_part_conn) != CONNECTION_OK)
+        {
+            elog(WARNING, "pg_raft: DTX 参与登记连回本节点失败: %s", PQerrorMessage(note_part_conn));
+            PQfinish(note_part_conn);
+            note_part_conn = NULL;
+            return false;
+        }
     }
 
     initStringInfo(&sql);
-    /* Registration must survive whenever the subsequent native PREPARE does,
-     * regardless of a cluster-wide asynchronous-commit setting. */
-    res = PQexec(conn, "SET synchronous_commit = on");
-    if (PQresultStatus(res) != PGRES_COMMAND_OK)
-    {
-        PQclear(res);
-        PQfinish(conn);
-        return false;
-    }
-    PQclear(res);
     appendStringInfoString(&sql, "SELECT partdist.dtx_note_participant(");
     appendStringInfo(&sql, "%lld, ", (long long) dtxid);
     {
-        char *q = PQescapeLiteral(conn, gid, strlen(gid));
+        char *q = PQescapeLiteral(note_part_conn, gid, strlen(gid));
 
         if (q == NULL)
         {
             pfree(sql.data);
-            PQfinish(conn);
             return false;
         }
         appendStringInfoString(&sql, q);
@@ -14137,14 +18007,24 @@ pg_raft_dtx_note_participant(int64 dtxid, const char *gid,
         appendStringInfo(&sql, "%s%lld", (i == 0) ? "" : ",", (long long) gsids[i]);
     appendStringInfoString(&sql, "]::bigint[])");
 
-    res = PQexec(conn, sql.data);
+    res = PQexec(note_part_conn, sql.data);
     ok = (PQresultStatus(res) == PGRES_TUPLES_OK ||
           PQresultStatus(res) == PGRES_COMMAND_OK);
     if (!ok)
-        elog(WARNING, "pg_raft: DTX 参与登记失败: %s", PQerrorMessage(conn));
+    {
+        elog(WARNING, "pg_raft: DTX 参与登记失败: %s", PQerrorMessage(note_part_conn));
+        if (PQstatus(note_part_conn) != CONNECTION_OK ||
+            PQtransactionStatus(note_part_conn) != PQTRANS_IDLE)
+        {
+            PQclear(res);
+            pfree(sql.data);
+            PQfinish(note_part_conn);
+            note_part_conn = NULL;
+            return false;
+        }
+    }
     PQclear(res);
     pfree(sql.data);
-    PQfinish(conn);
     return ok;
 }
 

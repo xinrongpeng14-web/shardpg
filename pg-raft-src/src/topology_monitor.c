@@ -73,6 +73,7 @@ pg_raft_self_trigger_dtx_recover(void)
     char      qry[96];
     PGconn   *conn;
     PGresult *res;
+    int       round;
 
     pg_raft_format_conninfo("127.0.0.1", PostPortNumber, conninfo, sizeof(conninfo));
     conn = PQconnectdb(conninfo);
@@ -84,10 +85,23 @@ pg_raft_self_trigger_dtx_recover(void)
     }
     snprintf(qry, sizeof(qry), "SELECT partdist.dtx_recover_prepared(%d)",
              pg_raft_dtx_recover_timeout_ms);
-    res = PQexec(conn, qry);
-    if (PQresultStatus(res) != PGRES_TUPLES_OK)
-        elog(DEBUG1, "pg_raft: dtx 恢复自触发执行失败: %s", PQerrorMessage(conn));
-    PQclear(res);
+    /* Each PQexec is a separate committed SQL transaction. Recovery must not
+     * retain raft_log row locks while synchronously asking an autonomous ACK
+     * backend to append FORGET. Drain up to the previous 64-GID batch budget,
+     * then run the ordinary idle maintenance pass in a fresh transaction. */
+    for (round = 0; round <= 64; round++)
+    {
+        int handled = 0;
+
+        res = PQexec(conn, qry);
+        if (PQresultStatus(res) != PGRES_TUPLES_OK)
+            elog(DEBUG1, "pg_raft: dtx 恢复自触发执行失败: %s", PQerrorMessage(conn));
+        else if (PQntuples(res) == 1 && !PQgetisnull(res, 0, 0))
+            handled = atoi(PQgetvalue(res, 0, 0));
+        PQclear(res);
+        if (handled <= 0)
+            break;
+    }
     PQfinish(conn);
 }
 

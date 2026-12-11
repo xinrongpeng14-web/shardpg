@@ -66,6 +66,8 @@ extern int  pg_raft_self_connect_timeout_s;   /* P7-N8：连回本节点的建�
 extern bool pg_raft_loopback_node_names;      /* TPC-C 分支：单机测试拓扑的节点名回环映射 */
 extern int  pg_raft_peer_connect_timeout_s;   /* TPC-C 分支：连别的节点的建连超时 */
 extern int  pg_raft_replicate_batch_max;      /* P7-N41：group commit 每批记录上限（1 = 逐条） */
+extern bool pg_raft_prepare_log_batch;
+extern bool pg_raft_single_member_fast_commit; /* 单副本快速提交：单成员组只做写栅栏，不记 raft_log / hardstate 不 fsync */
 extern int  pg_raft_probe_fail_threshold;
 extern int  pg_raft_leader_lease_ms;
 /* 协调节点(master)：group 0 leader 优先落于此节点；且不得作为数据组成员。0=不指定 */
@@ -92,6 +94,7 @@ extern void pg_raft_consensus_apply_pending(void);
 extern void pg_raft_consensus_apply_all_data(void);
 /* prepare 接线：PartWALFlush 经 rendezvous "partdist_partwal_replicate_hook" 调用 */
 extern void pg_raft_partwal_replicate(Oid partition_id);
+extern void pg_raft_partwal_replicate_batch(const Oid *parts, int nparts, int *failed_idx_out);
 
 /* 后台追平通道（计划文档 §12.4 #5）：TopologyMonitor 经 libpq 自连触发 */
 extern int  pg_raft_catchup_interval_ms;
@@ -101,6 +104,7 @@ extern bool pg_raft_any_group_leader_local(void);
 extern bool pg_raft_catchup_wanted_local(void);   /* P7-N115：leader 组，或有待看结局的 prepared 事务 */
 extern bool pg_raft_data_group_role(int64 group_id, bool *is_leader, int64 *term,
                                     TimestampTz *leader_seen_at);
+extern bool pg_raft_is_single_member_partition(Oid partition_id);
 
 /* DTX-2PC（DTX_2PC_DESIGN.md §9.3）：master 侧驱动 + 参与者自治登记 */
 extern bool pg_raft_dtx_2pc_enabled;
