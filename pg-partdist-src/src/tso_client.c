@@ -42,7 +42,9 @@
 #include "storage/latch.h"
 #include "utils/wait_event.h"
 #include "storage/lwlock.h"
+#include "storage/procarray.h"
 #include "storage/shmem.h"
+#include "storage/spin.h"
 #include "utils/guc.h"
 #include "utils/timestamp.h"
 
@@ -51,9 +53,16 @@
 static char *tso_conninfo = NULL;	/* 空 = 遗留模式（不取号，ts=0） */
 static int	commit_debug_delay_ms = 0;	/* P7-N92 回归用：取到 commit_ts 后停多久 */
 
-/* ---- 本节点活跃快照集合（共享内存，每后端一槽） ---- */
+/* ---- 本节点活跃快照集合 + R6 节点级组提交 commit_ts 队列（共享内存） ---- */
 
 #define TSO_CLIENT_MAX_ACTIVE	256
+#define TSO_COMMIT_BATCH_SLOTS	256
+
+#define TSO_SLOT_FREE		0
+#define TSO_SLOT_WAITING	1
+#define TSO_SLOT_INFLIGHT	2
+#define TSO_SLOT_DONE		3
+#define TSO_SLOT_FAILED		4
 
 typedef struct TsoActiveEntry
 {
@@ -61,9 +70,25 @@ typedef struct TsoActiveEntry
 	int64		start_ts;
 } TsoActiveEntry;
 
+typedef struct TsoCommitSlot
+{
+	int			state;
+	int32		pid;
+	int64		ts;
+	int64		oldest;
+} TsoCommitSlot;
+
 typedef struct TsoClientState
 {
 	LWLock	   *lock;
+	LWLock	   *commit_batch_lock;
+	LWLock	   *start_batch_lock;
+	slock_t		batch_mutex;
+	slock_t		start_mutex;
+	char		batch_err[256];
+	char		start_err[256];
+	TsoCommitSlot commit_slots[TSO_COMMIT_BATCH_SLOTS];
+	TsoCommitSlot start_slots[TSO_COMMIT_BATCH_SLOTS];
 	int32		node_id;		/* 本节点号缓存：首个取号后端写入（-1=未知）。
 								 * 心跳 bgworker 无数据库连接，不能做 Citus
 								 * catalog 查询（实测 SIGSEGV 循环拖垮节点），
@@ -180,13 +205,14 @@ void
 RequestTsoClientShmem(void)
 {
 	RequestAddinShmemSpace(MAXALIGN(sizeof(TsoClientState)));
-	RequestNamedLWLockTranche("pg_partdist_tso_client", 1);
+	RequestNamedLWLockTranche("pg_partdist_tso_client", 3);
 }
 
 void
 TsoClientShmemInit(void)
 {
 	bool		found;
+	LWLockPadded *tranche;
 
 	TsoClientCtl = NULL;
 	LWLockAcquire(AddinShmemInitLock, LW_EXCLUSIVE);
@@ -194,12 +220,20 @@ TsoClientShmemInit(void)
 								   sizeof(TsoClientState), &found);
 	if (!found)
 	{
+		tranche = GetNamedLWLockTranche("pg_partdist_tso_client");
 		memset(TsoClientCtl->active, 0, sizeof(TsoClientCtl->active));
+		memset(TsoClientCtl->commit_slots, 0, sizeof(TsoClientCtl->commit_slots));
+		memset(TsoClientCtl->start_slots, 0, sizeof(TsoClientCtl->start_slots));
+		TsoClientCtl->batch_err[0] = '\0';
+		TsoClientCtl->start_err[0] = '\0';
+		SpinLockInit(&TsoClientCtl->batch_mutex);
+		SpinLockInit(&TsoClientCtl->start_mutex);
 		TsoClientCtl->node_id = -1;
 		TsoClientCtl->last_beat_ok = 0;
 		TsoClientCtl->lease_ms = 0;
-		TsoClientCtl->lock =
-			&GetNamedLWLockTranche("pg_partdist_tso_client")[0].lock;
+		TsoClientCtl->lock = &tranche[0].lock;
+		TsoClientCtl->commit_batch_lock = &tranche[1].lock;
+		TsoClientCtl->start_batch_lock = &tranche[2].lock;
 	}
 	LWLockRelease(AddinShmemInitLock);
 }
@@ -429,10 +463,11 @@ TsoPeekStartTs(void)
  * 取本事务的分片快照 start_ts（懒取 + 事务内缓存）。
  * 遗留模式（未配置）返回 0。
  */
+static int64 tso_fetch_start_ts_grouped(int32 node, int64 oldest);
+
 int64
 TsoGetStartTs(void)
 {
-	char		sql[128];
 	int64		oldest;
 
 	if (cur_start_ts != 0)
@@ -469,11 +504,14 @@ TsoGetStartTs(void)
 	oldest = tso_active_min_locked();
 	LWLockRelease(TsoClientCtl->lock);
 
-	/* 字面量显式转型：0 会被解析成 int4 撞不上 (int, bigint) 签名 */
-	snprintf(sql, sizeof(sql),
-			 "SELECT partdist.partdist_tso_start_ts(%d, CAST(" INT64_FORMAT " AS bigint))",
-			 (int) PartDistLocalNodeId(), oldest);
-	cur_start_ts = tso_rpc(sql, "start_ts");
+	if (TsoIsLocalMaster())
+	{
+		cur_start_ts = TsoLocalStartTs((int32) PartDistLocalNodeId(), oldest);
+	}
+	else
+	{
+		cur_start_ts = tso_fetch_start_ts_grouped((int32) PartDistLocalNodeId(), oldest);
+	}
 	if (TsoClientCtl->node_id < 0)
 		TsoClientCtl->node_id = (int32) PartDistLocalNodeId();
 	tso_note_lease_renewal(0);	/* start_ts 在 master 侧即续租 */
@@ -481,23 +519,423 @@ TsoGetStartTs(void)
 	return cur_start_ts;
 }
 
+static int64
+tso_fetch_start_ts_grouped(int32 node, int64 oldest)
+{
+	int			  my_slot = -1;
+	int			  i;
+	int64		  my_ts = -1;
+	char		  err_copy[256];
+	int			  base_holdoff;
+	int			  base_cancel;
+	volatile bool lock_held = false;
+
+	if (TsoClientCtl == NULL)
+	{
+		char sql[128];
+		snprintf(sql, sizeof(sql),
+				 "SELECT partdist.partdist_tso_start_ts(%d, CAST(" INT64_FORMAT " AS bigint))",
+				 (int) node, oldest);
+		return tso_rpc(sql, "start_ts");
+	}
+
+	SpinLockAcquire(&TsoClientCtl->start_mutex);
+	for (i = 0; i < TSO_COMMIT_BATCH_SLOTS; i++)
+	{
+		if (TsoClientCtl->start_slots[i].pid == MyProcPid &&
+			TsoClientCtl->start_slots[i].state != TSO_SLOT_INFLIGHT)
+		{
+			my_slot = i;
+			break;
+		}
+		if (my_slot < 0 && TsoClientCtl->start_slots[i].state == TSO_SLOT_FREE)
+			my_slot = i;
+	}
+	if (my_slot >= 0)
+	{
+		TsoClientCtl->start_slots[my_slot].state = TSO_SLOT_WAITING;
+		TsoClientCtl->start_slots[my_slot].pid = MyProcPid;
+		TsoClientCtl->start_slots[my_slot].ts = -1;
+		TsoClientCtl->start_slots[my_slot].oldest = oldest;
+	}
+	SpinLockRelease(&TsoClientCtl->start_mutex);
+
+	if (my_slot < 0)
+	{
+		char sql[128];
+		snprintf(sql, sizeof(sql),
+				 "SELECT partdist.partdist_tso_start_ts(%d, CAST(" INT64_FORMAT " AS bigint))",
+				 (int) node, oldest);
+		return tso_rpc(sql, "start_ts");
+	}
+
+	err_copy[0] = '\0';
+	base_holdoff = InterruptHoldoffCount;
+	base_cancel = QueryCancelHoldoffCount;
+	PG_TRY();
+	{
+		int slot_state;
+
+		LWLockAcquire(TsoClientCtl->start_batch_lock, LW_EXCLUSIVE);
+		lock_held = true;
+
+		SpinLockAcquire(&TsoClientCtl->start_mutex);
+		slot_state = TsoClientCtl->start_slots[my_slot].state;
+		if (slot_state == TSO_SLOT_DONE)
+		{
+			my_ts = TsoClientCtl->start_slots[my_slot].ts;
+			TsoClientCtl->start_slots[my_slot].state = TSO_SLOT_FREE;
+			TsoClientCtl->start_slots[my_slot].pid = 0;
+			SpinLockRelease(&TsoClientCtl->start_mutex);
+		}
+		else if (slot_state == TSO_SLOT_FAILED)
+		{
+			strlcpy(err_copy, TsoClientCtl->start_err, sizeof(err_copy));
+			TsoClientCtl->start_slots[my_slot].state = TSO_SLOT_FREE;
+			TsoClientCtl->start_slots[my_slot].pid = 0;
+			SpinLockRelease(&TsoClientCtl->start_mutex);
+		}
+		else
+		{
+			int   wave_slots[TSO_COMMIT_BATCH_SLOTS];
+			int   nwave = 0;
+			int   j;
+			int64 min_oldest = 0;
+			int64 base_ts;
+			char  sql[144];
+
+			for (j = 0; j < TSO_COMMIT_BATCH_SLOTS; j++)
+			{
+				if (TsoClientCtl->start_slots[j].state == TSO_SLOT_WAITING)
+				{
+					int64 o = TsoClientCtl->start_slots[j].oldest;
+					TsoClientCtl->start_slots[j].state = TSO_SLOT_INFLIGHT;
+					if (o > 0 && (min_oldest == 0 || o < min_oldest))
+						min_oldest = o;
+					wave_slots[nwave++] = j;
+				}
+			}
+			SpinLockRelease(&TsoClientCtl->start_mutex);
+
+			if (nwave <= 1)
+				snprintf(sql, sizeof(sql),
+						 "SELECT partdist.partdist_tso_start_ts(%d, CAST(" INT64_FORMAT " AS bigint))",
+						 (int) node, min_oldest);
+			else
+				snprintf(sql, sizeof(sql),
+						 "SELECT partdist.partdist_tso_start_ts_batch(%d, CAST(" INT64_FORMAT " AS bigint), %d)",
+						 (int) node, min_oldest, nwave);
+
+			base_ts = tso_rpc_once(sql);
+			if (base_ts < 0)
+				base_ts = tso_rpc_once(sql);
+
+			SpinLockAcquire(&TsoClientCtl->start_mutex);
+			if (base_ts > 0)
+			{
+				for (j = 0; j < nwave; j++)
+				{
+					int s = wave_slots[j];
+					if (s == my_slot)
+					{
+						my_ts = base_ts + j;
+						TsoClientCtl->start_slots[s].state = TSO_SLOT_FREE;
+						TsoClientCtl->start_slots[s].pid = 0;
+					}
+					else if (TsoClientCtl->start_slots[s].pid < 0)
+					{
+						TsoClientCtl->start_slots[s].state = TSO_SLOT_FREE;
+						TsoClientCtl->start_slots[s].pid = 0;
+					}
+					else
+					{
+						TsoClientCtl->start_slots[s].ts = base_ts + j;
+						TsoClientCtl->start_slots[s].state = TSO_SLOT_DONE;
+					}
+				}
+			}
+			else
+			{
+				strlcpy(TsoClientCtl->start_err, tso_last_err,
+						sizeof(TsoClientCtl->start_err));
+				strlcpy(err_copy, tso_last_err, sizeof(err_copy));
+				for (j = 0; j < nwave; j++)
+				{
+					int s = wave_slots[j];
+					if (s == my_slot || TsoClientCtl->start_slots[s].pid < 0)
+					{
+						TsoClientCtl->start_slots[s].state = TSO_SLOT_FREE;
+						TsoClientCtl->start_slots[s].pid = 0;
+					}
+					else
+						TsoClientCtl->start_slots[s].state = TSO_SLOT_FAILED;
+				}
+			}
+			SpinLockRelease(&TsoClientCtl->start_mutex);
+		}
+
+		LWLockRelease(TsoClientCtl->start_batch_lock);
+		lock_held = false;
+	}
+	PG_CATCH();
+	{
+		InterruptHoldoffCount = base_holdoff + (lock_held ? 1 : 0);
+		QueryCancelHoldoffCount = base_cancel;
+
+		SpinLockAcquire(&TsoClientCtl->start_mutex);
+		if (TsoClientCtl->start_slots[my_slot].pid == MyProcPid)
+		{
+			if (TsoClientCtl->start_slots[my_slot].state == TSO_SLOT_INFLIGHT)
+				TsoClientCtl->start_slots[my_slot].pid = -1;
+			else
+			{
+				TsoClientCtl->start_slots[my_slot].state = TSO_SLOT_FREE;
+				TsoClientCtl->start_slots[my_slot].pid = 0;
+			}
+		}
+		SpinLockRelease(&TsoClientCtl->start_mutex);
+
+		if (lock_held)
+		{
+			LWLockRelease(TsoClientCtl->start_batch_lock);
+			lock_held = false;
+		}
+		PG_RE_THROW();
+	}
+	PG_END_TRY();
+
+	if (my_ts < 0)
+		ereport(ERROR,
+				(errcode(ERRCODE_CONNECTION_FAILURE),
+				 errmsg("TSO 不可达或拒绝服务（取 start_ts 失败）"),
+				 errdetail("conninfo=\"%s\"；%s", tso_conninfo, err_copy),
+				 errhint("fail-closed：绝不以本地时钟顶替（设计 §2.2 纪律 2）。")));
+
+	return my_ts;
+}
+
 /*
  * T5.2：取 GlobalSafeTs（vacuum 前缀扫描的判据，设计 §6.2/§6.3）。
- *
- * 为什么必须走 RPC：`partdist_global_safe_ts()` 在 master 之外直接 ERROR，
- * 而 vacuum 跑在**分片 leader（worker）**上 —— 本地读不到。
- *
- * 为什么"偏小是安全方向"：GlobalSafeTs 是"没有任何活跃快照会看到更早提交"
- * 的下界。取到偏小的值 ⇒ 前缀扫描更早停下 ⇒ 少清一点垃圾，正确性不受损；
- * 取到偏大才危险（会把仍被活跃快照需要的版本判为可回收）。故 RPC 失败时
- * **返回 0 = 什么都别清**，而不是回退到某个本地估计值。
  */
 int64
 TsoGetGlobalSafeTs(void)
 {
 	if (!tso_configured())
 		return 0;				/* 遗留模式：无 TSO 宇宙，不清 */
+	if (TsoIsLocalMaster())
+		return TsoLocalGlobalSafeTs();
 	return tso_rpc("SELECT partdist.partdist_global_safe_ts()", "global_safe_ts");
+}
+
+/*
+ * R6 Worker-side Leader-Follower Group-Fetch for commit_ts:
+ * All callers have ALREADY called ShardXidPublishCommitTs(-1) before entering,
+ * so every timestamp allocated in a coalesced wave was requested strictly after
+ * all wave members began committing and strictly before any wave member returns.
+ */
+static int64
+tso_fetch_commit_ts_grouped(void)
+{
+	int			my_slot = -1;
+	int			i;
+	int64		my_ts = -1;
+	char		err_copy[256];
+	int			base_holdoff;
+	int			base_cancel;
+	volatile bool lock_held = false;
+
+	if (TsoClientCtl == NULL)
+		return tso_rpc("SELECT partdist.partdist_tso_commit_ts()", "commit_ts");
+
+	SpinLockAcquire(&TsoClientCtl->batch_mutex);
+	for (i = 0; i < TSO_COMMIT_BATCH_SLOTS; i++)
+	{
+		if (TsoClientCtl->commit_slots[i].pid == MyProcPid &&
+			TsoClientCtl->commit_slots[i].state != TSO_SLOT_INFLIGHT)
+		{
+			my_slot = i;
+			break;
+		}
+		if (my_slot < 0 && TsoClientCtl->commit_slots[i].state == TSO_SLOT_FREE)
+			my_slot = i;
+	}
+	if (my_slot >= 0)
+	{
+		TsoClientCtl->commit_slots[my_slot].state = TSO_SLOT_WAITING;
+		TsoClientCtl->commit_slots[my_slot].pid = MyProcPid;
+		TsoClientCtl->commit_slots[my_slot].ts = -1;
+	}
+	SpinLockRelease(&TsoClientCtl->batch_mutex);
+
+	/* Reclaim dead backend slots if full, or fall back to direct RPC */
+	if (my_slot < 0)
+	{
+		for (i = 0; i < TSO_COMMIT_BATCH_SLOTS; i++)
+		{
+			int32 pid;
+			SpinLockAcquire(&TsoClientCtl->batch_mutex);
+			pid = (TsoClientCtl->commit_slots[i].state != TSO_SLOT_FREE &&
+				   TsoClientCtl->commit_slots[i].state != TSO_SLOT_INFLIGHT)
+				  ? TsoClientCtl->commit_slots[i].pid : 0;
+			SpinLockRelease(&TsoClientCtl->batch_mutex);
+			if (pid > 0 && pid != MyProcPid && BackendPidGetProc(pid) == NULL)
+			{
+				SpinLockAcquire(&TsoClientCtl->batch_mutex);
+				if (TsoClientCtl->commit_slots[i].pid == pid &&
+					TsoClientCtl->commit_slots[i].state != TSO_SLOT_INFLIGHT)
+				{
+					TsoClientCtl->commit_slots[i].state = TSO_SLOT_WAITING;
+					TsoClientCtl->commit_slots[i].pid = MyProcPid;
+					TsoClientCtl->commit_slots[i].ts = -1;
+					my_slot = i;
+				}
+				SpinLockRelease(&TsoClientCtl->batch_mutex);
+				if (my_slot >= 0)
+					break;
+			}
+		}
+		if (my_slot < 0)
+			return tso_rpc("SELECT partdist.partdist_tso_commit_ts()", "commit_ts");
+	}
+
+	err_copy[0] = '\0';
+	base_holdoff = InterruptHoldoffCount;
+	base_cancel = QueryCancelHoldoffCount;
+	PG_TRY();
+	{
+		int		slot_state;
+
+		LWLockAcquire(TsoClientCtl->commit_batch_lock, LW_EXCLUSIVE);
+		lock_held = true;
+
+		SpinLockAcquire(&TsoClientCtl->batch_mutex);
+		slot_state = TsoClientCtl->commit_slots[my_slot].state;
+		if (slot_state == TSO_SLOT_DONE)
+		{
+			my_ts = TsoClientCtl->commit_slots[my_slot].ts;
+			TsoClientCtl->commit_slots[my_slot].state = TSO_SLOT_FREE;
+			TsoClientCtl->commit_slots[my_slot].pid = 0;
+			SpinLockRelease(&TsoClientCtl->batch_mutex);
+		}
+		else if (slot_state == TSO_SLOT_FAILED)
+		{
+			strlcpy(err_copy, TsoClientCtl->batch_err, sizeof(err_copy));
+			TsoClientCtl->commit_slots[my_slot].state = TSO_SLOT_FREE;
+			TsoClientCtl->commit_slots[my_slot].pid = 0;
+			SpinLockRelease(&TsoClientCtl->batch_mutex);
+		}
+		else
+		{
+			int		wave_slots[TSO_COMMIT_BATCH_SLOTS];
+			int		nwave = 0;
+			int		j;
+			int64	base_ts;
+			char	sql[96];
+
+			for (j = 0; j < TSO_COMMIT_BATCH_SLOTS; j++)
+			{
+				if (TsoClientCtl->commit_slots[j].state == TSO_SLOT_WAITING)
+				{
+					TsoClientCtl->commit_slots[j].state = TSO_SLOT_INFLIGHT;
+					wave_slots[nwave++] = j;
+				}
+			}
+			SpinLockRelease(&TsoClientCtl->batch_mutex);
+
+			if (nwave <= 1)
+				strlcpy(sql, "SELECT partdist.partdist_tso_commit_ts()", sizeof(sql));
+			else
+				snprintf(sql, sizeof(sql),
+						 "SELECT partdist.partdist_tso_commit_ts_batch(%d)", nwave);
+
+			base_ts = tso_rpc_once(sql);
+			if (base_ts < 0)
+				base_ts = tso_rpc_once(sql);
+
+			SpinLockAcquire(&TsoClientCtl->batch_mutex);
+			if (base_ts > 0)
+			{
+				for (j = 0; j < nwave; j++)
+				{
+					int s = wave_slots[j];
+					if (s == my_slot)
+					{
+						my_ts = base_ts + j;
+						TsoClientCtl->commit_slots[s].state = TSO_SLOT_FREE;
+						TsoClientCtl->commit_slots[s].pid = 0;
+					}
+					else if (TsoClientCtl->commit_slots[s].pid < 0)
+					{
+						TsoClientCtl->commit_slots[s].state = TSO_SLOT_FREE;
+						TsoClientCtl->commit_slots[s].pid = 0;
+					}
+					else
+					{
+						TsoClientCtl->commit_slots[s].ts = base_ts + j;
+						TsoClientCtl->commit_slots[s].state = TSO_SLOT_DONE;
+					}
+				}
+			}
+			else
+			{
+				strlcpy(TsoClientCtl->batch_err, tso_last_err,
+						sizeof(TsoClientCtl->batch_err));
+				strlcpy(err_copy, tso_last_err, sizeof(err_copy));
+				for (j = 0; j < nwave; j++)
+				{
+					int s = wave_slots[j];
+					if (s == my_slot || TsoClientCtl->commit_slots[s].pid < 0)
+					{
+						TsoClientCtl->commit_slots[s].state = TSO_SLOT_FREE;
+						TsoClientCtl->commit_slots[s].pid = 0;
+					}
+					else
+					{
+						TsoClientCtl->commit_slots[s].state = TSO_SLOT_FAILED;
+					}
+				}
+			}
+			SpinLockRelease(&TsoClientCtl->batch_mutex);
+		}
+
+		LWLockRelease(TsoClientCtl->commit_batch_lock);
+		lock_held = false;
+	}
+	PG_CATCH();
+	{
+		InterruptHoldoffCount = base_holdoff + (lock_held ? 1 : 0);
+		QueryCancelHoldoffCount = base_cancel;
+
+		SpinLockAcquire(&TsoClientCtl->batch_mutex);
+		if (TsoClientCtl->commit_slots[my_slot].pid == MyProcPid)
+		{
+			if (TsoClientCtl->commit_slots[my_slot].state == TSO_SLOT_INFLIGHT)
+				TsoClientCtl->commit_slots[my_slot].pid = -1;
+			else
+			{
+				TsoClientCtl->commit_slots[my_slot].state = TSO_SLOT_FREE;
+				TsoClientCtl->commit_slots[my_slot].pid = 0;
+			}
+		}
+		SpinLockRelease(&TsoClientCtl->batch_mutex);
+
+		if (lock_held)
+		{
+			LWLockRelease(TsoClientCtl->commit_batch_lock);
+			lock_held = false;
+		}
+		PG_RE_THROW();
+	}
+	PG_END_TRY();
+
+	if (my_ts < 0)
+		ereport(ERROR,
+				(errcode(ERRCODE_CONNECTION_FAILURE),
+				 errmsg("TSO 不可达或拒绝服务（取 commit_ts 失败）"),
+				 errdetail("conninfo=\"%s\"；%s", tso_conninfo, err_copy),
+				 errhint("fail-closed：绝不以本地时钟顶替（设计 §2.2 纪律 2）。")));
+
+	return my_ts;
 }
 
 /*
@@ -515,7 +953,10 @@ TsoStashCommitTs(void)
 	 * 先取号后标记，就会有"号已早于读者快照、读者却当它还在执行"的窗口。
 	 */
 	ShardXidPublishCommitTs(-1);
-	cur_commit_ts = tso_rpc("SELECT partdist.partdist_tso_commit_ts()", "commit_ts");
+	if (TsoIsLocalMaster())
+		cur_commit_ts = TsoLocalCommitTs();
+	else
+		cur_commit_ts = tso_fetch_commit_ts_grouped();
 	ShardXidPublishCommitTs(cur_commit_ts);
 
 	if (commit_debug_delay_ms > 0 && ShardXidXactCount() > 0)
@@ -612,7 +1053,10 @@ PartDistTsoDtxDecisionTs(void)
 
 	if (!tso_configured())
 		return 0;
-	ts = tso_rpc("SELECT partdist.partdist_tso_commit_ts()", "dtx_decision_ts");
+	if (TsoIsLocalMaster())
+		ts = TsoLocalCommitTs();
+	else
+		ts = tso_rpc("SELECT partdist.partdist_tso_commit_ts()", "dtx_decision_ts");
 	cur_commit_ts = ts;
 	ShardXidPublishCommitTs(ts);	/* P7-N92：只会变大，读者按新号重判 */
 	return ts;
@@ -665,6 +1109,32 @@ TsoHeartbeatOnce(void)
 			node = partdist_node_id;	/* GUC 显式给了，无需 catalog */
 		else
 			return false;		/* 节点号未知=从没人取过号，无需续租 */
+	}
+
+	if (TsoIsLocalMaster())
+	{
+		PG_TRY();
+		{
+			lease = (int64) TsoLocalHeartbeat(node, oldest);
+		}
+		PG_CATCH();
+		{
+			ErrorData  *ed;
+			MemoryContext old = MemoryContextSwitchTo(TopMemoryContext);
+
+			HOLD_INTERRUPTS();
+			LWLockReleaseAll();
+			ed = CopyErrorData();
+			FlushErrorState();
+			RESUME_INTERRUPTS();
+			strlcpy(tso_last_err, ed->message, sizeof(tso_last_err));
+			FreeErrorData(ed);
+			MemoryContextSwitchTo(old);
+			return false;
+		}
+		PG_END_TRY();
+		tso_note_lease_renewal((int32) lease);
+		return true;
 	}
 
 	snprintf(sql, sizeof(sql),

@@ -494,6 +494,23 @@ shard_vacuum_indexes(Relation rel, ShardVacuumDeadItems *dead)
 	list_free(indexoidlist);
 }
 
+/* Give short-lived pins on hot pages a chance to drain before skipping. */
+static bool
+shard_vacuum_cleanup_lock(Buffer buf)
+{
+	int			attempt;
+
+	for (attempt = 0; ; attempt++)
+	{
+		if (ConditionalLockBufferForCleanup(buf))
+			return true;
+		if (attempt == 49)
+			return false;
+		CHECK_FOR_INTERRUPTS();
+		pg_usleep(200L);
+	}
+}
+
 /*
  * 第三阶段：把死 TID 的行指针 LP_DEAD ⇒ LP_UNUSED（XLOG_HEAP2_VACUUM）。
  *
@@ -528,7 +545,7 @@ shard_vacuum_heap_pass2(Relation rel, ShardVacuumDeadItems *dead,
 		CHECK_FOR_INTERRUPTS();
 
 		buf = ReadBuffer(rel, blkno);
-		if (!ConditionalLockBufferForCleanup(buf))
+		if (!shard_vacuum_cleanup_lock(buf))
 		{
 			ReleaseBuffer(buf);
 			stats->pages_skipped++;
@@ -696,7 +713,7 @@ shard_vacuum_prune_pass(Relation rel, Oid shard, TransactionId cur_tb,
 		 * 跳过 ⇒ 本趟不完整 ⇒ 截断不得进行（由 T5.4 的门禁按
 		 * pages_skipped 判定）。
 		 */
-		if (!ConditionalLockBufferForCleanup(buf))
+		if (!shard_vacuum_cleanup_lock(buf))
 		{
 			ReleaseBuffer(buf);
 			stats->pages_skipped++;

@@ -66,6 +66,113 @@ ShardClogDirExists(Oid shard)
 	return (stat(path, &st) == 0 && S_ISDIR(st.st_mode));
 }
 
+static int ShardClogOpenSegFile(Oid shard, uint32 segno, bool create, int access_mode);
+
+/*
+ * Scan pg_shard_clog/<shard> segments from highest segment/slot downward to
+ * recover a safe next-xid lower bound when pg_shard_xid/<shard> is missing.
+ */
+TransactionId
+ShardClogMaxPopulatedXid(Oid shard)
+{
+	char		dir[MAXPGPATH];
+	DIR		   *d;
+	struct dirent *de;
+	uint32	   *segnos = NULL;
+	int			nsegnos = 0;
+	int			cap = 0;
+	int			i;
+
+	ShardClogDirPath(dir, sizeof(dir), shard);
+	d = AllocateDir(dir);
+	if (d == NULL)
+	{
+		if (errno == ENOENT)
+			return InvalidTransactionId;
+		ereport(ERROR,
+				(errcode_for_file_access(),
+				 errmsg("cannot scan shard clog %s: %m", dir)));
+	}
+	while ((de = ReadDir(d, dir)) != NULL)
+	{
+		uint32		segno;
+		char		tail;
+		int			pos;
+
+		if (strlen(de->d_name) != 8 ||
+			sscanf(de->d_name, "%8x%c", &segno, &tail) != 1 ||
+			segno > SHARD_XID_MASK / SHARD_CLOG_XIDS_PER_SEGMENT)
+			continue;
+		if (nsegnos == cap)
+		{
+			cap = cap ? cap * 2 : 16;
+			segnos = segnos ? repalloc(segnos, sizeof(uint32) * cap)
+							: palloc(sizeof(uint32) * cap);
+		}
+		/* Keep descending order */
+		pos = nsegnos++;
+		while (pos > 0 && segnos[pos - 1] < segno)
+		{
+			segnos[pos] = segnos[pos - 1];
+			pos--;
+		}
+		segnos[pos] = segno;
+	}
+	FreeDir(d);
+
+	for (i = 0; i < nsegnos; i++)
+	{
+		uint32		segno = segnos[i];
+		int			fd = ShardClogOpenSegFile(shard, segno, false, O_RDONLY);
+		struct stat st;
+		off_t		end_off;
+		ShardClogSlot buf[512];
+
+		if (fd < 0)
+			continue;
+		if (fstat(fd, &st) != 0)
+		{
+			CloseTransientFile(fd);
+			continue;
+		}
+		end_off = (st.st_size / (off_t) SHARD_CLOG_SLOT_SIZE) * (off_t) SHARD_CLOG_SLOT_SIZE;
+		while (end_off > 0)
+		{
+			off_t		chunk_bytes = Min(end_off, (off_t) sizeof(buf));
+			off_t		pos = end_off - chunk_bytes;
+			ssize_t		nb;
+			int			k, nslots;
+
+			do
+			{
+				nb = pg_pread(fd, buf, (size_t) chunk_bytes, pos);
+			} while (nb < 0 && errno == EINTR);
+			if (nb <= 0)
+				break;
+			nslots = (int) (nb / (ssize_t) SHARD_CLOG_SLOT_SIZE);
+			for (k = nslots - 1; k >= 0; k--)
+			{
+				if (buf[k].global_xid != 0 || buf[k].start_ts != 0 ||
+					buf[k].commit_ts != 0 || buf[k].status != 0 ||
+					buf[k].parent_xid != 0)
+				{
+					uint32		slot_idx = (uint32) (pos / SHARD_CLOG_SLOT_SIZE) + (uint32) k;
+					TransactionId sxid = segno * SHARD_CLOG_XIDS_PER_SEGMENT + slot_idx;
+
+					CloseTransientFile(fd);
+					pfree(segnos);
+					return ShardXidAdvance(sxid, 1);
+				}
+			}
+			end_off = pos;
+		}
+		CloseTransientFile(fd);
+	}
+	if (segnos)
+		pfree(segnos);
+	return InvalidTransactionId;
+}
+
 static void ShardClogEnsureDir(Oid shard);
 
 void
@@ -119,10 +226,12 @@ ShardClogFsyncDir(Oid shard)
 /*
  * 打开段文件。create=false 且不存在时返回 -1（读路径当作全洞）。
  * create=true 时若段是新建的，顺带 fsync 分片目录（*created 告知调用方，
- * 但目录持久化在本函数内已完成）。调用方负责 CloseTransientFile。
+ * 但目录持久化在本函数内已完成）。access_mode 显式区分读与 fsync；
+ * fsync 已存在的段用 O_RDWR，但不重建被 GC 删除的文件。
+ * 调用方负责 CloseTransientFile。
  */
 static int
-ShardClogOpenSegFile(Oid shard, uint32 segno, bool create)
+ShardClogOpenSegFile(Oid shard, uint32 segno, bool create, int access_mode)
 {
 	char		path[MAXPGPATH];
 	int			fd;
@@ -130,7 +239,7 @@ ShardClogOpenSegFile(Oid shard, uint32 segno, bool create)
 	ShardClogSegPath(path, MAXPGPATH, shard, segno);
 
 	/* 先试已存在的（多数路径），免掉目录操作 */
-	fd = OpenTransientFile(path, (create ? O_RDWR : O_RDONLY) | PG_BINARY);
+	fd = OpenTransientFile(path, access_mode | PG_BINARY);
 	if (fd >= 0)
 		return fd;
 	if (errno != ENOENT)
@@ -171,7 +280,7 @@ ShardClogWriteSlot(Oid shard, TransactionId sxid,
 				 errmsg("pg_partdist: 分片 clog 拒写保留 xid %u（shard %u）",
 						sxid, shard)));
 
-	fd = ShardClogOpenSegFile(shard, segno, true);
+	fd = ShardClogOpenSegFile(shard, segno, true, O_RDWR);
 
 	do
 	{
@@ -187,7 +296,7 @@ ShardClogWriteSlot(Oid shard, TransactionId sxid,
 						shard, sxid)));
 	}
 
-	if (durable && pg_fsync(fd) != 0)
+	if (durable && pg_fdatasync(fd) != 0)
 	{
 		CloseTransientFile(fd);
 		ereport(ERROR,
@@ -198,6 +307,110 @@ ShardClogWriteSlot(Oid shard, TransactionId sxid,
 	CloseTransientFile(fd);
 }
 
+/*
+ * R6 Fix #1: Batched multi-shard 1PC clog verdict persistence.
+ * Writes all 32-byte slots to OS page cache first, then pg_fdatasync's each
+ * unique (shard, segno) descriptor so ext4 coalesces dirty blocks across shards
+ * and avoids per-shard mtime journal commits and redundant pread syscalls.
+ */
+#define SHARD_CLOG_BATCH_CHUNK 16
+
+void
+ShardClogSetVerdictBatch(int n, const Oid *shards, const TransactionId *sxids,
+						 const int64 *start_tss, bool committed, int64 commit_ts)
+{
+	int		base;
+
+	for (base = 0; base < n; base += SHARD_CLOG_BATCH_CHUNK)
+	{
+		int		cnt = Min(n - base, SHARD_CLOG_BATCH_CHUNK);
+		Oid		open_shards[SHARD_CLOG_BATCH_CHUNK];
+		uint32	open_segs[SHARD_CLOG_BATCH_CHUNK];
+		int		open_fds[SHARD_CLOG_BATCH_CHUNK];
+		int		nopen = 0;
+		int		i, j;
+
+		PG_TRY();
+		{
+			for (i = 0; i < cnt; i++)
+			{
+				Oid			  shard = shards[base + i];
+				TransactionId sxid = sxids[base + i];
+				uint32		  segno = sxid / SHARD_CLOG_XIDS_PER_SEGMENT;
+				off_t		  off = (off_t) (sxid % SHARD_CLOG_XIDS_PER_SEGMENT) * SHARD_CLOG_SLOT_SIZE;
+				ShardClogSlot slot;
+				int			  fd = -1;
+				ssize_t		  nb;
+
+				if (sxid < FirstNormalTransactionId)
+					ereport(ERROR,
+							(errcode(ERRCODE_INTERNAL_ERROR),
+							 errmsg("pg_partdist: 分片 clog 拒写保留 xid %u（shard %u）",
+									sxid, shard)));
+
+				memset(&slot, 0, sizeof(slot));
+				slot.start_ts = (uint64) start_tss[base + i];
+				slot.status = (uint32) (committed ? TXN_COMMITTED : TXN_ABORTED);
+				slot.commit_ts = committed ? (uint64) commit_ts : 0;
+
+				for (j = 0; j < nopen; j++)
+				{
+					if (open_shards[j] == shard && open_segs[j] == segno)
+					{
+						fd = open_fds[j];
+						break;
+					}
+				}
+				if (fd < 0)
+				{
+					fd = ShardClogOpenSegFile(shard, segno, true, O_RDWR);
+					open_shards[nopen] = shard;
+					open_segs[nopen] = segno;
+					open_fds[nopen] = fd;
+					nopen++;
+				}
+
+				do
+				{
+					nb = pg_pwrite(fd, &slot, sizeof(ShardClogSlot), off);
+				} while (nb < 0 && errno == EINTR);
+
+				if (nb != (ssize_t) sizeof(ShardClogSlot))
+					ereport(ERROR,
+							(errcode_for_file_access(),
+							 errmsg("pg_partdist: 分片 clog 写入失败 shard=%u xid=%u: %m",
+									shard, sxid)));
+			}
+
+			for (j = 0; j < nopen; j++)
+			{
+				if (pg_fdatasync(open_fds[j]) != 0)
+					ereport(ERROR,
+							(errcode_for_file_access(),
+							 errmsg("pg_partdist: 分片 clog 段 fsync 失败 shard=%u seg=%08X: %m",
+									open_shards[j], open_segs[j])));
+				CloseTransientFile(open_fds[j]);
+				open_fds[j] = -1;
+			}
+		}
+		PG_CATCH();
+		{
+			for (j = 0; j < nopen; j++)
+			{
+				if (open_fds[j] >= 0)
+					CloseTransientFile(open_fds[j]);
+			}
+			PG_RE_THROW();
+		}
+		PG_END_TRY();
+
+		for (i = 0; i < cnt; i++)
+			ShardTwoPhaseForget(shards[base + i], sxids[base + i]);
+	}
+}
+
+volatile uint32 shard_clog_manual_writes = 0;
+
 void
 ShardClogSetRunning(Oid shard, TransactionId sxid, int64 start_ts)
 {
@@ -207,6 +420,75 @@ ShardClogSetRunning(Oid shard, TransactionId sxid, int64 start_ts)
 	slot.start_ts = (uint64) start_ts;
     ShardTwoPhaseForget(shard, sxid);
 	ShardClogWriteSlot(shard, sxid, &slot, false);
+}
+
+/*
+ * Lock-free terminal-slot skip guard + RUNNING registration on a single open
+ * fd outside ShardXidCtl->lock. In normal allocation (off >= EOF or zero slot),
+ * avoids any lock hold and avoids opening the segment file twice.
+ */
+bool
+ShardClogTrySetRunning(Oid shard, TransactionId sxid, int64 start_ts)
+{
+	uint32		  segno = sxid / SHARD_CLOG_XIDS_PER_SEGMENT;
+	off_t		  off = (off_t) (sxid % SHARD_CLOG_XIDS_PER_SEGMENT) * SHARD_CLOG_SLOT_SIZE;
+	ShardClogSlot existing;
+	ShardClogSlot slot;
+	int			  fd;
+	ssize_t		  nb;
+
+	if (sxid < FirstNormalTransactionId)
+		ereport(ERROR,
+				(errcode(ERRCODE_INTERNAL_ERROR),
+				 errmsg("pg_partdist: 分片 clog 拒写保留 xid %u（shard %u）",
+						sxid, shard)));
+
+	fd = ShardClogOpenSegFile(shard, segno, true, O_RDWR);
+	do
+	{
+		nb = pg_pread(fd, &existing, sizeof(ShardClogSlot), off);
+	} while (nb < 0 && errno == EINTR);
+
+	if (nb != 0 && nb != (ssize_t) sizeof(ShardClogSlot))
+	{
+		CloseTransientFile(fd);
+		ereport(ERROR,
+				(errcode_for_file_access(),
+				 errmsg("pg_partdist: 分片 clog 读取不完整 shard=%u xid=%u (%zd/%u)",
+						shard, sxid, nb, SHARD_CLOG_SLOT_SIZE)));
+	}
+	if (nb == (ssize_t) sizeof(ShardClogSlot))
+	{
+		if (existing.status != TXN_RUNNING)
+		{
+			CloseTransientFile(fd);
+			return false;
+		}
+		if (existing.global_xid != 0)
+		{
+			CloseTransientFile(fd);
+			if (ShardTwoPhaseIsPrepared(shard, sxid))
+				return false;
+			fd = ShardClogOpenSegFile(shard, segno, true, O_RDWR);
+		}
+	}
+
+	memset(&slot, 0, sizeof(slot));
+	slot.start_ts = (uint64) start_ts;
+	do
+	{
+		nb = pg_pwrite(fd, &slot, sizeof(ShardClogSlot), off);
+	} while (nb < 0 && errno == EINTR);
+	CloseTransientFile(fd);
+
+	if (nb != (ssize_t) sizeof(ShardClogSlot))
+		ereport(ERROR,
+				(errcode_for_file_access(),
+				 errmsg("pg_partdist: 分片 clog 写入失败 shard=%u xid=%u: %m",
+						shard, sxid)));
+
+	ShardTwoPhaseForget(shard, sxid);
+	return true;
 }
 
 void
@@ -337,7 +619,7 @@ ShardClogEmitBaseline(Oid shard, TransactionId upto)
 static void
 ShardClogSyncSegment(Oid shard, uint32 segno)
 {
-    int fd = ShardClogOpenSegFile(shard, segno, false);
+    int fd = ShardClogOpenSegFile(shard, segno, false, O_RDWR);
     if (fd < 0 || pg_fsync(fd) != 0 || CloseTransientFile(fd) != 0)
         ereport(ERROR, (errcode_for_file_access(), errmsg("cannot sync shard %u clog segment %u: %m", shard, segno)));
 }
@@ -389,7 +671,7 @@ ShardClogReadSlot(Oid shard, TransactionId sxid, ShardClogSlot *out)
 	if (sxid < FirstNormalTransactionId)
 		return false;
 
-	fd = ShardClogOpenSegFile(shard, segno, false);
+	fd = ShardClogOpenSegFile(shard, segno, false, O_RDONLY);
 	if (fd < 0)
 		return false;			/* 整段没建过 = 全洞 = 未决 */
 
@@ -930,6 +1212,7 @@ partdist_shard_clog_write(PG_FUNCTION_ARGS)
 	TransactionId sxid = ShardXidFromSql(PG_GETARG_INT64(1));
 	int32		status = PG_GETARG_INT32(2);
 
+	shard_clog_manual_writes++;
 	switch ((TxnStatus) status)
 	{
 		case TXN_RUNNING:
@@ -1149,6 +1432,7 @@ partdist_shard_clog_set_prepared(PG_FUNCTION_ARGS)
 	Oid			shard = PG_GETARG_OID(0);
 	TransactionId sxid = ShardXidFromSql(PG_GETARG_INT64(1));
 
+	shard_clog_manual_writes++;
 	ShardTwoPhasePrepare(shard, sxid, 1, 1);
 	PG_RETURN_VOID();
 }

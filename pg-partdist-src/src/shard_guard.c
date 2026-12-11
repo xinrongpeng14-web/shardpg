@@ -359,7 +359,64 @@ shard_guard_func_banned(Oid funcid, const char **name_out)
 	return false;
 }
 
-/* 表达式树遍历：任何 FuncExpr 命中禁用清单即报错 */
+static bool
+shard_guard_is_reference_shard(FuncExpr *fexpr)
+{
+	Node	   *arg0;
+	int64		shardId;
+	Oid			pgDistShardOid;
+	Oid			logicalRelid = InvalidOid;
+
+	if (fexpr == NULL || fexpr->args == NIL)
+		return false;
+	arg0 = (Node *) linitial(fexpr->args);
+	if (!IsA(arg0, Const) || ((Const *) arg0)->constisnull)
+		return false;
+	shardId = DatumGetInt64(((Const *) arg0)->constvalue);
+	if (shardId <= 0)
+		return false;
+
+	pgDistShardOid = get_relname_relid("pg_dist_shard", PG_CATALOG_NAMESPACE);
+	if (!OidIsValid(pgDistShardOid))
+		return false;
+
+	PG_TRY();
+	{
+		Relation	rel;
+		SysScanDesc scan;
+		ScanKeyData key;
+		HeapTuple	tup;
+		Oid			idx = get_relname_relid("pg_dist_shard_shardid_index",
+											PG_CATALOG_NAMESPACE);
+
+		rel = table_open(pgDistShardOid, AccessShareLock);
+		ScanKeyInit(&key, 2, BTEqualStrategyNumber, F_INT8EQ,
+					Int64GetDatum(shardId));
+		scan = systable_beginscan(rel, idx, OidIsValid(idx), NULL, 1, &key);
+		tup = systable_getnext(scan);
+		if (HeapTupleIsValid(tup))
+		{
+			bool	isnull = true;
+			Datum	d = heap_getattr(tup, 1 /* logicalrelid */,
+									 RelationGetDescr(rel), &isnull);
+
+			if (!isnull)
+				logicalRelid = DatumGetObjectId(d);
+		}
+		systable_endscan(scan);
+		table_close(rel, AccessShareLock);
+	}
+	PG_CATCH();
+	{
+		FlushErrorState();
+		logicalRelid = InvalidOid;
+	}
+	PG_END_TRY();
+
+	return OidIsValid(logicalRelid) && ShardGuardIsReferenceTable(logicalRelid);
+}
+
+/* 表达式树遍历：任何 FuncExpr 命中禁用清单即报错（引用表新节点入簇同步副本除外） */
 static bool
 shard_guard_expr_walker(Node *node, void *context)
 {
@@ -369,7 +426,9 @@ shard_guard_expr_walker(Node *node, void *context)
 		return false;
 
 	if (IsA(node, FuncExpr) &&
-		shard_guard_func_banned(((FuncExpr *) node)->funcid, &name))
+		shard_guard_func_banned(((FuncExpr *) node)->funcid, &name) &&
+		!(strcmp(name, "citus_copy_shard_placement") == 0 &&
+		  shard_guard_is_reference_shard((FuncExpr *) node)))
 		ereport(ERROR,
 				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
 				 errmsg("T4.6/§9.2：%s() 在分片打标集群上被禁用", name),

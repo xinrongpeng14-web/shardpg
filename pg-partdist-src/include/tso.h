@@ -36,6 +36,13 @@ extern void TsoSetCoordinator(int64 coord_gsid);
 extern void TsoDefineGUCs(void);
 extern void RequestTsoShmem(void);
 extern void TsoShmemInit(void);
+extern bool TsoIsLocalMaster(void);
+extern int64 TsoLocalStartTs(int32 node, int64 oldest);
+extern int64 TsoLocalStartTsBatch(int32 node, int64 oldest, int32 count);
+extern int64 TsoLocalCommitTs(void);
+extern int64 TsoLocalCommitTsBatch(int32 count);
+extern int32 TsoLocalHeartbeat(int32 node, int64 oldest);
+extern int64 TsoLocalGlobalSafeTs(void);
 
 /* ---- T3.2 worker 取号通路（tso_client.c） ---- */
 extern void TsoClientDefineGUCs(void);

@@ -276,39 +276,52 @@ tso_service_gate(void)
 						 TSO_BOOT_MARKER, TSO_HWM_FILE)));
 }
 
-/* 发一个号（须持排它锁；首次服务顺带落 boot 标记） */
+/* 发 count 个连续号（须持排它锁；首次服务顺带落 boot 标记），返回首号 base_ts */
 static int64
-tso_next_locked(void)
+tso_next_batch_locked(int32 count)
 {
+	int64		base_ts;
+
 	if (!TsoCtl->served)
 	{
 		tso_write_boot_marker();
 		TsoCtl->served = true;
 	}
 	/* P7-N101：号用到上限就先把上限推一段、落盘，再发 */
-	if (TsoCtl->counter >= TsoCtl->reserved)
+	if (TsoCtl->counter + count > TsoCtl->reserved)
 	{
-		int64		new_res = TsoCtl->counter + TSO_RESERVE_STEP;
+		int64		step = Max((int64) TSO_RESERVE_STEP, (int64) count);
+		int64		new_res = TsoCtl->counter + step;
 
 		tso_persist_hwm(new_res, TsoCtl->safe_ts);
 		TsoCtl->reserved = new_res;
 	}
-	return TsoCtl->counter++;
+	base_ts = TsoCtl->counter;
+	TsoCtl->counter += count;
+	return base_ts;
 }
 
-/* ================= SQL 入口 ================= */
-
-/*
- * partdist_tso_start_ts(node, oldest) — 取 start_ts，发号即登记（§2.3）：
- * 同一临界区内先把该节点登记更新为 min(携带值, 新号)，再返回新号。
- * oldest = 0 表示"该节点当前无活跃快照"⇒ 新号即成为其最老活跃。
- */
-PG_FUNCTION_INFO_V1(partdist_tso_start_ts);
-Datum
-partdist_tso_start_ts(PG_FUNCTION_ARGS)
+static int64
+tso_next_locked(void)
 {
-	int32		node = PG_GETARG_INT32(0);
-	int64		oldest = PG_GETARG_INT64(1);
+	return tso_next_batch_locked(1);
+}
+
+bool
+TsoIsLocalMaster(void)
+{
+	return tso_master && TsoCtl != NULL;
+}
+
+int64
+TsoLocalStartTs(int32 node, int64 oldest)
+{
+	return TsoLocalStartTsBatch(node, oldest, 1);
+}
+
+int64
+TsoLocalStartTsBatch(int32 node, int64 oldest, int32 count)
+{
 	int64		ts;
 	int			i;
 	int			free_i = -1;
@@ -319,9 +332,13 @@ partdist_tso_start_ts(PG_FUNCTION_ARGS)
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("node 须 >=0、oldest 须 >=0（0=无活跃快照）")));
+	if (count <= 0 || count > 4096)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("start_ts batch count 须在 1..4096 之间")));
 
 	LWLockAcquire(TsoCtl->lock, LW_EXCLUSIVE);
-	ts = tso_next_locked();
+	ts = tso_next_batch_locked(count);
 
 	for (i = 0; i < TSO_MAX_NODES; i++)
 	{
@@ -350,7 +367,59 @@ partdist_tso_start_ts(PG_FUNCTION_ARGS)
 													tso_lease_ms);
 	LWLockRelease(TsoCtl->lock);
 
-	PG_RETURN_INT64(ts);
+	return ts;
+}
+
+int64
+TsoLocalCommitTs(void)
+{
+	return TsoLocalCommitTsBatch(1);
+}
+
+int64
+TsoLocalCommitTsBatch(int32 count)
+{
+	int64		base_ts;
+
+	tso_service_gate();
+	if (count <= 0 || count > 4096)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("batch count 须在 1..4096 之间")));
+
+	LWLockAcquire(TsoCtl->lock, LW_EXCLUSIVE);
+	base_ts = tso_next_batch_locked(count);
+	LWLockRelease(TsoCtl->lock);
+
+	return base_ts;
+}
+
+/* ================= SQL 入口 ================= */
+
+/*
+ * partdist_tso_start_ts(node, oldest) — 取 start_ts，发号即登记（§2.3）：
+ * 同一临界区内先把该节点登记更新为 min(携带值, 新号)，再返回新号。
+ * oldest = 0 表示"该节点当前无活跃快照"⇒ 新号即成为其最老活跃。
+ */
+PG_FUNCTION_INFO_V1(partdist_tso_start_ts);
+Datum
+partdist_tso_start_ts(PG_FUNCTION_ARGS)
+{
+	int32		node = PG_GETARG_INT32(0);
+	int64		oldest = PG_GETARG_INT64(1);
+
+	PG_RETURN_INT64(TsoLocalStartTs(node, oldest));
+}
+
+PG_FUNCTION_INFO_V1(partdist_tso_start_ts_batch);
+Datum
+partdist_tso_start_ts_batch(PG_FUNCTION_ARGS)
+{
+	int32		node = PG_GETARG_INT32(0);
+	int64		oldest = PG_GETARG_INT64(1);
+	int32		count = PG_GETARG_INT32(2);
+
+	PG_RETURN_INT64(TsoLocalStartTsBatch(node, oldest, count));
 }
 
 /* partdist_tso_commit_ts() — 取 commit_ts（非快照，不登记） */
@@ -358,15 +427,17 @@ PG_FUNCTION_INFO_V1(partdist_tso_commit_ts);
 Datum
 partdist_tso_commit_ts(PG_FUNCTION_ARGS)
 {
-	int64		ts;
+	PG_RETURN_INT64(TsoLocalCommitTs());
+}
 
-	tso_service_gate();
+/* partdist_tso_commit_ts_batch(count) — 批量取连续 commit_ts 区间 [base, base+count) */
+PG_FUNCTION_INFO_V1(partdist_tso_commit_ts_batch);
+Datum
+partdist_tso_commit_ts_batch(PG_FUNCTION_ARGS)
+{
+	int32		count = PG_GETARG_INT32(0);
 
-	LWLockAcquire(TsoCtl->lock, LW_EXCLUSIVE);
-	ts = tso_next_locked();
-	LWLockRelease(TsoCtl->lock);
-
-	PG_RETURN_INT64(ts);
+	PG_RETURN_INT64(TsoLocalCommitTsBatch(count));
 }
 
 /*
@@ -417,12 +488,9 @@ tso_compute_safe_locked(void)
  * 无事务也报"最老或无（0）"，即租约续期。返回 lease 毫秒数——worker 侧
  * 栅栏据此计算作废时限（先于 master 剔除生效）。
  */
-PG_FUNCTION_INFO_V1(partdist_tso_heartbeat);
-Datum
-partdist_tso_heartbeat(PG_FUNCTION_ARGS)
+int32
+TsoLocalHeartbeat(int32 node, int64 oldest)
 {
-	int32		node = PG_GETARG_INT32(0);
-	int64		oldest = PG_GETARG_INT64(1);
 	int			i;
 	int			free_i = -1;
 	TsoNodeEntry *e = NULL;
@@ -457,13 +525,11 @@ partdist_tso_heartbeat(PG_FUNCTION_ARGS)
 	}
 	LWLockRelease(TsoCtl->lock);
 
-	PG_RETURN_INT64((int64) tso_lease_ms);
+	return tso_lease_ms;
 }
 
-/* partdist_global_safe_ts() — 读出（P5 vacuum 的地基 + 验收观测点） */
-PG_FUNCTION_INFO_V1(partdist_global_safe_ts);
-Datum
-partdist_global_safe_ts(PG_FUNCTION_ARGS)
+int64
+TsoLocalGlobalSafeTs(void)
 {
 	int64		safe;
 
@@ -479,7 +545,25 @@ partdist_global_safe_ts(PG_FUNCTION_ARGS)
 	LWLockAcquire(TsoCtl->lock, LW_EXCLUSIVE);
 	safe = tso_compute_safe_locked();
 	LWLockRelease(TsoCtl->lock);
-	PG_RETURN_INT64(safe);
+	return safe;
+}
+
+PG_FUNCTION_INFO_V1(partdist_tso_heartbeat);
+Datum
+partdist_tso_heartbeat(PG_FUNCTION_ARGS)
+{
+	int32		node = PG_GETARG_INT32(0);
+	int64		oldest = PG_GETARG_INT64(1);
+
+	PG_RETURN_INT64((int64) TsoLocalHeartbeat(node, oldest));
+}
+
+/* partdist_global_safe_ts() — 读出（P5 vacuum 的地基 + 验收观测点） */
+PG_FUNCTION_INFO_V1(partdist_global_safe_ts);
+Datum
+partdist_global_safe_ts(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_INT64(TsoLocalGlobalSafeTs());
 }
 
 /* partdist_tso_status() — 观测/验收（不发号、不落标记；master 之外也可看） */

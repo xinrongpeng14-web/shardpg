@@ -97,7 +97,6 @@ ShardpgDdlDefineGucs(void)
 							 true,
 							 PGC_USERSET, 0,
 							 NULL, ShardpgAutoGlobalTxnAssign, NULL);
-	MarkGUCPrefixReserved("shardpg");
 }
 
 /* ---------------------------------------------------------------- 工具 */

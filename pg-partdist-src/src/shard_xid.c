@@ -35,6 +35,7 @@
 #include "nodes/parsenodes.h"
 #include "storage/fd.h"
 #include "utils/syscache.h"		/* P7-N40：孤儿登记 GC 判"表还在不在" */
+#include "port/atomics.h"
 #include "port/pg_crc32c.h"
 #include "access/xlog.h"			/* T7.22：GetXLogInsertRecPtr */
 #include "storage/ipc.h"
@@ -129,12 +130,21 @@ typedef struct ShardXidShadow
 	TransactionId next_hint;	/* redo 已见最大分片 xid + 1 */
 } ShardXidShadow;
 
+typedef struct ShardXidReplAllocCache
+{
+	Oid			shard_relid;	/* InvalidOid = 空 */
+	TransactionId disk_alloc;	/* 已持久写入 pg_shard_xid/<shard> 的 alloc 上界 */
+	uint64		disk_plsn;		/* 最近落盘的 alloc_plsn */
+} ShardXidReplAllocCache;
+
 typedef struct ShardXidState
 {
 	LWLock	   *lock;			/* 罩全部槽位；水位落盘也在锁内（每 4096 号
 								 * 才一次 fsync，见 SHARD_XID_BATCH） */
 	ShardXidSlot slots[SHARD_XID_MAX_SLOTS];
 	ShardXidShadow shadow[SHARD_XID_MAX_SLOTS];
+	ShardXidReplAllocCache repl_cache[SHARD_XID_MAX_SLOTS];
+	pg_atomic_uint64 mvcc_gen;	/* 无锁读代数：ShardMvccSetAdd/Remove 持锁递增 */
 
 	/*
 	 * T7.17：自动 vacuum 的轮转游标。
@@ -181,6 +191,7 @@ static struct
 {
 	Oid			shard;
 	TransactionId sxid;
+	int64		start_ts;
 }			xact_map[SHARD_XID_MAX_PER_XACT];
 static int	xact_map_n = 0;
 
@@ -242,12 +253,16 @@ static bool oid_whitelisted(ShardRelidsCfg *cfg, Oid relid);
 
 /* ---- T2.7：partition_map 驱动门控（mvcc 集合） ---- */
 
+static uint64 local_mvcc_gen = 0;
+static int    local_mvcc_n = 0;
+static Oid    local_mvcc_oids[SHARD_XID_MAX_SLOTS];
+
 static bool
 shard_mvcc_set_contains(Oid relid)
 {
 	int			n;
-	int			i;
-	bool		found = false;
+	int			lo, hi;
+	uint64		gen;
 
 	if (ShardXidCtl == NULL)
 		return false;
@@ -255,15 +270,36 @@ shard_mvcc_set_contains(Oid relid)
 	if (n == 0)
 		return false;
 
-	LWLockAcquire(ShardXidCtl->lock, LW_SHARED);
-	for (i = 0; i < ShardXidCtl->mvcc_n; i++)
-		if (ShardXidCtl->mvcc_set[i] == relid)
+	gen = pg_atomic_read_u64(&ShardXidCtl->mvcc_gen);
+	pg_read_barrier();
+	if (gen != local_mvcc_gen || gen == 0)
+	{
+		LWLockAcquire(ShardXidCtl->lock, LW_SHARED);
+		gen = pg_atomic_read_u64(&ShardXidCtl->mvcc_gen);
+		local_mvcc_n = ShardXidCtl->mvcc_n;
+		if (local_mvcc_n > 0)
 		{
-			found = true;
-			break;
+			memcpy(local_mvcc_oids, ShardXidCtl->mvcc_set,
+				   sizeof(Oid) * local_mvcc_n);
+			qsort(local_mvcc_oids, local_mvcc_n, sizeof(Oid), oid_cmp_qsort);
 		}
-	LWLockRelease(ShardXidCtl->lock);
-	return found;
+		local_mvcc_gen = gen;
+		LWLockRelease(ShardXidCtl->lock);
+	}
+
+	lo = 0;
+	hi = local_mvcc_n - 1;
+	while (lo <= hi)
+	{
+		int mid = (lo + hi) / 2;
+		if (local_mvcc_oids[mid] == relid)
+			return true;
+		if (local_mvcc_oids[mid] < relid)
+			lo = mid + 1;
+		else
+			hi = mid - 1;
+	}
+	return false;
 }
 
 /* 门控是否开着（GUC 名单非空 或 有登记表）——各入口的零成本早退条件 */
@@ -573,7 +609,8 @@ shard_xid_reserve(Oid shard, ShardXidSlot *slot, TransactionId wm)
         ShardClogClearRange(shard, state.cleaned, state.tb, true);
         state.cleaned = state.tb;
     }
-    ShardClogClearRange(shard, slot->watermark, wm, false);
+    if (slot->trunc_before != 0)
+        ShardClogClearRange(shard, slot->watermark, wm, false);
     if (shard_vacuum_fault_point == 3)
         ereport(ERROR, (errmsg("shard xid fault: before_reserve")));
     ShardClogSetRedoFenceRange(shard, slot->watermark, wm, GetXLogInsertRecPtr());
@@ -798,31 +835,173 @@ ShardXidNextToIssue(Oid shard)
  * ★ 不动 claim_wm / 两个 vacuum 水位 —— 落盘是整文件覆写，它们必须原样带回
  *   （T5.1 记要里那条"任何一次落盘不带上它们就会抹成 0"的教训）。
  */
+static void
+shard_xid_invalidate_repl_cache_locked(Oid shard)
+{
+    int i;
+    for (i = 0; i < SHARD_XID_MAX_SLOTS; i++)
+    {
+        if (ShardXidCtl->repl_cache[i].shard_relid == shard)
+        {
+            memset(&ShardXidCtl->repl_cache[i], 0, sizeof(ShardXidReplAllocCache));
+            break;
+        }
+    }
+}
+
 /* Metadata reception must not claim RUNNING slots on a follower. Claim only
- * after the stream has caught up and the node is authorized to serve writes. */
+ * after the stream has caught up and the node is authorized to serve writes.
+ * R6 Fix #1: For Follower PartWAL marker reception (plsn > 0), reserve
+ * SHARD_XID_BATCH (4096) numbers per durable pg_shard_xid/<shard> write (exact
+ * parity with Leader's shard_xid_allocate!), eliminating 99.975% of per-marker
+ * durable_rename fsync storms under ShardXidCtl->lock! */
 static void
 shard_xid_receive_alloc(Oid shard, TransactionId wm, uint64 plsn)
 {
     ShardXidDiskState state;
-    int i;
+    TransactionId new_alloc;
+    int i, free_rc = -1;
+
     if (!TransactionIdIsNormal(wm) || wm > SHARD_XID_MASK)
         ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("invalid replicated shard xid watermark %u", wm)));
+
+    if (plsn > 0)
+    {
+        bool covered = false;
+        LWLockAcquire(ShardXidCtl->lock, LW_SHARED);
+        for (i = 0; i < SHARD_XID_MAX_SLOTS; i++)
+        {
+            if (ShardXidCtl->repl_cache[i].shard_relid == shard)
+            {
+                if (plsn <= ShardXidCtl->repl_cache[i].disk_plsn ||
+                    !ShardXidFollows(wm, ShardXidCtl->repl_cache[i].disk_alloc))
+                    covered = true;
+                break;
+            }
+        }
+        if (covered)
+        {
+            for (i = 0; i < SHARD_XID_MAX_SLOTS; i++)
+            {
+                if (ShardXidCtl->slots[i].shard_relid == shard)
+                {
+                    covered = false; /* slot attached: update under exclusive lock */
+                    break;
+                }
+            }
+        }
+        LWLockRelease(ShardXidCtl->lock);
+        if (covered)
+            return;
+    }
+
     LWLockAcquire(ShardXidCtl->lock, LW_EXCLUSIVE);
     shard_xid_read_state(shard, &state);
     if ((plsn && plsn <= state.alloc_plsn) ||
         (!plsn && !ShardXidFollows(wm, state.alloc)))
     {
+        if (plsn > 0 && state.alloc != 0)
+        {
+            for (i = 0; i < SHARD_XID_MAX_SLOTS; i++)
+            {
+                if (ShardXidCtl->repl_cache[i].shard_relid == shard)
+                {
+                    ShardXidCtl->repl_cache[i].disk_alloc = state.alloc;
+                    ShardXidCtl->repl_cache[i].disk_plsn = state.alloc_plsn;
+                    break;
+                }
+                if (free_rc < 0 && ShardXidCtl->repl_cache[i].shard_relid == InvalidOid)
+                    free_rc = i;
+            }
+            if (i == SHARD_XID_MAX_SLOTS && free_rc >= 0)
+            {
+                ShardXidCtl->repl_cache[free_rc].shard_relid = shard;
+                ShardXidCtl->repl_cache[free_rc].disk_alloc = state.alloc;
+                ShardXidCtl->repl_cache[free_rc].disk_plsn = state.alloc_plsn;
+            }
+        }
         LWLockRelease(ShardXidCtl->lock);
         return;
     }
-    state.alloc = wm;
+
+    if (plsn > 0 && !ShardXidFollows(wm, state.alloc))
+    {
+        /* Disk alloc already >= wm; cache in shmem and update attached slot if any */
+        for (i = 0; i < SHARD_XID_MAX_SLOTS; i++)
+        {
+            if (ShardXidCtl->repl_cache[i].shard_relid == shard)
+            {
+                ShardXidCtl->repl_cache[i].disk_alloc = state.alloc;
+                ShardXidCtl->repl_cache[i].disk_plsn = Max(state.alloc_plsn, plsn);
+                break;
+            }
+            if (free_rc < 0 && ShardXidCtl->repl_cache[i].shard_relid == InvalidOid)
+                free_rc = i;
+        }
+        if (i == SHARD_XID_MAX_SLOTS && free_rc >= 0)
+        {
+            ShardXidCtl->repl_cache[free_rc].shard_relid = shard;
+            ShardXidCtl->repl_cache[free_rc].disk_alloc = state.alloc;
+            ShardXidCtl->repl_cache[free_rc].disk_plsn = Max(state.alloc_plsn, plsn);
+        }
+        for (i = 0; i < SHARD_XID_MAX_SLOTS; i++)
+            if (ShardXidCtl->slots[i].shard_relid == shard)
+            {
+                ShardXidCtl->slots[i].watermark = state.alloc;
+                if (ShardXidFollows(wm, ShardXidCtl->slots[i].next_xid))
+                    ShardXidCtl->slots[i].next_xid = wm;
+                break;
+            }
+        LWLockRelease(ShardXidCtl->lock);
+        return;
+    }
+
+    new_alloc = wm;
+    if (plsn > 0)
+    {
+        uint32 dist = ShardXidDistance(state.tb, wm);
+        if (dist < (uint32) shard_xid_stop_age)
+        {
+            uint32 extra = Min((uint32) (SHARD_XID_BATCH - 1),
+                               (uint32) shard_xid_stop_age - dist - 1);
+            TransactionId cand = ShardXidAdvance(wm, extra);
+            while (extra > 0 && ShardXidDistance(state.tb, cand) >= (uint32) shard_xid_stop_age)
+                cand = ShardXidAdvance(wm, --extra);
+            new_alloc = cand;
+        }
+    }
+
+    state.alloc = new_alloc;
     if (plsn) state.alloc_plsn = plsn;
     shard_xid_write_state(shard, &state);
+
+    if (plsn > 0)
+    {
+        free_rc = -1;
+        for (i = 0; i < SHARD_XID_MAX_SLOTS; i++)
+        {
+            if (ShardXidCtl->repl_cache[i].shard_relid == shard)
+            {
+                ShardXidCtl->repl_cache[i].disk_alloc = new_alloc;
+                ShardXidCtl->repl_cache[i].disk_plsn = plsn;
+                break;
+            }
+            if (free_rc < 0 && ShardXidCtl->repl_cache[i].shard_relid == InvalidOid)
+                free_rc = i;
+        }
+        if (i == SHARD_XID_MAX_SLOTS && free_rc >= 0)
+        {
+            ShardXidCtl->repl_cache[free_rc].shard_relid = shard;
+            ShardXidCtl->repl_cache[free_rc].disk_alloc = new_alloc;
+            ShardXidCtl->repl_cache[free_rc].disk_plsn = plsn;
+        }
+    }
+
     for (i = 0; i < SHARD_XID_MAX_SLOTS; i++)
         if (ShardXidCtl->slots[i].shard_relid == shard)
         {
-            ShardXidCtl->slots[i].watermark = wm;
-            ShardXidCtl->slots[i].next_xid = wm;
+            ShardXidCtl->slots[i].watermark = new_alloc;
+            ShardXidCtl->slots[i].next_xid = new_alloc;
             break;
         }
     LWLockRelease(ShardXidCtl->lock);
@@ -893,9 +1072,12 @@ ShardVacuumSetWatermarks(Oid shard, TransactionId trunc_before,
 	LWLockAcquire(ShardXidCtl->lock, LW_EXCLUSIVE);
 	slot = shard_xid_slot_attach(shard, NULL);
 	if (ShardXidPrecedes(trunc_before, slot->trunc_before) || ShardXidPrecedes(vacuum_xid, slot->vacuum_xid))
+	{
+		LWLockRelease(ShardXidCtl->lock);
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("分片 %u 的 vacuum 水位不许后退", shard)));
+	}
 
 	/*
 	 * ★ 顺序要害（2026-08-18 实测踩到）：**先落盘、成功了才更新槽位**。
@@ -934,11 +1116,15 @@ ShardXidInstallBaseline(Oid shard, TransactionId alloc, TransactionId tb,
     state.tb = tb; state.vx = vx; state.cleaned = tb;
     state.alloc_plsn = state.reclaim_plsn = state.clog_plsn = plsn;
     if (ShardCommitHasActiveShard(shard))
+    {
+        LWLockRelease(ShardXidCtl->lock);
         ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("baseline replacement waits for local shard transactions to close")));
+    }
     if (alloc)
         ShardClogSetRedoFenceRange(shard, tb ? tb : FIRST_SHARD_XID, alloc, GetXLogInsertRecPtr());
     ShardClogClearAll(shard);
     shard_xid_write_state(shard, &state);
+    shard_xid_invalidate_repl_cache_locked(shard);
     for (i = 0; i < SHARD_XID_MAX_SLOTS; i++)
     {
         if (ShardXidCtl->slots[i].shard_relid == shard)
@@ -965,20 +1151,30 @@ ShardXidFinishReclaim(Oid shard, TransactionId tb, TransactionId vx)
     LWLockAcquire(ShardXidCtl->lock, LW_EXCLUSIVE);
     shard_xid_read_state(shard, &state);
     if (ShardXidPrecedes(tb, state.tb) || ShardXidPrecedes(vx, state.vx))
+    {
+        LWLockRelease(ShardXidCtl->lock);
         ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("shard %u reclaim frontier regressed", shard)));
+    }
     if (ShardCommitBlocksRange(shard, state.tb, tb))
+    {
+        LWLockRelease(ShardXidCtl->lock);
         ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("shard %u reclamation is blocked by an active transaction or decision", shard)));
+    }
     state.tb = tb; state.vx = vx;
     if (tb && state.claim != state.alloc && !ShardXidInRange(state.claim, tb, state.alloc))
         state.claim = tb;
     shard_xid_write_state(shard, &state);
     if (shard_vacuum_fault_point == 4)
+    {
+        LWLockRelease(ShardXidCtl->lock);
         ereport(ERROR, (errmsg("shard xid fault: after_reclaim_publish")));
+    }
     /* A crash here retries the same arc. Authorization and this clear share
      * the lock: no reused slot can be written while it is being erased. */
     removed = ShardClogClearRange(shard, state.cleaned, tb, true);
     state.cleaned = tb;
     shard_xid_write_state(shard, &state);
+    shard_xid_invalidate_repl_cache_locked(shard);
     for (i = 0; i < SHARD_XID_MAX_SLOTS; i++)
         if (ShardXidCtl->slots[i].shard_relid == shard)
         {
@@ -1033,9 +1229,12 @@ shard_xid_slot_attach(Oid shard, int *nclaimed)
 	}
 
 	if (free_slot == NULL)
+	{
+		LWLockRelease(ShardXidCtl->lock);
 		ereport(ERROR,
 				(errcode(ERRCODE_INSUFFICIENT_RESOURCES),
 				 errmsg("分片 xid 槽位用尽（上限 %d）", SHARD_XID_MAX_SLOTS)));
+	}
 
     {
         ShardXidDiskState disk;
@@ -1062,6 +1261,13 @@ shard_xid_slot_attach(Oid shard, int *nclaimed)
 			ceiling = ShardXidLater(ceiling, ShardXidCtl->shadow[i].next_hint);
 			break;
 		}
+	if (alloc_wm == 0 && ShardClogDirExists(shard))
+	{
+		TransactionId clog_next = ShardClogMaxPopulatedXid(shard);
+
+		if (TransactionIdIsNormal(clog_next))
+			ceiling = ShardXidLater(ceiling, clog_next);
+	}
 
 	if (claim_wm != ceiling)
 	{
@@ -1273,31 +1479,62 @@ shard_xid_allocate(Oid shard, TransactionId native_xid, int64 start_ts)
 				(errcode(ERRCODE_INTERNAL_ERROR),
 				 errmsg("pg_partdist 分片 xid 共享内存未初始化")));
 
-	LWLockAcquire(ShardXidCtl->lock, LW_EXCLUSIVE);
+	for (;;)
+	{
+		bool		claimed_running = false;
 
-	slot = shard_xid_slot_attach(shard, NULL);
+		LWLockAcquire(ShardXidCtl->lock, LW_EXCLUSIVE);
 
-    shard_xid_wraparound_gate(shard, slot);
-    if (slot->next_xid == slot->watermark)
-    {
-        uint32 available = (uint32) shard_xid_stop_age - shard_xid_age_locked(slot);
-        uint32 count = Min((uint32) SHARD_XID_BATCH, available);
-        TransactionId wm = ShardXidAdvance(slot->next_xid, count);
-        /* Skipping reserved 0/1/2 may add at most three to the distance. */
-        while (count && ShardXidDistance(slot->trunc_before, wm) > (uint32) shard_xid_stop_age)
-            wm = ShardXidAdvance(slot->next_xid, --count);
-        if (!count)
-            ereport(ERROR, (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED), errmsg("shard %u has no safe xid reservation", shard)));
-        shard_xid_reserve(shard, slot, wm);
-    }
-    result = slot->next_xid;
-    slot->next_xid = ShardXidAdvance(result, 1);
-    xact_map[xact_map_n].shard = shard;
-    xact_map[xact_map_n].sxid = result;
-    xact_map_n++;
-    ShardCommitRegisterRunning(shard, result, native_xid, start_ts);
+		slot = shard_xid_slot_attach(shard, NULL);
 
-	LWLockRelease(ShardXidCtl->lock);
+		shard_xid_wraparound_gate(shard, slot);
+		if (slot->next_xid == slot->watermark)
+		{
+			uint32		available = (uint32) shard_xid_stop_age - shard_xid_age_locked(slot);
+			uint32		count = Min((uint32) SHARD_XID_BATCH, available);
+			TransactionId wm = ShardXidAdvance(slot->next_xid, count);
+
+			/* Skipping reserved 0/1/2 may add at most three to the distance. */
+			while (count && ShardXidDistance(slot->trunc_before, wm) > (uint32) shard_xid_stop_age)
+				wm = ShardXidAdvance(slot->next_xid, --count);
+			if (!count)
+				ereport(ERROR, (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED), errmsg("shard %u has no safe xid reservation", shard)));
+			shard_xid_reserve(shard, slot, wm);
+		}
+		result = slot->next_xid;
+		slot->next_xid = ShardXidAdvance(result, 1);
+		ShardCommitInsertHashOnly(shard, result, native_xid);
+
+		LWLockRelease(ShardXidCtl->lock);
+
+		/* Write RUNNING clog slot outside ShardXidCtl->lock: fast path skips
+		 * pread completely unless test probe partdist_shard_clog_write was used. */
+		PG_TRY();
+		{
+			if (unlikely(shard_clog_manual_writes != 0))
+				claimed_running = ShardClogTrySetRunning(shard, result, start_ts);
+			else
+			{
+				ShardClogSetRunning(shard, result, start_ts);
+				claimed_running = true;
+			}
+		}
+		PG_CATCH();
+		{
+			ShardCommitRemove(shard, result);
+			PG_RE_THROW();
+		}
+		PG_END_TRY();
+
+		if (claimed_running)
+			break;
+		ShardCommitRemove(shard, result);
+	}
+
+	xact_map[xact_map_n].shard = shard;
+	xact_map[xact_map_n].sxid = result;
+	xact_map[xact_map_n].start_ts = start_ts;
+	xact_map_n++;
 	return result;
 }
 
@@ -1383,6 +1620,7 @@ ShardXidClaimOnPromote(Oid shard)
 		return 0;				/* shmem 未起（防御） */
 
 	LWLockAcquire(ShardXidCtl->lock, LW_EXCLUSIVE);
+	shard_xid_invalidate_repl_cache_locked(shard);
 
 	/* 槽位不在就按老路挂（挂槽本身即认领一次），在就强制再扫一遍 */
 	slot = shard_xid_slot_attach(shard, &n);
@@ -1594,10 +1832,18 @@ ShardXidMineForShard(Oid shard)
 void
 ShardXidPublishCommitTs(int64 cts)
 {
-	int			i;
+	Oid				shards[SHARD_XID_MAX_PER_XACT];
+	TransactionId	sxids[SHARD_XID_MAX_PER_XACT];
+	int				i;
 
+	if (xact_map_n <= 0)
+		return;
 	for (i = 0; i < xact_map_n; i++)
-		ShardCommitSetCommitTs(xact_map[i].shard, xact_map[i].sxid, cts);
+	{
+		shards[i] = xact_map[i].shard;
+		sxids[i] = xact_map[i].sxid;
+	}
+	ShardCommitSetCommitTsBatch(xact_map_n, shards, sxids, cts);
 }
 
 static void
@@ -1644,9 +1890,20 @@ shard_xid_xact_callback(XactEvent event, void *arg)
 
 		case XACT_EVENT_COMMIT:
 		case XACT_EVENT_PARALLEL_COMMIT:
-			/* 先翻临时提交表（删除条目=提交点，P1 桩），再清映射 */
-			for (i = 0; i < xact_map_n; i++)
-				ShardCommitMarkEnded(xact_map[i].shard, xact_map[i].sxid, true);
+			if (xact_map_n > 0)
+			{
+				Oid				shards[SHARD_XID_MAX_PER_XACT];
+				TransactionId	sxids[SHARD_XID_MAX_PER_XACT];
+				int64			stss[SHARD_XID_MAX_PER_XACT];
+
+				for (i = 0; i < xact_map_n; i++)
+				{
+					shards[i] = xact_map[i].shard;
+					sxids[i] = xact_map[i].sxid;
+					stss[i] = xact_map[i].start_ts;
+				}
+				ShardCommitMarkEndedBatch(xact_map_n, shards, sxids, stss, true);
+			}
 			xact_map_n = 0;
 			ShardClogAtCommit();	/* DROP TABLE 的文件 GC，提交才删 */
 			TsoClientClearActive();
@@ -1654,8 +1911,20 @@ shard_xid_xact_callback(XactEvent event, void *arg)
 
 		case XACT_EVENT_ABORT:
 		case XACT_EVENT_PARALLEL_ABORT:
-			for (i = 0; i < xact_map_n; i++)
-				ShardCommitMarkEnded(xact_map[i].shard, xact_map[i].sxid, false);
+			if (xact_map_n > 0)
+			{
+				Oid				shards[SHARD_XID_MAX_PER_XACT];
+				TransactionId	sxids[SHARD_XID_MAX_PER_XACT];
+				int64			stss[SHARD_XID_MAX_PER_XACT];
+
+				for (i = 0; i < xact_map_n; i++)
+				{
+					shards[i] = xact_map[i].shard;
+					sxids[i] = xact_map[i].sxid;
+					stss[i] = xact_map[i].start_ts;
+				}
+				ShardCommitMarkEndedBatch(xact_map_n, shards, sxids, stss, false);
+			}
 			xact_map_n = 0;
 			ShardClogAtAbort();
 			TsoClientClearActive();
@@ -1807,7 +2076,9 @@ ShardXidShmemInit(void)
 	{
 		memset(ShardXidCtl->slots, 0, sizeof(ShardXidCtl->slots));
 		memset(ShardXidCtl->shadow, 0, sizeof(ShardXidCtl->shadow));
+		memset(ShardXidCtl->repl_cache, 0, sizeof(ShardXidCtl->repl_cache));
 		memset(ShardXidCtl->mvcc_set, 0, sizeof(ShardXidCtl->mvcc_set));
+		pg_atomic_init_u64(&ShardXidCtl->mvcc_gen, 1);
 		ShardXidCtl->mvcc_n = 0;
 		ShardXidCtl->logical_fence_lsn = ShardLogicalFenceLoad();
 		ShardXidCtl->lock =
@@ -1876,6 +2147,8 @@ ShardMvccSetAdd(Oid relid)
 	/* 先写槽位再抬 mvcc_n——无锁快门读侧永远看不到未初始化的槽 */
 	ShardXidCtl->mvcc_set[ShardXidCtl->mvcc_n] = relid;
 	ShardXidCtl->mvcc_n++;
+	pg_write_barrier();
+	pg_atomic_fetch_add_u64(&ShardXidCtl->mvcc_gen, 1);
 	LWLockRelease(ShardXidCtl->lock);
 
 	/*
@@ -1911,6 +2184,7 @@ ShardXidSlotRelease(Oid relid)
 		return;
 
 	LWLockAcquire(ShardXidCtl->lock, LW_EXCLUSIVE);
+	shard_xid_invalidate_repl_cache_locked(relid);
 	for (i = 0; i < SHARD_XID_MAX_SLOTS; i++)
 	{
 		if (ShardXidCtl->slots[i].shard_relid == relid)
@@ -1957,6 +2231,8 @@ ShardMvccSetRemove(Oid relid)
 			ShardXidCtl->mvcc_set[i] =
 				ShardXidCtl->mvcc_set[ShardXidCtl->mvcc_n - 1];
 			ShardXidCtl->mvcc_n--;
+			pg_write_barrier();
+			pg_atomic_fetch_add_u64(&ShardXidCtl->mvcc_gen, 1);
 
 			/*
 			 * T7.22：最后一张打标表没了 ⇒ 立逻辑解码围栏。取当前插入位点：

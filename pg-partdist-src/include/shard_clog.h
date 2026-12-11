@@ -71,12 +71,18 @@ typedef struct ShardClogSlot
 /* 首写本分片时落 RUNNING 账（T3.3 起携带事务 start_ts；遗留模式 0）。
  * 只扩文件不 fsync。 */
 extern void ShardClogSetRunning(Oid shard, TransactionId sxid, int64 start_ts);
+extern bool ShardClogTrySetRunning(Oid shard, TransactionId sxid, int64 start_ts);
+extern volatile uint32 shard_clog_manual_writes;
 
 /* 写终局判决（COMMITTED / ABORTED），立即 fsync。幂等。
  * T3.3：COMMITTED 携带 TSO commit_ts（遗留模式 0——对一切快照可见，恰是
  * P2 语义）；ABORTED 恒 0。读改写保留既有 start_ts 列（§5.3 行五列）。 */
 extern void ShardClogSetVerdict(Oid shard, TransactionId sxid, bool committed,
 								int64 commit_ts);
+extern void ShardClogSetVerdictBatch(int n, const Oid *shards,
+									 const TransactionId *sxids,
+									 const int64 *start_tss,
+									 bool committed, int64 commit_ts);
 
 /* Prepare membership is maintained by shard_twophase.h. The clog status
  * remains TXN_RUNNING (IN_PROGRESS) until a terminal verdict is installed. */
@@ -144,6 +150,7 @@ extern int	ShardClogTruncate(Oid shard, TransactionId trunc_before);
 
 /* T7.4（R-P6-21）：本节点是否有该分片的 clog 目录 = 它是不是打标分片的持久证据 */
 extern bool ShardClogDirExists(Oid shard);
+extern TransactionId ShardClogMaxPopulatedXid(Oid shard);
 /* T7.30：建出 pg_shard_clog/<oid> 证据目录（幂等）。副本收到 CTRL SHARD_MVCC、
  * leader 登记打标时各调一次；T7.4 升主继承身份认的就是它。 */
 extern void ShardClogEnsureEvidence(Oid shard);

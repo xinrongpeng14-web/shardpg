@@ -169,13 +169,13 @@ shard_xid_state_ex(Oid shard, TransactionId sxid, TransactionId *native_xid,
 			LWLockRelease(ShardCommitLock);
 			break;				/* 已落账（或不在本次启动内）：往下查终局 */
 		}
+		if (native_xid && TransactionIdIsNormal(e->native_xid))
+			*native_xid = e->native_xid;
         if (e->prepared || !TransactionIdIsNormal(e->native_xid))
         {
             LWLockRelease(ShardCommitLock);
             break; /* prepared is a reclaim blocker; visibility consults clog */
         }
-		if (native_xid)
-			*native_xid = e->native_xid;
 		ects = e->commit_ts;
 		LWLockRelease(ShardCommitLock);
 
@@ -246,7 +246,7 @@ shard_xid_state_ex(Oid shard, TransactionId sxid, TransactionId *native_xid,
 			{
 				int64		my_ts = TsoGetStartTs();
 
-				if (my_ts > 0 && (int64) slot.start_ts <= my_ts &&
+				if (my_ts > 0 && (!strict || (int64) slot.start_ts <= my_ts) &&
 					slot.global_xid != 0)
 				{
 					int64		dcts = 0;
@@ -826,6 +826,44 @@ sv_satisfies_update(HeapTuple htup, CommandId curcid, Buffer buffer,
  * 表无持有者）直接 ERROR —— 静默返回会让调用方 BeingModified→等待→重评
  * 无限自旋；T2.4 认领落地后此路径改为触发认领。
  */
+/*
+ * Poll briefly for a 2PC PREPARED transaction's async decision to reach
+ * shard_xid_state, or raise a retryable serialization error on timeout.
+ */
+static bool
+sv_wait_prepared_decision(Oid shard, TransactionId sxid, TransactionId native)
+{
+	TimestampTz start;
+	int			wait_ms;
+
+	start = GetCurrentTimestamp();
+	wait_ms = (shard_commit_wait_timeout_ms > 0) ? shard_commit_wait_timeout_ms : 2000;
+	for (;;)
+	{
+		bool prepared = ShardTwoPhaseIsPrepared(shard, sxid);
+
+		CHECK_FOR_INTERRUPTS();
+		if (shard_xid_state(shard, sxid, NULL, NULL) != SXID_RUNNING)
+			return true;
+		if (!prepared && !TransactionIdIsValid(native))
+			return false;
+		if (TimestampDifferenceExceeds(start, GetCurrentTimestamp(), wait_ms))
+		{
+			if (!prepared)
+				return false;
+			break;
+		}
+		pg_usleep(5000L);
+	}
+	ereport(ERROR,
+			(errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
+			 errmsg("could not serialize access due to concurrent prepared transaction"),
+			 errdetail("分片 %u 上 2PC 事务（xid %u，原生 xid %u）处于未决准备态，判决尚未到达。",
+					   shard, sxid, native),
+			 errhint("重试事务。")));
+	return false;
+}
+
 static void
 sv_xmax_wait(struct RelationData *relation, TransactionId sxid,
 			 ItemPointer ctid, XLTW_Oper oper)
@@ -840,6 +878,9 @@ sv_xmax_wait(struct RelationData *relation, TransactionId sxid,
 		return;					/* 已结束，重评即可 */
 
 	if (!TransactionIdIsValid(native))
+	{
+		if (sv_wait_prepared_decision(shard, sxid, InvalidTransactionId))
+			return;
 		ereport(ERROR,
 				(errcode(ERRCODE_INTERNAL_ERROR),
 				 errmsg("分片 %u 的 xid %u 是无主 RUNNING（clog 未决且活跃表无持有者）",
@@ -847,6 +888,7 @@ sv_xmax_wait(struct RelationData *relation, TransactionId sxid,
 				 errdetail("认领（T2.4）已在 clog 咨询前运行——崩溃遗留不可能到达"
 						   "这里；同启动期内无主属异常（持有者后端消亡？）。"
 						   "报错好过忙等自旋。")));
+	}
 
 	if (TransactionIdIsCurrentTransactionId(native))
 		return;					/* 防御：自己等自己必死锁 */
@@ -856,11 +898,15 @@ sv_xmax_wait(struct RelationData *relation, TransactionId sxid,
 
 	if (shard_xid_state(shard, sxid, NULL, NULL) == SXID_RUNNING &&
 		!TransactionIdIsInProgress(native))
+	{
+		if (sv_wait_prepared_decision(shard, sxid, native))
+			return;
 		ereport(ERROR,
 				(errcode(ERRCODE_INTERNAL_ERROR),
 				 errmsg("分片 %u 的 xid %u 是无主 RUNNING 条目（持有者原生 xid %u 已不在）",
 						shard, sxid, native),
 				 errdetail("持有者后端异常消亡；等 T2.4 认领或重启集群。")));
+	}
 }
 
 /*
@@ -965,8 +1011,8 @@ static const ShardVisibilityHooks sv_hooks = {
 /* ---- 登记 / 结束标记 ---- */
 
 void
-ShardCommitRegisterRunning(Oid shard, TransactionId sxid,
-                           TransactionId native_xid, int64 start_ts)
+ShardCommitInsertHashOnly(Oid shard, TransactionId sxid,
+                          TransactionId native_xid)
 {
 	ShardCommitKey key;
 	ShardCommitEntry *e;
@@ -975,13 +1021,6 @@ ShardCommitRegisterRunning(Oid shard, TransactionId sxid,
 		ereport(ERROR,
 				(errcode(ERRCODE_INTERNAL_ERROR),
 				 errmsg("pg_partdist 分片活跃表未初始化")));
-
-	/*
-	 * T2.3：先落 clog RUNNING 账（§5.3"首写落账"），再进活跃表。落账失败则
-	 * 领号作废（跳号无害），fail-closed。此刻 sxid 尚未写进任何元组，读者
-	 * 不可能查到它 —— 两步之间无竞态窗。
-	 */
-	ShardClogSetRunning(shard, sxid, start_ts);
 
 	key.shard = shard;
 	key.sxid = sxid;
@@ -1000,30 +1039,43 @@ ShardCommitRegisterRunning(Oid shard, TransactionId sxid,
 	e->native_xid = native_xid;
 	e->commit_ts = 0;
 	e->prepared = false;
-    e->decision_pins = 0;
+	e->decision_pins = 0;
 	LWLockRelease(ShardCommitLock);
+}
+
+void
+ShardCommitRegisterRunning(Oid shard, TransactionId sxid,
+                           TransactionId native_xid, int64 start_ts)
+{
+	ShardClogSetRunning(shard, sxid, start_ts);
+	ShardCommitInsertHashOnly(shard, sxid, native_xid);
 }
 
 /*
  * P7-N92：登记本事务在该分片上的提交进度（-1 = 开始取 commit_ts；> 0 = 取到的号）。
- * 由 TsoStashCommitTs 在取号前后、PartDistTsoDtxDecisionTs 在决议号覆盖后调用
- * （经 ShardXidPublishCommitTs 遍历本事务碰过的分片）。条目不在（PREPARE 已摘、
- * 或从没进表）静默跳过。
  */
 void
 ShardCommitSetCommitTs(Oid shard, TransactionId sxid, int64 cts)
 {
-	ShardCommitKey key;
-	ShardCommitEntry *e;
+	ShardCommitSetCommitTsBatch(1, &shard, &sxid, cts);
+}
 
-	if (ShardCommitHash == NULL)
+void
+ShardCommitSetCommitTsBatch(int n, const Oid *shards,
+                            const TransactionId *sxids, int64 cts)
+{
+	int		i;
+
+	if (ShardCommitHash == NULL || n <= 0)
 		return;
-	key.shard = shard;
-	key.sxid = sxid;
 	LWLockAcquire(ShardCommitLock, LW_EXCLUSIVE);
-	e = (ShardCommitEntry *) hash_search(ShardCommitHash, &key, HASH_FIND, NULL);
-	if (e != NULL)
-		e->commit_ts = cts;
+	for (i = 0; i < n; i++)
+	{
+		ShardCommitKey   key = {shards[i], sxids[i]};
+		ShardCommitEntry *e = (ShardCommitEntry *) hash_search(ShardCommitHash, &key, HASH_FIND, NULL);
+		if (e != NULL)
+			e->commit_ts = cts;
+	}
 	LWLockRelease(ShardCommitLock);
 }
 
@@ -1037,6 +1089,47 @@ ShardCommitSetCommitTs(Oid shard, TransactionId sxid, int64 cts)
  * 可用的 ERROR 语义（提交后 ERROR 会引发对已提交事务的递归中止）——升
  * PANIC 借崩溃恢复走 0007 redo 重做落账，失败方式正确。
  */
+void
+ShardCommitMarkEndedBatch(int n, const Oid *shards,
+                          const TransactionId *sxids,
+                          const int64 *start_tss,
+                          bool committed)
+{
+	int		i;
+
+	if (ShardCommitHash == NULL || n <= 0)
+		return;
+
+	PG_TRY();
+	{
+		ShardClogSetVerdictBatch(n, shards, sxids, start_tss, committed,
+								 committed ? TsoStashedCommitTs() : 0);
+	}
+	PG_CATCH();
+	{
+		ereport(PANIC,
+				(errmsg("pg_partdist: 分片 clog 批量判决写入失败（n=%d，%s），"
+						"崩溃恢复将由补丁 0007 redo 补齐",
+						n, committed ? "COMMITTED" : "ABORTED")));
+	}
+	PG_END_TRY();
+
+	LWLockAcquire(ShardCommitLock, LW_EXCLUSIVE);
+	for (i = 0; i < n; i++)
+	{
+		ShardCommitKey    key = {shards[i], sxids[i]};
+		ShardCommitEntry *entry = hash_search(ShardCommitHash, &key, HASH_FIND, NULL);
+		if (entry && entry->decision_pins)
+		{
+			entry->native_xid = InvalidTransactionId;
+			entry->prepared = false;
+		}
+		else
+			hash_search(ShardCommitHash, &key, HASH_REMOVE, NULL);
+	}
+	LWLockRelease(ShardCommitLock);
+}
+
 void
 ShardCommitMarkEnded(Oid shard, TransactionId sxid, bool committed)
 {
