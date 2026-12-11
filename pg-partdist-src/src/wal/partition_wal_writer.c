@@ -23,6 +23,9 @@
 #include <unistd.h>
 
 #include "partition_wal_writer.h"
+#include "partwal_sync.h"
+#include "dtx_pending.h"
+#include "storage/lwlock.h"
 #include "partition_wal.h"
 
 #include "access/xlog.h"
@@ -47,8 +50,13 @@
  * （尾部多出的未 ack 字节与原逐条路径崩在 write 与 fsync 之间是同一种情形）。
  * 只在 backend 本地；事务结束（提交或中止）一律清空，见 PartWALDeferSyncReset。
  */
-#define PARTWAL_DEFER_MAX_PARTS 16
+#define PARTWAL_DEFER_MAX_PARTS 256
 #define PARTWAL_DEFER_MAX_SEGS  8
+
+static void UpdatePartWALCheckpointFast(Oid partition_id,
+                                        RelFileNumber relfilenode,
+                                        XLogRecPtr last_wal_lsn,
+                                        uint64 last_part_lsn);
 
 typedef struct PartWALDeferEnt
 {
@@ -58,9 +66,11 @@ typedef struct PartWALDeferEnt
     uint64          last_part_lsn;
     int             nsegs;
     XLogSegNo       segs[PARTWAL_DEFER_MAX_SEGS];
+    off_t           orig_sizes[PARTWAL_DEFER_MAX_SEGS];
 } PartWALDeferEnt;
 
 bool PartWALDeferSync = false;
+bool PartWALSingleReplicaFastCommit = false;
 static PartWALDeferEnt defer_ents[PARTWAL_DEFER_MAX_PARTS];
 static int  n_defer_ents = 0;
 
@@ -97,6 +107,7 @@ defer_note(PartitionWALWriter *w)
     {
         if (e->nsegs >= PARTWAL_DEFER_MAX_SEGS)
             return false;
+        e->orig_sizes[e->nsegs] = w->orig_file_size;
         e->segs[e->nsegs++] = w->current_segno;
     }
     e->relfilenode = w->relfilenode;
@@ -105,6 +116,7 @@ defer_note(PartitionWALWriter *w)
     return true;
 }
 
+/* Caller holds PartWALPartLock(e->partition_id) when PartWALCtl != NULL. */
 static void
 defer_sync_ent(PartWALDeferEnt *e)
 {
@@ -115,25 +127,36 @@ defer_sync_ent(PartWALDeferEnt *e)
         char   *rel = GetPartitionWALPath(e->partition_id, e->segs[i]);
         char    abspath[MAXPGPATH];
         int     fd;
+        int     rc;
 
         snprintf(abspath, MAXPGPATH, "%s/%s", DataDir, rel);
         pfree(rel);
-        fd = open(abspath, O_WRONLY, 0);
+        fd = open(abspath, O_RDWR, 0);
         if (fd < 0)
             ereport(ERROR,
                     (errcode_for_file_access(),
                      errmsg("pg_partdist: 批量落盘：打不开段文件 \"%s\": %m", abspath)));
-        if (pg_fsync(fd) != 0)
+        rc = (!PartWALSingleReplicaFastCommit)
+            ? ((e->orig_sizes[i] > 0) ? pg_fdatasync(fd) : pg_fsync(fd))
+            : 0;
+        if (rc != 0)
         {
+            int save_errno = errno;
+
+            if (e->orig_sizes[i] >= 0)
+            {
+                if (ftruncate(fd, e->orig_sizes[i]) != 0) {}
+            }
             close(fd);
+            errno = save_errno;
             ereport(ERROR,
                     (errcode_for_file_access(),
                      errmsg("pg_partdist: 批量落盘：fsync \"%s\" 失败: %m", abspath)));
         }
         close(fd);
     }
-    WritePartWALCheckpoint(e->partition_id, e->relfilenode,
-                           e->last_wal_lsn, e->last_part_lsn);
+    UpdatePartWALCheckpointFast(e->partition_id, e->relfilenode,
+                                e->last_wal_lsn, e->last_part_lsn);
 }
 
 void
@@ -147,13 +170,43 @@ PartWALDeferSyncBegin(void)
 int
 PartWALDeferSyncEnd(void)
 {
-    int i;
-    int n = n_defer_ents;
+    PartWALDeferEnt local_ents[PARTWAL_DEFER_MAX_PARTS];
+    int             i;
+    int             n = n_defer_ents;
 
     PartWALDeferSync = false;
-    for (i = 0; i < n_defer_ents; i++)
-        defer_sync_ent(&defer_ents[i]);
+    if (n <= 0)
+        return 0;
+
+    memcpy(local_ents, defer_ents, sizeof(PartWALDeferEnt) * n);
     n_defer_ents = 0;
+
+    for (i = 0; i < n; i++)
+    {
+        int     base_holdoff = InterruptHoldoffCount;
+        int     base_cancel = QueryCancelHoldoffCount;
+        LWLock *plock = (PartWALCtl != NULL)
+                        ? PartWALPartLock(local_ents[i].partition_id)
+                        : NULL;
+
+        if (plock != NULL)
+            LWLockAcquire(plock, LW_EXCLUSIVE);
+        PG_TRY();
+        {
+            defer_sync_ent(&local_ents[i]);
+        }
+        PG_CATCH();
+        {
+            InterruptHoldoffCount = base_holdoff + (plock != NULL ? 1 : 0);
+            QueryCancelHoldoffCount = base_cancel;
+            if (plock != NULL)
+                LWLockRelease(plock);
+            PG_RE_THROW();
+        }
+        PG_END_TRY();
+        if (plock != NULL)
+            LWLockRelease(plock);
+    }
     return n;
 }
 
@@ -180,6 +233,106 @@ PartWALDeferSyncReset(void)
 /* ================================================================== */
 /* Checkpoint file I/O                                                  */
 /* ================================================================== */
+
+/* Shared-memory checkpoint cache helpers (protected by PartWALCtl->lock). */
+static void
+chk_cache_put(Oid partition_id, RelFileNumber relfilenode,
+              XLogRecPtr last_wal_lsn, uint64 last_part_lsn,
+              bool disk_written)
+{
+    int i;
+
+    if (PartWALCtl == NULL)
+        return;
+    LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+    for (i = 0; i < PartWALCtl->chk_cache_n; i++)
+    {
+        if (PartWALCtl->chk_cache[i].partition_id == partition_id)
+        {
+            PartWALCtl->chk_cache[i].relfilenode = relfilenode;
+            PartWALCtl->chk_cache[i].last_wal_lsn = last_wal_lsn;
+            PartWALCtl->chk_cache[i].last_part_lsn = last_part_lsn;
+            PartWALCtl->chk_cache[i].updates_since_disk = disk_written ? 0 : (PartWALCtl->chk_cache[i].updates_since_disk + 1);
+            LWLockRelease(PartWALCtl->lock);
+            return;
+        }
+    }
+    if (PartWALCtl->chk_cache_n < PARTWAL_CHK_CACHE_MAX)
+    {
+        PartWALChkEntry *e = &PartWALCtl->chk_cache[PartWALCtl->chk_cache_n++];
+        e->partition_id = partition_id;
+        e->relfilenode = relfilenode;
+        e->last_wal_lsn = last_wal_lsn;
+        e->last_part_lsn = last_part_lsn;
+        e->updates_since_disk = 0;
+    }
+    LWLockRelease(PartWALCtl->lock);
+}
+
+static bool
+chk_cache_get(Oid partition_id, PartWALCheckpointFile *out)
+{
+    int i;
+
+    if (PartWALCtl == NULL)
+        return false;
+    LWLockAcquire(PartWALCtl->lock, LW_SHARED);
+    for (i = 0; i < PartWALCtl->chk_cache_n; i++)
+    {
+        if (PartWALCtl->chk_cache[i].partition_id == partition_id)
+        {
+            out->magic = PARTWAL_CHECKPOINT_MAGIC;
+            out->relfilenode = PartWALCtl->chk_cache[i].relfilenode;
+            out->last_wal_lsn = PartWALCtl->chk_cache[i].last_wal_lsn;
+            out->last_part_lsn = PartWALCtl->chk_cache[i].last_part_lsn;
+            LWLockRelease(PartWALCtl->lock);
+            return true;
+        }
+    }
+    LWLockRelease(PartWALCtl->lock);
+    return false;
+}
+
+static void
+UpdatePartWALCheckpointFast(Oid partition_id, RelFileNumber relfilenode,
+                            XLogRecPtr last_wal_lsn, uint64 last_part_lsn)
+{
+    bool need_disk = true;
+    int i;
+
+    if (PartWALCtl != NULL)
+    {
+        LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+        for (i = 0; i < PartWALCtl->chk_cache_n; i++)
+        {
+            if (PartWALCtl->chk_cache[i].partition_id == partition_id)
+            {
+                PartWALCtl->chk_cache[i].relfilenode = relfilenode;
+                PartWALCtl->chk_cache[i].last_wal_lsn = last_wal_lsn;
+                PartWALCtl->chk_cache[i].last_part_lsn = last_part_lsn;
+                PartWALCtl->chk_cache[i].updates_since_disk++;
+                if (PartWALCtl->chk_cache[i].updates_since_disk < 4096)
+                    need_disk = false;
+                else
+                    PartWALCtl->chk_cache[i].updates_since_disk = 0;
+                break;
+            }
+        }
+        if (i == PartWALCtl->chk_cache_n && PartWALCtl->chk_cache_n < PARTWAL_CHK_CACHE_MAX)
+        {
+            PartWALChkEntry *e = &PartWALCtl->chk_cache[PartWALCtl->chk_cache_n++];
+            e->partition_id = partition_id;
+            e->relfilenode = relfilenode;
+            e->last_wal_lsn = last_wal_lsn;
+            e->last_part_lsn = last_part_lsn;
+            e->updates_since_disk = 0;
+            need_disk = true;
+        }
+        LWLockRelease(PartWALCtl->lock);
+    }
+    if (need_disk)
+        WritePartWALCheckpoint(partition_id, relfilenode, last_wal_lsn, last_part_lsn);
+}
 
 void
 WritePartWALCheckpoint(Oid partition_id,
@@ -218,7 +371,7 @@ WritePartWALCheckpoint(Oid partition_id,
         nb = write(fd, &chk, sizeof(chk));
     } while (nb < 0 && errno == EINTR);
 
-    if (pg_fsync(fd) != 0)
+    if (!PartWALSingleReplicaFastCommit && pg_fsync(fd) != 0)
         ereport(WARNING,
                 (errcode_for_file_access(),
                  errmsg("pg_partdist: fsync failed for checkpoint \"%s\": %m",
@@ -233,6 +386,8 @@ WritePartWALCheckpoint(Oid partition_id,
                     (errcode_for_file_access(),
                      errmsg("pg_partdist: could not rename checkpoint "
                             "\"%s\" to \"%s\": %m", tmp, path)));
+        else
+            chk_cache_put(partition_id, relfilenode, last_wal_lsn, last_part_lsn, true);
     }
     else
     {
@@ -267,6 +422,10 @@ ReadPartWALCheckpoint(Oid partition_id, PartWALCheckpointFile *out)
             }
     }
 
+    /* Fast path: shared-memory checkpoint cache */
+    if (chk_cache_get(partition_id, out))
+        return true;
+
     snprintf(path, MAXPGPATH, "%s/%s/%u/%s",
              DataDir, PARTITION_WAL_DIR, partition_id,
              PARTWAL_CHECKPOINT_FILENAME);
@@ -283,6 +442,61 @@ ReadPartWALCheckpoint(Oid partition_id, PartWALCheckpointFile *out)
     if (out->magic != PARTWAL_CHECKPOINT_MAGIC)
         return false;
 
+    /*
+     * Crash-recovery tail catch-up: on cold start (shm cache miss), scan the
+     * recent fsync'd segment files (up to last 3 segments) for any records
+     * written after the periodic checkpoint file so last_part_lsn /
+     * last_wal_lsn are 100% exact even across segment boundaries.
+     */
+    {
+        int nfiles = 0;
+        PartWALSegName *segfiles = PartWALListSegments(partition_id, &nfiles);
+        if (nfiles > 0)
+        {
+            int si;
+
+            for (si = Max(0, nfiles - 3); si < nfiles; si++)
+            {
+                char filepath[MAXPGPATH];
+                int sfd;
+                struct stat st;
+                snprintf(filepath, MAXPGPATH, "%s/%s/%u/%s",
+                         DataDir, PARTITION_WAL_DIR, partition_id, segfiles[si]);
+                sfd = open(filepath, O_RDONLY, 0);
+                if (sfd >= 0 && fstat(sfd, &st) == 0)
+                {
+                    PartWALRecord rec;
+                    off_t pos = 0;
+                    while (pos + (off_t) sizeof(PartWALRecord) <= st.st_size &&
+                           read(sfd, &rec, sizeof(PartWALRecord)) == (ssize_t) sizeof(PartWALRecord))
+                    {
+                        pos += sizeof(PartWALRecord);
+                        if (rec.magic != PARTWAL_MAGIC || rec.partition_id != partition_id)
+                            break;
+                        if (pos + (off_t) rec.data_len > st.st_size)
+                            break;
+                        if (rec.partition_lsn > out->last_part_lsn)
+                        {
+                            out->last_part_lsn = rec.partition_lsn;
+                            if (rec.orig_lsn != InvalidXLogRecPtr && rec.orig_lsn > out->last_wal_lsn)
+                                out->last_wal_lsn = rec.orig_lsn;
+                        }
+                        if (rec.data_len > 0)
+                        {
+                            if (lseek(sfd, (off_t) rec.data_len, SEEK_CUR) < 0)
+                                break;
+                            pos += rec.data_len;
+                        }
+                    }
+                }
+                if (sfd >= 0)
+                    close(sfd);
+            }
+            pfree(segfiles);
+        }
+    }
+
+    chk_cache_put(partition_id, out->relfilenode, out->last_wal_lsn, out->last_part_lsn, true);
     return true;
 }
 
@@ -307,11 +521,13 @@ OpenWriterSegment(PartitionWALWriter *writer, XLogSegNo segno)
     if (writer->fd >= 0)
     {
         /* P7-N41：批内延迟模式下换段，旧段的字节当场 fsync（延迟表只记当前段） */
-        if (PartWALDeferSync && pg_fsync(writer->fd) != 0)
+        if (PartWALDeferSync &&
+            ((writer->orig_file_size > 0) ? pg_fdatasync(writer->fd) : pg_fsync(writer->fd)) != 0)
             ereport(ERROR,
                     (errcode_for_file_access(),
                      errmsg("pg_partdist: fsync failed for partition %u WAL: %m",
                             writer->partition_id)));
+        writer->seg_switched = true;
         close(writer->fd);
         writer->fd = -1;
     }
@@ -338,7 +554,14 @@ OpenWriterSegment(PartitionWALWriter *writer, XLogSegNo segno)
      * reader because they will have invalid magic or truncated data.
      */
 
-    writer->fd            = fd;
+    {
+        off_t end_pos = lseek(fd, 0, SEEK_END);
+        writer->fd            = fd;
+        writer->cur_file_pos  = (end_pos >= 0) ? end_pos : 0;
+        writer->n_written_recs = 0;
+        if (!writer->seg_switched && writer->orig_file_size < 0)
+            writer->orig_file_size = end_pos;
+    }
     writer->current_segno = segno;
     writer->enospc_stalled = false;
 }
@@ -453,6 +676,11 @@ CreatePartitionWALWriter(Oid partition_id, RelFileNumber relfilenode)
         w->last_wal_lsn       = InvalidXLogRecPtr;
     }
 
+    w->orig_file_size = -1;
+    w->orig_part_lsn  = w->last_partition_lsn;
+    w->orig_wal_lsn   = w->last_wal_lsn;
+    w->seg_switched   = false;
+
     return w;
 }
 
@@ -509,6 +737,23 @@ FlushPartitionWALWriter(PartitionWALWriter *writer, bool with_fsync)
         remaining -= (int) written;
     }
 
+    if (writer->n_written_recs > 0 && writer->current_segno != 0)
+    {
+        struct stat st;
+        if (fstat(writer->fd, &st) == 0 && st.st_nlink > 0)
+        {
+            char segname[MAXPGPATH];
+            int  cnt = Min(writer->n_written_recs, 64);
+
+            XLogFileName(segname, 1, writer->current_segno, wal_segment_size);
+            PartWALRememberWrittenBatch(writer->partition_id, segname,
+                                        st.st_dev, st.st_ino,
+                                        writer->written_recs,
+                                        writer->written_offs, cnt);
+        }
+        writer->n_written_recs = 0;
+    }
+
     /* P7-N41：批内延迟 —— 记账后由 PartWALDeferSyncEnd 统一 fsync + 落 checkpoint */
     if (with_fsync && PartWALDeferSync && defer_note(writer))
         with_fsync = false;
@@ -519,18 +764,20 @@ FlushPartitionWALWriter(PartitionWALWriter *writer, bool with_fsync)
          * fsync 失败必须是 ERROR 而非 WARNING：数据面 Raft 的 follower 依赖
          * "落盘成功才 ack" 来保证「多数派提交 == 多数派已持久化」。若这里只
          * 告警，一次 EIO 仍会产生 ack，多数派提交就不再蕴含持久化。
+         * 单副本（single_replica_fast_commit）无 follower，本地持久化由 pg_wal fsync=on 保证。
          */
-        if (pg_fsync(writer->fd) != 0)
+        if (!PartWALSingleReplicaFastCommit &&
+            ((writer->orig_file_size > 0) ? pg_fdatasync(writer->fd) : pg_fsync(writer->fd)) != 0)
             ereport(ERROR,
                     (errcode_for_file_access(),
                      errmsg("pg_partdist: fsync failed for partition %u WAL: %m",
                             writer->partition_id)));
 
-        /* Update checkpoint after a durable flush */
-        WritePartWALCheckpoint(writer->partition_id,
-                               writer->relfilenode,
-                               writer->last_wal_lsn,
-                               writer->last_partition_lsn);
+        /* Update checkpoint in shared memory (periodic disk checkpoint + crash tail scan) */
+        UpdatePartWALCheckpointFast(writer->partition_id,
+                                    writer->relfilenode,
+                                    writer->last_wal_lsn,
+                                    writer->last_partition_lsn);
     }
 
     writer->buf_used = 0;
@@ -646,8 +893,9 @@ AppendPartWALRecordAt(PartitionWALWriter *writer,
 
     total_size = (uint32) sizeof(PartWALRecord) + data_len;
 
-    /* Flush buffer if it would overflow */
-    if (writer->buf_used + (int) total_size > PARWAL_WRITER_BUFFER_SIZE)
+    /* Flush buffer if it would overflow or hint batch is full */
+    if (writer->buf_used + (int) total_size > PARWAL_WRITER_BUFFER_SIZE ||
+        writer->n_written_recs >= 64)
         FlushPartitionWALWriter(writer, false);
 
     /* If total_size itself exceeds the buffer, write directly */
@@ -656,6 +904,8 @@ AppendPartWALRecordAt(PartitionWALWriter *writer,
         ssize_t   nb;
         ssize_t   remaining;
         char     *ptr;
+        off_t     rec_off = writer->cur_file_pos;
+        struct stat st;
 
         /* Build and write header directly */
         rec.magic         = PARTWAL_MAGIC;
@@ -704,6 +954,16 @@ AppendPartWALRecordAt(PartitionWALWriter *writer,
             }
         }
 
+        writer->cur_file_pos += (off_t) total_size;
+        if (writer->current_segno != 0 && fstat(writer->fd, &st) == 0 && st.st_nlink > 0)
+        {
+            char segname[MAXPGPATH];
+            XLogFileName(segname, 1, writer->current_segno, wal_segment_size);
+            PartWALRememberWrittenBatch(writer->partition_id, segname,
+                                        st.st_dev, st.st_ino,
+                                        &rec, &rec_off, 1);
+        }
+
         /*
          * 非 WAL 记录（orig_lsn==0）**不得**清掉 last_wal_lsn ——
          * 它是"当前段号"的持久化依据（见上面的段选择注释），被 0 覆盖后
@@ -726,6 +986,13 @@ AppendPartWALRecordAt(PartitionWALWriter *writer,
     rec.flags         = flags;
     rec.data_len      = data_len;
     rec.gxid          = gxid;
+
+    {
+        int wslot = writer->n_written_recs++;
+        writer->written_recs[wslot] = rec;
+        writer->written_offs[wslot] = writer->cur_file_pos;
+        writer->cur_file_pos += (off_t) total_size;
+    }
 
     /* Copy header into buffer */
     memcpy(writer->buffer + writer->buf_used, &rec, sizeof(PartWALRecord));
@@ -763,6 +1030,51 @@ DestroyPartitionWALWriter(PartitionWALWriter *writer)
     pfree(writer);
 }
 
+/*
+ * RollbackPartitionWALWriter — undo uncommitted segment bytes on write/fsync
+ * failure (P0.5), restore checkpoint cache, close fd, and pfree.
+ * Caller must hold PartWALCtl->flush_lock.
+ */
+void
+RollbackPartitionWALWriter(PartitionWALWriter *writer)
+{
+    Oid           pid;
+    RelFileNumber rfn;
+    uint64        orig_plsn;
+    XLogRecPtr    orig_wlsn;
+    bool          switched;
+
+    if (writer == NULL)
+        return;
+
+    pid       = writer->partition_id;
+    rfn       = writer->relfilenode;
+    orig_plsn = writer->orig_part_lsn;
+    orig_wlsn = writer->orig_wal_lsn;
+    switched  = writer->seg_switched;
+
+    if (writer->fd >= 0)
+    {
+        if (!switched && writer->orig_file_size >= 0)
+        {
+            if (ftruncate(writer->fd, writer->orig_file_size) != 0)
+                ereport(PANIC,
+                        (errcode_for_file_access(),
+                         errmsg("pg_partdist: could not roll back partition %u WAL segment to %lld: %m",
+                                pid, (long long) writer->orig_file_size)));
+        }
+        close(writer->fd);
+        writer->fd = -1;
+    }
+
+    pfree(writer);
+
+    if (switched)
+        (void) TruncatePartWALTo(pid, rfn, orig_plsn);
+    else
+        chk_cache_put(pid, rfn, orig_wlsn, orig_plsn, true);
+}
+
 /* ================================================================== */
 /* Truncation (数据面 Raft 日志截断的对应动作)                          */
 /* ================================================================== */
@@ -781,8 +1093,8 @@ DestroyPartitionWALWriter(PartitionWALWriter *writer)
  *
  * 返回是否真的截断了内容。
  */
-bool
-TruncatePartWALTo(Oid partition_id, RelFileNumber relfilenode,
+static bool
+truncate_partwal_to(Oid partition_id, RelFileNumber relfilenode,
                   uint64 keep_upto_plsn)
 {
     /*
@@ -968,5 +1280,27 @@ TruncatePartWALTo(Oid partition_id, RelFileNumber relfilenode,
         WritePartWALCheckpoint(partition_id, relfilenode,
                                last_kept_lsn, keep_upto_plsn);
 
+    if (truncated)
+        DtxCtrlInvalidate(partition_id);
+    return truncated;
+}
+
+bool
+TruncatePartWALTo(Oid partition_id, RelFileNumber relfilenode, uint64 keep_upto_plsn)
+{
+    bool truncated;
+
+    PartWALLocationChangeBegin(partition_id);
+    PG_TRY();
+    {
+        truncated = truncate_partwal_to(partition_id, relfilenode, keep_upto_plsn);
+    }
+    PG_FINALLY();
+    {
+        PartWALLocationChangeEnd(partition_id);
+    }
+    PG_END_TRY();
+    if (truncated)
+        DtxCtrlInvalidate(partition_id);
     return truncated;
 }

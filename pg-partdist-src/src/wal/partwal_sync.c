@@ -35,6 +35,7 @@
 #include <unistd.h>
 
 #include "partwal_sync.h"
+#include "perf_stats.h"
 #include "partition_wal.h"
 #include "partition_wal_header.h"
 #include "partition_wal_writer.h"
@@ -47,6 +48,7 @@
 #include "access/rmgr.h"
 #include "access/xact.h"
 #include "catalog/storage_xlog.h"
+#include "common/hashfn.h"
 #include "access/xlog.h"
 #include "access/xlog_internal.h"
 #include "access/xloginsert.h"
@@ -61,7 +63,8 @@
 #include "utils/hsearch.h"
 #include "utils/memutils.h"
 #include "utils/timestamp.h"        /* GetCurrentTimestamp（TSO 就位前的时间源）*/
-#include "tso.h"                    /* T4.4：TsoMarkerCommitTs 换源 */
+#include "tso.h"                    /* T4.4：T4MarkerCommitTs 换源 */
+#include "dtx_participant.h"
 
 /*
  * 切主重构·prepare 接线（计划文档 §4 阶段 3 四步设计的第 2 步）。
@@ -74,7 +77,44 @@
  * 挂钩内部凑不齐多数派会 ERROR —— 事务在 prepare 即中止（步骤 4 语义）。
  */
 typedef void (*PartWALReplicateHook) (Oid partition_id);
+typedef void (*PartWALReplicateBatchHook) (const Oid *parts, int nparts, int *failed_idx_out);
 static void **partwal_replicate_hook_rv = NULL;
+static void **partwal_replicate_batch_hook_rv = NULL;
+/* Backend-local, scoped to DATA (1) or markers (2) in native PRE_PREPARE. */
+static int partwal_prepare_phase;
+static void PartWALFlushImpl(XLogRecPtr upto_lsn, bool write_marker, bool replicate);
+
+void
+PartWALFlushPrepare(bool markers)
+{
+    int saved = partwal_prepare_phase;
+    static void **phase_slot;
+    bool do_replicate = markers || !PartDistDtxHasPendingGid();
+
+    if (phase_slot == NULL)
+    {
+        phase_slot = find_rendezvous_variable("partdist_partwal_prepare_phase_v1");
+        *phase_slot = &partwal_prepare_phase;
+    }
+    partwal_prepare_phase = markers ? 2 : 1;
+    PG_TRY();
+    {
+        /*
+         * R1 single-pass PREPARE range confirmation:
+         * When a managed DTX PREPARE is in flight (PartDistDtxHasPendingGid()),
+         * the first call (markers=false) flushes & fsyncs DATA records to local
+         * pg_parwal strictly before PREPARE markers are appended, deferring
+         * Raft replication until markers=true so the contiguous [DATA..PREPARE]
+         * range is proposed and confirmed in a single Raft round per shard.
+         */
+        PartWALFlushImpl(InvalidXLogRecPtr, false, do_replicate);
+    }
+    PG_FINALLY();
+    {
+        partwal_prepare_phase = saved;
+    }
+    PG_END_TRY();
+}
 
 /* ================================================================== */
 /* Shmem names / tranche                                               */
@@ -165,6 +205,21 @@ FreePartWALPendingContent(void)
 static Oid *partwal_my_touched  = NULL;
 static int  partwal_my_ntouched = 0;
 static int  partwal_my_touched_cap = 0;
+static MemoryContext partwal_capture_cxt = NULL;
+
+void
+PartWALCaptureInit(void)
+{
+    if (partwal_capture_cxt == NULL)
+    {
+        /* Created while loading the extension, outside XLogInsert. The hook
+         * runs inside its caller's critical section; OOM there is necessarily
+         * PANIC, never permission to lose capture bytes and commit anyway. */
+        partwal_capture_cxt = AllocSetContextCreate(TopMemoryContext,
+            "PartWAL captured records", ALLOCSET_DEFAULT_SIZES);
+        MemoryContextAllowInCriticalSection(partwal_capture_cxt, true);
+    }
+}
 
 /*
  * PartWALNoteTouched — 登记"本事务写过分区 partition_id"。
@@ -186,7 +241,7 @@ PartWALNoteTouched(Oid partition_id)
     {
         int           new_cap = (partwal_my_touched_cap == 0)
                                 ? 8 : partwal_my_touched_cap * 2;
-        MemoryContext old = MemoryContextSwitchTo(TopMemoryContext);
+        MemoryContext old = MemoryContextSwitchTo(partwal_capture_cxt);
 
         partwal_my_touched = (partwal_my_touched == NULL)
             ? palloc(new_cap * sizeof(Oid))
@@ -283,7 +338,8 @@ RequestPartWALSyncShmem(void)
     RequestAddinShmemSpace(sizeof(PartWALCtlData));
     RequestAddinShmemSpace(hash_estimate_size(PARTWAL_RELFHASH_SIZE,
                                                sizeof(PartWALRelEntry)));
-    RequestNamedLWLockTranche(PARTWAL_SYNC_LOCK_TRANCHE, 1);
+    RequestNamedLWLockTranche(PARTWAL_SYNC_LOCK_TRANCHE,
+                              4 + PARTWAL_PART_LOCK_SLOTS);
 }
 
 Size
@@ -296,8 +352,9 @@ PartWALSyncShmemSize(void)
 void
 PartWALSyncShmemInit(void)
 {
-    bool    found;
-    HASHCTL ctl;
+    bool         found;
+    HASHCTL      ctl;
+    LWLockPadded *tranche = GetNamedLWLockTranche(PARTWAL_SYNC_LOCK_TRANCHE);
 
     PartWALCtl = (PartWALCtlData *)
         ShmemInitStruct(PARTWAL_CTL_SHMEM_NAME,
@@ -305,7 +362,15 @@ PartWALSyncShmemInit(void)
                         &found);
     if (!found)
     {
-        PartWALCtl->lock              = &GetNamedLWLockTranche(PARTWAL_SYNC_LOCK_TRANCHE)[0].lock;
+        for (int i = 0; i < PARTWAL_RELFILTER_WORDS; i++)
+            pg_atomic_init_u32(&PartWALCtl->registered_bits[i], 0);
+        for (int i = 0; i < PARTWAL_PART_LOCK_SLOTS; i++)
+        {
+            pg_atomic_init_u32(&PartWALCtl->part_lock_oids[i], 0);
+            PartWALCtl->part_locks[i] = &tranche[2 + i].lock;
+        }
+        PartWALCtl->lock              = &tranche[0].lock;
+        PartWALCtl->flush_lock        = &tranche[1].lock;
         PartWALCtl->write_pos         = 0;
         PartWALCtl->flushed_upto      = InvalidXLogRecPtr;
         PartWALCtl->freeze_last_check = 0;
@@ -318,6 +383,13 @@ PartWALSyncShmemInit(void)
         PartWALCtl->lost_overflow     = false;
         PartWALCtl->diverged_pending  = true;   /* 重启前留下的分叉标记也要修 */
         PartWALCtl->repair_last_try   = 0;
+        PartWALCtl->chk_cache_n       = 0;
+        memset(PartWALCtl->chk_cache, 0, sizeof(PartWALCtl->chk_cache));
+        PartWALCtl->fmap_cache_n      = 0;
+        memset(PartWALCtl->fmap_cache, 0, sizeof(PartWALCtl->fmap_cache));
+        PartWALCtl->marker_queue_lock = &tranche[2 + PARTWAL_PART_LOCK_SLOTS].lock;
+        PartWALCtl->marker_sync_lock  = &tranche[3 + PARTWAL_PART_LOCK_SLOTS].lock;
+        memset(PartWALCtl->marker_slots, 0, sizeof(PartWALCtl->marker_slots));
         memset(PartWALCtl->slots, 0, sizeof(PartWALCtl->slots));
     }
 
@@ -332,15 +404,191 @@ PartWALSyncShmemInit(void)
                                     HASH_ELEM | HASH_BLOBS | HASH_SHARED_MEM);
 }
 
+int
+PartWALPartLockIndex(Oid partition_id)
+{
+    uint32 h = murmurhash32((uint32) partition_id) & (PARTWAL_PART_LOCK_SLOTS - 1);
+    uint32 probe;
+
+    if (PartWALCtl == NULL || !OidIsValid(partition_id))
+        return 0;
+
+    for (probe = 0; probe < PARTWAL_PART_LOCK_SLOTS; probe++)
+    {
+        uint32 idx = (h + probe) & (PARTWAL_PART_LOCK_SLOTS - 1);
+        uint32 cur = pg_atomic_read_u32(&PartWALCtl->part_lock_oids[idx]);
+
+        if (cur == (uint32) partition_id)
+            return (int) idx;
+        if (cur == 0)
+        {
+            uint32 expected = 0;
+
+            if (pg_atomic_compare_exchange_u32(&PartWALCtl->part_lock_oids[idx],
+                                               &expected, (uint32) partition_id))
+                return (int) idx;
+            if (expected == (uint32) partition_id)
+                return (int) idx;
+        }
+    }
+    return (int) h;
+}
+
+LWLock *
+PartWALPartLock(Oid partition_id)
+{
+    return PartWALCtl->part_locks[PartWALPartLockIndex(partition_id)];
+}
+
+/*
+ * R6 Follower applied_part_lsn shared-memory cache:
+ * Returns true if shmem absorbed the update AND the SQL row in
+ * partdist.follower_partition_map is already created and within the 256-wave
+ * amortization window (so the caller can skip SPI + follower pg_wal fdatasync).
+ * Returns false on first update after boot/invalidation or every 256th update.
+ */
+bool
+PartWALNoteFollowerApplied(Oid partition_id, int64 plsn)
+{
+    int  i;
+    bool absorbed = false;
+
+    if (PartWALCtl == NULL || !OidIsValid(partition_id) || plsn <= 0)
+        return false;
+
+    LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+    for (i = 0; i < PartWALCtl->fmap_cache_n; i++)
+    {
+        PartWALFmapEntry *e = &PartWALCtl->fmap_cache[i];
+        if (e->partition_id == partition_id)
+        {
+            if (plsn > e->applied_part_lsn)
+                e->applied_part_lsn = plsn;
+            if (e->row_in_sql && e->updates_since_sql < 256)
+            {
+                e->updates_since_sql++;
+                absorbed = true;
+            }
+            LWLockRelease(PartWALCtl->lock);
+            return absorbed;
+        }
+    }
+    if (PartWALCtl->fmap_cache_n < PARTWAL_CHK_CACHE_MAX)
+    {
+        PartWALFmapEntry *e = &PartWALCtl->fmap_cache[PartWALCtl->fmap_cache_n++];
+        e->partition_id = partition_id;
+        e->applied_part_lsn = plsn;
+        e->updates_since_sql = 0;
+        e->row_in_sql = false;
+    }
+    LWLockRelease(PartWALCtl->lock);
+    return false;
+}
+
+void
+PartWALMarkFollowerSqlFlushed(Oid partition_id, int64 plsn)
+{
+    int i;
+
+    if (PartWALCtl == NULL || !OidIsValid(partition_id) || plsn <= 0)
+        return;
+
+    LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+    for (i = 0; i < PartWALCtl->fmap_cache_n; i++)
+    {
+        PartWALFmapEntry *e = &PartWALCtl->fmap_cache[i];
+        if (e->partition_id == partition_id)
+        {
+            if (plsn > e->applied_part_lsn)
+                e->applied_part_lsn = plsn;
+            e->updates_since_sql = 0;
+            e->row_in_sql = true;
+            LWLockRelease(PartWALCtl->lock);
+            return;
+        }
+    }
+    if (PartWALCtl->fmap_cache_n < PARTWAL_CHK_CACHE_MAX)
+    {
+        PartWALFmapEntry *e = &PartWALCtl->fmap_cache[PartWALCtl->fmap_cache_n++];
+        e->partition_id = partition_id;
+        e->applied_part_lsn = plsn;
+        e->updates_since_sql = 0;
+        e->row_in_sql = true;
+    }
+    LWLockRelease(PartWALCtl->lock);
+}
+
+int64
+PartWALGetFollowerAppliedShmem(Oid partition_id)
+{
+    int   i;
+    int64 res = 0;
+
+    if (PartWALCtl == NULL || !OidIsValid(partition_id))
+        return 0;
+
+    LWLockAcquire(PartWALCtl->lock, LW_SHARED);
+    for (i = 0; i < PartWALCtl->fmap_cache_n; i++)
+    {
+        if (PartWALCtl->fmap_cache[i].partition_id == partition_id)
+        {
+            res = PartWALCtl->fmap_cache[i].applied_part_lsn;
+            break;
+        }
+    }
+    LWLockRelease(PartWALCtl->lock);
+    return res;
+}
+
+void
+PartWALInvalidateFollowerApplied(Oid partition_id)
+{
+    int i;
+
+    if (PartWALCtl == NULL || !OidIsValid(partition_id))
+        return;
+
+    LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+    for (i = 0; i < PartWALCtl->fmap_cache_n; i++)
+    {
+        if (PartWALCtl->fmap_cache[i].partition_id == partition_id)
+        {
+            PartWALCtl->fmap_cache[i].applied_part_lsn = 0;
+            PartWALCtl->fmap_cache[i].updates_since_sql = 0;
+            PartWALCtl->fmap_cache[i].row_in_sql = false;
+            break;
+        }
+    }
+    LWLockRelease(PartWALCtl->lock);
+}
+
 /* ================================================================== */
 /* Registration                                                        */
 /* ================================================================== */
+
+/* A clear bit rules out a mapping. Collisions and reused relfilenumbers
+ * always take the original locked lookup. Do not clear bits on removal. */
+static inline uint32
+partwal_relfilter_bit(RelFileNumber relfilenode)
+{
+    return murmurhash32(relfilenode) % (32 * PARTWAL_RELFILTER_WORDS);
+}
+
+static inline bool
+partwal_maybe_registered(RelFileNumber relfilenode)
+{
+    uint32 bit = partwal_relfilter_bit(relfilenode);
+
+    return (pg_atomic_read_u32(&PartWALCtl->registered_bits[bit / 32]) &
+            (1U << (bit % 32))) != 0;
+}
 
 void
 PartWALSyncRegister(Oid partition_id, RelFileNumber relfilenode)
 {
     PartWALRelEntry *entry;
     bool             found;
+    uint32           bit;
 
     if (PartWALRelHash == NULL || PartWALCtl == NULL)
         return;
@@ -351,6 +599,12 @@ PartWALSyncRegister(Oid partition_id, RelFileNumber relfilenode)
     entry = (PartWALRelEntry *)
         hash_search(PartWALRelHash, &relfilenode, HASH_ENTER, &found);
     entry->partition_id = partition_id;
+    if (!found)
+    {
+        bit = partwal_relfilter_bit(relfilenode);
+        pg_atomic_fetch_or_u32(&PartWALCtl->registered_bits[bit / 32],
+                               1U << (bit % 32));
+    }
     LWLockRelease(PartWALCtl->lock);
 }
 
@@ -361,7 +615,7 @@ PartWALSyncIsRegistered(RelFileNumber relfilenode)
 
     if (PartWALRelHash == NULL || PartWALCtl == NULL)
         return false;
-    if (!RelFileNumberIsValid(relfilenode))
+    if (!RelFileNumberIsValid(relfilenode) || !partwal_maybe_registered(relfilenode))
         return false;
 
     LWLockAcquire(PartWALCtl->lock, LW_SHARED);
@@ -412,7 +666,18 @@ PartWALInsert(XLogRecPtr end_lsn,
     if (nblocks == 0)
     {
         if (rmid != RM_SMGR_ID ||
-            !SmgrRecordGetLocator(record_data, record_len, info, &smgr_loc))
+            !SmgrRecordGetLocator(record_data, record_len, info, &smgr_loc) ||
+            !partwal_maybe_registered(smgr_loc.relNumber))
+            return;
+    }
+    else
+    {
+        /* Most autonomous Raft store WAL belongs to ordinary PG relations.
+         * Inspect every block before excluding a multi-block record. */
+        for (i = 0; i < nblocks; i++)
+            if (partwal_maybe_registered(blocks[i].rlocator.relNumber))
+                break;
+        if (i == nblocks)
             return;
     }
 
@@ -499,6 +764,7 @@ PartWALInsert(XLogRecPtr end_lsn,
         slot->rmid         = rmid;
         slot->info         = info;
         slot->valid        = true;
+        slot->draining     = false;
         slot->backend_id   = MyBackendId;
 
         PartWALCtl->write_pos =
@@ -545,7 +811,7 @@ PartWALInsert(XLogRecPtr end_lsn,
         {
             int new_cap = (partwal_pending_cap == 0) ? 64
                                                      : partwal_pending_cap * 2;
-            old = MemoryContextSwitchTo(TopMemoryContext);
+            old = MemoryContextSwitchTo(partwal_capture_cxt);
             partwal_pending = (partwal_pending == NULL)
                 ? palloc(new_cap * sizeof(PartWALPendingContent))
                 : repalloc(partwal_pending,
@@ -554,7 +820,7 @@ PartWALInsert(XLogRecPtr end_lsn,
             partwal_pending_cap = new_cap;
         }
 
-        old  = MemoryContextSwitchTo(TopMemoryContext);
+        old  = MemoryContextSwitchTo(partwal_capture_cxt);
         copy = palloc(record_len);
         memcpy(copy, record_data, record_len);
         MemoryContextSwitchTo(old);
@@ -757,7 +1023,7 @@ ReadRawWALRecordAt(XLogRecPtr start_lsn, XLogRecPtr expect_end_lsn,
 /* Group commit: returns immediately if flushed_upto >= upto_lsn.     */
 /* ================================================================== */
 
-#define PARTWAL_WRITER_CACHE_MAX  32
+#define PARTWAL_WRITER_CACHE_MAX  256
 
 /*
  * 排空顺序的排序缓冲与比较器（见 PartWALFlush 里 drain_order 的长注释）。
@@ -767,7 +1033,31 @@ ReadRawWALRecordAt(XLogRecPtr start_lsn, XLogRecPtr expect_end_lsn,
  * 锁下不 palloc。static 在这里安全：PartWALFlush 全程持排他锁，同一进程内
  * 不会重入，跨进程各有各的副本。
  */
+typedef struct DrainedSlotItem
+{
+    PartWALSlot slot;
+    int         slot_idx;
+} DrainedSlotItem;
+
 static int drain_order[PARTWAL_BUFFER_SLOTS];
+static DrainedSlotItem drained_items[PARTWAL_BUFFER_SLOTS];
+
+static int
+PartWALDrainedSlotCmp(const void *a, const void *b)
+{
+    const PartWALSlot *sa = &((const DrainedSlotItem *) a)->slot;
+    const PartWALSlot *sb = &((const DrainedSlotItem *) b)->slot;
+
+    if (sa->orig_lsn < sb->orig_lsn)
+        return -1;
+    if (sa->orig_lsn > sb->orig_lsn)
+        return 1;
+    if (sa->start_lsn < sb->start_lsn)
+        return -1;
+    if (sa->start_lsn > sb->start_lsn)
+        return 1;
+    return 0;
+}
 
 static int
 PartWALSlotCmp(const void *a, const void *b)
@@ -1036,7 +1326,8 @@ PartWALAppendMarkerForShardXid(Oid partition_id, TransactionId xid, uint8 op,
                                const char *payload, uint32 payload_len,
                                TransactionId shard_xid)
 {
-    PartitionWALWriter *w;
+    PartitionWALWriter * volatile w = NULL;
+    LWLock             *plock = NULL;
 
     /*
      * U-P5-1：2PC 的 PREPARE/COMMIT/ABORT 标记同样带上本分区的分片 xid。
@@ -1049,7 +1340,10 @@ PartWALAppendMarkerForShardXid(Oid partition_id, TransactionId xid, uint8 op,
         return;                 /* 无 xid 可标记：无账可记 */
 
     if (PartWALCtl != NULL)
-        LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+    {
+        plock = PartWALPartLock(partition_id);
+        LWLockAcquire(plock, LW_EXCLUSIVE);
+    }
     PG_TRY();
     {
         InitPartitionWALDirectory(partition_id);
@@ -1065,13 +1359,25 @@ PartWALAppendMarkerForShardXid(Oid partition_id, TransactionId xid, uint8 op,
                             MakeGlobalXid(PartDistLocalNodeId(), xid),
                             PARTWAL_FLAG_MARKER);
         DestroyPartitionWALWriter(w);   /* flush + fsync */
+        w = NULL;
     }
-    PG_FINALLY();
+    PG_CATCH();
     {
-        if (PartWALCtl != NULL)
-            LWLockRelease(PartWALCtl->lock);
+        if (plock != NULL)
+        {
+            HOLD_INTERRUPTS();
+            if (w != NULL)
+            {
+                RollbackPartitionWALWriter(w);
+                w = NULL;
+            }
+            LWLockRelease(plock);
+        }
+        PG_RE_THROW();
     }
     PG_END_TRY();
+    if (plock != NULL)
+        LWLockRelease(plock);
 }
 
 static void PartWALReplicateTouched(void);
@@ -1175,15 +1481,16 @@ uint64
 PartWALAppendCtrl(Oid partition_id, uint8 opcode,
                   const char *payload, uint32 payload_len)
 {
-    XLogRecPtr    ctrl_lsn = GetXLogInsertRecPtr();
-    TransactionId my_xid   = GetCurrentTransactionIdIfAny();
-    uint64        assigned_plsn = 0;
+    XLogRecPtr          ctrl_lsn = GetXLogInsertRecPtr();
+    TransactionId       my_xid   = GetCurrentTransactionIdIfAny();
+    uint64              assigned_plsn = 0;
+    PartitionWALWriter * volatile w = NULL;
+    LWLock             *plock = (PartWALCtl != NULL) ? PartWALPartLock(partition_id) : NULL;
 
-    LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+    if (plock != NULL)
+        LWLockAcquire(plock, LW_EXCLUSIVE);
     PG_TRY();
     {
-        PartitionWALWriter *w;
-
         InitPartitionWALDirectory(partition_id);
         w = CreatePartitionWALWriter(partition_id, InvalidRelFileNumber);
         if (w == NULL)
@@ -1199,14 +1506,25 @@ PartWALAppendCtrl(Oid partition_id, uint8 opcode,
         /* 编号在 writer 里，销毁前取走（T6.1：基线要拿它当 base_part_lsn） */
         assigned_plsn = w->last_partition_lsn;
         DestroyPartitionWALWriter(w);       /* flush + fsync */
+        w = NULL;
     }
     PG_CATCH();
     {
-        LWLockRelease(PartWALCtl->lock);
+        if (plock != NULL)
+        {
+            HOLD_INTERRUPTS();
+            if (w != NULL)
+            {
+                RollbackPartitionWALWriter(w);
+                w = NULL;
+            }
+            LWLockRelease(plock);
+        }
         PG_RE_THROW();
     }
     PG_END_TRY();
-    LWLockRelease(PartWALCtl->lock);
+    if (plock != NULL)
+        LWLockRelease(plock);
 
     PartWALNoteTouched(partition_id);
 
@@ -1229,11 +1547,41 @@ PartWALAppendCtrl(Oid partition_id, uint8 opcode,
 static void
 PartWALReplicateTouched(void)
 {
-    PartWALReplicateHook fn;
-    int                  i;
+    PartWALReplicateBatchHook batch_fn;
+    PartWALReplicateHook      fn;
+    int                       i;
 
     if (partwal_my_ntouched <= 0)
         return;
+
+    if (partwal_replicate_batch_hook_rv == NULL)
+        partwal_replicate_batch_hook_rv =
+            find_rendezvous_variable("partdist_partwal_replicate_batch_hook");
+    batch_fn = (PartWALReplicateBatchHook) *partwal_replicate_batch_hook_rv;
+    if (batch_fn != NULL)
+    {
+        volatile int failed_idx = 0;
+
+        PG_TRY();
+        {
+            batch_fn(partwal_my_touched, partwal_my_ntouched, (int *) &failed_idx);
+        }
+        PG_CATCH();
+        {
+            int idx = failed_idx;
+
+            if (idx < 0 || idx >= partwal_my_ntouched)
+                idx = 0;
+            if (!partwal_ctrl_best_effort &&
+                !(partwal_no_diverge_from >= 0 && idx >= partwal_no_diverge_from))
+                ShardMarkDiverged(partwal_my_touched[idx],
+                                  "复制挂钩失败：本事务已中止，但 leader 侧的"
+                                  "物理截断不随回滚撤销，副本可能已分叉（§13 约束 13）");
+            PG_RE_THROW();
+        }
+        PG_END_TRY();
+        return;
+    }
 
     if (partwal_replicate_hook_rv == NULL)
         partwal_replicate_hook_rv =
@@ -1533,6 +1881,57 @@ PartWALFlush(XLogRecPtr upto_lsn, bool write_marker)
 }
 
 /*
+ * PartWALDrainPartition -- flush all currently valid ring-buffer slots
+ * belonging to partition_id before emitting a baseline boundary CTRL record.
+ */
+void
+PartWALDrainPartition(Oid partition_id)
+{
+    XLogRecPtr  max_lsn = InvalidXLogRecPtr;
+    int         i;
+
+    if (PartWALCtl == NULL || !OidIsValid(partition_id))
+        return;
+
+    LWLockAcquire(PartWALCtl->lock, LW_SHARED);
+    for (i = 0; i < PARTWAL_BUFFER_SLOTS; i++)
+    {
+        PartWALSlot *slot = &PartWALCtl->slots[i];
+
+        if (!slot->valid || slot->partition_id != partition_id)
+            continue;
+        if (slot->orig_lsn > max_lsn)
+            max_lsn = slot->orig_lsn;
+    }
+    LWLockRelease(PartWALCtl->lock);
+
+    if (XLogRecPtrIsValid(max_lsn))
+        PartWALFlush(max_lsn, false);
+}
+
+/* Capture the hold boundary before release, publish statistics after release.
+ * All normal/error release paths below use this helper. No stats lock is
+ * acquired while holding the partition-ring lock. */
+static void
+PartWALPerfEndSpan(volatile ShardpgPerfSpan *span, bool error)
+{
+    instr_time end = {0};
+
+    if (span->active)
+        INSTR_TIME_SET_CURRENT(end);
+    PartdistPerfEndLock(span, end, error);
+}
+
+static int
+PartWALLockIdxCmp(const void *a, const void *b)
+{
+    int ia = *(const int *) a;
+    int ib = *(const int *) b;
+
+    return (ia < ib) ? -1 : ((ia > ib) ? 1 : 0);
+}
+
+/*
  * replicate=false 只给 PartWALAbort 用（T7.32）：中止回调里不做复制 —— 复制挂钩要等
  * 多数派、可能访问 catalog，都不适合放在事务中止路径上。挂钩是区间式的，这些记录由
  * 同分区的下一次写入顺带送出（与既有 ABORT 标记同一条路）。
@@ -1553,7 +1952,11 @@ PartWALFlushImpl(XLogRecPtr upto_lsn, bool write_marker, bool replicate)
     TransactionId       my_xid;
     char               *marker_payload = NULL;
     uint32              marker_len = 0;
+    bool                merge_marker_rf1 = false;
     bool                drain_needed = true;
+    volatile ShardpgPerfSpan ring_span = {0};
+    int ring_interrupt_holdoff;
+    int ring_cancel_holdoff;
 
     /* Default: flush up to the per-backend tracked max LSN */
     if (upto_lsn == InvalidXLogRecPtr)
@@ -1591,7 +1994,30 @@ PartWALFlushImpl(XLogRecPtr upto_lsn, bool write_marker, bool replicate)
      * 适合放在 LWLock 下，palloc 更不行。
      */
     if (write_marker && partwal_my_ntouched > 0 && TransactionIdIsValid(my_xid))
+    {
         marker_payload = PartWALBuildTxnMarker(true, &marker_len);
+        if (replicate)
+        {
+            typedef bool (*SingleMemberFn)(Oid);
+            static void **sm_rv = NULL;
+            if (!sm_rv)
+                sm_rv = find_rendezvous_variable("pg_raft_is_single_member_fn");
+            if (*sm_rv != NULL)
+            {
+                SingleMemberFn fn = (SingleMemberFn) *sm_rv;
+                int t;
+                merge_marker_rf1 = true;
+                for (t = 0; t < partwal_my_ntouched; t++)
+                {
+                    if (!fn(partwal_my_touched[t]))
+                    {
+                        merge_marker_rf1 = false;
+                        break;
+                    }
+                }
+            }
+        }
+    }
 
     /*
      * N16 (2fff610): prepare pg_wal before taking the partition-ring lock.
@@ -1604,44 +2030,45 @@ PartWALFlushImpl(XLogRecPtr upto_lsn, bool write_marker, bool replicate)
      */
     XLogFlush(upto_lsn);
 
-    LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+retry_drain:
+    ncached = 0;
+    drain_needed = true;
+    PartdistPerfBegin(&ring_span, PARTDIST_PERF_RING_FLUSH);
+    ring_interrupt_holdoff = InterruptHoldoffCount;
+    ring_cancel_holdoff = QueryCancelHoldoffCount;
+    LWLockAcquire(PartWALCtl->flush_lock, LW_EXCLUSIVE);
 
     /*
-     * Group commit: another backend already wrote our records to pg_parwal.
-     * Mirrors XLogFlush()'s "already flushed" early-return check.
-     *
-     * 注意这里**不能直接 return**：字节虽然是别人写的，本事务的提交标记
-     * 和复制触发仍然得由本 backend 负责（见 partwal_my_touched 的注释）。
+     * R4 fine-grained PartWAL drain:
+     * 1) Under flush_lock -> lock (~2 us): claim unconsumed non-draining slots
+     *    up to GetFlushRecPtr() (coalescing peer backends whose pg_wal is
+     *    already durable!), mark them slot->draining = true, and note any
+     *    already-draining peer slots <= upto_lsn in wait_pids[].
+     * 2) Acquire per-partition locks for ONLY the touched partitions in strict
+     *    ascending lock-index order (0..255), and IMMEDIATELY release
+     *    PartWALCtl->flush_lock before any file open, write, or fdatasync!
      */
-    if (PartWALCtl->flushed_upto != InvalidXLogRecPtr &&
-        PartWALCtl->flushed_upto >= upto_lsn)
-        drain_needed = false;
-
-    /*
-     * 加锁前已把 pg_wal 刷到 upto_lsn：group-commit 场景下我们会消费 peer backend
-     * 的槽位，其记录字节不在本 backend 的 pending 数组里，只能按 start_lsn
-     * 从 pg_wal 回读 —— 回读的前提是字节已落盘。时序不变式不受影响：
-     * 这里刷的只是数据记录（[B] 是本事务提交记录的 XLogFlush，尚未发生），
-     * [A] parwal fsync 仍然先于 [B]。
-     */
-    PG_TRY();
     {
-        /*
-         * ★ 排空顺序必须按 orig_lsn，不能按环槽下标（2026-08-08 修）。
-         *
-         * write_pos 每 PARTWAL_BUFFER_SLOTS 条回绕一次。一笔事务的记录跨过
-         * 下标 0 时（例如占了 8190、8191、0、1 四个槽），按下标遍历会**先**
-         * 排空 0、1 —— 而那两条的 orig_lsn 更大。于是更新的 WAL 记录拿到更小的
-         * partition_lsn，段号又由 orig_lsn 换算，结果是"段文件名升序 ≠ plsn 升序"。
-         *
-         * 回放器有 qsort 兜底不受影响，但 TruncatePartWALTo / partwal_find_record /
-         * GetLastWrittenPartitionLSN 三处都硬依赖那个不变式：倒置会让截断删掉
-         * 本该保留的记录，留下永久空洞，replay worker 从此无限重启。
-         *
-         * 排序键取 (orig_lsn, start_lsn)：同一条 WAL 记录可能命中多个分区各占
-         * 一个槽，orig_lsn 相同，用 start_lsn 兜底保持确定性。
-         */
-        int  nsorted = 0;
+        int             nsorted = 0;
+        Oid             wait_pids[PARTWAL_WRITER_CACHE_MAX];
+        int             nwait = 0;
+        int             held_locks[PARTWAL_WRITER_CACHE_MAX];
+        int             nheld_locks = 0;
+        volatile int    n_part_locks_held = 0;
+        volatile bool   flush_lock_held = true;
+        XLogRecPtr      drain_upto = upto_lsn;
+
+        if (!RecoveryInProgress())
+        {
+            XLogRecPtr wal_flushed = GetFlushRecPtr(NULL);
+            if (wal_flushed > drain_upto)
+                drain_upto = wal_flushed;
+        }
+
+        LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+        if (PartWALCtl->flushed_upto != InvalidXLogRecPtr &&
+            PartWALCtl->flushed_upto >= upto_lsn)
+            drain_needed = false;
 
         for (i = 0; drain_needed && i < PARTWAL_BUFFER_SLOTS; i++)
         {
@@ -1649,171 +2076,356 @@ PartWALFlushImpl(XLogRecPtr upto_lsn, bool write_marker, bool replicate)
 
             if (!slot->valid)
                 continue;
-            if (slot->orig_lsn > upto_lsn)
+            if (slot->orig_lsn > drain_upto)
                 continue;
-            drain_order[nsorted++] = i;
-        }
-        if (nsorted > 1)
-            qsort(drain_order, nsorted, sizeof(int), PartWALSlotCmp);
-
-        for (i = 0; i < nsorted; i++)
-        {
-            PartWALSlot        *slot = &PartWALCtl->slots[drain_order[i]];
-            PartitionWALWriter *writer = NULL;
-            int                 j;
-            bool                cache_it;
-
-            /* Look for cached writer for this partition */
-            for (j = 0; j < ncached; j++)
+            if (slot->draining)
             {
-                if (cache_partition[j] == slot->partition_id)
+                if (slot->orig_lsn <= upto_lsn)
                 {
-                    writer = cache_writer[j];
-                    break;
+                    int w;
+                    for (w = 0; w < nwait && wait_pids[w] != slot->partition_id; w++)
+                        ;
+                    if (w == nwait && nwait < PARTWAL_WRITER_CACHE_MAX)
+                        wait_pids[nwait++] = slot->partition_id;
                 }
+                continue;
             }
 
-            if (writer == NULL)
+            /* Ensure distinct partition count stays within cache capacity. */
             {
-                InitPartitionWALDirectory(slot->partition_id);
-                writer = CreatePartitionWALWriter(slot->partition_id,
-                                                  slot->relfilenode);
-                if (writer == NULL)
-                    ereport(ERROR,
-                            (errmsg("pg_partdist: could not create WAL writer "
-                                    "for partition %u", slot->partition_id)));
-
-                cache_it = (ncached < PARTWAL_WRITER_CACHE_MAX);
-                if (cache_it)
+                int j;
+                for (j = 0; j < ncached && cache_partition[j] != slot->partition_id; j++)
+                    ;
+                if (j == ncached)
                 {
+                    if (ncached >= PARTWAL_WRITER_CACHE_MAX)
+                        continue;
                     cache_partition[ncached] = slot->partition_id;
-                    cache_writer[ncached]    = writer;
+                    cache_writer[ncached] = NULL;
                     ncached++;
                 }
             }
-            else
-                cache_it = true;
 
-            /*
-             * Look up the WAL record body captured by PartWALInsert().
-             * 本 backend 的槽位从 pending 数组取；peer backend 的槽位
-             * （group-commit）按 start_lsn 从 pg_wal 回读 —— 流必须
-             * 自包含（data_len > 0），data_len=0 的 DATA 记录会让
-             * 物理回放断链（FRD §5/§7）。
-             */
+            slot->draining = true;
+            drained_items[nsorted].slot = *slot;
+            drained_items[nsorted].slot_idx = i;
+            nsorted++;
+        }
+        LWLockRelease(PartWALCtl->lock);
+
+        if (merge_marker_rf1 && partwal_my_ntouched == 1 && marker_payload != NULL)
+        {
+            Oid pid = partwal_my_touched[0];
+            int j;
+            for (j = 0; j < ncached && cache_partition[j] != pid; j++)
+                ;
+            if (j == ncached && ncached < PARTWAL_WRITER_CACHE_MAX)
             {
-                const char    *wal_data  = NULL;
-                uint32         wal_len   = 0;
-                TransactionId  wal_xid   = slot->xid;
-                char          *read_buf  = NULL;
+                cache_partition[ncached] = pid;
+                cache_writer[ncached] = NULL;
+                ncached++;
+            }
+        }
 
-                if (slot->backend_id == MyBackendId)
+        PG_TRY();
+        {
+            int j;
+
+            for (j = 0; j < ncached; j++)
+                held_locks[nheld_locks++] = PartWALPartLockIndex(cache_partition[j]);
+            if (nheld_locks > 1)
+            {
+                int dst = 1;
+                qsort(held_locks, nheld_locks, sizeof(int), PartWALLockIdxCmp);
+                for (j = 1; j < nheld_locks; j++)
                 {
-                    int k;
-                    for (k = 0; k < partwal_pending_count; k++)
+                    if (held_locks[j] != held_locks[dst - 1])
+                        held_locks[dst++] = held_locks[j];
+                }
+                nheld_locks = dst;
+            }
+
+            for (j = 0; j < nheld_locks; j++)
+            {
+                LWLockAcquire(PartWALCtl->part_locks[held_locks[j]], LW_EXCLUSIVE);
+                n_part_locks_held = j + 1;
+            }
+
+            PartdistPerfAcquired(&ring_span);
+
+            /* Release global drain lock BEFORE sorting, writing, or fdatasync! */
+            LWLockRelease(PartWALCtl->flush_lock);
+            flush_lock_held = false;
+
+            if (nsorted > 1)
+                qsort(drained_items, nsorted, sizeof(DrainedSlotItem), PartWALDrainedSlotCmp);
+
+            for (i = 0; i < nsorted; i++)
+            {
+                PartWALSlot        *slot = &drained_items[i].slot;
+                PartitionWALWriter *writer = NULL;
+                int                 cidx = -1;
+
+                for (j = 0; j < ncached; j++)
+                {
+                    if (cache_partition[j] == slot->partition_id)
                     {
-                        if (partwal_pending[k].orig_lsn == slot->orig_lsn)
+                        cidx = j;
+                        writer = cache_writer[j];
+                        break;
+                    }
+                }
+
+                if (writer == NULL)
+                {
+                    writer = CreatePartitionWALWriter(slot->partition_id,
+                                                      slot->relfilenode);
+                    if (writer == NULL)
+                        ereport(ERROR,
+                                (errmsg("pg_partdist: could not create WAL writer "
+                                        "for partition %u", slot->partition_id)));
+                    cache_writer[cidx] = writer;
+                }
+
+                {
+                    const char    *wal_data  = NULL;
+                    uint32         wal_len   = 0;
+                    TransactionId  wal_xid   = slot->xid;
+                    char          *read_buf  = NULL;
+
+                    if (slot->backend_id == MyBackendId)
+                    {
+                        int k;
+                        for (k = 0; k < partwal_pending_count; k++)
                         {
-                            wal_data = partwal_pending[k].data;
-                            wal_len  = partwal_pending[k].data_len;
-                            wal_xid  = partwal_pending[k].xid;
+                            if (partwal_pending[k].orig_lsn == slot->orig_lsn)
+                            {
+                                wal_data = partwal_pending[k].data;
+                                wal_len  = partwal_pending[k].data_len;
+                                wal_xid  = partwal_pending[k].xid;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (wal_data == NULL &&
+                        slot->start_lsn != InvalidXLogRecPtr)
+                    {
+                        uint32        rlen = 0;
+                        TransactionId rxid = InvalidTransactionId;
+
+                        if (ReadRawWALRecordAt(slot->start_lsn, slot->orig_lsn,
+                                               &read_buf, &rlen, &rxid))
+                        {
+                            wal_data = read_buf;
+                            wal_len  = rlen;
+                            wal_xid  = rxid;
+                        }
+                    }
+
+                    if (wal_data == NULL)
+                    {
+                        int k;
+
+                        nreadfail_slots++;
+                        for (k = 0; k < nreadfail && readfail[k] != slot->partition_id; k++)
+                            ;
+                        if (k == nreadfail && nreadfail < PARTWAL_READFAIL_MAX)
+                            readfail[nreadfail++] = slot->partition_id;
+                    }
+                    else
+                    {
+                        AppendPartWALRecord(writer, slot->orig_lsn,
+                                            slot->rmid, slot->info,
+                                            wal_data, wal_len,
+                                            MakeGlobalXid(PartDistLocalNodeId(), wal_xid),
+                                            PARTWAL_FLAG_DATA);
+                    }
+
+                    if (read_buf != NULL)
+                        pfree(read_buf);
+                }
+                last_lsn = slot->orig_lsn;
+            }
+
+            if (merge_marker_rf1 && partwal_my_ntouched == 1 && marker_payload != NULL)
+            {
+                Oid                 pid = partwal_my_touched[0];
+                PartitionWALWriter *w = NULL;
+
+                for (j = 0; j < ncached; j++)
+                {
+                    if (cache_partition[j] == pid)
+                    {
+                        if (cache_writer[j] == NULL)
+                        {
+                            InitPartitionWALDirectory(pid);
+                            cache_writer[j] = CreatePartitionWALWriter(pid, InvalidRelFileNumber);
+                            if (cache_writer[j] == NULL)
+                                ereport(ERROR,
+                                        (errmsg("pg_partdist: 无法为分区 %u 打开 writer 写提交标记", pid)));
+                        }
+                        w = cache_writer[j];
+                        break;
+                    }
+                }
+                if (w != NULL)
+                {
+                    PartWALMarkerSetShardXid(marker_payload, pid, InvalidTransactionId);
+                    PartWALAppendTxnMarker(w, marker_lsn, my_xid, true,
+                                           marker_payload, marker_len);
+                }
+            }
+
+            /* Push all dirty buffers to OS page cache first, then fdatasync + close */
+            for (i = 0; i < ncached; i++)
+            {
+                if (cache_writer[i] != NULL)
+                    FlushPartitionWALWriter(cache_writer[i], false);
+            }
+            for (i = 0; i < ncached; i++)
+            {
+                if (cache_writer[i] != NULL)
+                {
+                    DestroyPartitionWALWriter(cache_writer[i]);
+                    cache_writer[i] = NULL;
+                }
+            }
+        }
+        PG_CATCH();
+        {
+            int j, k;
+
+            InterruptHoldoffCount = ring_interrupt_holdoff + n_part_locks_held +
+                                    (flush_lock_held ? 1 : 0);
+            QueryCancelHoldoffCount = ring_cancel_holdoff;
+
+            for (j = 0; j < ncached; j++)
+            {
+                if (cache_writer[j] != NULL)
+                {
+                    RollbackPartitionWALWriter(cache_writer[j]);
+                    cache_writer[j] = NULL;
+                }
+            }
+
+            if (nsorted > 0)
+            {
+                LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+                for (k = 0; k < nsorted; k++)
+                {
+                    Oid          pid = drained_items[k].slot.partition_id;
+                    bool         done = false;
+                    PartWALSlot *s = &PartWALCtl->slots[drained_items[k].slot_idx];
+
+                    for (j = 0; j < ncached; j++)
+                    {
+                        if (cache_partition[j] == pid)
+                        {
+                            if (j < i)
+                                done = true;
                             break;
                         }
                     }
-                }
-
-                if (wal_data == NULL &&
-                    slot->start_lsn != InvalidXLogRecPtr)
-                {
-                    uint32        rlen = 0;
-                    TransactionId rxid = InvalidTransactionId;
-
-                    if (ReadRawWALRecordAt(slot->start_lsn, slot->orig_lsn,
-                                           &read_buf, &rlen, &rxid))
+                    if (s->valid &&
+                        s->orig_lsn == drained_items[k].slot.orig_lsn &&
+                        s->start_lsn == drained_items[k].slot.start_lsn)
                     {
-                        wal_data = read_buf;
-                        wal_len  = rlen;
-                        wal_xid  = rxid;
+                        s->draining = false;
+                        if (done)
+                        {
+                            s->valid = false;
+                            PartWALCtl->nvalid--;
+                        }
                     }
                 }
-
-                if (wal_data == NULL)
-                {
-                    /*
-                     * ★ 2026-09-15（Codex 复核，32 客户端实测 42 次/分钟）：
-                     *   回读失败时原先照样 AppendPartWALRecord(…, NULL, 0, …)，
-                     *   往流里写一条 data_len=0 的 DATA 记录；副本回放到它只打
-                     *   一句 WARNING 就跳过并推进游标 —— 那条物理变更从此在副本上
-                     *   静默缺失，没有任何标记。现在**不写**：把分区记下来，锁外
-                     *   打分叉标记，交心跳自动重做物理基线（与 P7-W2 覆盖、P7-W4
-                     *   中止排空失败同一处置）。槽位照样消费（否则永远重试）。
-                     *   失败的主因（reader 页缓存里残留未刷盘的零字节）已在
-                     *   PartWALReadPage 按 flush 位点截断修掉，这里是兜底。
-                     */
-                    int k;
-
-                    nreadfail_slots++;
-                    for (k = 0; k < nreadfail && readfail[k] != slot->partition_id; k++)
-                        ;
-                    if (k == nreadfail && nreadfail < PARTWAL_READFAIL_MAX)
-                        readfail[nreadfail++] = slot->partition_id;
-                }
-                else
-                {
-                    /*
-                     * gxid 在这里合成，而不是在捕获点（PartWALInsert）。
-                     * 捕获点跑在 XLogInsert 内部，那里不允许碰目录，而节点号要
-                     * 扫 pg_dist_local_group —— 所以捕获侧只记 32 位本地 xid，
-                     * 到 flush 路径（已在事务上下文里）再补上高 16 位来源节点。
-                     */
-                    AppendPartWALRecord(writer, slot->orig_lsn,
-                                        slot->rmid, slot->info,
-                                        wal_data, wal_len,
-                                        MakeGlobalXid(PartDistLocalNodeId(), wal_xid),
-                                        PARTWAL_FLAG_DATA);
-                }
-
-                if (read_buf != NULL)
-                    pfree(read_buf);
+                LWLockRelease(PartWALCtl->lock);
             }
-            last_lsn = slot->orig_lsn;
 
-            slot->valid = false;  /* consumed */
-            PartWALCtl->nvalid--;
-
-            if (!cache_it)
-                DestroyPartitionWALWriter(writer);
+            for (j = n_part_locks_held - 1; j >= 0; j--)
+                LWLockRelease(PartWALCtl->part_locks[held_locks[j]]);
+            if (flush_lock_held)
+                LWLockRelease(PartWALCtl->flush_lock);
+            PartWALPerfEndSpan(&ring_span, true);
+            PG_RE_THROW();
         }
+        PG_END_TRY();
 
-        /* Flush and close all cached writers (includes fsync) */
-        for (i = 0; i < ncached; i++)
-            DestroyPartitionWALWriter(cache_writer[i]);
-        ncached = 0;
-    }
-    PG_CATCH();
-    {
-        /* Close any still-open cached writers without fsync */
-        for (i = 0; i < ncached; i++)
+        if (nsorted > 0)
         {
-            if (cache_writer[i] != NULL && cache_writer[i]->fd >= 0)
+            XLogRecPtr safe_flushed = drain_upto;
+
+            LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+            for (i = 0; i < nsorted; i++)
             {
-                close(cache_writer[i]->fd);
-                cache_writer[i]->fd = -1;
+                PartWALSlot *s = &PartWALCtl->slots[drained_items[i].slot_idx];
+                if (s->valid && s->orig_lsn == drained_items[i].slot.orig_lsn &&
+                    s->start_lsn == drained_items[i].slot.start_lsn)
+                {
+                    s->valid = false;
+                    s->draining = false;
+                    PartWALCtl->nvalid--;
+                }
             }
-            pfree(cache_writer[i]);
+            if (PartWALCtl->nvalid > 0)
+            {
+                for (i = 0; i < PARTWAL_BUFFER_SLOTS; i++)
+                {
+                    PartWALSlot *s = &PartWALCtl->slots[i];
+                    if (s->valid && s->orig_lsn <= safe_flushed)
+                        safe_flushed = (s->orig_lsn > 0) ? (s->orig_lsn - 1) : InvalidXLogRecPtr;
+                }
+            }
+            if (safe_flushed != InvalidXLogRecPtr &&
+                (PartWALCtl->flushed_upto == InvalidXLogRecPtr ||
+                 PartWALCtl->flushed_upto < safe_flushed))
+                PartWALCtl->flushed_upto = safe_flushed;
+            LWLockRelease(PartWALCtl->lock);
         }
-        LWLockRelease(PartWALCtl->lock);
-        /* Leave partwal_my_max_lsn set so PartWALAbort() can clean up slots */
-        PG_RE_THROW();
+
+        for (i = nheld_locks - 1; i >= 0; i--)
+            LWLockRelease(PartWALCtl->part_locks[held_locks[i]]);
+        if (flush_lock_held)
+            LWLockRelease(PartWALCtl->flush_lock);
+
+        PartWALPerfEndSpan(&ring_span, false);
+
+        /*
+         * If any slot <= upto_lsn was already being drained by a concurrent
+         * backend, wait on its partition lock so we never replicate before its
+         * fdatasync completes, and retry if that backend rolled back on error.
+         */
+        if (nwait > 0)
+        {
+            bool still_pending = false;
+
+            for (i = 0; i < nwait; i++)
+            {
+                LWLock *wlock = PartWALPartLock(wait_pids[i]);
+                LWLockAcquire(wlock, LW_SHARED);
+                LWLockRelease(wlock);
+            }
+
+            LWLockAcquire(PartWALCtl->lock, LW_SHARED);
+            if (PartWALCtl->flushed_upto == InvalidXLogRecPtr ||
+                PartWALCtl->flushed_upto < upto_lsn)
+            {
+                for (i = 0; i < PARTWAL_BUFFER_SLOTS; i++)
+                {
+                    PartWALSlot *s = &PartWALCtl->slots[i];
+                    if (s->valid && s->orig_lsn <= upto_lsn)
+                    {
+                        still_pending = true;
+                        break;
+                    }
+                }
+            }
+            LWLockRelease(PartWALCtl->lock);
+
+            if (still_pending)
+                goto retry_drain;
+        }
     }
-    PG_END_TRY();
-
-    /* Update high-water mark */
-    if (PartWALCtl->flushed_upto == InvalidXLogRecPtr ||
-        PartWALCtl->flushed_upto < upto_lsn)
-        PartWALCtl->flushed_upto = upto_lsn;
-
-    LWLockRelease(PartWALCtl->lock);
 
     if (nreadfail > 0)
     {
@@ -1869,6 +2481,12 @@ PartWALFlushImpl(XLogRecPtr upto_lsn, bool write_marker, bool replicate)
      * XLogFlush）之前，把本事务涉及分区的新记录复制到各自的 raft 组。
      * 锁已全部释放，网络往返不占 PartWALCtl；挂钩 ERROR 即事务中止。
      */
+    if (merge_marker_rf1 && marker_payload != NULL)
+    {
+        pfree(marker_payload);
+        marker_payload = NULL;
+    }
+
     if (replicate)
         PartWALReplicateTouched();
 
@@ -1888,36 +2506,429 @@ PartWALFlushImpl(XLogRecPtr upto_lsn, bool write_marker, bool replicate)
      */
     if (marker_payload != NULL)
     {
-        LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
-        PG_TRY();
+        int                 marker_base_holdoff = InterruptHoldoffCount;
+        int                 marker_base_cancel = QueryCancelHoldoffCount;
+        int                 ntouched = partwal_my_ntouched;
+        bool                batched_ok = false;
+
+        PartdistPerfBegin(&ring_span, PARTDIST_PERF_RING_MARKER);
+        if (ntouched > 0 && ntouched <= PARTWAL_MARKER_SLOT_MAX_PARTS &&
+            marker_len <= PARTWAL_MARKER_PAYLOAD_MAX && PartWALCtl != NULL)
         {
-            int t;
+            PartWALMarkerSlot  *slots = PartWALCtl->marker_slots;
+            int                 my_slot = -1;
+            int                 i, t;
 
-            for (t = 0; t < partwal_my_ntouched; t++)
+            LWLockAcquire(PartWALCtl->marker_queue_lock, LW_EXCLUSIVE);
+            for (i = 0; i < PARTWAL_MARKER_BATCH_SLOTS; i++)
             {
-                PartitionWALWriter *w;
+                if (slots[i].state == 0 ||
+                    (slots[i].state != 2 && slots[i].owner_pid > 0 &&
+                     slots[i].owner_pid != MyProcPid &&
+                     BackendPidGetProc(slots[i].owner_pid) == NULL))
+                {
+                    my_slot = i;
+                    slots[i].state = 1; /* READY */
+                    slots[i].owner_pid = MyProcPid;
+                    slots[i].nparts = ntouched;
+                    slots[i].marker_lsn = marker_lsn;
+                    slots[i].xid = my_xid;
+                    slots[i].marker_len = marker_len;
+                    for (t = 0; t < ntouched; t++)
+                    {
+                        Oid pid = partwal_my_touched[t];
+                        slots[i].pids[t] = pid;
+                        memcpy(slots[i].payloads[t], marker_payload, marker_len);
+                        PartWALMarkerSetShardXid(slots[i].payloads[t], pid, InvalidTransactionId);
+                    }
+                    break;
+                }
+            }
+            LWLockRelease(PartWALCtl->marker_queue_lock);
 
-                InitPartitionWALDirectory(partwal_my_touched[t]);
-                w = CreatePartitionWALWriter(partwal_my_touched[t],
-                                             InvalidRelFileNumber);
-                if (w == NULL)
-                    ereport(ERROR,
-                            (errmsg("pg_partdist: 无法为分区 %u 打开 writer "
-                                    "写提交标记", partwal_my_touched[t])));
-                PartWALMarkerSetShardXid(marker_payload, partwal_my_touched[t],
-                                         InvalidTransactionId);
-                PartWALAppendTxnMarker(w, marker_lsn, my_xid, true,
-                                       marker_payload, marker_len);
-                DestroyPartitionWALWriter(w);   /* flush + fsync */
+            if (my_slot >= 0)
+            {
+                volatile bool sync_locked = false;
+                volatile bool queue_locked = false;
+                volatile bool am_leader = false;
+                volatile int  n_mlocks_held = 0;
+                int           mlocks[PARTWAL_PART_LOCK_SLOTS];
+                int           nmlocks = 0;
+                Oid           uniq_pids[PARTWAL_PART_LOCK_SLOTS];
+                int           nuniq = 0;
+                PartitionWALWriter *uw[PARTWAL_PART_LOCK_SLOTS];
+                PartWALMarkerSlot *wave_copy = NULL;
+                int           members[PARTWAL_MARKER_BATCH_SLOTS];
+                int           nmembers = 0;
+
+                memset(uw, 0, sizeof(uw));
+                PG_TRY();
+                {
+                    LWLockAcquire(PartWALCtl->marker_sync_lock, LW_EXCLUSIVE);
+                    sync_locked = true;
+                    PartdistPerfAcquired(&ring_span);
+
+                    LWLockAcquire(PartWALCtl->marker_queue_lock, LW_EXCLUSIVE);
+                    queue_locked = true;
+
+                    /* Fail any orphaned INFLIGHT slots from an interrupted prior leader */
+                    for (i = 0; i < PARTWAL_MARKER_BATCH_SLOTS; i++)
+                    {
+                        if (slots[i].state == 2)
+                        {
+                            if (slots[i].owner_pid < 0)
+                            {
+                                slots[i].state = 0;
+                                slots[i].owner_pid = 0;
+                            }
+                            else
+                                slots[i].state = 4;
+                        }
+                    }
+
+                    if (slots[my_slot].state == 3)
+                    {
+                        slots[my_slot].state = 0;
+                        slots[my_slot].owner_pid = 0;
+                        LWLockRelease(PartWALCtl->marker_queue_lock);
+                        queue_locked = false;
+                        batched_ok = true;
+                    }
+                    else if (slots[my_slot].state == 4)
+                    {
+                        slots[my_slot].state = 0;
+                        slots[my_slot].owner_pid = 0;
+                        LWLockRelease(PartWALCtl->marker_queue_lock);
+                        queue_locked = false;
+                        ereport(ERROR, (errmsg("pg_partdist: batched COMMIT marker write failed")));
+                    }
+                    else if (slots[my_slot].state == 1)
+                    {
+                        int m, u, j;
+
+                        am_leader = true;
+                        slots[my_slot].state = 2;
+                        members[nmembers++] = my_slot;
+                        for (i = 0; i < PARTWAL_MARKER_BATCH_SLOTS; i++)
+                        {
+                            if (i != my_slot && slots[i].state == 1)
+                            {
+                                slots[i].state = 2;
+                                members[nmembers++] = i;
+                            }
+                        }
+
+                        wave_copy = (PartWALMarkerSlot *) palloc(sizeof(PartWALMarkerSlot) * nmembers);
+                        for (m = 0; m < nmembers; m++)
+                            wave_copy[m] = slots[members[m]];
+
+                        LWLockRelease(PartWALCtl->marker_queue_lock);
+                        queue_locked = false;
+
+                        for (m = 0; m < nmembers; m++)
+                        {
+                            for (t = 0; t < wave_copy[m].nparts; t++)
+                            {
+                                Oid pid = wave_copy[m].pids[t];
+                                for (u = 0; u < nuniq; u++)
+                                    if (uniq_pids[u] == pid)
+                                        break;
+                                if (u == nuniq)
+                                {
+                                    uniq_pids[nuniq++] = pid;
+                                    mlocks[nmlocks++] = PartWALPartLockIndex(pid);
+                                }
+                            }
+                        }
+                        if (nmlocks > 1)
+                        {
+                            int dst = 1;
+                            qsort(mlocks, nmlocks, sizeof(int), PartWALLockIdxCmp);
+                            for (j = 1; j < nmlocks; j++)
+                                if (mlocks[j] != mlocks[dst - 1])
+                                    mlocks[dst++] = mlocks[j];
+                            nmlocks = dst;
+                        }
+
+                        for (j = 0; j < nmlocks; j++)
+                        {
+                            LWLockAcquire(PartWALCtl->part_locks[mlocks[j]], LW_EXCLUSIVE);
+                            n_mlocks_held = j + 1;
+                        }
+
+                        for (u = 0; u < nuniq; u++)
+                        {
+                            uw[u] = CreatePartitionWALWriter(uniq_pids[u], InvalidRelFileNumber);
+                            if (uw[u] == NULL)
+                                ereport(ERROR,
+                                        (errmsg("pg_partdist: 无法为分区 %u 打开 writer 写提交标记",
+                                                uniq_pids[u])));
+                        }
+
+                        for (m = 0; m < nmembers; m++)
+                        {
+                            for (t = 0; t < wave_copy[m].nparts; t++)
+                            {
+                                Oid               pid = wave_copy[m].pids[t];
+                                char             *pl = wave_copy[m].payloads[t];
+                                TxnMarkerPayload *mp = (TxnMarkerPayload *) pl;
+
+                                if (mp->flags & PARTWAL_MARKER_HAS_ALLOC_WM)
+                                    *TxnMarkerAllocWmPtr(mp) = (uint32) ShardXidNextToIssue(pid);
+
+                                for (u = 0; u < nuniq; u++)
+                                {
+                                    if (uniq_pids[u] == pid)
+                                    {
+                                        PartWALAppendTxnMarker(uw[u], wave_copy[m].marker_lsn,
+                                                               wave_copy[m].xid, true,
+                                                               pl, wave_copy[m].marker_len);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+
+                        for (u = 0; u < nuniq; u++)
+                            FlushPartitionWALWriter(uw[u], false);
+                        for (u = 0; u < nuniq; u++)
+                        {
+                            DestroyPartitionWALWriter(uw[u]);
+                            uw[u] = NULL;
+                        }
+
+                        for (j = n_mlocks_held - 1; j >= 0; j--)
+                            LWLockRelease(PartWALCtl->part_locks[mlocks[j]]);
+                        n_mlocks_held = 0;
+
+                        pfree(wave_copy);
+                        wave_copy = NULL;
+
+                        LWLockAcquire(PartWALCtl->marker_queue_lock, LW_EXCLUSIVE);
+                        queue_locked = true;
+                        for (m = 0; m < nmembers; m++)
+                        {
+                            int s = members[m];
+                            if (s == my_slot || slots[s].owner_pid < 0)
+                            {
+                                slots[s].state = 0;
+                                slots[s].owner_pid = 0;
+                            }
+                            else
+                                slots[s].state = 3; /* DONE */
+                        }
+                        LWLockRelease(PartWALCtl->marker_queue_lock);
+                        queue_locked = false;
+                        batched_ok = true;
+                    }
+                    else
+                    {
+                        slots[my_slot].state = 0;
+                        slots[my_slot].owner_pid = 0;
+                        LWLockRelease(PartWALCtl->marker_queue_lock);
+                        queue_locked = false;
+                    }
+
+                    LWLockRelease(PartWALCtl->marker_sync_lock);
+                    sync_locked = false;
+                }
+                PG_CATCH();
+                {
+                    int u, j;
+
+                    InterruptHoldoffCount = marker_base_holdoff +
+                                            n_mlocks_held +
+                                            (queue_locked ? 1 : 0) +
+                                            (sync_locked ? 1 : 0);
+                    QueryCancelHoldoffCount = marker_base_cancel;
+
+                    for (u = 0; u < nuniq; u++)
+                    {
+                        if (uw[u] != NULL)
+                        {
+                            RollbackPartitionWALWriter(uw[u]);
+                            uw[u] = NULL;
+                        }
+                    }
+                    for (j = n_mlocks_held - 1; j >= 0; j--)
+                        LWLockRelease(PartWALCtl->part_locks[mlocks[j]]);
+                    n_mlocks_held = 0;
+
+                    if (!queue_locked)
+                    {
+                        LWLockAcquire(PartWALCtl->marker_queue_lock, LW_EXCLUSIVE);
+                        queue_locked = true;
+                    }
+                    if (am_leader)
+                    {
+                        for (i = 0; i < PARTWAL_MARKER_BATCH_SLOTS; i++)
+                        {
+                            if (slots[i].state == 2)
+                            {
+                                if (i == my_slot || slots[i].owner_pid < 0)
+                                {
+                                    slots[i].state = 0;
+                                    slots[i].owner_pid = 0;
+                                }
+                                else
+                                    slots[i].state = 4;
+                            }
+                        }
+                    }
+                    else if (slots[my_slot].owner_pid == MyProcPid)
+                    {
+                        if (slots[my_slot].state == 2)
+                            slots[my_slot].owner_pid = -1;
+                        else
+                        {
+                            slots[my_slot].state = 0;
+                            slots[my_slot].owner_pid = 0;
+                        }
+                    }
+                    if (queue_locked)
+                        LWLockRelease(PartWALCtl->marker_queue_lock);
+                    if (sync_locked)
+                        LWLockRelease(PartWALCtl->marker_sync_lock);
+                    PartWALPerfEndSpan(&ring_span, true);
+                    PG_RE_THROW();
+                }
+                PG_END_TRY();
             }
         }
-        PG_CATCH();
+
+        if (batched_ok)
         {
-            LWLockRelease(PartWALCtl->lock);
-            PG_RE_THROW();
+            /* Already written & fdatasync'd in cross-backend marker wave! */
         }
-        PG_END_TRY();
-        LWLockRelease(PartWALCtl->lock);
+        else if (ntouched > 0 && ntouched <= PARTWAL_WRITER_CACHE_MAX && PartWALCtl != NULL)
+        {
+            int                 mlocks[PARTWAL_WRITER_CACHE_MAX];
+            int                 nmlocks = 0;
+            volatile int        n_mlocks_held = 0;
+            PartitionWALWriter *mw[PARTWAL_WRITER_CACHE_MAX];
+            int                 t, j;
+
+            memset(mw, 0, sizeof(mw));
+            for (t = 0; t < ntouched; t++)
+                mlocks[nmlocks++] = PartWALPartLockIndex(partwal_my_touched[t]);
+            if (nmlocks > 1)
+            {
+                int dst = 1;
+                qsort(mlocks, nmlocks, sizeof(int), PartWALLockIdxCmp);
+                for (j = 1; j < nmlocks; j++)
+                {
+                    if (mlocks[j] != mlocks[dst - 1])
+                        mlocks[dst++] = mlocks[j];
+                }
+                nmlocks = dst;
+            }
+
+            PG_TRY();
+            {
+                for (j = 0; j < nmlocks; j++)
+                {
+                    LWLockAcquire(PartWALCtl->part_locks[mlocks[j]], LW_EXCLUSIVE);
+                    n_mlocks_held = j + 1;
+                }
+                PartdistPerfAcquired(&ring_span);
+
+                /* Write all COMMIT markers into OS page cache first, then fdatasync! */
+                for (t = 0; t < ntouched; t++)
+                {
+                    Oid pid = partwal_my_touched[t];
+
+                    mw[t] = CreatePartitionWALWriter(pid, InvalidRelFileNumber);
+                    if (mw[t] == NULL)
+                        ereport(ERROR,
+                                (errmsg("pg_partdist: 无法为分区 %u 打开 writer "
+                                        "写提交标记", pid)));
+                    PartWALMarkerSetShardXid(marker_payload, pid,
+                                             InvalidTransactionId);
+                    PartWALAppendTxnMarker(mw[t], marker_lsn, my_xid, true,
+                                           marker_payload, marker_len);
+                    FlushPartitionWALWriter(mw[t], false);
+                }
+                for (t = 0; t < ntouched; t++)
+                {
+                    DestroyPartitionWALWriter(mw[t]);
+                    mw[t] = NULL;
+                }
+            }
+            PG_CATCH();
+            {
+                InterruptHoldoffCount = marker_base_holdoff + n_mlocks_held;
+                QueryCancelHoldoffCount = marker_base_cancel;
+                for (t = 0; t < ntouched; t++)
+                {
+                    if (mw[t] != NULL)
+                    {
+                        RollbackPartitionWALWriter(mw[t]);
+                        mw[t] = NULL;
+                    }
+                }
+                for (j = n_mlocks_held - 1; j >= 0; j--)
+                    LWLockRelease(PartWALCtl->part_locks[mlocks[j]]);
+                PartWALPerfEndSpan(&ring_span, true);
+                PG_RE_THROW();
+            }
+            PG_END_TRY();
+
+            for (j = n_mlocks_held - 1; j >= 0; j--)
+                LWLockRelease(PartWALCtl->part_locks[mlocks[j]]);
+        }
+        else
+        {
+            LWLock             * volatile cur_plock = NULL;
+            PartitionWALWriter * volatile cur_w = NULL;
+
+            PartdistPerfAcquired(&ring_span);
+            PG_TRY();
+            {
+                int t;
+
+                for (t = 0; t < partwal_my_ntouched; t++)
+                {
+                    Oid pid = partwal_my_touched[t];
+
+                    cur_plock = PartWALPartLock(pid);
+                    LWLockAcquire(cur_plock, LW_EXCLUSIVE);
+
+                    cur_w = CreatePartitionWALWriter(pid, InvalidRelFileNumber);
+                    if (cur_w == NULL)
+                        ereport(ERROR,
+                                (errmsg("pg_partdist: 无法为分区 %u 打开 writer "
+                                        "写提交标记", pid)));
+                    PartWALMarkerSetShardXid(marker_payload, pid,
+                                             InvalidTransactionId);
+                    PartWALAppendTxnMarker(cur_w, marker_lsn, my_xid, true,
+                                           marker_payload, marker_len);
+                    DestroyPartitionWALWriter(cur_w);
+                    cur_w = NULL;
+
+                    LWLockRelease(cur_plock);
+                    cur_plock = NULL;
+                }
+            }
+            PG_CATCH();
+            {
+                InterruptHoldoffCount = marker_base_holdoff + (cur_plock != NULL ? 1 : 0);
+                QueryCancelHoldoffCount = marker_base_cancel;
+                if (cur_plock != NULL)
+                {
+                    if (cur_w != NULL)
+                    {
+                        RollbackPartitionWALWriter(cur_w);
+                        cur_w = NULL;
+                    }
+                    LWLockRelease(cur_plock);
+                    cur_plock = NULL;
+                }
+                PartWALPerfEndSpan(&ring_span, true);
+                PG_RE_THROW();
+            }
+            PG_END_TRY();
+        }
+        PartWALPerfEndSpan(&ring_span, false);
 
         pfree(marker_payload);
 
@@ -1958,6 +2969,9 @@ PartWALAbort(void)
     char            drain_err[256] = "";
     Oid             lost[PARTWAL_ABORT_LOST_MAX];
     int             nlost = 0;
+    MemoryContext   saved_context = CurrentMemoryContext;
+    int             saved_interrupt_holdoff = InterruptHoldoffCount;
+    int             saved_cancel_holdoff = QueryCancelHoldoffCount;
 
     /*
      * 两条来源：还没 flush 过（partwal_my_max_lsn）、或者已经 flush 完了但
@@ -2025,6 +3039,8 @@ PartWALAbort(void)
             MemoryContextSwitchTo(TopMemoryContext);
             ed = CopyErrorData();
             FlushErrorState();
+            InterruptHoldoffCount = saved_interrupt_holdoff;
+            QueryCancelHoldoffCount = saved_cancel_holdoff;
             strlcpy(drain_err, ed->message, sizeof(drain_err));
             FreeErrorData(ed);
             MemoryContextSwitchTo(oldcxt);
@@ -2035,6 +3051,7 @@ PartWALAbort(void)
         partwal_in_flush = save_flush;
     }
 
+    LWLockAcquire(PartWALCtl->flush_lock, LW_EXCLUSIVE);
     LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
 
     /*
@@ -2061,7 +3078,7 @@ PartWALAbort(void)
     for (i = 0; i < PARTWAL_BUFFER_SLOTS; i++)
     {
         PartWALSlot *slot = &PartWALCtl->slots[i];
-        if (slot->valid && slot->backend_id == MyBackendId)
+        if (slot->valid && !slot->draining && slot->backend_id == MyBackendId)
         {
             int     k;
 
@@ -2073,6 +3090,8 @@ PartWALAbort(void)
             PartWALCtl->nvalid--;
         }
     }
+    LWLockRelease(PartWALCtl->lock);
+    LWLockRelease(PartWALCtl->flush_lock);
 
     /*
      * 补一条 ABORT 标记（commit_ts = 0）。没有它，follower 上这批 DATA 记录
@@ -2085,33 +3104,62 @@ PartWALAbort(void)
      */
     if (already_on_disk && payload != NULL)
     {
+        int                 marker_interrupt_holdoff = InterruptHoldoffCount;
+        int                 marker_cancel_holdoff = QueryCancelHoldoffCount;
+        LWLock             * volatile abort_plock = NULL;
+        PartitionWALWriter * volatile abort_w = NULL;
+
+        partdist_nodeid_catalog_forbidden = true;
         PG_TRY();
         {
             int     t;
 
             for (t = 0; t < partwal_my_ntouched; t++)
             {
-                PartitionWALWriter *w;
+                Oid pid = partwal_my_touched[t];
 
-                InitPartitionWALDirectory(partwal_my_touched[t]);
-                w = CreatePartitionWALWriter(partwal_my_touched[t],
-                                             InvalidRelFileNumber);
-                if (w == NULL)
-                    continue;
-                PartWALMarkerSetShardXid(payload, partwal_my_touched[t],
-                                         InvalidTransactionId);
-                PartWALAppendTxnMarker(w, my_max, my_xid, false,
-                                       payload, payload_len);
-                DestroyPartitionWALWriter(w);   /* flush + fsync */
+                abort_plock = PartWALPartLock(pid);
+                LWLockAcquire(abort_plock, LW_EXCLUSIVE);
+
+                InitPartitionWALDirectory(pid);
+                abort_w = CreatePartitionWALWriter(pid, InvalidRelFileNumber);
+                if (abort_w != NULL)
+                {
+                    PartWALMarkerSetShardXid(payload, pid, InvalidTransactionId);
+                    PartWALAppendTxnMarker(abort_w, my_max, my_xid, false,
+                                           payload, payload_len);
+                    DestroyPartitionWALWriter(abort_w);   /* flush + fsync */
+                    abort_w = NULL;
+                }
+
+                LWLockRelease(abort_plock);
+                abort_plock = NULL;
             }
         }
         PG_CATCH();
         {
             ErrorData *ed;
 
+            InterruptHoldoffCount = marker_interrupt_holdoff +
+                                    (abort_plock != NULL ? 1 : 0);
+            QueryCancelHoldoffCount = marker_cancel_holdoff;
+            if (abort_plock != NULL)
+            {
+                if (abort_w != NULL)
+                {
+                    RollbackPartitionWALWriter(abort_w);
+                    abort_w = NULL;
+                }
+                LWLockRelease(abort_plock);
+                abort_plock = NULL;
+            }
+
             MemoryContextSwitchTo(TopMemoryContext);
             ed = CopyErrorData();
             FlushErrorState();
+            InterruptHoldoffCount = marker_interrupt_holdoff;
+            QueryCancelHoldoffCount = marker_cancel_holdoff;
+            MemoryContextSwitchTo(saved_context);
             ereport(WARNING,
                     (errmsg("pg_partdist: 中止标记落盘失败：%s", ed->message),
                      errdetail("该事务的 xid 在 follower 侧将保持未决状态，"
@@ -2119,9 +3167,8 @@ PartWALAbort(void)
             FreeErrorData(ed);
         }
         PG_END_TRY();
+        partdist_nodeid_catalog_forbidden = false;
     }
-
-    LWLockRelease(PartWALCtl->lock);
 
     if (drain_failed)
     {
@@ -2147,7 +3194,10 @@ PartWALAbort(void)
             }
             PG_CATCH();
             {
+                MemoryContextSwitchTo(saved_context);
                 FlushErrorState();
+                InterruptHoldoffCount = saved_interrupt_holdoff;
+                QueryCancelHoldoffCount = saved_cancel_holdoff;
             }
             PG_END_TRY();
         }

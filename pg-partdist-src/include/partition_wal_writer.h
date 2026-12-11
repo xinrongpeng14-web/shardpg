@@ -36,7 +36,25 @@ typedef struct PartitionWALWriter
 
     bool            enospc_stalled;      /* true while disk is full */
     TimestampTz     last_stall_time;     /* when enospc_stalled was last set */
+
+    /* Rollback metadata for failed flush batches (P0.5) */
+    off_t           orig_file_size;      /* segment size before first write (-1 if untouched) */
+    uint64          orig_part_lsn;       /* checkpoint last_partition_lsn on open */
+    XLogRecPtr      orig_wal_lsn;        /* checkpoint last_wal_lsn on open */
+    bool            seg_switched;        /* true if writer rolled across segment files */
+
+    /* R14: Write-through PartWAL location hints to prevent cold-shard full scans */
+    off_t           cur_file_pos;
+    int             n_written_recs;
+    PartWALRecord   written_recs[64];
+    off_t           written_offs[64];
 } PartitionWALWriter;
+
+/*
+ * RollbackPartitionWALWriter — revert uncommitted bytes after write/fsync error,
+ * close fd, restore checkpoint cache, and pfree. Caller must hold flush_lock.
+ */
+extern void RollbackPartitionWALWriter(PartitionWALWriter *writer);
 
 /*
  * CreatePartitionWALWriter — allocate and initialise a writer.
@@ -110,6 +128,7 @@ extern void FlushPartitionWALWriter(PartitionWALWriter *writer, bool with_fsync)
  * SyncPartition 让某分区提前落实（截断前用）；Reset 在事务结束时丢弃状态。
  */
 extern bool PartWALDeferSync;
+extern bool PartWALSingleReplicaFastCommit;
 extern void PartWALDeferSyncBegin(void);
 extern int  PartWALDeferSyncEnd(void);
 extern void PartWALDeferSyncPartition(Oid partition_id);
@@ -138,5 +157,15 @@ extern bool ReadPartWALCheckpoint(Oid partition_id,
  * Reads PartWALRecord headers; skips variable-length data portions.
  */
 extern uint64 GetLastWrittenPartitionLSN(Oid partition_id);
+
+/* Shared reader hints are retired before structural changes to the stream. */
+extern Size PartWALLocationShmemSize(void);
+extern void PartWALLocationShmemInit(void);
+extern void PartWALLocationChangeBegin(Oid partition_id);
+extern void PartWALLocationChangeEnd(Oid partition_id);
+extern void PartWALRememberWrittenBatch(Oid partition_id, const char *segment,
+                                        dev_t device, ino_t inode,
+                                        const PartWALRecord *headers,
+                                        const off_t *offsets, int count);
 
 #endif /* PARTITION_WAL_WRITER_H */

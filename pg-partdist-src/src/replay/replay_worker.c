@@ -55,11 +55,16 @@
 #include "utils/builtins.h"
 #include "utils/lsyscache.h"
 #include "postmaster/interrupt.h"
+#include "pgstat.h"
+#include "storage/bufmgr.h"
+#include "storage/condition_variable.h"
 #include "storage/fd.h"
 #include "storage/ipc.h"
 #include "storage/latch.h"
+#include "storage/lwlock.h"
 #include "storage/proc.h"
 #include "storage/shmem.h"
+#include "storage/smgr.h"
 #include "utils/array.h"
 #include "utils/builtins.h"
 #include "utils/guc.h"
@@ -1706,8 +1711,30 @@ ReplayWorkerMain(Datum arg)
                 {
                     ErrorData *ed;
 
+                    HOLD_INTERRUPTS();
                     MemoryContextSwitchTo(old);
                     ed = CopyErrorData();
+
+                    /*
+                     * ReplayWorkerMain runs outside any SQL transaction (InRecovery=true,
+                     * AuxProcessResourceOwner). Mirror checkpointer.c error cleanup so
+                     * held LWLocks (e.g. ShardXidCtl->lock in ShardXidInstallBaseline),
+                     * buffer pins/locks, CVs, and transient files never leak!
+                     */
+                    LWLockReleaseAll();
+                    ConditionVariableCancelSleep();
+                    pgstat_report_wait_end();
+                    UnlockBuffers();
+                    ReleaseAuxProcessResources(false);
+                    AtEOXact_Buffers(false);
+                    AtEOXact_SMgr();
+                    AtEOXact_Files(false);
+                    AtEOXact_HashTables(false);
+
+                    /* Reset cached segment fd on ctx since AtEOXact_Files closed vfds */
+                    if (ctxs[i] != NULL)
+                        ctxs[i]->seg_fd = -1;
+
                     LWLockAcquire(ReplayCtl->lock, LW_EXCLUSIVE);
                     s->state = REPLAY_FAILED;
                     strlcpy(s->errmsg, ed->message, REPLAY_ERRMSG_LEN);
@@ -1717,6 +1744,7 @@ ReplayWorkerMain(Datum arg)
                                     s->shard_oid, ed->message)));
                     FreeErrorData(ed);
                     FlushErrorState();
+                    RESUME_INTERRUPTS();
                     ok = false;
                 }
                 PG_END_TRY();
@@ -1995,6 +2023,7 @@ ReplayReclaimStale(int grace_secs, int *slots_freed, int *dirs_removed)
             char       *endptr;
             Oid         oid;
             struct stat st;
+            bool removed;
 
             if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)
                 continue;
@@ -2012,7 +2041,17 @@ ReplayReclaimStale(int grace_secs, int *slots_freed, int *dirs_removed)
             if (grace_secs > 0 && (now - st.st_mtime) < grace_secs)
                 continue;               /* 还在宽限期内 */
 
-            if (!rmtree(sub, true))
+            PartWALLocationChangeBegin(oid);
+            PG_TRY();
+            {
+                removed = rmtree(sub, true);
+            }
+            PG_FINALLY();
+            {
+                PartWALLocationChangeEnd(oid);
+            }
+            PG_END_TRY();
+            if (!removed)
             {
                 ereport(WARNING,
                         (errmsg("pg_partdist replay: 删除陈旧目录 %s 失败", sub)));

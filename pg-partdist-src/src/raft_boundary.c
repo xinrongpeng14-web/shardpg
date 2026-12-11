@@ -26,6 +26,9 @@
 #include "postgres.h"
 
 #include "access/htup_details.h"
+#include "common/hashfn.h"
+#include "storage/shmem.h"
+#include "storage/spin.h"
 #include "access/xlog_internal.h"
 #include "executor/spi.h"
 #include "fmgr.h"
@@ -37,9 +40,12 @@
 #include "utils/guc.h"		/* GetConfigOption：读 pg_raft.node_id */
 #include "utils/memutils.h"	/* TopMemoryContext：P7-N4 稀疏索引 */
 #include "utils/pg_lsn.h"
+#include "utils/hsearch.h"
+#include "utils/tuplestore.h"
 
 #include <fcntl.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 #include "access/rmgr.h"
 #include "access/xlogreader.h"	/* P7-N18：解码 DATA 记录取分片 xid */
@@ -108,6 +114,14 @@ pg_partdist_get_follower_applied_part_lsn(PG_FUNCTION_ARGS)
 	}
 
 	SPI_finish();
+
+	if (applied_lsn > 0)
+		PartWALMarkFollowerSqlFlushed(partition_id, applied_lsn);
+	{
+		int64 shmem_lsn = PartWALGetFollowerAppliedShmem(partition_id);
+		if (shmem_lsn > applied_lsn)
+			applied_lsn = shmem_lsn;
+	}
 	PG_RETURN_INT64(applied_lsn);
 }
 
@@ -316,6 +330,32 @@ pg_partdist_partwal_prepare_sxid(PG_FUNCTION_ARGS)
 		ereport(ERROR, (errmsg("partwal_prepare_sxid: 返回类型必须是 record")));
 	tupdesc = BlessTupleDesc(tupdesc);
 
+	/* The promotion scan already computed the earliest PREPARE offset for
+	 * this dtxid. Re-reading the entire prefix once per transaction makes
+	 * promotion quadratic. Validate that exact record before using the hint;
+	 * invalid/out-of-range hints retain the original full-scan behaviour.
+	 * The three-argument SQL entry point remains unchanged.
+	 */
+	if (PG_NARGS() > 3)
+	{
+		int64 hint = PG_GETARG_INT64(3);
+		PartWALRecord rec;
+		char *data = NULL;
+
+		if (hint > 0 && hint <= upto &&
+			partwal_find_record(partition_id, (uint64) hint, &rec, &data) &&
+			(rec.flags & PARTWAL_FLAG_DTX) != 0 &&
+			rec.info == DTX_PREPARE && data != NULL &&
+			rec.data_len >= sizeof(DtxRecordPayload) &&
+			((DtxRecordPayload *) data)->dtxid == (uint64) dtxid)
+		{
+			hit_plsn = (uint64) hint;
+			hdr_gxid = rec.gxid;
+		}
+		if (data != NULL)
+			pfree(data);
+	}
+
 	/* 1) 找 DTX_PREPARE(dtxid) 的头部 gxid */
 	for (p = 1; p <= (uint64) upto && hit_plsn == 0; p++)
 	{
@@ -515,9 +555,257 @@ PG_FUNCTION_INFO_V1(pg_partdist_partwal_truncate_to);
  * 这是**全扫描**实现（列目录 → 段名排序 → 从第一段开头逐条读），单次 O(n)。
  * P7-N4 之后它只作为 partwal_find_record 的兜底，见下方稀疏索引。
  */
+/*
+ * Recent positions found by the normal reader, shared by all backends.
+ * These are hints only. The file, its identity, the full record header
+ * and the payload are checked or read from disk for every use.
+ *
+ * A partition's appends preserve its existing offsets. Destructive changes
+ * retire the generation, including for lookups in flight. A hash collision
+ * can evict a hint or retire extra hints; it cannot yield a different record.
+ */
+#define PARTWAL_LOCATION_BUCKETS 1024
+#define PARTWAL_LOCATION_SLOTS   256
+
+typedef struct PartWALLocation
+{
+    uint64          generation;
+    off_t           offset;
+    dev_t           device;
+    ino_t           inode;
+    PartWALRecord   header;
+    PartWALSegName  segment;
+} PartWALLocation;
+
+typedef struct PartWALLocationBucket
+{
+    slock_t          mutex;
+    uint32           changing;
+    uint64           generation;
+    PartWALLocation  slots[PARTWAL_LOCATION_SLOTS];
+} PartWALLocationBucket;
+
+static PartWALLocationBucket *partwal_locations;
+
+Size
+PartWALLocationShmemSize(void)
+{
+    return sizeof(PartWALLocationBucket) * PARTWAL_LOCATION_BUCKETS;
+}
+
+void
+PartWALLocationShmemInit(void)
+{
+    bool found;
+
+    partwal_locations = ShmemInitStruct("pg_partdist PartWAL locations",
+                                       PartWALLocationShmemSize(), &found);
+    if (!found)
+    {
+        int i;
+
+        memset(partwal_locations, 0, PartWALLocationShmemSize());
+        for (i = 0; i < PARTWAL_LOCATION_BUCKETS; i++)
+        {
+            SpinLockInit(&partwal_locations[i].mutex);
+            partwal_locations[i].generation = 1;
+        }
+    }
+}
+
+static PartWALLocationBucket *
+partwal_location_bucket(Oid partition_id)
+{
+    if (partwal_locations == NULL)
+        return NULL;
+    return &partwal_locations[hash_uint32(partition_id) % PARTWAL_LOCATION_BUCKETS];
+}
+
+void
+PartWALLocationChangeBegin(Oid partition_id)
+{
+    PartWALLocationBucket *bucket = partwal_location_bucket(partition_id);
+
+    PartWALInvalidateFollowerApplied(partition_id);
+    if (bucket == NULL)
+        return;
+    SpinLockAcquire(&bucket->mutex);
+    bucket->generation++;
+    bucket->changing++;
+    SpinLockRelease(&bucket->mutex);
+}
+
+void
+PartWALLocationChangeEnd(Oid partition_id)
+{
+    PartWALLocationBucket *bucket = partwal_location_bucket(partition_id);
+
+    if (bucket == NULL)
+        return;
+    SpinLockAcquire(&bucket->mutex);
+    Assert(bucket->changing > 0);
+    bucket->changing--;
+    SpinLockRelease(&bucket->mutex);
+}
+
+static uint64
+partwal_location_generation(PartWALLocationBucket *bucket)
+{
+    uint64 generation;
+
+    if (bucket == NULL)
+        return 0;
+    SpinLockAcquire(&bucket->mutex);
+    generation = bucket->changing ? 0 : bucket->generation;
+    SpinLockRelease(&bucket->mutex);
+    return generation;
+}
+
+static bool
+partwal_location_matches(const PartWALLocation *loc, Oid partition_id,
+                         uint64 plsn, uint64 generation)
+{
+    return loc->generation == generation &&
+           loc->header.partition_id == partition_id &&
+           loc->header.partition_lsn == plsn;
+}
+
+static void
+partwal_remember_location(PartWALLocationBucket *bucket, uint64 generation,
+                          const char *segment, int fd, off_t offset,
+                          const PartWALRecord *header)
+{
+    PartWALLocation *slot;
+    struct stat st;
+
+    if (generation == 0 || fstat(fd, &st) != 0 || st.st_nlink == 0)
+        return;
+
+    slot = &bucket->slots[header->partition_lsn % PARTWAL_LOCATION_SLOTS];
+    SpinLockAcquire(&bucket->mutex);
+    if (bucket->changing == 0 && bucket->generation == generation)
+    {
+        slot->generation = generation;
+        slot->header = *header;
+        slot->offset = offset;
+        slot->device = st.st_dev;
+        slot->inode = st.st_ino;
+        strlcpy(slot->segment, segment, sizeof(slot->segment));
+    }
+    SpinLockRelease(&bucket->mutex);
+}
+
+void
+PartWALRememberWrittenBatch(Oid partition_id, const char *segment,
+                            dev_t device, ino_t inode,
+                            const PartWALRecord *headers,
+                            const off_t *offsets, int count)
+{
+    PartWALLocationBucket *bucket = partwal_location_bucket(partition_id);
+    int i;
+
+    if (bucket == NULL || count <= 0 || segment == NULL || segment[0] == '\0')
+        return;
+
+    SpinLockAcquire(&bucket->mutex);
+    if (bucket->changing == 0 && bucket->generation != 0)
+    {
+        uint64 gen = bucket->generation;
+
+        for (i = 0; i < count; i++)
+        {
+            PartWALLocation *slot =
+                &bucket->slots[headers[i].partition_lsn % PARTWAL_LOCATION_SLOTS];
+
+            slot->generation = gen;
+            slot->header = headers[i];
+            slot->offset = offsets[i];
+            slot->device = device;
+            slot->inode = inode;
+            strlcpy(slot->segment, segment, sizeof(slot->segment));
+        }
+    }
+    SpinLockRelease(&bucket->mutex);
+}
+
+static bool
+partwal_read_location(Oid partition_id, uint64 target, PartWALLocationBucket *bucket,
+                      uint64 generation, PartWALRecord *out_rec, char **out_data)
+{
+    PartWALLocation loc;
+    PartWALRecord rec;
+    PartWALRecord checked;
+    struct stat st;
+    char filepath[MAXPGPATH];
+    char *data = NULL;
+    int fd;
+    off_t offset;
+    bool hit = false;
+
+    SpinLockAcquire(&bucket->mutex);
+    loc = bucket->slots[target % PARTWAL_LOCATION_SLOTS];
+    if (!partwal_location_matches(&loc, partition_id, target, generation) && target > 1)
+        loc = bucket->slots[(target - 1) % PARTWAL_LOCATION_SLOTS];
+    SpinLockRelease(&bucket->mutex);
+    if (!partwal_location_matches(&loc, partition_id, target, generation) &&
+        (target <= 1 || !partwal_location_matches(&loc, partition_id, target - 1, generation)))
+        return false;
+
+    snprintf(filepath, sizeof(filepath), "%s/%s/%u/%s",
+             DataDir, PARTITION_WAL_DIR, partition_id, loc.segment);
+    fd = OpenTransientFile(filepath, O_RDONLY | PG_BINARY);
+    if (fd < 0)
+        return false;
+
+    offset = loc.offset;
+    if (fstat(fd, &st) != 0 || st.st_dev != loc.device || st.st_ino != loc.inode ||
+        st.st_nlink == 0 ||
+        pg_pread(fd, &rec, sizeof(rec), offset) != sizeof(rec) ||
+        memcmp(&rec, &loc.header, sizeof(rec)) != 0)
+        goto done;
+
+    /* A known predecessor helps only if the exact successor is in this file.
+     * Fall back to the established reader on segment rollover or a gap. */
+    if (rec.partition_lsn != target)
+    {
+        offset += (off_t) sizeof(rec) + rec.data_len;
+        if (pg_pread(fd, &rec, sizeof(rec), offset) != sizeof(rec) ||
+            rec.magic != PARTWAL_MAGIC || rec.partition_id != partition_id ||
+            rec.partition_lsn != target)
+            goto done;
+    }
+
+    if (!AllocSizeIsValid(rec.data_len) ||
+        st.st_size - offset < (off_t) sizeof(rec) + rec.data_len)
+        goto done;
+    if (rec.data_len > 0)
+    {
+        data = palloc(rec.data_len);
+        if (pg_pread(fd, data, rec.data_len, offset + sizeof(rec)) != (ssize_t) rec.data_len)
+            goto done;
+    }
+    if (pg_pread(fd, &checked, sizeof(checked), offset) != sizeof(checked) ||
+        memcmp(&rec, &checked, sizeof(rec)) != 0 ||
+        partwal_location_generation(bucket) != generation)
+        goto done;
+
+    if (loc.header.partition_lsn != target)
+        partwal_remember_location(bucket, generation, loc.segment, fd, offset, &rec);
+    *out_rec = rec;
+    *out_data = data;
+    hit = true;
+
+done:
+    CloseTransientFile(fd);
+    if (!hit && data != NULL)
+        pfree(data);
+    return hit;
+}
+
 static bool
 partwal_find_record_scan(Oid partition_id, uint64 target,
-						 PartWALRecord *out_rec, char **out_data)
+						 PartWALRecord *out_rec, char **out_data,
+                         PartWALLocationBucket *bucket, uint64 generation)
 {
 	char			dirpath[MAXPGPATH];
 	PartWALSegName *segfiles;
@@ -542,6 +830,7 @@ partwal_find_record_scan(Oid partition_id, uint64 target,
 		int				fd;
 		PartWALRecord	rec;
 		ssize_t			nb;
+		off_t			offset = 0;
 
 		snprintf(filepath, MAXPGPATH, "%s/%s", dirpath, segfiles[i]);
 		fd = OpenTransientFile(filepath, O_RDONLY | PG_BINARY);
@@ -568,12 +857,14 @@ partwal_find_record_scan(Oid partition_id, uint64 target,
 						break;
 					}
 				}
+				partwal_remember_location(bucket, generation, segfiles[i], fd, offset, &rec);
 				*out_rec = rec;
 				*out_data = buf;
 				found = true;
 				break;
 			}
 
+			offset += (off_t) sizeof(rec) + rec.data_len;
 			if (rec.data_len > 0 &&
 				lseek(fd, (off_t) rec.data_len, SEEK_CUR) < 0)
 				break;
@@ -582,6 +873,7 @@ partwal_find_record_scan(Oid partition_id, uint64 target,
 		CloseTransientFile(fd);
 	}
 
+	pfree(segfiles);
 	return found;
 }
 
@@ -616,7 +908,7 @@ partwal_find_record_scan(Oid partition_id, uint64 target,
  * 内有效（TopMemoryContext），不进共享内存，不需要任何跨进程失效通知。
  */
 #define PWIDX_STRIDE		32
-#define PWIDX_MAX_PARTS		8
+#define PWIDX_MAX_PARTS		256
 #define PWIDX_MAX_POINTS	131072		/* ≈ 420 万条记录；满了不再加点，仍从最后一点往后读 */
 /* 2026-10-12：段表不再有 256 段上限（PartWALListSegments），原来过了 256 段的记录快慢两条路都找不到 */
 
@@ -631,12 +923,14 @@ typedef struct PwIdxPoint
 typedef struct PwIdx
 {
 	Oid			partition_id;	/* InvalidOid = 空槽 */
+	uint64		generation;
 	uint64		last_use;
 	int			nsegs;
 	PartWALSegName *segs;		/* TopMemoryContext，升序 */
 	int			npoints;
 	int			cap;
 	PwIdxPoint *points;			/* plsn 严格升序 */
+	PwIdxPoint	recent;			/* Most recent hit; plsn 0 means unused. */
 } PwIdx;
 
 static PwIdx pwidx_slots[PWIDX_MAX_PARTS];
@@ -668,7 +962,7 @@ pwidx_list_segs(Oid partition_id, PartWALSegName **out)
 
 /* 取（或新建并建段表）该分区的索引槽；新建时按 LRU 淘汰。 */
 static PwIdx *
-pwidx_get(Oid partition_id)
+pwidx_get(Oid partition_id, uint64 generation)
 {
 	PwIdx	   *victim = NULL;
 	int			i;
@@ -679,6 +973,12 @@ pwidx_get(Oid partition_id)
 
 		if (ix->partition_id == partition_id)
 		{
+			if (ix->generation != generation)
+			{
+				pwidx_drop(ix);
+				victim = ix;
+				break;
+			}
 			ix->last_use = ++pwidx_clock;
 			return ix;
 		}
@@ -695,6 +995,7 @@ pwidx_get(Oid partition_id)
 		return NULL;
 	}
 	victim->partition_id = partition_id;
+	victim->generation = generation;
 	victim->last_use = ++pwidx_clock;
 	return victim;
 }
@@ -758,15 +1059,91 @@ pwidx_refresh_segs(PwIdx *ix)
 	return true;
 }
 
+static bool
+pwidx_seg_first_plsn(Oid partition_id, PwIdx *ix, int seg, uint64 *first_plsn)
+{
+	char		filepath[MAXPGPATH];
+	int			fd;
+	PartWALRecord rec;
+	ssize_t		nb;
+
+	if (seg < 0 || seg >= ix->nsegs)
+		return false;
+	snprintf(filepath, MAXPGPATH, "%s/%s/%u/%s", DataDir,
+			 PARTITION_WAL_DIR, partition_id, ix->segs[seg]);
+	fd = OpenTransientFile(filepath, O_RDONLY | PG_BINARY);
+	if (fd < 0)
+		return false;
+	nb = read(fd, &rec, sizeof(PartWALRecord));
+	CloseTransientFile(fd);
+	if (nb != (ssize_t) sizeof(PartWALRecord) ||
+		rec.magic != PARTWAL_MAGIC ||
+		rec.partition_id != partition_id)
+		return false;
+	*first_plsn = rec.partition_lsn;
+	return true;
+}
+
+/*
+ * Locate the segment containing target in O(1) for tail OLTP reads (probing
+ * nsegs-1 then nsegs-2) and O(log nsegs) for older reads, falling back to
+ * seg 0 whenever any probed segment header is empty or unreadable.
+ */
+static int
+pwidx_pick_start_seg(Oid partition_id, PwIdx *ix, uint64 target)
+{
+	uint64		fplsn = 0;
+	int			hi;
+	int			lo;
+	int			best = 0;
+
+	if (ix == NULL || ix->nsegs <= 1)
+		return 0;
+
+	if (pwidx_seg_first_plsn(partition_id, ix, ix->nsegs - 1, &fplsn) &&
+		fplsn <= target)
+		return ix->nsegs - 1;
+
+	if (ix->nsegs >= 2 &&
+		pwidx_seg_first_plsn(partition_id, ix, ix->nsegs - 2, &fplsn) &&
+		fplsn <= target)
+		return ix->nsegs - 2;
+
+	hi = ix->nsegs - 1;
+	while (hi > 0 && !pwidx_seg_first_plsn(partition_id, ix, hi, &fplsn))
+		hi--;
+	if (hi <= 0)
+		return 0;
+
+	lo = 0;
+	while (lo <= hi)
+	{
+		int			mid = (lo + hi) / 2;
+
+		if (!pwidx_seg_first_plsn(partition_id, ix, mid, &fplsn))
+			return 0;
+		if (fplsn <= target)
+		{
+			best = mid;
+			lo = mid + 1;
+		}
+		else
+			hi = mid - 1;
+	}
+	return best;
+}
+
 /*
  * 快路径。返回 1 = 命中（已填 out）；0 = 没找到（调用方退回全扫描）；
  * -1 = 索引失效（已丢弃，调用方退回全扫描）。
  */
 static int
 partwal_find_record_indexed(Oid partition_id, uint64 target,
-							PartWALRecord *out_rec, char **out_data)
+							PartWALRecord *out_rec, char **out_data,
+                            PartWALLocationBucket *bucket, uint64 generation)
 {
-	PwIdx	   *ix = pwidx_get(partition_id);
+	PwIdx	   *ix = pwidx_get(partition_id, generation);
+	PwIdxPoint *anchor = NULL;
 	int			seg = 0;
 	off_t		off = 0;
 	bool		extend;
@@ -775,14 +1152,21 @@ partwal_find_record_indexed(Oid partition_id, uint64 target,
 	if (ix == NULL)
 		return 0;
 
+	if (ix->npoints > 0 && target < ix->points[0].plsn)
+	{
+		if (ix->points[0].seg == 0)
+			return 0;			/* 比流里最早一条还小：不存在，交全扫描确认 */
+		/* Tail-seeded index asked for an older segment: re-seed from target's segment. */
+		ix->npoints = 0;
+		memset(&ix->recent, 0, sizeof(ix->recent));
+	}
+
 	if (ix->npoints > 0)
 	{
 		int			lo = 0,
 					hi = ix->npoints - 1,
 					best = -1;
 
-		if (target < ix->points[0].plsn)
-			return 0;			/* 比流里最早一条还小：不存在，交全扫描确认 */
 		while (lo <= hi)
 		{
 			int			mid = (lo + hi) / 2;
@@ -795,44 +1179,32 @@ partwal_find_record_indexed(Oid partition_id, uint64 target,
 			else
 				hi = mid - 1;
 		}
-		seg = ix->points[best].seg;
-		off = ix->points[best].off;
-		/* 只有从最后一个检查点往后读时才顺手延长索引 */
+		anchor = &ix->points[best];
 		extend = (best == ix->npoints - 1);
 		since = 0;
 
-		/* 核对检查点：该偏移处必须还是那一条记录 */
+		/*
+		 * Replication often reads a record again or asks for its successor.
+		 * Start those reads at the previous hit within this stride. At the
+		 * stride boundary use the ordinary scan so the sparse index grows.
+		 * The recent offset is validated just like a sparse checkpoint.
+		 */
+		if (ix->recent.plsn > anchor->plsn &&
+			target >= ix->recent.plsn && target - ix->recent.plsn <= 1 &&
+			target - anchor->plsn < PWIDX_STRIDE)
 		{
-			char		filepath[MAXPGPATH];
-			int			fd;
-			PartWALRecord rec;
-			bool		ok = false;
-
-			snprintf(filepath, MAXPGPATH, "%s/%s/%u/%s", DataDir,
-					 PARTITION_WAL_DIR, partition_id, ix->segs[seg]);
-			fd = OpenTransientFile(filepath, O_RDONLY | PG_BINARY);
-			if (fd >= 0)
-			{
-				if (lseek(fd, off, SEEK_SET) == off &&
-					read(fd, &rec, sizeof(PartWALRecord)) == (ssize_t) sizeof(PartWALRecord) &&
-					rec.magic == PARTWAL_MAGIC &&
-					rec.partition_id == partition_id &&
-					rec.partition_lsn == ix->points[best].plsn &&
-					rec.data_len == ix->points[best].data_len)
-					ok = true;
-				CloseTransientFile(fd);
-			}
-			if (!ok)
-			{
-				pwidx_drop(ix);
-				return -1;
-			}
+			anchor = &ix->recent;
+			extend = false;
 		}
+		seg = anchor->seg;
+		off = anchor->off;
 	}
 	else
 	{
+		seg = pwidx_pick_start_seg(partition_id, ix, target);
+		off = 0;
 		extend = true;
-		since = PWIDX_STRIDE;	/* 流里第一条记录也记成检查点 */
+		since = PWIDX_STRIDE;	/* 起始段第一条记录记成检查点 */
 	}
 
 	for (;;)
@@ -868,6 +1240,18 @@ partwal_find_record_indexed(Oid partition_id, uint64 target,
 		{
 			off_t		rec_off = off;
 
+			/* Validate and consume the checkpoint on the same open file. */
+			if (anchor != NULL)
+			{
+				if (rec.magic != PARTWAL_MAGIC || rec.partition_id != partition_id ||
+					rec.partition_lsn != anchor->plsn || rec.data_len != anchor->data_len)
+				{
+					CloseTransientFile(fd);
+					pwidx_drop(ix);
+					return -1;
+				}
+				anchor = NULL;
+			}
 			if (rec.magic != PARTWAL_MAGIC)
 				break;			/* 与全扫描一致：本段到此为止 */
 			off += (off_t) sizeof(PartWALRecord) + (off_t) rec.data_len;
@@ -894,7 +1278,12 @@ partwal_find_record_indexed(Oid partition_id, uint64 target,
 							return 0;
 						}
 					}
+					partwal_remember_location(bucket, generation, ix->segs[seg], fd, rec_off, &rec);
 					CloseTransientFile(fd);
+					ix->recent.plsn = rec.partition_lsn;
+					ix->recent.seg = seg;
+					ix->recent.off = rec_off;
+					ix->recent.data_len = rec.data_len;
 					*out_rec = rec;
 					*out_data = buf;
 					return 1;
@@ -911,6 +1300,11 @@ partwal_find_record_indexed(Oid partition_id, uint64 target,
 				break;
 		}
 		CloseTransientFile(fd);
+		if (anchor != NULL)		/* Short read at the checkpoint. */
+		{
+			pwidx_drop(ix);
+			return -1;
+		}
 		seg++;
 		off = 0;
 	}
@@ -920,10 +1314,68 @@ static bool
 partwal_find_record(Oid partition_id, uint64 target,
 					PartWALRecord *out_rec, char **out_data)
 {
-	if (partwal_record_index &&
-		partwal_find_record_indexed(partition_id, target, out_rec, out_data) == 1)
-		return true;
-	return partwal_find_record_scan(partition_id, target, out_rec, out_data);
+    PartWALLocationBucket *bucket = partwal_record_index ? partwal_location_bucket(partition_id) : NULL;
+    uint64 generation = partwal_location_generation(bucket);
+
+    if (generation != 0 &&
+        partwal_read_location(partition_id, target, bucket, generation, out_rec, out_data))
+        return true;
+    if (partwal_record_index && (bucket == NULL || generation != 0) &&
+        partwal_find_record_indexed(partition_id, target, out_rec, out_data, bucket, generation) == 1)
+        return true;
+    return partwal_find_record_scan(partition_id, target, out_rec, out_data, bucket, generation);
+}
+
+/* MMP reader ABI. Return the physical bytes from the same validated file
+ * lookup as the SQL function, in the caller's memory context. */
+static bool
+partdist_partwal_read_c(Oid partition_id, uint64 plsn, XLogRecPtr *orig_lsn,
+						int *rmid, int *info, int *flags, int64 *gxid,
+						char **data, uint32 *data_len)
+{
+	PartWALRecord rec;
+
+	if (plsn == 0 || !partwal_find_record(partition_id, plsn, &rec, data))
+		return false;
+	*orig_lsn = rec.orig_lsn;
+	*rmid = rec.rmid;
+	*info = rec.info;
+	*flags = rec.flags;
+	*gxid = (int64) PartWALRecordGxid(&rec);
+	*data_len = rec.data_len;
+	return true;
+}
+
+static bool partdist_follower_append_c(Oid partition_id,
+									   int64 partition_lsn,
+									   XLogRecPtr orig_lsn,
+									   int32 rmid,
+									   int32 info,
+									   int32 flags,
+									   int64 gxid,
+									   const char *raw_data,
+									   uint32 data_len,
+									   bool fresh_append);
+
+void
+PartWALRegisterReadHook(void)
+{
+	*find_rendezvous_variable("partdist_partwal_read_hook") =
+		(void *) partdist_partwal_read_c;
+	*find_rendezvous_variable("partdist_partwal_follower_append_hook") =
+		(void *) partdist_follower_append_c;
+	*find_rendezvous_variable("partdist_partwal_defer_begin_hook") =
+		(void *) PartWALDeferSyncBegin;
+	*find_rendezvous_variable("partdist_partwal_defer_end_hook") =
+		(void *) PartWALDeferSyncEnd;
+	*find_rendezvous_variable("partdist_partwal_defer_reset_hook") =
+		(void *) PartWALDeferSyncReset;
+	*find_rendezvous_variable("partdist_partwal_flush_lsn_hook") =
+		(void *) GetLastWrittenPartitionLSN;
+	*find_rendezvous_variable("partdist_follower_note_applied_hook") =
+		(void *) PartWALNoteFollowerApplied;
+	*find_rendezvous_variable("partdist_follower_mark_sql_flushed_hook") =
+		(void *) PartWALMarkFollowerSqlFlushed;
 }
 
 Datum
@@ -1107,70 +1559,35 @@ pg_partdist_partwal_follower_append_fresh(PG_FUNCTION_ARGS)
 	return follower_append_impl(fcinfo, true);
 }
 
-static Datum
-follower_append_impl(FunctionCallInfo fcinfo, bool fresh_append)
+static bool
+partdist_follower_append_c(Oid partition_id,
+						   int64 partition_lsn,
+						   XLogRecPtr orig_lsn,
+						   int32 rmid,
+						   int32 info,
+						   int32 flags,
+						   int64 gxid,
+						   const char *raw_data,
+						   uint32 data_len,
+						   bool fresh_append)
 {
-	Oid					partition_id = PG_GETARG_OID(0);
-	int64				partition_lsn = PG_GETARG_INT64(1);
-	XLogRecPtr			orig_lsn = PG_GETARG_LSN(2);
-	int32				rmid = PG_GETARG_INT32(3);
-	int32				info = PG_GETARG_INT32(4);
-	int32				flags = PG_GETARG_INT32(5);
-	int64				gxid = PG_GETARG_INT64(6);
-	bytea			   *data = PG_GETARG_BYTEA_PP(7);
-	PartitionWALWriter *writer;
+	PartitionWALWriter * volatile writer = NULL;
 	volatile bool		foreign_heap_rec = false;	/* P7-N23 */
+	LWLock			   *plock = (PartWALCtl != NULL) ? PartWALPartLock(partition_id) : NULL;
 
 	/*
-	 * ★ 与其余段文件写入者互斥（见 AppendDtxRecord 里那段长注释）。
-	 *
-	 * 本函数虽然按 leader 指定的编号落盘、不做自增分配，但它同样要
-	 * 读-改-写 checkpoint：writer 从 checkpoint 播种 last_partition_lsn，
-	 * 落盘后回写。与并发的 PartWALFlush 交错会让"顺序追加"被误判成
-	 * 重传去重（silently 丢字节）或空洞（ERROR 拒绝 ack）。
+	 * ★ 与其余同分区段文件写入者互斥（见 AppendDtxRecord 里那段长注释）。
 	 */
-	if (PartWALCtl != NULL)
-		LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+	if (plock != NULL)
+		LWLockAcquire(plock, LW_EXCLUSIVE);
 	PG_TRY();
 	{
-		/*
-		 * relfilenode 只用于 checkpoint 记账；follower 侧沿用 partition_id 本身，
-		 * 与 demux 崩溃恢复对该目录的既有约定一致。
-		 */
 		writer = CreatePartitionWALWriter(partition_id, (RelFileNumber) partition_id);
 		if (writer == NULL)
 			ereport(ERROR,
 					(errmsg("partwal_follower_append: 无法为分区 %u 创建写入器",
 							partition_id)));
 
-		/*
-		 * ★★ R-P4-13 的真根因（2026-09-13 定因）：**去重只按编号、不看内容**。
-		 *
-		 * AppendPartWALRecordAt 对 `plsn <= 本地已有最大编号` 一律当"重传"丢弃。
-		 * 可本地那一条未必是这一条：
-		 *   · 某节点当 leader 时写了本地 DATA（[A] 先落盘），提案却没提交
-		 *     （失多数派 / 丢了领导权）—— discard_uncommitted_entry 按设计
-		 *     **不截 parwal 字节**（"留作孤儿等重推"，防误截并发事务的记录）；
-		 *   · 新 leader 的日志是完整的（Leader Completeness），它把同一个
-		 *     plsn 分给了**另一条**已提交的记录（实测是 DTX 判决）；
-		 *   · 复制到旧 leader 这里：编号 <= 本地最大 ⇒ 判"重传" ⇒ 丢弃。
-		 *   于是**副本流里躺着一条从未提交的 DATA，冒充那条已提交的判决**。
-		 *   apply 照推游标，按 plsn 去读判决却读到 DATA，决议行从此登记不上 ——
-		 *   这就是 R-P4-13 "日志游标齐平、本地却无决议行、且无任何告警"。
-		 *   实测现场：:5433（分片本体）的 plsn=15 是 flags=1 info=0，而 raft
-		 *   日志说 plsn=15 是 flags=8 info=2。
-		 *
-		 *   决议行缺失只是露出来的症状；同一机制下，被顶替的若是 DATA，
-		 *   回放就会在副本上重放一条从未提交的物理变更。
-		 *
-		 * 修法：编号已存在时**逐字段核对**。一致 ⇒ 真重传，照旧去重；不一致 ⇒
-		 * 本地那条是孤儿，按已提交的这条为准：截到 plsn-1 再写。
-		 *
-		 * 为什么"以传进来的为准"一定对：新 leader 日志完整，它能把这个编号分给
-		 * 别的记录，说明**没有任何已提交记录用过这个编号** —— 本地那条必然未提交。
-		 * （这与 raft 日志冲突截断时同步截 parwal 是同一条规则，只是那条路径只在
-		 * 日志里真的有冲突条目时才会触发，而孤儿字节对应的日志条目早已被 discard。）
-		 */
 		if ((uint64) partition_lsn <= writer->last_partition_lsn)
 		{
 			PartWALRecord	old;
@@ -1184,32 +1601,13 @@ follower_append_impl(FunctionCallInfo fcinfo, bool fresh_append)
 						old.info == (uint8) info &&
 						old.rmid == (uint8) rmid &&
 						old.orig_lsn == orig_lsn &&
-						old.data_len == (uint32) VARSIZE_ANY_EXHDR(data) &&
+						old.data_len == data_len &&
 						(old.data_len == 0 ||
-						 memcmp(old_data, VARDATA_ANY(data), old.data_len) == 0));
+						 (raw_data != NULL && memcmp(old_data, raw_data, old.data_len) == 0)));
 				if (old_data != NULL)
 					pfree(old_data);
 			}
 
-			/*
-			 * ★★ 只有**新追加**时才许截（2026-09-13 实测纠正第一版）。
-			 *
-			 * 第一版不分情形一律"截到 plsn-1 再写"。那**只截了分区流、没截
-			 * raft 日志**：若这条是 leader 的**重传**（条目本来就在本节点
-			 * raft 日志里），流里更靠后的记录可能是已提交、已 ack 的 ——
-			 * 截掉之后 leader 按 match_index 不会重发，那段字节就永久丢了。
-			 * 实测：一次重传 plsn=2 触发替换，把 3..51 一并截掉，
-			 * dtx_replay_tx1 由 83/0 掉到 76/7。
-			 *
-			 * 两种情形分开处置：
-			 *   · 新追加：本节点 raft 日志里没有比它更靠后的条目，分区流里
-			 *     更靠后的记录**必然**是孤儿（它们对应的日志条目早被 discard）
-			 *     ⇒ 截掉是安全的。R-P4-13 正是这一种。
-			 *   · 重传：不截。本地字节与已提交记录不一致是**已经发生**的分叉
-			 *     （改动前它会被静默去重吞掉），标记分叉交给既有修复路径
-			 *     （重做物理基线会清标），并照常 ack —— 不 ack 只会让 leader
-			 *     无限重试同一条，复制卡死。
-			 */
 			if (!same && !fresh_append)
 			{
 				char reason[256];
@@ -1252,74 +1650,38 @@ follower_append_impl(FunctionCallInfo fcinfo, bool fresh_append)
 			}
 		}
 
-		/*
-		 * **按 leader 指定的 partition_lsn 落盘**，而不是本地自增。
-		 *
-		 * 本节点同时是若干分区的 primary、又是另一些分区的 secondary，同一个
-		 * pg_parwal 目录树下既有本地 demux 写入、也有 follower 收到的复制流。
-		 * 若 follower 用本地计数器，编号空间会和 leader 的永久错位，
-		 * applied_part_lsn 指向的记录在本地根本不存在。
-		 *
-		 * 返回值：真正写入返回该编号；重传去重（已落过盘）也返回该编号 ——
-		 * 对调用方而言"这条已持久化"是同一个结论，都应当 ack。
-		 */
-		/*
-		 * ★ P7-N23：返回值 = 是否真的落了字节（重传去重返回 false）。真落下的一条
-		 * DATA/MARKER 必然是**别的 leader** 写的 —— 本节点自己当主时的记录走 demux
-		 * 本地落盘，从不经这里。CTRL/DTX 不算：它们不改堆也不改提交状态，
-		 * dtx_close_indoubt 直接从流里读 DTX。
-		 */
 		if (AppendPartWALRecordAt(writer,
 								  (uint64) partition_lsn,
 								  orig_lsn,
 								  (uint8) rmid,
 								  (uint8) info,
-								  VARDATA_ANY(data),
-								  (uint32) VARSIZE_ANY_EXHDR(data),
+								  raw_data,
+								  data_len,
 								  (GlobalTransactionId) gxid,
 								  (uint8) flags) &&
 			(flags & (PARTWAL_FLAG_CTRL | PARTWAL_FLAG_DTX)) == 0)
 			foreign_heap_rec = true;
 
-		/*
-		 * ★ P7-N18（2026-09-18，shardpg-test 线解冻）：**在 append 时就抬发号水位**。
-		 *
-		 * 缺陷：leader 把它的发号水位（HAS_ALLOC_WM）/分片 xid（HAS_SHARD_XID）盖在
-		 * MARKER 尾块里，但原来只有 redo 侧（shard_replay.c）读它抬水位。升主前置的追平
-		 * 上界只到本节点 applied_part_lsn（get_follower_applied_part_lsn）—— 2 vCPU 饱和、
-		 * in_txn_replication 跳过推进、或 p_force 兜底放行时，[applied+1, flush] 这截
-		 * **已复制、未 apply** 的尾巴里的分片 xid 没进水位；新主 ShardXidClaimOnPromote 取
-		 * Max(水位, 影子) 仍是陈旧值 ⇒ 重发旧主已用过、已提交的分片 xid ⇒ 分片 clog 撞号、
-		 * 判决落错事务 ⇒ 2PC 跨分片原子性破坏、切主后总额漂移（N18 正例 N12 run 5 +2）。
-		 *
-		 * 修法（候选①的落点）：这条记录此刻已按 leader 编号落盘、马上要 fsync 后 ack，
-		 * 与字节**同等持久**。就在这里把它尾块携带的发号水位接住 —— 未 apply 的尾巴由此
-		 * 一并覆盖，ClaimOnPromote 无需改动即正确。RaiseAllocWatermark 只增不减、幂等，
-		 * 只在真正抬高时才落盘（≈ 每个新分片 xid 一次，与 leader 发号同频），重传/去重路径
-		 * 上重复调用无副作用。锁序：本处持 PartWALCtl->lock，内部另取 ShardXidCtl->lock，
-		 * 无反向嵌套（发号路径取 ShardXidCtl 后即释放再写 parwal）。
-		 */
-		if ((flags & PARTWAL_FLAG_MARKER) != 0)
+		if ((flags & PARTWAL_FLAG_MARKER) != 0 && raw_data != NULL)
 		{
-			char   *mbody = VARDATA_ANY(data);
-			Size	mlen = VARSIZE_ANY_EXHDR(data);
+			Size mlen = (Size) data_len;
 
 			if (mlen >= sizeof(TxnMarkerPayload))
 			{
-				TxnMarkerPayload *m = (TxnMarkerPayload *) mbody;
+				const TxnMarkerPayload *m = (const TxnMarkerPayload *) raw_data;
 
 				if (mlen >= TxnMarkerPayloadSizeEx(m->nsubxacts, m->flags))
 				{
 					if ((m->flags & PARTWAL_MARKER_HAS_ALLOC_WM) != 0)
 					{
-						TransactionId wm = (TransactionId) *TxnMarkerAllocWmPtr(m);
+						TransactionId wm = (TransactionId) *TxnMarkerAllocWmPtr((TxnMarkerPayload *) raw_data);
 
 						if (TransactionIdIsNormal(wm))
 							ShardXidReplayAlloc(partition_id, wm, (uint64) partition_lsn);
 					}
 					else if ((m->flags & PARTWAL_MARKER_HAS_SHARD_XID) != 0)
 					{
-						TransactionId sx = (TransactionId) *TxnMarkerShardXidPtr(m);
+						TransactionId sx = (TransactionId) *TxnMarkerShardXidPtr((TxnMarkerPayload *) raw_data);
 
 						if (TransactionIdIsNormal(sx))
 							ShardXidReplayAlloc(partition_id, ShardXidAdvance(sx, 1), (uint64) partition_lsn);
@@ -1331,17 +1693,57 @@ follower_append_impl(FunctionCallInfo fcinfo, bool fresh_append)
 		/* 必须在 ack 之前落盘：多数派 ack == 多数派字节已持久化 */
 		FlushPartitionWALWriter(writer, true);
 		DestroyPartitionWALWriter(writer);
+		writer = NULL;
 	}
-	PG_FINALLY();
+	PG_CATCH();
 	{
-		if (PartWALCtl != NULL)
-			LWLockRelease(PartWALCtl->lock);
+		if (plock != NULL)
+		{
+			HOLD_INTERRUPTS();
+			if (writer != NULL)
+			{
+				RollbackPartitionWALWriter(writer);
+				writer = NULL;
+			}
+			LWLockRelease(plock);
+		}
+		PG_RE_THROW();
 	}
 	PG_END_TRY();
+	if (plock != NULL)
+		LWLockRelease(plock);
 
-	/* 放掉 PartWALCtl->lock 之后再取 ReplayCtl->lock：不嵌套，零锁序风险 */
+	/* 放掉分区锁之后再取 ReplayCtl->lock：不嵌套，零锁序风险 */
 	if (foreign_heap_rec)
 		ShardReplicaNoteForeignAppend(partition_id);
+	if ((flags & PARTWAL_FLAG_DTX) != 0 && (info == 2 || info >= 5))
+		DtxCtrlNoteAppend(partition_id, partition_lsn);
+
+	return true;
+}
+
+static Datum
+follower_append_impl(FunctionCallInfo fcinfo, bool fresh_append)
+{
+	Oid					partition_id = PG_GETARG_OID(0);
+	int64				partition_lsn = PG_GETARG_INT64(1);
+	XLogRecPtr			orig_lsn = PG_GETARG_LSN(2);
+	int32				rmid = PG_GETARG_INT32(3);
+	int32				info = PG_GETARG_INT32(4);
+	int32				flags = PG_GETARG_INT32(5);
+	int64				gxid = PG_GETARG_INT64(6);
+	bytea			   *data = PG_GETARG_BYTEA_PP(7);
+
+	(void) partdist_follower_append_c(partition_id,
+									  partition_lsn,
+									  orig_lsn,
+									  rmid,
+									  info,
+									  flags,
+									  gxid,
+									  VARDATA_ANY(data),
+									  (uint32) VARSIZE_ANY_EXHDR(data),
+									  fresh_append);
 
 	PG_RETURN_INT64(partition_lsn);
 }
@@ -1355,31 +1757,28 @@ pg_partdist_partwal_truncate_to(PG_FUNCTION_ARGS)
 	Oid		partition_id = PG_GETARG_OID(0);
 	int64	keep_upto = PG_GETARG_INT64(1);
 	bool	ok;
+	LWLock *plock = (PartWALCtl != NULL) ? PartWALPartLock(partition_id) : NULL;
 
-	/*
-	 * ★ 与 PartWALFlush 的追加者互斥（2026-08-03 修）。
-	 *
-	 * 本函数由 group_propose 的失败路径调用（失多数派回滚该条字节），
-	 * 此前完全无锁：截断段文件、改写 checkpoint 时，并发 backend 正持
-	 * PartWALCtl->lock 往同一分区追加并写自己的 checkpoint —— 两边用同名
-	 * checkpoint.tmp / fileset.tmp，实测出现 rename ENOENT 告警，更坏的
-	 * 情形是截断点计算基于正在被追加的文件。调用点在复制挂钩里，彼时
-	 * PartWALFlush 已释放锁，这里再取不会自锁。
-	 */
-	if (PartWALCtl != NULL)
-		LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+	if (plock != NULL)
+		LWLockAcquire(plock, LW_EXCLUSIVE);
 	PG_TRY();
 	{
 		ok = TruncatePartWALTo(partition_id,
 							   (RelFileNumber) partition_id,
 							   (uint64) keep_upto);
 	}
-	PG_FINALLY();
+	PG_CATCH();
 	{
-		if (PartWALCtl != NULL)
-			LWLockRelease(PartWALCtl->lock);
+		if (plock != NULL)
+		{
+			HOLD_INTERRUPTS();
+			LWLockRelease(plock);
+		}
+		PG_RE_THROW();
 	}
 	PG_END_TRY();
+	if (plock != NULL)
+		LWLockRelease(plock);
 
 	PG_RETURN_BOOL(ok);
 }
@@ -1418,6 +1817,8 @@ pg_partdist_follower_set_applied_part_lsn(PG_FUNCTION_ARGS)
 	pfree(sql.data);
 
 	SPI_finish();
+	if (ret == SPI_OK_INSERT)
+		PartWALMarkFollowerSqlFlushed(partition_id, applied_lsn);
 	PG_RETURN_BOOL(ret == SPI_OK_INSERT);
 }
 
@@ -1442,7 +1843,7 @@ AppendDtxRecord(Oid partition_id, int kind, int64 dtxid, int64 coord_gsid,
 				const int64 *partvals, int nparts,
 				TransactionId xid)
 {
-	PartitionWALWriter *writer;
+	PartitionWALWriter * volatile writer = NULL;
 	DtxRecordPayload   *payload;
 	Size				paylen;
 	uint64				assigned;
@@ -1466,10 +1867,10 @@ AppendDtxRecord(Oid partition_id, int kind, int64 dtxid, int64 coord_gsid,
 			   sizeof(int64) * nparts);
 
 	/*
-	 * ★ 必须持 PartWALCtl->lock（2026-08-08 修，实测复现）。
+	 * ★ 必须持 PartWALCtl->flush_lock（2026-08-08 修，实测复现）。
 	 *
-	 * partition_lsn 不是从共享内存分配的：CreatePartitionWALWriter 从**磁盘
-	 * checkpoint 文件**播种 writer->last_partition_lsn，AppendPartWALRecord
+	 * 写入器从分区 checkpoint 取得末尾编号。缓存可在 flush_lock 内短暂
+	 * 获取 ring lock；所有段文件写入者由 flush_lock 串行化。AppendPartWALRecord
 	 * 在**进程私有内存**里 +1，落盘后再回写 checkpoint —— 一次彻头彻尾的
 	 * read-modify-write。本函数此前是全树唯一不加锁的事务外写入者，于是：
 	 *
@@ -1486,8 +1887,10 @@ AppendDtxRecord(Oid partition_id, int kind, int64 dtxid, int64 coord_gsid,
 	 * 调用点（PRE_PREPARE 的 PartDistDtxPrePrepareFinish、COMMIT PREPARED 的
 	 * 阶段 3、以及 SQL 入口）此时都不持有该锁，不会自锁。
 	 */
-	if (PartWALCtl != NULL)
-		LWLockAcquire(PartWALCtl->lock, LW_EXCLUSIVE);
+	LWLock *plock = (PartWALCtl != NULL) ? PartWALPartLock(partition_id) : NULL;
+
+	if (plock != NULL)
+		LWLockAcquire(plock, LW_EXCLUSIVE);
 	PG_TRY();
 	{
 		InitPartitionWALDirectory(partition_id);
@@ -1497,16 +1900,6 @@ AppendDtxRecord(Oid partition_id, int kind, int64 dtxid, int64 coord_gsid,
 					(errmsg("partwal_append_dtx_record: 无法为分区 %u 创建写入器",
 							partition_id)));
 
-		/*
-		 * orig_lsn 恒为 0：DTX 记录不是 WAL 记录，没有 leader 侧 end LSN。
-		 * 回放侧按 flags 在分派处就把它路由走，永不进 rm_redo，也永不用它盖页 LSN。
-		 * info 存 DtxRecordKind（不是 XLog info）；rmid 存 RM_XACT_ID 仅为可读性。
-		 *
-		 * xid：PREPARE 标记要带本分区上的本地 top-level xid —— 升主回放时，
-		 * "这笔 in-doubt 的本地事务属于哪个全局事务"就只剩这一条线索（DATA 记录
-		 * 里只有 xid，没有 dtx 信息）。恢复守护补写的 COMMIT/ABORT 标记不在原事务
-		 * 里，传 InvalidTransactionId。
-		 */
 		AppendPartWALRecord(writer,
 							InvalidXLogRecPtr,
 							(uint8) RM_XACT_ID,
@@ -1517,17 +1910,30 @@ AppendDtxRecord(Oid partition_id, int kind, int64 dtxid, int64 coord_gsid,
 								? MakeGlobalXid(PartDistLocalNodeId(), xid)
 								: InvalidGlobalXid,
 							PARTWAL_FLAG_DTX);
-		FlushPartitionWALWriter(writer, true);
 		assigned = writer->last_partition_lsn;
 		DestroyPartitionWALWriter(writer);
+		writer = NULL;
 	}
-	PG_FINALLY();
+	PG_CATCH();
 	{
-		if (PartWALCtl != NULL)
-			LWLockRelease(PartWALCtl->lock);
+		if (plock != NULL)
+		{
+			HOLD_INTERRUPTS();
+			if (writer != NULL)
+			{
+				RollbackPartitionWALWriter(writer);
+				writer = NULL;
+			}
+			LWLockRelease(plock);
+		}
+		PG_RE_THROW();
 	}
 	PG_END_TRY();
+	if (plock != NULL)
+		LWLockRelease(plock);
 	pfree(payload);
+	if (kind == 2 || kind >= 5)
+		DtxCtrlNoteAppend(partition_id, (int64) assigned);
 
 	return assigned;
 }
@@ -1597,6 +2003,125 @@ pg_partdist_partwal_append_dtx_record(PG_FUNCTION_ARGS)
  */
 PG_FUNCTION_INFO_V1(pg_partdist_partwal_read_dtx_record);
 
+/* A bounded physical pass for recovery. Concurrent appenders can put newer
+ * partition_lsn values into an older original-WAL segment; segment names are
+ * therefore not a global partition_lsn ordering. Repeated point lookups can
+ * fall back to O(records) scans for an entire interleaved suffix.
+ *
+ * Match the reference full scan's first physical occurrence of each plsn,
+ * including non-DTX records, without assuming segment range ordering. Only
+ * metadata is returned; this does not advance any Raft/replay cursor.
+ */
+static Datum
+partwal_read_dtx_stream(FunctionCallInfo fcinfo)
+{
+	Oid partition_id = PG_GETARG_OID(0);
+	int64 upto = PG_GETARG_INT64(1);
+	ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
+	HASHCTL ctl;
+	HTAB *seen;
+	PartWALSegName *files;
+	int nfiles = 0;
+	int i;
+
+	InitMaterializedSRF(fcinfo, MAT_SRF_USE_EXPECTED_DESC);
+	if (upto <= 0)
+		PG_RETURN_NULL();
+	memset(&ctl, 0, sizeof(ctl));
+	ctl.keysize = sizeof(uint64);
+	ctl.entrysize = sizeof(uint64);
+	ctl.hcxt = CurrentMemoryContext;
+	seen = hash_create("PartWAL recovery seen plsn", 1024, &ctl,
+					   HASH_ELEM | HASH_BLOBS | HASH_CONTEXT);
+	files = PartWALListSegments(partition_id, &nfiles);
+	for (i = 0; i < nfiles; i++)
+	{
+		char path[MAXPGPATH];
+		int fd;
+		struct stat st;
+		off_t off = 0;
+		PartWALRecord rec;
+
+		snprintf(path, sizeof(path), "%s/%s/%u/%s", DataDir,
+				 PARTITION_WAL_DIR, partition_id, files[i]);
+		fd = OpenTransientFile(path, O_RDONLY | PG_BINARY);
+		if (fd < 0)
+			continue;
+		if (fstat(fd, &st) != 0)
+		{
+			CloseTransientFile(fd);
+			continue;
+		}
+		while (off + (off_t) sizeof(rec) <= st.st_size &&
+			   read(fd, &rec, sizeof(rec)) == (ssize_t) sizeof(rec))
+		{
+			bool found;
+			bool eligible;
+			char *data = NULL;
+
+			CHECK_FOR_INTERRUPTS();
+			if (rec.magic != PARTWAL_MAGIC ||
+				(off_t) rec.data_len > st.st_size - off - (off_t) sizeof(rec))
+				break;
+			off += (off_t) sizeof(rec) + rec.data_len;
+			eligible = rec.partition_id == partition_id &&
+				rec.partition_lsn > 0 && rec.partition_lsn <= (uint64) upto;
+			if (eligible && hash_search(seen, &rec.partition_lsn, HASH_FIND, NULL) != NULL)
+				eligible = false;
+			if (eligible && (rec.flags & PARTWAL_FLAG_DTX) != 0)
+			{
+				DtxRecordPayload *payload;
+				Datum values[8];
+				bool nulls[8] = {false};
+				Datum *parts;
+				ArrayType *array;
+				uint32 j;
+
+				if (rec.data_len < sizeof(DtxRecordPayload))
+					elog(ERROR, "short DTX record in recovery stream");
+				data = palloc(rec.data_len);
+				if (read(fd, data, rec.data_len) != (ssize_t) rec.data_len)
+				{
+					pfree(data);
+					break;
+				}
+				payload = (DtxRecordPayload *) data;
+				if (rec.data_len != DtxPayloadSize(payload->nparticipants))
+					elog(ERROR, "invalid DTX record size in recovery stream");
+				(void) hash_search(seen, &rec.partition_lsn, HASH_ENTER, &found);
+				parts = palloc(sizeof(Datum) * Max(payload->nparticipants, 1));
+				for (j = 0; j < payload->nparticipants; j++)
+					parts[j] = Int64GetDatum(DtxPayloadParticipants(payload)[j]);
+				array = construct_array(parts, payload->nparticipants, INT8OID, 8, true, 'd');
+				values[0] = Int64GetDatum(rec.partition_lsn);
+				values[1] = Int32GetDatum(rec.info);
+				values[2] = Int64GetDatum(payload->dtxid);
+				values[3] = Int64GetDatum(payload->coord_gsid);
+				values[4] = Int64GetDatum(payload->commit_ts);
+				values[5] = Int32GetDatum(payload->verdict);
+				values[6] = PointerGetDatum(array);
+				values[7] = Int64GetDatum(rec.gxid);
+				tuplestore_putvalues(rsinfo->setResult, rsinfo->setDesc, values, nulls);
+				pfree(array);
+				pfree(parts);
+				pfree(data);
+			}
+			else
+			{
+				if (rec.data_len > 0 && lseek(fd, rec.data_len, SEEK_CUR) < 0)
+					break;
+				if (eligible)
+					(void) hash_search(seen, &rec.partition_lsn, HASH_ENTER, &found);
+			}
+		}
+		CloseTransientFile(fd);
+	}
+	if (files != NULL)
+		pfree(files);
+	hash_destroy(seen);
+	PG_RETURN_NULL();
+}
+
 Datum
 pg_partdist_partwal_read_dtx_record(PG_FUNCTION_ARGS)
 {
@@ -1613,6 +2138,12 @@ pg_partdist_partwal_read_dtx_record(PG_FUNCTION_ARGS)
 	Datum			   *part_datums;
 	uint32				i;
 
+	if (PG_NARGS() > 2)
+	{
+		if (!PG_GETARG_BOOL(2))
+			elog(ERROR, "DTX stream mode must be true");
+		return partwal_read_dtx_stream(fcinfo);
+	}
 	if (partition_lsn <= 0)
 		PG_RETURN_NULL();
 	if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)

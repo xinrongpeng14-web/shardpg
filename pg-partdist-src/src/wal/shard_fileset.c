@@ -33,6 +33,7 @@
 #include "catalog/storage_xlog.h"
 #include "miscadmin.h"
 #include "storage/fd.h"
+#include "storage/lmgr.h"
 #include "utils/resowner.h"
 #include "storage/smgr.h"
 #include "utils/elog.h"
@@ -304,9 +305,11 @@ FileSetLogRelationPagesChunked(Oid relid, uint64 *pending)
             if (end > nblocks || end < start)
                 end = nblocks;
 
+            uint64 chunk_blocks = (uint64) (end - start);
+
             CHECK_FOR_INTERRUPTS();
             log_newpage_range(rel, fork, start, end, false /* page_std */);
-            total += (uint64) (end - start);
+            total += chunk_blocks;
             start = end;
 
             nchunks++;
@@ -317,7 +320,7 @@ FileSetLogRelationPagesChunked(Oid relid, uint64 *pending)
              * 一次 TRUNCATE 小表也要多做几次 XLogFlush（每次都是一次 fsync）。
              * 计数跨调用累计（由调用方持有），环里未排空的 FPI 因此恒 < 一块。
              */
-            *pending += (uint64) (end - start);
+            *pending += chunk_blocks;
             if (*pending >= (uint64) fileset_baseline_chunk_blocks)
             {
                 PartWALFlush(InvalidXLogRecPtr, false);
@@ -801,18 +804,44 @@ ShardBaselineEmitEx(Oid shard_oid, int32 target_node)
     uint32          payload_len;
     uint64          total_blocks = 0;
     uint64          base_plsn;
+    bool            got_share_lock = false;
     int             nrels;
     int             i;
 
+    /*
+     * Acquire ShareLock conditionally (with a short retry loop) so concurrent
+     * DML / B-tree splits do not mutate pages or allocate new blocks while FPIs
+     * are being logged, without ever deadlocking against an active 2PC
+     * prepared transaction that already holds RowExclusiveLock.
+     */
+    for (i = 0; i < 50; i++)
+    {
+        if (ConditionalLockRelationOid(shard_oid, ShareLock))
+        {
+            got_share_lock = true;
+            break;
+        }
+        CHECK_FOR_INTERRUPTS();
+        pg_usleep(10000L);
+    }
+
     nrels = BuildShardFileSetEx(shard_oid, &fs, relids);
     if (nrels < 0)
+    {
+        if (got_share_lock)
+            UnlockRelationOid(shard_oid, ShareLock);
         ereport(ERROR,
                 (errmsg("pg_partdist: shard %u 不存在，无法发射物理基线",
                         shard_oid)));
+    }
     if (nrels == 0)
+    {
+        if (got_share_lock)
+            UnlockRelationOid(shard_oid, ShareLock);
         ereport(ERROR,
                 (errmsg("pg_partdist: shard %u 的 fileset 为空，无法发射物理基线",
                         shard_oid)));
+    }
 
     /* 先量一次总块数：超限就**明确报错**，不静默降级 */
     for (i = 0; i < nrels; i++)
@@ -851,6 +880,9 @@ ShardBaselineEmitEx(Oid shard_oid, int32 target_node)
     memcpy(PartWALCtrlFilesetRels(payload), fs.rels,
            (size_t) nrels * sizeof(ShardFileSetRel));
 
+    /* Drain any pre-existing buffered records for this shard before base_plsn. */
+    PartWALDrainPartition(shard_oid);
+
     base_plsn = PartWALAppendCtrl(shard_oid, PARTWAL_CTRL_FILESET_UPDATE,
                                   (const char *) payload, payload_len);
     pfree(payload);
@@ -866,8 +898,8 @@ ShardBaselineEmitEx(Oid shard_oid, int32 target_node)
 
         for (i = 0; i < nrels; i++)
             (void) FileSetLogRelationPagesChunked(relids[i], &pending);
-        if (pending > 0)
-            PartWALFlush(InvalidXLogRecPtr, false);
+        /* Unconditionally flush remaining FPIs before emitting CLOG/BASELINE_END. */
+        PartWALFlush(InvalidXLogRecPtr, false);
     }
 
     /*
@@ -932,6 +964,9 @@ ShardBaselineEmitEx(Oid shard_oid, int32 target_node)
      */
     if (target_node <= 0)
         ShardClearDiverged(shard_oid);
+
+    if (got_share_lock)
+        UnlockRelationOid(shard_oid, ShareLock);
 
     return base_plsn;
 }
@@ -1364,9 +1399,19 @@ ShardFreezeMaybeEmitUpdates(void)
      * 发射器是**时间驱动 + 与持久化基线 diff**，不依赖"谁改的"，晚一点由任意
      * 普通 backend 的提交点捎带上即可。账目是慢变量，这点滞后无意义。
      */
+    /* Raft/DTX service RPCs may be awaited by a backend holding a replication
+     * claim. Do not start unrelated freeze maintenance from their COMMIT
+     * callbacks: that would recursively wait on the caller. Ordinary
+     * user backends still emit this periodic metadata; log/data fsync and
+     * the transaction/replication callbacks remain enabled here. */
     if (!shard_freeze_user_activity ||
         MyBackendType != B_BACKEND ||
-        (application_name != NULL && strncmp(application_name, "citus_", 6) == 0))
+        (application_name != NULL &&
+         (strncmp(application_name, "citus_", 6) == 0 ||
+          strcmp(application_name, "shardpg_raft_store") == 0 ||
+          strcmp(application_name, "pg_raft_rpc") == 0 ||
+          strcmp(application_name, "shardpg_dtx_internal") == 0 ||
+          strcmp(application_name, "shardpg_dtx_pair") == 0)))
         return;
 
     /*

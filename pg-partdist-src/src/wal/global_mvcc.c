@@ -68,41 +68,73 @@ int partdist_node_id = -1;      /* GUC pg_partdist.node_id */
  * 落盘 groupid。文件缺失 ⇒ 本节点从未有过分片写 ⇒ 恢复扫描不会命中任何
  * 分片记录，兜底 -1（→节点号 0）不会被真实使用。
  */
-static void
-partdist_groupid_persist(int32 gid)
-{
-    char        path[MAXPGPATH];
-    char        buf[16];
-    int         fd;
-
-    snprintf(path, sizeof(path), "%s/pg_partdist_groupid", DataDir);
-    fd = BasicOpenFile(path, O_WRONLY | O_CREAT | O_TRUNC | PG_BINARY);
-    if (fd < 0)
-        return;                 /* 尽力而为：写不动下次再写 */
-    snprintf(buf, sizeof(buf), "%d\n", gid);
-    if (write(fd, buf, strlen(buf)) > 0)
-        (void) pg_fsync(fd);
-    close(fd);
-}
-
-bool partdist_nodeid_catalog_forbidden = false;
-
 static int32
 partdist_groupid_from_file(void)
 {
     char        path[MAXPGPATH];
-    FILE       *fp;
-    int         v = -1;
+    char        buf[32];
+    int         fd;
+    ssize_t     nb;
+    char       *endp = NULL;
+    long        v;
 
     snprintf(path, sizeof(path), "%s/pg_partdist_groupid", DataDir);
-    fp = AllocateFile(path, "r");
-    if (fp == NULL)
+    fd = open(path, O_RDONLY | PG_BINARY, 0);
+    if (fd < 0)
         return -1;
-    if (fscanf(fp, "%d", &v) != 1)
-        v = -1;
-    FreeFile(fp);
-    return v;
+    do {
+        nb = read(fd, buf, sizeof(buf) - 1);
+    } while (nb < 0 && errno == EINTR);
+    close(fd);
+    if (nb <= 0)
+        return -1;
+    buf[nb] = '\0';
+    errno = 0;
+    v = strtol(buf, &endp, 10);
+    if (endp == buf || errno != 0 || v < -1 || v > PG_INT32_MAX)
+        return -1;
+    return (int32) v;
 }
+
+static void
+partdist_groupid_persist(int32 gid)
+{
+    char        path[MAXPGPATH];
+    char        tmppath[MAXPGPATH];
+    char        buf[16];
+    int         fd;
+    ssize_t     len;
+
+    /*
+     * Fast check: if pg_partdist_groupid already holds gid, do NOT O_TRUNC!
+     * Previously every newly spawned backend truncated pg_partdist_groupid to
+     * 0 bytes before rewriting, causing concurrent aborting backends reading
+     * pg_partdist_groupid to see EOF (-1) and throw an abort-drain error!
+     */
+    if (partdist_groupid_from_file() == gid)
+        return;
+
+    snprintf(path, sizeof(path), "%s/pg_partdist_groupid", DataDir);
+    snprintf(tmppath, sizeof(tmppath), "%s/pg_partdist_groupid.tmp.%d",
+             DataDir, (int) MyProcPid);
+    fd = open(tmppath, O_WRONLY | O_CREAT | O_TRUNC | PG_BINARY, 0600);
+    if (fd < 0)
+        return;                 /* 尽力而为：写不动下次再写 */
+    len = snprintf(buf, sizeof(buf), "%d\n", gid);
+    if (write(fd, buf, (size_t) len) == len && pg_fsync(fd) == 0)
+    {
+        close(fd);
+        if (rename(tmppath, path) != 0)
+            (void) unlink(tmppath);
+    }
+    else
+    {
+        close(fd);
+        (void) unlink(tmppath);
+    }
+}
+
+bool partdist_nodeid_catalog_forbidden = false;
 
 static int32
 PartDistCitusGroupIdInternal(void)

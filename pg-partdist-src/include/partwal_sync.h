@@ -25,10 +25,15 @@
 #define PARTWAL_SYNC_H
 
 #include "postgres.h"
+
+extern void PartWALCaptureInit(void);
+extern void PartWALRegisterReadHook(void);
+extern void PartWALFlushPrepare(bool markers);
 #include "access/rmgr.h"
 #include "access/xlogdefs.h"
 #include "access/xloginsert.h"
 #include "common/relpath.h"
+#include "port/atomics.h"
 #include "storage/lwlock.h"
 #include "partition_wal_writer.h"
 
@@ -41,6 +46,7 @@
 
 /* Relfilenode -> partition_id shmem hash capacity */
 #define PARTWAL_RELFHASH_SIZE   1024
+#define PARTWAL_RELFILTER_WORDS 1024
 
 /* ------------------------------------------------------------------ */
 /* Shared memory structures (mirrors XLogCtlData layout)               */
@@ -65,19 +71,61 @@ typedef struct PartWALSlot
     uint8           rmid;
     uint8           info;
     bool            valid;          /* true = unconsumed */
+    bool            draining;       /* true = claimed by an active PartWALFlushImpl */
     int             backend_id;     /* MyBackendId of inserting backend */
 } PartWALSlot;
 
 /*
  * PartWAL shared control structure -- mirrors XLogCtlData.
- * One lock covers both the ring buffer and the relfilenode hash.
+ * Lock order: flush_lock -> part_locks[ascending idx] -> lock.
  */
 #define PARTWAL_LOST_MAX 16
 #define PARTWAL_REPROV_QUEUE_MAX 256
 
+#define PARTWAL_CHK_CACHE_MAX 256
+#define PARTWAL_PART_LOCK_SLOTS 256
+
+#define PARTWAL_MARKER_BATCH_SLOTS      32
+#define PARTWAL_MARKER_SLOT_MAX_PARTS   16
+#define PARTWAL_MARKER_PAYLOAD_MAX      128
+
+typedef struct PartWALMarkerSlot
+{
+    int           state;      /* 0=FREE, 1=READY, 2=INFLIGHT, 3=DONE, 4=FAILED */
+    int           owner_pid;
+    int           nparts;
+    XLogRecPtr    marker_lsn;
+    TransactionId xid;
+    uint32        marker_len;
+    Oid           pids[PARTWAL_MARKER_SLOT_MAX_PARTS];
+    char          payloads[PARTWAL_MARKER_SLOT_MAX_PARTS][PARTWAL_MARKER_PAYLOAD_MAX];
+} PartWALMarkerSlot;
+
+typedef struct PartWALChkEntry
+{
+    Oid           partition_id;
+    RelFileNumber relfilenode;
+    XLogRecPtr    last_wal_lsn;
+    uint64        last_part_lsn;
+    uint32        updates_since_disk;
+} PartWALChkEntry;
+
+typedef struct PartWALFmapEntry
+{
+    Oid           partition_id;
+    int64         applied_part_lsn;
+    uint32        updates_since_sql;
+    bool          row_in_sql;
+} PartWALFmapEntry;
+
 typedef struct PartWALCtlData
 {
-    LWLock        *lock;            /* protects all fields below */
+    /* Monotone negative filter for the registered relfile hash, rebuilt with shmem. */
+    pg_atomic_uint32 registered_bits[PARTWAL_RELFILTER_WORDS];
+    pg_atomic_uint32 part_lock_oids[PARTWAL_PART_LOCK_SLOTS];
+    LWLock        *lock;            /* protects ring slots & metadata (memory-only, never held across disk I/O) */
+    LWLock        *flush_lock;      /* serializes ring drain setup; released before file write/fdatasync */
+    LWLock        *part_locks[PARTWAL_PART_LOCK_SLOTS]; /* per-partition segment & checkpoint locks */
     int            write_pos;       /* next slot to write (wraps at PARTWAL_BUFFER_SLOTS) */
     XLogRecPtr     flushed_upto;    /* highest orig_lsn written to pg_parwal */
     TimestampTz    freeze_last_check;  /* §13 约束 5：上次冻结账目检查的时刻。
@@ -115,10 +163,27 @@ typedef struct PartWALCtlData
     int64          reprov_gsid[PARTWAL_REPROV_QUEUE_MAX];
     int32          reprov_target[PARTWAL_REPROV_QUEUE_MAX];
 
+    int            chk_cache_n;
+    PartWALChkEntry chk_cache[PARTWAL_CHK_CACHE_MAX];
+
+    int            fmap_cache_n;
+    PartWALFmapEntry fmap_cache[PARTWAL_CHK_CACHE_MAX];
+
+    LWLock        *marker_queue_lock;
+    LWLock        *marker_sync_lock;
+    PartWALMarkerSlot marker_slots[PARTWAL_MARKER_BATCH_SLOTS];
+
     PartWALSlot    slots[PARTWAL_BUFFER_SLOTS];
 } PartWALCtlData;
 
 extern PGDLLIMPORT PartWALCtlData *PartWALCtl;
+
+extern int     PartWALPartLockIndex(Oid partition_id);
+extern LWLock *PartWALPartLock(Oid partition_id);
+extern bool    PartWALNoteFollowerApplied(Oid partition_id, int64 plsn);
+extern void    PartWALMarkFollowerSqlFlushed(Oid partition_id, int64 plsn);
+extern int64   PartWALGetFollowerAppliedShmem(Oid partition_id);
+extern void    PartWALInvalidateFollowerApplied(Oid partition_id);
 
 /* 自动归队请求队列（见 PartWALCtlData.reprov_*） */
 extern bool PartWALReprovQueuePush(int64 gsid, int32 target);
@@ -260,6 +325,13 @@ extern void  PartWALInsert(XLogRecPtr end_lsn,
  * Called at XACT_EVENT_PRE_COMMIT and XACT_EVENT_PRE_PREPARE.
  */
 extern void  PartWALFlush(XLogRecPtr upto_lsn, bool write_marker);
+
+/*
+ * Drain all currently buffered ring-buffer slots for a partition up to the
+ * latest WAL end_lsn recorded for it, so baseline CTRL records start strictly
+ * after any previously captured writes.
+ */
+extern void  PartWALDrainPartition(Oid partition_id);
 
 /*
  * PartWALAbort -- invalidate this backend's pending ring-buffer slots, and —

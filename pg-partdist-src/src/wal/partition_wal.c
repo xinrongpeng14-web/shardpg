@@ -94,7 +94,7 @@ RequestPartitionWALShmem(void)
 Size
 PartitionWALShmemSize(void)
 {
-    return sizeof(PartWALSharedState);
+    return MAXALIGN(sizeof(PartWALSharedState)) + PartWALLocationShmemSize();
 }
 
 void
@@ -111,6 +111,7 @@ PartitionWALShmemInit(void)
 
     /* Initialise the synchronous write shmem (relfilenode lookup hash) */
     PartWALSyncShmemInit();
+    PartWALLocationShmemInit();
 }
 
 /* ================================================================== */
@@ -245,8 +246,8 @@ PartWALListSegments(Oid partition_id, int *nfiles)
     return segs;
 }
 
-void
-CleanupPartitionWAL(Oid partition_id, XLogRecPtr keepPtr)
+static void
+cleanup_partition_wal(Oid partition_id, XLogRecPtr keepPtr)
 {
     char           dirpath[MAXPGPATH];
     DIR           *dir;
@@ -502,7 +503,9 @@ GetRelFileNumberSafe(Oid relid)
 
     PG_TRY();
     {
-        rel = table_open(relid, NoLock);
+        /* Utility hooks run before core COPY has opened the target. Hold a
+         * relation lock while reading/registering its physical identity. */
+        rel = table_open(relid, AccessShareLock);
         rfn = rel->rd_locator.relNumber;
         table_close(rel, NoLock);
     }
@@ -556,16 +559,11 @@ pg_partdist_process_utility(PlannedStmt *pstmt,
     /* Register the shard BEFORE the COPY executes so the hook sees it */
     if (copyStmt->relation != NULL)
     {
-        Oid nspid = InvalidOid;
         Oid relid;
-
-        if (copyStmt->relation->schemaname != NULL)
-            nspid = get_namespace_oid(copyStmt->relation->schemaname,
-                                      true /* missing_ok */);
-        if (!OidIsValid(nspid))
-            nspid = LookupExplicitNamespace("public", true);
-
-        relid = get_relname_relid(copyStmt->relation->relname, nspid);
+        /* Match core COPY's search_path resolution and target lock mode.
+         * Keep the lock through COPY, so DDL cannot change the relfilenode
+         * between WAL registration and the first copied row. */
+        relid = RangeVarGetRelid(copyStmt->relation, RowExclusiveLock, true);
         if (OidIsValid(relid))
             EnsurePartWALRegistered(relid);
     }
@@ -575,8 +573,8 @@ pg_partdist_process_utility(PlannedStmt *pstmt,
 /* ResetPartitionWALState                                               */
 /* ================================================================== */
 
-void
-ResetPartitionWALState(Oid partition_id)
+static void
+reset_partition_wal(Oid partition_id)
 {
     char           dirpath[MAXPGPATH];
     DIR           *dir;
@@ -613,6 +611,36 @@ ResetPartitionWALState(Oid partition_id)
 /* ================================================================== */
 /* SQL-callable functions                                               */
 /* ================================================================== */
+
+void
+CleanupPartitionWAL(Oid partition_id, XLogRecPtr keepPtr)
+{
+    PartWALLocationChangeBegin(partition_id);
+    PG_TRY();
+    {
+        cleanup_partition_wal(partition_id, keepPtr);
+    }
+    PG_FINALLY();
+    {
+        PartWALLocationChangeEnd(partition_id);
+    }
+    PG_END_TRY();
+}
+
+void
+ResetPartitionWALState(Oid partition_id)
+{
+    PartWALLocationChangeBegin(partition_id);
+    PG_TRY();
+    {
+        reset_partition_wal(partition_id);
+    }
+    PG_FINALLY();
+    {
+        PartWALLocationChangeEnd(partition_id);
+    }
+    PG_END_TRY();
+}
 
 PG_FUNCTION_INFO_V1(pg_partdist_reset_partition_wal_state);
 Datum

@@ -102,10 +102,11 @@ GClogEnsureDir(uint16 node_id)
 
 /*
  * 打开一个段。create == false 且文件不存在时返回 -1（读路径据此当作空洞）。
+ * fsync 用 O_RDWR 打开已存在的段，不带 O_CREAT，避免重建被 GC 删除的文件。
  * 调用方负责 CloseTransientFile。
  */
 static int
-GClogOpenSegFile(uint16 node_id, uint32 segno, bool create)
+GClogOpenSegFile(uint16 node_id, uint32 segno, bool create, int access_mode)
 {
     char path[MAXPGPATH];
     int  fd;
@@ -115,7 +116,7 @@ GClogOpenSegFile(uint16 node_id, uint32 segno, bool create)
         GClogEnsureDir(node_id);
 
     GClogSegPath(path, MAXPGPATH, node_id, segno);
-    flags = (create ? (O_RDWR | O_CREAT) : O_RDONLY) | PG_BINARY;
+    flags = access_mode | (create ? O_CREAT : 0) | PG_BINARY;
 
     fd = OpenTransientFile(path, flags);
     if (fd < 0)
@@ -190,7 +191,7 @@ EnhancedClogWriteStatusWithParent(GlobalTransactionId gxid,
                       (cts_is_tso ? GCLOG_STATUS_CTS_IS_TSO : 0);   /* T7.29 */
     slot.parent_xid = (uint32) parent_xid;
 
-    fd = GClogOpenSegFile(node_id, segno, true);
+    fd = GClogOpenSegFile(node_id, segno, true, O_RDWR);
 
     do {
         nb = pg_pwrite(fd, &slot, sizeof(slot), off);
@@ -239,7 +240,7 @@ EnhancedClogReadStatusEx(GlobalTransactionId gxid, TxnStatus *status,
     segno = (uint32) (local_xid / GCLOG_XIDS_PER_SEGMENT);
     off   = (off_t) (local_xid % GCLOG_XIDS_PER_SEGMENT) * GCLOG_SLOT_SIZE;
 
-    fd = GClogOpenSegFile(node_id, segno, false);
+    fd = GClogOpenSegFile(node_id, segno, false, O_RDONLY);
     if (fd < 0)
         return true;            /* 整段没建过 = 全洞 = 未决 */
 
@@ -280,7 +281,7 @@ EnhancedClogReadStatusEx(GlobalTransactionId gxid, TxnStatus *status,
         poff   = (off_t) ((uint64) slot.parent_xid % GCLOG_XIDS_PER_SEGMENT)
                  * GCLOG_SLOT_SIZE;
 
-        pfd = GClogOpenSegFile(node_id, psegno, false);
+        pfd = GClogOpenSegFile(node_id, psegno, false, O_RDONLY);
         if (pfd >= 0)
         {
             do {
@@ -316,7 +317,7 @@ GClogSyncAll(void)
     for (i = 0; i < gclog_ndirty; i++)
     {
         int fd = GClogOpenSegFile(gclog_dirty[i].node_id,
-                                  gclog_dirty[i].segno, false);
+                                  gclog_dirty[i].segno, false, O_RDWR);
 
         if (fd < 0)
             continue;           /* 段被删了（GC）—— 没什么可刷的 */

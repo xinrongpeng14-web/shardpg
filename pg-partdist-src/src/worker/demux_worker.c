@@ -247,7 +247,10 @@ FlushAllWritersWithSync(void)
         }
         PG_CATCH();
         {
+            HOLD_INTERRUPTS();
+            LWLockReleaseAll();
             FlushErrorState();
+            RESUME_INTERRUPTS();
             active_writers[i]->enospc_stalled = true;
             active_writers[i]->last_stall_time = GetCurrentTimestamp();
         }
@@ -385,7 +388,10 @@ DemuxCrashRecovery(void)
         }
         PG_CATCH();
         {
+            HOLD_INTERRUPTS();
+            LWLockReleaseAll();
             FlushErrorState();
+            RESUME_INTERRUPTS();
             ereport(WARNING,
                     (errmsg("pg_partdist demux: crash recovery failed for "
                             "partition %u", partition_id)));

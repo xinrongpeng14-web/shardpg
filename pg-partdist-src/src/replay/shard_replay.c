@@ -45,6 +45,7 @@
 #include "access/visibilitymap.h"
 #include "access/xact.h"            /* XLOG_XACT_COMMIT / XLOG_XACT_OPMASK */
 #include "access/xlog.h"
+#include "access/xlogrecovery.h"    /* InRecovery */
 #include "access/xlog_internal.h"
 #include "access/xlogrecord.h"
 #include "access/xlogutils.h"
@@ -645,8 +646,17 @@ ShardReplayOffnumPrecheck(ShardReplayCtx *ctx, XLogReaderState *reader,
 		(void) i;
 		what = "MULTI_INSERT";
 	}
+	else if (rec->xl_rmid == RM_BTREE_ID &&
+			 (info == XLOG_BTREE_INSERT_LEAF ||
+			  info == XLOG_BTREE_INSERT_UPPER ||
+			  info == XLOG_BTREE_INSERT_META ||
+			  info == XLOG_BTREE_INSERT_POST))
+	{
+		want = ((xl_btree_insert *) XLogRecGetData(reader))->offnum;
+		what = "BTREE_INSERT";
+	}
 	else
-		return true;			/* 其余记录类型不走这三处判据 */
+		return true;			/* 其余记录类型不走这些判据 */
 
 	if (dec == NULL || blkid > dec->max_block_id ||
 		!dec->blocks[blkid].in_use)
@@ -1151,15 +1161,28 @@ PartDistAdvanceNextXidPastXid(TransactionId xid)
                         "（%u -> %u），clog/subtrans 逐页补齐会持锁较久",
                         gap, next_xid, xid)));
 
-    cur = next_xid;
-    for (;;)
     {
-        ExtendCLOG(cur);
-        ExtendCommitTs(cur);
-        ExtendSUBTRANS(cur);
-        if (TransactionIdEquals(cur, xid))
-            break;
-        TransactionIdAdvance(cur);
+        bool        saved_in_recovery = InRecovery;
+
+        PG_TRY();
+        {
+            InRecovery = false;
+            cur = next_xid;
+            for (;;)
+            {
+                ExtendCLOG(cur);
+                ExtendCommitTs(cur);
+                ExtendSUBTRANS(cur);
+                if (TransactionIdEquals(cur, xid))
+                    break;
+                TransactionIdAdvance(cur);
+            }
+        }
+        PG_FINALLY();
+        {
+            InRecovery = saved_in_recovery;
+        }
+        PG_END_TRY();
     }
 
     /*
@@ -2375,7 +2398,41 @@ BuildParwalIndex(ShardReplayCtx *ctx, uint64 from_plsn, ParwalIndex *idx)
     /* 文件名升序；2026-10-12 起不设 256 段上限 */
     idx->files = PartWALListSegments(ctx->shard_oid, &idx->nfiles);
 
-    for (i = 0; i < idx->nfiles; i++)
+    /*
+     * Skip closed historical segments whose entire plsn range is <= from_plsn:
+     * if segment s starts with a valid record whose partition_lsn <= from_plsn + 1,
+     * monotonicity guarantees every record in segments 0..s-1 has plsn <= from_plsn.
+     */
+    i = 0;
+    if (idx->nfiles > 1 && from_plsn > 0)
+    {
+        int s;
+
+        for (s = idx->nfiles - 1; s > 0; s--)
+        {
+            char          filepath[MAXPGPATH];
+            int           fd;
+            PartWALRecord rec;
+            ssize_t       nb;
+
+            snprintf(filepath, MAXPGPATH, "%s/%s", dirpath, idx->files[s]);
+            fd = OpenTransientFile(filepath, O_RDONLY | PG_BINARY);
+            if (fd < 0)
+                continue;
+            nb = read(fd, &rec, sizeof(PartWALRecord));
+            CloseTransientFile(fd);
+            if (nb == (ssize_t) sizeof(PartWALRecord) &&
+                rec.magic == PARTWAL_MAGIC &&
+                rec.partition_id == ctx->shard_oid &&
+                rec.partition_lsn <= from_plsn + 1)
+            {
+                i = s;
+                break;
+            }
+        }
+    }
+
+    for (; i < idx->nfiles; i++)
     {
         char          filepath[MAXPGPATH];
         int           fd;
