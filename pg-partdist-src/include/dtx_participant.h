@@ -48,6 +48,7 @@ extern bool DtxidFromGid(const char *gid, int64 *dtxid);
 
 /* ProcessUtility 里看到 PREPARE TRANSACTION 'gid' 时调用（执行前） */
 extern void PartDistDtxNotePrepareGid(const char *gid);
+extern bool PartDistDtxHasPendingGid(void);
 
 /*
  * XACT_EVENT_PRE_PREPARE 回调里的两个挂点，**必须夹住** PartWALFlush()：

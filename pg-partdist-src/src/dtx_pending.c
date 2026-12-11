@@ -8,6 +8,8 @@
 #include "postgres.h"
 
 #include "dtx_pending.h"
+#include "dtx_rpc.h"
+#include "commands/dbcommands.h"
 #include "shard_clog.h"
 #include "shard_twophase.h"
 #include "shard_xid.h"
@@ -20,15 +22,23 @@
 #include "funcapi.h"
 #include "libpq-fe.h"
 #include "miscadmin.h"
+#include "port/atomics.h"
 #include "postmaster/postmaster.h"	/* PostPortNumber */
+#include "storage/condition_variable.h"
 #include "storage/fd.h"
+#include "storage/ipc.h"
+#include "storage/latch.h"
+#include "storage/lock.h"
 #include "storage/shmem.h"
 #include "storage/lwlock.h"
 #include "storage/spin.h"
+#include "utils/array.h"
 #include "utils/builtins.h"
 #include "utils/hsearch.h"
 #include "utils/memutils.h"
 #include "utils/guc.h"			/* P7-N12：GetConfigOption 读 pg_raft.node_id */
+#include "utils/snapmgr.h"
+#include "utils/wait_event.h"
 #include "access/xact.h"
 
 #include <fcntl.h>
@@ -44,26 +54,84 @@
  * 5 s 的语句超时（N83），读因此卡到下一次重启。判决对一个 gxid 是不可变的，
  * 学到过就记下来，读者撞上这种槽时直接按它补落本地分片 clog。
  */
-#define DTX_RECENT_MAX	1024
+#define DTX_RECENT_MAX		1024
+#define DTX_COORD_CV_BUCKETS	64
+#define DTX_ROUTE_SHMEM_MAX		1024
+#define DTX_COORD_SHMEM_MAX		256
+#define DTX_COORD_MAX_BRANCHES	8
+#define DTX_COORD_MAX_GSIDS		64
+#define DTX_CTRL_WM_MAX			256
+
+#define DTX_PHASE_NONE			0
+#define DTX_PHASE_OPEN			1
+#define DTX_PHASE_PREPARE		2
+#define DTX_PHASE_COMMITTING	3
+#define DTX_PHASE_ABORT			4
 
 typedef struct DtxRecentEnt
 {
 	int64		gxid;
+	int64		dtxid;
 	int32		verdict;		/* 1 = COMMIT, 2 = ABORT */
 	int64		cts;
 } DtxRecentEnt;
 
+typedef struct DtxRouteEntry
+{
+	int64		gxid;			/* 0 = empty */
+	int64		coord_gsid;
+	bool		rejected;
+	TimestampTz	created_at;
+} DtxRouteEntry;
+
+typedef struct DtxCoordBranchEnt
+{
+	char		gid[NAMEDATALEN];
+	char		hostname[NAMEDATALEN];
+	int32		port;
+	int64		native_fullxid;
+	int8		vote;			/* -1 = NULL, 0 = false, 1 = true */
+	int16		ngsids;
+	int64		gsids[DTX_COORD_MAX_GSIDS];
+} DtxCoordBranchEnt;
+
+typedef struct DtxCoordSlot
+{
+	int64		dtxid;			/* 0 = empty */
+	int64		coord_gsid;
+	int16		phase;
+	int16		nbranches;
+	TimestampTz	created_at;
+	DtxCoordBranchEnt branches[DTX_COORD_MAX_BRANCHES];
+} DtxCoordSlot;
+
+typedef struct DtxCtrlWatermark
+{
+	Oid			shard_oid;		/* InvalidOid = empty */
+	int64		max_ctrl_plsn;
+	int64		replayed_plsn;
+	bool		initialized;
+} DtxCtrlWatermark;
+
 typedef struct DtxPendingCtl
 {
 	slock_t		mutex;
+	ConditionVariable dispatch_cv;
+	pg_atomic_uint32 dispatch_generation;
+	ConditionVariable coord_cv[DTX_COORD_CV_BUCKETS];
 	int			nused;
 	DtxPendingEntry e[DTX_PENDING_MAX];
 	int			recent_next;
 	DtxRecentEnt recent[DTX_RECENT_MAX];
+	int			route_next;
+	DtxRouteEntry routes[DTX_ROUTE_SHMEM_MAX];
+	DtxCoordSlot coords[DTX_COORD_SHMEM_MAX];
+	DtxCtrlWatermark ctrl_wm[DTX_CTRL_WM_MAX];
 } DtxPendingCtl;
 
 static DtxPendingCtl *PendingCtl = NULL;
 static LWLock *PendingJournalLock = NULL;
+static LWLock *DtxCoordLock = NULL;
 
 /* ---- 持久日志 ---- */
 
@@ -96,48 +164,79 @@ dtx_jrnl_ensure_dir(void)
 				 errmsg("pg_partdist: 无法创建目录 \"%s\": %m", path)));
 }
 
+static int	my_jrnl_fd = -1;
+static bool	my_jrnl_exit_registered = false;
+static bool	my_jrnl_fsynced_once = false;
+
+static void
+dtx_jrnl_exit_close(int code, Datum arg)
+{
+	(void) code;
+	(void) arg;
+	if (my_jrnl_fd >= 0)
+	{
+		close(my_jrnl_fd);
+		my_jrnl_fd = -1;
+	}
+}
+
 /* 追加一条日志记录；do_fsync=true 时落盘后才返回（OPEN 的持久化点） */
 static void
 dtx_jrnl_append(uint32 kind, const DtxPendingEntry *ent, bool do_fsync)
 {
 	char		path[MAXPGPATH];
-	int			fd;
 	DtxJrnlRec	rec;
-
-	dtx_jrnl_ensure_dir();
-	dtx_jrnl_path(path, sizeof(path));
 
 	memset(&rec, 0, sizeof(rec));
 	rec.magic = DTX_JRNL_MAGIC;
 	rec.kind = kind;
 	rec.ent = *ent;
 
-	fd = BasicOpenFile(path, O_WRONLY | O_APPEND | O_CREAT | PG_BINARY);
-	if (fd < 0)
-		ereport(ERROR,
-				(errcode_for_file_access(),
-				 errmsg("pg_partdist: 打不开未决 2PC 日志 \"%s\": %m", path)));
-	if (write(fd, &rec, sizeof(rec)) != sizeof(rec))
+	if (my_jrnl_fd < 0)
+	{
+		dtx_jrnl_ensure_dir();
+		dtx_jrnl_path(path, sizeof(path));
+		if (!my_jrnl_exit_registered)
+		{
+			on_proc_exit(dtx_jrnl_exit_close, (Datum) 0);
+			my_jrnl_exit_registered = true;
+		}
+		my_jrnl_fd = BasicOpenFile(path, O_WRONLY | O_APPEND | O_CREAT | PG_BINARY);
+		if (my_jrnl_fd < 0)
+			ereport(ERROR,
+					(errcode_for_file_access(),
+					 errmsg("pg_partdist: 打不开未决 2PC 日志 \"%s\": %m", path)));
+		my_jrnl_fsynced_once = false;
+	}
+
+	if (write(my_jrnl_fd, &rec, sizeof(rec)) != sizeof(rec))
 	{
 		int			save_errno = errno;
 
-		close(fd);
+		close(my_jrnl_fd);
+		my_jrnl_fd = -1;
 		errno = save_errno ? save_errno : ENOSPC;
 		ereport(ERROR,
 				(errcode_for_file_access(),
 				 errmsg("pg_partdist: 未决 2PC 日志写入失败: %m")));
 	}
-	if (do_fsync && pg_fsync(fd) != 0)
+	if (do_fsync)
 	{
-		int			save_errno = errno;
+		int rc = my_jrnl_fsynced_once ? pg_fdatasync(my_jrnl_fd) : pg_fsync(my_jrnl_fd);
 
-		close(fd);
-		errno = save_errno;
-		ereport(ERROR,
-				(errcode_for_file_access(),
-				 errmsg("pg_partdist: 未决 2PC 日志 fsync 失败: %m")));
+		if (rc != 0)
+		{
+			int			save_errno = errno;
+
+			close(my_jrnl_fd);
+			my_jrnl_fd = -1;
+			errno = save_errno;
+			ereport(ERROR,
+					(errcode_for_file_access(),
+					 errmsg("pg_partdist: 未决 2PC 日志 fsync 失败: %m")));
+		}
+		my_jrnl_fsynced_once = true;
 	}
-	close(fd);
 }
 
 /* ---- shmem 内部操作（调用方持 mutex） ---- */
@@ -308,23 +407,139 @@ void
 RequestDtxPendingShmem(void)
 {
 	RequestAddinShmemSpace(MAXALIGN(sizeof(DtxPendingCtl)));
-	RequestNamedLWLockTranche("pg_partdist_pending_journal", 1);
+	RequestNamedLWLockTranche("pg_partdist_pending_journal", 2);
 }
 
 void
 DtxPendingShmemInit(void)
 {
 	bool		found;
+	LWLockPadded *locks = GetNamedLWLockTranche("pg_partdist_pending_journal");
 
-	PendingJournalLock = &GetNamedLWLockTranche("pg_partdist_pending_journal")[0].lock;
+	PendingJournalLock = &locks[0].lock;
+	DtxCoordLock = &locks[1].lock;
 	PendingCtl = ShmemInitStruct("pg_partdist_dtx_pending",
 								 sizeof(DtxPendingCtl), &found);
 	if (!found)
 	{
+		int b;
+
 		memset(PendingCtl, 0, sizeof(DtxPendingCtl));
 		SpinLockInit(&PendingCtl->mutex);
+		ConditionVariableInit(&PendingCtl->dispatch_cv);
+		pg_atomic_init_u32(&PendingCtl->dispatch_generation, 0);
+		for (b = 0; b < DTX_COORD_CV_BUCKETS; b++)
+			ConditionVariableInit(&PendingCtl->coord_cv[b]);
 		dtx_jrnl_load_and_compact();
 	}
+}
+
+void
+DtxCoordNotify(int64 dtxid)
+{
+	uint32 bucket;
+
+	if (PendingCtl == NULL || dtxid <= 0)
+		return;
+	bucket = ((uint32) dtxid ^ (uint32) (dtxid >> 16)) & (DTX_COORD_CV_BUCKETS - 1);
+	ConditionVariableBroadcast(&PendingCtl->coord_cv[bucket]);
+}
+
+void
+DtxCoordPrepareToWait(int64 dtxid)
+{
+	uint32 bucket;
+
+	if (PendingCtl == NULL || dtxid <= 0)
+		return;
+	bucket = ((uint32) dtxid ^ (uint32) (dtxid >> 16)) & (DTX_COORD_CV_BUCKETS - 1);
+	ConditionVariablePrepareToSleep(&PendingCtl->coord_cv[bucket]);
+}
+
+void
+DtxCoordSleep(int64 dtxid, int timeout_ms)
+{
+	uint32 bucket;
+	long   wait_ms = (timeout_ms > 0) ? Min(timeout_ms, 20) : 4;
+
+	CHECK_FOR_INTERRUPTS();
+	if (PendingCtl == NULL || dtxid <= 0)
+	{
+		pg_usleep(wait_ms * 1000L);
+		return;
+	}
+	bucket = ((uint32) dtxid ^ (uint32) (dtxid >> 16)) & (DTX_COORD_CV_BUCKETS - 1);
+	(void) ConditionVariableTimedSleep(&PendingCtl->coord_cv[bucket],
+									   wait_ms, PG_WAIT_EXTENSION);
+}
+
+void
+DtxCoordEndWait(void)
+{
+	ConditionVariableCancelSleep();
+}
+
+void
+DtxCoordWait(int64 dtxid, int timeout_ms)
+{
+	uint32 bucket;
+	long   wait_ms = (timeout_ms > 0) ? Min(timeout_ms, 20) : 4;
+
+	if (PendingCtl == NULL || dtxid <= 0)
+	{
+		CHECK_FOR_INTERRUPTS();
+		pg_usleep(wait_ms * 1000L);
+		return;
+	}
+	bucket = ((uint32) dtxid ^ (uint32) (dtxid >> 16)) & (DTX_COORD_CV_BUCKETS - 1);
+	PG_TRY();
+	{
+		ConditionVariablePrepareToSleep(&PendingCtl->coord_cv[bucket]);
+		(void) ConditionVariableTimedSleep(&PendingCtl->coord_cv[bucket],
+										   wait_ms, PG_WAIT_EXTENSION);
+		ConditionVariableCancelSleep();
+	}
+	PG_CATCH();
+	{
+		ConditionVariableCancelSleep();
+		PG_RE_THROW();
+	}
+	PG_END_TRY();
+}
+
+uint32
+DtxDispatchGeneration(void)
+{
+	if (PendingCtl == NULL)
+		return 0;
+	return pg_atomic_read_u32(&PendingCtl->dispatch_generation);
+}
+
+void
+DtxWakeDispatcher(void)
+{
+	if (PendingCtl == NULL)
+		return;
+	pg_atomic_fetch_add_u32(&PendingCtl->dispatch_generation, 1);
+	ConditionVariableBroadcast(&PendingCtl->dispatch_cv);
+}
+
+void
+DtxWaitForDecision(uint32 generation)
+{
+	if (PendingCtl == NULL)
+	{
+		(void) WaitLatch(MyLatch, WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
+						 250L, PG_WAIT_EXTENSION);
+		ResetLatch(MyLatch);
+		return;
+	}
+	ConditionVariablePrepareToSleep(&PendingCtl->dispatch_cv);
+	if (generation == DtxDispatchGeneration())
+		(void) WaitLatch(MyLatch, WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
+						 250L, PG_WAIT_EXTENSION);
+	ConditionVariableCancelSleep();
+	ResetLatch(MyLatch);
 }
 
 /* ---- 对外：登记 / 注销 / 查询 ---- */
@@ -404,6 +619,8 @@ DtxPendingReRegister(int64 gxid, int64 coord_gsid, int64 dtxid,
 		DtxPendingRegister(gxid, coord_gsid, dtxid, start_ts, nxids, pairs);
 }
 
+static bool dtx_shard_responsibility_moved(Oid shard);
+
 bool
 DtxPendingFinalized(int64 gxid)
 {
@@ -430,8 +647,9 @@ DtxPendingFinalized(int64 gxid)
         for (i = 0; have && i < ent.nxids; i++)
         {
             ShardClogSlot clog;
-            if (!ShardClogReadSlot(ent.pairs[2*i], ent.pairs[2*i+1], &clog) ||
-                (clog.status != TXN_COMMITTED && clog.status != TXN_ABORTED))
+            if ((!ShardClogReadSlot(ent.pairs[2*i], ent.pairs[2*i+1], &clog) ||
+                 (clog.status != TXN_COMMITTED && clog.status != TXN_ABORTED)) &&
+                !dtx_shard_responsibility_moved((Oid) ent.pairs[2*i]))
             {
                 complete = false;
                 break;
@@ -526,6 +744,98 @@ dtx_inquire_core(int64 coord_gsid, int64 dtxid, int64 *cts_out)
  * —— 那是"确实还没决议"；所有候选都只给 0 行（连不上 / 非 leader 且转问也问不到）
  * 则是"不知道"。返回值仍是 0/1/2（清扫等旧调用方语义不变）。
  */
+#define DTX_INQ_POOL_SLOTS 1
+typedef struct DtxInqConnSlot
+{
+	PGconn *conn;
+	char	host[NAMEDATALEN];
+	int		port;
+} DtxInqConnSlot;
+
+static DtxInqConnSlot dtx_inq_pool[DTX_INQ_POOL_SLOTS];
+static bool			  dtx_inq_exit_registered = false;
+
+static void
+dtx_inq_pool_close_all(int code, Datum arg)
+{
+	int i;
+
+	(void) code;
+	(void) arg;
+	for (i = 0; i < DTX_INQ_POOL_SLOTS; i++)
+	{
+		if (dtx_inq_pool[i].conn != NULL)
+		{
+			PQfinish(dtx_inq_pool[i].conn);
+			dtx_inq_pool[i].conn = NULL;
+		}
+		dtx_inq_pool[i].host[0] = '\0';
+		dtx_inq_pool[i].port = 0;
+	}
+}
+
+static PGconn *
+dtx_inq_pool_get(const char *host, int port, int *slot_out)
+{
+	int		i;
+	int		free_i = -1;
+	char	conninfo[320];
+
+	*slot_out = -1;
+	if (!dtx_inq_exit_registered)
+	{
+		before_shmem_exit(dtx_inq_pool_close_all, (Datum) 0);
+		dtx_inq_exit_registered = true;
+	}
+
+	for (i = 0; i < DTX_INQ_POOL_SLOTS; i++)
+	{
+		if (dtx_inq_pool[i].conn != NULL &&
+			dtx_inq_pool[i].port == port &&
+			strcmp(dtx_inq_pool[i].host, host) == 0)
+		{
+			if (PQstatus(dtx_inq_pool[i].conn) == CONNECTION_OK &&
+				PQtransactionStatus(dtx_inq_pool[i].conn) == PQTRANS_IDLE)
+			{
+				*slot_out = i;
+				return dtx_inq_pool[i].conn;
+			}
+			PQfinish(dtx_inq_pool[i].conn);
+			dtx_inq_pool[i].conn = NULL;
+			free_i = i;
+			break;
+		}
+		if (free_i < 0 && dtx_inq_pool[i].conn == NULL)
+			free_i = i;
+	}
+
+	if (free_i < 0)
+	{
+		free_i = 0;
+		if (dtx_inq_pool[0].conn != NULL)
+		{
+			PQfinish(dtx_inq_pool[0].conn);
+			dtx_inq_pool[0].conn = NULL;
+		}
+	}
+
+	snprintf(conninfo, sizeof(conninfo),
+			 "host=%s port=%d dbname=postgres user=postgres "
+			 "application_name=shardpg_dtx_peek connect_timeout=2 options='-c statement_timeout=2000'",
+			 host, port);
+	dtx_inq_pool[free_i].conn = PQconnectdb(conninfo);
+	if (PQstatus(dtx_inq_pool[free_i].conn) != CONNECTION_OK)
+	{
+		PQfinish(dtx_inq_pool[free_i].conn);
+		dtx_inq_pool[free_i].conn = NULL;
+		return NULL;
+	}
+	strlcpy(dtx_inq_pool[free_i].host, host, NAMEDATALEN);
+	dtx_inq_pool[free_i].port = port;
+	*slot_out = free_i;
+	return dtx_inq_pool[free_i].conn;
+}
+
 static int
 dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answered)
 {
@@ -543,6 +853,15 @@ dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answere
 
 	if (dtxid == 0)
 		return 0;
+
+	/* Fast path: terminal decisions are immutable once observed. */
+	verdict = DtxRecentVerdictByDtxid(dtxid, cts_out);
+	if (verdict == 1 || verdict == 2)
+	{
+		*answered = true;
+		return verdict;
+	}
+	verdict = 0;
 
 	/*
 	 * 1) 协调组与其 leader 地址。**权威 = 本地 partdist.dtx_participant.
@@ -650,20 +969,13 @@ dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answere
 	 */
 	for (ci = 0; ci < ncand && verdict != 1 && verdict != 2; ci++)
 	{
-		char		conninfo[256];
 		PGconn	   *conn;
 		PGresult   *res;
+		int			pslot = -1;
 
-		snprintf(conninfo, sizeof(conninfo),
-				 "host=%s port=%d dbname=postgres user=postgres "
-				 "connect_timeout=2 options='-c statement_timeout=2000'",
-				 hosts[ci], ports[ci]);
-		conn = PQconnectdb(conninfo);
-		if (PQstatus(conn) != CONNECTION_OK)
-		{
-			PQfinish(conn);
+		conn = dtx_inq_pool_get(hosts[ci], ports[ci], &pslot);
+		if (conn == NULL)
 			continue;
-		}
 		snprintf(sql, sizeof(sql),
 				 "SELECT verdict, commit_ts FROM partdist.dtx_peek(%lld, %lld)",
 				 (long long) coord_gsid, (long long) dtxid);
@@ -673,13 +985,29 @@ dtx_inquire_core_ex(int64 coord_gsid, int64 dtxid, int64 *cts_out, bool *answere
 			verdict = atoi(PQgetvalue(res, 0, 0));
 			*cts_out = strtoll(PQgetvalue(res, 0, 1), NULL, 10);
 			*answered = true;
+			PQclear(res);
+			if (verdict == 0)
+				break;		/* Authoritative "still undecided" from leader: stop scanning followers! */
+			continue;
+		}
+		else if (pslot >= 0 &&
+				 (PQstatus(conn) != CONNECTION_OK ||
+				  PQtransactionStatus(conn) != PQTRANS_IDLE))
+		{
+			PQclear(res);
+			PQfinish(conn);
+			dtx_inq_pool[pslot].conn = NULL;
+			continue;
 		}
 		PQclear(res);
-		PQfinish(conn);
 	}
-	if (verdict != 1 && verdict != 2)
-		return 0;
-	return verdict;
+	if (verdict == 1 || verdict == 2)
+	{
+		if (verdict == 2 || *cts_out > 0)
+			DtxRecentRemember(dtxid, dtxid, verdict, verdict == 1 ? *cts_out : 0);
+		return verdict;
+	}
+	return 0;
 }
 
 /* 学到判决：整笔（本节点全部 pairs）幂等落分片 clog + 注销 */
@@ -759,17 +1087,6 @@ dtx_replicate_verdict(const DtxPendingEntry *ent, int verdict, int64 cts)
 
 			PartWALAppendMarkerForShardXid(shard, xid, op,
 										   payload, payload_len, sxid);
-
-			/*
-			 * ★ 必须登记"触达"，否则下面的 flush 不会提议这条记录。
-			 * `PartWALAppendMarkerForShardXid` 只把字节写进**本地段**并 fsync；
-			 * 送进 Raft 是 `PartWALFlush` 干的，而它只遍历本事务触达过的分区
-			 * （`partwal_my_touched`）。漏了这一步的现象很具体：leader 的段流
-			 * 里有这条 32 字节判决标记，**副本的段流里没有**（实测 leader 7 条 /
-			 * follower 6 条），副本的分片 clog 因此停在 PREPARED ——
-			 * 与没修之前一模一样，但原因完全不同。
-			 * `dtx_participant.c` 的阶段 3 也是这么配对写的。
-			 */
 			PartWALNoteTouchedPartition(shard);
 			appended = true;
 		}
@@ -845,6 +1162,44 @@ dtx_replicate_verdict(const DtxPendingEntry *ent, int verdict, int64 cts)
  * 只在清扫（普通 backend、可开 SPI）里调用。
  */
 static bool
+dtx_shard_responsibility_moved(Oid shard)
+{
+	const char *v = GetConfigOption("pg_raft.node_id", true, false);
+	int			me = (v != NULL) ? atoi(v) : 0;
+	bool		moved = false;
+	char		q[256];
+
+	if (me <= 0 || !OidIsValid(shard))
+		return false;
+	if (!IsTransactionState() || SPI_connect() != SPI_OK_CONNECT)
+		return false;
+	PG_TRY();
+	{
+		bool	isnull = true;
+		int32	pn = 0;
+
+		snprintf(q, sizeof(q),
+				 "SELECT pm.primary_node FROM partdist.shard_identity si "
+				 "  JOIN partdist.partition_map pm ON pm.partition_id = si.global_shard_id::oid "
+				 " WHERE si.local_oid = %u LIMIT 1",
+				 (unsigned) shard);
+		if (SPI_execute(q, true, 1) == SPI_OK_SELECT && SPI_processed == 1)
+			pn = DatumGetInt32(SPI_getbinval(SPI_tuptable->vals[0],
+											 SPI_tuptable->tupdesc, 1, &isnull));
+		if (!isnull && pn > 0 && pn != me)
+			moved = true;
+	}
+	PG_CATCH();
+	{
+		FlushErrorState();
+		moved = false;
+	}
+	PG_END_TRY();
+	SPI_finish();
+	return moved;
+}
+
+static bool
 dtx_pending_responsibility_moved(const DtxPendingEntry *ent)
 {
 	const char *v = GetConfigOption("pg_raft.node_id", true, false);
@@ -890,26 +1245,74 @@ dtx_pending_responsibility_moved(const DtxPendingEntry *ent)
  * 学到判决：整笔（本节点全部 pairs）幂等落分片 clog；复制给副本成功才注销登记。
  * 返回是否已注销（P7-N12：复制失败 ⇒ 登记保留，调用方按各自语境处置）。
  */
-static void
-dtx_recent_remember(int64 gxid, int verdict, int64 cts)
+void
+DtxRecentRemember(int64 gxid, int64 dtxid, int verdict, int64 cts)
 {
 	int			i;
+	int64		eff_gxid = gxid ? gxid : dtxid;
+	int64		eff_dtxid = dtxid ? dtxid : gxid;
 
-	if (gxid == 0 || PendingCtl == NULL || (verdict != 1 && verdict != 2))
+	if ((eff_gxid == 0 && eff_dtxid == 0) || PendingCtl == NULL ||
+		(verdict != 1 && verdict != 2))
 		return;
 	SpinLockAcquire(&PendingCtl->mutex);
 	for (i = 0; i < DTX_RECENT_MAX; i++)
-		if (PendingCtl->recent[i].gxid == gxid)
+		if ((eff_gxid != 0 && PendingCtl->recent[i].gxid == eff_gxid) ||
+			(eff_dtxid != 0 && PendingCtl->recent[i].dtxid == eff_dtxid))
 			break;
 	if (i == DTX_RECENT_MAX)
 	{
 		i = PendingCtl->recent_next;
 		PendingCtl->recent_next = (i + 1) % DTX_RECENT_MAX;
 	}
-	PendingCtl->recent[i].gxid = gxid;
+	PendingCtl->recent[i].gxid = eff_gxid;
+	PendingCtl->recent[i].dtxid = eff_dtxid;
 	PendingCtl->recent[i].verdict = verdict;
 	PendingCtl->recent[i].cts = (verdict == 1) ? cts : 0;
 	SpinLockRelease(&PendingCtl->mutex);
+}
+
+/* A fenced former primary cannot replicate a new verdict into a moved group.
+ * Its local clog need not already be terminal: promotion finalized the new
+ * owner's stream before publishing partition_map. Retire only after learning
+ * an authoritative terminal verdict and rechecking the FULL current branch
+ * union under the same journal lock used by PREPARE registration. The ordinary
+ * local-owner finalizer deliberately keeps its stricter clog-terminal gate. */
+static bool
+dtx_pending_finalize_transferred(int64 gxid, int verdict, int64 cts)
+{
+	DtxPendingEntry ent;
+	DtxPendingEntry *slot;
+	bool have;
+	volatile bool complete = false;
+
+	if (gxid == 0 || PendingCtl == NULL ||
+		(verdict != 1 && verdict != 2) || (verdict == 1 && cts <= 0))
+		return false;
+	LWLockAcquire(PendingJournalLock, LW_EXCLUSIVE);
+	PG_TRY();
+	{
+		SpinLockAcquire(&PendingCtl->mutex);
+		slot = pending_find_locked(gxid);
+		have = slot != NULL;
+		if (have) ent = *slot;
+		SpinLockRelease(&PendingCtl->mutex);
+		if (!have)
+			complete = true;
+		else if (dtx_pending_responsibility_moved(&ent))
+		{
+			dtx_jrnl_append(DTX_JRNL_CLOSE, &ent, true);
+			SpinLockAcquire(&PendingCtl->mutex);
+			pending_remove_locked(gxid);
+			SpinLockRelease(&PendingCtl->mutex);
+			DtxRecentRemember(ent.gxid, ent.dtxid, verdict, cts);
+			complete = true;
+		}
+	}
+	PG_FINALLY();
+	{ LWLockRelease(PendingJournalLock); }
+	PG_END_TRY();
+	return complete;
 }
 
 int
@@ -924,6 +1327,28 @@ DtxRecentVerdict(int64 gxid, int64 *cts_out)
 	SpinLockAcquire(&PendingCtl->mutex);
 	for (i = 0; i < DTX_RECENT_MAX; i++)
 		if (PendingCtl->recent[i].gxid == gxid)
+		{
+			verdict = PendingCtl->recent[i].verdict;
+			*cts_out = PendingCtl->recent[i].cts;
+			break;
+		}
+	SpinLockRelease(&PendingCtl->mutex);
+	return verdict;
+}
+
+int
+DtxRecentVerdictByDtxid(int64 dtxid, int64 *cts_out)
+{
+	int			verdict = 0;
+	int			i;
+
+	*cts_out = 0;
+	if (dtxid == 0 || PendingCtl == NULL)
+		return 0;
+	SpinLockAcquire(&PendingCtl->mutex);
+	for (i = 0; i < DTX_RECENT_MAX; i++)
+		if (PendingCtl->recent[i].dtxid == dtxid ||
+			PendingCtl->recent[i].gxid == dtxid)
 		{
 			verdict = PendingCtl->recent[i].verdict;
 			*cts_out = PendingCtl->recent[i].cts;
@@ -950,41 +1375,324 @@ DtxPendingReferences(Oid shard, TransactionId sxid)
     return found;
 }
 
+/* One autonomous request owns one shard quorum. No SQL row lock from a
+ * previous shard survives into the next claim. Partial completion is durable;
+ * the full pending union remains until EVERY pair is final. */
 static bool
 dtx_pending_apply_verdict(const DtxPendingEntry *ent, int verdict, int64 cts)
 {
-	int			i;
-	int			nbad = 0;
+    int i;
+    char port[16];
+    const char *keys[] = {"host","port","dbname","user","application_name","options",NULL};
+    const char *values[] = {"127.0.0.1",port,get_database_name(MyDatabaseId),"postgres",
+                            "shardpg_dtx_pair","-c synchronous_commit=on -c statement_timeout=40000",NULL};
 
-    for (i = 0; i < ent->nxids; i++)
+    if (TransactionIdIsValid(GetCurrentTransactionIdIfAny()))
+        return false; /* Commit the caller's SQL writes before autonomous I/O. */
+    snprintf(port,sizeof(port),"%d",PostPortNumber);
+    if (ent->nxids > 1)
     {
-        ShardClogSlot slot;
-        if (!ShardClogReadSlot(ent->pairs[2*i], ent->pairs[2*i+1], &slot) ||
-            slot.global_xid != (uint64) ent->gxid)
-            return false;
+        StringInfoData shards_buf, sxids_buf;
+        char *q, *answer;
+        bool ok;
+
+        initStringInfo(&shards_buf);
+        initStringInfo(&sxids_buf);
+        for (i = 0; i < ent->nxids; i++)
+        {
+            appendStringInfo(&shards_buf, "%s%u", i ? "," : "", (Oid) ent->pairs[2 * i]);
+            appendStringInfo(&sxids_buf, "%s'%u'", i ? "," : "", (TransactionId) ent->pairs[2 * i + 1]);
+        }
+        q = psprintf("SELECT partdist.dtx_apply_pairs(" INT64_FORMAT ",ARRAY[%s]::oid[],ARRAY[%s]::xid[],%d," INT64_FORMAT ")",
+                     ent->gxid, shards_buf.data, sxids_buf.data, verdict, cts);
+        answer = DtxRpcExecute(keys, values, q, false, 45000);
+        ok = (strcmp(answer, "t") == 0);
+        pfree(answer);
+        pfree(q);
+        pfree(shards_buf.data);
+        pfree(sxids_buf.data);
+        if (!ok) return false;
     }
-    /* A terminal clog slot is published only after the verdict reaches each
-     * affected shard's own quorum. Failed delivery keeps the pending entry. */
-    if (!dtx_replicate_verdict(ent, verdict, cts))
-        return false;
+    else
+    {
+        for (i = 0; i < ent->nxids; i++)
+        {
+            char *q = psprintf("SELECT partdist.dtx_apply_pair(" INT64_FORMAT ",%u::oid,'%u'::xid,%d," INT64_FORMAT ")",
+                              ent->gxid,(Oid)ent->pairs[2*i],(TransactionId)ent->pairs[2*i+1],verdict,cts);
+            char *answer = DtxRpcExecute(keys,values,q,false,45000);
+            bool ok = strcmp(answer,"t")==0;
+            pfree(answer);pfree(q);
+            if (!ok) return false;
+        }
+    }
+    DtxRecentRemember(ent->gxid, ent->dtxid, verdict, cts);
+    return DtxPendingFinalized(ent->gxid);
+}
 
-	for (i = 0; i < ent->nxids; i++)
-        if (!ShardXidDecisionWrite(ent->pairs[2*i], ent->pairs[2*i+1],
-                                   (uint64) ent->gxid, verdict == 1, verdict == 1 ? cts : 0))
-            return false;
-	dtx_recent_remember(ent->gxid, verdict, cts);	/* P7-N86 */
+PG_FUNCTION_INFO_V1(partdist_dtx_apply_pair);
+Datum
+partdist_dtx_apply_pair(PG_FUNCTION_ARGS)
+{
+    int64 gxid=PG_GETARG_INT64(0);
+    Oid shard=PG_GETARG_OID(1);
+    TransactionId sxid=PG_GETARG_TRANSACTIONID(2);
+    int verdict=PG_GETARG_INT32(3);
+    int64 cts=PG_GETARG_INT64(4),actual_cts=0;
+    DtxPendingEntry ent;
+    int i,actual;
+    ShardClogSlot slot;
 
-	/* P7-N86 诊断：落完立刻回读，槽位没变成终局就说出来 */
-	for (i = 0; i < ent->nxids; i++)
-		if (ShardClogReadStatus((Oid) ent->pairs[2 * i],
-								(TransactionId) ent->pairs[2 * i + 1])
-			!= (verdict == 1 ? TXN_COMMITTED : TXN_ABORTED))
-			nbad++;
-	if (nbad > 0)
-		elog(WARNING, "pg_partdist: gxid=%lld 判决落分片 clog 后回读，%d/%d 个槽位不是终局（P7-N86）",
-			 (long long) ent->gxid, nbad, ent->nxids);
+    LOCKTAG tag;
+    SET_LOCKTAG_ADVISORY(tag, MyDatabaseId, (uint32)(gxid>>32)^shard,
+                      (uint32)gxid^(uint32)sxid, 3);
+    if (LockAcquire(&tag, ExclusiveLock, false, true) == LOCKACQUIRE_NOT_AVAIL)
+        PG_RETURN_BOOL(false);
+    if (!superuser()) elog(ERROR,"DTX pair application requires superuser");
+    if (!DtxPendingLookup(gxid,&ent)) PG_RETURN_BOOL(true);
+    for(i=0;i<ent.nxids;i++)
+        if(ent.pairs[2*i]==shard && ent.pairs[2*i+1]==sxid) break;
+    if(i==ent.nxids) PG_RETURN_BOOL(false);
+    actual=dtx_inquire_core(ent.coord_gsid,ent.dtxid,&actual_cts);
+    if(actual!=verdict || (verdict==1 && (cts<=0 || cts!=actual_cts)))
+        PG_RETURN_BOOL(false);
+    {
+        bool moved = dtx_shard_responsibility_moved(shard);
+        if (!moved)
+        {
+            if(!ShardClogReadSlot(shard,sxid,&slot) || slot.global_xid!=(uint64)gxid)
+                PG_RETURN_BOOL(false);
+        }
+        {
+            char *q=psprintf("SELECT verdict=%d AND commit_ts=" INT64_FORMAT " FROM partdist.dtx_pair_receipt "
+                            "WHERE gxid=" INT64_FORMAT " AND shard=%u AND sxid=%u",
+                            verdict,verdict==1?cts:0,gxid,shard,sxid);
+            SPI_connect();
+            if(SPI_execute(q,true,1)==SPI_OK_SELECT && SPI_processed==1)
+            {
+                bool isnull;
+                bool same=DatumGetBool(SPI_getbinval(SPI_tuptable->vals[0],SPI_tuptable->tupdesc,1,&isnull));
+                SPI_finish();pfree(q);
+                if(!same) elog(ERROR,"DTX pair receipt conflicts with terminal decision");
+                PG_RETURN_BOOL(true);
+            }
+            SPI_finish();pfree(q);
+        }
+        if (!moved)
+        {
+            ent.nxids=1;ent.pairs[0]=shard;ent.pairs[1]=sxid;
+            if(!dtx_replicate_verdict(&ent,verdict,cts)) PG_RETURN_BOOL(false);
+            if (!ShardXidDecisionWrite(shard,sxid,gxid,verdict==1,verdict==1?cts:0)) PG_RETURN_BOOL(false);
+        }
+        else
+        {
+            (void) ShardXidDecisionWrite(shard,sxid,gxid,verdict==1,verdict==1?cts:0);
+        }
+    }
+    {
+        char *q=psprintf("INSERT INTO partdist.dtx_pair_receipt(gxid,shard,sxid,verdict,commit_ts,dtxid) VALUES(" INT64_FORMAT ",%u,%u,%d," INT64_FORMAT "," INT64_FORMAT ") ON CONFLICT (gxid,shard,sxid) DO NOTHING",gxid,shard,sxid,verdict,verdict==1?cts:0,ent.dtxid);
+        SPI_connect();SPI_execute(q,false,0);SPI_finish();pfree(q);
+    }
+    PG_RETURN_BOOL(true);
+}
 
-	return DtxPendingFinalized(ent->gxid);
+PG_FUNCTION_INFO_V1(partdist_dtx_apply_pairs);
+Datum
+partdist_dtx_apply_pairs(PG_FUNCTION_ARGS)
+{
+    int64           gxid = PG_GETARG_INT64(0);
+    ArrayType      *shards_arr = PG_GETARG_ARRAYTYPE_P(1);
+    ArrayType      *sxids_arr = PG_GETARG_ARRAYTYPE_P(2);
+    int             verdict = PG_GETARG_INT32(3);
+    int64           cts = PG_GETARG_INT64(4);
+    int64           actual_cts = 0;
+    Datum          *shard_datums = NULL;
+    Datum          *sxid_datums = NULL;
+    bool           *shard_nulls = NULL;
+    bool           *sxid_nulls = NULL;
+    int             nshards = 0;
+    int             nsxids = 0;
+    DtxPendingEntry ent;
+    int             i, j, actual;
+    bool            all_ok = true;
+    StringInfoData  ins;
+    int             nins = 0;
+
+    if (!superuser())
+        elog(ERROR, "DTX pair application requires superuser");
+
+    deconstruct_array(shards_arr, OIDOID, 4, true, TYPALIGN_INT,
+                      &shard_datums, &shard_nulls, &nshards);
+    deconstruct_array(sxids_arr, XIDOID, 4, true, TYPALIGN_INT,
+                      &sxid_datums, &sxid_nulls, &nsxids);
+    if (nshards != nsxids || nshards <= 0)
+        PG_RETURN_BOOL(false);
+
+    for (i = 0; i < nshards; i++)
+    {
+        Oid           shard;
+        TransactionId sxid;
+        LOCKTAG       tag;
+
+        if (shard_nulls[i] || sxid_nulls[i])
+            PG_RETURN_BOOL(false);
+        shard = DatumGetObjectId(shard_datums[i]);
+        sxid = DatumGetTransactionId(sxid_datums[i]);
+        SET_LOCKTAG_ADVISORY(tag, MyDatabaseId, (uint32) (gxid >> 32) ^ shard,
+                             (uint32) gxid ^ (uint32) sxid, 3);
+        if (LockAcquire(&tag, ExclusiveLock, false, true) == LOCKACQUIRE_NOT_AVAIL)
+            PG_RETURN_BOOL(false);
+    }
+
+    if (!DtxPendingLookup(gxid, &ent))
+        PG_RETURN_BOOL(true);
+
+    actual = dtx_inquire_core(ent.coord_gsid, ent.dtxid, &actual_cts);
+    if (actual != verdict || (verdict == 1 && (cts <= 0 || cts != actual_cts)))
+        PG_RETURN_BOOL(false);
+
+    /* Fetch any already-recorded receipts for this gxid in one query. */
+    {
+        char  *q = psprintf("SELECT shard, sxid, verdict, commit_ts FROM partdist.dtx_pair_receipt WHERE gxid=" INT64_FORMAT, gxid);
+        int    nrows = 0;
+        Oid   *done_shards = NULL;
+        uint32 *done_sxids = NULL;
+
+        SPI_connect();
+        if (SPI_execute(q, true, 0) == SPI_OK_SELECT && SPI_processed > 0)
+        {
+            uint64 r;
+            nrows = (int) SPI_processed;
+            done_shards = palloc(sizeof(Oid) * nrows);
+            done_sxids = palloc(sizeof(uint32) * nrows);
+            for (r = 0; r < SPI_processed; r++)
+            {
+                bool isnull;
+                int  rv;
+                int64 rc;
+                done_shards[r] = DatumGetObjectId(SPI_getbinval(SPI_tuptable->vals[r], SPI_tuptable->tupdesc, 1, &isnull));
+                done_sxids[r] = (uint32) DatumGetInt64(SPI_getbinval(SPI_tuptable->vals[r], SPI_tuptable->tupdesc, 2, &isnull));
+                rv = DatumGetInt32(SPI_getbinval(SPI_tuptable->vals[r], SPI_tuptable->tupdesc, 3, &isnull));
+                rc = DatumGetInt64(SPI_getbinval(SPI_tuptable->vals[r], SPI_tuptable->tupdesc, 4, &isnull));
+                if (rv != verdict || rc != (verdict == 1 ? cts : 0))
+                {
+                    SPI_finish();
+                    pfree(q);
+                    elog(ERROR, "DTX pair receipt conflicts with terminal decision");
+                }
+            }
+        }
+        SPI_finish();
+        pfree(q);
+
+        initStringInfo(&ins);
+        appendStringInfoString(&ins, "INSERT INTO partdist.dtx_pair_receipt(gxid,shard,sxid,verdict,commit_ts,dtxid) VALUES");
+
+        {
+            DtxPendingEntry batch_ent = ent;
+            DtxPendingEntry rep_ent = ent;
+            bool            pair_moved[DTX_PENDING_MAX_PAIRS];
+            int             ntodo = 0;
+            int             nrep = 0;
+
+            batch_ent.nxids = 0;
+            rep_ent.nxids = 0;
+            for (i = 0; i < nshards; i++)
+            {
+                Oid             shard = DatumGetObjectId(shard_datums[i]);
+                TransactionId   sxid = DatumGetTransactionId(sxid_datums[i]);
+                bool            already = false;
+                bool            moved = false;
+                ShardClogSlot   slot;
+
+                for (j = 0; j < nrows; j++)
+                {
+                    if (done_shards[j] == shard && done_sxids[j] == (uint32) sxid)
+                    {
+                        already = true;
+                        break;
+                    }
+                }
+                if (already)
+                    continue;
+
+                for (j = 0; j < ent.nxids; j++)
+                    if (ent.pairs[2 * j] == shard && ent.pairs[2 * j + 1] == sxid)
+                        break;
+                if (j == ent.nxids)
+                {
+                    all_ok = false;
+                    break;
+                }
+
+                moved = dtx_shard_responsibility_moved(shard);
+                if (!moved)
+                {
+                    if (!ShardClogReadSlot(shard, sxid, &slot) || slot.global_xid != (uint64) gxid)
+                    {
+                        all_ok = false;
+                        break;
+                    }
+                    rep_ent.pairs[2 * nrep] = shard;
+                    rep_ent.pairs[2 * nrep + 1] = sxid;
+                    nrep++;
+                }
+
+                batch_ent.pairs[2 * ntodo] = shard;
+                batch_ent.pairs[2 * ntodo + 1] = sxid;
+                pair_moved[ntodo] = moved;
+                ntodo++;
+            }
+            batch_ent.nxids = ntodo;
+            rep_ent.nxids = nrep;
+
+            if (all_ok && ntodo > 0)
+            {
+                /* Replicate local verdict markers only on shards still owned by this primary! */
+                if (nrep > 0 && !dtx_replicate_verdict(&rep_ent, verdict, cts))
+                {
+                    all_ok = false;
+                }
+                else
+                {
+                    for (i = 0; i < ntodo; i++)
+                    {
+                        Oid           shard = (Oid) batch_ent.pairs[2 * i];
+                        TransactionId sxid = (TransactionId) batch_ent.pairs[2 * i + 1];
+
+                        if (!pair_moved[i])
+                        {
+                            if (!ShardXidDecisionWrite(shard, sxid, gxid, verdict == 1, verdict == 1 ? cts : 0))
+                            {
+                                all_ok = false;
+                                break;
+                            }
+                        }
+                        else
+                        {
+                            (void) ShardXidDecisionWrite(shard, sxid, gxid, verdict == 1, verdict == 1 ? cts : 0);
+                        }
+                        appendStringInfo(&ins, "%s(" INT64_FORMAT ",%u,%u,%d," INT64_FORMAT "," INT64_FORMAT ")",
+                                         nins ? "," : "", gxid, shard, sxid, verdict,
+                                         verdict == 1 ? cts : 0, ent.dtxid);
+                        nins++;
+                    }
+                }
+            }
+        }
+
+        if (nins > 0)
+        {
+            appendStringInfoString(&ins, " ON CONFLICT (gxid, shard, sxid) DO NOTHING");
+            SPI_connect();
+            SPI_execute(ins.data, false, 0);
+            SPI_finish();
+        }
+        pfree(ins.data);
+    }
+
+    if (all_ok)
+        DtxRecentRemember(gxid, ent.dtxid, verdict, cts);
+    PG_RETURN_BOOL(all_ok);
 }
 
 /* ---- 清扫（backend 语境） ---- */
@@ -999,6 +1707,10 @@ DtxPendingSweep(void)
 
 	if (PendingCtl == NULL)
 		return 0;
+	/* Autonomous decision lookups must not wait on SQL-log rows written by
+	 * this same transaction. Commit them before starting another lookup. */
+	if (TransactionIdIsValid(GetCurrentTransactionIdIfAny()))
+		return 0;
 
 	/* 1024 项约 2 MiB：在持自旋锁前分配，避免耗尽 backend 栈。 */
 	snap = palloc(sizeof(DtxPendingEntry) * DTX_PENDING_MAX);
@@ -1011,7 +1723,11 @@ DtxPendingSweep(void)
 	for (i = 0; i < nsnap; i++)
 	{
 		int64		cts = 0;
-		int			verdict = dtx_inquire_core(snap[i].coord_gsid,
+		int			verdict;
+
+		if (TransactionIdIsValid(GetCurrentTransactionIdIfAny()))
+			break;
+		verdict = dtx_inquire_core(snap[i].coord_gsid,
 											   snap[i].dtxid, &cts);
 
 		CHECK_FOR_INTERRUPTS();
@@ -1019,13 +1735,12 @@ DtxPendingSweep(void)
 		{
 			if (dtx_pending_apply_verdict(&snap[i], verdict, cts))
 				ndone++;
-			else if (dtx_pending_responsibility_moved(&snap[i]))
+			else if (dtx_pending_finalize_transferred(snap[i].gxid, verdict, cts))
 			{
 				/* P7-N12：本节点已不是这些分片的主，新主升主时已闭合 in-doubt */
 				elog(LOG, "pg_partdist: 未决登记 gxid=%lld 的判决未能由本节点复制，"
 					 "但分片主权已登记到别的节点，视为已交接，注销",
 					 (long long) snap[i].gxid);
-				DtxPendingFinalized(snap[i].gxid);
 				ndone++;
 			}
 			continue;
@@ -1485,8 +2200,9 @@ DtxApplyDecisionByDtxid(int64 dtxid, int verdict, int64 commit_ts)
 
 	for (i = 0; i < nsnap; i++)
 	{
-		(void) dtx_pending_apply_verdict(&snap[i], verdict, commit_ts);	/* 落账即算送达；复制失败由清扫接手 */
-		ndone++;
+		if (dtx_pending_apply_verdict(&snap[i], verdict, commit_ts) ||
+			dtx_pending_finalize_transferred(snap[i].gxid, verdict, commit_ts))
+			ndone++;
 	}
 	pfree(snap);
 	return ndone;
@@ -1600,4 +2316,1010 @@ partdist_dtx_pending_dump(PG_FUNCTION_ARGS)
 		SpinLockRelease(&PendingCtl->mutex);
 	}
 	PG_RETURN_TEXT_P(cstring_to_text(buf.data));
+}
+
+/* ========================================================================= */
+/* R12: Shared-Memory Business Route Table, Coordinator Phase-1 & Ctrl-PLSN  */
+/* ========================================================================= */
+
+static bool
+dtx_raft_group_is_local_leader(int64 gsid)
+{
+	typedef bool (*RoleFn)(int64, bool *, int64 *, TimestampTz *);
+	static void **role_rv = NULL;
+	bool		leader = false;
+	int64		term = 0;
+
+	if (role_rv == NULL)
+		role_rv = find_rendezvous_variable("pg_raft_data_group_role_fn");
+	return (*role_rv != NULL &&
+			((RoleFn) *role_rv)(gsid, &leader, &term, NULL) &&
+			leader);
+}
+
+static int
+dtx_i64_cmp(const void *a, const void *b)
+{
+	int64 va = *(const int64 *) a;
+	int64 vb = *(const int64 *) b;
+
+	return (va < vb) ? -1 : ((va > vb) ? 1 : 0);
+}
+
+bool
+DtxRoutePublish(int64 gxid, int64 candidate_gsid, int64 *chosen_out)
+{
+	int			i;
+	int			free_i = -1;
+	int			oldest_i = -1;
+	TimestampTz	now;
+
+	*chosen_out = 0;
+	if (PendingCtl == NULL || DtxCoordLock == NULL || gxid <= 0 || candidate_gsid <= 0)
+		return false;
+
+	now = GetCurrentTimestamp();
+	LWLockAcquire(DtxCoordLock, LW_EXCLUSIVE);
+	for (i = 0; i < DTX_ROUTE_SHMEM_MAX; i++)
+	{
+		if (PendingCtl->routes[i].gxid == gxid)
+		{
+			if (PendingCtl->routes[i].rejected)
+			{
+				LWLockRelease(DtxCoordLock);
+				return false;
+			}
+			*chosen_out = PendingCtl->routes[i].coord_gsid;
+			LWLockRelease(DtxCoordLock);
+			return true;
+		}
+		if (free_i < 0 && PendingCtl->routes[i].gxid == 0)
+			free_i = i;
+	}
+	if (free_i < 0)
+	{
+		/* Evict any stale entry older than 120s via ring cursor */
+		for (i = 0; i < DTX_ROUTE_SHMEM_MAX; i++)
+		{
+			int idx = (PendingCtl->route_next + i) & (DTX_ROUTE_SHMEM_MAX - 1);
+			if (TimestampDifferenceExceeds(PendingCtl->routes[idx].created_at, now, 120000))
+			{
+				oldest_i = idx;
+				PendingCtl->route_next = (idx + 1) & (DTX_ROUTE_SHMEM_MAX - 1);
+				break;
+			}
+		}
+		free_i = oldest_i;
+	}
+	if (free_i < 0)
+	{
+		LWLockRelease(DtxCoordLock);
+		return false;
+	}
+	PendingCtl->routes[free_i].gxid = gxid;
+	PendingCtl->routes[free_i].coord_gsid = candidate_gsid;
+	PendingCtl->routes[free_i].rejected = false;
+	PendingCtl->routes[free_i].created_at = now;
+	*chosen_out = candidate_gsid;
+	LWLockRelease(DtxCoordLock);
+	return true;
+}
+
+int
+DtxRouteLookup(int64 gxid, int64 *coord_out)
+{
+	int i;
+
+	*coord_out = 0;
+	if (PendingCtl == NULL || DtxCoordLock == NULL || gxid <= 0)
+		return 0;
+
+	LWLockAcquire(DtxCoordLock, LW_SHARED);
+	for (i = 0; i < DTX_ROUTE_SHMEM_MAX; i++)
+	{
+		if (PendingCtl->routes[i].gxid == gxid)
+		{
+			if (PendingCtl->routes[i].rejected)
+			{
+				LWLockRelease(DtxCoordLock);
+				return -1;
+			}
+			*coord_out = PendingCtl->routes[i].coord_gsid;
+			LWLockRelease(DtxCoordLock);
+			return 1;
+		}
+	}
+	LWLockRelease(DtxCoordLock);
+	return 0;
+}
+
+void
+DtxRouteRelease(int64 gxid, int64 coord_gsid, bool mark_rejected)
+{
+	int i;
+
+	if (PendingCtl == NULL || DtxCoordLock == NULL || gxid <= 0)
+		return;
+
+	LWLockAcquire(DtxCoordLock, LW_EXCLUSIVE);
+	for (i = 0; i < DTX_ROUTE_SHMEM_MAX; i++)
+	{
+		if (PendingCtl->routes[i].gxid == gxid &&
+			(coord_gsid <= 0 || PendingCtl->routes[i].coord_gsid == coord_gsid))
+		{
+			if (mark_rejected)
+				PendingCtl->routes[i].rejected = true;
+			else
+				memset(&PendingCtl->routes[i], 0, sizeof(DtxRouteEntry));
+			break;
+		}
+	}
+	LWLockRelease(DtxCoordLock);
+}
+
+static DtxCoordSlot *
+dtx_coord_find_locked(int64 dtxid)
+{
+	int i;
+
+	for (i = 0; i < DTX_COORD_SHMEM_MAX; i++)
+		if (PendingCtl->coords[i].dtxid == dtxid)
+			return &PendingCtl->coords[i];
+	return NULL;
+}
+
+int
+DtxCoordEnlist(int64 dtxid, int64 coord_gsid, const char *gid,
+			   const char *host, int port,
+			   const int64 *gsids, int ngsids, int64 native_fullxid)
+{
+	DtxCoordSlot	   *slot;
+	DtxCoordBranchEnt  *br = NULL;
+	int					i, j, k;
+
+	if (PendingCtl == NULL || DtxCoordLock == NULL || dtxid <= 0 || coord_gsid <= 0 ||
+		gid == NULL || host == NULL || port <= 0 || ngsids <= 0 ||
+		ngsids > DTX_COORD_MAX_GSIDS)
+		return 0;
+
+	{
+		int64 dummy_cts = 0;
+		if (DtxRecentVerdictByDtxid(dtxid, &dummy_cts) != 0)
+			ereport(ERROR,
+					(errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
+					 errmsg("transaction already decided")));
+	}
+
+	if (!dtx_raft_group_is_local_leader(coord_gsid))
+		ereport(ERROR, (errmsg("this node is not the coordinator shard leader")));
+
+	LWLockAcquire(DtxCoordLock, LW_EXCLUSIVE);
+	slot = dtx_coord_find_locked(dtxid);
+	if (slot == NULL)
+	{
+		int free_i = -1;
+		for (i = 0; i < DTX_COORD_SHMEM_MAX; i++)
+		{
+			if (PendingCtl->coords[i].dtxid == 0)
+			{
+				free_i = i;
+				break;
+			}
+		}
+		if (free_i < 0)
+		{
+			LWLockRelease(DtxCoordLock);
+			return 0;			/* Shmem full: caller falls back to SQL */
+		}
+		slot = &PendingCtl->coords[free_i];
+		memset(slot, 0, sizeof(*slot));
+		slot->dtxid = dtxid;
+		slot->coord_gsid = coord_gsid;
+		slot->phase = DTX_PHASE_OPEN;
+		slot->nbranches = 0;
+		slot->created_at = GetCurrentTimestamp();
+	}
+	else if (slot->coord_gsid != coord_gsid || slot->phase != DTX_PHASE_OPEN)
+	{
+		LWLockRelease(DtxCoordLock);
+		ereport(ERROR, (errmsg("coordinator changed or participant set already sealed")));
+	}
+
+	for (i = 0; i < slot->nbranches; i++)
+	{
+		if (strcmp(slot->branches[i].gid, gid) == 0)
+		{
+			br = &slot->branches[i];
+			break;
+		}
+	}
+
+	if (br != NULL)
+	{
+		if (strcmp(br->hostname, host) != 0 || br->port != port)
+		{
+			LWLockRelease(DtxCoordLock);
+			ereport(ERROR, (errmsg("branch identity changed or shard set shrank")));
+		}
+		/* Verify old gsids subset of new gsids */
+		for (j = 0; j < br->ngsids; j++)
+		{
+			bool found_g = false;
+			for (k = 0; k < ngsids; k++)
+				if (gsids[k] == br->gsids[j])
+				{
+					found_g = true;
+					break;
+				}
+			if (!found_g)
+			{
+				LWLockRelease(DtxCoordLock);
+				ereport(ERROR, (errmsg("branch identity changed or shard set shrank")));
+			}
+		}
+		if (br->native_fullxid != 0 && native_fullxid != 0 &&
+			br->native_fullxid != native_fullxid)
+		{
+			LWLockRelease(DtxCoordLock);
+			ereport(ERROR, (errmsg("native branch identity changed")));
+		}
+		br->ngsids = (int16) ngsids;
+		memcpy(br->gsids, gsids, sizeof(int64) * ngsids);
+		if (br->native_fullxid == 0 && native_fullxid != 0)
+			br->native_fullxid = native_fullxid;
+	}
+	else
+	{
+		if (slot->nbranches >= DTX_COORD_MAX_BRANCHES)
+		{
+			LWLockRelease(DtxCoordLock);
+			ereport(ERROR, (errmsg("DTX coordinator branch limit exceeded")));
+		}
+		br = &slot->branches[slot->nbranches++];
+		memset(br, 0, sizeof(*br));
+		strlcpy(br->gid, gid, NAMEDATALEN);
+		strlcpy(br->hostname, host, NAMEDATALEN);
+		br->port = port;
+		br->native_fullxid = native_fullxid;
+		br->vote = -1;
+		br->ngsids = (int16) ngsids;
+		memcpy(br->gsids, gsids, sizeof(int64) * ngsids);
+	}
+	LWLockRelease(DtxCoordLock);
+	return 1;
+}
+
+static int
+dtx_coord_collect_shards_locked(const DtxCoordSlot *slot, int64 *out, int max_out)
+{
+	int64	tmp[DTX_COORD_MAX_BRANCHES * DTX_COORD_MAX_GSIDS];
+	int		ntmp = 0;
+	int		nout = 0;
+	int		b, g, i;
+
+	for (b = 0; b < slot->nbranches; b++)
+		for (g = 0; g < slot->branches[b].ngsids; g++)
+			tmp[ntmp++] = slot->branches[b].gsids[g];
+	if (ntmp == 0)
+		return 0;
+	qsort(tmp, ntmp, sizeof(int64), dtx_i64_cmp);
+	for (i = 0; i < ntmp && nout < max_out; i++)
+		if (nout == 0 || tmp[i] != out[nout - 1])
+			out[nout++] = tmp[i];
+	return nout;
+}
+
+int
+DtxCoordSeal(int64 dtxid, int64 *coord_out,
+			 int64 *shards_out, int max_shards, int *nshards_out)
+{
+	DtxCoordSlot *slot;
+	int64		  coord = 0;
+	int			  nshards = 0;
+	bool		  has_coord = false;
+	int			  i;
+
+	*coord_out = 0;
+	*nshards_out = 0;
+	if (PendingCtl == NULL || DtxCoordLock == NULL || dtxid <= 0)
+		return 0;
+
+	LWLockAcquire(DtxCoordLock, LW_EXCLUSIVE);
+	slot = dtx_coord_find_locked(dtxid);
+	if (slot == NULL)
+	{
+		LWLockRelease(DtxCoordLock);
+		return 0;
+	}
+	if (slot->phase == DTX_PHASE_ABORT)
+	{
+		LWLockRelease(DtxCoordLock);
+		ereport(ERROR, (errmsg("transaction already aborted")));
+	}
+	coord = slot->coord_gsid;
+	nshards = dtx_coord_collect_shards_locked(slot, shards_out, max_shards);
+	for (i = 0; i < nshards; i++)
+		if (shards_out[i] == coord)
+			has_coord = true;
+	if (nshards <= 0 || !has_coord)
+	{
+		LWLockRelease(DtxCoordLock);
+		ereport(ERROR, (errmsg("coordinator has no complete participant set")));
+	}
+	if (!dtx_raft_group_is_local_leader(coord))
+	{
+		LWLockRelease(DtxCoordLock);
+		ereport(ERROR, (errmsg("coordinator lost leadership before prepare")));
+	}
+	if (slot->phase != DTX_PHASE_COMMITTING)
+		slot->phase = DTX_PHASE_PREPARE;
+	LWLockRelease(DtxCoordLock);
+
+	DtxCoordNotify(dtxid);
+	*coord_out = coord;
+	*nshards_out = nshards;
+	return 1;
+}
+
+const char *
+DtxCoordBranchCommand(int64 dtxid, const char *gid)
+{
+	DtxCoordSlot *slot;
+	const char	 *cmd = NULL;
+	int			  i;
+
+	if (PendingCtl == NULL || DtxCoordLock == NULL || dtxid <= 0 || gid == NULL)
+		return NULL;
+
+	LWLockAcquire(DtxCoordLock, LW_SHARED);
+	slot = dtx_coord_find_locked(dtxid);
+	if (slot != NULL)
+	{
+		for (i = 0; i < slot->nbranches; i++)
+		{
+			if (strcmp(slot->branches[i].gid, gid) == 0)
+			{
+				if (slot->phase == DTX_PHASE_PREPARE || slot->phase == DTX_PHASE_COMMITTING)
+					cmd = "PREPARE";
+				else if (slot->phase == DTX_PHASE_ABORT)
+					cmd = "ABORT";
+				else
+					cmd = "OPEN";
+				break;
+			}
+		}
+	}
+	LWLockRelease(DtxCoordLock);
+	return cmd;
+}
+
+int
+DtxCoordVote(int64 dtxid, const char *gid, bool ok)
+{
+	DtxCoordSlot	  *slot;
+	DtxCoordBranchEnt *br = NULL;
+	int8			   v = ok ? 1 : 0;
+	int				   i;
+
+	if (PendingCtl == NULL || DtxCoordLock == NULL || dtxid <= 0 || gid == NULL)
+		return 0;
+
+	LWLockAcquire(DtxCoordLock, LW_EXCLUSIVE);
+	slot = dtx_coord_find_locked(dtxid);
+	if (slot == NULL)
+	{
+		LWLockRelease(DtxCoordLock);
+		return 0;
+	}
+	if (slot->phase == DTX_PHASE_ABORT)
+	{
+		LWLockRelease(DtxCoordLock);
+		return -1;
+	}
+	if (ok && slot->phase != DTX_PHASE_PREPARE && slot->phase != DTX_PHASE_COMMITTING)
+	{
+		LWLockRelease(DtxCoordLock);
+		ereport(ERROR, (errmsg("unexpected prepare vote")));
+	}
+	for (i = 0; i < slot->nbranches; i++)
+	{
+		if (strcmp(slot->branches[i].gid, gid) == 0)
+		{
+			br = &slot->branches[i];
+			break;
+		}
+	}
+	if (br == NULL || (br->vote != -1 && br->vote != v))
+	{
+		LWLockRelease(DtxCoordLock);
+		ereport(ERROR, (errmsg("unknown branch or conflicting vote")));
+	}
+	br->vote = v;
+	LWLockRelease(DtxCoordLock);
+
+	DtxCoordNotify(dtxid);
+	return 1;
+}
+
+const char *
+DtxCoordVotesStatus(int64 dtxid)
+{
+	DtxCoordSlot *slot;
+	const char	 *res = NULL;
+	int			  i;
+	bool		  any_false = false;
+	bool		  all_true = true;
+
+	if (PendingCtl == NULL || DtxCoordLock == NULL || dtxid <= 0)
+		return NULL;
+
+	LWLockAcquire(DtxCoordLock, LW_SHARED);
+	slot = dtx_coord_find_locked(dtxid);
+	if (slot != NULL)
+	{
+		if (slot->nbranches == 0)
+			res = "WAIT";
+		else
+		{
+			for (i = 0; i < slot->nbranches; i++)
+			{
+				if (slot->branches[i].vote == 0)
+					any_false = true;
+				if (slot->branches[i].vote != 1)
+					all_true = false;
+			}
+			if (any_false)
+				res = "ABORT";
+			else if (all_true)
+				res = "READY";
+			else
+				res = "WAIT";
+		}
+	}
+	LWLockRelease(DtxCoordLock);
+	return res;
+}
+
+int
+DtxCoordEnterCommitting(int64 dtxid)
+{
+	DtxCoordSlot *slot;
+
+	if (PendingCtl == NULL || DtxCoordLock == NULL || dtxid <= 0)
+		return -1;
+
+	LWLockAcquire(DtxCoordLock, LW_EXCLUSIVE);
+	slot = dtx_coord_find_locked(dtxid);
+	if (slot == NULL)
+	{
+		LWLockRelease(DtxCoordLock);
+		return -1;
+	}
+	if (slot->phase == DTX_PHASE_ABORT)
+	{
+		LWLockRelease(DtxCoordLock);
+		return 0;
+	}
+	if (slot->phase != DTX_PHASE_PREPARE && slot->phase != DTX_PHASE_COMMITTING)
+	{
+		int bad = slot->phase;
+		LWLockRelease(DtxCoordLock);
+		ereport(ERROR, (errmsg("cannot enter COMMITTING from phase %d", bad)));
+	}
+	slot->phase = DTX_PHASE_COMMITTING;
+	LWLockRelease(DtxCoordLock);
+	return 1;
+}
+
+void
+DtxCoordRemove(int64 dtxid)
+{
+	DtxCoordSlot *slot;
+
+	if (PendingCtl == NULL || DtxCoordLock == NULL || dtxid <= 0)
+		return;
+
+	LWLockAcquire(DtxCoordLock, LW_EXCLUSIVE);
+	slot = dtx_coord_find_locked(dtxid);
+	if (slot != NULL)
+		memset(slot, 0, sizeof(*slot));
+	LWLockRelease(DtxCoordLock);
+}
+
+/* ---- Control-PLSN Watermark Tracker (avoids redundant dtx_reindex_committed scans) ---- */
+
+typedef struct StagedCtrlReplay
+{
+	Oid		shard_oid;
+	int64	upto_plsn;
+} StagedCtrlReplay;
+
+static StagedCtrlReplay staged_ctrl[32];
+static int				n_staged_ctrl = 0;
+
+static DtxCtrlWatermark *
+dtx_ctrl_wm_slot_locked(Oid shard_oid, bool create)
+{
+	int i;
+	int free_i = -1;
+
+	for (i = 0; i < DTX_CTRL_WM_MAX; i++)
+	{
+		if (PendingCtl->ctrl_wm[i].shard_oid == shard_oid)
+			return &PendingCtl->ctrl_wm[i];
+		if (free_i < 0 && !OidIsValid(PendingCtl->ctrl_wm[i].shard_oid))
+			free_i = i;
+	}
+	if (!create || free_i < 0)
+		return NULL;
+	PendingCtl->ctrl_wm[free_i].shard_oid = shard_oid;
+	PendingCtl->ctrl_wm[free_i].max_ctrl_plsn = 0;
+	PendingCtl->ctrl_wm[free_i].replayed_plsn = 0;
+	PendingCtl->ctrl_wm[free_i].initialized = false;
+	return &PendingCtl->ctrl_wm[free_i];
+}
+
+void
+DtxCtrlNoteAppend(Oid shard_oid, int64 plsn)
+{
+	DtxCtrlWatermark *wm;
+
+	if (PendingCtl == NULL || !OidIsValid(shard_oid) || plsn <= 0)
+		return;
+	SpinLockAcquire(&PendingCtl->mutex);
+	wm = dtx_ctrl_wm_slot_locked(shard_oid, true);
+	if (wm != NULL && plsn > wm->max_ctrl_plsn)
+		wm->max_ctrl_plsn = plsn;
+	SpinLockRelease(&PendingCtl->mutex);
+}
+
+void
+DtxCtrlInvalidate(Oid shard_oid)
+{
+	DtxCtrlWatermark *wm;
+
+	if (PendingCtl == NULL || !OidIsValid(shard_oid))
+		return;
+	SpinLockAcquire(&PendingCtl->mutex);
+	wm = dtx_ctrl_wm_slot_locked(shard_oid, false);
+	if (wm != NULL)
+		wm->initialized = false;
+	SpinLockRelease(&PendingCtl->mutex);
+}
+
+void
+DtxCtrlCommitCallback(bool committed)
+{
+	int i;
+
+	if (n_staged_ctrl == 0)
+		return;
+	if (committed && PendingCtl != NULL)
+	{
+		SpinLockAcquire(&PendingCtl->mutex);
+		for (i = 0; i < n_staged_ctrl; i++)
+		{
+			DtxCtrlWatermark *wm = dtx_ctrl_wm_slot_locked(staged_ctrl[i].shard_oid, true);
+			if (wm != NULL)
+			{
+				if (staged_ctrl[i].upto_plsn > wm->replayed_plsn)
+					wm->replayed_plsn = staged_ctrl[i].upto_plsn;
+				wm->initialized = true;
+			}
+		}
+		SpinLockRelease(&PendingCtl->mutex);
+	}
+	n_staged_ctrl = 0;
+}
+
+/* ---- SQL Wrappers for R12 Shmem Primitives ---- */
+
+PG_FUNCTION_INFO_V1(partdist_dtx_route_shmem_publish);
+Datum
+partdist_dtx_route_shmem_publish(PG_FUNCTION_ARGS)
+{
+	int64 gxid = PG_GETARG_INT64(0);
+	int64 cand = PG_GETARG_INT64(1);
+	int64 chosen = 0;
+
+	if (!DtxRoutePublish(gxid, cand, &chosen))
+	{
+		int64 dummy = 0;
+		if (DtxRouteLookup(gxid, &dummy) < 0)
+			PG_RETURN_INT64(-1);
+		PG_RETURN_INT64(0);
+	}
+	PG_RETURN_INT64(chosen);
+}
+
+PG_FUNCTION_INFO_V1(partdist_dtx_route_shmem_lookup);
+Datum
+partdist_dtx_route_shmem_lookup(PG_FUNCTION_ARGS)
+{
+	int64 gxid = PG_GETARG_INT64(0);
+	int64 coord = 0;
+	int	  rc = DtxRouteLookup(gxid, &coord);
+
+	if (rc < 0)
+		PG_RETURN_INT64(-1);
+	PG_RETURN_INT64(coord);
+}
+
+PG_FUNCTION_INFO_V1(partdist_dtx_route_shmem_release);
+Datum
+partdist_dtx_route_shmem_release(PG_FUNCTION_ARGS)
+{
+	int64 gxid = PG_GETARG_INT64(0);
+	int64 coord = PG_GETARG_INT64(1);
+	bool  rej = PG_GETARG_BOOL(2);
+
+	DtxRouteRelease(gxid, coord, rej);
+	PG_RETURN_BOOL(true);
+}
+
+PG_FUNCTION_INFO_V1(partdist_dtx_coord_shmem_enlist);
+Datum
+partdist_dtx_coord_shmem_enlist(PG_FUNCTION_ARGS)
+{
+	int64		dtxid = PG_GETARG_INT64(0);
+	int64		coord = PG_GETARG_INT64(1);
+	char	   *gid = text_to_cstring(PG_GETARG_TEXT_PP(2));
+	char	   *host = text_to_cstring(PG_GETARG_TEXT_PP(3));
+	int32		port = PG_GETARG_INT32(4);
+	ArrayType  *sarr = PG_GETARG_ARRAYTYPE_P(5);
+	int64		native = PG_ARGISNULL(6) ? 0 : PG_GETARG_INT64(6);
+	Datum	   *elems = NULL;
+	bool	   *nulls = NULL;
+	int			n = 0, i, ns = 0;
+	int64		gsids[DTX_COORD_MAX_GSIDS];
+
+	deconstruct_array(sarr, INT8OID, 8, true, 'd', &elems, &nulls, &n);
+	if (n <= 0 || n > DTX_COORD_MAX_GSIDS)
+		PG_RETURN_BOOL(false);
+	for (i = 0; i < n; i++)
+		if (!nulls[i])
+			gsids[ns++] = DatumGetInt64(elems[i]);
+	if (ns <= 0)
+		PG_RETURN_BOOL(false);
+
+	PG_RETURN_BOOL(DtxCoordEnlist(dtxid, coord, gid, host, port, gsids, ns, native) == 1);
+}
+
+PG_FUNCTION_INFO_V1(partdist_dtx_coord_shmem_seal);
+Datum
+partdist_dtx_coord_shmem_seal(PG_FUNCTION_ARGS)
+{
+	int64			dtxid = PG_GETARG_INT64(0);
+	int64			coord = 0;
+	int64			shards[DTX_COORD_MAX_BRANCHES * DTX_COORD_MAX_GSIDS];
+	int				nshards = 0;
+	int				i;
+	StringInfoData	buf;
+
+	if (DtxCoordSeal(dtxid, &coord, shards, lengthof(shards), &nshards) != 1)
+		PG_RETURN_NULL();
+
+	initStringInfo(&buf);
+	appendStringInfo(&buf, "{\"coord\":" INT64_FORMAT ",\"shards\":[", coord);
+	for (i = 0; i < nshards; i++)
+		appendStringInfo(&buf, "%s" INT64_FORMAT, i ? "," : "", shards[i]);
+	appendStringInfoString(&buf, "]}");
+	PG_RETURN_TEXT_P(cstring_to_text(buf.data));
+}
+
+PG_FUNCTION_INFO_V1(partdist_dtx_coord_shmem_cmd);
+Datum
+partdist_dtx_coord_shmem_cmd(PG_FUNCTION_ARGS)
+{
+	int64		dtxid = PG_GETARG_INT64(0);
+	char	   *gid = text_to_cstring(PG_GETARG_TEXT_PP(1));
+	const char *cmd = DtxCoordBranchCommand(dtxid, gid);
+
+	if (cmd == NULL)
+		PG_RETURN_NULL();
+	PG_RETURN_TEXT_P(cstring_to_text(cmd));
+}
+
+PG_FUNCTION_INFO_V1(partdist_dtx_coord_shmem_vote);
+Datum
+partdist_dtx_coord_shmem_vote(PG_FUNCTION_ARGS)
+{
+	int64 dtxid = PG_GETARG_INT64(0);
+	char *gid = text_to_cstring(PG_GETARG_TEXT_PP(1));
+	bool  ok = PG_GETARG_BOOL(2);
+
+	PG_RETURN_INT32(DtxCoordVote(dtxid, gid, ok));
+}
+
+PG_FUNCTION_INFO_V1(partdist_dtx_coord_shmem_enter_committing);
+Datum
+partdist_dtx_coord_shmem_enter_committing(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_INT32(DtxCoordEnterCommitting(PG_GETARG_INT64(0)));
+}
+
+PG_FUNCTION_INFO_V1(partdist_dtx_coord_shmem_targets);
+Datum
+partdist_dtx_coord_shmem_targets(PG_FUNCTION_ARGS)
+{
+	int64		  dtxid = PG_GETARG_INT64(0);
+	DtxCoordSlot *slot;
+	char		  hp[DTX_COORD_MAX_BRANCHES][NAMEDATALEN + 16];
+	int			  nhp = 0;
+	int			  i, j;
+	Datum		  datums[DTX_COORD_MAX_BRANCHES];
+
+	if (PendingCtl == NULL || DtxCoordLock == NULL || dtxid <= 0)
+		PG_RETURN_NULL();
+
+	LWLockAcquire(DtxCoordLock, LW_SHARED);
+	slot = dtx_coord_find_locked(dtxid);
+	if (slot == NULL || slot->nbranches == 0)
+	{
+		LWLockRelease(DtxCoordLock);
+		PG_RETURN_NULL();
+	}
+	for (i = 0; i < slot->nbranches; i++)
+	{
+		char item[NAMEDATALEN + 16];
+		bool dup = false;
+
+		snprintf(item, sizeof(item), "%d:%s", slot->branches[i].port, slot->branches[i].hostname);
+		for (j = 0; j < nhp; j++)
+			if (strcmp(hp[j], item) == 0)
+				dup = true;
+		if (!dup && nhp < DTX_COORD_MAX_BRANCHES)
+			strlcpy(hp[nhp++], item, sizeof(hp[0]));
+	}
+	LWLockRelease(DtxCoordLock);
+
+	for (i = 0; i < nhp; i++)
+		datums[i] = CStringGetTextDatum(hp[i]);
+	PG_RETURN_ARRAYTYPE_P(construct_array(datums, nhp, TEXTOID, -1, false, TYPALIGN_INT));
+}
+
+PG_FUNCTION_INFO_V1(partdist_dtx_coord_shmem_complete);
+Datum
+partdist_dtx_coord_shmem_complete(PG_FUNCTION_ARGS)
+{
+	ArrayType *arr = PG_GETARG_ARRAYTYPE_P(0);
+	Datum	  *elems = NULL;
+	bool	  *nulls = NULL;
+	int		   n = 0, i, removed = 0;
+
+	if (PendingCtl == NULL || DtxCoordLock == NULL)
+		PG_RETURN_INT32(0);
+
+	deconstruct_array(arr, INT8OID, 8, true, 'd', &elems, &nulls, &n);
+	LWLockAcquire(DtxCoordLock, LW_EXCLUSIVE);
+	for (i = 0; i < n; i++)
+	{
+		DtxCoordSlot *slot;
+		if (nulls[i])
+			continue;
+		slot = dtx_coord_find_locked(DatumGetInt64(elems[i]));
+		if (slot != NULL)
+		{
+			memset(slot, 0, sizeof(*slot));
+			removed++;
+		}
+	}
+	LWLockRelease(DtxCoordLock);
+	PG_RETURN_INT32(removed);
+}
+
+PG_FUNCTION_INFO_V1(partdist_dtx_coord_shmem_min_open);
+Datum
+partdist_dtx_coord_shmem_min_open(PG_FUNCTION_ARGS)
+{
+	int64 min_id = 0;
+	int	  i;
+
+	if (PendingCtl == NULL || DtxCoordLock == NULL)
+		PG_RETURN_NULL();
+
+	LWLockAcquire(DtxCoordLock, LW_SHARED);
+	for (i = 0; i < DTX_COORD_SHMEM_MAX; i++)
+	{
+		int64 id = PendingCtl->coords[i].dtxid;
+		if (id > 0 && (min_id == 0 || id < min_id))
+			min_id = id;
+	}
+	LWLockRelease(DtxCoordLock);
+
+	if (min_id <= 0)
+		PG_RETURN_NULL();
+	PG_RETURN_INT64(min_id);
+}
+
+PG_FUNCTION_INFO_V1(partdist_dtx_coord_shmem_aborted);
+Datum
+partdist_dtx_coord_shmem_aborted(PG_FUNCTION_ARGS)
+{
+	ReturnSetInfo  *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
+	DtxCoordSlot   *snap;
+	int				nsnap = 0;
+	int				i, b;
+
+	InitMaterializedSRF(fcinfo, 0);
+	if (PendingCtl == NULL || DtxCoordLock == NULL)
+		return (Datum) 0;
+
+	snap = (DtxCoordSlot *) palloc(sizeof(DtxCoordSlot) * 32);
+	LWLockAcquire(DtxCoordLock, LW_SHARED);
+	for (i = 0; i < DTX_COORD_SHMEM_MAX && nsnap < 32; i++)
+	{
+		DtxCoordSlot *s = &PendingCtl->coords[i];
+		bool		  all_false = true;
+
+		if (s->dtxid <= 0 || s->nbranches <= 0)
+			continue;
+		for (b = 0; b < s->nbranches; b++)
+			if (s->branches[b].vote != 0)
+				all_false = false;
+		if (all_false)
+			snap[nsnap++] = *s;
+	}
+	LWLockRelease(DtxCoordLock);
+
+	for (i = 0; i < nsnap; i++)
+	{
+		int64	shards[DTX_COORD_MAX_BRANCHES * DTX_COORD_MAX_GSIDS];
+		int		ns = dtx_coord_collect_shards_locked(&snap[i], shards, lengthof(shards));
+		Datum	sdatums[DTX_COORD_MAX_BRANCHES * DTX_COORD_MAX_GSIDS];
+		Datum	vals[3];
+		bool	nulls[3] = {false, false, false};
+		int		k;
+
+		if (ns <= 0)
+			continue;
+		for (k = 0; k < ns; k++)
+			sdatums[k] = Int64GetDatum(shards[k]);
+		vals[0] = Int64GetDatum(snap[i].dtxid);
+		vals[1] = Int64GetDatum(snap[i].coord_gsid);
+		vals[2] = PointerGetDatum(construct_array(sdatums, ns, INT8OID, 8, true, 'd'));
+		tuplestore_putvalues(rsinfo->setResult, rsinfo->setDesc, vals, nulls);
+	}
+	pfree(snap);
+	return (Datum) 0;
+}
+
+PG_FUNCTION_INFO_V1(partdist_dtx_coord_shmem_stale);
+Datum
+partdist_dtx_coord_shmem_stale(PG_FUNCTION_ARGS)
+{
+	int32			min_age_ms = PG_GETARG_INT32(0);
+	ReturnSetInfo  *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
+	DtxCoordSlot   *snap;
+	int				nsnap = 0;
+	TimestampTz		now = GetCurrentTimestamp();
+	int				i, b;
+
+	InitMaterializedSRF(fcinfo, 0);
+	if (PendingCtl == NULL || DtxCoordLock == NULL)
+		return (Datum) 0;
+
+	snap = (DtxCoordSlot *) palloc(sizeof(DtxCoordSlot) * 32);
+	LWLockAcquire(DtxCoordLock, LW_SHARED);
+	for (i = 0; i < DTX_COORD_SHMEM_MAX && nsnap < 32; i++)
+	{
+		DtxCoordSlot *s = &PendingCtl->coords[i];
+		if (s->dtxid <= 0 || s->phase == DTX_PHASE_NONE || s->phase == DTX_PHASE_ABORT)
+			continue;
+		if (!TimestampDifferenceExceeds(s->created_at, now, Max(min_age_ms, 1)))
+			continue;
+		snap[nsnap++] = *s;
+	}
+	LWLockRelease(DtxCoordLock);
+
+	for (i = 0; i < nsnap; i++)
+	{
+		int64		shards[DTX_COORD_MAX_BRANCHES * DTX_COORD_MAX_GSIDS];
+		int			ns = dtx_coord_collect_shards_locked(&snap[i], shards, lengthof(shards));
+		Datum		sdatums[DTX_COORD_MAX_BRANCHES * DTX_COORD_MAX_GSIDS];
+		ArrayType  *sarr;
+		const char *pstr = (snap[i].phase == DTX_PHASE_PREPARE) ? "PREPARE"
+						 : (snap[i].phase == DTX_PHASE_COMMITTING) ? "COMMITTING" : "OPEN";
+		int			k;
+
+		for (k = 0; k < ns; k++)
+			sdatums[k] = Int64GetDatum(shards[k]);
+		sarr = construct_array(sdatums, ns, INT8OID, 8, true, 'd');
+
+		for (b = 0; b < snap[i].nbranches; b++)
+		{
+			DtxCoordBranchEnt *br = &snap[i].branches[b];
+			Datum vals[10];
+			bool  nulls[10] = {false};
+
+			vals[0] = Int64GetDatum(snap[i].dtxid);
+			vals[1] = Int64GetDatum(snap[i].coord_gsid);
+			vals[2] = CStringGetTextDatum(pstr);
+			vals[3] = TimestampTzGetDatum(snap[i].created_at);
+			vals[4] = CStringGetTextDatum(br->gid);
+			vals[5] = CStringGetTextDatum(br->hostname);
+			vals[6] = Int32GetDatum(br->port);
+			if (br->native_fullxid != 0)
+				vals[7] = Int64GetDatum(br->native_fullxid);
+			else
+				nulls[7] = true;
+			if (br->vote == -1)
+				nulls[8] = true;
+			else
+				vals[8] = BoolGetDatum(br->vote == 1);
+			vals[9] = PointerGetDatum(sarr);
+			tuplestore_putvalues(rsinfo->setResult, rsinfo->setDesc, vals, nulls);
+		}
+	}
+	pfree(snap);
+	return (Datum) 0;
+}
+
+PG_FUNCTION_INFO_V1(partdist_dtx_ctrl_needs_reindex);
+Datum
+partdist_dtx_ctrl_needs_reindex(PG_FUNCTION_ARGS)
+{
+	Oid				  shard_oid = PG_GETARG_OID(0);
+	int64			  upto = PG_GETARG_INT64(1);
+	DtxCtrlWatermark *wm;
+	bool			  needs = true;
+
+	if (upto <= 0)
+		PG_RETURN_BOOL(false);
+	if (PendingCtl == NULL || !OidIsValid(shard_oid))
+		PG_RETURN_BOOL(true);
+
+	SpinLockAcquire(&PendingCtl->mutex);
+	wm = dtx_ctrl_wm_slot_locked(shard_oid, false);
+	if (wm != NULL && wm->initialized && Min(upto, wm->max_ctrl_plsn) <= wm->replayed_plsn)
+		needs = false;
+	SpinLockRelease(&PendingCtl->mutex);
+
+	PG_RETURN_BOOL(needs);
+}
+
+PG_FUNCTION_INFO_V1(partdist_dtx_ctrl_mark_replayed);
+Datum
+partdist_dtx_ctrl_mark_replayed(PG_FUNCTION_ARGS)
+{
+	Oid   shard_oid = PG_GETARG_OID(0);
+	int64 upto = PG_GETARG_INT64(1);
+	int   i;
+
+	if (!OidIsValid(shard_oid) || upto < 0)
+		PG_RETURN_VOID();
+	if (!IsTransactionState())
+	{
+		if (PendingCtl != NULL)
+		{
+			DtxCtrlWatermark *wm;
+			SpinLockAcquire(&PendingCtl->mutex);
+			wm = dtx_ctrl_wm_slot_locked(shard_oid, true);
+			if (wm != NULL)
+			{
+				if (upto > wm->replayed_plsn)
+					wm->replayed_plsn = upto;
+				wm->initialized = true;
+			}
+			SpinLockRelease(&PendingCtl->mutex);
+		}
+		PG_RETURN_VOID();
+	}
+
+	for (i = 0; i < n_staged_ctrl; i++)
+	{
+		if (staged_ctrl[i].shard_oid == shard_oid)
+		{
+			if (upto > staged_ctrl[i].upto_plsn)
+				staged_ctrl[i].upto_plsn = upto;
+			PG_RETURN_VOID();
+		}
+	}
+	if (n_staged_ctrl < lengthof(staged_ctrl))
+	{
+		staged_ctrl[n_staged_ctrl].shard_oid = shard_oid;
+		staged_ctrl[n_staged_ctrl].upto_plsn = upto;
+		n_staged_ctrl++;
+	}
+	PG_RETURN_VOID();
 }

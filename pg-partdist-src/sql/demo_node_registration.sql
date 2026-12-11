@@ -1,5 +1,26 @@
 -- FA23 demo node registration: isolated Citus metadata transaction.
 -- Apply locally on the coordinator; business sessions retain VACU.
+CREATE OR REPLACE FUNCTION partdist._citus_add_node_local(p_host text, p_port integer)
+RETURNS integer LANGUAGE plpgsql
+SET shardpg.first_shard_coordinator = off
+SET shardpg.auto_global_txn = off
+AS $$
+BEGIN
+    RETURN pg_catalog.citus_add_node(p_host, p_port);
+END $$;
+REVOKE ALL ON FUNCTION partdist._citus_add_node_local(text, integer) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist._citus_replicate_ref_tables_local()
+RETURNS boolean LANGUAGE plpgsql
+SET shardpg.first_shard_coordinator = off
+SET shardpg.auto_global_txn = off
+AS $$
+BEGIN
+    PERFORM pg_catalog.replicate_reference_tables('block_writes');
+    RETURN true;
+END $$;
+REVOKE ALL ON FUNCTION partdist._citus_replicate_ref_tables_local() FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION shardpg.add_node(p_host text, p_port integer)
 RETURNS TABLE (step text, detail text, secs integer) LANGUAGE plpgsql AS $fn$
 DECLARE
@@ -161,8 +182,8 @@ BEGIN
     -- transaction, as the peer/address steps above already do. Never change
     -- the caller's protocol setting or include caller business writes here.
     PERFORM partdist.dtx_self(format(
-        'SET LOCAL shardpg.first_shard_coordinator=off; '
-        'SELECT pg_catalog.citus_add_node(%L,%s)', p_host, p_port));
+        'SELECT partdist._citus_add_node_local(%L,%s)', p_host, p_port));
+    PERFORM partdist.dtx_self('SELECT partdist._citus_replicate_ref_tables_local()');
     PERFORM partdist.addr_exec(p_host, p_port, 'SELECT partdist.rebuild_shard_identity()');
     step := 'shardpg add worker'; secs := round(extract(epoch FROM clock_timestamp() - ts));
     detail := format('%s:%s added as a ShardPG worker, table metadata synced; no shards on the new node yet, use shardpg.move_replica to move replicas over', p_host, p_port);

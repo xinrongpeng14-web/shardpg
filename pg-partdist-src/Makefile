@@ -1,5 +1,6 @@
 MODULE_big = pg_partdist
 OBJS = \
+	src/perf_stats.o \
 	src/pg_partdist.o \
 	src/metadata_cache.o \
 	src/router/write_router.o \
@@ -15,6 +16,7 @@ OBJS = \
 	src/replay/shard_route.o \
 	src/replay/replay_worker.o \
 	src/dtx/dtx_participant.o \
+	src/dtx/dtx_rpc.o \
 	src/dtx/dtx_coordinator.o \
 	src/dtx/shard_twophase.o \
 	src/dtx_pending.o \

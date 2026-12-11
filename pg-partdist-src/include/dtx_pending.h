@@ -36,6 +36,34 @@ typedef struct DtxPendingEntry
 
 extern void RequestDtxPendingShmem(void);
 extern void DtxPendingShmemInit(void);
+extern uint32 DtxDispatchGeneration(void);
+extern void DtxWakeDispatcher(void);
+extern void DtxWaitForDecision(uint32 generation);
+extern void DtxCoordNotify(int64 dtxid);
+extern void DtxCoordPrepareToWait(int64 dtxid);
+extern void DtxCoordSleep(int64 dtxid, int timeout_ms);
+extern void DtxCoordEndWait(void);
+extern void DtxCoordWait(int64 dtxid, int timeout_ms);
+
+/* R12: Shared-memory business route table, Phase-1 coordinator table, and ctrl-PLSN watermark */
+extern bool DtxRoutePublish(int64 gxid, int64 candidate_gsid, int64 *chosen_out);
+extern int	DtxRouteLookup(int64 gxid, int64 *coord_out);
+extern void DtxRouteRelease(int64 gxid, int64 coord_gsid, bool mark_rejected);
+
+extern int	DtxCoordEnlist(int64 dtxid, int64 coord_gsid, const char *gid,
+						   const char *host, int port,
+						   const int64 *gsids, int ngsids, int64 native_fullxid);
+extern int	DtxCoordSeal(int64 dtxid, int64 *coord_out,
+						 int64 *shards_out, int max_shards, int *nshards_out);
+extern const char *DtxCoordBranchCommand(int64 dtxid, const char *gid);
+extern int	DtxCoordVote(int64 dtxid, const char *gid, bool ok);
+extern const char *DtxCoordVotesStatus(int64 dtxid);
+extern int	DtxCoordEnterCommitting(int64 dtxid);
+extern void DtxCoordRemove(int64 dtxid);
+
+extern void DtxCtrlNoteAppend(Oid shard_oid, int64 plsn);
+extern void DtxCtrlInvalidate(Oid shard_oid);
+extern void DtxCtrlCommitCallback(bool committed);
 
 extern void DtxPendingRegister(int64 gxid, int64 coord_gsid, int64 dtxid,
 							   int64 start_ts, int nxids, const uint32 *pairs);
@@ -64,6 +92,8 @@ extern bool DtxReaderCloseOrphan(Oid shard, bool *search_complete);
  * 返回 0=不在表里 1=COMMIT（*cts_out 有效） 2=ABORT。
  */
 extern int	DtxRecentVerdict(int64 gxid, int64 *cts_out);
+extern int	DtxRecentVerdictByDtxid(int64 dtxid, int64 *cts_out);
+extern void DtxRecentRemember(int64 gxid, int64 dtxid, int verdict, int64 cts);
 
 /* 心跳工作者用：自连触发一轮清扫（无 DB 语境，纯 libpq） */
 extern void DtxPendingSelfTriggerSweep(void);

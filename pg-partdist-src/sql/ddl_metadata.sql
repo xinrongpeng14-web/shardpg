@@ -112,6 +112,17 @@ BEGIN
                     AND partdist.node_group_status(m.primary_node,d.group_id,'state')='leader'
                     AND m.primary_term>=partdist.node_group_status(m.primary_node,d.group_id,'current_term')::bigint))
           INTO ready FROM partdist.dtx_ddl_shard d WHERE d.owner_node=ANY(workers);
+        -- Group 0 can acknowledge the leader's route on the router before
+        -- a worker applies it. Do not open DDL branches until every member
+        -- can resolve each metadata shard; the first branch may be remote.
+        IF ready THEN
+            FOR n IN SELECT hostname,port FROM partdist.node_map WHERE node_id=ANY(workers) LOOP
+                answer:=partdist.dtx_rpc(n.hostname,n.port,format(
+                    'SELECT count(*)=%s AND coalesce(bool_and(coalesce(m.primary_node>0 AND m.primary_term>0,false)),false) FROM partdist.dtx_ddl_shard d LEFT JOIN partdist.partition_map m ON m.partition_id::bigint=d.group_id WHERE d.owner_node=ANY(%L::integer[])',
+                    cardinality(workers),workers));
+                IF answer IS DISTINCT FROM 't' THEN ready:=false; END IF;
+            END LOOP;
+        END IF;
         IF ready THEN RETURN true; END IF;
         IF clock_timestamp()-started>interval '25 seconds' THEN
             RAISE EXCEPTION 'DDL metadata shard election or route publication timed out';
@@ -228,6 +239,145 @@ BEGIN
     RETURN true;
 END $$;
 
+-- Private first-branch intent. Only dtx_route is a published coordinator.
+-- A rejected GXID fences delayed claimants of the same failed transaction.
+CREATE TABLE IF NOT EXISTS partdist.dtx_business_first (
+    gxid bigint PRIMARY KEY, candidate bigint NOT NULL, connection_id bigint NOT NULL,
+    origin_host text NOT NULL, origin_port integer NOT NULL, shards bigint[] NOT NULL,
+    admission_host text NOT NULL, admission_port integer NOT NULL,
+    native_fullxid bigint NOT NULL, origin_system text NOT NULL, origin_db oid NOT NULL,
+    rejected boolean NOT NULL DEFAULT false,
+    next_probe timestamptz NOT NULL DEFAULT clock_timestamp() + interval '5 seconds'
+);
+CREATE INDEX IF NOT EXISTS dtx_business_first_probe ON partdist.dtx_business_first(next_probe,gxid)
+    WHERE NOT rejected;
+REVOKE ALL ON partdist.dtx_business_first FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION partdist.dtx_business_origin_id() RETURNS text
+AS '$libdir/pg_partdist','partdist_dtx_business_origin_id' LANGUAGE c STABLE;
+
+CREATE OR REPLACE FUNCTION partdist.dtx_business_origin_status(native bigint,sys text,db oid)
+RETURNS text LANGUAGE sql STRICT VOLATILE SET search_path=pg_catalog,partdist AS $$
+    SELECT CASE WHEN native>0 AND partdist.dtx_business_origin_id()=sys
+                     AND (SELECT oid FROM pg_database WHERE datname=current_database())=db
+                THEN pg_xact_status(native::text::xid8) END
+$$;
+
+-- The caller serializes first admission on the TSO. Commit the pin on an
+-- independent synchronous connection before sending anything to the candidate.
+CREATE OR REPLACE FUNCTION partdist.dtx_business_reserve(x bigint,c bigint,conn bigint,h text,p integer,
+    s bigint[],native bigint,sys text,db oid,leader_host text,leader_port integer) RETURNS boolean
+LANGUAGE sql STRICT VOLATILE SET search_path=pg_catalog,partdist AS $$
+    INSERT INTO partdist.dtx_business_first(gxid,candidate,connection_id,origin_host,origin_port,
+        shards,native_fullxid,origin_system,origin_db,admission_host,admission_port)
+        VALUES(x,c,conn,h,p,s,native,sys,db,leader_host,leader_port);
+    SELECT true
+$$;
+
+CREATE OR REPLACE FUNCTION partdist.dtx_business_admit_origin(x bigint,c bigint,conn bigint,h text,p integer,
+    s bigint[],native bigint,sys text,db oid,leader_host text,leader_port integer) RETURNS boolean
+LANGUAGE plpgsql STRICT SET search_path=pg_catalog,partdist AS $$
+DECLARE gid text:=format('shardpg_fc_%s_%s_%s',x,c,conn);
+BEGIN
+    -- Only the original physical server can establish the outcome of this XID.
+    -- A delayed RPC must never create new enrollment for a dead native branch.
+    IF partdist.dtx_business_origin_status(native,sys,db) IS DISTINCT FROM 'in progress'
+       OR partdist.dtx_branch_probe(gid,native) IS DISTINCT FROM 'ACTIVE' THEN
+        RAISE EXCEPTION 'first business branch is no longer active at its origin';
+    END IF;
+    IF h=leader_host AND p=leader_port THEN
+        RETURN partdist.dtx_enlist_native(x,c,gid,h,p,s,native);
+    END IF;
+    RETURN partdist.dtx_rpc(leader_host,leader_port,format(
+        'SELECT partdist.dtx_enlist_native(%s,%s,%L,%L,%s,%L,%s)',x,c,gid,h,p,s,native))='t';
+END $$;
+
+CREATE OR REPLACE FUNCTION partdist.dtx_register_business(x bigint,c bigint,conn bigint,h text,p integer,
+    s bigint[],native bigint,sys text,db oid,ready boolean) RETURNS bigint
+LANGUAGE plpgsql STRICT SET search_path=pg_catalog,partdist AS $$
+DECLARE coord bigint; a partdist.dtx_business_first; target record; result text;
+BEGIN
+    IF x<=0 OR c<=0 OR conn<0 OR native<=0 OR c IS DISTINCT FROM s[1] OR cardinality(s)=0 THEN
+        RAISE EXCEPTION 'invalid first business branch';
+    END IF;
+    SELECT coord_gsid INTO coord FROM partdist.dtx_route WHERE gxid=x;
+    IF NOT FOUND THEN
+        PERFORM pg_advisory_xact_lock(x);
+        SELECT coord_gsid INTO coord FROM partdist.dtx_route WHERE gxid=x;
+    END IF;
+    IF coord IS NULL THEN
+        SELECT * INTO a FROM partdist.dtx_business_first WHERE gxid=x;
+        IF NOT FOUND THEN
+            IF EXISTS(SELECT FROM partdist.dtx_ddl_first_attempt WHERE gxid=x) THEN
+                RAISE EXCEPTION 'transaction already has a DDL first registration';
+            END IF;
+            SELECT n.hostname,n.port INTO STRICT target FROM partdist.partition_map m
+                JOIN partdist.node_map n ON n.node_id=m.primary_node WHERE m.partition_id=c::oid;
+            IF h=target.hostname AND p=target.port THEN
+                IF NOT ready THEN RAISE EXCEPTION 'first business shard is not ready for registration'; END IF;
+            ELSE
+                -- The native transaction can be on the former primary during
+                -- a routing change. Verify the catalog's current leader.
+                result:=partdist.dtx_rpc(target.hostname,target.port,format(
+                    'SELECT EXISTS(SELECT FROM partdist.pg_raft_group_status() WHERE group_id=%s AND state=''leader'')',c));
+                IF result IS DISTINCT FROM 't' THEN RAISE EXCEPTION 'first business shard is not ready for registration'; END IF;
+            END IF;
+            result:=partdist.dtx_self(format('SELECT partdist.dtx_business_reserve(%s,%s,%s,%L,%s,%L,%s,%L,%s,%L,%s)',
+                x,c,conn,h,p,s,native,sys,db,target.hostname,target.port));
+            IF result IS DISTINCT FROM 't' THEN RAISE EXCEPTION 'first business reservation failed'; END IF;
+            SELECT * INTO STRICT a FROM partdist.dtx_business_first WHERE gxid=x;
+        END IF;
+        IF a.rejected THEN RAISE EXCEPTION 'first business branch was aborted'; END IF;
+        coord:=a.candidate;
+        result:=partdist.dtx_rpc(a.origin_host,a.origin_port,format(
+            'SELECT partdist.dtx_business_admit_origin(%s,%s,%s,%L,%s,%L,%s,%L,%s,%L,%s)',
+            x,coord,a.connection_id,a.origin_host,a.origin_port,a.shards,a.native_fullxid,a.origin_system,a.origin_db,
+            a.admission_host,a.admission_port));
+        IF result IS DISTINCT FROM 't' THEN RAISE EXCEPTION 'first business admission failed'; END IF;
+        INSERT INTO partdist.dtx_route(gxid,coord_gsid) VALUES(x,coord);
+        DELETE FROM partdist.dtx_business_first WHERE gxid=x;
+        IF a.connection_id=conn AND a.origin_host=h AND a.origin_port=p AND a.native_fullxid=native
+           AND a.origin_system=sys AND a.origin_db=db AND a.shards=s THEN RETURN coord; END IF;
+    END IF;
+    SELECT n.hostname,n.port INTO STRICT target FROM partdist.partition_map m
+        JOIN partdist.node_map n ON n.node_id=m.primary_node WHERE m.partition_id=coord::oid;
+    result:=partdist.dtx_rpc(target.hostname,target.port,format(
+        'SELECT partdist.dtx_enlist_native(%s,%s,%L,%L,%s,%L,%s)',
+        x,coord,format('shardpg_fc_%s_%s_%s',x,coord,conn),h,p,s,native));
+    IF result IS DISTINCT FROM 't' THEN RAISE EXCEPTION 'business branch admission failed'; END IF;
+    RETURN coord;
+END $$;
+
+CREATE OR REPLACE FUNCTION partdist.dtx_recover_business_first() RETURNS integer
+LANGUAGE plpgsql SET search_path=pg_catalog,partdist AS $$
+DECLARE id bigint; a partdist.dtx_business_first; status text; closed integer:=0;
+BEGIN
+    IF current_setting('pg_raft.node_id')<>current_setting('pg_raft.coordinator_node_id') THEN RETURN 0; END IF;
+    FOR id IN SELECT gxid FROM partdist.dtx_business_first WHERE NOT rejected AND next_probe<=clock_timestamp()
+              ORDER BY next_probe,gxid LIMIT 16 LOOP
+        IF NOT pg_try_advisory_xact_lock(id) THEN CONTINUE; END IF;
+        SELECT * INTO a FROM partdist.dtx_business_first WHERE gxid=id AND NOT rejected;
+        IF NOT FOUND THEN CONTINUE; END IF;
+        UPDATE partdist.dtx_business_first SET next_probe=clock_timestamp()+interval '5 seconds' WHERE gxid=id;
+        BEGIN
+            status:=partdist.dtx_rpc(a.origin_host,a.origin_port,format(
+                'SELECT coalesce(partdist.dtx_business_origin_status(%s,%L,%s),''unknown'')',
+                a.native_fullxid,a.origin_system,a.origin_db));
+            IF status='aborted' THEN
+                UPDATE partdist.dtx_business_first SET rejected=true WHERE gxid=id;
+                closed:=closed+1;
+            END IF;
+        EXCEPTION WHEN OTHERS THEN NULL; -- unavailable origin: retain the original pin
+        END;
+    END LOOP;
+    RETURN closed;
+END $$;
+REVOKE ALL ON FUNCTION partdist.dtx_business_origin_id(),partdist.dtx_business_origin_status(bigint,text,oid),
+    partdist.dtx_business_reserve(bigint,bigint,bigint,text,integer,bigint[],bigint,text,oid,text,integer),
+    partdist.dtx_business_admit_origin(bigint,bigint,bigint,text,integer,bigint[],bigint,text,oid,text,integer),
+    partdist.dtx_register_business(bigint,bigint,bigint,text,integer,bigint[],bigint,text,oid,boolean),
+    partdist.dtx_recover_business_first() FROM PUBLIC;
+
 -- The intent is durable BEFORE contacting a candidate. A lost admission reply
 -- pins the candidate until a quorum resolves admission or records rejection.
 CREATE TABLE IF NOT EXISTS partdist.dtx_ddl_first_attempt (
@@ -277,6 +427,12 @@ END $$;
 CREATE OR REPLACE FUNCTION partdist.dtx_route_release(x bigint,c bigint)
 RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog,partdist AS $$
 BEGIN
+ -- An autonomous worker can finish an aborted first admission before its
+ -- caller has received the reply. Do not race publication or block that RPC.
+ IF NOT pg_try_advisory_xact_lock(x) THEN
+   RAISE EXCEPTION 'business route registration in progress' USING ERRCODE='55P03';
+ END IF;
+ UPDATE partdist.dtx_business_first SET rejected=true WHERE gxid=x AND candidate=c AND NOT rejected;
  DELETE FROM partdist.dtx_route WHERE gxid=x AND coord_gsid=c;
  UPDATE partdist.dtx_ddl_first_attempt SET state='DONE',updated_at=clock_timestamp()
  WHERE gxid=x AND candidate=c AND state='ACTIVE';
@@ -293,6 +449,9 @@ BEGIN
  PERFORM pg_advisory_xact_lock(p_xid);
  SELECT coord_gsid INTO coord FROM partdist.dtx_route WHERE gxid=p_xid;
  IF coord IS NULL THEN
+   IF EXISTS(SELECT FROM partdist.dtx_business_first WHERE gxid=p_xid) THEN
+     RAISE EXCEPTION 'transaction already has a business first registration';
+   END IF;
    a:=partdist.dtx_self(format('SELECT partdist.dtx_first_reserve(%s,%s,%s,%L,%s,%L::bigint[],%s)',
      p_xid,p_candidate,p_connection,p_host,p_port,p_shards,coalesce(p_native::text,'NULL')))::jsonb;
    IF a->>'state'='DONE' THEN RAISE EXCEPTION 'DDL transaction registration already completed'; END IF;
@@ -333,6 +492,7 @@ RETURNS integer LANGUAGE plpgsql SET search_path=pg_catalog,partdist AS $$
 DECLARE a partdist.dtx_ddl_first_attempt;n record;answer text;status text;count integer:=0;
 BEGIN
  IF current_setting('pg_raft.node_id')::integer<>current_setting('pg_raft.coordinator_node_id')::integer THEN RETURN 0; END IF;
+ count:=partdist.dtx_recover_business_first();
  FOR a IN SELECT * FROM partdist.dtx_ddl_first_attempt WHERE state IN ('PENDING','ACTIVE')
    AND updated_at<clock_timestamp()-interval '5 seconds' ORDER BY updated_at LIMIT 16 LOOP
   IF NOT pg_try_advisory_xact_lock(a.gxid) THEN CONTINUE; END IF;
@@ -380,9 +540,12 @@ CREATE OR REPLACE FUNCTION partdist.dtx_recover_preparing()
 RETURNS integer LANGUAGE plpgsql SET search_path=pg_catalog,partdist AS $$
 DECLARE d record; b record; answer text; votes text; count integer:=0;
 BEGIN
-    FOR d IN SELECT t.dtxid FROM partdist.dtx_coord_tx t
+    FOR d IN SELECT t.dtxid,t.phase FROM partdist.dtx_coord_tx t
       JOIN partdist.pg_raft_group_status() g ON g.group_id=t.coord_gsid
-      WHERE t.phase='PREPARE' AND g.state='leader'
+      WHERE t.phase IN ('OPEN','PREPARE') AND g.state='leader'
+        AND t.created_at < clock_timestamp() - interval '2 seconds'
+        AND (t.phase='PREPARE' OR EXISTS(SELECT FROM partdist.dtx_coord_branch cb
+             WHERE cb.dtxid=t.dtxid AND cb.vote IS NULL AND cb.native_fullxid IS NOT NULL))
         AND NOT EXISTS(SELECT FROM partdist.dtx_decision x WHERE x.dtxid=t.dtxid)
         AND NOT EXISTS(SELECT FROM partdist.dtx_commit_decided x WHERE x.dtxid=t.dtxid)
         AND NOT EXISTS(SELECT FROM partdist.dtx_ddl_outcome x WHERE x.dtxid=t.dtxid)
@@ -394,7 +557,9 @@ BEGIN
         BEGIN
           answer:=partdist.dtx_rpc(b.hostname,b.port,format(
             'SELECT partdist.dtx_branch_probe(%L,%s)',b.gid,b.native_fullxid));
-          IF answer IN ('PREPARED','ABORTED') THEN
+          -- OPEN can only acquire an abort vote after an authoritative
+          -- native abort. A PREPARED vote still requires sealed enrollment.
+          IF answer='ABORTED' OR (answer='PREPARED' AND d.phase='PREPARE') THEN
             PERFORM partdist.dtx_self(format('SELECT partdist.dtx_vote(%s,%L,%s)',
               d.dtxid,b.gid,CASE WHEN answer='PREPARED' THEN 'true' ELSE 'false' END));
           END IF;

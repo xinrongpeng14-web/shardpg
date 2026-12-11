@@ -11,6 +11,7 @@
 #include "write_router.h"
 #include "partition_wal.h"
 #include "partwal_sync.h"
+#include "perf_stats.h"
 #include "partition_wal_writer.h"	/* P7-N41：PartWALDeferSyncReset */
 #include "demux_worker.h"
 #include "shard_replay.h"
@@ -52,6 +53,7 @@ int pg_partdist_local_node_id = -1;
 static shmem_request_hook_type    prev_shmem_request_hook    = NULL;
 static shmem_startup_hook_type    prev_shmem_startup_hook    = NULL;
 static ExecutorStart_hook_type    prev_ExecutorStart_hook    = NULL;
+static ExecutorRun_hook_type      prev_ExecutorRun_hook      = NULL;
 static planner_hook_type          prev_planner_hook          = NULL;
 static object_access_hook_type    prev_object_access_hook    = NULL;
 static ProcessUtility_hook_type   prev_ProcessUtility_hook   = NULL;
@@ -188,13 +190,14 @@ PartWALXactCallback(XactEvent event, void *arg)
              * 可见性由标记决定。
              */
             PartDistDtxPrePrepareCapture();
-            PartWALFlush(InvalidXLogRecPtr, false);
+            PartWALFlushPrepare(false);
             PartDistDtxPrePrepareFinish();
             break;
 
         case XACT_EVENT_ABORT:
             PartWALAbort();
             PartDistDtxReset();
+            DtxCtrlCommitCallback(false);
             drop_seen_in_xact = false;      /* T7.8：回滚了，表还在 */
             break;
 
@@ -202,6 +205,7 @@ PartWALXactCallback(XactEvent event, void *arg)
             /* 事务真正结束：清掉"已落盘 LSN + 涉及分区"这套本地记账 */
             PartWALEndTxn();
             PartDistDtxReset();
+            DtxCtrlCommitCallback(false);
             /*
              * T7.8：2PC 这一支交给 COMMIT PREPARED 之后那次扫描 —— 此刻
              * 还可能 ROLLBACK PREPARED，不能算数。
@@ -213,6 +217,7 @@ PartWALXactCallback(XactEvent event, void *arg)
             /* 事务真正结束：清掉"已落盘 LSN + 涉及分区"这套本地记账 */
             PartWALEndTxn();
             PartDistDtxReset();
+            DtxCtrlCommitCallback(true);
             /*
              * T7.8：本事务删过表且已提交 —— 只推一次代次，扫描留给下一条语句。
              * 这里能做的只有"不查 catalog、不做 IO、不会 ERROR"的动作。
@@ -248,6 +253,7 @@ partdist_shmem_request(void)
     if (prev_shmem_request_hook)
         prev_shmem_request_hook();
     pg_partdist_shmem_request_hook();
+    RequestAddinShmemSpace(PartdistPerfShmemSize());
 }
 
 static void
@@ -256,6 +262,9 @@ partdist_shmem_startup(void)
     if (prev_shmem_startup_hook)
         prev_shmem_startup_hook();
     pg_partdist_shmem_startup_hook();
+    LWLockAcquire(AddinShmemInitLock, LW_EXCLUSIVE);
+    PartdistPerfShmemInit();
+    LWLockRelease(AddinShmemInitLock);
 }
 
 /*
@@ -300,6 +309,23 @@ partdist_planner(Query *parse, const char *query_string, int cursorOptions,
     if (prev_planner_hook)
         return prev_planner_hook(parse, query_string, cursorOptions, boundParams);
     return standard_planner(parse, query_string, cursorOptions, boundParams);
+}
+
+static void
+partdist_executor_run(QueryDesc *queryDesc, ScanDirection direction, uint64 count,
+                      bool execute_once)
+{
+    bool metadata_entered = DtxMetadataEnter(queryDesc->plannedstmt);
+    PG_TRY();
+    {
+        if (prev_ExecutorRun_hook)
+            prev_ExecutorRun_hook(queryDesc, direction, count, execute_once);
+        else
+            standard_ExecutorRun(queryDesc, direction, count, execute_once);
+    }
+    PG_FINALLY();
+    { if (metadata_entered) DtxUtilityLeave(); }
+    PG_END_TRY();
 }
 
 static void
@@ -680,6 +706,8 @@ _PG_init(void)
     if (!process_shared_preload_libraries_in_progress)
         return;
 
+    PartdistPerfDefineGuc();
+
     /*
      * T6.3c：副本壳表的本地访问闸门的逃生口。
      *
@@ -786,6 +814,17 @@ _PG_init(void)
         60, 5, 86400,
         PGC_SIGHUP,
         GUC_UNIT_S,
+        NULL, NULL, NULL
+    );
+
+    DefineCustomBoolVariable(
+        "pg_partdist.single_replica_fast_commit",
+        "Skip redundant pg_parwal fsync when running single-replica (pg_wal remains fsync=on).",
+        NULL,
+        &PartWALSingleReplicaFastCommit,
+        false,
+        PGC_SIGHUP,
+        0,
         NULL, NULL, NULL
     );
 
@@ -919,6 +958,8 @@ _PG_init(void)
 
     prev_ExecutorStart_hook = ExecutorStart_hook;
     ExecutorStart_hook = partdist_executor_start;
+    prev_ExecutorRun_hook = ExecutorRun_hook;
+    ExecutorRun_hook = partdist_executor_run;
 
     /* T7.22（R-P6-14）：复制协议不走执行器，逻辑复制连接在认证处拦 */
     ShardGuardInstallAuthHook();
@@ -932,6 +973,9 @@ _PG_init(void)
     /* P7-N91：跨分片事务自动加入全局事务（Citus 已先于本扩展加载） */
     TsoClientInstallRemoteBeginHook();
     DtxCoordinatorInit();
+    /* Reserve only after all shardpg.* variables have been registered, or
+     * startup placeholders (including protocol settings) are discarded. */
+    MarkGUCPrefixReserved("shardpg");
 
     /* Chain ProcessUtility hook */
     prev_ProcessUtility_hook = ProcessUtility_hook;
@@ -943,6 +987,7 @@ _PG_init(void)
      * PartWALInsert() writes one slot to the PartWALCtl shared ring buffer.
      * PartWALFlush() drains the buffer to pg_parwal at XACT_EVENT_PRE_COMMIT.
      */
+    PartWALCaptureInit();
     wal_insert_hook = PartWALInsert;
 
     /*
@@ -974,6 +1019,7 @@ _PG_init(void)
     /* Replay GUCs + launcher（FRD §7：worker 池 + 排他认领） */
     DefineReplayGUCs();
     RegisterReplayLauncher();
+    PartWALRegisterReadHook();
 
     /*
      * 导出惰性回放的触发入口。pg_raft 在选举胜出、准备把某分区提升为

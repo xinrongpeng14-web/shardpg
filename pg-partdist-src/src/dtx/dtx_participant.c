@@ -23,6 +23,7 @@
 #include "utils/timestamp.h"
 #include "utils/builtins.h"
 #include "utils/guc.h"
+#include "utils/hsearch.h"
 #include "utils/memutils.h"
 #include "utils/snapmgr.h"
 #include "tso.h"					/* T4.4：TsoMarkerCommitTs 换源 */
@@ -52,6 +53,12 @@ int64
 PartDistPendingDtxid(void)
 {
     return dtx_sticky_prepare_dtxid;
+}
+
+bool
+PartDistDtxHasPendingGid(void)
+{
+    return dtx_pending_gid != NULL;
 }
 
 /* PRE_PREPARE 里在 flush 之前取的触达分区快照 */
@@ -202,12 +209,37 @@ PartDistDtxPrePrepareCapture(void)
  * 走 partdist.shard_identity，不用 shard_global_id()：后者要查
  * pg_dist_shard + shard_name()，在 prepare 的关键路径上没必要那么重。
  */
+typedef struct DtxGsidCacheEntry
+{
+    Oid   oid;
+    int64 gsid;
+} DtxGsidCacheEntry;
+
+static HTAB *dtx_gsid_cache = NULL;
+
 static int64
 dtx_gsid_of(Oid partition_id)
 {
-    StringInfoData sql;
-    int64          gsid = 0;
-    bool           isnull;
+    StringInfoData     sql;
+    int64              gsid = 0;
+    bool               isnull;
+    DtxGsidCacheEntry *ce;
+    bool               found = false;
+
+    if (dtx_gsid_cache == NULL)
+    {
+        HASHCTL ctl;
+
+        MemSet(&ctl, 0, sizeof(ctl));
+        ctl.keysize = sizeof(Oid);
+        ctl.entrysize = sizeof(DtxGsidCacheEntry);
+        ctl.hcxt = TopMemoryContext;
+        dtx_gsid_cache = hash_create("dtx_gsid_cache", 64, &ctl,
+                                     HASH_ELEM | HASH_BLOBS | HASH_CONTEXT);
+    }
+    ce = (DtxGsidCacheEntry *) hash_search(dtx_gsid_cache, &partition_id, HASH_FIND, &found);
+    if (found)
+        return ce->gsid;
 
     initStringInfo(&sql);
     appendStringInfo(&sql,
@@ -223,6 +255,11 @@ dtx_gsid_of(Oid partition_id)
             gsid = DatumGetInt64(d);
     }
     pfree(sql.data);
+    if (gsid > 0)
+    {
+        ce = (DtxGsidCacheEntry *) hash_search(dtx_gsid_cache, &partition_id, HASH_ENTER, &found);
+        ce->gsid = gsid;
+    }
     return gsid;
 }
 
@@ -348,9 +385,9 @@ PartDistDtxPrePrepareFinish(void)
         pfree(prep_marker);
     }
 
-    /* 2) 再复制一轮，把 PREPARE 标记也推到多数派（失败即 ERROR，事务中止） */
-    if (ngsids > 0)
-        PartWALFlush(InvalidXLogRecPtr, false);
+    /* 2) 本地已先后刷齐 DATA 与 PREPARE 标记，对连续区间 [lo..hi] 发起单次多数派复制确认 */
+    if (ngsids > 0 || ntouched > 0)
+        PartWALFlushPrepare(true);
 
     /*
      * 3) 自治登记。必须在 prepare 记录落盘（[B]）之前完成：master 一旦收到
