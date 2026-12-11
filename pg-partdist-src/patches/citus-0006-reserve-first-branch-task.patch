@@ -1,0 +1,73 @@
+--- a/src/backend/distributed/executor/adaptive_executor.c
++++ b/src/backend/distributed/executor/adaptive_executor.c
+@@ -405,6 +405,7 @@
+ 	 * connection and ready to start.
+ 	 */
+ 	dlist_head readyTaskQueue;
++	/* Includes pool tasks reserved by sessions that are waiting for BEGIN. */
+ 	int readyTaskCount;
+ 
+ 	/*
+@@ -3467,6 +3468,26 @@
+ 			{
+ 				if (useRemoteTransactionBlocks == TRANSACTION_BLOCKS_REQUIRED)
+ 				{
++					/*
++					 * First-shard coordination enlists every remote BEGIN. Reserve
++					 * the first task on this session before waiting for the BEGIN
++					 * reply, or a faster session can drain the pool in the meantime.
++					 * Keep the task READY until it is actually sent: loss of the
++					 * connection during BEGIN then follows WorkerSessionFailed().
++					 */
++					if (remote_transaction_branch_hook != NULL &&
++						dlist_is_empty(&session->readyTaskQueue))
++					{
++						TaskPlacementExecution *firstTask = PopPlacementExecution(session);
++						if (firstTask == NULL)
++						{
++							UpdateConnectionWaitFlags(session, WL_SOCKET_READABLE);
++							break;
++						}
++						dlist_push_head(&session->readyTaskQueue,
++										&firstTask->sessionReadyQueueNode);
++					}
++
+ 					/* if we're expanding the nodes in a transaction, use 2PC */
+ 					Activate2PCIfModifyingTransactionExpandsToNewNode(session);
+ 
+@@ -3842,8 +3863,6 @@
+ 																 workerReadyQueueNode,
+ 																 dlist_pop_head_node(
+ 																	 readyTaskQueue));
+-
+-	workerPool->readyTaskCount--;
+ 
+ 	return placementExecution;
+ }
+@@ -3873,6 +3892,13 @@
+ 	ShardPlacement *taskPlacement = placementExecution->shardPlacement;
+ 	List *placementAccessList = PlacementAccessListForTask(task, taskPlacement);
+ 
++	/* The session consumes pool capacity when it sends the task. Counting a
++	 * reservation earlier would also count its connection as idle during BEGIN. */
++	if (placementExecution->assignedSession == NULL)
++	{
++		workerPool->readyTaskCount--;
++	}
++
+ 	if (execution->transactionProperties->useRemoteTransactionBlocks !=
+ 		TRANSACTION_BLOCKS_DISALLOWED)
+ 	{
+@@ -4351,6 +4377,12 @@
+ 		placementExecution =
+ 			dlist_container(TaskPlacementExecution, sessionReadyQueueNode, iter.cur);
+ 
++		/* A reserved pool task can lose its connection before its first send. */
++		if (placementExecution->assignedSession == NULL &&
++			placementExecution->executionState == PLACEMENT_EXECUTION_READY)
++		{
++			session->workerPool->readyTaskCount--;
++		}
+ 		PlacementExecutionDone(placementExecution, succeeded);
+ 	}
+ }
